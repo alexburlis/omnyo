@@ -25,6 +25,7 @@ import type {
   PluginSidebarFooterActionRegistration,
   PluginSourceCodeRendererRegistration,
   PluginThreadHeaderActionRegistration,
+  ExperimentalThreadInfoSectionRegistration,
   PluginThreadActionRegistration,
   ExperimentalPluginBrowserToolbarActionRegistration,
   PluginThreadListRegistration,
@@ -59,6 +60,7 @@ export interface PluginRegistrationSet {
   experimentalSidebarFooterItems?: readonly CollectedExperimentalSidebarFooterItem[];
   threadLists?: readonly PluginThreadListRegistration[];
   threadHeaderActions?: readonly PluginThreadHeaderActionRegistration[];
+  threadInfoSections?: readonly ExperimentalThreadInfoSectionRegistration[];
   threadCompanions?: readonly ExperimentalThreadCompanionRegistration[];
   threadViews?: readonly PluginThreadViewRegistration[];
   threadActions?: readonly PluginThreadActionRegistration<unknown>[];
@@ -126,6 +128,9 @@ export interface PluginThreadListSlot
 
 interface PluginThreadHeaderActionSlot
   extends PluginThreadHeaderActionRegistration, PluginSlotBase {}
+
+interface ExperimentalThreadInfoSectionSlot
+  extends ExperimentalThreadInfoSectionRegistration, PluginSlotBase {}
 
 export interface ExperimentalThreadCompanionSlot
   extends ExperimentalThreadCompanionRegistration, PluginSlotBase {}
@@ -196,6 +201,7 @@ export interface PluginSlotSnapshot {
   sidebarFooterItems: readonly PluginSidebarFooterItemSlot[];
   threadLists: readonly PluginThreadListSlot[];
   threadHeaderActions: readonly PluginThreadHeaderActionSlot[];
+  threadInfoSections: readonly ExperimentalThreadInfoSectionSlot[];
   threadCompanions: readonly ExperimentalThreadCompanionSlot[];
   threadViews: readonly PluginThreadViewSlot[];
   threadActions: readonly PluginThreadActionSlot[];
@@ -231,6 +237,7 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   sidebarFooterItems: [],
   threadLists: [],
   threadHeaderActions: [],
+  threadInfoSections: [],
   threadCompanions: [],
   threadViews: [],
   threadActions: [],
@@ -280,6 +287,7 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "sidebarFooterItems",
   "threadLists",
   "threadHeaderActions",
+  "threadInfoSections",
   "threadCompanions",
   "threadViews",
   "threadActions",
@@ -354,6 +362,7 @@ function flattenRegistrations(
     sidebarFooterItems: stamp<CollectedSidebarFooterItem>(sidebarFooterItems),
     threadLists: stamp(set.threadLists),
     threadHeaderActions: stamp(set.threadHeaderActions),
+    threadInfoSections: stamp(set.threadInfoSections),
     threadCompanions: stamp(set.threadCompanions),
     threadViews: stamp(set.threadViews),
     threadActions: stamp(set.threadActions),

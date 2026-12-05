@@ -62,3 +62,24 @@ describe("SecondaryPanelTabStrip touch sensor scoping", () => {
     expect(touchMoveCalls(addSpy)).toHaveLength(1);
   });
 });
+
+it("matches inspector overflow fades and chevrons to the card fill", () => {
+  const { container } = render(
+    <SecondaryPanelTabStrip
+      activeTabId="tab-0"
+      tabs={makeTabs(2)}
+      onReorderTab={() => {}}
+      usesDesktopChrome={false}
+      isPanelOpen
+      tone="background"
+    />,
+  );
+
+  expect(container.querySelectorAll(".to-background")).toHaveLength(2);
+  expect(container.querySelectorAll(".to-sidebar")).toHaveLength(0);
+
+  for (const button of container.querySelectorAll(
+    "button[aria-label^='Scroll tabs']",
+  ))
+    expect(button.classList.contains("bg-background")).toBe(true);
+});

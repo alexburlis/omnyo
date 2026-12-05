@@ -128,7 +128,7 @@ import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginThreadHeaderActions } from "@/components/plugin/PluginThreadHeaderActions";
-import { ThreadLineageControl } from "@/components/thread/ThreadLineageControl";
+
 import {
   buildThreadHeaderMenuItems,
   THREAD_HEADER_ACTIONS_GROUP,
@@ -204,6 +204,7 @@ import {
   type ThreadGitContextValue,
   type ThreadMergeBaseConfig,
 } from "./ThreadGitContext";
+import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
 import {
@@ -777,6 +778,24 @@ function ThreadDetailViewInternal(
 
   const isSecondaryPanelOpen =
     isWorkspacePanelOpen || pluginDetails.activePluginId !== null;
+
+  const inspectorTab =
+    activeFixedSecondaryTab?.kind === "thread-info" ||
+    activeFixedSecondaryTab?.kind === "git-diff"
+      ? activeFixedSecondaryTab.kind
+      : activeFixedSecondaryTabId;
+
+  const inspectorState = useMemo(
+    () => ({
+      open: isSecondaryPanelOpen,
+      activeTab: isSecondaryPanelOpen
+        ? pluginDetails.activePluginId === null
+          ? inspectorTab
+          : `plugin:${pluginDetails.activePluginId}`
+        : null,
+    }),
+    [isSecondaryPanelOpen, pluginDetails.activePluginId, inspectorTab],
+  );
 
   usePublishVisiblePanel({
     tab:
@@ -2921,10 +2940,6 @@ function ThreadDetailViewInternal(
         onToggleSecondaryPanel={toggleSecondaryPanel}
         pluginActions={
           <>
-            <ThreadLineageControl
-              source={parentThreadSection}
-              destinations={continuationDestinations}
-            />
             <PluginThreadHeaderActions
               threadId={thread.id}
               projectId={thread.projectId}
@@ -3301,6 +3316,11 @@ function ThreadDetailViewInternal(
               onPanelFocus: touchFixedPanelTabsState,
             }}
             timeline={{
+              displayedPendingInteractions:
+                threadEnvironmentGoneStatus === null &&
+                thread.archivedAt === null
+                  ? pendingInteractions
+                  : undefined,
               completion,
               activeThinking,
               canSpawnChild: thread.canSpawnChild,
@@ -3376,7 +3396,9 @@ function ThreadDetailViewInternal(
                   projectId={thread.projectId}
                   focused={isFocused}
                 >
-                  {threadDetailContent}
+                  <ThreadInspectorProvider value={inspectorState}>
+                    {threadDetailContent}
+                  </ThreadInspectorProvider>
                 </ThreadCompanionHost>
               </AttachmentOpenerContext.Provider>
             </MarkdownLocalFileOpenTargetsContext.Provider>

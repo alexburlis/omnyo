@@ -7,10 +7,6 @@ import { PluginContext } from "./plugin-context";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
-import {
-  usePageTitleBarSlots,
-  WindowTitleBarChrome,
-} from "@/components/layout/page-title-bar-chrome";
 
 class HeaderContentBoundary extends Component<
   { pluginId: string; children: ReactNode },
@@ -121,29 +117,6 @@ export function PluginPanelPageHeader({
   paneId?: string;
   subPath: string;
 }) {
-  const titleBarSlots = usePageTitleBarSlots();
-
-  if (titleBarSlots !== null) {
-    return (
-      <WindowTitleBarChrome
-        slots={titleBarSlots}
-        title={
-          <div
-            data-testid="plugin-panel-title-bar-title"
-            className="flex min-w-0 items-center text-sidebar-foreground"
-          >
-            {center}
-          </div>
-        }
-        actions={
-          panel?.headerContent === undefined ? null : (
-            <PluginPanelHeaderContent panel={panel} subPath={subPath} />
-          )
-        }
-      />
-    );
-  }
-
   return (
     <AppPageHeader
       center={

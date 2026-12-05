@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Environment, Host, Thread } from "@omnyo/domain";
@@ -16,7 +22,7 @@ import {
 } from "@/hooks/queries/query-keys";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { focusWithKeyboard } from "@/test/keyboard-focus";
 import {
@@ -34,7 +40,29 @@ import {
   formatBranchComparison,
   GitStatusRow,
   ThreadMetadataCard,
+  ThreadMetadataContent,
 } from "./ThreadMetadataContent";
+
+import {
+  baseProps,
+  STORY_DIRTY_WORKING_TREE,
+  STORY_AHEAD_COMMITS,
+  STORY_COMMITTED_MERGE_BASE,
+} from "./ThreadMetadataContent.fixtures";
+import {
+  buildThreadGit,
+  ThreadGitProvider,
+} from "@/views/thread-detail/ThreadGitContext";
+import { makeSidebarBootstrapResponse } from "@/test/fixtures/projects";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import {
+  resetPluginSlotStoreForTest,
+  setPluginSlotRegistrations,
+} from "@/lib/plugin-slots";
+import {
+  sidebarNavigationQueryKey,
+  threadListQueryKey,
+} from "@/hooks/queries/query-keys";
 
 const localHost = { locality: "local", identity: null } as const;
 
@@ -169,6 +197,7 @@ function renderEnvironmentRow(
 
 afterEach(() => {
   cleanup();
+  resetPluginSlotStoreForTest();
   vi.useRealTimers();
 });
 
@@ -484,5 +513,203 @@ describe("GitStatusRow", () => {
     expect(compare(6, 0)).toBe("6 ahead of main");
     expect(compare(0, 3)).toBe("3 behind main");
     expect(compare(4, 2)).toBe("4 ahead, 2 behind main");
+  });
+});
+
+describe("ThreadMetadataContent inspector", () => {
+  function renderInspector(
+    commit: (() => void) | null = null,
+    overrides: Partial<ComponentProps<typeof ThreadMetadataContent>> = {},
+  ) {
+    const openDiffPanel = vi.fn();
+
+    const status = makeWorkspaceStatus({
+      workingTree: {
+        ...STORY_DIRTY_WORKING_TREE,
+        state: "dirty_and_committed_unmerged",
+      },
+      mergeBase: {
+        ...STORY_COMMITTED_MERGE_BASE,
+        commits: STORY_AHEAD_COMMITS,
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      makeSidebarBootstrapResponse(),
+    );
+    queryClient.setQueryData(
+      threadListQueryKey({
+        projectId: baseProps.thread.projectId,
+        sourceThreadId: baseProps.thread.id,
+        originKind: "fork",
+        archived: false,
+      }),
+      [],
+    );
+
+    const git = buildThreadGit({
+      phase: "ready",
+      workspaceStatus: status,
+      pullRequest: null,
+      pullRequestHandlers: {
+        isPending: false,
+        mergeMethod: "squash",
+        onMarkReady: () => {},
+        onMerge: () => {},
+        onConvertToDraft: () => {},
+      },
+      onCommit: commit,
+      onOpenChangedFile: () => {},
+      onOpenDiffPanel: openDiffPanel,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <ThreadGitProvider value={{ git, mergeBase: null }}>
+              <ThreadMetadataContent
+                {...baseProps}
+                environment={null}
+                workspaceStatus={status}
+                canAssignToParent={false}
+                {...overrides}
+              />
+            </ThreadGitProvider>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    return { openDiffPanel };
+  }
+
+  it("leads with Changes, invokes the existing Git actions, and omits absent Schedule", () => {
+    const commit = vi.fn();
+    const { openDiffPanel } = renderInspector(commit);
+    const changes = screen.getByTestId("thread-info-changes");
+    expect(changes.parentElement?.firstElementChild).toBe(changes);
+    expect(
+      within(changes).getByRole("heading", { name: /Uncommitted files.*3/ }),
+    ).toBeTruthy();
+
+    const headings = within(changes)
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent);
+
+    expect(headings).toEqual([
+      "Changes",
+      "Uncommitted files3",
+      `Commits${STORY_AHEAD_COMMITS.length}`,
+    ]);
+    fireEvent.click(
+      within(changes).getByRole("button", { name: "View changes" }),
+    );
+    fireEvent.click(
+      within(changes).getByRole("button", { name: "Ask chat to commit" }),
+    );
+    expect(openDiffPanel).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("heading", { name: "Schedule" })).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Details" }).className,
+    ).toContain("text-[12px]");
+  });
+
+  it("shows the contributed Schedule after Changes and respects unavailable commit authority", () => {
+    setPluginSlotRegistrations(
+      "automations",
+      makePluginRegistrationSet({
+        threadInfoSections: [
+          {
+            id: "schedule",
+            component: ({ threadId, projectId }) =>
+              threadId === baseProps.thread.id &&
+              projectId === baseProps.thread.projectId ? (
+                <section aria-label="Schedule">
+                  <h3>Schedule</h3>
+                  <p>Every weekday</p>
+                </section>
+              ) : null,
+          },
+        ],
+      }),
+    );
+    renderInspector();
+    const changes = screen.getByTestId("thread-info-changes");
+    const schedule = screen.getByRole("region", { name: "Schedule" });
+    expect(changes.nextElementSibling).toBe(
+      schedule.closest("[data-omnyo-plugin-root]"),
+    );
+    expect(
+      schedule.closest("[data-omnyo-plugin-root]")?.nextElementSibling,
+    ).toBe(screen.getByRole("region", { name: "Details" }));
+    expect(
+      screen.queryByRole("button", { name: "Ask chat to commit" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "View changes" })).toBeTruthy();
+  });
+  it("renders a schedule-only Info contribution without empty Changes or Details headings", () => {
+    setPluginSlotRegistrations(
+      "automations",
+      makePluginRegistrationSet({
+        threadInfoSections: [
+          {
+            id: "schedule",
+            component: () => (
+              <section aria-label="Schedule">
+                <h3>Schedule</h3>
+                <p>Every weekday</p>
+              </section>
+            ),
+          },
+        ],
+      }),
+    );
+    renderInspector(null, {
+      environment: null,
+      workspaceStatus: undefined,
+      selectedMergeBaseBranch: undefined,
+      canAssignToParent: false,
+      canTakeOverThread: false,
+      thread: {
+        ...baseProps.thread,
+        parentThreadId: null,
+        environmentId: null,
+        archivedAt: null,
+      },
+    });
+    expect(screen.getByRole("heading", { name: "Schedule" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Details" })).toBeNull();
+    expect(screen.queryByTestId("thread-info-changes")).toBeNull();
+    expect(screen.queryByText("No thread details available.")).toBeNull();
+  });
+  it("renders no section heading or placeholder when a sparse thread's contribution returns null", () => {
+    setPluginSlotRegistrations(
+      "automations",
+      makePluginRegistrationSet({
+        threadInfoSections: [{ id: "schedule", component: () => null }],
+      }),
+    );
+    renderInspector(null, {
+      environment: null,
+      workspaceStatus: undefined,
+      selectedMergeBaseBranch: undefined,
+      canAssignToParent: false,
+      canTakeOverThread: false,
+      thread: {
+        ...baseProps.thread,
+        parentThreadId: null,
+        environmentId: null,
+        archivedAt: null,
+      },
+    });
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByText("No thread details available.")).toBeNull();
   });
 });

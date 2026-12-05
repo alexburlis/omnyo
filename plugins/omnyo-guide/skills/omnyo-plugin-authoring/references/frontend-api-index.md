@@ -39,6 +39,7 @@ Read the installed SDK declarations for the exact current signatures.
   own checkout branch control with `experimental_useBranches`
 - `experimental_useThreadGit` — the hosting thread's branch, changes, commits
   and pull request, with Omnyo's own commit, merge, file-open and diff actions
+- `experimental_useThreadInspector` — the current pane’s inspector open state and active tab
 - `experimental_ThreadMergeBasePicker` — Omnyo's merge base branch picker for the
   hosting thread
 - `experimental_SourceCode`
@@ -176,6 +177,8 @@ Read the installed SDK declarations for the exact current signatures.
 - `ExperimentalSidebarFooterDisclosureProps`
 - `PluginThreadListProps`
 - `PluginThreadHeaderActionProps`
+- `ExperimentalThreadInspectorState`
+- `ExperimentalThreadInfoSectionRegistration`
 - `ExperimentalThreadGit` — `loading`, or `ready` with branch, working tree,
   comparison, pull request and actions; read with `experimental_useThreadGit`
 - `ExperimentalThreadGitChanges`

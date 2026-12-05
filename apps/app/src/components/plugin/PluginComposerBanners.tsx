@@ -14,15 +14,18 @@ export function ComposerBannersSlot({
   children,
   ownerPlacement = "after",
   attachedToComposer = null,
+  placement = "all",
 }: {
   view?: ComposerView;
   children?: ReactNode;
   ownerPlacement?: "before" | "after";
+  placement?: "all" | "stack" | "adjacent";
   attachedToComposer?: ReactNode;
 }) {
   return view === undefined ? (
     <ComposerBannerRows
       ownerPlacement={ownerPlacement}
+      placement={placement}
       attachedToComposer={attachedToComposer}
     >
       {children}
@@ -31,6 +34,7 @@ export function ComposerBannersSlot({
     <PluginComposerViewProvider value={view}>
       <ComposerBannerRows
         ownerPlacement={ownerPlacement}
+        placement={placement}
         attachedToComposer={attachedToComposer}
       >
         {children}
@@ -43,9 +47,11 @@ function ComposerBannerRows({
   children,
   ownerPlacement,
   attachedToComposer,
+  placement,
 }: {
   children?: ReactNode;
   ownerPlacement: "before" | "after";
+  placement: "all" | "stack" | "adjacent";
   attachedToComposer: ReactNode;
 }) {
   const view = useOptionalPluginComposerStaticView();
@@ -88,18 +94,25 @@ function ComposerBannerRows({
 
   return (
     <>
-      {ownerPlacement === "before" ? children : null}
-      {defaultRows}
-      {ownerPlacement === "after" ? children : null}
-      {adjacentRows.length === 0 ? null : (
+      {placement === "adjacent" ? null : (
+        <>
+          {ownerPlacement === "before" ? children : null}
+          {defaultRows}
+          {ownerPlacement === "after" ? children : null}
+          {attachedToComposer}
+        </>
+      )}
+      {placement === "stack" || adjacentRows.length === 0 ? null : (
         <div
           data-composer-banner-row=""
+          data-composer-banner-attached={
+            placement === "adjacent" ? "" : undefined
+          }
           className="hidden min-w-0 flex-wrap items-stretch gap-2 has-[>[data-omnyo-plugin-root]>:not(:empty)]:flex"
         >
           {adjacentRows}
         </div>
       )}
-      {attachedToComposer}
     </>
   );
 }

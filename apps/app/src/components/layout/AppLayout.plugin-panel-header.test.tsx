@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 // @vitest-environment jsdom
 
 import {
@@ -21,9 +22,15 @@ import {
 } from "@/components/ui/secondary-panel-shelf-visibility";
 
 function render(ui: ReactNode) {
-  const { wrapper } = createQueryClientTestHarness();
+  const { wrapper: QueryWrapper } = createQueryClientTestHarness();
 
-  return renderWithoutClient(ui, { wrapper });
+  return renderWithoutClient(ui, {
+    wrapper: ({ children }) => (
+      <QueryWrapper>
+        <TooltipProvider>{children}</TooltipProvider>
+      </QueryWrapper>
+    ),
+  });
 }
 
 const viewportState = vi.hoisted(() => ({
@@ -332,7 +339,7 @@ describe("AppLayout plugin panel header", () => {
     ).toBeTruthy();
   });
 
-  it("hosts the page chrome instead of the breadcrumbs on thread routes", () => {
+  it("keeps chat chrome out of the title bar on thread routes", () => {
     render(
       <MemoryRouter initialEntries={["/projects/proj_1/threads/thr_1"]}>
         <AppLayout>
@@ -342,25 +349,21 @@ describe("AppLayout plugin panel header", () => {
     );
 
     const titleBar = screen.getByTestId("app-window-title-bar");
-    expect(
-      titleBar.contains(screen.getByTestId("app-title-bar-page-chrome")),
-    ).toBe(true);
-    expect(
-      titleBar.contains(screen.getByTestId("app-title-bar-page-actions")),
-    ).toBe(true);
+    expect(titleBar.querySelector("[data-page-title-bar-chrome]")).toBeNull();
+    expect(screen.queryByTestId("app-title-bar-page-chrome")).toBeNull();
+    expect(titleBar.querySelector("[data-page-title-bar-actions]")).toBeNull();
+    expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
     expect(screen.queryByTestId("app-top-rail-breadcrumbs")).toBeNull();
   });
 
-  it("hosts the page chrome slots on plugin panel routes", () => {
+  it("keeps plugin chrome out of the title bar", () => {
     renderPluginPanelRoute();
 
     const titleBar = screen.getByTestId("app-window-title-bar");
-    expect(
-      titleBar.contains(screen.getByTestId("app-title-bar-page-chrome")),
-    ).toBe(true);
-    expect(
-      titleBar.contains(screen.getByTestId("app-title-bar-page-actions")),
-    ).toBe(true);
+    expect(titleBar.querySelector("[data-page-title-bar-chrome]")).toBeNull();
+    expect(screen.queryByTestId("app-title-bar-page-chrome")).toBeNull();
+    expect(titleBar.querySelector("[data-page-title-bar-actions]")).toBeNull();
+    expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
     expect(screen.queryByTestId("app-top-rail-breadcrumbs")).toBeNull();
   });
 
@@ -378,7 +381,7 @@ describe("AppLayout plugin panel header", () => {
     expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
   });
 
-  it("adds the right panel toggle to the macOS title bar row only while a page has a right panel", () => {
+  it("leaves inspector controls out of the title bar while their page changes state", () => {
     viewportState.macosChrome = true;
 
     function RightPanelPage({ isOpen }: { isOpen: boolean }) {
@@ -399,25 +402,16 @@ describe("AppLayout plugin panel header", () => {
     expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
 
     view.rerender(renderRoute(<RightPanelPage isOpen={false} />));
-    const toggle = screen.getByTestId("window-right-panel-toggle");
-    expect(screen.getByTestId("app-window-title-bar").contains(toggle)).toBe(
-      true,
-    );
-    expect(toggle.getAttribute("aria-label")).toBe("Show right panel");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
 
     view.rerender(renderRoute(<RightPanelPage isOpen />));
-    expect(
-      screen
-        .getByTestId("window-right-panel-toggle")
-        .getAttribute("aria-label"),
-    ).toBe("Hide right panel");
+    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
 
     view.rerender(renderRoute(null));
     expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
   });
 
-  it("keeps the title bar and panel toggle on wide web, Windows, and Linux windows", () => {
+  it("keeps the title bar without inspector chrome on wide web, Windows, and Linux windows", () => {
     function RightPanelPage() {
       useWindowRightPanel({ isOpen: false, enabled: true });
 
@@ -432,11 +426,8 @@ describe("AppLayout plugin panel header", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen
-        .getByTestId("app-window-title-bar")
-        .contains(screen.getByTestId("window-right-panel-toggle")),
-    ).toBe(true);
+    expect(screen.getByTestId("app-window-title-bar")).toBeTruthy();
+    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
     expect(screen.queryByTestId("app-sidebar-trigger-overlay")).toBeNull();
     expect(screen.getByTestId("app-layout-root").dataset.framed).toBe("");
   });

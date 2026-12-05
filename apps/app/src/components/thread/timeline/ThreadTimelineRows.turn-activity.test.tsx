@@ -8,6 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { focusWithKeyboard } from "@/test/keyboard-focus";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineRow } from "@omnyo/server-contract";
@@ -38,18 +40,20 @@ function timeline(rows: TimelineRow[], expansionThreadId?: string) {
   return (
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ThreadProviderContext.Provider
-          value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
-        >
-          <TimelineReasoningExpansionProvider threadId={expansionThreadId}>
-            <ThreadTimelineRows
-              threadId="thr_main"
-              threadRuntimeDisplayStatus="idle"
-              workspaceRootPath={undefined}
-              timelineRows={rows}
-            />
-          </TimelineReasoningExpansionProvider>
-        </ThreadProviderContext.Provider>
+        <TooltipProvider>
+          <ThreadProviderContext.Provider
+            value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
+          >
+            <TimelineReasoningExpansionProvider threadId={expansionThreadId}>
+              <ThreadTimelineRows
+                threadId="thr_main"
+                threadRuntimeDisplayStatus="idle"
+                workspaceRootPath={undefined}
+                timelineRows={rows}
+              />
+            </TimelineReasoningExpansionProvider>
+          </ThreadProviderContext.Provider>
+        </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -158,7 +162,7 @@ describe("one quiet activity line per turn", () => {
   it("folds a finished turn into one line above its answer", () => {
     renderRows([finishedTurn(), answer(2_000)]);
 
-    expect(foldLine().textContent).toMatch(/^Worked for 21m /u);
+    expect(foldLine().textContent).toBe("Worked for 21m");
     expect(foldLine().textContent).not.toContain("command");
     expect(screen.getByText("ANSWER")).toBeTruthy();
     expect(foldLine().getAttribute("aria-expanded")).toBe("false");
@@ -167,10 +171,10 @@ describe("one quiet activity line per turn", () => {
   it("works without counts from an older server", () => {
     renderRows([finishedTurn({}, null), answer(2_000)]);
 
-    expect(foldLine().textContent).toMatch(/^Worked for 21m \S/u);
+    expect(foldLine().textContent).toBe("Worked for 21m");
   });
 
-  it("shows seconds under ten minutes and sums loaded file changes", () => {
+  it("keeps seconds on the row and moves loaded diff totals into its keyboard tooltip", async () => {
     renderRows([
       finishedTurn({
         durationMs: 100_000,
@@ -182,7 +186,14 @@ describe("one quiet activity line per turn", () => {
       answer(2_000),
     ]);
 
-    expect(foldLine().textContent).toMatch(/^Worked for 1m 40s \+14 -3 /u);
+    expect(foldLine().textContent).toBe("Worked for 1m 40s");
+    expect(foldLine().className).toContain("h-7");
+    expect(foldLine().className).toContain("hover:bg-transparent");
+    expect(foldLine().querySelector("button")).toBeNull();
+    focusWithKeyboard(foldLine());
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toContain("+14");
+    expect(tooltip.textContent).toContain("-3");
   });
 
   it("leaves a running turn expanded and never folds it", () => {
@@ -210,9 +221,9 @@ describe("one quiet activity line per turn", () => {
     const failure = screen.getByText("2 failed");
 
     expect(foldLine().contains(warning)).toBe(true);
-    expect(warning.className).toContain("text-timeline-meta");
+    expect(warning.className).toContain("text-subtle-foreground");
     expect(warning.className).not.toMatch(/(?:^| )(?:border|bg-)/u);
-    expect(failure.className).toContain("text-destructive-text");
+    expect(failure.className).toContain("text-subtle-foreground");
   });
 
   it("does not dim the notes with the past-row treatment", () => {
@@ -511,7 +522,7 @@ describe("one quiet activity line per turn", () => {
 });
 
 describe("one receipt per turn", () => {
-  it("moves the answer time onto the receipt of a folded turn", () => {
+  it("moves the answer time into the folded turn tooltip", async () => {
     const { container } = renderRows([
       finishedTurn({
         createdAt: Date.now() - 2 * 3_600_000 - 1_286_000,
@@ -520,7 +531,12 @@ describe("one receipt per turn", () => {
       answer(2_000),
     ]);
 
-    expect(foldLine().textContent).toBe("Worked for 21m 2h ago");
+    expect(foldLine().textContent).toBe("Worked for 21m");
+    expect(foldLine().querySelector("time")).toBeNull();
+    focusWithKeyboard(foldLine());
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "2h ago",
+    );
     expect(
       rowWrapper(container, "assistant-2000").querySelector(
         "[data-message-time]",
@@ -636,7 +652,7 @@ describe("the turn receipt swap", () => {
     expect(
       view.container.querySelector("[data-turn-receipt-digit]"),
     ).toBeNull();
-    expect(foldLine().textContent).toMatch(/^Worked for 21m /u);
+    expect(foldLine().textContent).toBe("Worked for 21m");
   });
 
   it("renders history without any receipt motion", () => {

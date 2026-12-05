@@ -423,7 +423,10 @@ function QuestionInputBlock({
     <fieldset disabled={disabled} className="min-w-0">
       <legend className="sr-only">{question.prompt}</legend>
       {question.prompt ? (
-        <div className="text-sm leading-snug text-foreground [overflow-wrap:anywhere]">
+        <div
+          data-question-form-prompt=""
+          className="text-sm leading-snug text-foreground [overflow-wrap:anywhere]"
+        >
           {question.prompt}
           {showOptional && question.optional ? (
             <span className="ml-2 text-xs font-normal text-muted-foreground">

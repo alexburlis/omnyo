@@ -293,6 +293,14 @@ web, Windows and Linux, shared right-click menus keep their HTML rendering.
 - An inactive window lets AppKit grey the backdrop, greys accent fills to ink 55% and dims title-bar glyphs to `--subtle-foreground`. It swaps tokens and never uses opacity.
 - The sidebar selection is neutral grey and turns solid `--system-selection` only while the thread list has keyboard focus in the active window.
 
+### Chat pane
+
+- Chat and plugin-page titles, metadata and actions sit in a 48 px header inside the card. The chat header ends with the companion toolbar, plugin actions, Open in, the thread menu and the inspector toggle.
+- The transcript, pending ask, waiting status, changes tray and composer follow the owner's chat width and share a left edge.
+- A blocking question or command approval appears above the composer in a block with a hairline border. Its transcript row returns when it is answered. File-change approvals keep their transcript row so the diff stays accessible. The line below the ask identifies the waiting provider and, when available, the time.
+- The changes tray sits at the top of the composer and shows uncommitted work or an open pull request.
+- The inspector spans the height of the card. Info places Changes first, followed by Schedule when the chat has one and then the remaining details. The pending ask stays with the composer.
+
 Secondary text uses `text-muted-foreground` or `text-subtle-foreground` at
 full strength. Opacity modifiers on text tokens (`text-subtle-foreground/75`)
 fall below the WCAG AA floor and are not used for text; they remain fine on

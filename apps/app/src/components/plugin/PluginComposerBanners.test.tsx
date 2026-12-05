@@ -138,7 +138,7 @@ describe("ComposerBannersSlot", () => {
     },
   );
 
-  it("keeps content attached to the composer below every adjacent banner", () => {
+  it("renders the queue before adjacent composer banners", () => {
     setPluginSlotRegistrations(
       "a-adjacent-plugin",
       registrations([
@@ -169,7 +169,7 @@ describe("ComposerBannersSlot", () => {
       [...container.querySelectorAll("[data-row]")].map(
         (row) => row.textContent,
       ),
-    ).toEqual(["owner", "adjacent", "queue"]);
+    ).toEqual(["owner", "queue", "adjacent"]);
     expect(
       screen.getByText("queue").closest("[data-composer-banner-row]"),
     ).toBeNull();

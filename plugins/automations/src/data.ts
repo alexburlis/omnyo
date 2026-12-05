@@ -593,6 +593,25 @@ export function listAutomationsForProject(
     .map(requiredAutomationRow);
 }
 
+export function listAutomationsForThread(
+  db: Db,
+  threadId: string,
+): AutomationRow[] {
+  return db
+    .prepare(
+      `SELECT ${AUTOMATION_COLUMNS}
+       FROM automations
+       WHERE id IN (
+         SELECT id FROM automations WHERE target_thread_id = ?
+         UNION
+         SELECT automation_id FROM automation_runs WHERE thread_id = ?
+       )
+       ORDER BY created_at DESC, id DESC`,
+    )
+    .all(threadId, threadId)
+    .map(requiredAutomationRow);
+}
+
 export function listStoredExecutions(
   db: Db,
 ): Pick<AutomationRow, "id" | "execution">[] {

@@ -250,7 +250,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Add live content to the center of the window's top bar on desktop. With this, a plugin can:",
         bullets: [
           "Show live status, such as running agents, on every page",
-          "Sit between the thread title and the thread controls, which stay in place",
+          "Stay in the window's top bar as the main pane changes",
           "Use the standard plugin context and crash boundary",
         ],
         apiSymbols: [
@@ -266,8 +266,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Add a live companion beside an open thread. With this, a plugin can:",
         bullets: [
-          "Float a card beside the chat while there is room, and fold into the top bar when there is not",
-          "Let people keep it in the top bar with a toggle that Omnyo remembers",
+          "Float a card beside the chat and move into the chat header when space is tight",
+          "Let people keep it in the chat header with a saved preference",
           "Sit above the composer on phones, and keep its state as Omnyo moves it",
         ],
         apiSymbols: [
@@ -297,7 +297,24 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "experimental_ThreadMergeBasePicker",
           "ExperimentalThreadMergeBasePickerProps",
         ],
-        firstParty: ["Git"],
+        experimental: true,
+      },
+      {
+        id: "thread-inspector",
+        title: "Thread inspector",
+        summary:
+          "Add information to the open thread's Info tab. With this, a plugin can:",
+        bullets: [
+          "Add a section below Changes for the inspected thread",
+          "Read the inspector's open state and active tab in the current pane",
+        ],
+        apiSymbols: [
+          "PluginAppSlots.experimental_threadInfoSection",
+          "ExperimentalThreadInfoSectionRegistration",
+          "experimental_useThreadInspector",
+          "ExperimentalThreadInspectorState",
+        ],
+        firstParty: ["Automations"],
         experimental: true,
       },
       {

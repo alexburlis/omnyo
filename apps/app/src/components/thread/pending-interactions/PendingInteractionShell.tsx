@@ -37,6 +37,7 @@ interface PendingInteractionShellProps {
   expandedByDefault: boolean;
   errorMessage?: string | null;
   headerActions?: ReactNode;
+  questionForm?: boolean;
   headerBadge?: ReactNode;
   headerProgressRef?: Ref<HTMLDivElement>;
   footer?: ReactNode;
@@ -52,6 +53,7 @@ export function PendingInteractionShell({
   expandedByDefault,
   errorMessage,
   headerActions,
+  questionForm = false,
   headerBadge,
   headerProgressRef,
   footer,
@@ -212,7 +214,7 @@ export function PendingInteractionShell({
               : "max-h-[min(32rem,50dvh)]",
           )}
         >
-          {title ? (
+          {title && isCompactViewport && !questionForm ? (
             <h3 className="min-w-0 text-sm font-medium text-foreground">
               <ExpandableLine
                 fullText={title}
@@ -223,7 +225,7 @@ export function PendingInteractionShell({
             </h3>
           ) : null}
           {children ? (
-            <div className={title ? "mt-2" : undefined}>
+            <div className={title && !questionForm ? "mt-2" : undefined}>
               {children(isExpanded)}
             </div>
           ) : null}
@@ -327,12 +329,17 @@ export function PendingInteractionShell({
           ? undefined
           : { maxHeight: Math.max(160, availableHeight) }
       }
-      className="@container mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-lg border border-border bg-surface-recessed text-xs text-muted-foreground"
+      className={cn(
+        "@container mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border-hairline text-xs text-muted-foreground",
+        questionForm &&
+          "[&_[data-question-form-prompt]]:text-[15px] [&_[data-question-form-prompt]]:font-semibold",
+      )}
     >
       <div
         className={cn(
           "flex min-h-9 shrink-0 items-center gap-2 pl-3 pr-1.5",
-          isExpanded ? "border-b border-border-hairline py-0.5" : "py-1",
+          "py-1",
+          questionForm && isExpanded && "min-h-7 justify-end",
         )}
       >
         <button
@@ -345,42 +352,34 @@ export function PendingInteractionShell({
           className={cn(
             "flex min-h-7 min-w-0 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             !headerBadge && "flex-1",
+            questionForm && isExpanded && "hidden",
           )}
         >
-          <span className="flex min-w-0 flex-1 items-start gap-2">
-            <span className="flex h-[1lh] shrink-0 items-center text-sm">
-              <AttentionDot hasError={Boolean(errorMessage)} />
-            </span>
-            <span
-              title={label}
-              className={cn(
-                "min-w-0 text-sm text-foreground",
-                headerBadge
-                  ? "truncate font-semibold"
-                  : isExpanded
-                    ? "whitespace-normal font-semibold"
-                    : cn(
-                        "truncate font-medium",
-                        title && "max-w-[55%] shrink-0",
-                      ),
-              )}
-            >
-              <BreakableLabel label={label} />
-            </span>
-            {title && !isExpanded ? (
-              <span
-                data-pending-interaction-summary=""
-                className="min-w-0 flex-1 truncate text-sm text-muted-foreground"
-              >
-                {title}
+          <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
+            {title ? (
+              <span data-pending-interaction-summary="">
+                <span className="line-clamp-2" title={title}>
+                  {title}
+                </span>
               </span>
-            ) : null}
+            ) : (
+              <BreakableLabel label={label} />
+            )}
           </span>
         </button>
         {headerBadge}
         {isExpanded ? sourceThreadLink : null}
         {progress}
         {headerActions}
+        {questionForm ? (
+          <span
+            data-question-submit-hint=""
+            aria-hidden="true"
+            className="shrink-0 text-xs text-subtle-foreground"
+          >
+            ⌘↩
+          </span>
+        ) : null}
         {toggle}
       </div>
       <div

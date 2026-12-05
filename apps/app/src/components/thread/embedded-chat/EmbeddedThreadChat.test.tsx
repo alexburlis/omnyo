@@ -16,6 +16,11 @@ import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueued
 import type { FollowUpComposerProps } from "@/components/promptbox/FollowUpPromptBox";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
+import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  pendingInteraction,
+  commandApprovalInteraction,
+} from "@/test/fixtures/pending-interactions";
 import { EmbeddedThreadChat } from "./EmbeddedThreadChat";
 
 const mocks = vi.hoisted(() => ({
@@ -229,6 +234,9 @@ vi.mock("@/hooks/useThreadCreationOptions", () => ({
     permissionMode: "auto",
     setPermissionMode: vi.fn(),
     activeModel: { model: "gpt-5" },
+    providers: [
+      makeProviderInfo({ id: "provider-1", displayName: "Example Provider" }),
+    ],
     modelOptions: [],
     moreModelOptions: [],
     modelLoadFailed: false,
@@ -713,9 +721,7 @@ describe("EmbeddedThreadChat", () => {
   });
 
   it("shows a pending approval in place of the composer", () => {
-    mocks.pendingInteractions = [
-      { id: "int_1", createdAt: 1, payload: { kind: "approval" } },
-    ];
+    mocks.pendingInteractions = [commandApprovalInteraction()];
 
     renderEmbeddedChat({ threadId: "thr_side_chat" });
 
@@ -723,12 +729,16 @@ describe("EmbeddedThreadChat", () => {
       "thr_side_chat",
     );
     expect(screen.getByTestId("embedded-chat-composer").hidden).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain(
+      "Example Provider is waiting for you",
+    );
+    expect(
+      mocks.timelinePanelProps.at(-1)?.displayedPendingInteractions,
+    ).toEqual(mocks.pendingInteractions);
   });
 
   it("hides held messages while a pending side-chat question is answered", () => {
-    mocks.pendingInteractions = [
-      { id: "int_1", createdAt: 1, payload: { kind: "user_question" } },
-    ];
+    mocks.pendingInteractions = [pendingInteraction()];
     mocks.queuedMessages = [{ id: "q1" }];
 
     renderEmbeddedChat({ threadId: "thr_side_chat" });
@@ -736,6 +746,12 @@ describe("EmbeddedThreadChat", () => {
     expect(screen.getByTestId("pending-interaction-banner")).toBeTruthy();
     expect(screen.queryByTestId("embedded-chat-queued-messages")).toBeNull();
     expect(screen.getByTestId("embedded-chat-composer").hidden).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain(
+      "Example Provider is waiting for you",
+    );
+    expect(
+      mocks.timelinePanelProps.at(-1)?.displayedPendingInteractions,
+    ).toEqual(mocks.pendingInteractions);
   });
 
   it("keeps the composer for a plugin-owned interaction", () => {

@@ -3,6 +3,7 @@ import type {
   ProviderPendingInteraction,
 } from "@omnyo/domain";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
+import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 
 export default {
@@ -14,7 +15,7 @@ interface PromptStageProps {
 }
 
 function PromptStage({ children }: PromptStageProps) {
-  return <div className="w-full max-w-[760px]">{children}</div>;
+  return <div className="w-full max-w-[836px]">{children}</div>;
 }
 
 function basePendingInteraction(): Omit<
@@ -30,7 +31,7 @@ function basePendingInteraction(): Omit<
     providerRequestId: "request-demo",
     status: "pending",
     statusReason: null,
-    createdAt: 1,
+    createdAt: Date.now() - 120_000,
     resolvedAt: null,
   };
 }
@@ -148,6 +149,23 @@ export function Overview() {
           />
         </PromptStage>
       </StoryRow>
+    </StoryCard>
+  );
+}
+
+export function WithWaitingStatus() {
+  return (
+    <StoryCard className="m-0 p-4">
+      <PromptStage>
+        <ThreadPendingInteractionBanners
+          interactions={[singleQuestion]}
+          threadId={singleQuestion.threadId}
+        />
+        <ThreadWaitingLine
+          providerName="Claude Code"
+          interactions={[singleQuestion]}
+        />
+      </PromptStage>
     </StoryCard>
   );
 }

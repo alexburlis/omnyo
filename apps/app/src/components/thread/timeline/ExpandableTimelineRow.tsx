@@ -69,6 +69,7 @@ interface ExpandableTimelineRowProps {
   leadingIconStyle?: CSSProperties;
   leadingIconTone?: TimelineLeadingIconTone;
   headerClassName?: string;
+  headerTooltip?: ReactNode;
   contentClassName?: string;
   ledger?: ExpandableTimelineRowLedger;
   summaryClassName?: string;
@@ -163,6 +164,7 @@ function ExpandableTimelineRowComponent({
   expandable = true,
   forceExpanded = false,
   headerClassName,
+  headerTooltip,
   horizontalPadding = "default",
   ledger,
   onIntent,
@@ -360,6 +362,7 @@ function ExpandableTimelineRowComponent({
         summaryContent={summaryContent}
         summaryContentClassName={TIMELINE_ROW_HEADER_CONTENT_CLASS_NAME}
         headerTrailingContent={stepWork ? undefined : ledger?.figure}
+        headerTooltip={headerTooltip}
         forceHeaderChevronVisible={
           expandable &&
           !isExpanded &&

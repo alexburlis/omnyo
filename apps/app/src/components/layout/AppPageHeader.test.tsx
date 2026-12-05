@@ -99,3 +99,21 @@ describe("AppPageHeader window top-left reserve", () => {
     ).toEqual([]);
   });
 });
+
+it("puts desktop headers on the card without a seam and adds the transcript fade", () => {
+  renderHeaderReserve({ open: true });
+  const header = document.querySelector("header");
+  expect(header?.classList.contains("bg-background")).toBe(true);
+  expect(header?.classList.contains("bg-surface-scrim")).toBe(false);
+  expect(header?.classList.contains("border-b")).toBe(false);
+  expect(
+    header?.querySelector("[data-page-header-fade]")?.classList.contains("h-4"),
+  ).toBe(true);
+});
+
+it("keeps compact header surfaces and omits the desktop fade", () => {
+  renderHeaderReserve({ open: true, isCompactViewport: true });
+  const header = document.querySelector("header");
+  expect(header?.classList.contains("bg-surface-scrim")).toBe(true);
+  expect(header?.querySelector("[data-page-header-fade]")).toBeNull();
+});

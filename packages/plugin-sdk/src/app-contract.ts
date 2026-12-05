@@ -261,9 +261,7 @@ export interface PluginThreadListProps {
 
 /**
  * Props passed to an `experimental_threadHeaderAction` component, rendered in
- * the thread's header controls: the window title bar's right cluster for a
- * single wide pane, or the pane's own header row in split panes. Phone-width
- * layouts do not mount it (see {@link PluginThreadHeaderActionRegistration}).
+ * the thread's in-card header row. Phone-width layouts do not mount it (see {@link PluginThreadHeaderActionRegistration}).
  */
 export interface PluginThreadHeaderActionProps {
   /**
@@ -1828,11 +1826,9 @@ export interface PluginSidebarThreadActions {
  * renders a host-owned button and runs server-side. Use that one for "do a
  * thing"; use this one when the control must draw live state.
  *
- * For a single pane on a wide window, the host places it in the window title
- * bar's right cluster, a 40px row, before the open-in-editor button and the
- * right-panel toggle. In split panes, each pane keeps its own 48px header
- * row, with the control before the open-in-editor button, maximize, and
- * close. Both rows hold 28px controls: render one inline control that fits,
+ * The host places it in the pane's 48px header row between the companion
+ * toolbar and the open-in-editor button. The row holds 28px controls:
+ * render one inline control that fits,
  * and put anything taller in a portalled popover. When a narrow pane row runs
  * out of room, the host shrinks and clips the plugin controls horizontally
  * before it touches the thread title or its menu.
@@ -1852,6 +1848,23 @@ export interface PluginThreadHeaderActionRegistration {
    */
   title: string;
   component: ComponentType<PluginThreadHeaderActionProps>;
+}
+
+/** The inspector state of the thread that hosts the calling component. */
+export interface ExperimentalThreadInspectorState {
+  open: boolean;
+  /** "thread-info" or "git-diff" for built-in views; the tab id otherwise. */
+  activeTab: string | null;
+}
+
+/** Content contributed to the Info tab, directly below Changes. */
+export interface ExperimentalThreadInfoSectionRegistration {
+  /** Unique within the plugin; letters, digits, "-", "_". */
+  id: string;
+  /** Lower values appear first. Defaults to 0. */
+  order?: number;
+  /** Return null when this thread has no information to show. */
+  component: ComponentType<{ threadId: string; projectId: string }>;
 }
 
 /**
@@ -2768,6 +2781,10 @@ export interface PluginAppSlots {
   experimental_threadHeaderAction(
     registration: PluginThreadHeaderActionRegistration,
   ): void;
+  /** Add a section after Changes in the open thread's Info tab. */
+  experimental_threadInfoSection(
+    registration: ExperimentalThreadInfoSectionRegistration,
+  ): void;
   /**
    * Show a live companion beside the open thread, in the title bar, or above
    * the composer, as the host decides (see
@@ -3091,7 +3108,11 @@ export interface ComposerCustomization {
     id: string;
     /** Host chrome around the banner. Defaults to `"card"`. */
     chrome?: "card" | "bare";
-    /** `"adjacent-to-composer"` renders the banner after the host's own banners, directly above the editor, keeping registration order among such banners. While messages are queued, the queue tray stays attached to the editor and these banners sit above it. Omit to keep the default position. */
+    /**
+     * "adjacent-to-composer" places the banner at the editor's top edge,
+     * after the queue and any pending ask and status line. Adjacent banners
+     * keep their registration order. Omit for the default banner stack.
+     */
     experimental_placement?: "adjacent-to-composer";
     component: ComponentType;
   }[];
@@ -4907,10 +4928,15 @@ export interface PluginSdkApp {
    * (see {@link ExperimentalThreadGit}). Returns null outside a thread
    * (for example on the compose screen), when the thread has no git
    * workspace, when its environment is unavailable or archived, or when the
-   * owner turned Git changes off in Settings. Omnyo's thread header renders git
-   * status only through this hook. Experimental: see docs/api_to_audit.md.
+   * owner turned Git changes off in Settings. The Git composer tray reads
+   * status and actions through this hook. Experimental: see docs/api_to_audit.md.
    */
   experimental_useThreadGit(): ExperimentalThreadGit | null;
+  /**
+   * Read the inspector state of the thread hosting this component. Closed
+   * and outside-thread contexts report { open: false, activeTab: null }.
+   */
+  experimental_useThreadInspector(): ExperimentalThreadInspectorState;
   /**
    * Omnyo's merge base branch picker for the thread that hosts the calling
    * component: the same control and branch loading Omnyo uses to choose what

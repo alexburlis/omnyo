@@ -101,8 +101,8 @@ export function AppPageHeader({
       }
       className={cn(
         CHROME_ROW_HEIGHT_CLASS,
-        HEADER_SEAM_CLASS,
-        APP_PAGE_HEADER_SURFACE_CLASS,
+        isCompactViewport ? HEADER_SEAM_CLASS : "bg-background",
+        isCompactViewport && APP_PAGE_HEADER_SURFACE_CLASS,
         "@container/page-header relative shrink-0 select-none px-4",
         usesDesktopChrome && isWindowDragRegion && MACOS_WINDOW_DRAG_CLASS,
         className,
@@ -116,6 +116,13 @@ export function AppPageHeader({
           onClick={handleScrollToTop}
         />
       ) : null}
+      {isCompactViewport ? null : (
+        <div
+          aria-hidden="true"
+          data-page-header-fade=""
+          className="pointer-events-none absolute inset-x-0 top-full z-10 h-4 bg-linear-to-b from-background to-transparent"
+        />
+      )}
       <div
         data-testid="app-page-header-content-row"
         className={cn(

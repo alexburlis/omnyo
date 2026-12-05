@@ -94,6 +94,7 @@ import {
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
+import { ThreadWaitingLine } from "./ThreadWaitingLine";
 import { useThreadAttention } from "@/hooks/queries/thread-attention";
 import {
   type PluginComposerHost,
@@ -2417,13 +2418,23 @@ export function ThreadDetailPromptArea({
         {hasRequiredNativeQuestion ? (
           <NativeThreadAttention threadId={thread.id} />
         ) : null}
+        <ThreadWaitingLine
+          providerName={
+            providers.find((provider) => provider.id === thread.providerId)
+              ?.displayName ?? thread.providerId
+          }
+          interactions={blockingPendingInteractions}
+          hasRequiredNativeQuestion={hasRequiredNativeQuestion}
+        />
       </>
     );
   }, [
     hasRequiredNativeQuestion,
     blockingPendingInteractions,
     showsPendingInteraction,
+    providers,
     thread.id,
+    thread.providerId,
   ]);
 
   const pinnedPendingInteractionNode =

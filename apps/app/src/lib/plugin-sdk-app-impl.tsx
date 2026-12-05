@@ -80,6 +80,7 @@ import {
 import { useCodeTheme } from "./plugin-code-theme";
 import { copyToClipboard } from "./clipboard";
 import { getNativeFileResolver } from "./native-files";
+import { useThreadInspector } from "@/views/thread-detail/thread-inspector-context";
 import {
   ThreadMergeBasePicker,
   useThreadGit,
@@ -130,6 +131,7 @@ export const pluginSdkAppImplementation = {
   experimental_useBranches: usePluginBranches,
   experimental_useCheckoutState: usePluginCheckoutState,
   experimental_useThreadGit: useThreadGit,
+  experimental_useThreadInspector: useThreadInspector,
   experimental_ThreadMergeBasePicker: ThreadMergeBasePicker,
   experimental_SourceCode: PluginSourceCode,
   experimental_Diff: PluginDiff,

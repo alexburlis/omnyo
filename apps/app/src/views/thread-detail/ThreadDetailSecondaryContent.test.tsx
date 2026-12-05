@@ -8,6 +8,13 @@ import {
 } from "react";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Provider as JotaiProvider, createStore } from "jotai";
+import { ThreadGitProvider, useThreadGit } from "./ThreadGitContext";
+import {
+  ThreadInspectorProvider,
+  useThreadInspector,
+} from "./thread-inspector-context";
+import { chatWidthPreferenceAtom } from "@/lib/chat-width-preference";
 import { MemoryRouter } from "react-router-dom";
 import type { PluginThreadViewProps } from "@omnyo/plugin-sdk";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -86,7 +93,8 @@ vi.mock("jotai", async (importOriginal) => {
   return {
     ...actual,
     useAtomValue: (atom: Parameters<typeof actual.useAtomValue>[0]) =>
-      secondaryPanelMockState.renderActualPanel
+      secondaryPanelMockState.renderActualPanel ||
+      atom === chatWidthPreferenceAtom
         ? actual.useAtomValue(atom)
         : 50,
   };
@@ -148,7 +156,12 @@ vi.mock(
         ),
       ThreadMetadataContent: (
         _props: ComponentProps<typeof actual.ThreadMetadataContent>,
-      ) => React.createElement("div", { "data-testid": "metadata-content" }),
+      ) =>
+        React.createElement("div", {
+          "data-testid": "metadata-content",
+          "data-git-status": useThreadGit()?.status,
+          "data-inspector-tab": useThreadInspector().activeTab,
+        }),
       hasAnyThreadMetadata: () => false,
     };
   },
@@ -376,12 +389,19 @@ function renderThreadDetail(
   hosted: boolean,
   isMetadataLoading = false,
   isConversationCollapsed = false,
+  git: ReturnType<typeof useThreadGit> = null,
 ) {
   const content = (
     <CompactViewportOverrideProvider isCompactViewport={false}>
-      <ThreadDetailSecondaryContent
-        {...createProps(isMetadataLoading, isConversationCollapsed)}
-      />
+      <ThreadGitProvider value={{ git, mergeBase: null }}>
+        <ThreadInspectorProvider
+          value={{ open: true, activeTab: "thread-info" }}
+        >
+          <ThreadDetailSecondaryContent
+            {...createProps(isMetadataLoading, isConversationCollapsed)}
+          />
+        </ThreadInspectorProvider>
+      </ThreadGitProvider>
     </CompactViewportOverrideProvider>
   );
 
@@ -429,6 +449,41 @@ afterEach(() => {
 });
 
 describe("ThreadDetailSecondaryContent", () => {
+  it("mounts Info contributions even when the thread has no built-in metadata", async () => {
+    setPluginSlotRegistrations(
+      "automations",
+      makePluginRegistrationSet({
+        threadInfoSections: [
+          { id: "schedule", component: () => <h3>Schedule</h3> },
+        ],
+      }),
+    );
+    renderThreadDetail(false);
+    expect(
+      await screen.findByTestId("metadata-content", {}, { timeout: 5_000 }),
+    ).toBeTruthy();
+    expect(screen.queryByText("No thread details available.")).toBeNull();
+  });
+  it("retains Git and inspector contexts when Info is mounted in the external split host", async () => {
+    setPluginSlotRegistrations(
+      "automations",
+      makePluginRegistrationSet({
+        threadInfoSections: [
+          { id: "schedule", component: () => <h3>Schedule</h3> },
+        ],
+      }),
+    );
+    renderThreadDetail(true, false, false, { status: "loading" });
+    await screen.findByTestId("thread-timeline-pane");
+
+    if (publishedHostedPanel === null)
+      throw new Error("Expected a published hosted panel");
+    render(<div>{publishedHostedPanel.panel}</div>);
+    const metadata = await screen.findByTestId("metadata-content");
+    expect(metadata.getAttribute("data-git-status")).toBe("loading");
+    expect(metadata.getAttribute("data-inspector-tab")).toBe("thread-info");
+  });
+
   it("publishes the hosted panel and keeps the header interactive while the main pane is collapsed", () => {
     renderThreadDetail(true, false, true);
 
@@ -447,7 +502,7 @@ describe("ThreadDetailSecondaryContent", () => {
     });
   });
 
-  it("keeps the panel's own hide control for the inline thread panel", async () => {
+  it("leaves the standalone inspector toggle in the chat header", async () => {
     secondaryPanelMockState.renderActualPanel = true;
     const { wrapper: QueryWrapper } = createQueryClientTestHarness();
     render(
@@ -467,13 +522,14 @@ describe("ThreadDetailSecondaryContent", () => {
       </QueryWrapper>,
     );
 
+    await screen.findByTestId(
+      "thread-secondary-panel-top-chrome",
+      {},
+      { timeout: 5_000 },
+    );
     expect(
-      await screen.findByRole(
-        "button",
-        { name: "Hide right panel" },
-        { timeout: 5_000 },
-      ),
-    ).not.toBeNull();
+      screen.queryByRole("button", { name: "Hide right panel" }),
+    ).toBeNull();
   });
 
   it("keeps the thread header inside the timeline column beside the panel", async () => {
@@ -738,6 +794,37 @@ describe("ThreadDetailSecondaryContent thread view slot", () => {
       within(screen.getByTestId("slot-composer")).getByTestId("footer"),
     ).toBeTruthy();
     expect(screen.getAllByTestId("footer")).toHaveLength(1);
+    expect(screen.getByTestId("footer").parentElement?.className).toContain(
+      "max-w-[var(--omnyo-chat-max-width,836px)]",
+    );
+    expect(screen.getByTestId("footer").parentElement?.className).not.toContain(
+      "760px",
+    );
+  });
+
+  it("lets a plugin replacement composer follow the owner's Full width setting", () => {
+    const store = createStore();
+    store.set(chatWidthPreferenceAtom, "full");
+    registerThreadView("canvas", ({ composer }) => <div>{composer}</div>);
+    render(
+      <JotaiProvider store={store}>
+        <MemoryRouter>
+          <DefaultPaneContextProvider
+            onRequestClose={null}
+            navigateInPane={noop}
+          >
+            <CompactViewportOverrideProvider isCompactViewport={false}>
+              <ThreadDetailSecondaryContent {...createProps()} />
+            </CompactViewportOverrideProvider>
+          </DefaultPaneContextProvider>
+        </MemoryRouter>
+      </JotaiProvider>,
+    );
+    expect(
+      screen
+        .getByTestId("footer")
+        .parentElement?.classList.contains("max-w-none"),
+    ).toBe(true);
   });
 
   it("keeps a standalone composer publishing its draft to the thread's composer host", async () => {

@@ -23,12 +23,22 @@ import {
 } from "@/components/promptbox/FollowUpPromptBox";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { sdk } from "@/lib/sdk";
 import type { PromptBoxChatMenu } from "@/components/promptbox/PromptBoxActionsMenu";
 import { MOTION_DURATION_MS, MOTION_EASE } from "@omnyo/shared-ui/motion";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 
 function render(ui: ReactElement) {
-  return renderBase(ui, { wrapper: createQueryClientTestHarness().wrapper });
+  const QueryWrapper = createQueryClientTestHarness().wrapper;
+
+  return renderBase(ui, {
+    wrapper: ({ children }) => (
+      <QueryWrapper>
+        <TooltipProvider>{children}</TooltipProvider>
+      </QueryWrapper>
+    ),
+  });
 }
 
 const mocks = vi.hoisted(() => {
@@ -1015,6 +1025,69 @@ describe("FollowUpPromptBox", () => {
     expect(screen.queryByTestId("pending-interaction")).toBeNull();
   });
 
+  it("places attached banners after the queue, ask and waiting status", () => {
+    setPluginSlotRegistrations(
+      "git",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "changes",
+            scopes: ["thread"],
+            banners: [
+              {
+                id: "tray",
+                chrome: "bare",
+                experimental_placement: "adjacent-to-composer",
+                component: () => (
+                  <div data-testid="changes-tray">View changes</div>
+                ),
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...props}
+        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+        queue={<div data-testid="queue">Message queued</div>}
+        pendingInteraction={
+          <>
+            <div data-testid="pending-ask">Which files should I keep?</div>
+            <div data-testid="waiting-line">Codex is waiting for you</div>
+          </>
+        }
+      />,
+    );
+
+    const order = [
+      ...container.querySelectorAll(
+        '[data-testid="queue"], [data-testid="pending-ask"], [data-testid="waiting-line"], [data-testid="changes-tray"], [data-testid="prompt-box"]',
+      ),
+    ].map((row) => row.getAttribute("data-testid"));
+
+    expect(order).toEqual([
+      "queue",
+      "pending-ask",
+      "waiting-line",
+      "changes-tray",
+      "prompt-box",
+    ]);
+    expect(
+      screen
+        .getByTestId("changes-tray")
+        .closest("[data-composer-banner-attached]")?.parentElement,
+    ).toBe(
+      screen
+        .getByTestId("prompt-box")
+        .closest("[data-follow-up-composer-anchor]"),
+    );
+  });
+
   it.each([
     ["main-thread", true],
     ["side-chat", false],
@@ -1689,11 +1762,14 @@ describe("FollowUpPromptBox", () => {
       const { input, output } = renderShellComposer("ls");
 
       enterTerminalMode();
+      const promptReady = createDeferredPromise<typeof promptOutput>();
       output.mockResolvedValueOnce({ ...promptOutput, chunks: [] });
+      output.mockReturnValueOnce(promptReady.promise);
       fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-      await waitFor(() => expect(output).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(output).toHaveBeenCalledTimes(2));
       expect(input).not.toHaveBeenCalled();
+      promptReady.resolve(promptOutput);
 
       await waitFor(() =>
         expect(input).toHaveBeenCalledWith({

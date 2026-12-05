@@ -75,13 +75,11 @@ import {
   BROWSER_SIDEBAR_TRIGGER_INSET_CLASS,
   CHROME_ROW_CLASS,
   getOmnyoDesktopInfo,
-  MACOS_APP_REGION_NO_DRAG_CLASS,
   MACOS_CHROME_CONTROL_AXIS_CLASS,
   MACOS_CHROME_CONTROL_NO_DRAG_CLASS,
   MACOS_TRAFFIC_LIGHT_RESERVE_OFFSET_CLASS,
   MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS,
   MACOS_WINDOW_DRAG_CLASS,
-  MACOS_WINDOW_NO_DRAG_CLASS,
   shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
@@ -111,11 +109,7 @@ import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useFaviconBadge } from "@/lib/favicon-color-preference";
 import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
 import { AppShellFrame } from "./AppShellFrame";
-import { WindowRightPanelToggle } from "./WindowRightPanelToggle";
-import {
-  WindowTitleBarSlotsContext,
-  type WindowTitleBarSlots,
-} from "./window-title-bar-slots";
+
 import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { ScopedProjectTitle } from "@/components/sidebar/ScopedProject";
@@ -294,16 +288,9 @@ function resetSidebarResizeDocumentState(): void {
   document.body.classList.remove("sidebar-resizing");
 }
 
-interface WindowTitleBarSlotSetters {
-  setPageTitle: (element: HTMLElement | null) => void;
-  setPageActions: (element: HTMLElement | null) => void;
-  setCompanionToolbar: (element: HTMLElement | null) => void;
-}
-
 interface SidebarTriggerOverlayProps {
   hostsPageChrome: boolean;
   reserveMacosTrafficLights: boolean;
-  slotSetters: WindowTitleBarSlotSetters;
   usesDesktopChrome: boolean;
 }
 
@@ -330,7 +317,6 @@ function TitleBarShortcutHints({
 function SidebarTriggerOverlay({
   hostsPageChrome,
   reserveMacosTrafficLights,
-  slotSetters,
   usesDesktopChrome,
 }: SidebarTriggerOverlayProps) {
   const isCompactViewport = useIsCompactViewport();
@@ -389,17 +375,7 @@ function SidebarTriggerOverlay({
             <SidebarHistoryNavigationControls showShortcutHints={false} />
             <TitleBarShortcutHints sidebarShortcut={shortcut} />
           </div>
-          {hostsPageChrome ? (
-            <div
-              ref={slotSetters.setPageTitle}
-              data-testid="app-title-bar-page-chrome"
-              className={cn(
-                "ml-3 flex min-w-0 flex-1 items-center [contain:inline-size]",
-                MACOS_CHROME_CONTROL_AXIS_CLASS,
-                isShortcutModifierHeld && "invisible",
-              )}
-            />
-          ) : (
+          {hostsPageChrome ? null : (
             <nav
               aria-label="Breadcrumb"
               data-testid="app-top-rail-breadcrumbs"
@@ -419,47 +395,9 @@ function SidebarTriggerOverlay({
             MACOS_CHROME_CONTROL_AXIS_CLASS,
           )}
         >
-          <div
-            ref={slotSetters.setCompanionToolbar}
-            data-testid="app-title-bar-companion-toolbar"
-            className={cn(
-              "flex min-w-0 items-center gap-2 empty:hidden",
-              MACOS_APP_REGION_NO_DRAG_CLASS,
-            )}
-          />
           <PluginTitleBarCenter />
         </div>
-        <div className="col-start-3 flex min-w-0 items-center justify-end gap-1 pr-[calc(var(--omnyo-sidebar-rail-padding)_-_2px)]">
-          {hostsPageChrome ? (
-            <div
-              className={cn(
-                "flex items-center",
-                MACOS_CHROME_CONTROL_AXIS_CLASS,
-                isShortcutModifierHeld && "invisible",
-              )}
-            >
-              <div
-                ref={slotSetters.setPageActions}
-                data-testid="app-title-bar-page-actions"
-                className="peer flex items-center empty:hidden"
-              />
-              <span
-                aria-hidden
-                data-title-bar-divider=""
-                className="mx-1.5 h-4 w-px bg-border peer-empty:hidden"
-              />
-            </div>
-          ) : null}
-          <div
-            data-title-bar-view-toggles=""
-            className={cn(
-              "flex items-center gap-1 empty:hidden",
-              MACOS_CHROME_CONTROL_AXIS_CLASS,
-            )}
-          >
-            <WindowRightPanelToggle className={MACOS_WINDOW_NO_DRAG_CLASS} />
-          </div>
-        </div>
+        <div className="col-start-3" />
       </div>
     );
   }
@@ -875,33 +813,6 @@ export function AppLayout({ children }: AppLayoutProps) {
         })
       : null;
 
-  const [titleBarPageTitle, setTitleBarPageTitle] =
-    useState<HTMLElement | null>(null);
-
-  const [titleBarPageActions, setTitleBarPageActions] =
-    useState<HTMLElement | null>(null);
-
-  const [titleBarCompanionToolbar, setTitleBarCompanionToolbar] =
-    useState<HTMLElement | null>(null);
-
-  const titleBarSlots = useMemo<WindowTitleBarSlots>(
-    () => ({
-      pageTitle: titleBarPageTitle,
-      pageActions: titleBarPageActions,
-      companionToolbar: titleBarCompanionToolbar,
-    }),
-    [titleBarCompanionToolbar, titleBarPageActions, titleBarPageTitle],
-  );
-
-  const titleBarSlotSetters = useMemo<WindowTitleBarSlotSetters>(
-    () => ({
-      setPageTitle: setTitleBarPageTitle,
-      setPageActions: setTitleBarPageActions,
-      setCompanionToolbar: setTitleBarCompanionToolbar,
-    }),
-    [],
-  );
-
   const [isSidebarResizing, setIsSidebarResizing] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
@@ -1149,64 +1060,61 @@ export function AppLayout({ children }: AppLayoutProps) {
           <ActionHistoryProvider>
             <ThreadActionsProvider>
               <SidebarStateBridge framed usesDesktopChrome={usesDesktopChrome}>
-                <WindowTitleBarSlotsContext.Provider value={titleBarSlots}>
-                  {canonicalThreadRoutePath !== null ? (
-                    <Navigate
-                      to={{
-                        pathname: canonicalThreadRoutePath,
-                        search: location.search,
-                        hash: location.hash,
-                      }}
-                      replace
-                    />
-                  ) : null}
-                  {backToAppRoutePath !== null && !isSidebarResizing ? (
-                    <BackToAppCommandHandler routePath={backToAppRoutePath} />
-                  ) : null}
-                  <HistoryCommandHandlers />
-                  <ActionHistoryCommandHandlers />
-                  <AppShellFrame
-                    mode={
-                      isGlobalSettingsView
-                        ? "settings"
-                        : isPluginsWorkspace
-                          ? "plugins"
-                          : "app"
-                    }
-                    pluginSidebar={activePluginSidebar}
-                    onResizeMouseDown={handleResizeMouseDown}
-                    isResizing={isSidebarResizing}
-                    settingsToggleRoutePath={
-                      isGlobalSettingsView ? appRoutePath : settingsRoutePath
-                    }
-                  >
-                    <div
-                      ref={setContentShell}
-                      data-testid="app-layout-content-shell"
-                      data-app-content-shell=""
-                      className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                    >
-                      {showHeader ? (
-                        <AppHeader
-                          usesDesktopChrome={usesDesktopChrome}
-                          usesProjectChromeStyle={isRootView || isArchivedView}
-                          projectId={projectId}
-                          project={project}
-                          meta={meta}
-                        />
-                      ) : null}
-                      <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                        {children}
-                      </main>
-                    </div>
-                  </AppShellFrame>
-                  <SidebarTriggerOverlay
-                    hostsPageChrome={isThreadView || pluginPanelMatch !== null}
-                    reserveMacosTrafficLights={reserveMacosTrafficLights}
-                    slotSetters={titleBarSlotSetters}
-                    usesDesktopChrome={usesDesktopChrome}
+                {canonicalThreadRoutePath !== null ? (
+                  <Navigate
+                    to={{
+                      pathname: canonicalThreadRoutePath,
+                      search: location.search,
+                      hash: location.hash,
+                    }}
+                    replace
                   />
-                </WindowTitleBarSlotsContext.Provider>
+                ) : null}
+                {backToAppRoutePath !== null && !isSidebarResizing ? (
+                  <BackToAppCommandHandler routePath={backToAppRoutePath} />
+                ) : null}
+                <HistoryCommandHandlers />
+                <ActionHistoryCommandHandlers />
+                <AppShellFrame
+                  mode={
+                    isGlobalSettingsView
+                      ? "settings"
+                      : isPluginsWorkspace
+                        ? "plugins"
+                        : "app"
+                  }
+                  pluginSidebar={activePluginSidebar}
+                  onResizeMouseDown={handleResizeMouseDown}
+                  isResizing={isSidebarResizing}
+                  settingsToggleRoutePath={
+                    isGlobalSettingsView ? appRoutePath : settingsRoutePath
+                  }
+                >
+                  <div
+                    ref={setContentShell}
+                    data-testid="app-layout-content-shell"
+                    data-app-content-shell=""
+                    className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
+                  >
+                    {showHeader ? (
+                      <AppHeader
+                        usesDesktopChrome={usesDesktopChrome}
+                        usesProjectChromeStyle={isRootView || isArchivedView}
+                        projectId={projectId}
+                        project={project}
+                        meta={meta}
+                      />
+                    ) : null}
+                    <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                      {children}
+                    </main>
+                  </div>
+                </AppShellFrame>
+                <SidebarTriggerOverlay
+                  hostsPageChrome={isThreadView || pluginPanelMatch !== null}
+                  reserveMacosTrafficLights={reserveMacosTrafficLights}
+                  usesDesktopChrome={usesDesktopChrome}
+                />
               </SidebarStateBridge>
               <PluginAppOverlays />
               <IframeDragGuardOverlay

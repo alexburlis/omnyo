@@ -103,9 +103,9 @@ whether one attention-availability flag would serve plugins better.
 `ComposerCustomization.banners[].experimental_placement` accepts only
 `"adjacent-to-composer"`. Such banners render after the host's own banners and
 every default-placement plugin banner, so they sit directly above the editor;
-among themselves they keep the existing plugin registration order. The message
-queue is the one exception: its tray is fused to the editor, so adjacent banners
-sit above it while messages are queued. They share
+among themselves they keep the existing plugin registration order. In a follow-up
+composer, the queue, pending ask and waiting status appear above the adjacent
+row, which attaches to the editor. Adjacent banners share
 one wrapping flex row, so each banner's root element sizes itself: a compact
 chip keeps its content width, a status line grows, and a banner that needs the
 whole width sets a full flex basis. The row is hidden while every adjacent
@@ -115,10 +115,25 @@ position and order. Any other value rejects that banner entry during
 registration. Core's `ComposerBannersSlot` applies the rule for every composer
 through the shared `resolveComposerBanners` result, regardless of the owner's
 `ownerPlacement`. Glance is the visible caller; Composer Predictions mounts an
-empty adjacent banner only to publish its composer suggestion.
-Stabilization requires deciding whether more placements are needed, whether
-the host should own chip sizing instead of each banner root, and whether
-pending-interaction rows should sit above or below adjacent banners.
+empty adjacent banner only to publish its composer suggestion. Git uses the
+attached row for its changes tray. Before stabilization, decide whether
+additional placements are needed and who owns chip sizing.
+
+## Thread inspector
+
+`experimental_useThreadInspector()` returns the open state and active tab for the
+calling thread's pane. The built-in Info and Diff views report `thread-info`
+and `git-diff`. Closed or outside-thread contexts report
+`{ open: false, activeTab: null }`. Git hides the changes tray while Info is open.
+The frontend test harness accepts a `threadInspector` fixture.
+
+`app.slots.experimental_threadInfoSection({ id, order, component })` mounts an
+Info section after Changes with `threadId` and `projectId` props. Lower
+`order` values render first. Plugins can return null when their data is
+absent. Automations contributes Schedule for linked threads.
+
+Before stabilization, review the active tab identifier contract and ordering
+needs across plugins.
 
 ## Composer suggestions
 
@@ -4023,8 +4038,7 @@ reimplementing it, and `indicatorLabel` carries the matching accessible string.
 **Kept experimental (2026-08-22).** zero consumers; item 1 (merging behind one registration with `api.ui.registerThreadAction`) is cheapest to decide before the first one.
 
 **What it does.** Renders a plugin component in the thread's header controls.
-For a single pane on a wide window those controls sit in the window title
-bar's right cluster; split panes keep a header row in each pane. Phone-width
+Each wide pane renders the controls in its in-card header row. Phone-width
 layouts (under 768px) do not mount it: their header holds only the title, the
 one thread menu and the right-panel toggle, so a plugin registers an
 `experimental_threadAction` for anything that must stay reachable there. The frontend sibling of the backend `api.ui.registerThreadAction`,
@@ -4032,9 +4046,9 @@ which renders a host-owned button and runs server-side: use that one for "do a
 thing", and this one when the control must draw live state (a count, a
 cluster, a status).
 
-The host places it first in the controls, before the open-in-editor button.
-In the title bar, the right-panel toggle follows; in
-a pane row, maximize and close follow. Windows narrower than 1024px move the
+The control follows the thread companion toolbar and precedes the
+open-in-editor button. The menu and inspector toggle follow. Split panes
+also retain maximize and close. Windows narrower than 1024px move the
 open-in-editor button into the thread menu. It mounts once per visible thread,
 each with that thread's `threadId`. A crash removes just that control and
 leaves the rest of the header working. `isCompactViewport` is true on coarse
@@ -4069,14 +4083,11 @@ shrink`, `overflow-x: clip`, vertical overflow stays visible) before the
    plugin controls is cut at their edges. Decide whether the host should
    require a portal.
 6. **Other headers.** Plugin panels: decided (2026-11-21): they do not need
-   this slot. A navPanel's own `headerContent` already renders in the same
-   title bar actions region on a single wide pane, and in the page's header
-   row in split panes and below 768px. Still open: whether the compose screen
+   this slot. A nav panel's own `headerContent` renders in the page's
+   header row. Still open: whether the compose screen
    and the workspace header need the same slot, or stay host-only.
-7. **Title bar placement.** In a single wide pane the controls share the window
-   title bar with the thread title and the center column. Confirm the title
-   still truncates first with several plugins, and whether the 1024px overflow
-   breakpoint should measure the bar instead.
+7. **Header placement.** Confirm the in-card row preserves the title and menu
+   with multiple installed controls and at narrow split widths.
 
 ### Note on `experimental_threadHeaderAction` crash isolation
 

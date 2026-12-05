@@ -87,6 +87,7 @@ import {
   type BranchPickerProps,
   type CheckoutState,
   type ExperimentalThreadGit,
+  type ExperimentalThreadInspectorState,
   type ExperimentalThreadMergeBasePickerProps,
   type ExperimentalPermissionModePickerProps,
   type ExperimentalProviderModelPickerProps,
@@ -315,6 +316,7 @@ interface SlotEnv {
   branchesState: BranchesState;
   checkoutState: CheckoutState;
   threadGit: ExperimentalThreadGit | null;
+  threadInspector: ExperimentalThreadInspectorState;
 }
 
 /**
@@ -1668,6 +1670,10 @@ const testPluginSdkApp = {
     "experimental_useThreadGit",
     "threadGit",
   ),
+  experimental_useThreadInspector: slotPropHook(
+    "experimental_useThreadInspector",
+    "threadInspector",
+  ),
   experimental_ThreadMergeBasePicker: TestThreadMergeBasePicker,
   experimental_SourceCode: TestSourceCode,
   experimental_Diff: TestDiff,
@@ -2277,6 +2283,8 @@ export interface RenderSlotOptions<
    * renders a button with `data-testid="Omnyo-thread-merge-base-picker"`.
    */
   threadGit?: ExperimentalThreadGit | null;
+  /** Inspector state reported to the plugin in this slot. */
+  threadInspector?: ExperimentalThreadInspectorState;
   /**
    * Pull requests `experimental_useSidebarThreadPullRequest()` reports, keyed
    * by thread id. Omitted → every thread reports none.
@@ -3129,6 +3137,10 @@ export function renderSlot<
       ...options.checkoutState,
     },
     threadGit: options.threadGit ?? null,
+    threadInspector: options.threadInspector ?? {
+      open: false,
+      activeTab: null,
+    },
   };
 
   const releaseComposerOwnership = (): void => {

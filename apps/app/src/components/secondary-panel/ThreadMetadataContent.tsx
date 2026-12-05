@@ -1,3 +1,5 @@
+import { ThreadInfoSections } from "@/components/plugin/ThreadInfoSections";
+import { useThreadGit } from "@/views/thread-detail/ThreadGitContext";
 import { EnvironmentProviderIcon } from "@/components/plugin/EnvironmentProviderIcon";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { UncommittedChangesSection } from "./info/ChangesSection";
@@ -972,82 +974,136 @@ export function ThreadMetadataContent(props: ThreadMetadataContentProps) {
   const isHostActive =
     environment === null || environment.hostLifecycle === "active";
 
+  const git = useThreadGit();
+  const readyGit = git?.status === "ready" ? git : null;
+  const projectName = useProjectDisplayName(projectId);
+
+  const hasFacts = Boolean(
+    projectName ||
+    thread.parentThreadId ||
+    canAssignToParent ||
+    canTakeOverThread ||
+    environment ||
+    environmentProvisioningFailure ||
+    pullRequest ||
+    thread.archivedAt != null ||
+    (isHostActive &&
+      (workspaceStatus ||
+        shouldShowWorkspaceStatus(props) ||
+        resolveDisplayedMergeBaseBranch(
+          selectedMergeBaseBranch,
+          workspaceStatus,
+        ))),
+  );
+
   return (
     <ThreadMetadataCard>
       <div className="flex min-w-0 flex-col divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child:not(:only-child)]:pb-0 [&>*:only-child]:border-b [&>*:only-child]:border-border">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <ParentSelectorRow
-            thread={thread}
-            projectId={projectId}
-            parentThreadProjectId={parentThreadProjectId}
-            parentThreadDisplayName={parentThreadDisplayName}
-            parentThreads={parentThreads}
-            canAssignToParent={canAssignToParent}
-            canTakeOverThread={canTakeOverThread}
-            isLoadingParentThreads={isLoadingParentThreads}
-            isParentThreadsError={isParentThreadsError}
-            updateThreadPending={updateThreadPending}
-            onAssignParent={onAssignParent}
-            onParentSelectorOpenChange={onParentSelectorOpenChange}
-            onRetryParentThreads={onRetryParentThreads}
-          />
-          <ProjectRow projectId={projectId} />
-          <EnvironmentRow
-            thread={thread}
-            environment={environment}
-            environmentDisplayHost={environmentDisplayHost}
-          />
-          <EnvironmentProvisioningFailureRow
-            failed={environmentProvisioningFailure}
-          />
-          <WorkspacePathRow environment={environment} />
-          {isHostActive ? (
-            <>
-              <BranchRow workspaceStatus={workspaceStatus} />
-              <MergeBaseRow
-                workspaceStatus={workspaceStatus}
-                selectedMergeBaseBranch={selectedMergeBaseBranch}
-                mergeBaseBranchRef={mergeBaseBranchRef}
-                mergeBaseBranchOptions={mergeBaseBranchOptions}
-                mergeBaseRemoteBranchOptions={mergeBaseRemoteBranchOptions}
-                isLoadingMergeBaseBranchOptions={
-                  isLoadingMergeBaseBranchOptions
-                }
-                onMergeBaseBranchChange={onMergeBaseBranchChange}
-                onMergeBasePickerOpenChange={onMergeBasePickerOpenChange}
-                onMergeBaseBranchSearchQueryChange={
-                  onMergeBaseBranchSearchQueryChange
-                }
-              />
-              <GitStatusRow
-                thread={thread}
-                environment={environment}
-                workspaceStatus={workspaceStatus}
-                workspaceStatusError={workspaceStatusError}
-                workspaceUnavailable={workspaceUnavailable}
-              />
-            </>
-          ) : null}
-          <PullRequestRow pullRequest={pullRequest} />
-          <ArchivedRow thread={thread} />
-        </div>
-        <ChildThreadsSection thread={thread} />
-        <ForksSection thread={thread} />
-        {isHostActive ? (
-          <>
+        {isHostActive && workspaceStatus !== undefined ? (
+          <section
+            data-testid="thread-info-changes"
+            className="flex min-w-0 flex-col gap-3"
+            aria-label="Changes"
+          >
+            <h3 className="m-0 text-[12px] font-medium text-subtle-foreground">
+              Changes
+            </h3>
+            <UncommittedChangesSection
+              workspaceStatus={workspaceStatus}
+              onChangedFileClick={onChangedFileClick}
+              onOpenChangedFile={onOpenChangedFile}
+            />
             <CommitsSection
               workspaceStatus={workspaceStatus}
               onCommitClick={onCommitClick}
               onChangedFileClick={onChangedFileClick}
               onOpenChangedFile={onOpenChangedFile}
             />
-            <UncommittedChangesSection
-              workspaceStatus={workspaceStatus}
-              onChangedFileClick={onChangedFileClick}
-              onOpenChangedFile={onOpenChangedFile}
-            />
-          </>
+            {readyGit ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={readyGit.openDiffPanel}
+                >
+                  View changes
+                </Button>
+                {readyGit.commit ? (
+                  <Button variant="outline" size="sm" onClick={readyGit.commit}>
+                    Ask chat to commit
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
         ) : null}
+        <ThreadInfoSections threadId={thread.id} projectId={thread.projectId} />
+        {hasFacts ? (
+          <section
+            aria-label="Details"
+            className="flex min-w-0 flex-col gap-1.5"
+          >
+            <h3 className="m-0 text-[12px] font-medium text-subtle-foreground">
+              Details
+            </h3>
+            <ParentSelectorRow
+              thread={thread}
+              projectId={projectId}
+              parentThreadProjectId={parentThreadProjectId}
+              parentThreadDisplayName={parentThreadDisplayName}
+              parentThreads={parentThreads}
+              canAssignToParent={canAssignToParent}
+              canTakeOverThread={canTakeOverThread}
+              isLoadingParentThreads={isLoadingParentThreads}
+              isParentThreadsError={isParentThreadsError}
+              updateThreadPending={updateThreadPending}
+              onAssignParent={onAssignParent}
+              onParentSelectorOpenChange={onParentSelectorOpenChange}
+              onRetryParentThreads={onRetryParentThreads}
+            />
+            <ProjectRow projectId={projectId} />
+            <EnvironmentRow
+              thread={thread}
+              environment={environment}
+              environmentDisplayHost={environmentDisplayHost}
+            />
+            <EnvironmentProvisioningFailureRow
+              failed={environmentProvisioningFailure}
+            />
+            <WorkspacePathRow environment={environment} />
+            {isHostActive ? (
+              <>
+                <BranchRow workspaceStatus={workspaceStatus} />
+                <MergeBaseRow
+                  workspaceStatus={workspaceStatus}
+                  selectedMergeBaseBranch={selectedMergeBaseBranch}
+                  mergeBaseBranchRef={mergeBaseBranchRef}
+                  mergeBaseBranchOptions={mergeBaseBranchOptions}
+                  mergeBaseRemoteBranchOptions={mergeBaseRemoteBranchOptions}
+                  isLoadingMergeBaseBranchOptions={
+                    isLoadingMergeBaseBranchOptions
+                  }
+                  onMergeBaseBranchChange={onMergeBaseBranchChange}
+                  onMergeBasePickerOpenChange={onMergeBasePickerOpenChange}
+                  onMergeBaseBranchSearchQueryChange={
+                    onMergeBaseBranchSearchQueryChange
+                  }
+                />
+                <GitStatusRow
+                  thread={thread}
+                  environment={environment}
+                  workspaceStatus={workspaceStatus}
+                  workspaceStatusError={workspaceStatusError}
+                  workspaceUnavailable={workspaceUnavailable}
+                />
+              </>
+            ) : null}
+            <PullRequestRow pullRequest={pullRequest} />
+            <ArchivedRow thread={thread} />
+          </section>
+        ) : null}
+        <ChildThreadsSection thread={thread} />
+        <ForksSection thread={thread} />
         {storage ? <ThreadStorageSection {...storage} /> : null}
       </div>
     </ThreadMetadataCard>

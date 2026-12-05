@@ -103,6 +103,7 @@ function createTestRenderableTab(
 }
 
 function renderPanel(args: {
+  appearance?: "sidebar" | "inspector";
   isConversationCollapsed: boolean;
   onToggleConversationCollapse: () => void;
   renderAsDrawer?: boolean;
@@ -1316,4 +1317,48 @@ it("ignores tab navigation while chat maximize suppresses the panel and resumes 
   rerender(view(false));
   fireEvent.click(button);
   expect(onSelect).toHaveBeenCalledOnce();
+});
+
+describe("ThreadSecondaryPanel card inspector", () => {
+  it("uses the full card height, a 48px header and the card fill without window drag chrome", () => {
+    const { container } = renderPanel({
+      appearance: "inspector",
+      isConversationCollapsed: false,
+      onToggleConversationCollapse: noop,
+    });
+
+    const inspector = container.querySelector("[data-thread-inspector]");
+    expect(inspector?.classList.contains("h-full")).toBe(true);
+    expect(inspector?.classList.contains("bg-background")).toBe(true);
+    expect(inspector?.classList.contains("border-(--card-edge)")).toBe(true);
+    const chrome = screen.getByTestId("thread-secondary-panel-top-chrome");
+    expect(chrome.classList.contains("h-12")).toBe(true);
+    expect(chrome.className).not.toContain("app-region:drag");
+    expect(chrome.parentElement?.classList.contains("bg-background")).toBe(
+      true,
+    );
+    expect(
+      chrome.parentElement?.nextElementSibling?.classList.contains(
+        "bg-background",
+      ),
+    ).toBe(true);
+  });
+  it("keeps the compact panel presentation and its hide control", () => {
+    const { container } = renderPanel({
+      appearance: "inspector",
+      renderAsDrawer: true,
+      isConversationCollapsed: false,
+      onToggleConversationCollapse: noop,
+    });
+
+    expect(container.querySelector("[data-thread-inspector]")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Hide right panel" }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByTestId("thread-secondary-panel-top-chrome")
+        .classList.contains("h-12"),
+    ).toBe(false);
+  });
 });

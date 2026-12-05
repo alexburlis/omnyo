@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
+import type { ComponentProps } from "react";
 import * as pluginSdkApp from "@omnyo/plugin-sdk/app";
 import {
   type PluginApi,
@@ -11,6 +12,7 @@ import {
   type ExperimentalTitleBarCenterProps,
   type ExperimentalSidebarEntryRegistration,
   type ExperimentalThreadCompanionProps,
+  type ExperimentalThreadInfoSectionRegistration,
   type PluginAppBuilder,
   type PluginAppSlots,
   type PluginContentScriptContext,
@@ -311,6 +313,9 @@ type SlotPropsByName = {
   sidebarFooterAction: PluginSidebarFooterActionProps;
   experimental_threadList: PluginThreadListProps;
   experimental_threadHeaderAction: PluginThreadHeaderActionProps;
+  experimental_threadInfoSection: ComponentProps<
+    ExperimentalThreadInfoSectionRegistration["component"]
+  >;
   experimental_threadCompanion: ExperimentalThreadCompanionProps;
   experimental_threadView: PluginThreadViewProps;
   experimental_threadAction: PluginThreadActionItemInput<unknown>;
@@ -422,6 +427,7 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "projectId",
     "isCompactViewport",
   ],
+  experimental_threadInfoSection: ["threadId", "projectId"],
   experimental_threadCompanion: ["threadId", "projectId", "placement"],
   experimental_threadView: [
     "threadId",

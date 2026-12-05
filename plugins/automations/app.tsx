@@ -5,6 +5,7 @@ import {
   WorkflowSetupReturn,
 } from "./workflow-panel";
 import { composerCustomization, CREATE_AUTOMATION_PROMPT } from "./composer";
+import { ThreadAutomationSchedule } from "./thread-automation-schedule";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -1297,6 +1298,10 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
 
 export default definePluginApp((app) => {
   app.composer.customize(composerCustomization);
+  app.slots.experimental_threadInfoSection({
+    id: "schedule",
+    component: ThreadAutomationSchedule,
+  });
   app.slots.settingsSection({
     id: "workflow-setup-return",
     component: WorkflowSetupReturn,

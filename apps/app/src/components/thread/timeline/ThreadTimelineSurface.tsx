@@ -54,6 +54,7 @@ export interface HostConnectionNotice {
 
 export interface ThreadTimelineSurfaceProps {
   completion?: ThreadTimelineRowsProps["completion"];
+  displayedPendingInteractions?: ThreadTimelineRowsProps["displayedPendingInteractions"];
   activeThinking: ActiveThinking | null;
   canSpawnChild?: boolean;
   contextBoundarySeq: number | null;
@@ -144,6 +145,7 @@ function useTimelineRowsWithPendingStop(
 export function ThreadTimelineSurface({
   completion,
   activeThinking,
+  displayedPendingInteractions,
   canSpawnChild,
   contextBoundarySeq,
   hasPagedHistory = false,
@@ -304,6 +306,7 @@ export function ThreadTimelineSurface({
                   hasOlderTimelineRows={hasOlderTimelineRows}
                   isLoadingOlderTimelineRows={isLoadingOlderTimelineRows}
                   onLoadOlderRows={onLoadOlderRows}
+                  displayedPendingInteractions={displayedPendingInteractions}
                   timelineRows={timelineRowsWithPendingStop}
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}

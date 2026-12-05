@@ -340,6 +340,8 @@ Read the installed declarations for exact current signatures.
 - `PluginThreadEventPayloads`
 - `PluginThreadHeaderActionProps`
 - `PluginThreadHeaderActionRegistration`
+- `ExperimentalThreadInspectorState`
+- `ExperimentalThreadInfoSectionRegistration`
 - `PluginThreadListProps`
 - `PluginThreadListRegistration`
 - `PluginThreadPanelActionContext`

@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExperimentalThreadGit,
   ExperimentalThreadGitFile,
+  ExperimentalThreadInspectorState,
 } from "@omnyo/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 const app = await loadPluginApp(() => import("./app"));
 
@@ -70,23 +72,31 @@ function readyGit(overrides: Partial<ReadyGit> = {}): ReadyGit {
 
 function renderControl(
   threadGit: ExperimentalThreadGit | null,
-  isCompactViewport = false,
+  threadInspector?: ExperimentalThreadInspectorState,
 ) {
+  const Tray = app.composerCustomizations[0]!.banners![0]!.component;
+
   return renderSlot(
-    app.threadHeaderActions[0]!,
-    { threadId: "thr_1", projectId: "proj_1", isCompactViewport },
-    { threadGit },
+    { component: TooltipProvider },
+    { children: <Tray /> },
+    { threadGit, threadInspector },
   );
 }
 
 function openPopover(slot: ReturnType<typeof renderControl>) {
-  fireEvent.click(slot.getByRole("button", { name: /^Git: / }));
+  fireEvent.click(slot.getByRole("button", { name: /files? changed/ }));
 }
 
-describe("Git header control", () => {
-  it("registers one thread header action", () => {
-    expect(app.threadHeaderActions.map((action) => action.title)).toEqual([
-      "Git",
+describe("Git changes tray", () => {
+  it("registers an attached, bare banner for thread composers", () => {
+    expect(app.threadHeaderActions).toEqual([]);
+    expect(app.composerCustomizations).toMatchObject([
+      {
+        scopes: ["thread"],
+        banners: [
+          { chrome: "bare", experimental_placement: "adjacent-to-composer" },
+        ],
+      },
     ]);
   });
 
@@ -97,22 +107,31 @@ describe("Git header control", () => {
     expect(slot.queryByRole("status")).toBeNull();
   });
 
-  it("shows a loading placeholder before the first status", () => {
+  it("waits for confirmed workspace changes before showing the tray", () => {
     const slot = renderControl({ status: "loading" });
 
-    expect(slot.getByRole("status", { name: "Git: loading" })).toBeTruthy();
+    expect(slot.queryByRole("button")).toBeNull();
   });
 
-  it("summarises a dirty branch in the trigger and keeps the commit request one click away", () => {
+  it("hides only while the inspector is open on Info", () => {
+    const git = readyGit();
+    const info = renderControl(git, { open: true, activeTab: "thread-info" });
+    expect(info.queryByRole("button")).toBeNull();
+    cleanup();
+
+    const diff = renderControl(git, { open: true, activeTab: "git-diff" });
+    expect(diff.getByRole("button", { name: "View changes" })).toBeTruthy();
+  });
+
+  it("counts all uncommitted files and offers both direct actions", () => {
     const git = readyGit();
     const slot = renderControl(git);
 
-    const trigger = slot.getByRole("button", {
-      name: "Git: feature/x, 2 changed files, 1 new file, 1 commit ahead of main",
-    });
+    const trigger = slot.getByRole("button", { name: /3 files changed/ });
+    expect(trigger.textContent).toBe("3 files changed+1,219 −88");
 
-    expect(trigger.textContent).toBe("x+1,200 −88");
-
+    fireEvent.click(slot.getByRole("button", { name: "View changes" }));
+    expect(git.openDiffPanel).toHaveBeenCalledTimes(1);
     fireEvent.click(slot.getByRole("button", { name: "Ask chat to commit" }));
     expect(git.commit).toHaveBeenCalledTimes(1);
   });
@@ -191,7 +210,7 @@ describe("Git header control", () => {
     expect(git.openDiffPanel).toHaveBeenCalledTimes(1);
   });
 
-  it("reports a clean branch that is up to date", () => {
+  it("hides for a clean branch without an open pull request", () => {
     const slot = renderControl(
       readyGit({
         workingTree: {
@@ -218,27 +237,15 @@ describe("Git header control", () => {
       }),
     );
 
-    expect(
-      slot.queryByRole("button", { name: "Ask chat to commit" }),
-    ).toBeNull();
-    openPopover(slot);
-    expect(slot.getByText("Working tree clean")).toBeTruthy();
-    expect(slot.getByText("Up to date with main")).toBeTruthy();
-    expect(
-      slot.queryByRole("button", { name: "Ask chat to commit…" }),
-    ).toBeNull();
+    expect(slot.queryByRole("button")).toBeNull();
   });
 
-  it("moves Commit into the panel on a compact viewport", () => {
-    const git = readyGit();
-    const slot = renderControl(git, true);
-
+  it("omits commit when the host cannot ask the thread to commit", () => {
+    const slot = renderControl(readyGit({ commit: null }));
+    expect(slot.getByRole("button", { name: "View changes" })).toBeTruthy();
     expect(
       slot.queryByRole("button", { name: "Ask chat to commit" }),
     ).toBeNull();
-    openPopover(slot);
-    fireEvent.click(slot.getByRole("button", { name: "Ask chat to commit…" }));
-    expect(git.commit).toHaveBeenCalledTimes(1);
   });
 
   it("merges the pull request with the thread's merge method", () => {
@@ -269,8 +276,11 @@ describe("Git header control", () => {
     );
 
     expect(
-      slot.getByRole("button", { name: /pull request #12 ready to merge$/ }),
-    ).toBeTruthy();
+      slot.getByRole("link", { name: "View PR #12" }).getAttribute("href"),
+    ).toBe("https://github.com/acme/app/pull/12");
+    expect(
+      slot.queryByRole("button", { name: "Ask chat to commit" }),
+    ).toBeNull();
     openPopover(slot);
     expect(slot.getByText("Ready to merge")).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Squash" }));

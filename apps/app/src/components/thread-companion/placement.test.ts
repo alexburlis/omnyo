@@ -34,7 +34,16 @@ describe("asideFitsBesideChat", () => {
   ])(
     "width=$paneWidth previouslyFits=$previouslyFits -> $fits",
     ({ paneWidth, previouslyFits, fits }) => {
-      expect(asideFitsBesideChat(paneWidth, previouslyFits)).toBe(fits);
+      expect(asideFitsBesideChat(paneWidth, previouslyFits, 760)).toBe(fits);
     },
   );
+});
+
+it("sizes the aside against the saved chat width and excludes full width", () => {
+  expect(asideFitsBesideChat(1587, false, 836)).toBe(false);
+  expect(asideFitsBesideChat(1588, false, 836)).toBe(true);
+  expect(asideFitsBesideChat(1539, true, 836)).toBe(false);
+  expect(asideFitsBesideChat(1540, true, 836)).toBe(true);
+  expect(asideFitsBesideChat(1872, false, 1120)).toBe(true);
+  expect(asideFitsBesideChat(3000, true, "full")).toBe(false);
 });

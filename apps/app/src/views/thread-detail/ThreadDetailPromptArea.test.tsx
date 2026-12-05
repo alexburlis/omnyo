@@ -680,7 +680,7 @@ vi.mock("@/hooks/useThreadCreationOptions", async () => {
         catalogModelOptions: [],
         executionInputSources: mocks.executionInputSources,
         executionOptionsRouting: { hostId: "host_1" },
-        providers: [],
+        providers: [{ id: "codex", displayName: "Codex" }],
         hasMultipleProviders: true,
         isLoadingModels: false,
         modelCatalogIsSettled: true,
@@ -2292,6 +2292,7 @@ describe("ThreadDetailPromptArea", () => {
     });
 
     expect(screen.getByText("Pending interaction")).toBeTruthy();
+    expect(screen.queryByText(/is waiting for you/u)).toBeNull();
   });
 
   it("keeps plugin banners mounted while pending interaction suspends editor regions", () => {
@@ -2332,6 +2333,9 @@ describe("ThreadDetailPromptArea", () => {
     renderPromptArea({ pendingInteractions: [makePendingInteraction()] });
 
     expect(screen.getByText("Persistent plugin banner")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(
+      "Codex is waiting for you",
+    );
     expect(screen.queryByRole("button", { name: "Editor action" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt actions" })).toBeNull();
     expect(document.querySelector(".pending-rule")).toBeNull();

@@ -75,7 +75,7 @@ export interface InfoSectionHeadingProps {
 }
 
 const INFO_SECTION_TITLE_CLASS =
-  "m-0 flex min-w-0 items-center text-xs font-medium leading-5 text-muted-foreground";
+  "m-0 flex min-w-0 items-center text-[12px] font-medium leading-5 text-subtle-foreground";
 
 function InfoSectionHeading({
   label,

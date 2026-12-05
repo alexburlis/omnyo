@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Shows a thread's branch, changes, commits, and pull request in one control in the thread header.",
+  "description": "Shows uncommitted changes and open pull requests above the thread composer.",
   "author": {
     "name": "Omnyo",
     "url": "https://github.com/alexburlis"
@@ -14,7 +14,7 @@
   },
   "omnyo": {
     "name": "Git",
-    "description": "Shows a thread's branch, changes, commits, and pull request in one control in the thread header.",
+    "description": "Shows uncommitted changes and open pull requests above the thread composer.",
     "branding": {
       "icon": "GitBranch"
     },

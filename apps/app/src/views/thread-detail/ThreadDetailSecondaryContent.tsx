@@ -21,6 +21,14 @@ import {
   threadPageFrameClassName,
 } from "@/components/ui/page-shell.js";
 import { useThreads } from "@/hooks/queries/thread-queries";
+import { ThreadGitProvider, useThreadGit } from "./ThreadGitContext";
+import {
+  ThreadInspectorProvider,
+  useThreadInspector,
+} from "./thread-inspector-context";
+import { usePluginSlots } from "@/lib/plugin-slots";
+import { useChatWidthClassName } from "@/lib/chat-width-preference";
+import { useOptionalPaneContext } from "./PaneContext";
 import { ThreadTimelinePane } from "./ThreadTimelinePane";
 
 type ThreadTimelinePaneProps = Omit<
@@ -85,6 +93,11 @@ function ThreadDetailSecondaryContentBody({
   timeline,
 }: ThreadDetailSecondaryContentProps) {
   const composerHost = usePluginComposerHost();
+  const chatWidthClassName = useChatWidthClassName();
+  const pane = useOptionalPaneContext();
+  const git = useThreadGit();
+  const inspector = useThreadInspector();
+  const hasInfoSections = usePluginSlots().threadInfoSections.length > 0;
   const { renderBrowserDeck, ...threadSecondaryPanelProps } = secondaryPanel;
 
   const forksQuery = useThreads(
@@ -106,9 +119,13 @@ function ThreadDetailSecondaryContentBody({
 
   const metadataContent = useMemo(
     () =>
-      hasAnyThreadMetadata(metadata, hasForks) ? (
+      hasAnyThreadMetadata(metadata, hasForks) || hasInfoSections ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ThreadMetadataContent {...metadata} />
+          <ThreadGitProvider value={{ git, mergeBase: null }}>
+            <ThreadInspectorProvider value={inspector}>
+              <ThreadMetadataContent {...metadata} />
+            </ThreadInspectorProvider>
+          </ThreadGitProvider>
         </div>
       ) : isMetadataLoading ? (
         <ThreadMetadataLoadingSkeleton />
@@ -117,7 +134,7 @@ function ThreadDetailSecondaryContentBody({
           No thread details available.
         </div>
       ),
-    [hasForks, isMetadataLoading, metadata],
+    [git, hasForks, hasInfoSections, inspector, isMetadataLoading, metadata],
   );
 
   return (
@@ -143,7 +160,10 @@ function ThreadDetailSecondaryContentBody({
             defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
             transcript={<ThreadTimelinePane {...timeline} footer={null} />}
             composer={
-              <PageShellFooter footerClassName="chat-prompt-box">
+              <PageShellFooter
+                footerClassName="chat-prompt-box"
+                maxWidthClassName={chatWidthClassName}
+              >
                 {footer}
               </PageShellFooter>
             }
@@ -164,6 +184,12 @@ function ThreadDetailSecondaryContentBody({
         }) => (
           <LazyThreadSecondaryPanel
             {...threadSecondaryPanelProps}
+            appearance="inspector"
+            inlinePanelToggle={
+              pane?.secondaryPanelHost || isConversationCollapsed
+                ? "button"
+                : "hidden"
+            }
             drawerFallback={<ThreadMetadataLoadingSkeleton />}
             renderBrowserDeck={(activeBrowserTabId, pane) =>
               renderBrowserDeck?.({

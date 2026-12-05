@@ -628,7 +628,10 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
     renderBanner(commandApproval);
     const banner = screen.getByTestId("approval-banner");
     expect(banner.hasAttribute("data-expanded")).toBe(true);
-    expect(screen.getByText("Approval needed")).toBeTruthy();
+    expect(screen.queryByText("Approval needed")).toBeNull();
+    expect(banner.querySelector("[data-question-submit-hint]")).toBeNull();
+    expect(banner.className).toContain("rounded-2xl");
+    expect(banner.className).not.toContain("bg-surface-recessed");
     const preview = screen.getByTestId("command-preview");
     const pre = preview.querySelector("pre");
     expect(pre?.textContent).toContain("bash -n install.sh && echo OK");
@@ -765,6 +768,13 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
       renderBanner(question);
       const banner = screen.getByTestId("user-question-banner");
       expect(banner.hasAttribute("data-expanded")).toBe(true);
+      expect(
+        banner.querySelector("[data-question-submit-hint]")?.textContent,
+      ).toBe("⌘↩");
+      expect(
+        banner.querySelectorAll("[data-question-form-prompt]"),
+      ).toHaveLength(1);
+      expect(screen.queryByText("Question")).toBeNull();
       fireEvent.click(screen.getByRole("radio", { name: "A" }));
       expect(
         screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),

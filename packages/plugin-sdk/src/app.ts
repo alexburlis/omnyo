@@ -184,6 +184,10 @@ export const experimental_useThreadGit = runtimeFunction(
   "experimental_useThreadGit",
 );
 
+export const experimental_useThreadInspector = runtimeFunction(
+  "experimental_useThreadInspector",
+);
+
 export const experimental_ThreadMergeBasePicker = runtimeComponent(
   "experimental_ThreadMergeBasePicker",
 );

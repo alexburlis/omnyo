@@ -17,7 +17,12 @@ import {
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { TimelineImageGallery } from "./TimelineImageGallery";
 import { TimelineImagePriorityContext } from "./timeline-image-priority";
-import { TimelineTurnActivityLine } from "./TimelineTurnActivityLine";
+import {
+  TimelineTurnActivityLine,
+  TimelineTurnActivityTooltip,
+} from "./TimelineTurnActivityLine";
+import { hideBannerPendingTimelineRows } from "./single-ask";
+import type { PendingInteraction } from "@omnyo/domain";
 import {
   findUpdatePauseResumedAt,
   foldWarningsIntoFinishedTurns,
@@ -224,6 +229,7 @@ import { StickyUserMessage } from "./StickyUserMessage.js";
 import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
 
 export interface ThreadTimelineRowsProps {
+  displayedPendingInteractions?: readonly PendingInteraction[];
   completion?: ThreadWorkSummary;
   initialExpanded?: ReadonlySet<string>;
   canSpawnChild?: boolean;
@@ -2316,6 +2322,16 @@ function TimelineExpandableRowView({
           : undefined
       }
       contentClassName={foldedTurn !== null ? "px-0" : undefined}
+      headerTooltip={
+        foldedTurn !== null ? (
+          <TimelineTurnActivityTooltip row={foldedTurn} />
+        ) : undefined
+      }
+      headerClassName={
+        foldedTurn !== null
+          ? "h-7 min-h-7 text-subtle-foreground hover:bg-transparent hover:text-subtle-foreground"
+          : undefined
+      }
       summaryClassName={
         foldedTurn !== null || ledgerRow
           ? undefined
@@ -2913,8 +2929,14 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
   const getViewRows = useTimelineViewRowsCache();
 
   const rows = useMemo(
-    () => getViewRows(props.timelineRows),
-    [getViewRows, props.timelineRows],
+    () =>
+      getViewRows(
+        hideBannerPendingTimelineRows(
+          props.timelineRows,
+          props.displayedPendingInteractions,
+        ),
+      ),
+    [getViewRows, props.timelineRows, props.displayedPendingInteractions],
   );
 
   const bottomAnchor = useBottomAnchoredScroll();

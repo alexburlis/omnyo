@@ -272,11 +272,17 @@ tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   live companion for the open thread. `ExperimentalThreadCompanionRegistration`
   takes `{ id, title, icon, component }`. Omnyo owns `placement`: `"aside"` (a
   288px card beside the chat column while the user's aside preference is on
-  and the pane has room), `"toolbar"` (one row in the top bar's center column),
-  or `"inline"` (above the composer on phone-width windows). The top bar shows
+  and the pane has room), `"toolbar"` (inside the chat header),
+  or `"inline"` (above the composer on phone-width windows). The chat header shows
   a toggle per registration with its icon and title. Omnyo keeps the component
   mounted across placement changes and animates the move. Experimental: see
   `docs/api_to_audit.md`.
+- `experimental_threadInfoSection` → `{ threadId, projectId }`. Register
+  `{ id, order?, component }` to contribute a section after Changes in the
+  thread inspector's Info tab. Sections use ascending order, defaulting to
+  zero. Return null when the section has nothing to show. Use
+  `experimental_useThreadInspector()` to read whether Info is open in the
+  hosting thread's pane.
 - `sidebarFooterAction` → compatibility API for a host-rendered footer action.
   Registration remains `{ id, title, icon, run }`, and `run` still receives
   `{ openSettings }`. New plugins should use

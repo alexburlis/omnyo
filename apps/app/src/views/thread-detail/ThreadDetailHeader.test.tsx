@@ -37,7 +37,6 @@ import {
 import { makeEnvironment, makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
-import { WindowTitleBarSlotsContext } from "@/components/layout/window-title-bar-slots";
 import { MemoryRouter } from "react-router-dom";
 import { PluginThreadHeaderActions } from "@/components/plugin/PluginThreadHeaderActions";
 import {
@@ -49,7 +48,9 @@ import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 const queryHarness = createQueryClientTestHarness();
 
 function render(ui: ReactNode) {
-  return renderComponent(ui, { wrapper: queryHarness.wrapper });
+  return renderComponent(<TooltipProvider>{ui}</TooltipProvider>, {
+    wrapper: queryHarness.wrapper,
+  });
 }
 
 const mocks = vi.hoisted(() => ({
@@ -84,8 +85,8 @@ vi.mock("@/components/layout/AppPageHeader", () => ({
     headerRef?: Ref<HTMLElement>;
   }) => (
     <header ref={headerRef} className={className}>
-      {center}
-      {actions}
+      <div data-testid="header-center">{center}</div>
+      <div data-testid="header-actions">{actions}</div>
     </header>
   ),
 }));
@@ -95,11 +96,6 @@ const viewportState = vi.hoisted(() => ({
   isPointerCoarse: false,
   isNarrowWindow: false,
   titleBarHostsChrome: false,
-}));
-
-vi.mock("@/components/layout/WindowRightPanelToggle", () => ({
-  useWindowTitleBarHostsRightPanelToggle: () =>
-    viewportState.titleBarHostsChrome,
 }));
 
 vi.mock("@omnyo/shared-ui/hooks/use-media-query", async (importOriginal) => ({
@@ -238,7 +234,7 @@ describe("ThreadDetailHeader", () => {
       );
     }
 
-    it("lists the project, environment, branch, provider and creation time in order", () => {
+    it("lists branch, provider, machine and creation time while the glyph names the project", () => {
       seedThread();
       renderHeader({ checkout: branchCheckout, environmentLabel: "Worktree" });
 
@@ -246,14 +242,13 @@ describe("ThreadDetailHeader", () => {
         .getByTestId("thread-header-meta")
         .textContent?.split(" · ");
 
-      expect(parts?.slice(0, 4)).toEqual([
-        "Omnyo",
-        "Worktree",
+      expect(parts?.slice(0, 3)).toEqual([
         "omnyo/footer-move",
         "Codex",
+        "Worktree",
       ]);
       expect(parts?.at(-1)).toMatch(/^Created /);
-      expect(parts).toHaveLength(5);
+      expect(parts).toHaveLength(4);
     });
 
     it("names the machine when no environment label is known", () => {
@@ -261,7 +256,7 @@ describe("ThreadDetailHeader", () => {
       renderHeader({});
 
       expect(screen.getByTestId("thread-header-meta").textContent).toMatch(
-        /^Omnyo · Mac Studio · Codex · Created /,
+        /^Codex · Mac Studio · Created /,
       );
     });
 
@@ -298,7 +293,7 @@ describe("ThreadDetailHeader", () => {
       });
 
       expect(screen.getByTestId("thread-header-meta").textContent).toContain(
-        "Worktree · detached HEAD · Codex",
+        "detached HEAD · Codex · Worktree",
       );
       expect(
         screen.queryByRole("button", { name: "detached HEAD" }),
@@ -334,7 +329,7 @@ describe("ThreadDetailHeader", () => {
     await waitFor(() => expect(screen.queryByText("Shelved")).toBeNull());
   });
 
-  it("leaves the open right-panel collapse control to the panel header", () => {
+  it("keeps the open inspector control in the thread header", () => {
     render(
       <PaneContext.Provider value={PANE_CONTEXT}>
         <ThreadDetailHeader
@@ -349,7 +344,7 @@ describe("ThreadDetailHeader", () => {
 
     expect(
       screen.queryByRole("button", { name: "Hide right panel" }),
-    ).toBeNull();
+    ).not.toBeNull();
   });
 
   it("retains the compact trigger while the open shelf hides page actions", () => {
@@ -958,153 +953,63 @@ describe("ThreadDetailHeader", () => {
     },
   );
 
-  describe("in a single pane under the window title bar", () => {
-    function renderInTitleBar({
-      onClosePane,
-      pane = PANE_CONTEXT,
-      menuArgs,
-    }: {
-      onClosePane?: () => void;
-      pane?: PaneContextValue;
-      menuArgs?: { current: ThreadDetailHeaderActionsMenuArgs | null };
-    } = {}) {
-      viewportState.titleBarHostsChrome = true;
-      const pageTitle = document.createElement("div");
-      const pageActions = document.createElement("div");
-      document.body.append(pageTitle, pageActions);
-
-      const view = render(
-        <WindowTitleBarSlotsContext.Provider
-          value={{ pageTitle, pageActions, companionToolbar: null }}
-        >
-          <PaneContext.Provider value={pane}>
-            <ThreadDetailHeader
-              actionsMenu={(args) => {
-                if (menuArgs) menuArgs.current = args;
-
-                return <button type="button">Thread actions</button>;
-              }}
-              isSecondaryPanelOpen={false}
-              onClosePane={onClosePane}
-              onToggleSecondaryPanel={vi.fn()}
-              pluginActions={<button type="button">Commit</button>}
-              threadId={THREAD_ID}
-              threadTitle="Focused thread"
-              workspaceOpenButton={<button type="button">Open in</button>}
-            />
-          </PaneContext.Provider>
-        </WindowTitleBarSlotsContext.Provider>,
+  describe("inside the card", () => {
+    function renderCard({
+      split = false,
+      onToggle = vi.fn(),
+    }: { split?: boolean; onToggle?: () => void } = {}) {
+      return render(
+        <PaneContext.Provider value={{ ...PANE_CONTEXT, isSplitPane: split }}>
+          <ThreadDetailHeader
+            actionsMenu={() => <button>Thread actions</button>}
+            isSecondaryPanelOpen={false}
+            onClosePane={vi.fn()}
+            onToggleSecondaryPanel={onToggle}
+            pluginActions={<button>Commit</button>}
+            threadId={THREAD_ID}
+            threadTitle="Focused thread"
+            workspaceOpenButton={<button>Open in</button>}
+          />
+        </PaneContext.Provider>,
       );
-
-      return { pageActions, pageTitle, view };
     }
 
-    it("puts the title, badge, and menu on the left and the actions on the right, with no pane row or close", async () => {
+    it("keeps title and badge inside the card and orders its trailing actions", async () => {
       queryHarness.queryClient.setQueryData(
         threadQueryKey(THREAD_ID),
         makeThreadResponse({ id: THREAD_ID, shelvedAt: 5 }),
       );
-      const onClosePane = vi.fn();
-
-      const { pageActions, pageTitle, view } = renderInTitleBar({
-        onClosePane,
-      });
-
-      const left = within(pageTitle);
-      expect(left.getByText("Focused thread")).not.toBeNull();
-      expect(await left.findByText("Shelved")).not.toBeNull();
+      const view = renderCard();
+      expect(view.container.querySelector("header")).not.toBeNull();
       expect(
-        left.getByRole("button", { name: "Thread actions" }),
+        within(screen.getByTestId("header-center")).getByText("Focused thread"),
       ).not.toBeNull();
-
-      const right = within(pageActions);
-      expect(right.getByRole("button", { name: "Commit" })).not.toBeNull();
-      expect(right.getByRole("button", { name: "Open in" })).not.toBeNull();
-
-      expect(view.container.querySelector("header")).toBeNull();
+      expect(await screen.findByText("Shelved")).not.toBeNull();
+      expect(
+        within(screen.getByTestId("header-actions"))
+          .getAllByRole("button")
+          .map(
+            (button) => button.textContent || button.getAttribute("aria-label"),
+          ),
+      ).toEqual(["Commit", "Open in", "Thread actions", "Show right panel"]);
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
     });
-
-    it("allows native window dragging from the Mac title until Rename opens the editor", async () => {
-      window.omnyoDesktop = createOmnyoDesktopApi({
-        lastCheckedAt: null,
-        latestVersion: null,
-        pendingVersion: null,
-        platform: "macos",
-        updateAvailable: false,
-        updateDownloaded: false,
-        version: "0.0.0-test",
-      });
-
-      const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
-        current: null,
-      };
-
-      const { pageTitle } = renderInTitleBar({ menuArgs });
-      const title = within(pageTitle).getByTestId("thread-title-bar-title");
-      expect(title.className).toContain("[-webkit-app-region:drag]");
-      menuArgs.current?.requestRename(THREAD_ID);
-      menuArgs.current?.onCloseAutoFocus(
-        new Event("focusout", { cancelable: true }),
-      );
-      await within(title).findByRole("textbox", { name: "Thread name" });
-      expect(title.className).toContain("[-webkit-app-region:no-drag]");
-    });
-
-    it("renames inline from a double click on the title bar title, which stays out of the drag region", async () => {
-      mocks.renameThreadAsync.mockResolvedValue(undefined);
-      const { pageTitle } = renderInTitleBar();
-
-      const title = within(pageTitle).getByText("Focused thread");
-      expect(title.closest("p")?.className).toContain(
-        "[-webkit-app-region:no-drag]",
-      );
-      fireEvent.doubleClick(title);
-
-      const input = await within(pageTitle).findByRole("textbox", {
-        name: "Thread name",
-      });
-
-      fireEvent.change(input, { target: { value: "Renamed thread" } });
-      fireEvent.keyDown(input, { key: "Enter" });
-
-      await waitFor(() =>
-        expect(mocks.renameThreadAsync).toHaveBeenCalledWith(
-          THREAD_ID,
-          "Renamed thread",
-        ),
-      );
-    });
-
-    it("moves the open-in button into the menu on a narrow window", () => {
-      viewportState.isNarrowWindow = true;
-
-      const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
-        current: null,
-      };
-
-      const { pageActions } = renderInTitleBar({ menuArgs });
-
+    it("keeps the title editable in place", async () => {
+      renderCard();
+      fireEvent.doubleClick(screen.getByText("Focused thread"));
       expect(
-        within(pageActions).queryByRole("button", { name: "Open in" }),
-      ).toBeNull();
-      expect(menuArgs.current?.includeResponsiveActions).toBe(true);
-    });
-
-    it("keeps each split pane's own header row and leaves the title bar empty", () => {
-      const { pageActions, pageTitle, view } = renderInTitleBar({
-        onClosePane: vi.fn(),
-        pane: { ...PANE_CONTEXT, isSplitPane: true },
-      });
-
-      expect(pageTitle.childElementCount).toBe(0);
-      expect(pageActions.childElementCount).toBe(0);
-      const header = view.container.querySelector("header");
-      expect(header).not.toBeNull();
-      expect(
-        within(header as HTMLElement).getByText("Focused thread"),
+        await screen.findByRole("textbox", { name: "Thread name" }),
       ).not.toBeNull();
+    });
+    it("keeps close-pane actions in split headers", () => {
+      renderCard({ split: true });
       expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
+    });
+    it("routes the inspector toggle to its owning pane", () => {
+      const toggle = vi.fn();
+      renderCard({ onToggle: toggle });
+      fireEvent.click(screen.getByRole("button", { name: "Show right panel" }));
+      expect(toggle).toHaveBeenCalledOnce();
     });
   });
 });
@@ -1227,7 +1132,10 @@ describe("compact thread header", () => {
       current: null,
     };
 
-    renderCompactHeader({ menuArgs });
+    renderCompactHeader({
+      menuArgs,
+      pane: { ...PANE_CONTEXT, isSplitPane: true },
+    });
 
     expect(await screen.findByText("Plugin branch")).not.toBeNull();
     expect(screen.getByText("Continued from parent")).not.toBeNull();

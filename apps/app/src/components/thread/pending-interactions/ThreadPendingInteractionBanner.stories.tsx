@@ -4,6 +4,7 @@ import type {
 } from "@omnyo/domain";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { ThreadPromptContextBanner } from "@/components/promptbox/banner/ThreadPromptContextBanner";
+import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 
 export default {
@@ -11,7 +12,7 @@ export default {
 };
 
 function PromptStage({ children }: { children: React.ReactNode }) {
-  return <div className="w-full max-w-[760px]">{children}</div>;
+  return <div className="w-full max-w-[836px]">{children}</div>;
 }
 
 function basePendingInteraction(): Omit<
@@ -27,7 +28,7 @@ function basePendingInteraction(): Omit<
     providerRequestId: "request-demo",
     status: "pending",
     statusReason: null,
-    createdAt: 1,
+    createdAt: Date.now() - 120_000,
     resolvedAt: null,
   };
 }
@@ -347,5 +348,22 @@ export function CompactPermissions() {
         threadId={commandApproval.threadId}
       />
     </div>
+  );
+}
+
+export function WithWaitingStatus() {
+  return (
+    <StoryCard className="m-0 p-4">
+      <PromptStage>
+        <ThreadPendingInteractionBanners
+          interactions={[commandApproval]}
+          threadId={commandApproval.threadId}
+        />
+        <ThreadWaitingLine
+          providerName="Codex"
+          interactions={[commandApproval]}
+        />
+      </PromptStage>
+    </StoryCard>
   );
 }

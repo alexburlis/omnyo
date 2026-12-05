@@ -44,6 +44,14 @@ import {
 import { resolveRightPanelFileIconName } from "./rightPanelFileVisuals";
 import { useThreadStorageBrowser } from "./useThreadStorageBrowser";
 import { FilePreview } from "./FilePreview";
+import { SecondaryPanelLayout } from "./SecondaryPanelLayout";
+import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import {
+  buildThreadGit,
+  ThreadGitProvider,
+} from "@/views/thread-detail/ThreadGitContext";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { Button } from "@omnyo/shared-ui/button";
 import { threadListQueryKey } from "@/hooks/queries/query-keys";
 
 export default {
@@ -851,6 +859,141 @@ export function Overview() {
           ]}
           initialActiveFilename="ThreadStorageBrowser.tsx"
         />
+      </StoryRow>
+    </StoryCard>
+  );
+}
+
+function ReadingColumnInspector() {
+  const [open, setOpen] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const [panel, setPanel] = useState<ThreadSecondaryPanelTab>("thread-info");
+  const [commitRequested, setCommitRequested] = useState(false);
+  const toggle = () => setOpen((current) => !current);
+
+  const git = buildThreadGit({
+    phase: "ready",
+    workspaceStatus: representativeWorkspaceStatus,
+    pullRequest: null,
+    pullRequestHandlers: {
+      isPending: false,
+      mergeMethod: "squash",
+      onMarkReady: noop,
+      onMerge: noop,
+      onConvertToDraft: noop,
+    },
+    onCommit: () => setCommitRequested(true),
+    onOpenChangedFile: noop,
+    onOpenDiffPanel: () => {
+      setPanel("git-diff");
+      setOpen(true);
+    },
+  });
+
+  return (
+    <CompactViewportOverrideProvider isCompactViewport={false}>
+      <SidebarProvider>
+        <ThreadGitProvider value={{ git, mergeBase: null }}>
+          <div className="flex h-[600px] w-full max-w-[1100px] min-w-[760px] overflow-hidden rounded-2xl border border-(--card-edge) bg-background">
+            <SecondaryPanelLayout
+              open={open}
+              onToggle={toggle}
+              onClose={() => setOpen(false)}
+              resetKey="reading-column-story"
+              contentKey="reading-column-story"
+              mainPanelId="reading-column-story-chat"
+              drawerLabel="Thread details"
+              drawerFallback={null}
+              composerHost={null}
+              mainHeader={
+                <AppPageHeader
+                  isWindowDragRegion={false}
+                  center={
+                    <span className="text-[13.5px] font-semibold">
+                      A calm reading column
+                    </span>
+                  }
+                  actions={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={
+                        open ? "Hide right panel" : "Show right panel"
+                      }
+                      onClick={toggle}
+                    >
+                      <Icon name="PanelRight" />
+                    </Button>
+                  }
+                />
+              }
+              main={
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex flex-1 flex-col justify-end gap-4 overflow-auto px-6 pb-6">
+                    <p>
+                      The inspector runs beside the whole chat column, including
+                      its header.
+                    </p>
+                    <p className="text-muted-foreground">
+                      Changes lead the Info tab. The file list, commits and
+                      existing Git actions stay together.
+                    </p>
+                    {commitRequested ? (
+                      <p role="status">Commit requested in this story.</p>
+                    ) : null}
+                  </div>
+                  <div className="mx-4 mb-4 rounded-2xl border border-border-hairline p-4 text-muted-foreground">
+                    The composer shares the chat column.
+                  </div>
+                </div>
+              }
+              collapse={{
+                active: collapsed,
+                onToggle: () => setCollapsed((current) => !current),
+              }}
+              renderPanel={({
+                presentation,
+                isMainCollapsed,
+                onToggleMainCollapse,
+                resizablePanelId,
+              }) => (
+                <ThreadSecondaryPanel
+                  appearance="inspector"
+                  activeTab={createStoryFixedPanelTab(panel)}
+                  canUseGitUi
+                  requestedMergeBaseBranch="main"
+                  isOpen={open}
+                  metadataContent={<RepresentativeInfoContent />}
+                  fixedTabs={createStoryFixedTabs(setPanel)}
+                  tabs={[]}
+                  onPanelFocus={noop}
+                  onCollapse={() => setOpen(false)}
+                  onClose={() => setOpen(false)}
+                  onTabReorder={noop}
+                  onOpenNewTab={noop}
+                  renderAsDrawer={presentation === "drawer"}
+                  isConversationCollapsed={isMainCollapsed}
+                  onToggleConversationCollapse={onToggleMainCollapse}
+                  inlinePanelToggle={isMainCollapsed ? "button" : "hidden"}
+                  resizablePanelId={resizablePanelId}
+                />
+              )}
+            />
+          </div>
+        </ThreadGitProvider>
+      </SidebarProvider>
+    </CompactViewportOverrideProvider>
+  );
+}
+
+export function FlushInspector() {
+  return (
+    <StoryCard>
+      <StoryRow
+        label="reading column"
+        hint="Full-height inspector; 48 px tabs; Changes first. Use the theme switch for both appearances."
+      >
+        <ReadingColumnInspector />
       </StoryRow>
     </StoryCard>
   );

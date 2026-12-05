@@ -2,12 +2,10 @@ import { useMemo, useState } from "react";
 import {
   experimental_ThreadMergeBasePicker as ThreadMergeBasePicker,
   experimental_useThreadGit as useThreadGit,
+  experimental_useThreadInspector as useThreadInspector,
+  UrlLink,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import {
-  COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-  COARSE_POINTER_TOOLBAR_ACTION_BUTTON_CLASS,
-} from "@/components/ui/coarse-pointer-sizing";
 import { Icon } from "@/components/ui/icon";
 import { MetaChip } from "@/components/ui/meta-chip";
 import {
@@ -15,42 +13,18 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
 import { ChangeGroup } from "./ChangeGroup";
 import { DiffTally } from "./DiffTally";
 import { PullRequestCard } from "./PullRequestCard";
 import {
-  GIT_TONE_TEXT_CLASS,
   formatCount,
   pluralize,
   toGitHeaderModel,
   type GitChangeGroup,
   type GitFileRow,
-  type GitHeaderModel,
   type GitSync,
-  type GitTreeState,
   type ReadyThreadGit,
 } from "./model";
-
-const PILL_CLASS = cn(
-  COARSE_POINTER_TOOLBAR_ACTION_BUTTON_CLASS,
-  "border-border/70 font-normal data-[state=open]:bg-state-active [&_[data-icon-root]]:size-3.5",
-);
-
-const JOINED_START_CLASS = "rounded-r-none focus-visible:z-10";
-
-const JOINED_END_CLASS = "rounded-l-none border-l-0 focus-visible:z-10";
-
-const ICON_TRIGGER_CLASS = cn(
-  COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-  "relative text-muted-foreground data-[state=open]:bg-state-active",
-);
-
-const COMPACT_DOT_CLASS: Record<GitTreeState, string | null> = {
-  changed: "bg-warning",
-  newFilesOnly: "bg-muted-foreground",
-  clean: null,
-};
 
 function syncDescription(
   count: number,
@@ -63,18 +37,6 @@ function syncDescription(
   return direction === "ahead"
     ? `${commits} on this branch that ${base} doesn’t have yet`
     : `${commits} on ${base} that this branch doesn’t have yet`;
-}
-
-function SyncArrows({ sync }: { sync: GitSync }) {
-  if (sync.aheadCount === 0 && sync.behindCount === 0) return null;
-
-  return (
-    <span className="shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
-      {sync.aheadCount > 0 ? `↑${formatCount(sync.aheadCount)}` : null}
-      {sync.aheadCount > 0 && sync.behindCount > 0 ? " " : null}
-      {sync.behindCount > 0 ? `↓${formatCount(sync.behindCount)}` : null}
-    </span>
-  );
 }
 
 function SyncChips({ sync }: { sync: GitSync }) {
@@ -109,28 +71,6 @@ function SyncChips({ sync }: { sync: GitSync }) {
   );
 }
 
-function TriggerDetail({ model }: { model: GitHeaderModel }) {
-  switch (model.tree) {
-    case "changed":
-      return model.changesTally.insertions + model.changesTally.deletions >
-        0 ? (
-        <DiffTally tally={model.changesTally} />
-      ) : (
-        <span className="shrink-0 text-muted-foreground tabular-nums">
-          {pluralize(model.changedFileCount, "file", "files")}
-        </span>
-      );
-    case "newFilesOnly":
-      return (
-        <span className="shrink-0 whitespace-nowrap text-subtle-foreground tabular-nums">
-          +{formatCount(model.newFileCount)} new
-        </span>
-      );
-    case "clean":
-      return <SyncArrows sync={model.sync} />;
-  }
-}
-
 function groupDetail(group: GitChangeGroup, sync: GitSync): string {
   if (group.id === "committed" && sync.aheadCount > 0) {
     return `${pluralize(sync.aheadCount, "commit", "commits")} ahead of ${sync.baseBranch}`;
@@ -159,52 +99,15 @@ function CleanState({ sync }: { sync: GitSync }) {
   );
 }
 
-function LoadingTrigger({ isCompactViewport }: { isCompactViewport: boolean }) {
-  const icon = (
-    <Icon
-      name="GitBranch"
-      aria-hidden="true"
-      className="size-3.5 shrink-0 animate-pulse text-muted-foreground motion-reduce:animate-none"
-    />
-  );
-
-  return (
-    <span
-      role="status"
-      aria-label="Git: loading"
-      className={cn(
-        "inline-flex items-center gap-1.5",
-        isCompactViewport
-          ? COARSE_POINTER_HEADER_ICON_BUTTON_CLASS
-          : "h-7 rounded-md border border-border/70 px-2",
-        "justify-center",
-      )}
-    >
-      {icon}
-      {isCompactViewport ? null : (
-        <span className="h-2 w-16 animate-pulse rounded-full bg-muted motion-reduce:animate-none" />
-      )}
-    </span>
-  );
-}
-
-function ReadyGitControl({
-  git,
-  isCompactViewport,
-}: {
-  git: ReadyThreadGit;
-  isCompactViewport: boolean;
-}) {
+function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
   const model = useMemo(() => toGitHeaderModel(git), [git]);
   const [open, setOpen] = useState(false);
-  const { commit } = git;
-  const showsCommit = commit !== null && !isCompactViewport;
+  const { commit, workingTree } = git;
 
-  const quiet =
-    model.tree === "clean" &&
-    (model.sync.state === "inSync" || model.sync.state === "noBase");
-
-  const compactDot = COMPACT_DOT_CLASS[model.tree];
+  const pullRequest =
+    git.pullRequest?.state === "open" || git.pullRequest?.state === "draft"
+      ? git.pullRequest
+      : null;
 
   const openFile = (file: GitFileRow) => {
     setOpen(false);
@@ -222,70 +125,34 @@ function ReadyGitControl({
   };
 
   return (
-    <span className="flex min-w-0 items-center">
+    <div
+      data-git-changes-tray=""
+      className="flex min-h-[38px] w-full min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-0 border-b border-hairline px-3"
+    >
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          {isCompactViewport ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={model.accessibleLabel}
-              className={ICON_TRIGGER_CLASS}
-            >
-              <Icon name="GitBranch" aria-hidden="true" />
-              {compactDot === null ? null : (
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "absolute top-1 right-1 size-1.5 rounded-full",
-                    compactDot,
-                  )}
-                />
-              )}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={model.accessibleLabel}
-              className={cn(
-                PILL_CLASS,
-                "min-w-0 max-w-48 gap-1.5",
-                showsCommit && JOINED_START_CLASS,
-              )}
-            >
-              <Icon
-                name="GitBranch"
-                aria-hidden="true"
-                className="size-3.5 shrink-0 text-muted-foreground"
-              />
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  quiet ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {model.branchShortLabel}
-              </span>
-              <TriggerDetail model={model} />
-              {model.pullRequest === null ? null : (
-                <Icon
-                  name={model.pullRequest.icon}
-                  aria-hidden="true"
-                  className={cn(
-                    "size-3.5 shrink-0",
-                    GIT_TONE_TEXT_CLASS[model.pullRequest.tone],
-                  )}
-                />
-              )}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-w-0 gap-1.5 px-2"
+          >
+            <span className="truncate">
+              {pluralize(workingTree.fileCount, "file", "files")} changed
+            </span>
+            <DiffTally
+              tally={{
+                insertions: workingTree.insertions,
+                deletions: workingTree.deletions,
+                complete: workingTree.lineStatsComplete,
+              }}
+            />
+          </Button>
         </PopoverTrigger>
         <PopoverContent
-          align="end"
-          mobileTitle="Git"
+          align="start"
+          side="top"
+          mobileTitle="Changes"
           className="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col p-0"
         >
           <div className="flex min-w-0 items-center gap-2 border-b border-border/70 px-3 py-2 text-xs">
@@ -350,33 +217,49 @@ function ReadyGitControl({
           </div>
         </PopoverContent>
       </Popover>
-      {showsCommit ? (
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <Button
           type="button"
-          variant="outline"
           size="sm"
-          className={cn(PILL_CLASS, "shrink-0", JOINED_END_CLASS)}
-          onClick={commit}
+          variant="ghost"
+          aria-keyshortcuts="Meta+D"
+          onClick={openDiffPanel}
         >
-          Ask chat to commit
+          View changes
         </Button>
-      ) : null}
-    </span>
+        {pullRequest !== null ? (
+          <Button asChild size="sm" variant="ghost">
+            <UrlLink href={pullRequest.url} target="_blank" rel="noreferrer">
+              View PR #{pullRequest.number}
+            </UrlLink>
+          </Button>
+        ) : commit === null ? null : (
+          <Button type="button" size="sm" variant="ghost" onClick={commit}>
+            Ask chat to commit
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
-export function GitHeaderControl({
-  isCompactViewport,
-}: {
-  isCompactViewport: boolean;
-}) {
+export function GitChangesTray() {
   const git = useThreadGit();
+  const { open, activeTab } = useThreadInspector();
 
-  if (git === null) return null;
-
-  if (git.status === "loading") {
-    return <LoadingTrigger isCompactViewport={isCompactViewport} />;
+  if (git?.status !== "ready" || (open && activeTab === "thread-info")) {
+    return null;
   }
 
-  return <ReadyGitControl git={git} isCompactViewport={isCompactViewport} />;
+  const requestState = git.pullRequest?.state;
+
+  if (
+    git.workingTree.fileCount === 0 &&
+    requestState !== "open" &&
+    requestState !== "draft"
+  ) {
+    return null;
+  }
+
+  return <ReadyGitTray git={git} />;
 }
