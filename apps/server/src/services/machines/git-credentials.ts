@@ -95,12 +95,37 @@ async function loadGitCredentials(
   }
 }
 
+export interface GitCredentialScope {
+  readonly principalKey: string;
+  readonly connectionId: string;
+  readonly repo: string;
+}
+
+const ownerHealthScope: GitCredentialScope = {
+  principalKey: "local-owner",
+  connectionId: "server-gh",
+  repo: "health",
+};
+
+type GitEntries = HostDaemonContributedEnvEntry[];
+
 const credentialCaches = new WeakMap<
   typeof runGh,
-  AsyncTtlMemo<string, HostDaemonContributedEnvEntry[]>
+  AsyncTtlMemo<string, GitEntries>
 >();
 
-async function cachedGitCredentials(run: typeof runGh, refresh: boolean) {
+async function cachedGitCredentials(
+  scope: GitCredentialScope,
+  run: typeof runGh,
+  refresh: boolean,
+) {
+  if (
+    scope.principalKey !== "local-owner" ||
+    scope.connectionId !== "server-gh" ||
+    !scope.repo.trim()
+  )
+    return [];
+
   let cache = credentialCaches.get(run);
 
   if (!cache) {
@@ -112,19 +137,27 @@ async function cachedGitCredentials(run: typeof runGh, refresh: boolean) {
     credentialCaches.set(run, cache);
   }
 
+  const key = JSON.stringify([
+    scope.principalKey,
+    scope.connectionId,
+    scope.repo,
+  ]);
+
   return structuredClone(
-    await cache.run("github.com", () => loadGitCredentials(run), refresh),
+    await cache.run(key, () => loadGitCredentials(run), refresh),
   );
 }
 
 export async function resolveGitCredentials(
+  scope?: GitCredentialScope,
   run = runGh,
-): Promise<HostDaemonContributedEnvEntry[]> {
-  return cachedGitCredentials(run, false);
+): Promise<GitEntries> {
+  return scope ? cachedGitCredentials(scope, run, false) : [];
 }
 
 export async function machineGitHealth(run = runGh) {
-  const entries = await cachedGitCredentials(run, true);
+  credentialCaches.get(run)?.clear();
+  const entries = await cachedGitCredentials(ownerHealthScope, run, true);
 
   return {
     status: entries.length ? ("ready" as const) : ("not configured" as const),
