@@ -428,8 +428,8 @@ function Switch() {
           </span>
         </h2>
         <p className="body">
-          Each chat continues with the agent&apos;s full context, and your
-          original history is not changed.
+          Each one continues where it was, and your original history is not
+          changed.
         </p>
       </header>
       <ImportStage

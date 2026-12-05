@@ -230,13 +230,13 @@
   transition-delay: 0.45s;
 }
 
-.lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .kinetic-word h2 > span {
+.lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .kinetic-word h3 > span {
   transition-delay: 0.12s;
 }
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2
   .kinetic-word.is-past
-  h2
+  h3
   > span {
   transition-delay: 0s;
 }

@@ -13,8 +13,8 @@ import {
   PAGE_TITLE,
   QUESTIONS,
   SHARE_IMAGE,
-} from "../launch/content";
-import LaunchPage from "../launch/page";
+} from "../home/content";
+import LandingPage from "../home/page";
 
 const structuredData = (macDownload?: PublicMacDownload | null) =>
   JSON.stringify([
@@ -69,5 +69,5 @@ export const Route = createFileRoute("/")({
 });
 
 function LandingRoute() {
-  return <LaunchPage macDownload={Route.useLoaderData()} />;
+  return <LandingPage macDownload={Route.useLoaderData()} />;
 }

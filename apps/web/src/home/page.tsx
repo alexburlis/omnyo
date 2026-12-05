@@ -1,5 +1,6 @@
 import "./kinetic.css";
 import "./styles.css";
+import "./launch.css";
 
 import {
   type CSSProperties,
@@ -13,15 +14,30 @@ import {
 import { DownloadButton, DownloadPanel } from "../landing/download";
 import { GitHubButton } from "../landing/github";
 import { usePublicMacDownload } from "../landing/mac-download-context";
-import { PLATFORM_LINE } from "../landing/platforms";
 import { REPO_URL, type PublicMacDownload } from "../landing/site";
 import { SiteNav } from "../landing/site-chrome";
-import { AppMock, PhoneMock } from "../components/app-mock/app-mock";
 import { KineticShell, Mark, Terminal, at } from "./kinetic-shell";
 import { type BeatStepper, startBeatStepper } from "./beat-stepper";
-import { BEATS, STORY_LINES, WINDOWS } from "./content";
+import {
+  CTA,
+  HERO,
+  STEPS,
+  STORY_LINES,
+  STORY_TITLE,
+  type StepVisual,
+  WINDOWS,
+} from "./content";
 import { Devices } from "./devices";
-import { Bento, Questions, Speed } from "./sections";
+import {
+  Bento,
+  Chapters,
+  Comparison,
+  Numbers,
+  Pricing,
+  Promises,
+  Questions,
+} from "./sections";
+import { SHOTS } from "./shots";
 import { Switch } from "./switch";
 import { Yours } from "./yours";
 
@@ -36,42 +52,39 @@ type LandingPageProps = { macDownload?: PublicMacDownload | null };
 
 function Hero({ macDownload }: LandingPageProps) {
   const resolved = usePublicMacDownload(macDownload);
+  const last = HERO.title.length - 1;
 
   return (
     <section className="hero" data-progress="local" data-scene="hero" id="top">
       <div className="hero-copy">
         <p className="eyebrow hero-in" style={order(0)}>
-          <span className="eyebrow-dot" />
-          Free to use
+          {HERO.eyebrow}
         </p>
         <h1 className="hero-title">
-          <span className="line">
-            <span className="hero-in" style={order(1)}>
-              More agents.
+          {HERO.title.map((line, index) => (
+            <span className="line" key={line}>
+              <span className="hero-in" style={order(index + 1)}>
+                {line}
+                {index === last ? <span className="accent-dot">.</span> : " "}
+              </span>
             </span>
-          </span>
-          <span className="line">
-            <span className="hero-in" style={order(2)}>
-              Less juggling<span className="accent-dot">.</span>
-            </span>
-          </span>
+          ))}
         </h1>
-        <p className="hero-sub hero-in" style={order(3)}>
-          Omnyo is a free app for running Claude Code and Codex side by side, on
-          your own subscriptions. See which agent needs you, check its work and
-          keep it moving from anywhere.
+        <p className="hero-sub hero-in" style={order(4)}>
+          {HERO.sub}
         </p>
-        <div className="hero-actions hero-in" style={order(4)}>
+        <ul className="hero-checks hero-in" style={order(5)}>
+          {HERO.checks.map((check) => (
+            <li key={check}>{check}</li>
+          ))}
+        </ul>
+        <div className="hero-actions hero-in" style={order(6)}>
           <DownloadButton macDownload={resolved} />
           <GitHubButton href={REPO_URL} label="Star on GitHub" short="GitHub" />
         </div>
-        <p className="hero-meta hero-in" style={order(5)}>
-          {resolved && (
-            <span className="hero-download-version">
-              Version {resolved.version} for macOS
-            </span>
-          )}
-          <span>{PLATFORM_LINE}</span>
+        <p className="hero-meta hero-in" style={order(7)}>
+          <span className="hero-note">{HERO.note}</span>
+          <span>{HERO.trust}</span>
         </p>
       </div>
       <div className="hero-stage" aria-hidden="true">
@@ -81,9 +94,6 @@ function Hero({ macDownload }: LandingPageProps) {
             <circle cx="50" cy="50" r="38" className="hero-orbit-faint" />
           </svg>
           <Mark className="static-mark" />
-          <span className="tag tag--a">codex · reviewing</span>
-          <span className="tag tag--b">preview · localhost:5174</span>
-          <span className="tag tag--c">claude · needs you</span>
         </div>
       </div>
       <div className="hero-scroll" aria-hidden="true">
@@ -99,6 +109,33 @@ function Word({ index, children }: { index: number; children: ReactNode }) {
     <span className="story-word">
       <span style={order(index)}>{children}</span>
     </span>
+  );
+}
+
+function StoryTitle() {
+  const [first, second] = STORY_TITLE;
+  const lastWord = second.length - 1;
+
+  return (
+    <h2 className="story-title">
+      <span className="story-title-line">
+        {first.map((word, index) => (
+          <span key={word}>
+            <Word index={index}>{word}</Word>{" "}
+          </span>
+        ))}
+      </span>
+      <span className="story-title-line">
+        {second.map((word, index) => (
+          <span key={word}>
+            <Word index={first.length + 1 + index}>
+              {word}
+              {index === lastWord ? <span className="story-dot">.</span> : null}
+            </Word>{" "}
+          </span>
+        ))}
+      </span>
+    </h2>
   );
 }
 
@@ -126,13 +163,13 @@ function Story() {
             <Terminal entry={entry} index={index} key={entry.title} />
           ))}
         </div>
-        <h2 className="story-lines">
+        <p className="story-lines">
           {STORY_LINES.map((line) => (
             <span className="story-line" data-line key={line}>
               <span>{line}</span>
             </span>
           ))}
-        </h2>
+        </p>
         <div className="story-mark" data-anchor="story-mark" aria-hidden="true">
           <svg className="story-orbit" viewBox="0 0 100 100">
             <circle cx="50" cy="50" r="49.6" />
@@ -141,31 +178,34 @@ function Story() {
           <Mark className="static-mark" />
         </div>
         <div className="story-gathered">
-          <h2 className="story-title">
-            <span className="story-title-line">
-              <Word index={0}>One</Word> <Word index={1}>window.</Word>
-            </span>
-            <span className="story-title-line">
-              <Word index={3}>Every</Word> <Word index={4}>agent</Word>{" "}
-              <Word index={5}>in</Word>{" "}
-              <Word index={6}>
-                sight<span className="story-dot">.</span>
-              </Word>
-            </span>
-          </h2>
-          <p className="story-sub">
-            Claude Code, Codex and every branch preview, side by side in one
-            app. Here is what that fixes.
-          </p>
+          <StoryTitle />
         </div>
       </div>
     </section>
   );
 }
 
+function StepFrame({ visual }: { visual: StepVisual }) {
+  const shot = SHOTS[visual.shot];
+
+  return (
+    <img
+      className="step-shot"
+      src={shot.src}
+      srcSet={shot.srcSet}
+      sizes="(max-width: 1440px) 92vw, 1290px"
+      width={2880}
+      height={1800}
+      alt={visual.alt}
+      loading="lazy"
+      decoding="async"
+    />
+  );
+}
+
 function Product() {
   const [active, setActive] = useState(0);
-  const beat = BEATS[active] ?? BEATS[0];
+  const current = STEPS[active] ?? STEPS[0];
   const sectionRef = useRef<HTMLElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
   const stepperRef = useRef<BeatStepper | null>(null);
@@ -179,7 +219,7 @@ function Product() {
     const stepper = startBeatStepper({
       section,
       pin,
-      count: BEATS.length,
+      count: STEPS.length,
       onBeat: (index) => startTransition(() => setActive(index)),
     });
 
@@ -197,7 +237,8 @@ function Product() {
       className="kinetic-workspace"
       data-progress="local"
       data-scene="app"
-      aria-label="What Omnyo fixes"
+      aria-label="How it works"
+      id="how-it-works"
     >
       <span
         className="veil-disc veil-disc--app"
@@ -208,9 +249,9 @@ function Product() {
         <div className="kinetic-stars" aria-hidden="true" />
         <div className="kinetic-copy">
           <div className="kinetic-words">
-            {BEATS.map((entry, index) => (
+            {STEPS.map((entry, index) => (
               <div
-                key={entry.view}
+                key={entry.id}
                 className={`kinetic-word ${stateOf(index, active)}`}
               >
                 <p className="kinetic-problem">
@@ -224,32 +265,35 @@ function Product() {
                     </span>
                   </span>
                 </p>
-                <h2>
+                <h3>
                   <span>{entry.title}</span>
-                </h2>
+                </h3>
                 <p className="kinetic-word-detail">{entry.detail}</p>
               </div>
             ))}
           </div>
         </div>
-        <div className={`kinetic-product is-${beat.view}`}>
+        <div className={`kinetic-product is-${current.id}`}>
           <div className="kinetic-product-light" aria-hidden="true" />
           <div className="kinetic-product-frame" data-anchor="product-frame">
-            <AppMock view={beat.view} />
-          </div>
-          <div
-            className={`kinetic-phone ${beat.view === "anywhere" ? "is-in" : ""}`}
-          >
-            <PhoneMock />
+            {STEPS.map((entry, index) => (
+              <div
+                key={entry.id}
+                className={`step-frame ${index === active ? "is-current" : ""}`}
+                aria-hidden={index === active ? undefined : true}
+              >
+                <StepFrame visual={entry.visual} />
+              </div>
+            ))}
           </div>
         </div>
         <ol
           className="kinetic-rail"
-          aria-label="What Omnyo fixes"
-          style={{ "--beat": active } as CSSProperties}
+          aria-label="How it works"
+          style={{ "--beat": active, "--beats": STEPS.length } as CSSProperties}
         >
-          {BEATS.map((entry, index) => (
-            <li key={entry.view} className={stateOf(index, active)}>
+          {STEPS.map((entry, index) => (
+            <li key={entry.id} className={stateOf(index, active)}>
               <button
                 type="button"
                 className="kinetic-rail-button"
@@ -280,16 +324,16 @@ function Cta({ macDownload }: LandingPageProps) {
         </div>
         <div className="cta-copy">
           <h2 className="cta-title k" style={at(-0.3, 0.25)}>
-            Free. Open Source.
+            {CTA.title}
           </h2>
           <p className="cta-sub k" style={at(-0.25, 0.25)}>
-            Every agent, branch and preview in one window, on any device.
+            {CTA.sub}
           </p>
           <div className="cta-actions k" style={at(-0.2, 0.25)}>
             <DownloadPanel macDownload={resolved} />
           </div>
           <div className="cta-source k" style={at(-0.15, 0.25)}>
-            <GitHubButton label="View releases on GitHub" />
+            <GitHubButton href={REPO_URL} label="Star on GitHub" />
           </div>
         </div>
       </div>
@@ -302,7 +346,7 @@ export default function Page({ macDownload }: LandingPageProps) {
 
   return (
     <KineticShell
-      className="lab-combined-kinetic lab-combined-a-v2"
+      className="lab-combined-kinetic lab-combined-a-v2 lab-launch"
       header={<SiteNav path="/" macDownload={resolved} />}
       productStage
       productMorph
@@ -311,11 +355,15 @@ export default function Page({ macDownload }: LandingPageProps) {
       <Hero macDownload={resolved} />
       <Story />
       <Product />
-      <Bento />
-      <Speed />
+      <Promises />
+      <Chapters />
       <Devices />
       <Yours />
+      <Bento />
+      <Numbers />
+      <Comparison />
       <Switch />
+      <Pricing macDownload={resolved} />
       <Questions />
       <Cta macDownload={resolved} />
     </KineticShell>

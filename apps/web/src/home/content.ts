@@ -1,4 +1,4 @@
-import type { MockView } from "../components/app-mock/app-mock";
+import type { ShotName } from "./shots";
 
 export const STORY_LINES = [
   "Claude Code in one terminal.",
@@ -55,62 +55,386 @@ export const WINDOWS: readonly {
   },
 ];
 
-export const BEATS = [
+export const PAGE_TITLE =
+  "Omnyo: open-source Claude Code GUI for agents and teams";
+
+export const PAGE_DESCRIPTION =
+  "Omnyo is a free, open-source Claude Code GUI for Mac. It runs Claude Code and Codex, shows which agent needs you, and holds your team's chat and task board.";
+
+export const SHARE_IMAGE = {
+  path: "/og-home.jpg",
+  width: 2400,
+  height: 1260,
+  alt: "The Omnyo logo above the words: A Claude Code GUI that shows which agent needs you. Below, the Omnyo inbox with two chats under 'Needs you'.",
+};
+
+export const HERO = {
+  eyebrow: "Free and open-source",
+  title: ["A Claude Code GUI", "that shows which", "agent needs you"],
+  sub: "Omnyo runs the real Claude Code and Codex on the sign-ins you already have, and sorts every session by what it needs from you. Your team's chat and task board are in the same app, on a machine you own.",
+  checks: [
+    "Every command an agent runs shows in the chat, with its output",
+    "Your existing chats come over in one click",
+    "Free and open-source under the MIT licence",
+  ],
+  note: "Used alone, it needs no account. Apple Silicon, macOS 13 or later.",
+  trust:
+    "Open-source under the MIT licence. 7,100+ commits since February 2026.",
+} as const;
+
+export const STORY_TITLE = [
+  ["Trade", "a", "row", "of", "terminal", "tabs"],
+  ["for", "one", "list", "of", "every", "chat"],
+] as const;
+
+export type StepVisual = { shot: ShotName; alt: string };
+
+export const STEPS = [
   {
-    view: "overview",
-    label: "Who needs you",
-    problem: "An agent is waiting on you. You can't tell which.",
-    title: "See who needs you.",
+    id: "import",
+    label: "Import",
+    problem:
+      "A terminal tab for every agent, plus a window for everything else.",
+    title: "Bring in the chats you already have.",
     detail:
-      "Every Claude Code and Codex chat sits in one inbox, marked working, waiting or done. Open the one that needs you.",
+      "Import your recent Claude Code and Codex chats in one click. Each one continues where it was, and your original history is not changed.",
+    visual: {
+      shot: "chat-import",
+      alt: "The import list with recent Claude Code and Codex chats.",
+    },
   },
   {
-    view: "split",
-    label: "Side by side",
-    problem: "Two agents means two terminals to watch.",
-    title: "Run them side by side.",
+    id: "answer",
+    label: "Answer",
+    problem: "An agent sits idle for hours because nobody saw its question.",
+    title: "Answer the one that is waiting.",
     detail:
-      "Claude Code builds the CSV export while Codex writes the date parser tests. Each chat can run in its own Git worktree, on its own branch.",
+      "The inbox lists every chat by what it needs from you: working, waiting or done. A question from an agent sits at the top with its answer options, so you click one and go back to your own work.",
+    visual: {
+      shot: "inbox-who-needs-you",
+      alt: "The inbox with a question from a Codex review and its answer options.",
+    },
   },
   {
-    view: "review",
-    label: "Review",
-    problem: "The agent says it's done. Nobody has checked.",
-    title: "Get a second opinion.",
+    id: "check",
+    label: "Check",
+    problem: "Work an agent called done goes out unchecked.",
+    title: "Check what the agent really did.",
     detail:
-      "A chat can start another chat on a different agent and hear back when it finishes. Codex reviews the export in its own thread, and you talk through what it found.",
+      "Each file edit and each command is in the chat as it ran. Open a test run and you read the command, the exit code and the output yourself.",
+    visual: {
+      shot: "chat-tool-call-expanded",
+      alt: "A test command opened in the chat, with its exit code and output.",
+    },
   },
   {
-    view: "preview",
-    label: "Preview",
-    problem: "To try a branch, you stop one dev server and start another.",
-    title: "See it running.",
+    id: "team",
+    label: "Team",
+    problem:
+      "The team's conversation about the work happens where the agents cannot take part.",
+    title: "Put the work where your team sees it.",
     detail:
-      "Agents register each branch's dev server once. Restart it in one click, open the preview on any device, and let Claude click through it in a real browser.",
-  },
-  {
-    view: "anywhere",
-    label: "Away",
-    problem: "You step away, and the agent stops to ask a question.",
-    title: "Answer from anywhere.",
-    detail:
-      "Follow and steer your chats from your phone or any browser with Omnyo connect. With the iPhone app, coming soon, phone notifications wait until you step away from your desk.",
-  },
-  {
-    view: "schedule",
-    label: "Schedules",
-    problem: "The same chores, every morning, by hand.",
-    title: "Schedule the routine.",
-    detail:
-      "Codex triages new issues every weekday at 09:00, so the list is sorted before you sit down. For work that loops, draw a state machine.",
+      "A task on the board stays linked to the agent chat that works on it, and the team talks about it in a channel of the same app.",
+    visual: {
+      shot: "task-board",
+      alt: "The task board with columns from Backlog to Done.",
+    },
   },
 ] as const satisfies readonly {
-  view: MockView;
+  id: string;
   label: string;
   problem: string;
   title: string;
   detail: string;
+  visual: StepVisual;
 }[];
+
+export const PROMISES = [
+  {
+    title: "The real Claude Code and Codex",
+    body: "Omnyo drives the command-line tools on your machine, on the sign-in each one already has. It runs no AI service and resells no tokens.",
+  },
+  {
+    title: "No seats to count",
+    body: "Free and MIT-licensed. On your own server there is no limit on users, messages or history.",
+  },
+  {
+    title: "One server to look after",
+    body: "It runs on a machine that stays on, keeps its data in one folder and updates itself. There is no separate database to run.",
+  },
+  {
+    title: "Your old chats stay as they were",
+    body: "Importing copies your chats in. The original Claude Code and Codex history is not changed.",
+  },
+] as const;
+
+export type ChapterVisual =
+  | { kind: "shot"; shot: ShotName; alt: string }
+  | { kind: "art"; id: string };
+
+export const FEATURES_TITLE =
+  "Everything you do around the agents happens in the same app.";
+
+export const CHAPTERS = [
+  {
+    feature: "Inbox",
+    title: "Ten agents moving, and you can say where each one stands.",
+    sub: "One list of every chat, with the ones that need you on top.",
+    points: [
+      {
+        name: "Coding agents",
+        text: "Claude Code and Codex are built in, and five more agents run when you switch them on.",
+      },
+      {
+        name: "Parallel agents",
+        text: "give a chat its own Git worktree and branch when you want one.",
+      },
+      {
+        name: "Agents that work together",
+        text: "one chat starts another on a different agent, for example Codex to review what Claude Code wrote, and hears back when it finishes.",
+      },
+      {
+        name: "Notifications",
+        text: "an alert when a chat finishes, needs you or fails.",
+      },
+    ],
+    link: { href: "/features/inbox", label: "More on the inbox" },
+    visual: {
+      kind: "shot",
+      shot: "chat-tool-calls",
+      alt: "A Claude Code chat with its edits and test runs.",
+    },
+  },
+  {
+    feature: "Team chat",
+    title: "Your team talks where the agents work.",
+    sub: "Channels, direct messages and threads for the people, next to the chats of the agents they are talking about.",
+    points: [
+      { text: "Search and file sharing across the team's channels." },
+      {
+        text: "Bring over the workspace of the chat tool your team uses today.",
+      },
+    ],
+    visual: {
+      kind: "shot",
+      shot: "team-chat-channel",
+      alt: "A team channel with seven messages between two people.",
+    },
+  },
+  {
+    feature: "Kanban board",
+    title: "Every task knows which agent is on it.",
+    sub: "Plan the work on a board, hand a task to an agent from there, and open its chat from the card.",
+    points: [
+      { text: "Subtasks, priorities, due dates and comments on every task." },
+      { text: "Assign a task to a teammate or to an agent." },
+    ],
+    visual: {
+      kind: "shot",
+      shot: "task-board",
+      alt: "A board with five columns and eleven tasks.",
+    },
+  },
+  {
+    feature: "GitHub and Sentry",
+    title:
+      "An issue, a pull request or an error becomes an agent's job in one click.",
+    points: [
+      {
+        text: "Browse the issues and pull requests of every project repository, and hand one to an agent.",
+      },
+      {
+        text: "Each chat shows its branch, its changes, its commits and its pull request.",
+      },
+      {
+        text: "Open a Sentry issue and start a Solve chat from it, or let Sentry Auto-Solve start one for you.",
+      },
+      {
+        text: "Company automations open pull requests as the Omnyo bot, through a GitHub App on your organization, so no pull request hangs on one person's login.",
+      },
+    ],
+    link: {
+      href: "/features/integrations",
+      label: "More on GitHub and Sentry",
+    },
+    visual: { kind: "art", id: "github" },
+  },
+  {
+    feature: "Canvas",
+    title: "Ask for a dashboard and it appears beside the chat.",
+    sub: "You can open a board next to any chat, and each project has a dashboard. The agents fill them with designs and with dashboards that stay live.",
+    points: [
+      { text: "Share a whole canvas or one item on it with a teammate." },
+      {
+        name: "Stats",
+        text: "running agents, token totals, throughput and model speed across every chat and machine, on one page.",
+      },
+      {
+        name: "Usage and accounts",
+        text: "the allowance of each Claude and Codex account, and the order in which chats use them.",
+      },
+    ],
+    link: { href: "/features/canvas", label: "More on the canvas" },
+    visual: {
+      kind: "shot",
+      shot: "canvas-dashboard",
+      alt: "A project canvas with a dashboard an agent built.",
+    },
+  },
+  {
+    feature: "Automations",
+    title: "Agents that start when something happens.",
+    sub: "Run a prompt or a script on a schedule, or wake a chat when a URL answers, a file appears or a command succeeds.",
+    points: [
+      {
+        name: "Workflows",
+        text: "several agents working through the same steps, on any agent provider.",
+      },
+      {
+        name: "State machines",
+        text: "loops of waits, agent steps, commands and approvals, with templates such as Sentry Auto-Solve.",
+      },
+      {
+        name: "Goals and waits",
+        text: "a chat keeps working until its goal is met.",
+      },
+      {
+        name: "Shared skills, workflows and integrations",
+        text: "set up tools and connections once for the whole team, not on every machine.",
+      },
+    ],
+    link: { href: "/features/automations", label: "More on automations" },
+    visual: {
+      kind: "shot",
+      shot: "state-machine",
+      alt: "A state machine with its steps and an approval.",
+    },
+  },
+] as const satisfies readonly {
+  feature: string;
+  title: string;
+  sub?: string;
+  points: readonly { name?: string; text: string }[];
+  link?: { href: string; label: string };
+  visual: ChapterVisual;
+}[];
+
+export const MACHINES = {
+  feature: "Shared machines",
+  sub: "Any computer can host the server, and every enrolled machine runs agents. The one that sits idle most of the day is a good start.",
+  points: [
+    {
+      name: "Self-hosting",
+      text: "the server runs on a machine your team owns. Chats stay there, and prompts go to the AI provider you choose.",
+    },
+    {
+      name: "Shared machines",
+      text: "a teammate runs agents on a shared company machine without getting its owner's credentials.",
+    },
+    {
+      name: "User permissions",
+      text: "invite teammates and decide what each one can reach. A new chat or canvas is private to its creator until it is shared.",
+    },
+    {
+      name: "Storage cleanup",
+      text: "see what agents left on disk and in memory on each machine, and let old chat files be archived or deleted automatically.",
+    },
+    {
+      name: "Remote and mobile",
+      text: "follow and answer chats from a phone or any browser.",
+    },
+    {
+      name: "RunShelf sandboxes",
+      text: "agents call one tool to run light Windows, Linux, Mac, iOS and Android sandboxes and all major browsers.",
+    },
+  ],
+} as const;
+
+export const NUMBERS_TITLE = "Omnyo is built with Omnyo.";
+
+export const NUMBERS_SUB =
+  "These are the founder's own numbers, from one person's use, read on 4 December 2026.";
+
+export const NUMBERS = [
+  {
+    prefix: "",
+    value: "13",
+    unit: "",
+    caption: "agents running at once on the day we counted",
+  },
+  {
+    prefix: "",
+    value: "4,900",
+    unit: "+",
+    caption: "agent chats since September 2026",
+  },
+  { prefix: "", value: "1.1", unit: "million+", caption: "tool calls" },
+  { prefix: "", value: "7,000", unit: "+", caption: "hours of agent work" },
+  {
+    prefix: "≤",
+    value: "85",
+    unit: "ms",
+    caption: "to switch between chats",
+  },
+] as const;
+
+export const NUMBERS_NOTE =
+  "The 85 ms timing is from one M4 Pro Mac in October 2026, with no agent attached.";
+
+export const COMPARISON_TITLE =
+  "One app, or a terminal tab for every agent and a window for everything else.";
+
+export const COMPARISON = [
+  {
+    row: "Finding the agent that needs you",
+    without: "You click through terminal tabs until one of them is waiting.",
+    with: "It is at the top of the inbox, under 'Needs you'.",
+  },
+  {
+    row: "Everything that belongs to one task",
+    without: "A terminal, a pull request tab and an issue tab for each task.",
+    with: "The chat, its branch, its pull request and its card on the board are in one place.",
+  },
+  {
+    row: "Talking about the work",
+    without:
+      "The team talks in a chat tool, and the agent sits in a terminal on one laptop.",
+    with: "The team's channels are in the same app as the agents' chats.",
+  },
+  {
+    row: "A second pair of eyes",
+    without: "You copy the change from one terminal into another.",
+    with: "One agent starts another to review its work, from the chat.",
+  },
+  {
+    row: "What the team's tools cost",
+    without: "A chat tool and an issue tracker, each billed per person.",
+    with: "Free and open-source, with no price per seat.",
+  },
+  {
+    row: "Where the team's data lives",
+    without: "On the servers of each tool's vendor.",
+    with: "On a server you run.",
+  },
+] as const;
+
+export const PRICING = {
+  title: "Free to run on your own machines.",
+  plan: "Self-hosted",
+  price: "Free",
+  points: [
+    "The whole app on this page, under the MIT licence",
+    "No limit on users, messages or history on your own server",
+    "Your own Claude Code and Codex sign-ins. Omnyo sells no AI, so you pay your AI provider as you do today.",
+    "A free Omnyo account for a team or for remote access: up to 5 servers and 20 machines",
+  ],
+  note: "There is no paid plan today. If one comes, it will cover hosting or extras, and what is open-source today stays open-source.",
+} as const;
+
+export const CTA = {
+  title: "Download it, import your chats, and see which one is waiting.",
+  sub: "Free and open-source. Used alone, it needs no account.",
+} as const;
 
 export const BENTO_ORDER = [
   "usage-tracking",
@@ -128,36 +452,6 @@ export const BENTO_ORDER = [
   "plugins",
   "storage-cleanup",
 ] as const;
-
-export const SPEED = [
-  {
-    value: "85",
-    prefix: "≤",
-    unit: "ms",
-    caption: "to draw a chat you opened recently, in all 20 switches we timed",
-  },
-  {
-    value: "6",
-    prefix: "",
-    unit: "ms",
-    caption: "for the local server to save a new chat (median)",
-  },
-  {
-    value: "3",
-    prefix: "",
-    unit: "ms",
-    caption: "for the server to search 1,000 chats (median)",
-  },
-  {
-    value: "25",
-    prefix: "",
-    unit: "ms",
-    caption: "for the server to reopen a chat with 15,000 events",
-  },
-] as const;
-
-export const SPEED_NOTE =
-  "Timed on an M4 Pro Mac, October 2026. Server times exclude rendering.";
 
 export const IMPORTS = [
   {
@@ -247,38 +541,84 @@ export const GUIDE_ONLY = [
 
 export const QUESTIONS = [
   {
-    question: "Is Omnyo free?",
+    question: "Is there a GUI for Claude Code?",
     answer:
-      "Yes. The app is free and there is no Omnyo subscription. Your agents use your own Claude Code and Codex sign-ins, and Omnyo sells no AI service.",
+      "Yes. Omnyo is one: a Mac app, also open in any browser, that runs the real Claude Code command-line tool and shows its chats, edits and commands in a window. It runs Codex the same way. Some people call this a Claude Code session manager, because it lists every session and what each one needs.",
   },
   {
-    question: "Does it replace Claude Code or Codex?",
+    question: "How do I run several Claude Code sessions at once?",
     answer:
-      "No. Omnyo drives the real Claude Code and Codex command-line tools on your machine, with the sign-in each of them already has. It gives them one window, an inbox and a way to work together.",
+      "Start a chat for each task. Each chat can have its own Git worktree and branch, so the agents do not change each other's files, and the inbox shows all of them in one list.",
   },
   {
-    question: "Which agents does it run?",
+    question: "How do I know when an agent is waiting for me?",
     answer:
-      "Claude Code and Codex are built in. Pi, Cursor, opencode, Grok Build and Hermes Agent can be switched on, and each needs its own command-line tool installed.",
+      "The inbox puts that chat under 'Needs you', with the agent's question and its answer options. You can also get an alert in the Mac app or the browser when a chat finishes, needs you or fails.",
   },
   {
-    question: "Where does my code go?",
+    question: "Can Claude Code and Codex work together?",
     answer:
-      "Prompts, code and files go to the Omnyo server you run, then to the AI provider you choose. Remote access is optional: Omnyo connect relays the connection to your server, and Tailscale keeps it on your own network instead.",
+      "Yes. A chat on one agent can start a chat on the other, send it a message and hear back when it finishes. A common use is to let Codex review what Claude Code wrote.",
+  },
+  {
+    question: "How many sessions can I run at once?",
+    answer:
+      "Omnyo sets no overall limit. By default each machine runs one chat per processor at a time, and you can change that. The founder had 13 agents running at once on the day we counted. What you can run also depends on the allowance of your Claude and Codex accounts.",
+  },
+  {
+    question:
+      "Does it use the Claude and ChatGPT subscriptions I already have?",
+    answer:
+      "Yes. Omnyo drives the Claude Code and Codex tools installed on your machine, each on the Claude or ChatGPT sign-in it already has. Omnyo sells no AI and resells no tokens.",
+  },
+  {
+    question: "What happens to my existing Claude Code and Codex chats?",
+    answer:
+      "You import the recent ones in one click and continue each where it was. The original history is not changed, so you can go back to the terminal at any time.",
+  },
+  {
+    question: "Can I answer an agent from my phone?",
+    answer:
+      "Yes, in the phone's browser, through Omnyo connect or Tailscale. An iPhone app is coming soon.",
+  },
+  {
+    question: "Can I continue a session on another computer?",
+    answer:
+      "Yes. The chats live on your server, so any browser that can reach it shows the same chats, and every machine you enrol can run agents.",
+  },
+  {
+    question: "Can I run it on a spare Mac mini?",
+    answer:
+      "Yes. Any computer can host the server, and a machine that stays on is the right one. It keeps its data in one folder, updates itself and needs no separate database.",
+  },
+  {
+    question: "Do I have to use git worktrees?",
+    answer:
+      "No. A worktree is a choice for each chat. A chat can also work in the folder you already have.",
+  },
+  {
+    question: "Is it free, and what does a team pay?",
+    answer:
+      "It is free and MIT-licensed, for one person or a team, with no price per seat. There is no paid plan today. You keep paying your AI provider for Claude Code and Codex as before.",
   },
   {
     question: "Do I need an account?",
     answer:
-      "Not on your own machines. Remote access through Omnyo connect is optional and uses a free account.",
+      "Not when you use it alone on your own machines. A team, or remote access through Omnyo connect, needs a free Omnyo account. You sign in with GitHub. The free account covers up to 5 servers and 20 machines.",
   },
   {
-    question: "Which platforms does it run on?",
+    question: "What do I have to run and maintain to self-host it?",
     answer:
-      "The desktop app is for Mac today, and any browser, including your phone's, opens the Omnyo server that runs on one of your computers. Windows and iPhone apps are coming soon, then Android.",
+      "One server on a machine that stays on. It stores everything in one data folder, so a backup is that folder and its key, and it updates itself.",
   },
   {
-    question: "Can I bring my existing chats?",
+    question: "Who on my team can see my chats and run agents on my machines?",
     answer:
-      "Yes. Omnyo imports your recent chats from Claude Code, Codex, Pi, Cursor, opencode, Grok Build and Hermes Agent in one click, and each one continues with the agent's full context. Your original history is not changed.",
+      "A new chat is private to you until you share it. You invite teammates and decide what each one can reach, and a teammate never gets your credentials.",
+  },
+  {
+    question: "Can I use only the parts I need?",
+    answer:
+      "Yes. The parts of Omnyo are plugins, and a plugin can be switched off.",
   },
 ] as const;

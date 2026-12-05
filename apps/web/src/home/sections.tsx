@@ -8,11 +8,35 @@ import {
   HomeFeatureVisual,
   HomeTerminalDemo,
 } from "../features/visuals/home-visuals";
-import { BENTO_ORDER, QUESTIONS, SPEED, SPEED_NOTE } from "./content";
+import { DownloadButton } from "../landing/download";
+import { GitHubButton } from "../landing/github";
+import { REPO_URL, type PublicMacDownload } from "../landing/site";
+import {
+  BENTO_ORDER,
+  CHAPTERS,
+  COMPARISON,
+  COMPARISON_TITLE,
+  type ChapterVisual,
+  FEATURES_TITLE,
+  HERO,
+  NUMBERS,
+  NUMBERS_NOTE,
+  NUMBERS_SUB,
+  NUMBERS_TITLE,
+  PRICING,
+  PROMISES,
+  QUESTIONS,
+} from "./content";
+import { Mark } from "./kinetic-shell";
+import { SHOTS } from "./shots";
 
 const TILE_STAGGER_MS = 40;
 
 const TILE_STAGGER_CAP = 5;
+
+const order = (index: number) => ({ "--i": index }) as CSSProperties;
+
+const chapterNumber = (index: number) => String(index + 1).padStart(2, "0");
 
 function useTileEntrance() {
   const grid = useRef<HTMLDivElement>(null);
@@ -52,6 +76,110 @@ function useTileEntrance() {
   return grid;
 }
 
+function Promises() {
+  return (
+    <section
+      className="band promises"
+      data-flow
+      data-progress="local"
+      data-wipe="base"
+      data-act="What stays yours"
+      aria-label="What stays yours"
+    >
+      <ul className="promise-grid">
+        {PROMISES.map((entry, index) => (
+          <li key={entry.title} style={order(index)}>
+            <h3>{entry.title}</h3>
+            <p>{entry.body}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ChapterFigure({ visual }: { visual: ChapterVisual }) {
+  if (visual.kind === "art") {
+    return (
+      <div className="chapter-visual chapter-visual--art" aria-hidden="true">
+        <span className="tile-visual">
+          <HomeFeatureVisual id={visual.id} />
+        </span>
+      </div>
+    );
+  }
+
+  const shot = SHOTS[visual.shot];
+
+  return (
+    <div className="chapter-visual">
+      <img
+        src={shot.src}
+        srcSet={shot.srcSet}
+        sizes="(max-width: 900px) 92vw, 700px"
+        width={2880}
+        height={1800}
+        alt={visual.alt}
+        loading="lazy"
+        decoding="async"
+      />
+    </div>
+  );
+}
+
+function Chapters() {
+  return (
+    <>
+      <section
+        className="band chapters"
+        data-flow
+        data-progress="local"
+        data-act="Features"
+        id="features"
+      >
+        <header className="band-head">
+          <p className="act-label">Features</p>
+          <h2 className="h2">{FEATURES_TITLE}</h2>
+        </header>
+      </section>
+      {CHAPTERS.map((chapter, index) => (
+        <article
+          className="band chapter"
+          data-flow
+          data-progress="local"
+          data-act={chapter.feature}
+          key={chapter.feature}
+        >
+          <div className="chapter-copy">
+            <p className="act-label">
+              <span>{chapterNumber(index)}</span>
+              {chapter.feature}
+            </p>
+            <h3>{chapter.title}</h3>
+            {"sub" in chapter ? (
+              <p className="chapter-sub">{chapter.sub}</p>
+            ) : null}
+            <ul className="chapter-points">
+              {chapter.points.map((point) => (
+                <li key={point.text}>
+                  {"name" in point ? <b>{point.name}: </b> : null}
+                  {point.text}
+                </li>
+              ))}
+            </ul>
+            {"link" in chapter ? (
+              <a className="chapter-link" href={chapter.link.href}>
+                {chapter.link.label} <span aria-hidden="true">→</span>
+              </a>
+            ) : null}
+          </div>
+          <ChapterFigure visual={chapter.visual} />
+        </article>
+      ))}
+    </>
+  );
+}
+
 function Bento() {
   const metas = featureMetas();
   const grid = useTileEntrance();
@@ -67,7 +195,7 @@ function Bento() {
       data-progress="local"
       data-wipe="base"
       data-act="Everything else"
-      id="features"
+      id="more-features"
     >
       <header className="band-head">
         <p className="act-label">Also built in</p>
@@ -128,39 +256,126 @@ function Bento() {
   );
 }
 
-function Speed() {
+function Numbers() {
   return (
     <section
-      className="band speed"
+      className="band speed numbers"
       data-flow
       data-progress="local"
-      data-act="Measured"
+      data-act="Numbers"
+      id="numbers"
     >
       <header className="band-head">
-        <p className="act-label">Measured</p>
-        <h2 className="h2">It&apos;s fast. Very fast.</h2>
-        <p className="body">
-          We timed what you do all day. Archive, shelve and undo land in the
-          same frame, so there is nothing to time.
-        </p>
+        <p className="act-label">Numbers</p>
+        <h2 className="h2">{NUMBERS_TITLE}</h2>
+        <p className="body">{NUMBERS_SUB}</p>
       </header>
       <ul className="speed-grid">
-        {SPEED.map((entry, index) => (
-          <li key={entry.caption} style={{ "--i": index } as CSSProperties}>
+        {NUMBERS.map((entry, index) => (
+          <li key={entry.caption} style={order(index)}>
             <p className="speed-num">
               {entry.prefix ? (
                 <span className="speed-prefix">{entry.prefix}</span>
               ) : null}
               {entry.value}
-              <span className="speed-unit">{entry.unit}</span>
+              {entry.unit ? (
+                <span
+                  className={`speed-unit ${entry.unit === "+" ? "speed-unit--plus" : ""}`}
+                >
+                  {entry.unit === "+" ? "" : " "}
+                  {entry.unit}
+                </span>
+              ) : null}
             </p>
             <p className="speed-cap">{entry.caption}</p>
           </li>
         ))}
       </ul>
       <p className="speed-note">
-        {SPEED_NOTE} <a href="/features/performance">How we measured</a>
+        {NUMBERS_NOTE} <a href="/features/performance">How we measured</a>
       </p>
+    </section>
+  );
+}
+
+function Comparison() {
+  return (
+    <section
+      className="band compare"
+      data-flow
+      data-progress="local"
+      data-act="Compared"
+      id="comparison"
+    >
+      <header className="band-head">
+        <p className="act-label">Compared</p>
+        <h2 className="h2">{COMPARISON_TITLE}</h2>
+      </header>
+      <div
+        className="compare-table"
+        role="table"
+        aria-label="Omnyo compared with a terminal tab for every agent"
+      >
+        <div className="compare-row compare-row--head" role="row">
+          <span role="columnheader" />
+          <p role="columnheader">Without</p>
+          <p className="compare-with" role="columnheader">
+            <Mark className="compare-mark" />
+            With Omnyo
+          </p>
+        </div>
+        {COMPARISON.map((entry) => (
+          <div className="compare-row" role="row" key={entry.row}>
+            <h3 role="rowheader">{entry.row}</h3>
+            <p className="compare-without" role="cell">
+              <span className="compare-tag">Without </span>
+              {entry.without}
+            </p>
+            <p className="compare-with" role="cell">
+              <span className="compare-tag">With Omnyo </span>
+              {entry.with}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Pricing({ macDownload }: { macDownload?: PublicMacDownload | null }) {
+  return (
+    <section
+      className="band pricing"
+      data-flow
+      data-progress="local"
+      data-act="Pricing"
+      id="pricing"
+    >
+      <header className="band-head">
+        <p className="act-label">Pricing</p>
+        <h2 className="h2">{PRICING.title}</h2>
+      </header>
+      <article className="price-card">
+        <div className="price-plan">
+          <p className="act-label">{PRICING.plan}</p>
+          <p className="price-figure">{PRICING.price}</p>
+          <div className="price-actions">
+            <DownloadButton macDownload={macDownload} />
+            <GitHubButton
+              href={REPO_URL}
+              label="Star on GitHub"
+              short="GitHub"
+            />
+          </div>
+          <p className="price-next">{HERO.note}</p>
+        </div>
+        <ul className="price-points">
+          {PRICING.points.map((point) => (
+            <li key={point}>{point}</li>
+          ))}
+        </ul>
+      </article>
+      <p className="price-note">{PRICING.note}</p>
     </section>
   );
 }
@@ -172,10 +387,11 @@ function Questions() {
       data-flow
       data-progress="local"
       data-act="Questions"
+      id="faq"
     >
       <header className="band-head">
         <p className="act-label">Questions</p>
-        <h2 className="h2">Before you download.</h2>
+        <h2 className="h2">Questions before you download.</h2>
       </header>
       <div className="questions-list">
         {QUESTIONS.map((entry) => (
@@ -189,4 +405,4 @@ function Questions() {
   );
 }
 
-export { Bento, Questions, Speed };
+export { Bento, Chapters, Comparison, Numbers, Pricing, Promises, Questions };

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import { MACHINES as HOSTING } from "./content";
 import { Mark } from "./kinetic-shell";
 
 interface Chat {
@@ -768,31 +769,28 @@ function Devices() {
       data-flow
       data-progress="local"
       data-wipe="stage"
-      data-act="Every device"
+      data-act={HOSTING.feature}
     >
       <header className="band-head">
-        <p className="act-label">Every device</p>
+        <p className="act-label">
+          <span>07</span>
+          {HOSTING.feature}
+        </p>
         <h2 className="h2 devices-title">
-          <Named kind="book" index={0}>
-            MacBook
-          </Named>
-          ,{" "}
-          <Named kind="mini" index={1}>
+          That{" "}
+          <Named kind="mini" index={0}>
             Mac mini
           </Named>{" "}
-          and a 3090 in your{" "}
-          <Named kind="tower" index={2}>
-            Windows desktop
-          </Named>
-          ?{" "}
+          in the office can do the work.{" "}
           <span className="devices-answer">
-            Use all of them. Run every chat from your{" "}
-            <Named kind="phone" index={3}>
+            Follow and answer chats from a{" "}
+            <Named kind="phone" index={1}>
               phone
-            </Named>
-            .
+            </Named>{" "}
+            or any browser.
           </span>
         </h2>
+        <p className="body devices-sub">{HOSTING.sub}</p>
         <ul className="devices-roles">
           {ROLES.map((role, index) => (
             <li key={role.title} style={order(index + 4)}>
@@ -806,6 +804,14 @@ function Devices() {
         </ul>
       </header>
       <Cluster />
+      <ul className="devices-points">
+        {HOSTING.points.map((point) => (
+          <li key={point.name}>
+            <b>{point.name}: </b>
+            {point.text}
+          </li>
+        ))}
+      </ul>
       <p className="band-links">
         <a href="/features/devices">How machines connect</a>
         <a href="/features/mobile-remote-control">

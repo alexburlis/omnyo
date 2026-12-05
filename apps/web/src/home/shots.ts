@@ -36,3 +36,5 @@ export const SHOTS = {
   "task-board": shot(taskBoard1440, taskBoard2880),
   "team-chat-channel": shot(teamChatChannel1440, teamChatChannel2880),
 } as const;
+
+export type ShotName = keyof typeof SHOTS;

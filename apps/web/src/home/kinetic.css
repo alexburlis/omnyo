@@ -115,7 +115,7 @@
   visibility: visible;
 }
 
-.lab-open-5.lab-combined-kinetic .kinetic-word h2 {
+.lab-open-5.lab-combined-kinetic .kinetic-word h3 {
   overflow: hidden;
   margin: 0 0 -0.12em -0.04em;
   padding: 0 0.04em 0.12em;
@@ -127,17 +127,17 @@
   white-space: nowrap;
 }
 
-.lab-open-5.lab-combined-kinetic .kinetic-word h2 > span {
+.lab-open-5.lab-combined-kinetic .kinetic-word h3 > span {
   display: inline-block;
   transform: translateY(108%);
   transition: transform 0.85s var(--ease);
 }
 
-.lab-open-5.lab-combined-kinetic .kinetic-word.is-current h2 > span {
+.lab-open-5.lab-combined-kinetic .kinetic-word.is-current h3 > span {
   transform: none;
 }
 
-.lab-open-5.lab-combined-kinetic .kinetic-word.is-past h2 > span {
+.lab-open-5.lab-combined-kinetic .kinetic-word.is-past h3 > span {
   transform: translateY(-108%);
 }
 
@@ -514,7 +514,7 @@ html[data-form="foldable"]
     gap: 12px;
   }
 
-  .lab-open-5.lab-combined-kinetic .kinetic-word h2 {
+  .lab-open-5.lab-combined-kinetic .kinetic-word h3 {
     font-size: clamp(34px, 9.6vw, 56px);
     white-space: normal;
     text-wrap: balance;
@@ -605,12 +605,12 @@ html[data-form="foldable"]
   visibility: visible;
 }
 
-.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word h2 {
+.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word h3 {
   font-size: clamp(24px, 2.4vw, 34px);
   white-space: normal;
 }
 
-.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word h2 > span,
+.lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word h3 > span,
 .lab-open-5.lab-combined-kinetic.is-reduced .kinetic-word-detail {
   opacity: 1;
   transform: none;
