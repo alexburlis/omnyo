@@ -4,19 +4,45 @@ import http, {
   type ServerResponse,
 } from "node:http";
 import https from "node:https";
-import type { AddressInfo, Socket } from "node:net";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
 const LOOPBACK_HOST = "127.0.0.1";
+
+export const OMNYO_RUN_TOKEN_HEADER = "x-omnyo-run-token";
+
+export interface MachineAuthRunScope {
+  runId: string;
+  principalId: string;
+  threadId: string;
+  expiresAt: number;
+  /** Authorize the exact method, unmodified target, body and upgrade intent. */
+  authorizeRequest(request: {
+    method: string;
+    target: string;
+    body: Buffer;
+    upgrade: boolean;
+    headers: Readonly<Record<string, string>>;
+  }): boolean | Promise<boolean>;
+}
+
+interface RunAuthorization {
+  scope: MachineAuthRunScope;
+  token: string;
+  revoked: boolean;
+}
 
 interface StartMachineAuthProxyOptions {
   serverHeaders: Record<string, string>;
   serverUrl: string;
   port?: number;
+  runScope?: MachineAuthRunScope;
 }
 
 export interface MachineAuthProxy {
   serverUrl: string;
+  runToken?: string;
   close(): Promise<void>;
 }
 
@@ -111,6 +137,7 @@ function writeRejectedSocket(
 function rejectedProxyStatus(
   request: IncomingMessage,
   boundPort: number | null,
+  run?: RunAuthorization,
 ): Extract<RejectedSocketStatus, 400 | 403> | null {
   if (
     boundPort === null ||
@@ -124,15 +151,108 @@ function rejectedProxyStatus(
     return 400;
   }
 
+  if (run !== undefined) {
+    const supplied = request.headers[OMNYO_RUN_TOKEN_HEADER];
+
+    if (
+      typeof supplied !== "string" ||
+      Buffer.byteLength(supplied) !== Buffer.byteLength(run.token) ||
+      !timingSafeEqual(Buffer.from(supplied), Buffer.from(run.token)) ||
+      run.revoked ||
+      Date.now() >= run.scope.expiresAt
+    )
+      return 403;
+  }
+
   return null;
+}
+
+const RUN_BODY_LIMIT = 1024 * 1024;
+
+async function authorizeRunRequest(
+  request: IncomingMessage,
+  run: RunAuthorization,
+): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+
+    if (size > RUN_BODY_LIMIT)
+      throw new Error("Run proxy request body exceeds limit");
+    chunks.push(buffer);
+  }
+
+  const body = Buffer.concat(chunks);
+
+  const allowed = await run.scope.authorizeRequest({
+    method: request.method ?? "GET",
+    target: request.url ?? "",
+    body,
+    upgrade: false,
+    headers: allowedRunRequestHeaders(request.headers),
+  });
+
+  return allowed && !run.revoked && Date.now() < run.scope.expiresAt
+    ? body
+    : null;
+}
+
+function allowedRunRequestHeaders(
+  headers: IncomingHttpHeaders,
+): Record<string, string> {
+  const allowed: Record<string, string> = {};
+
+  for (const name of [
+    "accept",
+    "accept-encoding",
+    "content-type",
+    "content-length",
+    "user-agent",
+    "x-request-id",
+  ]) {
+    const value = headers[name];
+
+    if (typeof value === "string") allowed[name] = value;
+  }
+
+  return allowed;
+}
+
+function scopedUpstreamHeaders(
+  headers: Record<string, string>,
+  run?: RunAuthorization,
+): Record<string, string> {
+  if (run === undefined) return headers;
+
+  return {
+    ...headers,
+    "x-omnyo-run-id": run.scope.runId,
+    "x-omnyo-run-principal-id": run.scope.principalId,
+    "x-omnyo-caller-thread-id": run.scope.threadId,
+  };
 }
 
 function openUpstreamRequest(
   request: IncomingMessage,
   target: URL,
   serverHeaders: Record<string, string>,
+  run?: RunAuthorization,
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
+
+  const headers =
+    run === undefined
+      ? { ...request.headers }
+      : allowedRunRequestHeaders(request.headers);
+
+  delete headers[OMNYO_RUN_TOKEN_HEADER];
+
+  if (run !== undefined) {
+    headers.connection = "close";
+  }
 
   return requestFn({
     protocol: target.protocol,
@@ -141,9 +261,9 @@ function openUpstreamRequest(
     method: request.method,
     path: request.url,
     headers: {
-      ...request.headers,
+      ...headers,
       host: target.host,
-      ...serverHeaders,
+      ...scopedUpstreamHeaders(serverHeaders, run),
     },
   });
 }
@@ -182,19 +302,44 @@ function shouldRetryUpstream(error: Error, attempt: number): boolean {
   );
 }
 
-function proxyRequest(args: {
+async function proxyRequest(args: {
   boundPort: number | null;
   serverHeaders: Record<string, string>;
   request: IncomingMessage;
   response: ServerResponse;
   target: URL;
-}): void {
-  const rejectedStatus = rejectedProxyStatus(args.request, args.boundPort);
+  run?: RunAuthorization;
+}): Promise<void> {
+  const rejectedStatus = rejectedProxyStatus(
+    args.request,
+    args.boundPort,
+    args.run,
+  );
 
   if (rejectedStatus !== null) {
     args.response.writeHead(rejectedStatus).end();
 
     return;
+  }
+
+  let authorizedBody: Buffer | undefined;
+
+  if (args.run !== undefined) {
+    try {
+      const body = await authorizeRunRequest(args.request, args.run);
+
+      if (body === null) {
+        if (!args.response.destroyed) args.response.writeHead(403).end();
+
+        return;
+      }
+
+      authorizedBody = body;
+    } catch {
+      if (!args.response.destroyed) args.response.writeHead(403).end();
+
+      return;
+    }
   }
 
   let upstream: http.ClientRequest | null = null;
@@ -204,10 +349,22 @@ function proxyRequest(args: {
   });
 
   const forward = (attempt: number): void => {
+    if (args.response.destroyed) return;
+
+    if (
+      args.run !== undefined &&
+      (args.run.revoked || Date.now() >= args.run.scope.expiresAt)
+    ) {
+      args.response.writeHead(403).end();
+
+      return;
+    }
+
     const current = openUpstreamRequest(
       args.request,
       args.target,
       args.serverHeaders,
+      args.run,
     );
 
     upstream = current;
@@ -242,7 +399,16 @@ function proxyRequest(args: {
         .writeHead(error instanceof UpstreamNotReadyError ? 504 : 502)
         .end();
     });
-    whenUpstreamReady(current, args.target, () => args.request.pipe(current));
+    whenUpstreamReady(current, args.target, () => {
+      if (
+        args.run !== undefined &&
+        (args.run.revoked || Date.now() >= args.run.scope.expiresAt)
+      ) {
+        current.destroy();
+        args.response.writeHead(403).end();
+      } else if (authorizedBody !== undefined) current.end(authorizedBody);
+      else args.request.pipe(current);
+    });
   };
 
   forward(1);
@@ -255,8 +421,19 @@ function proxyUpgrade(args: {
   serverHeaders: Record<string, string>;
   request: IncomingMessage;
   target: URL;
+  run?: RunAuthorization;
 }): void {
-  const rejectedStatus = rejectedProxyStatus(args.request, args.boundPort);
+  if (args.run !== undefined) {
+    writeRejectedSocket(args.clientSocket, 403);
+
+    return;
+  }
+
+  const rejectedStatus = rejectedProxyStatus(
+    args.request,
+    args.boundPort,
+    args.run,
+  );
 
   if (rejectedStatus !== null) {
     writeRejectedSocket(args.clientSocket, rejectedStatus);
@@ -271,6 +448,7 @@ function proxyUpgrade(args: {
       args.request,
       args.target,
       args.serverHeaders,
+      args.run,
     );
 
     upstreamRequest = current;
@@ -335,26 +513,72 @@ export async function startMachineAuthProxy(
   const sockets = new Set<Socket>();
   let boundPort: number | null = null;
 
-  const server = http.createServer((request, response) =>
-    proxyRequest({
-      boundPort,
-      serverHeaders: options.serverHeaders,
-      request,
-      response,
-      target,
-    }),
+  const scope =
+    options.runScope === undefined ? undefined : { ...options.runScope };
+
+  if (
+    scope !== undefined &&
+    (![scope.runId, scope.principalId, scope.threadId].every((value) =>
+      /^[a-zA-Z0-9:_-]{1,200}$/u.test(value),
+    ) ||
+      !Number.isFinite(scope.expiresAt) ||
+      scope.expiresAt <= Date.now() ||
+      scope.expiresAt - Date.now() > 86_400_000 ||
+      typeof scope.authorizeRequest !== "function")
+  )
+    throw new Error(
+      "Run proxy requires a live identity-bound authorization scope lasting at most one day",
+    );
+
+  const run =
+    scope === undefined
+      ? undefined
+      : {
+          scope,
+          revoked: false,
+          token: (() => {
+            const payload = Buffer.from(
+              JSON.stringify({
+                runId: scope.runId,
+                principalId: scope.principalId,
+                threadId: scope.threadId,
+                expiresAt: scope.expiresAt,
+              }),
+            ).toString("base64url");
+
+            const signature = createHmac("sha256", randomBytes(32))
+              .update(payload)
+              .digest("base64url");
+
+            return `${payload}.${signature}`;
+          })(),
+        };
+
+  const server = http.createServer(
+    (request, response) =>
+      void proxyRequest({
+        boundPort,
+        serverHeaders: options.serverHeaders,
+        request,
+        response,
+        target,
+        ...(run === undefined ? {} : { run }),
+      }),
   );
 
   server.on("connect", (_request, socket) => writeRejectedSocket(socket, 405));
-  server.on("upgrade", (request, socket, head) =>
-    proxyUpgrade({
-      boundPort,
-      clientSocket: socket,
-      head,
-      serverHeaders: options.serverHeaders,
-      request,
-      target,
-    }),
+  server.on(
+    "upgrade",
+    (request, socket, head) =>
+      void proxyUpgrade({
+        boundPort,
+        clientSocket: socket,
+        head,
+        serverHeaders: options.serverHeaders,
+        request,
+        target,
+        ...(run === undefined ? {} : { run }),
+      }),
   );
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -374,20 +598,46 @@ export async function startMachineAuthProxy(
 
     server.once("error", onError);
     server.once("listening", onListening);
-    server.listen(options.port ?? 0, LOOPBACK_HOST);
+    server.listen(
+      options.port ?? 0,
+      run === undefined ? LOOPBACK_HOST : "localhost",
+    );
   });
 
-  const address = server.address() as AddressInfo;
+  const address = server.address();
+
+  if (address === null || typeof address === "string")
+    throw new Error("Machine proxy did not bind a TCP listener");
   boundPort = address.port;
 
+  const expiryTimer =
+    run === undefined
+      ? undefined
+      : setTimeout(
+          () => {
+            run.revoked = true;
+
+            for (const socket of sockets) socket.destroy();
+          },
+          Math.min(run.scope.expiresAt - Date.now(), 2_147_483_647),
+        );
+
+  expiryTimer?.unref();
+  let closing: Promise<void> | undefined;
+
   return {
-    serverUrl: `http://${LOOPBACK_HOST}:${address.port}`,
-    async close(): Promise<void> {
-      await new Promise<void>((resolve, reject) => {
+    serverUrl: `http://${run === undefined ? LOOPBACK_HOST : "localhost"}:${address.port}`,
+    ...(run === undefined ? {} : { runToken: run.token }),
+    close(): Promise<void> {
+      if (run !== undefined) run.revoked = true;
+      clearTimeout(expiryTimer);
+      closing ??= new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
 
         for (const socket of sockets) socket.destroy();
       });
+
+      return closing;
     },
   };
 }

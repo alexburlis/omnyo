@@ -159,6 +159,7 @@ describe("process utils", () => {
         /node:internal\/per_context\/domexception[\s\S]*node:internal\/abort_controller[\s\S]*node:internal\/timers/,
       );
       expect(report.uncaughtException.deadline).toEqual({
+        delayMs: 10,
         source: "app:///apps/server/src/timeout-fixture.mjs",
         line: 5,
         column: expect.any(Number),

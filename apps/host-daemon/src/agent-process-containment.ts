@@ -1,8 +1,95 @@
+import { access, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { totalmem } from "node:os";
-import { startWindowsHostJob, type WindowsHostJob } from "@omnyo/process-utils";
+import { isAbsolute, join } from "node:path";
+import {
+  createDarwinSandboxEnvironment,
+  createDarwinSeatbeltProfile,
+  startWindowsHostJob,
+  type DarwinSeatbeltSandbox,
+  type WindowsHostJob,
+} from "@omnyo/process-utils";
 import type { HostDaemonLogger } from "./logger.js";
 
 export const AGENT_MEMORY_LIMIT_ENV = "OMNYO_AGENT_MEMORY_LIMIT_MIB";
+
+export interface DarwinAgentSandbox {
+  sandbox: DarwinSeatbeltSandbox;
+  env: NodeJS.ProcessEnv;
+  /** Stop all consumers before disposing their private runtime state. */
+  dispose(): Promise<void>;
+}
+
+/** The trusted host provisions the worktree and run proxy before admission. */
+export async function createDarwinAgentSandbox(args: {
+  runId: string;
+  runRoot: string;
+  workspacePath: string;
+  proxyUrl: string;
+  env?: NodeJS.ProcessEnv;
+  readOnlyPaths?: readonly string[];
+}): Promise<DarwinAgentSandbox> {
+  if (process.platform !== "darwin")
+    throw new Error("Shared sandboxed runs require Darwin Seatbelt");
+
+  if (
+    !/^[a-zA-Z0-9_-]{1,100}$/u.test(args.runId) ||
+    !isAbsolute(args.runRoot) ||
+    !isAbsolute(args.workspacePath)
+  ) {
+    throw new Error(
+      "Sandboxed runs require an explicit run ID and absolute provisioned paths",
+    );
+  }
+
+  await access("/usr/bin/sandbox-exec");
+
+  const [root, workspacePath] = await Promise.all([
+    realpath(args.runRoot),
+    realpath(args.workspacePath),
+  ]);
+
+  const directory = await mkdtemp(join(root, `${args.runId}-`));
+
+  try {
+    const homePath = join(directory, "home");
+    const tmpPath = join(directory, "tmp");
+    await Promise.all([
+      mkdir(homePath, { mode: 0o700 }),
+      mkdir(tmpPath, { mode: 0o700 }),
+    ]);
+
+    const sandbox: DarwinSeatbeltSandbox = {
+      kind: "darwin-seatbelt",
+      provisionedRootPath: root,
+      homePath,
+      tmpPath,
+      workspacePath,
+      readOnlyPaths: args.readOnlyPaths ?? [],
+      proxyUrl: args.proxyUrl,
+    };
+
+    const env = createDarwinSandboxEnvironment({
+      sandbox,
+      env: args.env ?? {},
+    });
+
+    createDarwinSeatbeltProfile(sandbox);
+    let disposed = false;
+
+    return {
+      sandbox,
+      env,
+      async dispose() {
+        if (disposed) return;
+        await rm(directory, { recursive: true, force: true });
+        disposed = true;
+      },
+    };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 const DEFAULT_MEMORY_SHARE = 0.5;
 

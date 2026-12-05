@@ -1,12 +1,60 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WindowsHostJob } from "@omnyo/process-utils";
 import {
   AGENT_MEMORY_LIMIT_ENV,
   createAgentProcessContainment,
+  createDarwinAgentSandbox,
   resolveAgentMemoryLimit,
 } from "./agent-process-containment.js";
 
 const GIB = 1024 * 1024 * 1024;
+
+it.runIf(process.platform === "darwin")(
+  "provisions distinct run homes and removes only owned runtime state",
+  async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "omnyo-run-containment-")),
+    );
+
+    const workspacePath = join(root, "workspace");
+    await mkdir(workspacePath);
+
+    try {
+      const args = {
+        runId: "run-fixture",
+        runRoot: root,
+        workspacePath,
+        proxyUrl: "http://localhost:49159",
+      };
+
+      const [first, second] = await Promise.all([
+        createDarwinAgentSandbox(args),
+        createDarwinAgentSandbox(args),
+      ]);
+
+      try {
+        expect(first.env.HOME).not.toBe(second.env.HOME);
+        expect(first.env.TMPDIR).not.toBe(second.env.TMPDIR);
+        expect(first.env.OMNYO_AGENT_ISOLATION_MODE).toBe("sandboxed");
+        expect((await stat(first.sandbox.homePath)).mode & 0o777).toBe(0o700);
+        await first.dispose();
+        await first.dispose();
+        await expect(stat(first.sandbox.homePath)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        expect((await stat(workspacePath)).isDirectory()).toBe(true);
+        expect((await stat(second.sandbox.homePath)).isDirectory()).toBe(true);
+      } finally {
+        await Promise.all([first.dispose(), second.dispose()]);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function logger() {
   return { error: vi.fn(), info: vi.fn(), warn: vi.fn() };

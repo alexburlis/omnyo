@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   startMachineAuthProxy,
+  OMNYO_RUN_TOKEN_HEADER,
   type MachineAuthProxy,
+  type MachineAuthRunScope,
 } from "./machine-auth-proxy.js";
 
 const proxies: MachineAuthProxy[] = [];
@@ -140,6 +142,286 @@ afterEach(async () => {
 });
 
 describe("startMachineAuthProxy", () => {
+  it("requires a run token and authorizes method, exact target and body before using machine authority", async () => {
+    const seen: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
+
+    const upstream = http.createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += String(chunk)));
+      request.on("end", () => {
+        seen.push({ headers: request.headers, body });
+        response.end("scoped");
+      });
+    });
+
+    const port = await listen(upstream);
+
+    const authorizeRequest = vi.fn<MachineAuthRunScope["authorizeRequest"]>(
+      ({ method, target, body, upgrade }) =>
+        method === "POST" &&
+        target === "/api/v1/threads/thread-scoped/input" &&
+        body.toString() === '{"text":"hello"}' &&
+        !upgrade,
+    );
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: { "x-omnyo-connect-machine": "synthetic-machine" },
+      runScope: {
+        runId: "run-scoped",
+        principalId: "member-scoped",
+        threadId: "thread-scoped",
+        expiresAt: Date.now() + 60_000,
+        authorizeRequest,
+      },
+    });
+
+    proxies.push(proxy);
+
+    if (!proxy.runToken) throw new Error("Missing run token");
+    const target = `${proxy.serverUrl}/api/v1/threads/thread-scoped/input`;
+    const headers = { [OMNYO_RUN_TOKEN_HEADER]: proxy.runToken };
+    expect(
+      (await fetch(target, { method: "POST", body: '{"text":"hello"}' }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(target, {
+          method: "POST",
+          headers: { [OMNYO_RUN_TOKEN_HEADER]: `${proxy.runToken}tampered` },
+          body: '{"text":"hello"}',
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(`${target}?actor=owner`, {
+          method: "POST",
+          headers,
+          body: '{"text":"hello"}',
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(target, {
+          method: "POST",
+          headers,
+          body: '{"threadId":"another"}',
+        })
+      ).status,
+    ).toBe(403);
+    expect((await fetch(target, { headers })).status).toBe(403);
+    expect(seen).toEqual([]);
+
+    const response = await fetch(target, {
+      method: "POST",
+      headers: {
+        ...headers,
+        authorization: "synthetic-caller",
+        cookie: "synthetic-cookie",
+        "x-omnyo-gate-user-id": "local-owner",
+        "x-omnyo-run-id": "foreign-run",
+        "x-omnyo-caller-thread-id": "foreign-thread",
+        "x-http-method-override": "DELETE",
+      },
+      body: '{"text":"hello"}',
+    });
+
+    expect(await response.text()).toBe("scoped");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.headers).toMatchObject({
+      "x-omnyo-connect-machine": "synthetic-machine",
+      "x-omnyo-run-id": "run-scoped",
+      "x-omnyo-run-principal-id": "member-scoped",
+      "x-omnyo-caller-thread-id": "thread-scoped",
+    });
+
+    for (const name of [
+      OMNYO_RUN_TOKEN_HEADER,
+      "authorization",
+      "cookie",
+      "x-omnyo-gate-user-id",
+      "x-http-method-override",
+    ])
+      expect(seen[0]?.headers[name]).toBeUndefined();
+  });
+
+  it("rejects tokens from another listener and expired runs", async () => {
+    const upstream = http.createServer((_request, response) => response.end());
+    const port = await listen(upstream);
+
+    const runScope = {
+      runId: "run-scoped",
+      principalId: "member-scoped",
+      threadId: "thread-scoped",
+      expiresAt: Date.now() + 60_000,
+      authorizeRequest: () => true,
+    };
+
+    const first = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: {},
+      runScope,
+    });
+
+    const second = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: {},
+      runScope,
+    });
+
+    proxies.push(first, second);
+    expect(
+      (
+        await fetch(second.serverUrl, {
+          headers: { [OMNYO_RUN_TOKEN_HEADER]: first.runToken ?? "" },
+        })
+      ).status,
+    ).toBe(403);
+    vi.spyOn(Date, "now").mockReturnValue(runScope.expiresAt + 1);
+
+    try {
+      expect(
+        (
+          await fetch(first.serverUrl, {
+            headers: { [OMNYO_RUN_TOKEN_HEADER]: first.runToken ?? "" },
+          })
+        ).status,
+      ).toBe(403);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("revokes pending authorization before closing the listener", async () => {
+    let upstreamRequests = 0;
+
+    const upstream = http.createServer((_request, response) => {
+      upstreamRequests += 1;
+      response.end();
+    });
+
+    const port = await listen(upstream);
+    let releaseAuthorization: (allowed: boolean) => void = () => undefined;
+    let enteredAuthorization: () => void = () => undefined;
+
+    const authorization = new Promise<boolean>((resolve) => {
+      releaseAuthorization = resolve;
+    });
+
+    const entered = new Promise<void>((resolve) => {
+      enteredAuthorization = resolve;
+    });
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: {},
+      runScope: {
+        runId: "run-scoped",
+        principalId: "member-scoped",
+        threadId: "thread-scoped",
+        expiresAt: Date.now() + 60_000,
+        authorizeRequest: () => {
+          enteredAuthorization();
+
+          return authorization;
+        },
+      },
+    });
+
+    proxies.push(proxy);
+
+    const response = fetch(proxy.serverUrl, {
+      headers: { [OMNYO_RUN_TOKEN_HEADER]: proxy.runToken ?? "" },
+    }).catch(() => undefined);
+
+    await entered;
+    await proxy.close();
+    releaseAuthorization(true);
+    await response;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(upstreamRequests).toBe(0);
+    await proxy.close();
+  });
+
+  it("closes an active run connection at expiry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const upstream = http.createServer((_request, response) => {
+      response.writeHead(200);
+      response.write("waiting");
+    });
+
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: {},
+      runScope: {
+        runId: "run-scoped",
+        principalId: "member-scoped",
+        threadId: "thread-scoped",
+        expiresAt: Date.now() + 1_000,
+        authorizeRequest: () => true,
+      },
+    });
+
+    proxies.push(proxy);
+
+    const request = http.get(proxy.serverUrl, {
+      headers: { [OMNYO_RUN_TOKEN_HEADER]: proxy.runToken ?? "" },
+    });
+
+    request.on("error", () => undefined);
+    const [response] = await once(request, "response");
+    response.on("error", () => undefined);
+    response.resume();
+    const closed = once(response, "close").catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await closed;
+    expect(response.complete).toBe(false);
+  });
+
+  it("denies scoped upgrades even when a policy would allow an HTTP operation", async () => {
+    let upgrades = 0;
+    const upstream = http.createServer();
+    upstream.on("upgrade", (_request, socket) => {
+      upgrades += 1;
+      socket.destroy();
+    });
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://localhost:${port}`,
+      serverHeaders: {},
+      runScope: {
+        runId: "run-scoped",
+        principalId: "member-scoped",
+        threadId: "thread-scoped",
+        expiresAt: Date.now() + 60_000,
+        authorizeRequest: () => true,
+      },
+    });
+
+    proxies.push(proxy);
+
+    const status = await new Promise<number>((resolve, reject) => {
+      const socket = new WebSocket(proxy.serverUrl.replace("http:", "ws:"), {
+        headers: { [OMNYO_RUN_TOKEN_HEADER]: proxy.runToken ?? "" },
+      });
+
+      socket.on("unexpected-response", (_request, response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      socket.on("error", reject);
+    });
+
+    expect(status).toBe(403);
+    expect(upgrades).toBe(0);
+  });
   it.each(["before headers", "during response", "during upload"])(
     "closes upstream when the client disconnects %s",
     async (phase) => {
@@ -166,7 +448,7 @@ describe("startMachineAuthProxy", () => {
       const port = await listen(upstream);
 
       const proxy = await startMachineAuthProxy({
-        serverUrl: `http://127.0.0.1:${port}`,
+        serverUrl: `http://localhost:${port}`,
         serverHeaders: { "x-omnyo-connect-machine": "test-machine" },
       });
 
