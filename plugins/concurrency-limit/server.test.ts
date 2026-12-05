@@ -488,6 +488,17 @@ describe("configuration", () => {
 });
 
 describe("message.dispatch", () => {
+  function teamMembers(...ids: string[]) {
+    return ids.map((userId) => ({
+      userId,
+      role: "member" as const,
+      displayName: userId,
+      handle: userId,
+      avatarUrl: null,
+      githubLogin: null,
+    }));
+  }
+
   it("reserves distinct members' shares across concurrent dispatch and read-only readiness polls", async () => {
     const { harness, hook } = await setup({
       configuration: {
@@ -496,16 +507,7 @@ describe("message.dispatch", () => {
       },
     });
 
-    harness.experimental_setTeamMembers(
-      ["one", "two"].map((userId) => ({
-        userId,
-        role: "member",
-        displayName: userId,
-        handle: userId,
-        avatarUrl: null,
-        githubLogin: null,
-      })),
-    );
+    harness.experimental_setTeamMembers(teamMembers("one", "two"));
     harness.experimental_setThreadOwner("first", "one");
     harness.experimental_setThreadOwner("next", "one");
     harness.experimental_setThreadOwner("teammate", "two");
@@ -533,16 +535,7 @@ describe("message.dispatch", () => {
       configuration: { globalLimit: 1, hostOverrides: [] },
     });
 
-    harness.experimental_setTeamMembers(
-      ["one", "two"].map((userId) => ({
-        userId,
-        role: "member",
-        displayName: userId,
-        handle: userId,
-        avatarUrl: null,
-        githubLogin: null,
-      })),
-    );
+    harness.experimental_setTeamMembers(teamMembers("one", "two"));
 
     for (const [id, user] of [
       ["first", "one"],
@@ -564,6 +557,28 @@ describe("message.dispatch", () => {
     });
     await expect(attempt("next")).resolves.toMatchObject({ action: "wait" });
     await expect(attempt("peer")).resolves.toMatchObject({ action: "proceed" });
+  });
+
+  it("releases the next share when a waiting teammate leaves the workspace", async () => {
+    const { harness, hook } = await setup({
+      configuration: { globalLimit: 1, hostOverrides: [] },
+    });
+
+    harness.experimental_setTeamMembers(teamMembers("one", "two", "three"));
+    harness.experimental_setThreadOwner("first", "one");
+    harness.experimental_setThreadOwner("peer", "two");
+    harness.experimental_setThreadOwner("next", "one");
+    const attempt = (id: string) => hook(dispatchContext({ thread: { id } }));
+    await expect(attempt("first")).resolves.toMatchObject({
+      action: "proceed",
+    });
+    await expect(attempt("peer")).resolves.toMatchObject({ action: "wait" });
+    harness.experimental_setTeamMembers(teamMembers("one", "three"));
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "first" }),
+      lastAssistantText: null,
+    });
+    await expect(attempt("next")).resolves.toMatchObject({ action: "proceed" });
   });
 
   it("uses a conservative limit of one until a host is detected", async () => {

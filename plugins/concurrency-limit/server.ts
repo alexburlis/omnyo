@@ -1321,7 +1321,10 @@ export default async function concurrencyLimitPlugin(
         ? (team?.getThreadOwnerUserId(threadId) ?? null)
         : null;
 
-    if (members.length > 1 && userId === null)
+    if (
+      members.length > 1 &&
+      !members.some((member) => member.userId === userId)
+    )
       return { action: "wait", reason: "Thread owner unavailable" };
 
     for (const entry of running) releaseStart(entry.id);
@@ -1408,6 +1411,7 @@ export default async function concurrencyLimitPlugin(
       for (const waiter of fairWaiters.values()) {
         if (
           (lastAdmission.get(waiter.userId) ?? 0) < previous &&
+          members.some((member) => member.userId === waiter.userId) &&
           hasAvailableShare(waiter)
         ) {
           return waiting({
