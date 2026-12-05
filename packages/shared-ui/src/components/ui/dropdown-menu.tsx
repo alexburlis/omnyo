@@ -348,18 +348,38 @@ const DropdownMenuCheckboxItem = React.forwardRef<
 
 DropdownMenuCheckboxItem.displayName = "DropdownMenuCheckboxItem";
 
+interface CompactRadioGroupContextValue {
+  value?: string;
+  onValueChange?: (value: string) => void;
+}
+
+const CompactRadioGroupContext =
+  React.createContext<CompactRadioGroupContextValue | null>(null);
+
 function DropdownMenuRadioGroup({
   children,
+  value,
+  onValueChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>) {
   const { isCompactViewport } = useResponsiveMenu();
 
   if (isCompactViewport) {
-    return null;
+    return (
+      <CompactRadioGroupContext.Provider value={{ value, onValueChange }}>
+        <div role="group" {...props}>
+          {children}
+        </div>
+      </CompactRadioGroupContext.Provider>
+    );
   }
 
   return (
-    <DropdownMenuPrimitive.RadioGroup {...props}>
+    <DropdownMenuPrimitive.RadioGroup
+      value={value}
+      onValueChange={onValueChange}
+      {...props}
+    >
       {children}
     </DropdownMenuPrimitive.RadioGroup>
   );
@@ -373,13 +393,18 @@ const DropdownMenuRadioItem = React.forwardRef<
     {
       className,
       children,
+      value,
+      onSelect,
+      disabled,
+      textValue: _textValue,
       onPointerEnter: callerPointerEnter,
       onKeyDown: callerKeyDown,
       ...props
     },
     ref,
   ) => {
-    const { isCompactViewport } = useResponsiveMenu();
+    const { isCompactViewport, onOpenChange } = useResponsiveMenu();
+    const compactRadioGroup = React.useContext(CompactRadioGroupContext);
 
     const { hoverProps } = useMenuItemHover({
       onPointerEnter: callerPointerEnter,
@@ -387,12 +412,58 @@ const DropdownMenuRadioItem = React.forwardRef<
     });
 
     if (isCompactViewport) {
-      return null;
+      const checked =
+        compactRadioGroup?.value !== undefined &&
+        compactRadioGroup.value === value;
+
+      return (
+        <button
+          ref={ref as React.RefCallback<HTMLButtonElement> | null}
+          type="button"
+          role="menuitemradio"
+          aria-checked={checked}
+          disabled={disabled}
+          aria-disabled={disabled || undefined}
+          data-disabled={disabled ? "" : undefined}
+          data-state={checked ? "checked" : "unchecked"}
+          className={cn(
+            "relative flex w-full cursor-default select-none items-center rounded-sm py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            LIST_HOVER_TRANSITION,
+            className,
+          )}
+          onClick={() => {
+            if (disabled) return;
+            const event = createSelectEvent();
+            onSelect?.(event);
+            compactRadioGroup?.onValueChange?.(value);
+
+            if (!event.defaultPrevented) {
+              onOpenChange(false);
+            }
+          }}
+        >
+          <span
+            className={cn(
+              "absolute right-2 flex items-center justify-center",
+              COARSE_POINTER_CHECK_SLOT_CLASS,
+            )}
+          >
+            {checked && (
+              <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+            )}
+          </span>
+          {children}
+        </button>
+      );
     }
 
     return (
       <DropdownMenuPrimitive.RadioItem
         ref={ref}
+        value={value}
+        onSelect={onSelect}
+        disabled={disabled}
+        textValue={_textValue}
         className={cn(
           "relative flex cursor-default select-none items-center rounded-sm py-[0.3125rem] pl-8 pr-2 text-xs outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
           LIST_HOVER_TRANSITION,

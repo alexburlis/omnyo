@@ -258,7 +258,7 @@ export function ConnectEnrollScreen() {
               : "Pair with Omnyo connect",
         }}
       />
-      {IS_IOS ? (
+      {IS_IOS && router.canGoBack() ? (
         <Stack.Toolbar placement="left">
           <Stack.Toolbar.Button
             accessibilityLabel="Cancel"

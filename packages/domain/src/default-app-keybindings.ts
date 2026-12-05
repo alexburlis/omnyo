@@ -261,13 +261,21 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
     "thread.previous",
     "ArrowUp",
     { mod: true },
-    { ...mainWithoutModal, all: ["mainSurface", "macPlatform"] },
+    {
+      ...mainWithoutModal,
+      all: ["mainSurface", "macPlatform"],
+      none: ["modalOpen", "editableFocus"],
+    },
   ),
   binding(
     "thread.next",
     "ArrowDown",
     { mod: true },
-    { ...mainWithoutModal, all: ["mainSurface", "macPlatform"] },
+    {
+      ...mainWithoutModal,
+      all: ["mainSurface", "macPlatform"],
+      none: ["modalOpen", "editableFocus"],
+    },
   ),
   ...numberedNavigationBindings(RAIL_JUMP_APP_COMMAND_IDS, mainWithoutModal),
   ...THREAD_JUMP_APP_COMMAND_IDS.map((command) =>

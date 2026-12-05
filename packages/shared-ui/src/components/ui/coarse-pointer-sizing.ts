@@ -1,5 +1,5 @@
 export const COARSE_POINTER_TEXT_BASE_CLASS =
-  "text-sm max-md:pointer-coarse:text-base";
+  "text-sm pointer-coarse:text-base";
 
 export const COARSE_POINTER_TEXT_SM_CLASS =
   "text-xs max-md:pointer-coarse:text-sm";

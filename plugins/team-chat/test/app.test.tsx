@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GENERAL_CHANNEL_ID, type TeamChatBootstrap } from "../contract.js";
@@ -996,5 +1002,122 @@ describe("plugins/team-chat app", () => {
       expect(screen.queryByText("design-crit")).toBeNull();
       expect(screen.getByText("Create failed")).toBeTruthy();
     });
+  });
+
+  it("reveals touch message actions via Message actions button and long-press, and keeps sidebar Mute/Leave visible on touch (ENG-08)", async () => {
+    const bootstrap = makeBootstrap();
+    const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));
+    const onToggleReaction = vi.fn();
+
+    const message = {
+      id: "msg_touch",
+      channelId: GENERAL_CHANNEL_ID,
+      seq: 1,
+      parentMessageId: null,
+      broadcastToChannel: false,
+      authorUserId: "local-owner",
+      body: "Touch action verification message",
+      createdAt: 1_700_000_000_000,
+      editedAt: null,
+      deletedAt: null,
+      reactions: [],
+      attachments: [],
+      replyCount: 0,
+      latestReplyAt: null,
+      replyParticipantUserIds: [],
+      mentionUserIds: [],
+      mentionsChannel: false,
+    };
+
+    const timelineSlot = renderSlot(
+      { component: ChannelTimeline },
+      {
+        messages: [message],
+        profilesById,
+        currentUserId: "local-owner",
+        currentUserRole: "owner",
+        lastReadSeq: 1,
+        highlightMessageId: null,
+        hasMore: false,
+        loadingMore: false,
+        onLoadMore: vi.fn(),
+        onReplyThread: vi.fn(),
+        onToggleReaction,
+        onEditMessage: vi.fn(async () => {}),
+        onDeleteMessage: vi.fn(async () => {}),
+        onCopyLink: vi.fn(),
+      },
+    );
+
+    const touchTrigger = await screen.findByRole("button", {
+      name: "Message actions",
+    });
+
+    expect(touchTrigger.className).toContain(
+      "[@media(hover:none)]:inline-flex",
+    );
+    expect(touchTrigger.className).toContain("pointer-coarse:inline-flex");
+    expect(touchTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    const reactBtn = screen.getByRole("button", { name: "React 🚀" });
+    const toolbar = reactBtn.parentElement!;
+    expect(toolbar.className).toContain("opacity-0");
+
+    fireEvent.click(touchTrigger);
+    expect(touchTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(toolbar.className).toContain("pointer-events-auto");
+    expect(toolbar.className).toContain("opacity-100");
+
+    fireEvent.click(reactBtn);
+    expect(onToggleReaction).toHaveBeenCalledWith("msg_touch", "🚀");
+    expect(touchTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    vi.useFakeTimers();
+
+    class TouchPointerEvent extends MouseEvent {
+      readonly pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? "touch";
+      }
+    }
+
+    vi.stubGlobal("PointerEvent", TouchPointerEvent);
+
+    try {
+      const row = screen.getByTestId("message-row-msg_touch");
+      fireEvent.pointerDown(row, {
+        pointerType: "touch",
+        clientX: 20,
+        clientY: 20,
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(460);
+      });
+      expect(touchTrigger.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(touchTrigger.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+
+    timelineSlot.unmount();
+
+    const sidebarSlot = renderSlot(
+      { component: ChatSidebar },
+      { subPath: `c/${GENERAL_CHANNEL_ID}`, onNavigate: vi.fn() },
+      { rpc: { bootstrap: () => bootstrap } },
+    );
+
+    const muteBtn = await screen.findByRole("button", { name: "Mute general" });
+    expect(muteBtn.className).toContain("[@media(hover:none)]:opacity-100");
+    expect(muteBtn.className).toContain("pointer-coarse:opacity-100");
+
+    const leaveBtn = screen.getByRole("button", { name: "Leave founders" });
+    expect(leaveBtn.className).toContain("[@media(hover:none)]:opacity-100");
+    expect(leaveBtn.className).toContain("pointer-coarse:opacity-100");
+
+    sidebarSlot.unmount();
   });
 });

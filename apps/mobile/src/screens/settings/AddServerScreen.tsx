@@ -20,6 +20,8 @@ import {
 const URL_HELP =
   "Use your server’s LAN or Tailscale address. Your phone must be able to reach it.";
 
+const IS_IOS = process.env.EXPO_OS === "ios";
+
 export function AddServerScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ serverUrl?: string; next?: string }>();
@@ -49,6 +51,17 @@ export function AddServerScreen() {
           title: firstRun ? "Connect to an Omnyo server" : "Add server",
         }}
       />
+      {IS_IOS && !firstRun && router.canGoBack() ? (
+        <Stack.Toolbar placement="left">
+          <Stack.Toolbar.Button
+            accessibilityLabel="Cancel"
+            disabled={busy}
+            onPress={() => router.back()}
+          >
+            Cancel
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      ) : null}
       <GroupedScreen testID="add-server-screen">
         <SettingsSection footnote="Pair through Omnyo connect from anywhere: scan or type a pairing code from Omnyo Settings → Mobile.">
           <GroupedRow

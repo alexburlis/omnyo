@@ -3976,9 +3976,8 @@ export function PromptBoxInternal({
       const isPromptNewlineKey =
         event.key === "Enter" &&
         !event.metaKey &&
-        !event.altKey &&
         !event.ctrlKey &&
-        (event.shiftKey || !canSubmitWithEnterKey);
+        (event.shiftKey || event.altKey || !canSubmitWithEnterKey);
 
       if (
         isPromptNewlineKey &&
@@ -3991,7 +3990,13 @@ export function PromptBoxInternal({
       }
 
       if (!canSubmitWithEnterKey) return false;
-      const isSubmitKey = event.key === "Enter" && !event.shiftKey;
+
+      const isSubmitKey =
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey;
 
       if (!isSubmitKey) return false;
       event.preventDefault();
@@ -4261,7 +4266,9 @@ export function PromptBoxInternal({
                     run={onFocusCommand}
                   />
                 ) : null}
-                {pluginComposerHost !== null ? <PluginComposerCommands /> : null}
+                {pluginComposerHost !== null ? (
+                  <PluginComposerCommands />
+                ) : null}
               </ComposerCommandOwnerProvider>
               <ComposerPopupHost
                 open={composerMenuOpen}
