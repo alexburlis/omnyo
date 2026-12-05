@@ -40,6 +40,12 @@ export const TASKS_RPC_ACCESS = {
   listAppProjects: "owner",
   sidebarOpenTaskCount: "member",
   sidebarSummary: "member",
+  workSession: "member",
+  setWorkStatusSource: "member",
+  linkPullRequest: "member",
+  unlinkPullRequest: "member",
+  refreshWorkEvidence: "member",
+  approveWorkRepository: "owner",
 } as const satisfies { [Method in keyof typeof tasksRpcContract]: AccessRule };
 
 export const DELEGATION_RPC_ACCESS = {
@@ -78,6 +84,7 @@ export const OWNER_ACTIONS: Readonly<Record<string, string>> = {
   listAppProjects: "link Omnyo projects",
   delegate: "start agent chats from Work",
   taskThreadsAttach: "attach chats",
+  approveWorkRepository: "let Work read a repository",
 };
 
 export const HTTP_ACCESS = {

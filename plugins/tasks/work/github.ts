@@ -1,0 +1,430 @@
+import { execFile } from "node:child_process";
+import { z } from "zod";
+import type { PullRequestSnapshot } from "../db/work-store";
+
+export type GhFailure = {
+  ok: false;
+  kind: "missing" | "signed_out" | "http" | "timeout";
+  message: string;
+  stdout?: string;
+};
+
+export type GhResult = { ok: true; stdout: string } | GhFailure;
+
+export interface GhRunner {
+  run(
+    args: string[],
+    options: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<GhResult>;
+}
+
+export type GitHubPullRequestSnapshot = PullRequestSnapshot & {
+  reviewRequests: Array<{
+    kind: "user" | "team";
+    login: string;
+    requestedAt: string | null;
+  }>;
+};
+
+export function ghFailureMessage(kind: GhFailure["kind"]): string {
+  switch (kind) {
+    case "missing":
+      return "GitHub CLI unavailable on the server";
+    case "signed_out":
+      return "GitHub CLI is signed out on the server";
+    case "http":
+      return "PR status unavailable";
+    case "timeout":
+      return "GitHub did not answer in time";
+  }
+}
+
+function failure(kind: GhFailure["kind"]): GhFailure {
+  return { ok: false, kind, message: ghFailureMessage(kind) };
+}
+
+export function createGhRunner(): GhRunner {
+  let binary: Promise<string | GhFailure> | undefined;
+
+  function execute(
+    file: string,
+    args: string[],
+    options: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<GhResult> {
+    const auth = args[0] === "auth" && args[1] === "status";
+
+    return new Promise((resolve) => {
+      execFile(
+        file,
+        args,
+        {
+          signal: options.signal,
+          timeout: options.timeoutMs ?? 30_000,
+          maxBuffer: 16 * 1024 * 1024,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GH_HOST: "github.com",
+            GH_PROMPT_DISABLED: "1",
+          },
+        },
+        (error, stdout, stderr) => {
+          if (!error) {
+            resolve({ ok: true, stdout: auth ? "" : stdout });
+
+            return;
+          }
+
+          const kind =
+            error.code === "ENOENT"
+              ? "missing"
+              : error.killed || error.code === "ABORT_ERR"
+                ? "timeout"
+                : (auth && error.code === 1) || stderr.includes("gh auth login")
+                  ? "signed_out"
+                  : "http";
+
+          if (auth) {
+            resolve(failure(kind));
+
+            return;
+          }
+
+          resolve({
+            ok: false,
+            kind,
+            message:
+              stderr.trim().split(/\r?\n/, 1)[0]?.slice(0, 200) ||
+              ghFailureMessage(kind),
+            stdout,
+          });
+        },
+      );
+    });
+  }
+
+  async function resolveBinary(): Promise<string | GhFailure> {
+    for (const candidate of [
+      "gh",
+      "/opt/homebrew/bin/gh",
+      "/usr/local/bin/gh",
+    ]) {
+      const result = await execute(candidate, ["--version"], {
+        timeoutMs: 5_000,
+      });
+
+      if (result.ok) return candidate;
+
+      if (result.kind !== "missing") return result;
+    }
+
+    return failure("missing");
+  }
+
+  return {
+    async run(args, options) {
+      binary ??= resolveBinary();
+      const resolved = await binary;
+
+      if (typeof resolved !== "string") return resolved;
+
+      return execute(resolved, args, options);
+    },
+  };
+}
+
+export async function ghAuthStatus(runner: GhRunner): Promise<{
+  status: "ready" | "gh_missing" | "gh_signed_out" | "error";
+  message: string | null;
+}> {
+  const result = await runner.run(
+    ["auth", "status", "--hostname", "github.com"],
+    {},
+  );
+
+  if (result.ok) return { status: "ready", message: null };
+
+  return {
+    status:
+      result.kind === "missing"
+        ? "gh_missing"
+        : result.kind === "signed_out"
+          ? "gh_signed_out"
+          : "error",
+    message: ghFailureMessage(result.kind),
+  };
+}
+
+export function parseGitHubPullRequestUrl(
+  value: string,
+): { repo: string; number: number } | null {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+
+  if (
+    url.protocol !== "https:" ||
+    url.hostname !== "github.com" ||
+    url.port ||
+    url.username ||
+    url.password
+  )
+    return null;
+
+  const match =
+    /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)\/?$/.exec(
+      url.pathname,
+    );
+
+  if (!match) return null;
+  const number = Number(match[3]);
+
+  if (!Number.isSafeInteger(number)) return null;
+
+  return { repo: `${match[1]}/${match[2]}`, number };
+}
+
+export function buildPullRequestQuery(numbers: number[]): string {
+  if (numbers.some((number) => !Number.isSafeInteger(number) || number < 1))
+    throw new Error("Invalid pull request number");
+
+  return `query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      ${numbers.map((number) => `pr${number}: pullRequest(number: ${number}) { ...WorkPr }`).join("\n")}
+    }
+  }
+  fragment WorkPr on PullRequest {
+    number url title state isDraft mergedAt updatedAt headRefName baseRefName reviewDecision
+    mergeCommit { oid }
+    reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+    timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
+      nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } } } }
+    }
+    commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) {
+      totalCount checkRunCountsByState { state count } statusContextCountsByState { state count }
+    } } } } }
+  }`;
+}
+
+const reviewerSchema = z.discriminatedUnion("__typename", [
+  z.object({ __typename: z.literal("User"), login: z.string() }),
+  z.object({ __typename: z.literal("Team"), slug: z.string() }),
+  z.object({ __typename: z.literal("Mannequin") }),
+]);
+
+const countSchema = z.object({
+  state: z.string(),
+  count: z.number().int().nonnegative(),
+});
+
+const nodeSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  isDraft: z.boolean(),
+  mergedAt: z.string().nullable(),
+  updatedAt: z.string(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  reviewDecision: z.string().nullable(),
+  mergeCommit: z.object({ oid: z.string() }).nullable(),
+  reviewRequests: z.object({
+    nodes: z.array(
+      z.object({ requestedReviewer: reviewerSchema.nullable() }).nullable(),
+    ),
+  }),
+  timelineItems: z.object({
+    nodes: z.array(
+      z
+        .object({
+          createdAt: z.string().optional(),
+          requestedReviewer: z
+            .object({ __typename: z.string(), login: z.string().optional() })
+            .nullable()
+            .optional(),
+        })
+        .nullable(),
+    ),
+  }),
+  commits: z.object({
+    nodes: z.array(
+      z
+        .object({
+          commit: z.object({
+            statusCheckRollup: z
+              .object({
+                state: z.string(),
+                contexts: z.object({
+                  totalCount: z.number().int().nonnegative(),
+                  checkRunCountsByState: z.array(countSchema),
+                  statusContextCountsByState: z.array(countSchema),
+                }),
+              })
+              .nullable(),
+          }),
+        })
+        .nullable(),
+    ),
+  }),
+});
+
+const failedRuns = new Set([
+  "FAILURE",
+  "ERROR",
+  "TIMED_OUT",
+  "CANCELLED",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+]);
+
+const failedContexts = new Set(["FAILURE", "ERROR"]);
+
+export function parsePullRequestNode(
+  value: unknown,
+): GitHubPullRequestSnapshot {
+  const node = nodeSchema.parse(value);
+  const rollup = node.commits.nodes[0]?.commit.statusCheckRollup;
+  const reviewRequests: GitHubPullRequestSnapshot["reviewRequests"] = [];
+
+  for (const request of node.reviewRequests.nodes) {
+    const reviewer = request?.requestedReviewer;
+
+    if (!reviewer || reviewer.__typename === "Mannequin") continue;
+    let requestedAt: string | null = null;
+
+    if (reviewer.__typename === "User") {
+      for (const event of node.timelineItems.nodes) {
+        if (
+          event?.requestedReviewer?.__typename === "User" &&
+          event.requestedReviewer.login?.toLowerCase() ===
+            reviewer.login.toLowerCase() &&
+          event.createdAt &&
+          (requestedAt === null || event.createdAt > requestedAt)
+        )
+          requestedAt = event.createdAt;
+      }
+    }
+
+    reviewRequests.push({
+      kind: reviewer.__typename === "User" ? "user" : "team",
+      login: reviewer.__typename === "User" ? reviewer.login : reviewer.slug,
+      requestedAt,
+    });
+  }
+
+  return {
+    title: node.title,
+    state:
+      node.state === "MERGED"
+        ? "merged"
+        : node.state === "CLOSED"
+          ? "closed"
+          : node.isDraft
+            ? "draft"
+            : "open",
+    headRef: node.headRefName,
+    baseRef: node.baseRefName,
+    mergeCommitSha: node.mergeCommit?.oid ?? null,
+    mergedAt: node.mergedAt,
+    checksState: !rollup
+      ? "none"
+      : rollup.state === "SUCCESS"
+        ? "passing"
+        : rollup.state === "FAILURE" || rollup.state === "ERROR"
+          ? "failing"
+          : "pending",
+    checksFailed: rollup
+      ? rollup.contexts.checkRunCountsByState
+          .filter((count) => failedRuns.has(count.state))
+          .reduce((sum, count) => sum + count.count, 0) +
+        rollup.contexts.statusContextCountsByState
+          .filter((count) => failedContexts.has(count.state))
+          .reduce((sum, count) => sum + count.count, 0)
+      : 0,
+    checksTotal: rollup?.contexts.totalCount ?? 0,
+    reviewDecision: node.reviewDecision,
+    ghUpdatedAt: node.updatedAt,
+    reviewRequests,
+  };
+}
+
+const responseSchema = z.object({
+  data: z
+    .object({ repository: z.record(z.string(), z.unknown()).nullable() })
+    .nullable()
+    .optional(),
+  errors: z
+    .array(
+      z.object({ path: z.array(z.union([z.string(), z.number()])).optional() }),
+    )
+    .optional(),
+});
+
+export async function fetchPullRequests(
+  runner: GhRunner,
+  repo: string,
+  numbers: number[],
+  signal?: AbortSignal,
+): Promise<Map<number, GitHubPullRequestSnapshot | GhFailure>> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
+    throw new Error("Invalid GitHub repository");
+  const [owner, name] = repo.split("/");
+  const unique = [...new Set(numbers)];
+  const results = new Map<number, GitHubPullRequestSnapshot | GhFailure>();
+
+  for (let offset = 0; offset < unique.length; offset += 25) {
+    const chunk = unique.slice(offset, offset + 25);
+
+    const result = await runner.run(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${buildPullRequestQuery(chunk)}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+      ],
+      { signal },
+    );
+
+    let parsed: z.infer<typeof responseSchema> | undefined;
+
+    try {
+      parsed = responseSchema.parse(JSON.parse(result.stdout ?? ""));
+    } catch {}
+
+    const repository = parsed?.data?.repository;
+    const errors = parsed?.errors ?? [];
+
+    const wholeChunkError = errors.some(
+      (error) =>
+        error.path?.[0] !== "repository" || typeof error.path?.[1] !== "string",
+    );
+
+    const failedAliases = new Set(errors.map((error) => error.path?.[1]));
+
+    for (const number of chunk) {
+      const alias = `pr${number}`;
+      const node = repository?.[alias];
+
+      if (!repository || !node || wholeChunkError || failedAliases.has(alias)) {
+        results.set(number, failure(result.ok ? "http" : result.kind));
+        continue;
+      }
+
+      try {
+        results.set(number, parsePullRequestNode(node));
+      } catch {
+        results.set(number, failure("http"));
+      }
+    }
+  }
+
+  return results;
+}

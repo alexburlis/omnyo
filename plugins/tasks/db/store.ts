@@ -1288,6 +1288,12 @@ export function createTasksStore(
         id,
       );
 
+      if (status !== current.status && timestamp === current.statusChangedAt) {
+        db.prepare<[string, string]>(
+          "UPDATE tasks SET status_changed_at = ? WHERE id = ?",
+        ).run(timestamp, id);
+      }
+
       return requireTask(id);
     },
   );

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
-import { initializeTasksSchema } from "./schema";
 import type {
   WorkPullRequestRecord,
   TaskPullRequestLink,
@@ -61,8 +60,6 @@ const placeholders = (values: readonly unknown[]) =>
   values.map(() => "?").join(", ");
 
 export function createWorkStore(db: Database) {
-  initializeTasksSchema(db);
-
   function getPullRequest(repo: string, number: number) {
     return (
       db
@@ -141,35 +138,61 @@ export function createWorkStore(db: Database) {
   function listPullRequestsForTasks(taskIds: string[]) {
     if (!taskIds.length) return [];
 
-    return db
-      .prepare<string[], TaskPullRequestLink>(
-        `SELECT ${linkColumns} FROM task_pull_requests WHERE task_id IN (${placeholders(taskIds)}) ORDER BY linked_at, task_id, pr_id`,
+    const ids = JSON.stringify(taskIds);
+
+    const links = db
+      .prepare<[string], TaskPullRequestLink>(
+        `SELECT ${linkColumns} FROM task_pull_requests
+       WHERE task_id IN (SELECT value FROM json_each(?))
+       ORDER BY linked_at, task_id, pr_id`,
       )
-      .all(...taskIds)
-      .map((link) => ({ link, pr: requirePullRequest(link.prId) }));
+      .all(ids);
+
+    const prs = db
+      .prepare<[string], WorkPullRequestRecord>(
+        `SELECT ${prColumns} FROM work_pull_requests WHERE id IN (
+         SELECT pr_id FROM task_pull_requests
+         WHERE task_id IN (SELECT value FROM json_each(?))
+       )`,
+      )
+      .all(ids);
+
+    const byId = new Map(prs.map((pr) => [pr.id, pr]));
+
+    return links.flatMap((link) => {
+      const pr = byId.get(link.prId);
+
+      return pr ? [{ link, pr }] : [];
+    });
   }
 
   function listPullRequestsToRefresh(input: {
     now: string;
     freshForMs: number;
-    mergedWindowMs: number;
     limit: number;
+    onlyTaskId?: string | null;
   }) {
-    const now = Date.parse(input.now);
+    const onlyTaskId = input.onlyTaskId ?? null;
+
+    const staleBefore = new Date(
+      Date.parse(input.now) - input.freshForMs,
+    ).toISOString();
 
     return db
-      .prepare<[string, string, number], WorkPullRequestRecord>(
-        `SELECT ${prColumns} FROM work_pull_requests WHERE repo IN (SELECT repo FROM work_repositories)
-       AND EXISTS (SELECT 1 FROM task_pull_requests WHERE pr_id = work_pull_requests.id)
-       AND (fetched_at IS NULL OR fetched_at <= ?)
-       AND (state IS NULL OR state IN ('open', 'draft') OR (state = 'merged' AND merged_at >= ?))
+      .prepare<
+        [string | null, string | null, string, number],
+        WorkPullRequestRecord
+      >(
+        `SELECT ${prColumns} FROM work_pull_requests
+       WHERE repo IN (SELECT repo FROM work_repositories)
+         AND EXISTS (SELECT 1 FROM task_pull_requests
+           WHERE pr_id = work_pull_requests.id AND (? IS NULL OR task_id = ?))
+         AND (state IS NULL
+           OR (state IN ('open', 'draft') AND (fetched_at IS NULL OR fetched_at <= ?))
+           OR (state = 'merged' AND merge_commit_sha IS NULL))
        ORDER BY fetched_at IS NOT NULL, fetched_at, id LIMIT ?`,
       )
-      .all(
-        new Date(now - input.freshForMs).toISOString(),
-        new Date(now - input.mergedWindowMs).toISOString(),
-        input.limit,
-      );
+      .all(onlyTaskId, onlyTaskId, staleBefore, input.limit);
   }
 
   const applyPullRequestSnapshot = db.transaction(

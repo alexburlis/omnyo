@@ -9,6 +9,7 @@ import { registerTasksCli } from "./cli";
 import { registerDelegation } from "./delegate";
 import { registerLifecycle } from "./lifecycle";
 import { registerMentions } from "./mentions";
+import { createWorkServer, type WorkDeps } from "./work/server";
 
 const TASKS_PLUGIN_NAME = "Tasks";
 
@@ -25,16 +26,18 @@ function statusPayload() {
   return { name: TASKS_PLUGIN_NAME, version: TASKS_PLUGIN_VERSION };
 }
 
-export default async function plugin(api: PluginApi) {
+export default async function plugin(api: PluginApi, workDeps?: WorkDeps) {
   api.log.info(`${TASKS_PLUGIN_NAME} ${TASKS_PLUGIN_VERSION} loaded`);
 
   const store = createStore(api);
-  registerTasksApi(api, store);
+  const work = createWorkServer(api, store, workDeps);
+  registerTasksApi(api, store, work);
   registerAttachments(api, store.tasks);
   registerTasksCli(api, store, statusPayload());
   registerDelegation(api, store);
   registerMentions(api, store);
-  await registerLifecycle(api, store);
+  work.register();
+  await registerLifecycle(api, store, work.reconcile);
 
   registerGuardedRpc(api, tasksRpcContract, SERVER_RPC_ACCESS, {
     ping(): { ok: true; version: string } {

@@ -1,0 +1,352 @@
+import type { PluginApi } from "@omnyo/plugin-sdk";
+import { systemActor, type GuardedHandlers, type WorkActor } from "../access";
+import { publishTasksSignal } from "../access/audience";
+import {
+  publishCommentsChanged,
+  publishTasksChanged,
+  writeSystemComments,
+  type TasksApiStore,
+} from "../api";
+import type { workRpcMethods } from "../shared/contract";
+import type { WorkSession } from "../shared/work-contract";
+import {
+  discoverChatPullRequests,
+  reconcileDerivedStatus,
+  refreshPullRequests,
+  workPullRequestView,
+} from "./evidence";
+import {
+  createGhRunner,
+  ghAuthStatus,
+  parseGitHubPullRequestUrl,
+  type GhRunner,
+} from "./github";
+
+const AUTH_CACHE_MS = 10 * 60_000;
+
+const REFRESH_INTERVAL_MS = 30_000;
+
+export interface WorkDeps {
+  gh: GhRunner;
+  now: () => Date;
+}
+
+export function defaultWorkDeps(): WorkDeps {
+  return { gh: createGhRunner(), now: () => new Date() };
+}
+
+export function createWorkServer(
+  api: PluginApi,
+  store: TasksApiStore,
+  deps: WorkDeps = defaultWorkDeps(),
+) {
+  const loadedAt = deps.now().toISOString();
+  let inFlight = false;
+  let lastRequestAt: number | null = null;
+
+  let auth:
+    | { checkedAt: number; pending: Promise<WorkSession["github"]> }
+    | undefined;
+
+  function requireTask(taskId: string) {
+    const task = store.tasks.getTask(taskId);
+
+    if (!task) throw new Error("Work item not found.");
+
+    return task;
+  }
+
+  function notifyTask(taskId: string) {
+    const task = store.tasks.getTask(taskId);
+
+    if (!task) return;
+
+    publishTasksChanged(api, taskId, task.projectId);
+    publishCommentsChanged(api, taskId);
+    publishTasksSignal(api, "work:changed", { taskIds: [taskId] });
+  }
+
+  async function runEvidence(
+    taskId: string | null,
+    discover: boolean,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    inFlight = true;
+
+    try {
+      const now = deps.now();
+      const clock = () => now;
+
+      const changes: Map<string, string | null> = discover
+        ? await discoverChatPullRequests(api, store, signal, { now: clock })
+        : new Map<string, string | null>();
+
+      for (const [id, cause] of await refreshPullRequests(store, deps.gh, {
+        now: clock,
+        onlyTaskId: taskId,
+        signal,
+      })) {
+        if (cause !== null || !changes.has(id)) changes.set(id, cause);
+      }
+
+      for (const [id, cause] of changes) {
+        if (cause === null) continue;
+
+        const changed = reconcileDerivedStatus(
+          store,
+          id,
+          cause,
+          systemActor(),
+          {
+            loadedAt,
+            now: clock,
+          },
+        );
+
+        const task = store.tasks.getTask(id);
+
+        if (changed && task) publishTasksChanged(api, id, task.projectId);
+        publishCommentsChanged(api, id);
+      }
+
+      if (changes.size > 0) {
+        publishTasksSignal(api, "work:changed", {
+          taskIds: [...changes.keys()],
+        });
+      }
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  async function requestEvidenceRefresh(
+    taskId: string | null,
+    signal?: AbortSignal,
+  ) {
+    const now = deps.now().getTime();
+
+    const allowedAt =
+      lastRequestAt === null ? null : lastRequestAt + REFRESH_INTERVAL_MS;
+
+    if (inFlight || (allowedAt !== null && now < allowedAt)) {
+      return {
+        refreshed: false,
+        reason: "rate_limited" as const,
+        nextAllowedAt:
+          allowedAt === null ? null : new Date(allowedAt).toISOString(),
+      };
+    }
+
+    lastRequestAt = now;
+    await runEvidence(taskId, false, signal);
+
+    return { refreshed: true, reason: null, nextAllowedAt: null };
+  }
+
+  function queueRefresh(taskId: string | null): void {
+    void requestEvidenceRefresh(taskId).catch(() => {
+      api.log.warn("Work could not refresh pull request evidence.");
+    });
+  }
+
+  function authStatus() {
+    const now = deps.now();
+
+    if (!auth || now.getTime() - auth.checkedAt >= AUTH_CACHE_MS) {
+      auth = {
+        checkedAt: now.getTime(),
+        pending: ghAuthStatus(deps.gh).then((status) => ({
+          ...status,
+          checkedAt: now.toISOString(),
+        })),
+      };
+    }
+
+    return auth.pending;
+  }
+
+  const handlers = {
+    async workSession(_input, actor) {
+      const roster = api.experimental_team?.listMembers() ?? [];
+
+      const members = roster.map(
+        ({ userId, displayName, avatarUrl, githubLogin }) => ({
+          userId,
+          displayName,
+          avatarUrl,
+          githubLogin,
+        }),
+      );
+
+      const currentUser = {
+        userId: actor.userId,
+        displayName: actor.displayName,
+        avatarUrl:
+          members.find((member) => member.userId === actor.userId)?.avatarUrl ??
+          null,
+        githubLogin: actor.githubLogin,
+        role: actor.role,
+      };
+
+      if (!members.some((member) => member.userId === currentUser.userId)) {
+        members.push(currentUser);
+      }
+
+      const owner = actor.role === "owner";
+
+      return {
+        currentUser,
+        members,
+        capabilities: {
+          manageProjects: owner,
+          managePresets: owner,
+          delegate: owner,
+          configureDeploySources: owner,
+          uploadAttachments: owner,
+        },
+        github: await authStatus(),
+      };
+    },
+    setWorkStatusSource({ taskId, source }, actor) {
+      requireTask(taskId);
+
+      const task = store.transaction(() => {
+        store.tasks.updateTask(taskId, { statusSource: source });
+        writeSystemComments(store, taskId, actor, [
+          `${actor.displayName} set status to follow evidence`,
+        ]);
+        reconcileDerivedStatus(
+          store,
+          taskId,
+          "follow evidence",
+          systemActor(),
+          {
+            loadedAt,
+            now: deps.now,
+          },
+        );
+
+        return requireTask(taskId);
+      });
+
+      notifyTask(taskId);
+
+      return {
+        task: {
+          ...task,
+          labelIds: store.taskLabelIds([taskId]).get(taskId) ?? [],
+        },
+      };
+    },
+    linkPullRequest({ taskId, url }, actor) {
+      requireTask(taskId);
+      const identity = parseGitHubPullRequestUrl(url);
+
+      if (!identity) {
+        throw new Error(
+          "Paste a GitHub pull request link, like https://github.com/owner/repo/pull/12.",
+        );
+      }
+
+      const pullRequest = store.transaction(() => {
+        const canonicalUrl = `https://github.com/${identity.repo}/pull/${identity.number}`;
+
+        const pr = store.work.upsertPullRequest({
+          ...identity,
+          url: canonicalUrl,
+        });
+
+        const alreadyLinked = store.work.linkedTaskIds(pr.id).includes(taskId);
+
+        store.work.linkPullRequest({
+          taskId,
+          prId: pr.id,
+          source: "manual",
+          threadId: null,
+          linkedByUserId: actor.userId,
+        });
+
+        if (!alreadyLinked) {
+          writeSystemComments(store, taskId, actor, [
+            `${actor.displayName} linked PR #${pr.number}`,
+          ]);
+        }
+
+        if (actor.role === "owner") {
+          store.work.approveRepository(
+            pr.repo,
+            "owner_link",
+            actor.userId,
+            deps.now().toISOString(),
+          );
+        }
+
+        return workPullRequestView(store, pr);
+      });
+
+      notifyTask(taskId);
+
+      if (pullRequest.access === "approved") queueRefresh(taskId);
+
+      return { pullRequest };
+    },
+    unlinkPullRequest({ taskId, repo, number }, actor) {
+      requireTask(taskId);
+      const pr = store.work.getPullRequest(repo, number);
+
+      if (!pr) return { unlinked: false };
+
+      const unlinked = store.transaction(() => {
+        if (!store.work.unlinkPullRequest(taskId, pr.id)) return false;
+        writeSystemComments(store, taskId, actor, [
+          `${actor.displayName} unlinked PR #${number}`,
+        ]);
+
+        return true;
+      });
+
+      if (unlinked) notifyTask(taskId);
+
+      return { unlinked };
+    },
+    refreshWorkEvidence({ taskId }, _actor, ctx) {
+      if (taskId !== null) requireTask(taskId);
+
+      return requestEvidenceRefresh(taskId, ctx?.experimental_signal);
+    },
+    approveWorkRepository({ repo }, actor) {
+      const repository = store.work.approveRepository(
+        repo,
+        "owner_approved",
+        actor.userId,
+        deps.now().toISOString(),
+      );
+
+      queueRefresh(null);
+
+      return { repository };
+    },
+  } satisfies GuardedHandlers<typeof workRpcMethods>;
+
+  return {
+    handlers,
+    register() {
+      api.background.schedule("work-evidence", "*/5 * * * *", async () => {
+        if (!inFlight) await runEvidence(null, true);
+      });
+    },
+    requestEvidenceRefresh,
+    reconcile(taskId: string, cause: string, actor: WorkActor) {
+      const changed = reconcileDerivedStatus(store, taskId, cause, actor, {
+        loadedAt,
+        now: deps.now,
+      });
+
+      if (changed) notifyTask(taskId);
+
+      return changed;
+    },
+  };
+}
+
+export type WorkServer = ReturnType<typeof createWorkServer>;

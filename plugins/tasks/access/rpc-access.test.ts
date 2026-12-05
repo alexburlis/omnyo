@@ -32,7 +32,10 @@ async function setup(creatorUserId: string = PRIYA.userId) {
 
   cleanups.add(() => harness.dispose());
   harness.experimental_setTeamMembers(TEAM);
-  await plugin(api);
+  await plugin(api, {
+    gh: { run: async () => ({ ok: true, stdout: "" }) },
+    now: () => new Date(),
+  });
   const store = createStore(api);
 
   const project = store.tasks.createProject({
@@ -177,6 +180,19 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
     listAppProjects: null,
     sidebarOpenTaskCount: null,
     sidebarSummary: null,
+    workSession: null,
+    setWorkStatusSource: { taskId: task.id, source: "derived" },
+    linkPullRequest: {
+      taskId: task.id,
+      url: "https://github.com/not-connected/work/pull/1",
+    },
+    unlinkPullRequest: {
+      taskId: task.id,
+      repo: "not-connected/work",
+      number: 1,
+    },
+    refreshWorkEvidence: { taskId: task.id },
+    approveWorkRepository: { repo: "not-connected/work" },
     delegate: { taskId: task.id, presetId: preset.id },
     taskThreadsAttach: { taskId: task.id, threadId: "thr_priya" },
     taskThreadsDetach: { taskId: task.id, threadId: "thr_priya" },
@@ -196,7 +212,10 @@ function snapshot(seed: Awaited<ReturnType<typeof setup>>) {
       "presets",
       "attachments",
       "task_threads",
-    ].map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()),
+      "work_pull_requests",
+      "work_repositories",
+      "task_pull_requests",
+    ].map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()),
     signals: [...seed.harness.realtimeSignals],
     sends: [...seed.harness.sdk.callsTo("threads.send")],
     spawns: [...seed.harness.sdk.callsTo("threads.spawn")],

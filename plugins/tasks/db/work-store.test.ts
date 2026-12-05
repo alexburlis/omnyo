@@ -131,14 +131,13 @@ describe("Work evidence storage", () => {
     );
     expect(work.getPullRequest(pr.repo, pr.number)?.fetchError).toBeNull();
   });
-  it("refreshes only approved linked stale PRs within the merged window", () => {
+  it("refreshes only approved linked PRs that need evidence", () => {
     const { work, pr, link } = setup();
     link();
 
     const input = {
       now: at,
       freshForMs: 30_000,
-      mergedWindowMs: 7 * 86400_000,
       limit: 25,
     };
 
@@ -154,20 +153,30 @@ describe("Work evidence storage", () => {
     expect(work.listPullRequestsToRefresh(input).map((row) => row.id)).toEqual([
       pr.id,
     ]);
-    work.applyPullRequestSnapshot(pr.id, snapshot, at);
+    work.applyPullRequestSnapshot(pr.id, { ...snapshot, state: "open" }, at);
     expect(work.listPullRequestsToRefresh(input)).toEqual([]);
+    const later = { ...input, now: "2026-12-05T13:00:00.000Z" };
+    expect(work.listPullRequestsToRefresh(later)).toHaveLength(1);
     expect(
       work.listPullRequestsToRefresh({
-        ...input,
-        now: "2026-12-05T13:00:00.000Z",
+        ...later,
+        onlyTaskId: "different-task",
       }),
-    ).toHaveLength(1);
+    ).toEqual([]);
+
+    work.applyPullRequestSnapshot(pr.id, snapshot, at);
+    expect(work.listPullRequestsToRefresh(later)).toEqual([]);
+    work.applyPullRequestSnapshot(
+      pr.id,
+      { ...snapshot, mergeCommitSha: null },
+      at,
+    );
     expect(
       work.listPullRequestsToRefresh({
         ...input,
         now: "2026-12-20T13:00:00.000Z",
       }),
-    ).toEqual([]);
+    ).toHaveLength(1);
   });
   it("clears deployment evidence when a source changes or is removed", () => {
     const { work, project, pr, link } = setup();

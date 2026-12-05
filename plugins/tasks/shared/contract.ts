@@ -6,6 +6,11 @@ import {
   TASKS_PAGE_MAX_LIMIT,
 } from "./pagination.js";
 
+import {
+  createWorkRpcMethods,
+  workPullRequestSchema,
+} from "./work-contract.js";
+
 export const TASK_STATUSES = [
   "backlog",
   "todo",
@@ -422,7 +427,10 @@ const updatePresetInputSchema = z
     }
   });
 
+export const workRpcMethods = createWorkRpcMethods(idSchema, taskSchema);
+
 export const tasksRpcContract = defineRpcContract({
+  ...workRpcMethods,
   createFolder: {
     input: z
       .object({
@@ -642,6 +650,7 @@ export const tasksRpcContract = defineRpcContract({
     output: z
       .object({
         pullRequests: z.array(taskPullRequestSchema),
+        stored: z.array(workPullRequestSchema),
         unavailableThreadIds: z.array(z.string().startsWith("thr_")),
       })
       .strict(),

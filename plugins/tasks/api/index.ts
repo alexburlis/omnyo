@@ -28,6 +28,7 @@ import { errorMessage } from "../shared/errors";
 import { isSideChatShapedThread } from "../shared/side-chat";
 import {
   tasksRpcContract,
+  type workRpcMethods,
   type Attachment as AttachmentMetadata,
   type ProjectsChangedEvent,
   type SidebarProjectSummary,
@@ -38,6 +39,15 @@ import {
   type CommentsChangedEvent,
   type CommentProvider,
 } from "../shared/contract";
+
+import type { WorkPullRequest } from "../shared/work-contract";
+import { persistChatPullRequest, workPullRequestView } from "../work/evidence";
+import { createWorkServer, type WorkServer } from "../work/server";
+
+type LegacyTasksRpcContract = Omit<
+  typeof tasksRpcContract,
+  keyof typeof workRpcMethods
+>;
 
 interface TaskLabelIdRow {
   task_id: string;
@@ -71,9 +81,12 @@ export interface TasksApiStore {
   sidebarSummary(): SidebarProjectSummary[];
 }
 
-export function createStore(api: PluginApi): TasksApiStore {
+export function createStore(
+  api: PluginApi,
+  options: { now?: () => Date } = {},
+): TasksApiStore {
   const database = api.storage.database();
-  const tasks = createTasksStore(database);
+  const tasks = createTasksStore(database, options);
 
   return {
     tasks,
@@ -505,6 +518,7 @@ export async function createComment(
 
 interface TaskPullRequestsResult {
   pullRequests: TaskPullRequest[];
+  stored: WorkPullRequest[];
   unavailableThreadIds: string[];
 }
 
@@ -519,8 +533,16 @@ async function listTaskPullRequests(
 
   const unavailable = new Set<string>();
   const threadIdsByEnvironment = new Map<string, string[]>();
-  await Promise.all(
-    taskThreads.map(async (taskThread) => {
+  await mapWithConcurrency(
+    taskThreads,
+    PULL_REQUEST_LOOKUP_CONCURRENCY,
+    async (taskThread) => {
+      if (taskThread.ownerUserId !== "local-owner") {
+        unavailable.add(taskThread.threadId);
+
+        return;
+      }
+
       try {
         const thread = await api.sdk.threads.get({
           threadId: taskThread.threadId,
@@ -533,7 +555,7 @@ async function listTaskPullRequests(
       } catch {
         unavailable.add(taskThread.threadId);
       }
-    }),
+    },
   );
 
   const byUrl = new Map<string, TaskPullRequest>();
@@ -561,6 +583,16 @@ async function listTaskPullRequests(
 
       if (result.outcome === "absent") return;
       const { pullRequest } = result;
+
+      for (const threadId of threadIds) {
+        persistChatPullRequest(store, {
+          taskId,
+          threadId,
+          url: pullRequest.url,
+          at: new Date().toISOString(),
+        });
+      }
+
       const existing = byUrl.get(pullRequest.url);
 
       if (!existing) {
@@ -611,6 +643,9 @@ async function listTaskPullRequests(
     pullRequests: pullRequests.sort((left, right) =>
       right.updatedAt.localeCompare(left.updatedAt),
     ),
+    stored: store.work
+      .listPullRequestsForTasks([taskId])
+      .map(({ pr }) => workPullRequestView(store, pr)),
     unavailableThreadIds: [...unavailable].sort(
       (left, right) => orderByThread(left) - orderByThread(right),
     ),
@@ -1202,14 +1237,16 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
     sidebarSummary() {
       return { projects: store.sidebarSummary() };
     },
-  } satisfies GuardedHandlers<typeof tasksRpcContract>;
+  } satisfies GuardedHandlers<LegacyTasksRpcContract>;
 }
 
-export function registerTasksApi(api: PluginApi, store: TasksApiStore): void {
-  registerGuardedRpc(
-    api,
-    tasksRpcContract,
-    TASKS_RPC_ACCESS,
-    registerHandlers(api, store),
-  );
+export function registerTasksApi(
+  api: PluginApi,
+  store: TasksApiStore,
+  work: WorkServer = createWorkServer(api, store),
+): void {
+  registerGuardedRpc(api, tasksRpcContract, TASKS_RPC_ACCESS, {
+    ...registerHandlers(api, store),
+    ...work.handlers,
+  });
 }

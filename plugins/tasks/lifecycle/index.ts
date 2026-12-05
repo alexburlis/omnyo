@@ -1,4 +1,5 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { systemActor, type WorkActor } from "../access";
 import { publishCommentsChanged, type TasksApiStore } from "../api";
 import type { TaskThread, TaskThreadLiveStatus } from "../db";
 import { createSystemComment, publishThreadsChanged } from "../delegate";
@@ -86,11 +87,18 @@ function transitionThread(
   publishCommentsChanged(api, thread.taskId);
 }
 
+type ReconcileWork = (
+  taskId: string,
+  cause: string,
+  actor: WorkActor,
+) => boolean;
+
 function transitionTrackedThread(
   api: PluginApi,
   store: TasksApiStore,
   eventThread: SdkThread,
   liveStatus: TaskThreadLiveStatus,
+  reconcile?: ReconcileWork,
 ): void {
   const at = new Date().toISOString();
 
@@ -105,6 +113,9 @@ function transitionTrackedThread(
       statusReportedAt: at,
     });
     transitionThread(api, store, thread, liveStatus);
+
+    if (liveStatus === "working")
+      reconcile?.(thread.taskId, "chat running", systemActor());
   }
 }
 
@@ -162,12 +173,19 @@ async function reconcileTrackedThreads(
 export async function registerLifecycle(
   api: PluginApi,
   store: TasksApiStore,
+  reconcile?: ReconcileWork,
 ): Promise<void> {
   api.events.on("thread.created", ({ thread }) => {
-    transitionTrackedThread(api, store, thread, liveStatusFromThread(thread));
+    transitionTrackedThread(
+      api,
+      store,
+      thread,
+      liveStatusFromThread(thread),
+      reconcile,
+    );
   });
   api.events.on("thread.active", ({ thread }) => {
-    transitionTrackedThread(api, store, thread, "working");
+    transitionTrackedThread(api, store, thread, "working", reconcile);
   });
   api.events.on("thread.idle", ({ thread }) => {
     transitionTrackedThread(api, store, thread, "idle");
