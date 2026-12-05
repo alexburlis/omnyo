@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { usePublicMacDownload } from "../landing/mac-download-context";
 import { MACOS_DOWNLOAD_URL } from "../landing/site";
 import { EXPLORE_QUERY_MAX_LENGTH } from "./catalog";
 import {
@@ -651,6 +652,8 @@ export function CategoryCards({
 }
 
 export function MarketplaceBand() {
+  const macDownload = usePublicMacDownload();
+
   return (
     <section className="mk-band" aria-labelledby="mk-band-title">
       <div>
@@ -661,10 +664,13 @@ export function MarketplaceBand() {
         </p>
         <a
           className="btn mk-btn-brand"
-          href={MACOS_DOWNLOAD_URL}
+          href={macDownload?.url ?? MACOS_DOWNLOAD_URL}
+          data-version={macDownload?.version}
           onClick={() => sendSiteUsage({ name: "download_click", os: "mac" })}
         >
-          Download for Mac
+          {macDownload
+            ? `Download for Mac (v${macDownload.version})`
+            : "Download for Mac"}
         </a>
       </div>
       <ol>

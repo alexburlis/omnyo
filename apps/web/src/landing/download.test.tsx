@@ -2,9 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { DownloadButton, DownloadPanel, PlatformRail } from "./download";
+import {
+  PublicMacDownloadProvider,
+  fetchLatestPublicMacDownload,
+} from "./mac-download-context";
 import { parsePublicMacDownload } from "./mac-download.server";
 import { PLATFORMS, PLATFORMS_ANCHOR, PLATFORM_LINE } from "./platforms";
-import { MACOS_DOWNLOAD_URL } from "./site";
+import { MACOS_DOWNLOAD_URL, PUBLIC_MAC_DOWNLOAD_PATH } from "./site";
 
 const anchors = (html: string) =>
   [...html.matchAll(/<a\b[^>]*>/gu)].map((match) => match[0]);
@@ -83,5 +87,71 @@ describe("download controls", () => {
     expect(macDownload).toBeNull();
     expect(html).not.toContain("v1.2.3");
     expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
+  });
+
+  it("overrides older props with live PublicMacDownloadProvider state", () => {
+    const older = parsePublicMacDownload(
+      "version: 1.0.1\nfiles:\n  - url: omnyo-1.0.1-arm64.zip\n",
+    );
+
+    const live = parsePublicMacDownload(
+      "version: 1.0.2\nfiles:\n  - url: omnyo-1.0.2-arm64.zip\n",
+    );
+
+    const html = renderToStaticMarkup(
+      <PublicMacDownloadProvider initial={live}>
+        <DownloadPanel macDownload={older} />
+      </PublicMacDownloadProvider>,
+    );
+
+    expect(
+      anchors(html).filter((link) => link.includes("omnyo-1.0.2-arm64.zip")),
+    ).toHaveLength(2);
+    expect(html).not.toContain("omnyo-1.0.1-arm64.zip");
+    expect(html.match(/v1\.0\.2/gu)?.length).toBeGreaterThanOrEqual(2);
+    expect(html).not.toContain("v1.0.1");
+  });
+
+  it("validates live JSON payloads and rejects tampered URLs", async () => {
+    const valid = {
+      version: "1.0.258",
+      url: "https://github.com/alexburlis/omnyo/releases/download/macos/omnyo-1.0.258-arm64.zip",
+    };
+
+    const requests: string[] = [];
+
+    const accepted = await fetchLatestPublicMacDownload(async (input) => {
+      requests.push(String(input));
+
+      return new Response(JSON.stringify(valid), { status: 200 });
+    });
+
+    expect(requests).toEqual([PUBLIC_MAC_DOWNLOAD_PATH]);
+    expect(accepted).toEqual(valid);
+
+    for (const invalid of [
+      {
+        version: "1.0.258",
+        url: "https://evil.example/omnyo-1.0.258-arm64.zip",
+      },
+      {
+        version: "1.0.258",
+        url: "https://github.com/alexburlis/omnyo/releases/download/macos/omnyo-1.0.257-arm64.zip",
+      },
+      null,
+      { version: "latest", url: MACOS_DOWNLOAD_URL },
+    ]) {
+      await expect(
+        fetchLatestPublicMacDownload(
+          async () => new Response(JSON.stringify(invalid), { status: 200 }),
+        ),
+      ).resolves.toBeNull();
+    }
+
+    await expect(
+      fetchLatestPublicMacDownload(
+        async () => new Response("", { status: 503 }),
+      ),
+    ).resolves.toBeNull();
   });
 });

@@ -10,9 +10,50 @@ export const SITE_URL = __SITE_ORIGIN__;
 
 export const MACOS_DOWNLOAD_URL = PUBLIC_MAC_RELEASE_URL + ALIAS_ASSET_NAME;
 
+export const PUBLIC_MAC_DOWNLOAD_PATH = "/api/public-mac-download";
+
+export const PUBLIC_MAC_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:\+private\.\d+)?$/u;
+
 export interface PublicMacDownload {
   version: string;
   url: string;
+}
+
+export function publicMacInstallerUrl(version: string): string {
+  return new URL(
+    encodeURIComponent(`omnyo-${version}-arm64.zip`),
+    PUBLIC_MAC_RELEASE_URL,
+  ).href;
+}
+
+export function parsePublicMacDownloadPayload(
+  value: unknown,
+): PublicMacDownload | null {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    !("version" in value) ||
+    !("url" in value)
+  ) {
+    return null;
+  }
+
+  const { version, url } = value;
+
+  if (
+    typeof version !== "string" ||
+    typeof url !== "string" ||
+    !PUBLIC_MAC_VERSION_PATTERN.test(version)
+  ) {
+    return null;
+  }
+
+  const expectedUrl = publicMacInstallerUrl(version);
+
+  if (url !== expectedUrl) return null;
+
+  return { version, url: expectedUrl };
 }
 
 export const BB_URL = "https://github.com/get-bb/bb";

@@ -14,6 +14,8 @@ import { SiteConsent } from "../analytics/SiteConsent";
 import blogCss from "../blog/blog.css?url";
 import { DEVICE_SCRIPT } from "../landing/device";
 import landingCss from "../landing/landing.css?url";
+import { getPublicMacDownload } from "../landing/mac-download";
+import { PublicMacDownloadProvider } from "../landing/mac-download-context";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import { canonicalHref } from "../lib/canonical";
 import {
@@ -30,7 +32,14 @@ import { WorkflowNavigation } from "../workflow-catalog/navigation";
 
 export const Route = createRootRoute({
   staleTime: Infinity,
-  loader: () => getSiteNavigation(),
+  loader: async () => {
+    const [navigation, macDownload] = await Promise.all([
+      getSiteNavigation(),
+      getPublicMacDownload(),
+    ]);
+
+    return { ...navigation, macDownload };
+  },
   head: () => ({
     meta: [
       { charSet: "utf-8" },
@@ -218,11 +227,13 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <link rel="stylesheet" href={consentCss} />
       </head>
       <body>
-        <WorkflowNavigation.Provider value={navigation.workflows}>
-          <ExploreNavigation.Provider value={navigation.explore}>
-            {children}
-          </ExploreNavigation.Provider>
-        </WorkflowNavigation.Provider>
+        <PublicMacDownloadProvider initial={navigation?.macDownload ?? null}>
+          <WorkflowNavigation.Provider value={navigation.workflows}>
+            <ExploreNavigation.Provider value={navigation.explore}>
+              {children}
+            </ExploreNavigation.Provider>
+          </WorkflowNavigation.Provider>
+        </PublicMacDownloadProvider>
         <SiteConsent />
         <Scripts />
       </body>

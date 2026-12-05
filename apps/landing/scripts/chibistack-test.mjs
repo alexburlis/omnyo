@@ -355,7 +355,7 @@ try {
   assert.match(html, /<link rel="canonical" href="https:\/\/omnyohq\.com\/"/);
   assert.match(
     html,
-    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/macos\/Omnyo-macOS\.zip"/,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/macos\/(?:Omnyo-macOS|omnyo-\d+\.\d+\.\d+(?:\+private\.\d+)?-arm64)\.zip"/,
     "home must link the macOS download",
   );
   assert.match(
@@ -396,6 +396,44 @@ try {
     );
     assert.deepEqual(await response.json(), { choice });
   }
+
+  const macDownloadResponse = await fetchPath("/api/public-mac-download");
+  assert.equal(macDownloadResponse.status, 200, "/api/public-mac-download GET");
+  assert.equal(
+    macDownloadResponse.headers.get("cache-control"),
+    "private, no-store",
+    "/api/public-mac-download cache-control",
+  );
+  assert.equal(
+    macDownloadResponse.headers.get("cdn-cache-control"),
+    "no-store",
+    "/api/public-mac-download cdn-cache-control",
+  );
+  assert.match(
+    macDownloadResponse.headers.get("x-robots-tag") ?? "",
+    /noindex/,
+    "/api/public-mac-download x-robots-tag",
+  );
+  const macDownloadPayload = await macDownloadResponse.json();
+
+  if (macDownloadPayload !== null) {
+    assert.match(
+      macDownloadPayload.version,
+      /^\d+\.\d+\.\d+(?:\+private\.\d+)?$/,
+      "/api/public-mac-download version",
+    );
+    assert.equal(
+      macDownloadPayload.url,
+      `https://github.com/alexburlis/omnyo/releases/download/macos/omnyo-${macDownloadPayload.version}-arm64.zip`,
+      "/api/public-mac-download url",
+    );
+  }
+
+  const macDownloadHead = await fetchPath("/api/public-mac-download", "HEAD");
+  assert.equal(macDownloadHead.status, 200, "/api/public-mac-download HEAD");
+
+  const macDownloadPost = await fetchPath("/api/public-mac-download", "POST");
+  assert.equal(macDownloadPost.status, 405, "/api/public-mac-download POST");
 
   await Promise.all(
     [

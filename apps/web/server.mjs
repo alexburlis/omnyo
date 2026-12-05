@@ -344,15 +344,13 @@ function applyResponseCachingHeaders(headers, result, url, request) {
       return;
     }
 
-    if (
-      !/\b(?:private|no-store)\b/i.test(headers["cache-control"] ?? "")
-    ) {
+    if (!/\b(?:private|no-store)\b/i.test(headers["cache-control"] ?? "")) {
       headers["cache-control"] =
-        "public, max-age=60, stale-while-revalidate=300";
+        "public, max-age=30, stale-while-revalidate=60";
       headers["cdn-cache-control"] =
-        "public, max-age=300, stale-while-revalidate=60";
+        "public, max-age=60, stale-while-revalidate=30";
       headers["cloudflare-cdn-cache-control"] =
-        "public, max-age=300, stale-while-revalidate=60";
+        "public, max-age=60, stale-while-revalidate=30";
     }
 
     return;
@@ -370,18 +368,24 @@ function applyResponseCachingHeaders(headers, result, url, request) {
 
   if (!/^text\/html\b/i.test(contentType)) return;
 
-  if (Array.isArray(headers["set-cookie"]) && headers["set-cookie"].length > 0) {
+  if (
+    Array.isArray(headers["set-cookie"]) &&
+    headers["set-cookie"].length > 0
+  ) {
     return;
   }
 
   if (/\bnoindex\b/i.test(headers["x-robots-tag"] ?? "")) return;
 
   if (headers["cache-control"] === undefined) {
+    const edgeCache =
+      url.pathname === "/"
+        ? "public, max-age=60, stale-while-revalidate=30"
+        : "public, max-age=120, stale-while-revalidate=60";
+
     headers["cache-control"] = "public, max-age=0, must-revalidate";
-    headers["cdn-cache-control"] =
-      "public, max-age=300, stale-while-revalidate=60";
-    headers["cloudflare-cdn-cache-control"] =
-      "public, max-age=300, stale-while-revalidate=60";
+    headers["cdn-cache-control"] = edgeCache;
+    headers["cloudflare-cdn-cache-control"] = edgeCache;
 
     return;
   }
@@ -482,7 +486,9 @@ async function sendCachedHtml(request, response, entry) {
     entry.raw.length >= MIN_COMPRESSED_BYTES ? acceptedEncoding(request) : null;
 
   const payload =
-    encoding === null ? entry.raw : await cachedEntryCompression(entry, encoding);
+    encoding === null
+      ? entry.raw
+      : await cachedEntryCompression(entry, encoding);
 
   const headers = {
     ...entry.headers,
@@ -774,7 +780,14 @@ const server = createServer((request, response) => {
   });
 });
 
+const stopMacDownloadSubscription = site.onPublicMacDownloadChange?.(() => {
+  htmlPageCache.clear();
+  serverFnCache.clear();
+});
+
 function shutDown() {
+  stopMacDownloadSubscription?.();
+  site.stopWarm?.();
   server.close(() => process.exit(0));
   server.closeIdleConnections();
 }

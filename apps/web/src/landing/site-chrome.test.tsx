@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { developerLinks } from "../docs/docs-areas";
 import { WorkflowNavigation } from "../workflow-catalog/navigation";
 import { guideMenu } from "./content-links";
+import { PublicMacDownloadProvider } from "./mac-download-context";
+import { parsePublicMacDownload } from "./mac-download.server";
 import { GITHUB_URL, MACOS_DOWNLOAD_URL, REPO_URL } from "./site";
 import { SiteFooter, SiteNav } from "./site-chrome";
 
@@ -139,5 +141,43 @@ describe("site footer", () => {
     for (const dropped of DROPPED_LINKS) {
       expect(footer).not.toContain(dropped);
     }
+  });
+
+  it("propagates live macOS release version and asset URL to nav and footers", () => {
+    const live = parsePublicMacDownload(
+      "version: 1.0.258\nfiles:\n  - url: omnyo-1.0.258-arm64.zip\n",
+    );
+
+    const navHtml = renderToStaticMarkup(
+      <PublicMacDownloadProvider initial={live}>
+        <SiteNav />
+      </PublicMacDownloadProvider>,
+    );
+
+    expect(navHtml).toContain("omnyo-1.0.258-arm64.zip");
+    expect(navHtml).toContain('title="Download Omnyo 1.0.258 for Mac"');
+    expect(navHtml).not.toContain(MACOS_DOWNLOAD_URL);
+
+    const siteFooterHtml = renderToStaticMarkup(
+      <PublicMacDownloadProvider initial={live}>
+        <SiteFooter current="/privacy" />
+      </PublicMacDownloadProvider>,
+    );
+
+    expect(siteFooterHtml).toContain(
+      'href="https://github.com/alexburlis/omnyo/releases/download/macos/omnyo-1.0.258-arm64.zip"',
+    );
+    expect(siteFooterHtml).toContain("Download for Mac (v1.0.258)");
+    expect(siteFooterHtml).not.toContain(MACOS_DOWNLOAD_URL);
+
+    const homeFooterHtml = renderToStaticMarkup(
+      <PublicMacDownloadProvider initial={live}>
+        <SiteFooter variant="home" />
+      </PublicMacDownloadProvider>,
+    );
+
+    expect(homeFooterHtml).toContain("omnyo-1.0.258-arm64.zip");
+    expect(homeFooterHtml).toContain("Version 1.0.258 for macOS");
+    expect(homeFooterHtml).not.toContain(MACOS_DOWNLOAD_URL);
   });
 });

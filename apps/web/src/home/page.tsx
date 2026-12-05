@@ -12,6 +12,7 @@ import {
 
 import { DownloadButton, DownloadPanel } from "../landing/download";
 import { GitHubButton } from "../landing/github";
+import { usePublicMacDownload } from "../landing/mac-download-context";
 import { PLATFORM_LINE } from "../landing/platforms";
 import { REPO_URL, type PublicMacDownload } from "../landing/site";
 import { SiteNav } from "../landing/site-chrome";
@@ -34,6 +35,8 @@ const stateOf = (index: number, active: number) =>
 type LandingPageProps = { macDownload?: PublicMacDownload | null };
 
 function Hero({ macDownload }: LandingPageProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <section className="hero" data-progress="local" data-scene="hero" id="top">
       <div className="hero-copy">
@@ -59,13 +62,13 @@ function Hero({ macDownload }: LandingPageProps) {
           keep it moving from anywhere.
         </p>
         <div className="hero-actions hero-in" style={order(4)}>
-          <DownloadButton macDownload={macDownload} />
+          <DownloadButton macDownload={resolved} />
           <GitHubButton href={REPO_URL} label="Star on GitHub" short="GitHub" />
         </div>
         <p className="hero-meta hero-in" style={order(5)}>
-          {macDownload && (
+          {resolved && (
             <span className="hero-download-version">
-              Version {macDownload.version} for macOS
+              Version {resolved.version} for macOS
             </span>
           )}
           <span>{PLATFORM_LINE}</span>
@@ -267,6 +270,8 @@ function Product() {
 }
 
 function Cta({ macDownload }: LandingPageProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <section className="cta" data-scene="cta" id="download">
       <div className="pin cta-pin">
@@ -281,7 +286,7 @@ function Cta({ macDownload }: LandingPageProps) {
             Every agent, branch and preview in one window, on any device.
           </p>
           <div className="cta-actions k" style={at(-0.2, 0.25)}>
-            <DownloadPanel macDownload={macDownload} />
+            <DownloadPanel macDownload={resolved} />
           </div>
           <div className="cta-source k" style={at(-0.15, 0.25)}>
             <GitHubButton label="View releases on GitHub" />
@@ -293,15 +298,17 @@ function Cta({ macDownload }: LandingPageProps) {
 }
 
 export default function Page({ macDownload }: LandingPageProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <KineticShell
       className="lab-combined-kinetic lab-combined-a-v2"
-      header={<SiteNav path="/" macDownload={macDownload} />}
+      header={<SiteNav path="/" macDownload={resolved} />}
       productStage
       productMorph
       themed
     >
-      <Hero macDownload={macDownload} />
+      <Hero macDownload={resolved} />
       <Story />
       <Product />
       <Bento />
@@ -310,7 +317,7 @@ export default function Page({ macDownload }: LandingPageProps) {
       <Yours />
       <Switch />
       <Questions />
-      <Cta macDownload={macDownload} />
+      <Cta macDownload={resolved} />
     </KineticShell>
   );
 }

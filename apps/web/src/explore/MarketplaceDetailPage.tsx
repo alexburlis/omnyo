@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 
 import { sendSiteUsage } from "../analytics/usage";
+import { usePublicMacDownload } from "../landing/mac-download-context";
 import { MACOS_DOWNLOAD_URL } from "../landing/site";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import { exploreSkillPath } from "./catalog";
@@ -437,6 +438,8 @@ function SkillFile({
 }
 
 function ConnectorHero({ item }: { item: MarketplaceConnector }) {
+  const macDownload = usePublicMacDownload();
+
   return (
     <header className="mk-detail-hero">
       <div className="mk-detail-main">
@@ -458,10 +461,13 @@ function ConnectorHero({ item }: { item: MarketplaceConnector }) {
           </a>
           <a
             className="btn mk-btn-lg"
-            href={MACOS_DOWNLOAD_URL}
+            href={macDownload?.url ?? MACOS_DOWNLOAD_URL}
+            data-version={macDownload?.version}
             onClick={() => sendSiteUsage({ name: "download_click", os: "mac" })}
           >
-            Download Omnyo for Mac
+            {macDownload
+              ? `Download Omnyo v${macDownload.version} for Mac`
+              : "Download Omnyo for Mac"}
           </a>
         </div>
         <p className="mk-detail-note">{item.availability}</p>

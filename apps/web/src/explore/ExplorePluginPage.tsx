@@ -2,6 +2,7 @@ import Globe02Icon from "@hugeicons/core-free-icons/Globe02Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 
 import { PlatformGlyph } from "../landing/download";
+import { usePublicMacDownload } from "../landing/mac-download-context";
 import { platformHref } from "../landing/platforms";
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import {
@@ -31,6 +32,7 @@ export function ExplorePluginPage({
   related: readonly ExploreLink[];
 }) {
   const { status, copy } = useCopyStatus();
+  const macDownload = usePublicMacDownload();
   const canonicalUrl = canonicalItemUrl(item);
   const install = item.cta.kind === "find-in-omnyo" ? item.cta.install : null;
 
@@ -117,13 +119,18 @@ export function ExplorePluginPage({
               <p>Install Omnyo for Mac. {plugin.displayName} comes with it.</p>
               <a
                 className="get-btn get-btn--md"
-                href={platformHref("mac")}
+                href={macDownload?.url ?? platformHref("mac")}
+                data-version={macDownload?.version}
                 onClick={() =>
                   sendSiteUsage({ name: "download_click", os: "mac" })
                 }
               >
                 <PlatformGlyph id="mac" />
-                <span>Download Omnyo for Mac</span>
+                <span>
+                  {macDownload
+                    ? `Download Omnyo v${macDownload.version} for Mac`
+                    : "Download Omnyo for Mac"}
+                </span>
               </a>
             </div>
           </section>

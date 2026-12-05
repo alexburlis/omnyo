@@ -17,6 +17,7 @@ import {
 import { guideFooterLinks, guideMenu, type ContentLink } from "./content-links";
 import { DownloadButton } from "./download";
 import { GitHubButton, GitHubGlyph } from "./github";
+import { usePublicMacDownload } from "./mac-download-context";
 import {
   BB_URL,
   GITHUB_URL,
@@ -408,6 +409,7 @@ export function SiteNav({
   macDownload?: PublicMacDownload | null;
 }) {
   const header = useRef<HTMLElement>(null);
+  const resolved = usePublicMacDownload(macDownload);
 
   useEffect(() => {
     let last = scrollY;
@@ -446,7 +448,7 @@ export function SiteNav({
       <SiteBrand href={path === "/" ? "#top" : "/"} />
       <SiteNavLinks current={current} path={path} />
       <ThemeToggle />
-      <DownloadButton macDownload={macDownload} />
+      <DownloadButton macDownload={resolved} />
       <SiteNavMenu current={current} path={path} />
     </header>
   );
@@ -594,12 +596,15 @@ export function SiteFooter({
   current,
   variant = "site",
   mark,
+  macDownload,
 }: {
   current?: string;
   variant?: "site" | "feature" | "home";
   mark?: ReactNode;
+  macDownload?: PublicMacDownload | null;
 }) {
   const product = useSiteFooterProductLinks();
+  const resolved = usePublicMacDownload(macDownload);
 
   if (variant === "feature" || variant === "home") {
     const prefix = variant === "feature" ? "fx-foot" : "foot";
@@ -618,10 +623,17 @@ export function SiteFooter({
               side on your own machines.
             </p>
             {variant === "home" ? (
-              <div className="foot-get">
-                <DownloadButton size="md" />
-                <GitHubButton iconOnly />
-              </div>
+              <>
+                <div className="foot-get">
+                  <DownloadButton size="md" macDownload={resolved} />
+                  <GitHubButton iconOnly />
+                </div>
+                {resolved ? (
+                  <p className="foot-version">
+                    Version {resolved.version} for macOS
+                  </p>
+                ) : null}
+              </>
             ) : null}
           </div>
           <nav className={`${prefix}-cols`} aria-label="Footer">
@@ -714,12 +726,15 @@ export function SiteFooter({
             <FooterLinks links={product} current={current} />
             <li>
               <a
-                href={MACOS_DOWNLOAD_URL}
+                href={resolved?.url ?? MACOS_DOWNLOAD_URL}
+                data-version={resolved?.version}
                 onClick={() =>
                   sendSiteUsage({ name: "download_click", os: "mac" })
                 }
               >
-                Download for Mac
+                {resolved
+                  ? `Download for Mac (v${resolved.version})`
+                  : "Download for Mac"}
               </a>
             </li>
             <li>

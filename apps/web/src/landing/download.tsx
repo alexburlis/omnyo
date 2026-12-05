@@ -2,6 +2,7 @@ import "./download.css";
 
 import { sendSiteUsage } from "../analytics/usage";
 
+import { usePublicMacDownload } from "./mac-download-context";
 import {
   DIRECT_DOWNLOADS,
   FALLBACK_DOWNLOAD,
@@ -74,13 +75,13 @@ export function DownloadButton({
   size = "md",
   macDownload,
 }: DownloadProps & { size?: "md" | "lg" }) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <span className="get-set">
       {DIRECT_DOWNLOADS.map((entry) => {
-        const href =
-          entry.id === "mac" && macDownload
-            ? macDownload.url
-            : platformHref(entry.id);
+        const isMac = entry.id === "mac";
+        const href = isMac && resolved ? resolved.url : platformHref(entry.id);
 
         const className = `get-btn get-btn--${size} get-for get-for--${entry.id}`;
 
@@ -101,6 +102,12 @@ export function DownloadButton({
             key={entry.id}
             className={className}
             href={href ?? PLATFORMS_ANCHOR}
+            title={
+              isMac && resolved
+                ? `Download Omnyo ${resolved.version} for Mac`
+                : undefined
+            }
+            data-version={isMac && resolved ? resolved.version : undefined}
             onClick={
               href
                 ? () => sendSiteUsage({ name: "download_click", os: entry.id })
@@ -123,11 +130,13 @@ export function DownloadButton({
 }
 
 export function DownloadNote({ macDownload }: DownloadProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <span className="get-notes">
       {DIRECT_DOWNLOADS.map((entry) => (
         <span key={entry.id} className={`get-for get-for--${entry.id}`}>
-          {entry.id === "mac" && macDownload && <>v{macDownload.version} · </>}
+          {entry.id === "mac" && resolved && <>v{resolved.version} · </>}
           {entry.note}
         </span>
       ))}
@@ -141,10 +150,12 @@ function recordDownload(id: PlatformId): void {
 }
 
 export function PlatformRail({ macDownload }: DownloadProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <ul className="get-rail" aria-label="Omnyo platforms">
       {PLATFORMS.map((platform) => {
-        const download = platform.id === "mac" ? macDownload : null;
+        const download = platform.id === "mac" ? resolved : null;
         const href = download?.url ?? platform.href;
 
         const body = (
@@ -192,18 +203,20 @@ export function PlatformRail({ macDownload }: DownloadProps) {
 }
 
 export function DownloadPanel({ macDownload }: DownloadProps) {
+  const resolved = usePublicMacDownload(macDownload);
+
   return (
     <div className="get-panel">
       <div className="get-primary">
-        <DownloadButton size="lg" macDownload={macDownload} />
-        <DownloadNote macDownload={macDownload} />
+        <DownloadButton size="lg" macDownload={resolved} />
+        <DownloadNote macDownload={resolved} />
       </div>
       <div className="get-all">
         <p className="get-all-label">
           <span className="get-pick get-pick--mac">Or get it for</span>
           <span className="get-pick get-pick--other">Choose your platform</span>
         </p>
-        <PlatformRail macDownload={macDownload} />
+        <PlatformRail macDownload={resolved} />
       </div>
     </div>
   );

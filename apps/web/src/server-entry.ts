@@ -6,7 +6,12 @@ import { parseUsageCollectorOrigin } from "@omnyo/config/usage-collector-url";
 
 import { handleAnalyticsRoute } from "./analytics/server";
 import { reportFatalServerError } from "./analytics/server-errors";
-import { warmPublicMacDownload } from "./landing/mac-download.server";
+import {
+  handlePublicMacDownloadRoute,
+  onPublicMacDownloadChange,
+  stopWarmPublicMacDownload,
+  warmPublicMacDownload,
+} from "./landing/mac-download.server";
 
 const startFetch = createStartHandler(defaultStreamHandler);
 
@@ -23,9 +28,19 @@ async function fetch(
     ? Tail
     : never
 ): Promise<Response> {
+  const macDownload = await handlePublicMacDownloadRoute(request);
+
+  if (macDownload !== null) return macDownload;
+
   const analytics = await handleAnalyticsRoute(request, analyticsRouteOptions);
 
   return analytics ?? startFetch(request, ...rest);
 }
 
-export default { fetch, reportFatalServerError, warm: warmPublicMacDownload };
+export default {
+  fetch,
+  reportFatalServerError,
+  warm: warmPublicMacDownload,
+  stopWarm: stopWarmPublicMacDownload,
+  onPublicMacDownloadChange,
+};

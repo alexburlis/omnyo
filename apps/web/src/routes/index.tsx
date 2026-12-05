@@ -4,14 +4,19 @@ import { QUESTIONS } from "../home/content";
 import LandingPage from "../home/page";
 import { getPublicMacDownload } from "../landing/mac-download";
 import { pageMeta } from "../landing/page-head";
-import { MACOS_DOWNLOAD_URL, REPO_URL, SITE_URL } from "../landing/site";
+import {
+  MACOS_DOWNLOAD_URL,
+  type PublicMacDownload,
+  REPO_URL,
+  SITE_URL,
+} from "../landing/site";
 
 const PAGE_TITLE = "Omnyo: run Claude Code and Codex side by side";
 
 const PAGE_DESCRIPTION =
   "Omnyo is a free app that runs Claude Code and Codex side by side on your own machines. See which agent needs you, check its work and steer it from your phone.";
 
-const structuredData = () =>
+const structuredData = (macDownload?: PublicMacDownload | null) =>
   JSON.stringify([
     {
       "@context": "https://schema.org",
@@ -21,7 +26,8 @@ const structuredData = () =>
       description: PAGE_DESCRIPTION,
       applicationCategory: "DeveloperApplication",
       operatingSystem: "macOS",
-      downloadUrl: MACOS_DOWNLOAD_URL,
+      downloadUrl: macDownload?.url ?? MACOS_DOWNLOAD_URL,
+      ...(macDownload ? { softwareVersion: macDownload.version } : {}),
       license: "https://opensource.org/licenses/MIT",
       sameAs: [REPO_URL],
       publisher: { "@id": `${SITE_URL}/#organization` },
@@ -49,9 +55,11 @@ const structuredData = () =>
 
 export const Route = createFileRoute("/")({
   loader: () => getPublicMacDownload(),
-  head: () => ({
+  head: ({ loaderData }) => ({
     meta: pageMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/"),
-    scripts: [{ type: "application/ld+json", children: structuredData() }],
+    scripts: [
+      { type: "application/ld+json", children: structuredData(loaderData) },
+    ],
   }),
   component: LandingRoute,
 });
