@@ -393,23 +393,15 @@ function Rows({
                     : "Open file"}
                 </ContextMenuItem>
                 <ContextMenuSeparator />
-                <ContextMenuItem
-                  onSelect={() => void copy(node.path, "Relative path copied")}
-                >
+                <ContextMenuItem onSelect={() => void copy(node.path)}>
                   <Icon name="Copy" />
                   Copy relative path
                 </ContextMenuItem>
-                <ContextMenuItem
-                  onSelect={() =>
-                    void copy(absolutePath, "Absolute path copied")
-                  }
-                >
+                <ContextMenuItem onSelect={() => void copy(absolutePath)}>
                   <Icon name="Copy" />
                   Copy absolute path
                 </ContextMenuItem>
-                <ContextMenuItem
-                  onSelect={() => void copy(node.name, "File name copied")}
-                >
+                <ContextMenuItem onSelect={() => void copy(node.name)}>
                   <Icon name="FileText" />
                   Copy file name
                 </ContextMenuItem>
