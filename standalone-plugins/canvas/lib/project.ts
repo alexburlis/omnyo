@@ -383,6 +383,10 @@ export class ProjectService {
     if (inserted.changes !== 0) this.writeView(overview(projectId));
   }
 
+  ensureCanvas(projectId: string): void {
+    this.database().transaction(() => this.ensure(projectId))();
+  }
+
   private evidence(key: string) {
     const stored = this.database()
       .prepare("SELECT * FROM canvas_threads WHERE thread_id=?")
@@ -1409,11 +1413,16 @@ export class ProjectService {
     return journalRow.parse(value);
   }
 
-  historyOrigins(projectId: string, action: "undo" | "redo", changeId?: string): string[] {
+  private historySnapshots(projectId: string, action: "undo" | "redo", changeId?: string) {
     const entry = this.historyEntry(projectId, action, changeId);
-    const before = historySnapshotSchema.parse(JSON.parse(entry.before_json));
-    const after = historySnapshotSchema.parse(JSON.parse(entry.after_json));
 
+    return {
+      before: historySnapshotSchema.parse(JSON.parse(entry.before_json)),
+      after: historySnapshotSchema.parse(JSON.parse(entry.after_json)),
+    };
+  }
+
+  private snapshotOrigins({ before, after }: ReturnType<ProjectService["historySnapshots"]>) {
     const threads = new Set(
       [...before.sections, ...after.sections].flatMap((section) =>
         section.originThreadId !== null &&
@@ -1432,6 +1441,22 @@ export class ProjectService {
     }
 
     return [...threads];
+  }
+
+  historyOrigins(projectId: string, action: "undo" | "redo", changeId?: string): string[] {
+    return this.snapshotOrigins(this.historySnapshots(projectId, action, changeId));
+  }
+
+  replayTouchesOwnerState(projectId: string, action: "undo" | "redo", changeId?: string): boolean {
+    const snapshots = this.historySnapshots(projectId, action, changeId);
+    const { before, after } = snapshots;
+
+    return (
+      before.ownership !== undefined ||
+      after.ownership !== undefined ||
+      this.snapshotOrigins(snapshots).length > 0 ||
+      JSON.stringify(before.chats) !== JSON.stringify(after.chats)
+    );
   }
 
   private sameCanvas(current: ProjectCanvas, expected: ProjectCanvas): boolean {
@@ -1715,6 +1740,7 @@ export class ProjectService {
             "canvas_views",
             "canvas_chats",
             "canvas_project_journal",
+            "canvas_members",
             "canvas_regions",
             "canvas_projects",
           ])

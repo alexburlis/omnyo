@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -98,12 +99,14 @@ function fixture(load?: (threadId: string) => Promise<ReturnType<typeof marker>>
   }
 
   async function canvas(id = projectId) {
-    return projectCanvasSchema.parse(await host.harness.callRpc("project.get", { projectId: id }));
+    return projectCanvasSchema.parse(
+      await host.harness.callRpc("project.get", { projectId: id }, asOwner),
+    );
   }
 
   async function section(title: string, id = projectId) {
     const project = projectCanvasSchema.parse(
-      await host.harness.callRpc("project.section.create", { projectId: id, title }),
+      await host.harness.callRpc("project.section.create", { projectId: id, title }, asOwner),
     );
 
     const created = project.sections.find((entry) => entry.title === title);
@@ -243,9 +246,13 @@ describe("canvas chat server lifecycle", () => {
       { threadId: thread.id, projectId },
     );
 
-    const board = await test.host.harness.callRpc("board.get", {
-      board: { sectionId: section.id },
-    });
+    const board = await test.host.harness.callRpc(
+      "board.get",
+      {
+        board: { sectionId: section.id },
+      },
+      asOwner,
+    );
 
     expect(
       (
@@ -265,7 +272,7 @@ describe("canvas chat server lifecycle", () => {
     expect((await test.canvas()).chats).toEqual([]);
     expect((await test.canvas()).sections[0]?.id).toBe(section.id);
     expect(
-      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }),
+      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }, asOwner),
     ).toEqual(board);
   });
 
@@ -296,18 +303,22 @@ describe("canvas chat server lifecycle", () => {
 
     expect(
       boardResult.parse(
-        await test.host.harness.callRpc("board.get", { board: { sectionId: primary.id } }),
+        await test.host.harness.callRpc("board.get", { board: { sectionId: primary.id } }, asOwner),
       ).board?.nodes,
     ).toEqual([]);
     expect(
-      boardResult.parse(await test.host.harness.callRpc("board.get", { board })).board?.nodes[0]
-        ?.title,
+      boardResult.parse(await test.host.harness.callRpc("board.get", { board }, asOwner)).board
+        ?.nodes[0]?.title,
     ).toBe("Selected board");
     expect(await test.host.harness.callAgentTool("canvas_show", { board }, context)).toContain(
       "Selected board",
     );
     expect(
-      await test.host.harness.callRpc("project.chat.changes", { projectId, threadId: thread.id }),
+      await test.host.harness.callRpc(
+        "project.chat.changes",
+        { projectId, threadId: thread.id },
+        asOwner,
+      ),
     ).toEqual([{ sectionId: selected.id, nodeId: "selected-module", changeId: mutation.changeId }]);
 
     const updated = await test.host.harness.runCli(
@@ -336,7 +347,11 @@ describe("canvas chat server lifecycle", () => {
       "CLI selected board",
     );
     expect(
-      await test.host.harness.callRpc("project.chat.changes", { projectId, threadId: thread.id }),
+      await test.host.harness.callRpc(
+        "project.chat.changes",
+        { projectId, threadId: thread.id },
+        asOwner,
+      ),
     ).toContainEqual({
       sectionId: selected.id,
       nodeId: "selected-module",
@@ -364,10 +379,14 @@ describe("canvas chat server lifecycle", () => {
       test.host.harness.callAgentTool("canvas_show", { board: { sectionId: foreign.id } }, context),
     ).rejects.toThrow(/another project/u);
     expect(
-      await test.host.harness.callRpc("project.chat.changes", {
-        projectId: otherProjectId,
-        threadId: thread.id,
-      }),
+      await test.host.harness.callRpc(
+        "project.chat.changes",
+        {
+          projectId: otherProjectId,
+          threadId: thread.id,
+        },
+        asOwner,
+      ),
     ).toEqual([]);
   });
 });

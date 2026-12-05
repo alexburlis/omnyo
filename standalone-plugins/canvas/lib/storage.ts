@@ -27,6 +27,16 @@ const projectMigrations = [
   "ALTER TABLE canvas_projects ADD COLUMN archived_at INTEGER",
 ];
 
+const accessMigrations = [
+  "ALTER TABLE canvas_projects ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'local-owner'",
+  "ALTER TABLE canvas_projects ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'",
+  "ALTER TABLE canvas_projects ADD COLUMN team_level TEXT NOT NULL DEFAULT 'edit' CHECK(team_level IN ('view','edit'))",
+  "CREATE TABLE canvas_members(project_id TEXT NOT NULL,user_id TEXT NOT NULL,level TEXT NOT NULL CHECK(level IN ('view','edit')),created_at INTEGER NOT NULL,PRIMARY KEY(project_id,user_id))",
+  "CREATE INDEX IF NOT EXISTS canvas_members_user ON canvas_members(user_id)",
+  "CREATE INDEX IF NOT EXISTS canvas_projects_owner ON canvas_projects(owner_user_id)",
+  "CREATE INDEX IF NOT EXISTS nodes_asset ON nodes(asset_id)",
+];
+
 export const canvasMigrations = [
   `CREATE TABLE canvas_threads(thread_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0, seen_revision INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE sections(thread_id TEXT NOT NULL, name TEXT NOT NULL, ord INTEGER NOT NULL, PRIMARY KEY(thread_id, name))`,
@@ -55,6 +65,7 @@ export const canvasMigrations = [
   "CREATE INDEX IF NOT EXISTS canvas_project_journal_project ON canvas_project_journal(project_id, created_at DESC)",
   "CREATE INDEX IF NOT EXISTS canvas_sources_refresh ON canvas_sources(next_refresh_at)",
   "CREATE INDEX IF NOT EXISTS canvas_board_aliases_board ON canvas_board_aliases(board_key)",
+  ...accessMigrations,
 ];
 
 const boardContentTables = [

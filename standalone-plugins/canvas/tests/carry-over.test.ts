@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -83,11 +84,13 @@ function setup() {
   }
 
   async function mode(threadId: string) {
-    return modeSchema.parse(await host.harness.callRpc("mode.get", { threadId }));
+    return modeSchema.parse(await host.harness.callRpc("mode.get", { threadId }, asOwner));
   }
 
   async function nodes(threadId: string) {
-    const result = boardResultSchema.parse(await host.harness.callRpc("board.get", { threadId }));
+    const result = boardResultSchema.parse(
+      await host.harness.callRpc("board.get", { threadId }, asOwner),
+    );
 
     return result.board?.nodes.map((node) => node.id) ?? null;
   }
@@ -165,11 +168,12 @@ describe("carrying a board into the chat that continues it", () => {
     await test.board("thr_old", ["headline"]);
 
     const { revision } = boardSchema.parse(
-      boardResultSchema.parse(await test.host.harness.callRpc("board.get", { threadId: "thr_old" }))
-        .board,
+      boardResultSchema.parse(
+        await test.host.harness.callRpc("board.get", { threadId: "thr_old" }, asOwner),
+      ).board,
     );
 
-    await test.host.harness.callRpc("board.markSeen", { threadId: "thr_old", revision });
+    await test.host.harness.callRpc("board.markSeen", { threadId: "thr_old", revision }, asOwner);
     await test.dispatch("thr_new", "Continue from @thread:thr_old");
 
     expect(await test.mode("thr_new")).toMatchObject({ canvas: true, unseen: false });

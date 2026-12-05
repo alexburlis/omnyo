@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { describeBoard } from "../lib/agent-presentation.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -129,13 +130,13 @@ function fixture() {
   }
 
   async function board(threadId = "thread-1"): Promise<Board | null> {
-    const result = await host.harness.callRpc("board.get", { threadId });
+    const result = await host.harness.callRpc("board.get", { threadId }, asOwner);
 
     return boardResultSchema.parse(result).board;
   }
 
   async function mode(threadId: string) {
-    return modeSchema.parse(await host.harness.callRpc("mode.get", { threadId }));
+    return modeSchema.parse(await host.harness.callRpc("mode.get", { threadId }, asOwner));
   }
 
   function configure(threadId: string) {
@@ -199,10 +200,14 @@ describe("canvas mode", () => {
   it("resolves conversation context only for an existing conversation node", async () => {
     const test = fixture();
     await test.dispatch("thread-1", "pending", true);
-    await test.host.harness.callRpc("node.add", {
-      threadId: "thread-1",
-      nodes: [{ id: "prompt-one", kind: "note", conversation: { id: "prompt-one" } }],
-    });
+    await test.host.harness.callRpc(
+      "node.add",
+      {
+        threadId: "thread-1",
+        nodes: [{ id: "prompt-one", kind: "note", conversation: { id: "prompt-one" } }],
+      },
+      asOwner,
+    );
 
     const provider = test.host.harness.registrations.mentionProviders.find(
       (entry) => entry.id === "conversation",
@@ -277,11 +282,15 @@ describe("canvas mode", () => {
       },
       "thread-1",
     );
-    await test.host.harness.callRpc("node.move", {
-      threadId: "thread-1",
-      id: "second",
-      position: { x: 432, y: 38 },
-    });
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "thread-1",
+        id: "second",
+        position: { x: 432, y: 38 },
+      },
+      asOwner,
+    );
     const result = await test.tool(toolNames.verify, {}, "thread-1");
     expect(JSON.parse(String(result))).toMatchObject({
       current: false,
@@ -319,7 +328,7 @@ describe("canvas mode", () => {
       ["node.pin", { threadId: "thread-1", id: "goal", pinned: true }],
       ["node.archive", { threadId: "thread-1", id: "goal" }],
     ] as const) {
-      const result = await test.host.harness.callRpc(method, input);
+      const result = await test.host.harness.callRpc(method, input, asOwner);
 
       expect(result).toMatchObject({ changeId: expect.any(String) });
     }
@@ -329,7 +338,7 @@ describe("canvas mode", () => {
     const test = await activeBoard("idle");
     await test.tool(toolNames.add, { nodes: [{ id: "goal", kind: "note", title: "Goal" }] });
 
-    expect(await test.host.harness.callRpc("mode.off", { threadId: "thread-1" })).toEqual({
+    expect(await test.host.harness.callRpc("mode.off", { threadId: "thread-1" }, asOwner)).toEqual({
       canvas: false,
       unseen: false,
       startedBy: null,
@@ -364,7 +373,11 @@ describe("canvas mode", () => {
       movedTo: null,
     });
 
-    await test.host.harness.callRpc("board.markSeen", { threadId: "thread-1", revision: 1 });
+    await test.host.harness.callRpc(
+      "board.markSeen",
+      { threadId: "thread-1", revision: 1 },
+      asOwner,
+    );
 
     expect(await test.mode("thread-1")).toEqual({
       canvas: true,
@@ -383,14 +396,22 @@ describe("canvas mode", () => {
     await settle();
     const before = test.host.harness.realtimeSignals.length;
 
-    await test.host.harness.callRpc("board.markSeen", { threadId: "thread-1", revision: 1 });
+    await test.host.harness.callRpc(
+      "board.markSeen",
+      { threadId: "thread-1", revision: 1 },
+      asOwner,
+    );
     await settle();
 
     expect(test.host.harness.realtimeSignals.slice(before)).toEqual([
       { channel: "canvas.changed", payload: { threadId: "thread-1", revision: 1 } },
     ]);
 
-    await test.host.harness.callRpc("board.markSeen", { threadId: "thread-1", revision: 1 });
+    await test.host.harness.callRpc(
+      "board.markSeen",
+      { threadId: "thread-1", revision: 1 },
+      asOwner,
+    );
     await settle();
 
     expect(test.host.harness.realtimeSignals.length).toBe(before + 1);
@@ -458,8 +479,8 @@ describe("canvas mode", () => {
     expect(test.host.harness.realtimeSignals).toEqual([signal]);
 
     await test.dispatch("thread-1", "idle", true);
-    await test.host.harness.callRpc("mode.off", { threadId: "thread-1" });
-    await test.host.harness.callRpc("mode.off", { threadId: "thread-1" });
+    await test.host.harness.callRpc("mode.off", { threadId: "thread-1" }, asOwner);
+    await test.host.harness.callRpc("mode.off", { threadId: "thread-1" }, asOwner);
     await settle();
 
     expect(test.host.harness.realtimeSignals).toEqual([signal, signal]);
@@ -614,12 +635,20 @@ describe("board", () => {
     await test.tool(toolNames.add, { nodes: [{ kind: "note", title: "One" }] });
 
     expect(
-      await test.host.harness.callRpc("board.markSeen", { threadId: "thread-1", revision: 9 }),
+      await test.host.harness.callRpc(
+        "board.markSeen",
+        { threadId: "thread-1", revision: 9 },
+        asOwner,
+      ),
     ).toEqual({
       seenRevision: 1,
     });
     expect(
-      await test.host.harness.callRpc("board.markSeen", { threadId: "thread-1", revision: 0 }),
+      await test.host.harness.callRpc(
+        "board.markSeen",
+        { threadId: "thread-1", revision: 0 },
+        asOwner,
+      ),
     ).toEqual({
       seenRevision: 1,
     });
@@ -628,11 +657,15 @@ describe("board", () => {
   it("keeps user positions until the agent moves a node to another section", async () => {
     const test = await activeBoard();
     await test.tool(toolNames.add, { nodes: [{ id: "a", kind: "note", section: "One" }] });
-    await test.host.harness.callRpc("node.move", {
-      threadId: "thread-1",
-      id: "a",
-      position: { x: 40, y: 80 },
-    });
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "thread-1",
+        id: "a",
+        position: { x: 40, y: 80 },
+      },
+      asOwner,
+    );
     await test.tool(toolNames.update, { id: "a", title: "Renamed" });
 
     expect((await test.board())?.nodes[0]?.position).toEqual({ x: 40, y: 80 });
@@ -697,16 +730,24 @@ describe("flow composition", () => {
         { id: "later", kind: "note", title: "Later" },
       ],
     });
-    await test.host.harness.callRpc("node.move", {
-      threadId: "thread-1",
-      id: "chart",
-      position: { x: 91, y: 43 },
-    });
-    await test.host.harness.callRpc("node.move", {
-      threadId: "thread-1",
-      id: "later",
-      position: { x: 500, y: 600 },
-    });
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "thread-1",
+        id: "chart",
+        position: { x: 91, y: 43 },
+      },
+      asOwner,
+    );
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "thread-1",
+        id: "later",
+        position: { x: 500, y: 600 },
+      },
+      asOwner,
+    );
 
     const composition: JsonValue = {
       width: 1160,
@@ -722,11 +763,15 @@ describe("flow composition", () => {
     expect(saved?.nodes.find((node) => node.id === "chart")?.position).toEqual({ x: 91, y: 43 });
     const recreated = new CanvasService(test.host.api);
     expect(recreated.board("thread-1")?.composition).toEqual(composition);
-    await test.host.harness.callRpc("board.compose", {
-      threadId: "thread-1",
-      composition,
-      resetPositions: true,
-    });
+    await test.host.harness.callRpc(
+      "board.compose",
+      {
+        threadId: "thread-1",
+        composition,
+        resetPositions: true,
+      },
+      asOwner,
+    );
     const reset = await test.board();
 
     if (reset === null) throw new Error("Expected an enabled board");
@@ -807,12 +852,16 @@ describe("inspect, edit and verify agent workflow", () => {
       JSON.parse(String(await test.tool(toolNames.inspect, { id: "chart" }))),
     );
 
-    await test.host.harness.callRpc("node.edit", {
-      threadId: "thread-1",
-      id: "chart",
-      fields: { title: "Human heading" },
-      expectedVersions: old.fieldVersions,
-    });
+    await test.host.harness.callRpc(
+      "node.edit",
+      {
+        threadId: "thread-1",
+        id: "chart",
+        fields: { title: "Human heading" },
+        expectedVersions: old.fieldVersions,
+      },
+      asOwner,
+    );
     await expect(
       test.tool(toolNames.edit, {
         id: "chart",
@@ -878,7 +927,11 @@ describe("inspect, edit and verify agent workflow", () => {
       ready: true,
     };
 
-    await test.host.harness.callRpc("render.report", { threadId: "thread-1", reports: [report] });
+    await test.host.harness.callRpc(
+      "render.report",
+      { threadId: "thread-1", reports: [report] },
+      asOwner,
+    );
     expect(JSON.parse(String(await test.tool(toolNames.verify, { id: "chart" })))).toMatchObject({
       current: true,
       issues: [],
@@ -891,10 +944,14 @@ describe("inspect, edit and verify agent workflow", () => {
     expect(JSON.parse(String(await test.tool(toolNames.verify, { id: "chart" })))).toMatchObject({
       current: false,
     });
-    await test.host.harness.callRpc("render.report", {
-      threadId: "thread-1",
-      reports: [{ ...report, sourceRevision: 2, capturedAt: Date.now(), text: "607" }],
-    });
+    await test.host.harness.callRpc(
+      "render.report",
+      {
+        threadId: "thread-1",
+        reports: [{ ...report, sourceRevision: 2, capturedAt: Date.now(), text: "607" }],
+      },
+      asOwner,
+    );
     const refreshed = JSON.parse(String(await test.tool(toolNames.verify, { id: "chart" })));
     expect(refreshed.current).toBe(true);
     expect(refreshed.issues.join(" ")).toContain("needs review");
@@ -1161,7 +1218,11 @@ describe("guarded composition ownership", () => {
       root: { id: "layout", flow: "column", children: [{ node: "chart" }] },
     };
 
-    await test.host.harness.callRpc("board.compose", { threadId: "thread-1", composition });
+    await test.host.harness.callRpc(
+      "board.compose",
+      { threadId: "thread-1", composition },
+      asOwner,
+    );
     const replacement = { ...composition, width: 900 };
     await expect(test.tool(toolNames.compose, { composition: replacement })).rejects.toThrow(
       /human.*expectedRevision/i,
@@ -1173,11 +1234,15 @@ describe("guarded composition ownership", () => {
       composition: replacement,
       expectedRevision: fresh.revision,
     });
-    await test.host.harness.callRpc("node.move", {
-      threadId: "thread-1",
-      id: "chart",
-      position: { x: 12, y: 34 },
-    });
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "thread-1",
+        id: "chart",
+        position: { x: 12, y: 34 },
+      },
+      asOwner,
+    );
     await expect(
       test.tool(toolNames.compose, { composition: replacement, resetPositions: true }),
     ).rejects.toThrow(/human.*position/i);
@@ -1204,12 +1269,16 @@ describe("guarded connection ownership", () => {
         { id: "claim", kind: "note" },
       ],
     });
-    await test.host.harness.callRpc("board.link", {
-      threadId: "thread-1",
-      from: "chart",
-      to: "claim",
-      label: "Human relationship",
-    });
+    await test.host.harness.callRpc(
+      "board.link",
+      {
+        threadId: "thread-1",
+        from: "chart",
+        to: "claim",
+        label: "Human relationship",
+      },
+      asOwner,
+    );
     await expect(
       test.tool(toolNames.link, { from: "chart", to: "claim", label: "Overwrite" }),
     ).rejects.toThrow(/human.*expectedRevision/i);

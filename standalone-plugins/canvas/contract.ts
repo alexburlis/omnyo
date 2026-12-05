@@ -3,6 +3,7 @@ import { z } from "zod";
 import { boardKeySchema, projectRpc } from "./project-contract";
 import { boardAddressSchema, boardReferenceSchema } from "./board-contract";
 import { workspaceRpc } from "./workspace-contract";
+import { accessRpc } from "./access-contract";
 import { nodeBindingSchema, sourceIdSchema, sourceStateSchema } from "./source-contract.ts";
 import { mediaManifestSchema } from "./media-contract";
 
@@ -558,6 +559,7 @@ export const boardBatchOutputSchema = z.object({
 export const rpcContract = defineRpcContract({
   ...workspaceRpc,
   ...projectRpc,
+  ...accessRpc,
   "project.chat.changes": {
     input: z.object({ projectId: z.string(), threadId: z.string() }),
     output: z.array(z.object({ sectionId: z.string(), nodeId: z.string(), changeId: z.string() })),

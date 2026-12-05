@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -99,7 +100,8 @@ function fixture(beforeGet?: (threadId: string) => Promise<string | void>) {
   }
 
   async function read(threadId = "origin") {
-    return boardResultSchema.parse(await host.harness.callRpc("board.get", { threadId })).board;
+    return boardResultSchema.parse(await host.harness.callRpc("board.get", { threadId }, asOwner))
+      .board;
   }
 
   async function createBoard(threadId = "origin", id = "lead") {
@@ -118,7 +120,9 @@ function fixture(beforeGet?: (threadId: string) => Promise<string | void>) {
   }
 
   async function project() {
-    return projectCanvasSchema.parse(await host.harness.callRpc("project.get", { projectId }));
+    return projectCanvasSchema.parse(
+      await host.harness.callRpc("project.get", { projectId }, asOwner),
+    );
   }
 
   return { host, cli, read, createBoard, adopt, project };
@@ -143,9 +147,13 @@ describe("project canvas plugin integration", () => {
     const getCallsBefore = test.host.harness.sdk.callsTo("threads.get").length;
 
     expect(
-      await test.host.harness.callRpc("project.actions", {
-        threadIds: ["live", "deleted", "plain", "live"],
-      }),
+      await test.host.harness.callRpc(
+        "project.actions",
+        {
+          threadIds: ["live", "deleted", "plain", "live"],
+        },
+        asOwner,
+      ),
     ).toEqual([
       {
         threadId: "live",
@@ -180,7 +188,7 @@ describe("project canvas plugin integration", () => {
     });
 
     await expect(
-      test.host.harness.callRpc("project.actions", { threadIds: ["unavailable"] }),
+      test.host.harness.callRpc("project.actions", { threadIds: ["unavailable"] }, asOwner),
     ).rejects.toThrow("Thread metadata unavailable");
   });
 
@@ -189,16 +197,20 @@ describe("project canvas plugin integration", () => {
     const section = await test.adopt();
 
     const bySection = boardResultSchema.parse(
-      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }),
+      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }, asOwner),
     ).board;
 
     expect(bySection?.threadId).toBe(section.id);
     expect(await test.read()).toEqual(bySection);
-    await test.host.harness.callRpc("node.move", {
-      threadId: "origin",
-      id: "lead",
-      position: { x: 200, y: 300 },
-    });
+    await test.host.harness.callRpc(
+      "node.move",
+      {
+        threadId: "origin",
+        id: "lead",
+        position: { x: 200, y: 300 },
+      },
+      asOwner,
+    );
     await test.cli(["update", "--input", JSON.stringify({ id: "lead", title: "CLI update" })]);
     const after = await test.read();
     expect(after?.nodes[0]).toMatchObject({ title: "CLI update", position: { x: 200, y: 300 } });
@@ -225,24 +237,25 @@ describe("project canvas plugin integration", () => {
     const result = await test.cli(["project", "add", "origin"]);
     const section = projectSectionSchema.parse(JSON.parse(result.stdout));
     expect(
-      modeSchema.parse(await test.host.harness.callRpc("mode.get", { threadId: "origin" })).canvas,
+      modeSchema.parse(await test.host.harness.callRpc("mode.get", { threadId: "origin" }, asOwner))
+        .canvas,
     ).toBe(false);
     expect(
       modeSchema.parse(
-        await test.host.harness.callRpc("mode.get", { board: { sectionId: section.id } }),
+        await test.host.harness.callRpc("mode.get", { board: { sectionId: section.id } }, asOwner),
       ).canvas,
     ).toBe(true);
     expect(
       modeSchema.parse(
-        await test.host.harness.callRpc("mode.get", { board: { threadId: "origin" } }),
+        await test.host.harness.callRpc("mode.get", { board: { threadId: "origin" } }, asOwner),
       ).canvas,
     ).toBe(false);
     expect((await test.read())?.nodes[0]?.id).toBe("lead");
     await test.cli(["on"]);
-    await test.host.harness.callRpc("mode.off", { board: { threadId: "origin" } });
+    await test.host.harness.callRpc("mode.off", { board: { threadId: "origin" } }, asOwner);
     expect(
       modeSchema.parse(
-        await test.host.harness.callRpc("mode.get", { board: { sectionId: section.id } }),
+        await test.host.harness.callRpc("mode.get", { board: { sectionId: section.id } }, asOwner),
       ).canvas,
     ).toBe(true);
   });
@@ -257,7 +270,7 @@ describe("project canvas plugin integration", () => {
     ]);
 
     const before = boardResultSchema.parse(
-      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }),
+      await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }, asOwner),
     ).board;
 
     const event = await test.host.harness.emitThreadEvent("thread.deleted", {
@@ -267,14 +280,18 @@ describe("project canvas plugin integration", () => {
     expect(event.errors).toEqual([]);
     expect(
       boardResultSchema.parse(
-        await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }),
+        await test.host.harness.callRpc("board.get", { board: { sectionId: section.id } }, asOwner),
       ).board,
     ).toEqual(before);
     expect((await test.project()).sections[0]?.originThreadId).toBeNull();
 
-    const sources = await test.host.harness.callRpc("source.list", {
-      board: { sectionId: section.id },
-    });
+    const sources = await test.host.harness.callRpc(
+      "source.list",
+      {
+        board: { sectionId: section.id },
+      },
+      asOwner,
+    );
 
     expect(sources).toMatchObject({ sources: [{ source: { definition: { id: "manual" } } }] });
   });
@@ -327,11 +344,15 @@ describe("project canvas plugin integration", () => {
     expect(configuration.instructions).toContain("canvas-surface");
     expect(configuration.instructions).toContain("canvas-popover");
     expect(configuration.tools.map((tool) => tool.name)).toContain("canvas_update");
-    await test.host.harness.callRpc("project.section.update", {
-      projectId,
-      sectionId: section.id,
-      locked: true,
-    });
+    await test.host.harness.callRpc(
+      "project.section.update",
+      {
+        projectId,
+        sectionId: section.id,
+        locked: true,
+      },
+      asOwner,
+    );
     expect(
       await test.host.harness.callAgentTool("canvas_show", {}, { threadId: "joined", projectId }),
     ).toContain("Initial");
@@ -352,51 +373,71 @@ describe("project canvas plugin integration", () => {
     await test.createBoard("loose-two");
     await test.cli(["on"], "empty");
     await test.createBoard("archived-only");
-    await test.host.harness.callRpc("node.archive", { threadId: "archived-only", id: "lead" });
+    await test.host.harness.callRpc(
+      "node.archive",
+      { threadId: "archived-only", id: "lead" },
+      asOwner,
+    );
     await test.createBoard("historical");
     await test.cli(["move-from", "historical"], "origin");
     const adopted = await test.cli(["project", "add", "origin"]);
     const section = projectSectionSchema.parse(JSON.parse(adopted.stdout));
-    await test.host.harness.callRpc("project.join", {
-      projectId,
-      threadId: "joined",
-      sectionId: section.id,
-    });
-    await test.host.harness.callRpc("project.chat.put", {
-      projectId,
-      threadId: "spawned",
-      regionId: section.id,
-      anchorKind: "section",
-      anchorId: section.id,
-      x: 20,
-      y: 30,
-      role: "spawned",
-    });
-    await test.host.harness.callRpc("project.chat.put", {
-      projectId,
-      threadId: "free-spawned",
-      anchorKind: "free",
-      x: 20,
-      y: 30,
-      role: "spawned",
-    });
+    await test.host.harness.callRpc(
+      "project.join",
+      {
+        projectId,
+        threadId: "joined",
+        sectionId: section.id,
+      },
+      asOwner,
+    );
+    await test.host.harness.callRpc(
+      "project.chat.put",
+      {
+        projectId,
+        threadId: "spawned",
+        regionId: section.id,
+        anchorKind: "section",
+        anchorId: section.id,
+        x: 20,
+        y: 30,
+        role: "spawned",
+      },
+      asOwner,
+    );
+    await test.host.harness.callRpc(
+      "project.chat.put",
+      {
+        projectId,
+        threadId: "free-spawned",
+        anchorKind: "free",
+        x: 20,
+        y: 30,
+        role: "spawned",
+      },
+      asOwner,
+    );
     const before = await test.project();
     const getCallsBefore = test.host.harness.sdk.callsTo("threads.get").length;
     const listCallsBefore = test.host.harness.sdk.callsTo("threads.list").length;
 
     expect(
-      await test.host.harness.callRpc("project.actions", {
-        threadIds: [
-          "no-board",
-          "empty",
-          "archived-only",
-          "origin",
-          "historical",
-          "joined",
-          "spawned",
-          "free-spawned",
-        ],
-      }),
+      await test.host.harness.callRpc(
+        "project.actions",
+        {
+          threadIds: [
+            "no-board",
+            "empty",
+            "archived-only",
+            "origin",
+            "historical",
+            "joined",
+            "spawned",
+            "free-spawned",
+          ],
+        },
+        asOwner,
+      ),
     ).toEqual([
       {
         threadId: "origin",
@@ -433,21 +474,25 @@ describe("project canvas plugin integration", () => {
     expect(test.host.harness.sdk.callsTo("threads.list").length).toBe(listCallsBefore);
 
     expect(
-      await test.host.harness.callRpc("project.actions", {
-        threadIds: [
-          "loose",
-          "no-board",
-          "empty",
-          "archived-only",
-          "origin",
-          "loose-two",
-          "historical",
-          "joined",
-          "spawned",
-          "free-spawned",
-          "origin",
-        ],
-      }),
+      await test.host.harness.callRpc(
+        "project.actions",
+        {
+          threadIds: [
+            "loose",
+            "no-board",
+            "empty",
+            "archived-only",
+            "origin",
+            "loose-two",
+            "historical",
+            "joined",
+            "spawned",
+            "free-spawned",
+            "origin",
+          ],
+        },
+        asOwner,
+      ),
     ).toEqual([
       { threadId: "loose", projectId, boardTitle: "Chat loose", link: null },
       {
@@ -494,45 +539,67 @@ describe("project canvas plugin integration", () => {
       ],
     ]);
     expect(await test.project()).toEqual(before);
-    expect(await test.host.harness.callRpc("project.actions", { threadIds: [] })).toEqual([]);
+    expect(await test.host.harness.callRpc("project.actions", { threadIds: [] }, asOwner)).toEqual(
+      [],
+    );
   });
 
   it("resolves saved project views while missing, removed and wrong-project links stay unavailable", async () => {
     const test = fixture();
 
     const saved = projectCanvasSchema.parse(
-      await test.host.harness.callRpc("project.view.put", {
-        projectId,
-        title: "Dashboard link",
-        anchorKind: "free",
-        rect: { x: 100, y: 200, width: 800, height: 600 },
-      }),
+      await test.host.harness.callRpc(
+        "project.view.put",
+        {
+          projectId,
+          title: "Dashboard link",
+          anchorKind: "free",
+          rect: { x: 100, y: 200, width: 800, height: 600 },
+        },
+        asOwner,
+      ),
     );
 
     const view = saved.views.find((entry) => entry.title === "Dashboard link");
 
     if (view === undefined) throw new Error("View creation failed");
-    expect(await test.host.harness.callRpc("project.view.resolve", { viewId: view.id })).toEqual({
+    expect(
+      await test.host.harness.callRpc("project.view.resolve", { viewId: view.id }, asOwner),
+    ).toEqual({
       projectId,
       viewId: view.id,
     });
     expect(
-      await test.host.harness.callRpc("project.view.resolve", { projectId, viewId: view.id }),
+      await test.host.harness.callRpc(
+        "project.view.resolve",
+        { projectId, viewId: view.id },
+        asOwner,
+      ),
     ).toEqual({ projectId, viewId: view.id });
     expect(
-      await test.host.harness.callRpc("project.view.resolve", {
-        projectId: otherProjectId,
-        viewId: view.id,
-      }),
+      await test.host.harness.callRpc(
+        "project.view.resolve",
+        {
+          projectId: otherProjectId,
+          viewId: view.id,
+        },
+        asOwner,
+      ),
     ).toBeNull();
     expect(
-      await test.host.harness.callRpc("project.view.resolve", { viewId: "view_missing" }),
+      await test.host.harness.callRpc("project.view.resolve", { viewId: "view_missing" }, asOwner),
     ).toBeNull();
-    await test.host.harness.callRpc("project.view.remove", { projectId, id: view.id });
+    await test.host.harness.callRpc("project.view.remove", { projectId, id: view.id }, asOwner);
     expect(
-      await test.host.harness.callRpc("project.view.resolve", { projectId, viewId: view.id }),
+      await test.host.harness.callRpc(
+        "project.view.resolve",
+        { projectId, viewId: view.id },
+        asOwner,
+      ),
     ).toBeNull();
-    expect(await test.host.harness.callRpc("project.view.resolve", { viewId: view.id })).toBeNull();
+    expect(
+      await test.host.harness.callRpc("project.view.resolve", { viewId: view.id }, asOwner),
+    ).toBeNull();
   });
 
   it("uses the same collision-safe position through CLI and RPC without changing anchored view rectangles", async () => {
@@ -543,26 +610,34 @@ describe("project canvas plugin integration", () => {
     const second = projectSectionSchema.parse(JSON.parse(added.stdout));
 
     const saved = projectCanvasSchema.parse(
-      await test.host.harness.callRpc("project.view.put", {
-        projectId,
-        title: "Local anchor",
-        anchorKind: "section",
-        regionId: second.id,
-        anchorId: second.id,
-        rect: { x: 15, y: 25, width: 400, height: 300 },
-      }),
+      await test.host.harness.callRpc(
+        "project.view.put",
+        {
+          projectId,
+          title: "Local anchor",
+          anchorKind: "section",
+          regionId: second.id,
+          anchorId: second.id,
+          rect: { x: 15, y: 25, width: 400, height: 300 },
+        },
+        asOwner,
+      ),
     );
 
     const view = saved.views.find((entry) => entry.title === "Local anchor");
     const beforeFirst = saved.sections.find((entry) => entry.id === first.id);
 
     const rpcMoved = projectCanvasSchema.parse(
-      await test.host.harness.callRpc("project.section.move", {
-        projectId,
-        sectionId: second.id,
-        x: first.x + 7,
-        y: first.y + 9,
-      }),
+      await test.host.harness.callRpc(
+        "project.section.move",
+        {
+          projectId,
+          sectionId: second.id,
+          x: first.x + 7,
+          y: first.y + 9,
+        },
+        asOwner,
+      ),
     );
 
     const moved = rpcMoved.sections.find((entry) => entry.id === second.id);
@@ -634,12 +709,16 @@ describe("project canvas plugin integration", () => {
     expect(closerFreePositions).toBe(0);
 
     const atBoundary = projectCanvasSchema.parse(
-      await test.host.harness.callRpc("project.section.move", {
-        projectId,
-        sectionId: second.id,
-        x: 1000000,
-        y: 1000000,
-      }),
+      await test.host.harness.callRpc(
+        "project.section.move",
+        {
+          projectId,
+          sectionId: second.id,
+          x: 1000000,
+          y: 1000000,
+        },
+        asOwner,
+      ),
     );
 
     const bounded = atBoundary.sections.find((entry) => entry.id === second.id);
@@ -662,7 +741,9 @@ it("refuses ownership replay when its original chat no longer exists in the SDK"
   const before = await test.project();
   const content = await test.read();
   missing = true;
-  await expect(test.host.harness.callRpc("project.undo", { projectId })).rejects.toThrow(/deleted/);
+  await expect(test.host.harness.callRpc("project.undo", { projectId }, asOwner)).rejects.toThrow(
+    /deleted/,
+  );
   expect(await test.project()).toEqual(before);
   expect(await test.read()).toEqual(content);
 });
@@ -673,16 +754,22 @@ it("pins default ownership replay before asynchronous SDK checks and preserves i
   const test = fixture(async (id) => {
     if (mutate && id === "origin") {
       mutate = false;
-      await test.host.harness.callRpc("project.section.create", {
-        projectId,
-        title: "Concurrent section",
-      });
+      await test.host.harness.callRpc(
+        "project.section.create",
+        {
+          projectId,
+          title: "Concurrent section",
+        },
+        asOwner,
+      );
     }
   });
 
   const adopted = await test.adopt();
   mutate = true;
-  await expect(test.host.harness.callRpc("project.undo", { projectId })).rejects.toThrow(/changed/);
+  await expect(test.host.harness.callRpc("project.undo", { projectId }, asOwner)).rejects.toThrow(
+    /changed/,
+  );
   const after = await test.project();
   expect(after.sections.map((section) => section.title)).toContain("Concurrent section");
   expect(after.sections.some((section) => section.id === adopted.id)).toBe(true);
@@ -711,7 +798,7 @@ it("shares structural journal undo and redo across CLI and RPC without weakening
   expect(refused.stderr).toMatch(/revision/);
 
   const undone = projectCanvasSchema.parse(
-    await test.host.harness.callRpc("project.undo", { projectId, changeId: entry.id }),
+    await test.host.harness.callRpc("project.undo", { projectId, changeId: entry.id }, asOwner),
   );
 
   expect(undone.sections).toEqual([]);
@@ -744,7 +831,7 @@ it("refuses ownership replay after a historical alias chat moves to another core
   const before = await test.project();
   const board = await test.read();
   moved = true;
-  await expect(test.host.harness.callRpc("project.undo", { projectId })).rejects.toThrow(
+  await expect(test.host.harness.callRpc("project.undo", { projectId }, asOwner)).rejects.toThrow(
     /another project/,
   );
   expect(await test.project()).toEqual(before);
@@ -754,25 +841,33 @@ it("refuses ownership replay after a historical alias chat moves to another core
 it("refuses metadata replay after a linked chat moves to another core project", async () => {
   let moved = false;
   const test = fixture(async (id) => (moved && id === "linked" ? otherProjectId : undefined));
-  await test.host.harness.callRpc("project.chat.put", {
-    projectId,
-    threadId: "linked",
-    anchorKind: "free",
-    x: 10,
-    y: 20,
-    role: "spawned",
-  });
-  await test.host.harness.callRpc("project.chat.move", {
-    projectId,
-    threadId: "linked",
-    anchorKind: "free",
-    regionId: null,
-    x: 80,
-    y: 100,
-  });
+  await test.host.harness.callRpc(
+    "project.chat.put",
+    {
+      projectId,
+      threadId: "linked",
+      anchorKind: "free",
+      x: 10,
+      y: 20,
+      role: "spawned",
+    },
+    asOwner,
+  );
+  await test.host.harness.callRpc(
+    "project.chat.move",
+    {
+      projectId,
+      threadId: "linked",
+      anchorKind: "free",
+      regionId: null,
+      x: 80,
+      y: 100,
+    },
+    asOwner,
+  );
   const before = await test.project();
   moved = true;
-  await expect(test.host.harness.callRpc("project.undo", { projectId })).rejects.toThrow(
+  await expect(test.host.harness.callRpc("project.undo", { projectId }, asOwner)).rejects.toThrow(
     /another project/,
   );
   expect(await test.project()).toEqual(before);

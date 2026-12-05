@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { modeSchema, type Composition } from "../contract.ts";
@@ -103,7 +104,7 @@ describe("moving a board to another chat", () => {
     plugin(host.api);
 
     const mode = async (threadId: string) =>
-      modeSchema.parse(await host.harness.callRpc("mode.get", { threadId })).canvas;
+      modeSchema.parse(await host.harness.callRpc("mode.get", { threadId }, asOwner)).canvas;
 
     expect((await host.harness.runCli(["on"], { threadId: "old" })).exitCode).toBe(0);
     expect(

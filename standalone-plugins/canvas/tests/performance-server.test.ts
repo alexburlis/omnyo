@@ -1,3 +1,4 @@
+import { asOwner } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { boardBatchOutputSchema } from "../contract";
@@ -115,13 +116,17 @@ describe("canvas server caches and batching", () => {
     const db = host.api.storage.database();
 
     const created = projectCanvasSchema.parse(
-      await host.harness.callRpc("project.section.create", {
-        projectId: "proj_rpc_batch",
-        title: "Batch Section",
-        x: 0,
-        y: 0,
-        actor: "human",
-      }),
+      await host.harness.callRpc(
+        "project.section.create",
+        {
+          projectId: "proj_rpc_batch",
+          title: "Batch Section",
+          x: 0,
+          y: 0,
+          actor: "human",
+        },
+        asOwner,
+      ),
     );
 
     const section = created.sections[0];
@@ -157,28 +162,36 @@ describe("canvas server caches and batching", () => {
       JSON.stringify(seededManifest),
     );
 
-    await host.harness.callRpc("source.put", {
-      board: { sectionId: section.id },
-      source: {
-        id: "src-metrics",
-        title: "Metrics",
-        provider: "manual",
-        intervalSeconds: 0,
-        config: {},
-      },
-    });
-
-    await host.harness.callRpc("node.add", {
-      board: { sectionId: section.id },
-      nodes: [
-        {
-          id: "metric-card",
-          kind: "note",
-          title: "Bound metric",
-          binding: { sourceId: "src-metrics", view: "metric" },
+    await host.harness.callRpc(
+      "source.put",
+      {
+        board: { sectionId: section.id },
+        source: {
+          id: "src-metrics",
+          title: "Metrics",
+          provider: "manual",
+          intervalSeconds: 0,
+          config: {},
         },
-      ],
-    });
+      },
+      asOwner,
+    );
+
+    await host.harness.callRpc(
+      "node.add",
+      {
+        board: { sectionId: section.id },
+        nodes: [
+          {
+            id: "metric-card",
+            kind: "note",
+            title: "Bound metric",
+            binding: { sourceId: "src-metrics", view: "metric" },
+          },
+        ],
+      },
+      asOwner,
+    );
 
     db.prepare(
       "INSERT INTO nodes (thread_id, id, kind, ord, section, title, body, tone, pinned, href, language, html, options_json, recommended, progress, state, asset_id, x, y, archived, created_revision, updated_revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -209,11 +222,15 @@ describe("canvas server caches and batching", () => {
     );
 
     const parsed = boardBatchOutputSchema.parse(
-      await host.harness.callRpc("board.batch", {
-        boards: [{ sectionId: section.id }, { sectionId: "sec_missing" }],
-        includeSources: true,
-        includeMedia: true,
-      }),
+      await host.harness.callRpc(
+        "board.batch",
+        {
+          boards: [{ sectionId: section.id }, { sectionId: "sec_missing" }],
+          includeSources: true,
+          includeMedia: true,
+        },
+        asOwner,
+      ),
     );
 
     expect(parsed.entries).toHaveLength(2);

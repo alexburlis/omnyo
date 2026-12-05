@@ -1,0 +1,52 @@
+import type { ExperimentalPluginTeamMember } from "@omnyo/plugin-sdk";
+import type { FakePluginHost } from "@omnyo/plugin-sdk/testing";
+
+export const asOwner = {
+  experimental_caller: { kind: "client" },
+  experimental_callerUser: { userId: "local-owner", role: "owner" },
+} as const satisfies NonNullable<Parameters<FakePluginHost["harness"]["callRpc"]>[2]>;
+
+export function asMember(userId: string) {
+  return {
+    experimental_caller: { kind: "client" as const },
+    experimental_callerUser: { userId, role: "member" as const },
+  };
+}
+
+export const ownerAudience = {
+  board: (_key: string) => ["local-owner"],
+  project: (_projectId: string) => ["local-owner"],
+};
+
+export const team: ExperimentalPluginTeamMember[] = [
+  {
+    userId: "local-owner",
+    role: "owner",
+    displayName: "Riley Chen",
+    handle: "riley",
+    avatarUrl: null,
+    githubLogin: null,
+  },
+  {
+    userId: "u_priya",
+    role: "member",
+    displayName: "Priya Shah",
+    handle: "priya",
+    avatarUrl: null,
+    githubLogin: null,
+  },
+  {
+    userId: "u_sam",
+    role: "member",
+    displayName: "Sam Ortiz",
+    handle: "sam",
+    avatarUrl: null,
+    githubLogin: null,
+  },
+];
+
+export function withTeam<T extends Pick<FakePluginHost, "harness">>(host: T): T {
+  host.harness.experimental_setTeamMembers(team);
+
+  return host;
+}

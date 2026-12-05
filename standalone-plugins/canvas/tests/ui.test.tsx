@@ -19,6 +19,7 @@ import {
   type CanvasRpcContract,
 } from "../contract";
 import { boardAddressKey } from "../board-contract";
+import { LOCAL_OWNER } from "../access-contract";
 import { CanvasHeaderButton } from "../components/header";
 import { CanvasModeMenu, modeMenuItem } from "../components/mode-toggle";
 import { closeFullScreen } from "../components/fullscreen-state";
@@ -174,6 +175,10 @@ const outsideChatFixture = () => {
 
 function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
   return {
+    "access.viewer": () => ({ userId: LOCAL_OWNER, role: "owner" }),
+    "access.list": () => [],
+    "access.get": outsideChatFixture,
+    "access.set": outsideChatFixture,
     "project.unseen": () => ({ sectionIds: [] }),
     "project.actions": () => [],
     "project.view.resolve": () => null,

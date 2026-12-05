@@ -14,6 +14,7 @@ import {
   cliCommand,
   defineCli,
   PluginCliError,
+  type ExperimentalPluginRpcHandlersWithContext,
   type PluginApi,
   type MessageDispatchHookContext,
   type PluginCliContext,
@@ -45,6 +46,8 @@ import { compositionNotes, islandGroups } from "./lib/composition.ts";
 import { SourceError, SourceService } from "./lib/sources.ts";
 import { boardAddressKey, boardReferenceSchema } from "./board-contract";
 import { projectIntegration } from "./project-server";
+import { LOCAL_OWNER } from "./access-contract";
+import { CanvasAccess, guardRpc } from "./lib/access";
 import { RenderRegistry } from "./lib/inspection.ts";
 import {
   sourceIdSchema,
@@ -178,6 +181,7 @@ async function guarded<Result>(run: () => Result | Promise<Result>): Promise<Res
 
 export default function plugin(api: PluginApi): void {
   const service = new CanvasService(api);
+  const access = new CanvasAccess(api, service);
   const media = new MediaService(api);
 
   api.background.service("canvas-media-preparation", {
@@ -450,11 +454,40 @@ export default function plugin(api: PluginApi): void {
 
   api.background.schedule("canvas-source-refresh", "* * * * *", () => sources.poll());
 
-  api.rpc.register(rpcContract, {
+  const rpcHandlers: ExperimentalPluginRpcHandlersWithContext<typeof rpcContract> = {
     ...project.rpc,
+    "access.viewer": (_input, context) => {
+      const { userId, role } = access.resolveActor({ kind: "rpc", context });
+
+      return { userId, role };
+    },
+    "access.list": (_input, context) => access.list(access.resolveActor({ kind: "rpc", context })),
+    "access.get": (input, context) =>
+      access.get(access.resolveActor({ kind: "rpc", context }), input.projectId),
+    "access.set": async (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+
+      try {
+        const item = await api.sdk.projects.get({ projectId: input.projectId });
+
+        if (!item) throw new CanvasError("Canvas not found");
+      } catch (error) {
+        if (z.object({ code: z.literal("project_not_found") }).safeParse(error).success)
+          throw new CanvasError("Canvas not found");
+        throw error;
+      }
+
+      projects.ensureCanvas(input.projectId);
+
+      return access.set(actor, input);
+    },
     "project.chat.changes": (input) => projects.changesByChat(input.projectId, input.threadId),
-    "project.unseen": (input) => ({
-      sectionIds: z
+    "project.unseen": (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+
+      if (!access.canAdmin(actor, { projectId: input.projectId })) return { sectionIds: [] };
+
+      const sectionIds = z
         .array(z.object({ id: z.string() }))
         .parse(
           api.storage
@@ -464,9 +497,14 @@ export default function plugin(api: PluginApi): void {
             )
             .all(input.projectId),
         )
-        .map((row) => row.id),
-    }),
-    "project.actions": async (input) => {
+        .map((row) => row.id);
+
+      return { sectionIds };
+    },
+    "project.actions": async (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+
+      if (actor.userId !== LOCAL_OWNER) return [];
       const ids = [...new Set(input.threadIds)];
 
       if (ids.length === 0) return [];
@@ -553,7 +591,9 @@ export default function plugin(api: PluginApi): void {
 
       return rows;
     },
-    "project.view.resolve": (input) => {
+    "project.view.resolve": (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+
       const row = api.storage
         .database()
         .prepare(
@@ -563,11 +603,15 @@ export default function plugin(api: PluginApi): void {
         )
         .get(...(input.projectId === undefined ? [input.viewId] : [input.viewId, input.projectId]));
 
-      return row === undefined
-        ? null
-        : z.object({ projectId: z.string(), viewId: z.string() }).parse(row);
+      if (row === undefined) return null;
+      const view = z.object({ projectId: z.string(), viewId: z.string() }).parse(row);
+
+      return access.canRead(actor, { projectId: view.projectId }) ? view : null;
     },
-    "project.link": (input) => {
+    "project.link": (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+
+      if (actor.userId !== LOCAL_OWNER) return null;
       const link = projects.link(input.threadId);
 
       const section = link?.regionId
@@ -668,8 +712,13 @@ export default function plugin(api: PluginApi): void {
     "source.credential": withBoardSource((threadId, input) =>
       sources.importCredential(threadId, input),
     ),
-    "mode.get": (input) => {
-      const status = service.status(boardAddressKey(input));
+    "mode.get": (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
+      const key = boardAddressKey(input);
+
+      if (!access.canRead(actor, { board: key }))
+        return { canvas: false, unseen: false, startedBy: null, movedTo: null };
+      const status = service.status(key);
 
       return status.canvas ? service.status(rpcBoard(input)) : status;
     },
@@ -691,7 +740,8 @@ export default function plugin(api: PluginApi): void {
       return { environmentId: environment.id, hostId: environment.hostId };
     },
     "board.get": (input) => ({ board: service.board(rpcBoard(input)) }),
-    "board.batch": (input) => {
+    "board.batch": (input, context) => {
+      const actor = access.resolveActor({ kind: "rpc", context });
       const includeSources = input.includeSources !== false;
       const includeMedia = input.includeMedia !== false;
       const seenAssets = new Set<string>();
@@ -706,6 +756,12 @@ export default function plugin(api: PluginApi): void {
 
       for (const reference of input.boards) {
         const key = boardAddressKey({ board: reference });
+
+        if (!access.canRead(actor, { board: key })) {
+          entries.push({ key, board: null });
+          continue;
+        }
+
         const resolved = rpcBoard({ board: reference });
         const board = service.board(resolved);
 
@@ -738,7 +794,9 @@ export default function plugin(api: PluginApi): void {
     "node.move": (input) => service.move(rpcBoard(input), input.id, input.position, "human"),
     "node.pin": (input) => service.pin(rpcBoard(input), input.id, input.pinned, "human"),
     "node.archive": (input) => service.archive(rpcBoard(input), [input.id], "human"),
-  });
+  };
+
+  api.rpc.register(rpcContract, guardRpc(access, projects, rpcHandlers));
 
   api.ui.registerMentionProvider({
     id: mentionProvider.provider,
