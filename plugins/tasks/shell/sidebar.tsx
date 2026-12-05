@@ -10,7 +10,7 @@ import type {
 import { errorMessage } from "../shared/errors.js";
 import { TaskWorkingDot } from "../components/working-dot.js";
 import { useCollapsedSections } from "../shared/collapsed-sections.js";
-import { useTasksRpc } from "./data.js";
+import { useTasksRpc, useWorkSession } from "./data.js";
 import type { TasksRoute } from "./routes.js";
 import {
   PresetDialog,
@@ -237,6 +237,8 @@ interface TasksSidebarProps {
   isLoading: boolean;
   onNavigate: (route: TasksRoute) => void;
   onNewProject: () => void;
+  canManageProjects?: boolean;
+  canManagePresets?: boolean;
 }
 
 export function TasksSidebar({
@@ -249,7 +251,17 @@ export function TasksSidebar({
   isLoading,
   onNavigate,
   onNewProject,
+  canManageProjects: projectsCapability,
+  canManagePresets: presetsCapability,
 }: TasksSidebarProps) {
+  const session = useWorkSession();
+
+  const canManageProjects =
+    projectsCapability ?? session.data?.capabilities.manageProjects === true;
+
+  const canManagePresets =
+    presetsCapability ?? session.data?.capabilities.managePresets === true;
+
   const sections = useCollapsedSections(SIDEBAR_SECTIONS_SCOPE);
 
   const [presetDialog, setPresetDialog] = useState<{
@@ -364,7 +376,7 @@ export function TasksSidebar({
               </SidebarSection>
             ) : null}
             {rootFolders.map((folder) => renderFolder(folder, false))}
-            {(projects ?? []).length > 0 ? (
+            {canManageProjects && (projects ?? []).length > 0 ? (
               <div className="mt-1.5">
                 <SidebarRow onClick={onNewProject} title="New project">
                   <Icon name="Plus" className="size-3.5 shrink-0" />
@@ -372,7 +384,7 @@ export function TasksSidebar({
                 </SidebarRow>
               </div>
             ) : null}
-            {presets ? (
+            {canManagePresets && presets ? (
               <SidebarSection
                 label="Agent presets"
                 count={presets.length}
@@ -440,7 +452,7 @@ export function TasksSidebar({
           <span className="flex-1">Manage</span>
         </SidebarRow>
       </div>
-      {presetDialog ? (
+      {canManagePresets && presetDialog ? (
         <SidebarPresetDialog
           key={presetDialog.key}
           editing={presetDialog.editing}

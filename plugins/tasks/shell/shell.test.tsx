@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, rpcInput } from "../test-fixtures.js";
+import { makeTask, makeWorkSession, rpcInput } from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
 
 if (!window.matchMedia) {
@@ -77,6 +77,7 @@ const folder = {
 
 function seededRpc(overrides: Record<string, unknown> = {}) {
   return {
+    workSession: () => makeWorkSession(),
     listProjects: () => ({ projects: [project] }),
     listFolders: () => ({ folders: [folder] }),
     listPresets: () => ({ presets: [] }),
@@ -994,7 +995,7 @@ describe("tasks app shell", () => {
     );
 
     await slot.findByText("No projects yet");
-    fireEvent.click(slot.getByRole("button", { name: /New project/ }));
+    fireEvent.click(await slot.findByRole("button", { name: /New project/ }));
     await slot.findByText("Projects group tasks under a shared key prefix.");
   });
 
@@ -1047,7 +1048,9 @@ describe("tasks app shell", () => {
     const slot = renderSlot(app.navPanels[0]!, { subPath: "all" }, { rpc });
     await slot.findByText("Scope truth");
 
-    slot.lifecycle.rerender(<Panel subPath={`${OTHER_PROJECT_ID}?view=list`} />);
+    slot.lifecycle.rerender(
+      <Panel subPath={`${OTHER_PROJECT_ID}?view=list`} />,
+    );
     await slot.findByText("No tasks yet");
 
     deferAll = true;

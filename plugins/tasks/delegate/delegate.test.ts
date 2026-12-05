@@ -124,17 +124,17 @@ describe("task delegation", () => {
     expect(harness.realtimeSignals).toEqual([
       {
         channel: "threads:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id },
       },
       {
         channel: "tasks:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id, projectId: project.id },
       },
       {
         channel: "comments:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id },
       },
     ]);
@@ -461,12 +461,12 @@ describe("task delegation", () => {
     expect(harness.realtimeSignals).toEqual([
       {
         channel: "threads:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id },
       },
       {
         channel: "tasks:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id, projectId: project.id },
       },
     ]);
@@ -544,17 +544,17 @@ describe("task thread detach", () => {
     expect(harness.realtimeSignals).toEqual([
       {
         channel: "comments:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id },
       },
       {
         channel: "threads:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id },
       },
       {
         channel: "tasks:changed",
-        userIds: ["local-owner"],
+        userIds: TEAM.map((member) => member.userId),
         payload: { taskId: task.id, projectId: project.id },
       },
     ]);
@@ -771,12 +771,11 @@ describe("delegation access", () => {
           body: "Priya Shah unlinked a chat",
         }),
       );
-      expect(
-        harness.realtimeSignals.every(
-          (signal) =>
-            JSON.stringify(signal.userIds) === JSON.stringify(["local-owner"]),
-        ),
-      ).toBe(true);
+      expect(harness.realtimeSignals.length).toBeGreaterThan(0);
+
+      for (const signal of harness.realtimeSignals) {
+        expect(signal.userIds).toEqual(TEAM.map((member) => member.userId));
+      }
     } finally {
       await harness.dispose();
     }

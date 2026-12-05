@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import { makeTask, makeWorkSession, rpcInput } from "../../test-fixtures.js";
 
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
@@ -43,6 +43,11 @@ function taskThreadRow(id: string, threadId: string, title: string) {
     id,
     taskId: TASK_ID,
     threadId,
+    ownerUserId: "local-owner",
+    providerId: null,
+    branchName: null,
+    branchSeenAt: null,
+    statusReportedAt: null,
     presetName: "Attached",
     title,
     liveStatus: "working",
@@ -53,6 +58,7 @@ function taskThreadRow(id: string, threadId: string, title: string) {
 
 function detailRpc(overrides: Record<string, unknown> = {}) {
   return {
+    workSession: () => makeWorkSession(),
     listProjects: () => ({
       projects: [
         {

@@ -10,9 +10,12 @@ import {
   createFakePluginHost,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cliActor } from "../../access";
 import { createComment, createStore } from "../../api/index.js";
+import { makeWorkSession, PRIYA } from "../../test-fixtures.js";
+import type { WorkSession } from "../../shared/work-contract.js";
+import { commentAuthorName } from "./comment-author.js";
 import type { Attachment, DisplayComment } from "../../shared/contract.js";
 import {
   activityFeedEntries,
@@ -22,10 +25,14 @@ import {
   CommentComposer,
 } from "./task-activity.js";
 
-const { rpcCall } = vi.hoisted(() => ({ rpcCall: vi.fn() }));
+const { rpcCall, sessionState } = vi.hoisted(() => ({
+  rpcCall: vi.fn(),
+  sessionState: { data: undefined as WorkSession | undefined },
+}));
 
 vi.mock("../../shell/data.js", () => ({
   useMentionItems: () => [],
+  useWorkSession: () => ({ data: sessionState.data }),
   useTasksQuery: () => ({ data: [] }),
   useTasksRpc: () => ({ call: rpcCall }),
 }));
@@ -53,6 +60,10 @@ vi.mock("../../editor/tasks-editor.js", () => ({
     />
   ),
 }));
+
+beforeEach(() => {
+  sessionState.data = makeWorkSession();
+});
 
 afterEach(() => {
   cleanup();
@@ -458,5 +469,104 @@ describe("CommentComposer", () => {
       releaseSend();
       await harness.dispose();
     }
+  });
+});
+
+describe("team activity identity and capabilities", () => {
+  it("resolves user comment authors from the verified session and roster", () => {
+    const session = makeWorkSession(PRIYA);
+
+    const userComment = {
+      ...comment("user"),
+      authorName: "Stored author",
+      authorUserId: "usr_priya",
+    };
+
+    expect(
+      commentAuthorName(
+        userComment,
+        session.currentUser.userId,
+        session.members,
+      ),
+    ).toBe("You");
+    expect(
+      commentAuthorName(
+        { ...userComment, authorUserId: "local-owner" },
+        session.currentUser.userId,
+        session.members,
+      ),
+    ).toBe("Alex");
+    expect(
+      commentAuthorName(
+        { ...userComment, authorUserId: "usr_missing" },
+        session.currentUser.userId,
+        session.members,
+      ),
+    ).toBe("Stored author");
+    expect(
+      commentAuthorName(
+        { ...userComment, authorUserId: null },
+        session.currentUser.userId,
+        session.members,
+      ),
+    ).toBe("Stored author");
+    expect(
+      commentAuthorName(
+        { ...userComment, kind: "agent" },
+        session.currentUser.userId,
+        session.members,
+      ),
+    ).toBe("Stored author");
+  });
+
+  it("hides owner controls for members and attributes optimistic comments to them", async () => {
+    sessionState.data = makeWorkSession(PRIYA);
+    rpcCall.mockResolvedValue({
+      comment: { ...comment("user"), authorUserId: "usr_priya" },
+    });
+
+    const onOptimisticSend = vi.fn(() => ({
+      confirm: vi.fn(),
+      rollback: vi.fn(),
+    }));
+
+    render(
+      <CommentComposer
+        taskId="task_member"
+        notificationTarget={{ kind: "ready", title: "Worker" }}
+        onOptimisticSend={onOptimisticSend}
+      />,
+    );
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach file" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Comment body" }), {
+      target: { value: "Member reply" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() =>
+      expect(rpcCall).toHaveBeenCalledWith(
+        "createComment",
+        expect.objectContaining({ notify: false }),
+      ),
+    );
+    expect(onOptimisticSend).toHaveBeenCalledWith(
+      expect.objectContaining({ authorUserId: "usr_priya" }),
+    );
+  });
+
+  it("does not submit or show owner controls before the session is verified", () => {
+    sessionState.data = undefined;
+    render(
+      <CommentComposer
+        taskId="task_loading"
+        notificationTarget={{ kind: "ready", title: "Worker" }}
+      />,
+    );
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach file" })).toBeNull();
+    const editor = screen.getByRole("textbox", { name: "Comment body" });
+    fireEvent.change(editor, { target: { value: "Waiting" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(rpcCall).not.toHaveBeenCalled();
   });
 });

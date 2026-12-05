@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import {
+  loadPluginApp,
+  renderSlot as renderPluginSlot,
+} from "@omnyo/plugin-sdk/testing/app";
 import type { Task } from "../../shared/contract.js";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import {
+  makeTask,
+  makeWorkSession,
+  PRIYA,
+  rpcInput,
+} from "../../test-fixtures.js";
 
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
@@ -29,6 +37,12 @@ if (!window.matchMedia) {
     dispatchEvent: () => false,
   });
 }
+
+const renderSlot: typeof renderPluginSlot = (definition, props, options) =>
+  renderPluginSlot(definition, props, {
+    ...options,
+    rpc: { workSession: () => makeWorkSession(), ...options?.rpc },
+  });
 
 const app = await loadPluginApp(() => import("../../app"));
 
@@ -793,7 +807,7 @@ describe("NewTaskDialog attachments", () => {
 
     failFileNames.clear();
     fireEvent.click(
-      slot.getByRole("button", { name: "Retry upload of bad.bin" }),
+      await slot.findByRole("button", { name: "Retry upload of bad.bin" }),
     );
     await waitFor(() =>
       expect(slot.navigateCalls).toContainEqual({
@@ -950,7 +964,7 @@ describe("NewTaskDialog attachments", () => {
       promise: new Promise((resolve) => (release = resolve)),
     };
 
-    const retryButton = slot.getByRole("button", {
+    const retryButton = await slot.findByRole("button", {
       name: "Retry upload of bad.bin",
     });
 
@@ -1484,7 +1498,7 @@ describe("NewProjectDialog", () => {
   it("flags malformed prefixes before submit", async () => {
     const slot = renderEmptyState();
     fireEvent.click(await slot.findByRole("button", { name: /New project/ }));
-    const prefix = slot.getByPlaceholderText("TSK");
+    const prefix = await slot.findByPlaceholderText("TSK");
     fireEvent.change(prefix, { target: { value: "9x" } });
     expect((prefix as HTMLInputElement).value).toBe("9X");
     await slot.findByText(
@@ -1526,5 +1540,99 @@ describe("NewProjectDialog", () => {
       linkedAppProjectId: "proj_personal",
     });
     expect(slot.queryByPlaceholderText("proj_…")).toBeNull();
+  });
+});
+
+describe("member manage permissions", () => {
+  it.each(["member", "loading"] as const)(
+    "keeps manage read-only for a %s session",
+    async (state) => {
+      const ownerOnly = new Set([
+        "listPresets",
+        "listMachines",
+        "listAppProjects",
+      ]);
+
+      const slot = renderSlot(
+        app.navPanels[0]!,
+        { subPath: "manage" },
+        {
+          rpc: {
+            workSession: () =>
+              state === "member"
+                ? makeWorkSession(PRIYA)
+                : new Promise(() => {}),
+            listProjects: () => ({ projects: [project] }),
+            listFolders: () => ({ folders: [] }),
+            sidebarSummary: () => ({ projects: [] }),
+            listTasks: () => ({ tasks: [] }),
+            listLabels: () => ({
+              labels: [
+                {
+                  id: "label-1",
+                  projectId: PROJECT_ID,
+                  name: "Shared label",
+                  color: "blue",
+                },
+              ],
+            }),
+          },
+        },
+      );
+
+      await slot.findByText("Shared label");
+      expect(slot.queryByRole("tab", { name: "Presets" })).toBeNull();
+      expect(slot.queryByRole("tab", { name: "Folders" })).toBeNull();
+      expect(slot.queryByRole("button", { name: "Add label" })).toBeNull();
+      expect(
+        slot.queryByRole("button", { name: "Edit label Shared label" }),
+      ).toBeNull();
+      expect(
+        slot.queryByRole("button", { name: "Delete label Shared label" }),
+      ).toBeNull();
+      expect(slot.queryByRole("button", { name: "New project" })).toBeNull();
+      expect(
+        slot.inspection.rpcCalls.filter((call) => ownerOnly.has(call.method)),
+      ).toEqual([]);
+    },
+  );
+
+  it("lets a member create a task without exposing file uploads", async () => {
+    const calls: unknown[] = [];
+
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: PROJECT_ID },
+      {
+        rpc: {
+          workSession: () => makeWorkSession(PRIYA),
+          listProjects: () => ({ projects: [project] }),
+          listFolders: () => ({ folders: [] }),
+          sidebarSummary: () => ({ projects: [] }),
+          listTasks: () => ({ tasks: [] }),
+          listLabels: () => ({ labels: [] }),
+          createTask: (raw: unknown) => {
+            calls.push(raw);
+
+            return { ok: true, task: createdTask(rpcInput(raw)) };
+          },
+        },
+      },
+    );
+
+    fireEvent.click(await slot.findByRole("button", { name: /New task/ }));
+    const title = await slot.findByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Member task" } });
+    fireEvent.paste(title, {
+      clipboardData: {
+        files: [new File(["data"], "member.png", { type: "image/png" })],
+        types: [],
+      },
+    });
+    expect(slot.queryByRole("button", { name: "Attach files" })).toBeNull();
+    expect(slot.queryByText("member.png")).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
   });
 });

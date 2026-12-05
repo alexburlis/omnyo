@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask } from "../test-fixtures.js";
+import { makeTask, makeWorkSession } from "../test-fixtures.js";
 
 const toastSpies = vi.hoisted(() => ({
   success: vi.fn(),
@@ -101,6 +101,7 @@ const baseTask = makeTask({
 
 function baseDetailRpc(overrides: Record<string, unknown> = {}) {
   return {
+    workSession: () => makeWorkSession(),
     listProjects: () => ({ projects: [project] }),
     listFolders: () => ({ folders: [] }),
     listPresets: () => ({ presets: [] }),

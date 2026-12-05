@@ -20,6 +20,7 @@ import {
   useMentionItems,
   useTasksQuery,
   useTasksRpc,
+  useWorkSession,
 } from "../../shell/data.js";
 import { Lightbox } from "../detail/attachments.js";
 import {
@@ -43,7 +44,7 @@ import {
   splitSystemBody,
   useNowTick,
 } from "./time.js";
-import { CommentAuthor } from "./comment-author.js";
+import { CommentAuthor, commentAuthorName } from "./comment-author.js";
 import { CommentProviderAvatar } from "./provider-logo.js";
 
 interface FeedEntry {
@@ -253,6 +254,19 @@ function SystemEvent({ comment, nowMs }: { comment: Comment; nowMs: number }) {
 function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
   const { comment, attachments } = entry;
   const agent = comment.kind === "agent";
+  const session = useWorkSession().data;
+
+  const displayName = commentAuthorName(
+    comment,
+    session?.currentUser.userId,
+    session?.members,
+  );
+
+  const canOpenAuthorThread =
+    !agent ||
+    comment.authorUserId === null ||
+    comment.authorUserId === session?.currentUser.userId;
+
   const navigate = experimental_useAppNavigate();
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
 
@@ -261,12 +275,15 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
       {agent ? (
         <CommentProviderAvatar provider={comment.provider} />
       ) : (
-        <UserAvatar name={comment.authorName} />
+        <UserAvatar name={displayName} />
       )}
       <div className="min-w-0 flex-1">
         <div className="mb-0.5 flex items-baseline gap-1.5 text-xs">
           <CommentAuthor
             comment={comment}
+            currentUserId={session?.currentUser.userId}
+            members={session?.members}
+            canOpenThread={canOpenAuthorThread}
             onOpenThread={(threadId) =>
               navigate.toThread(threadId, { experimental_userInitiated: true })
             }
@@ -322,6 +339,9 @@ export function CommentComposer({
   onOptimisticSend,
 }: ComposerProps) {
   const rpc = useTasksRpc();
+  const session = useWorkSession().data;
+  const owner = session?.currentUser.role === "owner";
+  const canUpload = session?.capabilities.uploadAttachments === true;
   const navigate = experimental_useAppNavigate();
   const mentionItems = useMentionItems();
   const [body, setBody] = useState("");
@@ -333,9 +353,14 @@ export function CommentComposer({
   bodyRef.current = body;
   const stagedRef = useRef<StagedAttachment[]>([]);
 
-  const staged = pendingFiles.filter((entry) => entry.status === "staged");
+  const staged = canUpload
+    ? pendingFiles.filter((entry) => entry.status === "staged")
+    : [];
+
   stagedRef.current = staged;
-  const canSend = body.trim().length > 0 || staged.length > 0;
+
+  const canSend =
+    session !== undefined && (body.trim().length > 0 || staged.length > 0);
 
   const removeFile = (id: number) =>
     setPendingFiles((files) => files.filter((entry) => entry.id !== id));
@@ -345,6 +370,7 @@ export function CommentComposer({
   );
 
   const send = () => {
+    if (!session) return;
     const text = bodyRef.current.trim();
     const filesToUpload = stagedRef.current;
 
@@ -362,7 +388,7 @@ export function CommentComposer({
       taskId,
       kind: "user",
       authorName: "You",
-      authorUserId: "local-owner",
+      authorUserId: session.currentUser.userId,
       presetName: null,
       threadId: null,
       body: text,
@@ -376,7 +402,7 @@ export function CommentComposer({
       .call("createComment", {
         taskId,
         body: text,
-        notify: notify && notificationTarget.kind === "ready",
+        notify: owner && notify && notificationTarget.kind === "ready",
         allowEmptyBody: text.length === 0,
       })
       .then(
@@ -466,36 +492,45 @@ export function CommentComposer({
         <div className="mt-2 text-xs text-destructive-text">{error}</div>
       ) : null}
       <div className="mt-2 flex items-center gap-1.5">
-        <AgentNotificationControl
-          target={notificationTarget}
-          checked={notify}
-          onCheckedChange={setNotify}
-        />
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(event) => {
-            const files = [...(event.target.files ?? [])];
+        {owner ? (
+          <AgentNotificationControl
+            target={notificationTarget}
+            checked={notify}
+            onCheckedChange={setNotify}
+          />
+        ) : null}
+        {canUpload ? (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
 
-            if (files.length > 0)
-              setPendingFiles((current) => [...current, ...stageFiles(files)]);
-            event.target.value = "";
-          }}
-        />
-        <Hint label="Attach files to this comment">
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Attach file"
-            className="shrink-0 text-muted-foreground"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <HugeiconsIcon icon={AttachmentIcon} className="size-3.5" />
-          </Button>
-        </Hint>
+                if (files.length > 0)
+                  setPendingFiles((current) => [
+                    ...current,
+                    ...stageFiles(files),
+                  ]);
+                event.target.value = "";
+              }}
+            />
+            <Hint label="Attach files to this comment">
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Attach file"
+                className="shrink-0 text-muted-foreground"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <HugeiconsIcon icon={AttachmentIcon} className="size-3.5" />
+              </Button>
+            </Hint>
+          </>
+        ) : null}
         <Button
           type="button"
           size="xs"
@@ -521,6 +556,9 @@ export function AgentNotificationControl({
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
+  const session = useWorkSession().data;
+
+  if (session?.currentUser.role !== "owner") return null;
   const enabled = target.kind === "ready";
   const on = enabled && checked;
 

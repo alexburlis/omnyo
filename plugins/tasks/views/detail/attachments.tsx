@@ -175,8 +175,10 @@ export function AttachmentsGrid({
   attachments,
   onRemove,
   onError,
+  canRemove = true,
 }: {
   attachments: Attachment[];
+  canRemove?: boolean;
   onRemove: (attachment: Attachment) => void | Promise<void>;
   onError: (message: string) => void;
 }) {
@@ -186,6 +188,7 @@ export function AttachmentsGrid({
   const requestRemove = (attachment: Attachment) => setConfirm(attachment);
 
   const performRemove = (attachment: Attachment) => {
+    if (!canRemove) return;
     setConfirm(null);
     setLightbox((current) => (current?.id === attachment.id ? null : current));
     void Promise.resolve(onRemove(attachment)).catch((error: unknown) => {
@@ -199,6 +202,8 @@ export function AttachmentsGrid({
   const images = attachments.filter((attachment) => attachment.isImage);
 
   const removeButton = (attachment: Attachment, variant: "image" | "file") => {
+    if (!canRemove) return null;
+
     const base =
       variant === "image"
         ? `absolute right-1 top-1 z-10 rounded-full bg-black/55 p-0.5 text-white hover:bg-black/70 ${CONTROL_HOVER_TRANSITION}`

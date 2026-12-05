@@ -11,6 +11,7 @@ import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 import { MAX_ATTACHMENT_SIZE_BYTES } from "../shared/attachments.js";
+import { useWorkSession } from "../shell/data.js";
 import { errorMessage } from "../shared/errors.js";
 import { formatFileSize } from "../views/activity/time.js";
 import {
@@ -82,10 +83,18 @@ export function useStagedAttachmentRetry(
   setPendingFiles: Dispatch<SetStateAction<StagedAttachment[]>>,
   onUploaded?: () => void,
 ) {
+  const canUpload =
+    useWorkSession().data?.capabilities.uploadAttachments === true;
+
   const retryingRef = useRef(new Set<number>());
 
   return async (entry: StagedAttachment) => {
-    if (entry.owner === undefined || retryingRef.current.has(entry.id)) return;
+    if (
+      !canUpload ||
+      entry.owner === undefined ||
+      retryingRef.current.has(entry.id)
+    )
+      return;
     retryingRef.current.add(entry.id);
     setPendingFiles((files) =>
       files.map((candidate) =>
@@ -155,6 +164,9 @@ export function AttachmentChip({
   onRetry?: () => void;
   disabled?: boolean;
 }) {
+  const canUpload =
+    useWorkSession().data?.capabilities.uploadAttachments === true;
+
   const broken = entry.status !== "staged";
   const image = entry.file.type.startsWith("image/");
 
@@ -186,7 +198,7 @@ export function AttachmentChip({
         {formatFileSize(entry.file.size)}
       </span>
       {entry.error ? <span className="sr-only">{entry.error}</span> : null}
-      {entry.status === "failed" && onRetry ? (
+      {canUpload && entry.status === "failed" && onRetry ? (
         <button
           type="button"
           aria-label={`Retry upload of ${entry.file.name}`}

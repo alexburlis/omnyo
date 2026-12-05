@@ -4,6 +4,7 @@ import type {
 } from "@omnyo/plugin-sdk";
 import type { FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { Task } from "./shared/contract.js";
+import type { WorkSession } from "./shared/work-contract";
 
 export function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -85,5 +86,40 @@ export function asUser(
     ) => harness.callRpcParsed(method, input, { ...options, ...config }),
     fetch: (method: string, path: string, init?: RequestInit) =>
       harness.fetchHttp(method, path, init, options),
+  };
+}
+
+export function makeWorkSession(
+  user: ExperimentalPluginRpcCallerUser = OWNER,
+): WorkSession {
+  const members = TEAM.map(
+    ({ userId, displayName, avatarUrl, githubLogin }) => ({
+      userId,
+      displayName,
+      avatarUrl,
+      githubLogin,
+    }),
+  );
+
+  const member = members.find(({ userId }) => userId === user.userId);
+  const owner = user.role === "owner";
+
+  return {
+    currentUser: {
+      displayName: user.userId,
+      avatarUrl: null,
+      githubLogin: null,
+      ...member,
+      ...user,
+    },
+    members,
+    capabilities: {
+      manageProjects: owner,
+      managePresets: owner,
+      delegate: owner,
+      configureDeploySources: owner,
+      uploadAttachments: owner,
+    },
+    github: { status: "ready", message: null, checkedAt: null },
   };
 }

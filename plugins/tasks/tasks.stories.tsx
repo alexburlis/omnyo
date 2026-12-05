@@ -314,6 +314,8 @@ export function Sidebar() {
   return (
     <div className="h-[640px] w-60 border-r border-border-hairline">
       <TasksSidebar
+        canManageProjects
+        canManagePresets
         route={{ kind: "project", projectId: CORE, view: null }}
         folders={[
           {

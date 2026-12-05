@@ -8,6 +8,7 @@ import {
   useProjects,
   useTasksQuery,
   useTasksRpc,
+  useWorkSession,
 } from "../../shell/data.js";
 import {
   Select,
@@ -112,7 +113,7 @@ function LabelEditorRow({
   );
 }
 
-function LabelsSection() {
+function LabelsSection({ canManage }: { canManage: boolean }) {
   const rpc = useTasksRpc();
   const projects = useProjects();
   const projectList = projects.data ?? [];
@@ -149,7 +150,9 @@ function LabelsSection() {
   if (projectList.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        Create a project first. Labels belong to a project.
+        {canManage
+          ? "Create a project first. Labels belong to a project."
+          : "No projects yet."}
       </p>
     );
   }
@@ -157,7 +160,8 @@ function LabelsSection() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Each project has its own labels. Pick a project to see and edit them.
+        Each project has its own labels. Pick a project to see
+        {canManage ? " and edit" : ""} them.
       </p>
       <Select
         value={projectId ?? undefined}
@@ -187,7 +191,7 @@ function LabelsSection() {
       <div className="divide-y divide-border-hairline rounded-md border border-border">
         {(labels.data ?? []).map((label) => (
           <div key={label.id} className="px-3 py-2">
-            {editingId === label.id ? (
+            {canManage && editingId === label.id ? (
               <LabelEditorRow
                 initialName={label.name}
                 initialColor={label.color}
@@ -231,76 +235,84 @@ function LabelsSection() {
                   style={{ backgroundColor: label.color }}
                 />
                 <span className="flex-1 text-sm">{label.name}</span>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className={cn(
-                    "size-6 text-muted-foreground opacity-0 group-hover:opacity-100",
-                    HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-                  )}
-                  aria-label={`Edit label ${label.name}`}
-                  onClick={() => setEditingId(label.id)}
-                >
-                  <Icon name="Edit" className="size-3.5" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className={cn(
-                    "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100",
-                    HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-                  )}
-                  aria-label={`Delete label ${label.name}`}
-                  onClick={() => void askDelete(label)}
-                >
-                  <Icon name="Trash2" className="size-3.5" />
-                </Button>
+                {canManage ? (
+                  <>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className={cn(
+                        "size-6 text-muted-foreground opacity-0 group-hover:opacity-100",
+                        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+                      )}
+                      aria-label={`Edit label ${label.name}`}
+                      onClick={() => setEditingId(label.id)}
+                    >
+                      <Icon name="Edit" className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className={cn(
+                        "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100",
+                        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+                      )}
+                      aria-label={`Delete label ${label.name}`}
+                      onClick={() => void askDelete(label)}
+                    >
+                      <Icon name="Trash2" className="size-3.5" />
+                    </Button>
+                  </>
+                ) : null}
               </div>
             )}
           </div>
         ))}
         {(labels.data ?? []).length === 0 ? (
           <p className="px-3 py-2 text-sm text-muted-foreground">
-            No labels in this project yet. Add one below.
+            No labels in this project yet.{canManage ? " Add one below." : ""}
           </p>
         ) : null}
       </div>
-      <LabelEditorRow
-        initialName=""
-        initialColor={DEFAULT_COLOR}
-        submitLabel="Add label"
-        onSubmit={(name, color) => {
-          if (!projectId) return;
-          const gen = labels.beginMutation();
-          const optimisticId = `optimistic_lbl_${gen}_${Date.now()}`;
-          setError(null);
-          labels.mutate((current) => [
-            ...(current ?? []),
-            { id: optimisticId, projectId, name, color },
-          ]);
+      {canManage ? (
+        <LabelEditorRow
+          initialName=""
+          initialColor={DEFAULT_COLOR}
+          submitLabel="Add label"
+          onSubmit={(name, color) => {
+            if (!projectId) return;
+            const gen = labels.beginMutation();
+            const optimisticId = `optimistic_lbl_${gen}_${Date.now()}`;
+            setError(null);
+            labels.mutate((current) => [
+              ...(current ?? []),
+              { id: optimisticId, projectId, name, color },
+            ]);
 
-          void rpc
-            .call("createLabel", { projectId, name, color })
-            .then(
-              ({ label: created }) => {
-                labels.mutate((current) =>
-                  (current ?? []).map((entry) =>
-                    entry.id === optimisticId ? created : entry,
-                  ),
-                );
-              },
-              (actionError: unknown) => {
-                labels.mutate((current) =>
-                  (current ?? []).filter((entry) => entry.id !== optimisticId),
-                );
-                setError(errorMessage(actionError));
-              },
-            )
-            .finally(() => {
-              labels.endMutation();
-            });
-        }}
-      />
+            void rpc
+              .call("createLabel", { projectId, name, color })
+              .then(
+                ({ label: created }) => {
+                  labels.mutate((current) =>
+                    (current ?? []).map((entry) =>
+                      entry.id === optimisticId ? created : entry,
+                    ),
+                  );
+                },
+                (actionError: unknown) => {
+                  labels.mutate((current) =>
+                    (current ?? []).filter(
+                      (entry) => entry.id !== optimisticId,
+                    ),
+                  );
+                  setError(errorMessage(actionError));
+                },
+              )
+              .finally(() => {
+                labels.endMutation();
+              });
+          }}
+        />
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive-text">
           {error}
@@ -308,12 +320,12 @@ function LabelsSection() {
       ) : null}
       <ConfirmDeleteDialog
         className="max-w-sm"
-        open={confirmDelete !== null}
+        open={canManage && confirmDelete !== null}
         onOpenChange={(open) => {
           if (!open) setConfirmDelete(null);
         }}
       >
-        {confirmDelete ? (
+        {canManage && confirmDelete ? (
           <ConfirmDeleteDialogContent
             title={`Delete label “${confirmDelete.label.name}”?`}
             description={
@@ -867,23 +879,34 @@ function FoldersSection() {
 }
 
 export function ManagePanel() {
+  const session = useWorkSession();
+  const canManage = session.data?.capabilities.manageProjects === true;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
       <Tabs defaultValue="labels" className="mx-auto w-full max-w-3xl">
         <TabsList>
           <TabsTrigger value="labels">Labels</TabsTrigger>
-          <TabsTrigger value="presets">Presets</TabsTrigger>
-          <TabsTrigger value="folders">Folders</TabsTrigger>
+          {canManage ? (
+            <>
+              <TabsTrigger value="presets">Presets</TabsTrigger>
+              <TabsTrigger value="folders">Folders</TabsTrigger>
+            </>
+          ) : null}
         </TabsList>
         <TabsContent value="labels" className="pt-3">
-          <LabelsSection />
+          <LabelsSection canManage={canManage} />
         </TabsContent>
-        <TabsContent value="presets" className="pt-3">
-          <PresetsSection />
-        </TabsContent>
-        <TabsContent value="folders" className="pt-3">
-          <FoldersSection />
-        </TabsContent>
+        {canManage ? (
+          <>
+            <TabsContent value="presets" className="pt-3">
+              <PresetsSection />
+            </TabsContent>
+            <TabsContent value="folders" className="pt-3">
+              <FoldersSection />
+            </TabsContent>
+          </>
+        ) : null}
       </Tabs>
     </div>
   );

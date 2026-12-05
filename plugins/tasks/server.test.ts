@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import plugin, { TASKS_PLUGIN_VERSION } from "./server";
+import manifest from "./package.json";
 
 describe("Tasks plugin scaffold", () => {
+  it("advertises team access after guarding its entry points", () => {
+    expect(manifest.omnyo.multiUser).toBe(true);
+  });
+
   it("registers the CLI and RPC surfaces after opening plugin storage", async () => {
     const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
 

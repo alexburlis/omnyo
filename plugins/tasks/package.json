@@ -35,6 +35,7 @@
     "branding": {
       "icon": "ListTodo"
     },
+    "multiUser": true,
     "server": "./server.ts",
     "app": "./app.tsx",
     "skills": [

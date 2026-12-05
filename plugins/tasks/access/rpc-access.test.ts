@@ -437,7 +437,7 @@ describe("Work access through the fake plugin host", () => {
     expect(seed.harness.sdk.callsTo("threads.send")).toEqual([]);
   });
 
-  it("keeps every M2 realtime audience explicitly owner-only", async () => {
+  it("names the complete roster in every realtime audience", async () => {
     const seed = await setup();
     await asUser(seed.harness, PRIYA).call("updateTask", {
       taskId: seed.task.id,
@@ -447,7 +447,7 @@ describe("Work access through the fake plugin host", () => {
     expect(seed.harness.realtimeSignals.length).toBeGreaterThan(0);
 
     for (const signal of seed.harness.realtimeSignals)
-      expect(signal.userIds).toEqual(["local-owner"]);
+      expect(signal.userIds).toEqual(TEAM.map((member) => member.userId));
   });
 
   it("handles the fixed owner identity with an empty roster", async () => {

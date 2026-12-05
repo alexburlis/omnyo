@@ -622,7 +622,7 @@ describe("Work evidence through the fake host and injected GitHub runner", () =>
         expect.objectContaining({
           channel: "work:changed",
           payload: { taskIds: [seed.task.id] },
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
         }),
       ]),
     );

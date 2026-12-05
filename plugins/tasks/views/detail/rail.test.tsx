@@ -6,7 +6,7 @@ import {
   installTestPluginRuntime,
   renderSlot,
 } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import { makeTask, makeWorkSession, rpcInput } from "../../test-fixtures.js";
 
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
@@ -109,7 +109,12 @@ describe("project rail control", () => {
     const slot = renderSlot(
       { component: RailHarness },
       railProps(null, (projectId) => moves.push(projectId)),
-      { rpc: { listAppProjects: () => ({ appProjects: [] }) } },
+      {
+        rpc: {
+          workSession: () => makeWorkSession(),
+          listAppProjects: () => ({ appProjects: [] }),
+        },
+      },
     );
 
     fireEvent.click(slot.getByRole("button", { name: "Move to project" }));
@@ -128,6 +133,7 @@ describe("dispatch target rail control", () => {
 
     const slot = renderSlot({ component: RailHarness }, railProps(null), {
       rpc: {
+        workSession: () => makeWorkSession(),
         listAppProjects: () => ({
           appProjects: [{ id: OMNYO_PROJECT_ID, name: "omnyo monorepo" }],
         }),
@@ -145,7 +151,7 @@ describe("dispatch target rail control", () => {
     });
 
     fireEvent.click(
-      slot.getByRole("button", { name: "Change where agents start" }),
+      await slot.findByRole("button", { name: "Change where agents start" }),
     );
     fireEvent.click(await slot.findByLabelText("Linked Omnyo project"));
     fireEvent.click(
@@ -167,6 +173,7 @@ describe("dispatch target rail control", () => {
       railProps(OMNYO_PROJECT_ID),
       {
         rpc: {
+          workSession: () => makeWorkSession(),
           listAppProjects: () => ({
             appProjects: [{ id: OMNYO_PROJECT_ID, name: "omnyo monorepo" }],
           }),
@@ -184,7 +191,7 @@ describe("dispatch target rail control", () => {
       },
     );
 
-    const trigger = slot.getByRole("button", {
+    const trigger = await slot.findByRole("button", {
       name: "Change where agents start",
     });
 

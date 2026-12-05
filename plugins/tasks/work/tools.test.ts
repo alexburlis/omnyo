@@ -145,15 +145,15 @@ describe("Work agent tools", () => {
       expect.arrayContaining([
         expect.objectContaining({
           channel: "threads:changed",
-          userIds: ["local-owner"],
+          userIds: TEAM.map((member) => member.userId),
         }),
         expect.objectContaining({
           channel: "tasks:changed",
-          userIds: ["local-owner"],
+          userIds: TEAM.map((member) => member.userId),
         }),
         expect.objectContaining({
           channel: "work:changed",
-          userIds: ["local-owner"],
+          userIds: TEAM.map((member) => member.userId),
         }),
       ]),
     );

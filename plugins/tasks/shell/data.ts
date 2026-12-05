@@ -133,6 +133,7 @@ const INVALIDATION_CHANNELS = [
   "projects:changed",
   "comments:changed",
   "threads:changed",
+  "work:changed",
 ] as const;
 
 type InvalidationChannel = (typeof INVALIDATION_CHANNELS)[number];
@@ -229,6 +230,7 @@ function useSignalBatches(
     push("comments:changed", payload),
   );
   useRealtime("threads:changed", (payload) => push("threads:changed", payload));
+  useRealtime("work:changed", (payload) => push("work:changed", payload));
 }
 
 export interface TasksQuery<T> {
@@ -261,9 +263,11 @@ export function useTasksQuery<T>(
     snapshot?: TasksQuerySnapshot<T>;
     applySignals?: ApplySignals<T>;
     relevantTaskIds?: readonly string[];
+    enabled?: boolean;
   } = {},
 ): TasksQuery<T> {
   const rpc = useTasksRpc();
+  const enabled = options.enabled !== false;
 
   const { generation, beginGenerationWork, endGenerationWork } =
     useTasksRefresh();
@@ -304,6 +308,7 @@ export function useTasksQuery<T>(
   const dataDepsKeyRef = useRef(depsKey);
 
   const refresh = useCallback(() => {
+    if (!enabled) return Promise.resolve();
     const seq = ++seqRef.current;
     const startedGen = mutationGenRef.current;
     const snapshot = snapshotRef.current;
@@ -373,7 +378,7 @@ export function useTasksQuery<T>(
     latestFetchRef.current = fetching;
 
     return fetching;
-  }, [rpc, depsKey]);
+  }, [rpc, depsKey, enabled]);
 
   const mutate = useCallback(
     (updater: (current: T | undefined) => T | undefined) => {
@@ -436,6 +441,13 @@ export function useTasksQuery<T>(
     };
   }, []);
   useEffect(() => {
+    if (!enabled) {
+      ++seqRef.current;
+      previousGenerationRef.current = generation;
+
+      return;
+    }
+
     const generationBumped = previousGenerationRef.current !== generation;
     previousGenerationRef.current = generation;
     setState((current) => ({ ...current, isLoading: true }));
@@ -454,10 +466,11 @@ export function useTasksQuery<T>(
     return () => {
       finish();
     };
-  }, [refresh, generation, beginGenerationWork, endGenerationWork]);
+  }, [refresh, enabled, generation, beginGenerationWork, endGenerationWork]);
 
   const onSignals = useCallback(
     (signals: TaskSignal[]) => {
+      if (!enabled) return;
       const apply = applySignalsRef.current;
 
       if (inFlightMutationsRef.current > 0) {
@@ -522,13 +535,13 @@ export function useTasksQuery<T>(
         setState((previous) => ({ ...previous, data: next }));
       });
     },
-    [refresh, rpc],
+    [refresh, rpc, enabled],
   );
 
-  useSignalBatches(channels, options.relevantTaskIds, onSignals);
+  useSignalBatches(enabled ? channels : [], options.relevantTaskIds, onSignals);
 
   return {
-    ...state,
+    ...(enabled ? state : { data: undefined, error: null, isLoading: false }),
     refresh,
     mutate,
     beginMutation,
@@ -565,11 +578,17 @@ export function useProjects() {
   );
 }
 
-export function usePresets() {
+export function usePresets(options: { enabled?: boolean } = {}) {
   return useTasksQuery(
     async (rpc) => (await rpc.call("listPresets")).presets,
     ["projects:changed"],
+    [],
+    options,
   );
+}
+
+export function useWorkSession() {
+  return useTasksQuery(async (rpc) => rpc.call("workSession"), []);
 }
 
 const sidebarSummarySnapshot = {
@@ -589,6 +608,9 @@ export function useSidebarSummary() {
 export function useMentionItems() {
   const rpc = useTasksRpc();
 
+  const canSearchThreads =
+    useWorkSession().data?.capabilities.manageProjects === true;
+
   return useCallback(
     async (query: string): Promise<MentionItem[]> => {
       const trimmed = query.trim();
@@ -598,9 +620,11 @@ export function useMentionItems() {
           ...(trimmed ? { search: trimmed } : {}),
           limit: 8,
         }),
-        rpc
-          .call("searchThreads", { query: trimmed, limit: 5 })
-          .catch(() => ({ threads: [] })),
+        canSearchThreads
+          ? rpc
+              .call("searchThreads", { query: trimmed, limit: 5 })
+              .catch(() => ({ threads: [] }))
+          : Promise.resolve({ threads: [] }),
       ]);
 
       return [
@@ -617,7 +641,7 @@ export function useMentionItems() {
         })),
       ];
     },
-    [rpc],
+    [rpc, canSearchThreads],
   );
 }
 

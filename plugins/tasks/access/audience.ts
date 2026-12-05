@@ -7,8 +7,12 @@ export type TasksChannel =
   | "threads:changed"
   | "work:changed";
 
-export function tasksAudience(_api: PluginApi): string[] {
-  return ["local-owner"];
+export function tasksAudience(api: PluginApi): string[] {
+  const roster = api.experimental_team?.listMembers() ?? [];
+
+  return [
+    ...new Set(["local-owner", ...roster.map((member) => member.userId)]),
+  ];
 }
 
 export function publishTasksSignal(

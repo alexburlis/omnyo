@@ -19,7 +19,7 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
-import { useTasksRpc } from "../../shell/data.js";
+import { useTasksRpc, useWorkSession } from "../../shell/data.js";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -105,7 +105,39 @@ export function ThreadRow({
   onOpen: () => void;
   onDetach: () => void;
 }) {
+  const session = useWorkSession().data;
+
+  const canOpen =
+    session !== undefined && thread.ownerUserId === session.currentUser.userId;
+
+  const canDetach =
+    session !== undefined &&
+    (session.currentUser.role === "owner" ||
+      thread.ownerUserId === session.currentUser.userId);
+
+  const ownerName =
+    session?.members.find((member) => member.userId === thread.ownerUserId)
+      ?.displayName ??
+    (thread.ownerUserId === "local-owner"
+      ? "the workspace owner"
+      : "the chat's owner");
+
   const meta = THREAD_STATUS_META[thread.liveStatus];
+
+  const openButton = (
+    <Button
+      size="xs"
+      variant="soft"
+      aria-label="Open chat"
+      disabled={!canOpen}
+      onClick={() => {
+        if (canOpen) onOpen();
+      }}
+    >
+      Open chat
+      <Icon name="ArrowUpRight" />
+    </Button>
+  );
 
   return (
     <StatusRow
@@ -122,27 +154,33 @@ export function ThreadRow({
             pullRequest={pullRequest}
             unavailable={pullRequestUnavailable}
           />
-          <Button
-            size="xs"
-            variant="soft"
-            aria-label="Open chat"
-            onClick={onOpen}
-          >
-            Open chat
-            <Icon name="ArrowUpRight" />
-          </Button>
-          <Hint label="Remove from this task. The chat itself is kept.">
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={`Detach ${thread.title}`}
-              disabled={busy}
-              className="text-muted-foreground"
-              onClick={onDetach}
-            >
-              <Icon name="X" />
-            </Button>
-          </Hint>
+          {canOpen ? (
+            openButton
+          ) : (
+            <Hint label={`Only ${ownerName} can open this chat`}>
+              <span
+                tabIndex={0}
+                aria-label={`Only ${ownerName} can open this chat`}
+                className="inline-flex"
+              >
+                {openButton}
+              </span>
+            </Hint>
+          )}
+          {canDetach ? (
+            <Hint label="Remove from this task. The chat itself is kept.">
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Detach ${thread.title}`}
+                disabled={busy}
+                className="text-muted-foreground"
+                onClick={onDetach}
+              >
+                <Icon name="X" />
+              </Button>
+            </Hint>
+          ) : null}
         </>
       }
     />
@@ -187,6 +225,7 @@ export function DispatchControl({
   align = "end",
   className,
 }: DispatchControlProps) {
+  const canDelegate = useWorkSession().data?.capabilities.delegate === true;
   const rpc = useRpc<DelegationRpcContract>();
   const tasksRpc = useTasksRpc();
   const [dispatching, setDispatching] = useState(false);
@@ -194,6 +233,7 @@ export function DispatchControl({
   const [createDialogKey, setCreateDialogKey] = useState<number | null>(null);
 
   const dispatch = async (presetId: string) => {
+    if (!canDelegate) return;
     setDispatching(true);
 
     try {
@@ -210,6 +250,8 @@ export function DispatchControl({
     storeLastPresetId(preset.id);
     void dispatch(preset.id);
   };
+
+  if (!canDelegate) return null;
 
   if (presets !== undefined && presets.length === 0) {
     return (

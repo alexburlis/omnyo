@@ -5,6 +5,7 @@ import {
   usePresets,
   useProjects,
   useSidebarSummary,
+  useWorkSession,
 } from "./data.js";
 import { TasksRefreshProvider } from "./refresh.js";
 import { parseTasksRoute, useTasksNavigation } from "./routes.js";
@@ -25,7 +26,10 @@ function TasksNavigationPanelContent({ subPath }: PluginNavPanelProps) {
   const folders = useFolders();
   const projects = useProjects();
   const summaries = useSidebarSummary();
-  const presets = usePresets();
+  const session = useWorkSession();
+  const canManageProjects = session.data?.capabilities.manageProjects === true;
+  const canManagePresets = session.data?.capabilities.managePresets === true;
+  const presets = usePresets({ enabled: canManagePresets });
   const activeTasks = useActiveTasks();
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
@@ -33,6 +37,8 @@ function TasksNavigationPanelContent({ subPath }: PluginNavPanelProps) {
     <>
       <TasksSidebar
         route={route}
+        canManageProjects={canManageProjects}
+        canManagePresets={canManagePresets}
         folders={folders.data}
         projects={projects.data}
         summaries={summaries.data}
@@ -46,7 +52,7 @@ function TasksNavigationPanelContent({ subPath }: PluginNavPanelProps) {
         onNavigate={navigation.go}
         onNewProject={() => setNewProjectOpen(true)}
       />
-      {newProjectOpen ? (
+      {canManageProjects && newProjectOpen ? (
         <NewProjectDialog open onOpenChange={setNewProjectOpen} />
       ) : null}
     </>

@@ -10,7 +10,11 @@ import type {
 import { TASK_PRIORITIES, TASK_STATUSES } from "../../shared/contract.js";
 import type { Preset } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
-import { useTasksQuery, useTasksRpc } from "../../shell/data.js";
+import {
+  useTasksQuery,
+  useTasksRpc,
+  useWorkSession,
+} from "../../shell/data.js";
 import { PriorityIcon, StatusIcon } from "../../shared/icons.js";
 import { formatDueDate, isActiveThread } from "./meta.js";
 import {
@@ -560,6 +564,10 @@ export function PropertiesRail({
   onError: (message: string) => void;
   className?: string;
 }) {
+  const session = useWorkSession().data;
+  const canDelegate = session?.capabilities.delegate === true;
+  const canManageProjects = session?.capabilities.manageProjects === true;
+
   const taskLabels = (labels ?? []).filter((label) =>
     task.labelIds.includes(label.id),
   );
@@ -569,6 +577,8 @@ export function PropertiesRail({
   const omnyoProjects = useTasksQuery(
     async (query) => (await query.call("listAppProjects")).appProjects,
     ["projects:changed"],
+    [canManageProjects],
+    { enabled: canManageProjects },
   );
 
   return (
@@ -644,30 +654,34 @@ export function PropertiesRail({
         <p className="mb-2 mt-0.5 text-xs text-subtle-foreground">
           Start an agent chat that works on this task.
         </p>
-        <dl className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-1">
-          <RailField label="Starts in">
-            {project !== undefined ? (
-              <DispatchTargetMenu
-                project={project}
-                omnyoProjects={omnyoProjects.data ?? []}
-                onSaveLink={onUpdateProjectLink}
-                onError={onError}
-                triggerClassName={RAIL_ROW_CLASS}
-              />
-            ) : (
-              <span className="px-1.5 text-sm text-muted-foreground">…</span>
-            )}
-          </RailField>
-        </dl>
-        <div className="mt-2">
-          <DispatchControl
-            taskId={task.id}
-            presets={presets}
-            onError={onError}
-            align="start"
-            className="w-full"
-          />
-        </div>
+        {canManageProjects ? (
+          <dl className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-1">
+            <RailField label="Starts in">
+              {project !== undefined ? (
+                <DispatchTargetMenu
+                  project={project}
+                  omnyoProjects={omnyoProjects.data ?? []}
+                  onSaveLink={onUpdateProjectLink}
+                  onError={onError}
+                  triggerClassName={RAIL_ROW_CLASS}
+                />
+              ) : (
+                <span className="px-1.5 text-sm text-muted-foreground">…</span>
+              )}
+            </RailField>
+          </dl>
+        ) : null}
+        {canDelegate ? (
+          <div className="mt-2">
+            <DispatchControl
+              taskId={task.id}
+              presets={presets}
+              onError={onError}
+              align="start"
+              className="w-full"
+            />
+          </div>
+        ) : null}
         <div className="mt-3 flex flex-col gap-1.5 text-xs">
           {active.length > 0 ? (
             active.map((thread) => (

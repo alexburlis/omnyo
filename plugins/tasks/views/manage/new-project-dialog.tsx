@@ -1,3 +1,4 @@
+import { useWorkSession } from "../../shell/data.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   useFolders,
@@ -49,6 +50,8 @@ export function NewProjectDialog({
   open,
   onOpenChange,
 }: NewProjectDialogProps) {
+  const session = useWorkSession();
+  const canManage = session.data?.capabilities.manageProjects === true;
   const rpc = useTasksRpc();
   const navigation = useTasksNavigation();
   const projects = useProjects();
@@ -72,6 +75,8 @@ export function NewProjectDialog({
   const omnyoProjects = useTasksQuery(
     async (rpc) => (await rpc.call("listAppProjects")).appProjects,
     [],
+    [],
+    { enabled: canManage },
   );
 
   const omnyoProjectList = omnyoProjects.data ?? [];
@@ -165,6 +170,8 @@ export function NewProjectDialog({
       setSubmitting(false);
     }
   };
+
+  if (!canManage) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

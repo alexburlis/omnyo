@@ -1255,17 +1255,17 @@ describe("Tasks RPC domain API", () => {
     expect(harness.realtimeSignals).toEqual(
       expect.arrayContaining([
         {
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
           channel: "projects:changed",
           payload: { projectId: project.id },
         },
         {
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
           channel: "tasks:changed",
           payload: { taskId: createResult.task.id, projectId: project.id },
         },
         {
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
           channel: "comments:changed",
           payload: { taskId: createResult.task.id },
         },
@@ -1457,12 +1457,12 @@ describe("Tasks RPC domain API", () => {
     expect(harness.realtimeSignals).toEqual(
       expect.arrayContaining([
         {
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
           channel: "tasks:changed",
           payload: { taskId: parent.id, projectId: ops.id },
         },
         {
-          userIds: [OWNER.userId],
+          userIds: TEAM.map((member) => member.userId),
           channel: "tasks:changed",
           payload: { taskId: parent.id, projectId: home.id },
         },

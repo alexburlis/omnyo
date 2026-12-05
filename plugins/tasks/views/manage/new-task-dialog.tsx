@@ -15,7 +15,12 @@ import {
   useStagedAttachmentRetry,
   type StagedAttachment,
 } from "../../components/staged-attachments.js";
-import { useProjects, useTasksQuery, useTasksRpc } from "../../shell/data.js";
+import {
+  useProjects,
+  useTasksQuery,
+  useTasksRpc,
+  useWorkSession,
+} from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
 import { TasksEditor } from "../../editor/tasks-editor.js";
 import {
@@ -157,6 +162,8 @@ export function NewTaskDialog({
   defaultStatus,
 }: NewTaskDialogProps) {
   const rpc = useTasksRpc();
+  const session = useWorkSession();
+  const canUpload = session.data?.capabilities.uploadAttachments === true;
   const navigation = useTasksNavigation();
   const projects = useProjects();
 
@@ -296,7 +303,8 @@ export function NewTaskDialog({
   };
 
   const stageMore = (files: File[]) => {
-    if (files.length === 0 || submitting || createdTask !== null) return;
+    if (!canUpload || files.length === 0 || submitting || createdTask !== null)
+      return;
     setPendingFiles((current) => [...current, ...stageFiles(files)]);
   };
 
@@ -360,11 +368,16 @@ export function NewTaskDialog({
       }
 
       clearNewTaskDraft();
-      const staged = pendingFiles.filter((entry) => entry.status === "staged");
 
-      const failed = await uploadStagedAttachments(staged, {
-        taskId: result.task.id,
-      });
+      const staged = canUpload
+        ? pendingFiles.filter((entry) => entry.status === "staged")
+        : [];
+
+      const failed = staged.length
+        ? await uploadStagedAttachments(staged, {
+            taskId: result.task.id,
+          })
+        : [];
 
       if (failed.length > 0) {
         setPendingFiles((files) => settleStagedUploads(files, staged, failed));
@@ -413,7 +426,12 @@ export function NewTaskDialog({
           }
         }}
         onPaste={(event) => {
-          if (event.defaultPrevented || submitting || createdTask !== null)
+          if (
+            !canUpload ||
+            event.defaultPrevented ||
+            submitting ||
+            createdTask !== null
+          )
             return;
           const files = [...(event.clipboardData?.files ?? [])];
 
@@ -454,7 +472,7 @@ export function NewTaskDialog({
                   entry={entry}
                   onRemove={() => removeFile(entry.id)}
                   onRetry={
-                    entry.status === "failed"
+                    canUpload && entry.status === "failed"
                       ? () => void retryUpload(entry)
                       : undefined
                   }
@@ -496,7 +514,7 @@ export function NewTaskDialog({
             }
             placeholder="Description — rich text, round-trips as markdown for agents"
             className="mt-2 min-h-16 flex-auto overflow-y-auto"
-            onAttachFiles={stageMore}
+            onAttachFiles={canUpload ? stageMore : undefined}
           />
           {pendingFiles.length > 0 ? (
             <div className="mt-2 flex max-h-24 shrink-0 flex-wrap gap-1.5 overflow-y-auto">
@@ -681,28 +699,32 @@ export function NewTaskDialog({
                     Discard draft
                   </Button>
                 ) : null}
-                <button
-                  type="button"
-                  title="Attach files"
-                  aria-label="Attach files"
-                  disabled={submitting}
-                  className="flex size-6.5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icon name="Paperclip" className="size-4" />
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  aria-hidden
-                  tabIndex={-1}
-                  className="hidden"
-                  onChange={(event) => {
-                    stageMore([...(event.target.files ?? [])]);
-                    event.target.value = "";
-                  }}
-                />
+                {canUpload ? (
+                  <>
+                    <button
+                      type="button"
+                      title="Attach files"
+                      aria-label="Attach files"
+                      disabled={submitting}
+                      className="flex size-6.5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Icon name="Paperclip" className="size-4" />
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      aria-hidden
+                      tabIndex={-1}
+                      className="hidden"
+                      onChange={(event) => {
+                        stageMore([...(event.target.files ?? [])]);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>
+                ) : null}
                 <Button
                   size="sm"
                   disabled={!canSubmit}

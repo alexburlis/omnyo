@@ -9,6 +9,8 @@ import {
   useMentionItems,
   useTasksQuery,
   useTasksRpc,
+  useWorkSession,
+  usePresets,
 } from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
 import { TasksEditor } from "../../editor/tasks-editor.js";
@@ -163,6 +165,15 @@ function TaskDetail({
   currentTaskMutationGen: () => number;
 }) {
   const rpc = useTasksRpc();
+  const session = useWorkSession().data;
+  const canUpload = session?.capabilities.uploadAttachments === true;
+  const canManageProjects = session?.capabilities.manageProjects === true;
+
+  const canRemoveAttachments =
+    session !== undefined &&
+    (session.currentUser.role === "owner" ||
+      task.creatorUserId === session.currentUser.userId);
+
   const delegationRpc = useRpc<DelegationRpcContract>();
   const navigation = useTasksNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -233,10 +244,9 @@ function TaskDetail({
     { relevantTaskIds: [task.id] },
   );
 
-  const presets = useTasksQuery(
-    async (query) => (await query.call("listPresets")).presets,
-    ["projects:changed"],
-  );
+  const presets = usePresets({
+    enabled: session?.capabilities.managePresets === true,
+  });
 
   const pullRequests = useTasksQuery(
     async (query) => query.call("listTaskPullRequests", { taskId: task.id }),
@@ -350,6 +360,8 @@ function TaskDetail({
   }, [task.id]);
 
   const uploadForTask = async (file: File) => {
+    if (!canUpload)
+      throw new Error("Only the workspace owner can upload attachments.");
     const result = await uploadAttachment(file, { taskId: task.id });
     attachments.refresh();
 
@@ -357,6 +369,8 @@ function TaskDetail({
   };
 
   const onPickFiles = async (files: FileList | null) => {
+    if (!canUpload) return;
+
     for (const file of files ?? []) {
       try {
         await uploadAttachment(file, { taskId: task.id });
@@ -369,6 +383,7 @@ function TaskDetail({
   };
 
   const createSubtask = async (title: string): Promise<boolean> => {
+    if (!session) return false;
     const previous = subtasks.data;
     const gen = subtasks.beginMutation();
     const optimisticId = `optimistic_sub_${gen}_${Date.now()}`;
@@ -376,8 +391,8 @@ function TaskDetail({
 
     const optimisticSubtask: Task = {
       id: optimisticId,
-      ownerUserId: "local-owner",
-      creatorUserId: "local-owner",
+      ownerUserId: session.currentUser.userId,
+      creatorUserId: session.currentUser.userId,
       statusSource: "derived",
       statusChangedAt: now,
       projectId: task.projectId,
@@ -516,6 +531,7 @@ function TaskDetail({
     projectId: string,
     linkedAppProjectId: string | null,
   ) => {
+    if (!canManageProjects) return;
     const previous = projects.data;
     const gen = projects.beginMutation();
 
@@ -607,39 +623,43 @@ function TaskDetail({
             variant="doc"
             className="min-h-24"
             placeholder="Describe the task. Markdown works for headings, lists and checkboxes; type @ to link a task or chat."
-            onUploadImage={uploadForTask}
+            onUploadImage={canUpload ? uploadForTask : undefined}
             mentionItems={mentionItems}
             onOpenThread={(threadId) =>
               navigate.toThread(threadId, { experimental_userInitiated: true })
             }
           />
 
-          <div className="mb-1 mt-3 flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-ml-2 text-muted-foreground"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Icon name="Paperclip" />
-              Attach files
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(event) => {
-                void onPickFiles(event.target.files);
-                event.target.value = "";
-              }}
-            />
-          </div>
+          {canUpload ? (
+            <div className="mb-1 mt-3 flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="-ml-2 text-muted-foreground"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Icon name="Paperclip" />
+                Attach files
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  void onPickFiles(event.target.files);
+                  event.target.value = "";
+                }}
+              />
+            </div>
+          ) : null}
 
           <AttachmentsGrid
             attachments={attachments.data ?? []}
+            canRemove={canRemoveAttachments}
             onRemove={async (attachment) => {
+              if (!canRemoveAttachments) return;
               const previous = attachments.data ?? [];
 
               const index = previous.findIndex(
@@ -700,6 +720,12 @@ function TaskDetail({
                   pullRequests.data?.unavailableThreadIds ?? []
                 }
                 onDetach={async (thread) => {
+                  if (
+                    !session ||
+                    (session.currentUser.role !== "owner" &&
+                      thread.ownerUserId !== session.currentUser.userId)
+                  )
+                    return;
                   const previous = threads.data ?? [];
 
                   const index = previous.findIndex(

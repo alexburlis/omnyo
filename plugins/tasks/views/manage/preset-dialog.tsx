@@ -1,3 +1,4 @@
+import { useWorkSession } from "../../shell/data.js";
 import { useState } from "react";
 import {
   experimental_PermissionModePicker as PermissionModePicker,
@@ -151,6 +152,9 @@ export function PresetDialog({
   editing: Preset | null;
   onSave: (draft: PresetDraft) => Promise<unknown>;
 }) {
+  const session = useWorkSession();
+  const canManage = session.data?.capabilities.managePresets === true;
+
   const [draft, setDraft] = useState<PresetDraft>(
     editing ? presetDraft(editing) : EMPTY_PRESET_DRAFT,
   );
@@ -161,6 +165,8 @@ export function PresetDialog({
   const machinesQuery = useTasksQuery(
     async (rpc) => (await rpc.call("listMachines", {})).machines,
     [],
+    [],
+    { enabled: canManage },
   );
 
   const machines = machinesQuery.data;
@@ -183,6 +189,8 @@ export function PresetDialog({
     draft.environmentKind === "new-worktree" && draft.machineId.trim() !== ""
       ? ({ kind: "host", hostId: draft.machineId.trim() } as const)
       : undefined;
+
+  if (!canManage) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

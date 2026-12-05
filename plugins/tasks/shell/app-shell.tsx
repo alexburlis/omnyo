@@ -3,7 +3,7 @@ import {
   experimental_matchesShortcutKey as matchesShortcutKey,
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
-import { useProjects } from "./data.js";
+import { useProjects, useWorkSession } from "./data.js";
 import {
   parseTasksRoute,
   useTasksNavigation,
@@ -140,6 +140,9 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
   }, []);
   const projects = useProjects();
 
+  const canManageProjects =
+    useWorkSession().data?.capabilities.manageProjects === true;
+
   const lastBrowseRouteRef = useRef<TasksRoute | null>(null);
   useEffect(() => {
     if (route.kind !== "task") lastBrowseRouteRef.current = route;
@@ -222,12 +225,18 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
             <EmptyState
               icon="ListTodo"
               title="No projects yet"
-              description="Create a project to start tracking tasks and dispatching work to agents."
+              description={
+                canManageProjects
+                  ? "Create a project to start tracking tasks and dispatching work to agents."
+                  : "Ask the workspace owner to create a project."
+              }
               action={
-                <Button size="sm" onClick={() => setNewProjectOpen(true)}>
-                  <Icon name="Plus" className="size-3.5" />
-                  New project
-                </Button>
+                canManageProjects ? (
+                  <Button size="sm" onClick={() => setNewProjectOpen(true)}>
+                    <Icon name="Plus" className="size-3.5" />
+                    New project
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
@@ -240,10 +249,9 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
         onOpenChange={setNewTaskOpen}
         projectId={newTaskProjectId}
       />
-      <NewProjectDialog
-        open={newProjectOpen}
-        onOpenChange={setNewProjectOpen}
-      />
+      {canManageProjects && newProjectOpen ? (
+        <NewProjectDialog open onOpenChange={setNewProjectOpen} />
+      ) : null}
     </div>
   );
 }
