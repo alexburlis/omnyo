@@ -15,6 +15,8 @@ import {
   messageFor,
   OMNYO_MARK,
   signInPage,
+  emailCodePage,
+  joinEmailChallengePage,
 } from "./html.js";
 
 const HOSTILE = `"'><script>alert(1)</script><img src=x onerror=alert(2)><svg/onload=alert(3)>&amp;‮`;
@@ -33,6 +35,7 @@ const ALLOWED_TAGS = new Set([
   "p",
   "form",
   "input",
+  "label",
   "button",
   "h1",
   "h2",
@@ -175,7 +178,17 @@ describe("account site output escaping with hostile values", () => {
   });
 
   it("renders the sign-in and error pages inert", () => {
-    expectInert(signInPage(HOSTILE, HOSTILE));
+    expectInert(signInPage(HOSTILE, HOSTILE, true));
+    expectInert(emailCodePage(HOSTILE, HOSTILE, HOSTILE));
+    expectInert(
+      joinEmailChallengePage({
+        code: HOSTILE,
+        email: HOSTILE,
+        serverName: HOSTILE,
+        errorMessage: HOSTILE,
+        codeSent: true,
+      }),
+    );
 
     for (const status of [400, 403, 404, 429, 500]) {
       expectInert(errorPage(status));

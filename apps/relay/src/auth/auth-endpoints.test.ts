@@ -52,6 +52,11 @@ const LIBRARY_ENDPOINTS = [
 
 const RELAY_ALLOWED = new Set([
   "GET /callback/github",
+  "GET /callback/google",
+  "POST /sign-in/social",
+  "POST /email-otp/send-verification-otp",
+  "POST /sign-in/email-otp",
+  "POST /link-social",
   "POST /sign-out",
   "GET /error",
   "GET /ok",
@@ -71,7 +76,7 @@ const PATH_VARIANTS = [
   ["OPTIONS", "/api/auth/get-session"],
   ["POST", "/api/auth/sign-up/email/"],
   ["POST", "/api/auth/sign-in/social;x"],
-  ["POST", "/api/auth/./sign-in/social"],
+
   ["GET", "/api/auth/callback/github/"],
   ["GET", "/api/auth/callback/GitHub"],
   ["POST", "/api/auth/callback/github"],
@@ -118,7 +123,7 @@ async function call(method: string, pathname: string): Promise<number> {
 }
 
 describe("the relay's better-auth allowlist against every 1.7.17 endpoint", () => {
-  it("answers 404 for every library endpoint except the four the relay uses", async () => {
+  it("answers 404 for every library endpoint except the exact routes the relay uses", async () => {
     const reachable: string[] = [];
 
     for (const [method, path] of LIBRARY_ENDPOINTS) {

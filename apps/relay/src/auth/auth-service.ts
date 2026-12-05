@@ -21,6 +21,13 @@ import {
   type RelayBetterAuth,
 } from "./better-auth.js";
 import { SESSION_COOKIE_NAME } from "./cookies.js";
+import type { RelayEmailSender } from "./mailwerk.js";
+import {
+  createAuthenticatedEmailChallenge,
+  createOtpRateLimiter,
+  normalizeVerifiedEmail,
+  type OtpRateLimiter,
+} from "./verified-email.js";
 
 export const SESSION_EXPIRES_IN_MS = CONNECT_SESSION_EXPIRES_IN_SECONDS * 1000;
 
@@ -28,6 +35,11 @@ export const SESSION_UPDATE_AGE_MS = CONNECT_SESSION_UPDATE_AGE_SECONDS * 1000;
 
 const ALLOWED_AUTH_ROUTES: ReadonlySet<string> = new Set([
   `GET ${AUTH_BASE_PATH}/callback/${GITHUB_PROVIDER_ID}`,
+  `GET ${AUTH_BASE_PATH}/callback/google`,
+  `POST ${AUTH_BASE_PATH}/sign-in/social`,
+  `POST ${AUTH_BASE_PATH}/email-otp/send-verification-otp`,
+  `POST ${AUTH_BASE_PATH}/sign-in/email-otp`,
+  `POST ${AUTH_BASE_PATH}/link-social`,
   `POST ${AUTH_BASE_PATH}/sign-out`,
   `GET ${AUTH_BASE_PATH}/error`,
   `GET ${AUTH_BASE_PATH}/ok`,
@@ -56,6 +68,10 @@ export interface ResolvedApexSession extends AuthenticatedSession {
 }
 
 export interface RelayAuthService extends AuthService {
+  allowedEmails?: readonly string[];
+  googleEnabled?: boolean;
+  emailSender?: RelayEmailSender;
+  emailChallenge?: ReturnType<typeof createAuthenticatedEmailChallenge>;
   resolveSession(headers: Headers): Promise<ResolvedApexSession | null>;
   startGitHubSignIn(
     headers: Headers,
@@ -63,6 +79,11 @@ export interface RelayAuthService extends AuthService {
     errorCallbackPath?: string,
   ): Promise<Response>;
   signOut(headers: Headers, redirectPath: string): Promise<Response>;
+  startGoogleSignIn?(
+    headers: Headers,
+    callbackPath: string,
+    errorCallbackPath?: string,
+  ): Promise<Response>;
 }
 
 export class AuthFlowError extends Error {
@@ -134,6 +155,9 @@ export interface AuthServiceOptions {
   auth: RelayBetterAuth;
   db: RelayDb;
   appUrl: string;
+  secret?: string;
+  emailSender?: RelayEmailSender;
+  otpRateLimit?: OtpRateLimiter;
 }
 
 export function createAuthService(
@@ -141,6 +165,28 @@ export function createAuthService(
 ): RelayAuthService {
   const { auth, db } = options;
   const appOrigin = new URL(options.appUrl).origin;
+  const otpRateLimit = options.otpRateLimit ?? createOtpRateLimiter();
+
+  const emailAddress = z
+    .string()
+    .transform((value) => normalizeVerifiedEmail(value))
+    .pipe(z.string());
+
+  const otpStart = z
+    .object({ email: emailAddress, type: z.literal("sign-in") })
+    .strict();
+
+  const otpVerify = z
+    .object({ email: emailAddress, otp: z.string().regex(/^\d{6}$/u) })
+    .strict();
+
+  const socialStart = z
+    .object({
+      provider: z.enum(["google", "github"]),
+      callbackURL: z.string(),
+      errorCallbackURL: z.string().optional(),
+    })
+    .strict();
 
   function authUrl(path: string): URL {
     return new URL(`${AUTH_BASE_PATH}${path}`, appOrigin);
@@ -153,7 +199,84 @@ export function createAuthService(
       return Response.json({ error: "not-found" }, { status: 404 });
     }
 
-    return auth.handler(request);
+    if (
+      request.method === "POST" &&
+      url.pathname !== `${AUTH_BASE_PATH}/sign-out`
+    ) {
+      if (request.headers.get("origin") !== appOrigin)
+        return Response.json({ error: "invalid-origin" }, { status: 403 });
+
+      const body: unknown = await request
+        .clone()
+        .json()
+        .catch(() => null);
+
+      const parsed =
+        url.pathname === `${AUTH_BASE_PATH}/email-otp/send-verification-otp`
+          ? otpStart.safeParse(body)
+          : url.pathname === `${AUTH_BASE_PATH}/sign-in/email-otp`
+            ? otpVerify.safeParse(body)
+            : socialStart.safeParse(body);
+
+      if (!parsed.success)
+        return Response.json(
+          { error: "invalid-auth-request" },
+          { status: 400 },
+        );
+
+      if ("provider" in parsed.data) {
+        if (
+          url.pathname === `${AUTH_BASE_PATH}/sign-in/social` &&
+          parsed.data.provider !== "google"
+        )
+          return Response.json({ error: "invalid-provider" }, { status: 400 });
+
+        if (
+          safeAppPath(parsed.data.callbackURL, appOrigin) === null ||
+          (parsed.data.errorCallbackURL !== undefined &&
+            safeAppPath(parsed.data.errorCallbackURL, appOrigin) === null)
+        )
+          return Response.json({ error: "invalid-callback" }, { status: 400 });
+
+        if (
+          url.pathname === `${AUTH_BASE_PATH}/link-social` &&
+          (await getSession(request.headers)) === null
+        )
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+      } else {
+        if (options.emailSender === undefined)
+          return Response.json(
+            { error: "email-not-configured" },
+            { status: 503 },
+          );
+
+        if (
+          "type" in parsed.data &&
+          !(await otpRateLimit(request.headers, parsed.data.email))
+        )
+          return Response.json({ error: "rate-limited" }, { status: 429 });
+      }
+
+      request = new Request(request.url, {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify(parsed.data),
+      });
+    }
+
+    const response = await auth.handler(request);
+
+    if (url.pathname === `${AUTH_BASE_PATH}/sign-in/email-otp` && response.ok) {
+      const headers = new Headers(response.headers);
+      headers.set("cache-control", "no-store");
+
+      return Response.json(
+        { status: true },
+        { status: response.status, headers },
+      );
+    }
+
+    return response;
   }
 
   async function resolveSession(
@@ -214,6 +337,33 @@ export function createAuthService(
     callbackPath: string,
     errorCallbackPath = "/dashboard",
   ): Promise<Response> {
+    return startSocialSignIn(
+      GITHUB_PROVIDER_ID,
+      headers,
+      callbackPath,
+      errorCallbackPath,
+    );
+  }
+
+  async function startGoogleSignIn(
+    headers: Headers,
+    callbackPath: string,
+    errorCallbackPath = "/dashboard",
+  ): Promise<Response> {
+    return startSocialSignIn(
+      "google",
+      headers,
+      callbackPath,
+      errorCallbackPath,
+    );
+  }
+
+  async function startSocialSignIn(
+    provider: "github" | "google",
+    headers: Headers,
+    callbackPath: string,
+    errorCallbackPath: string,
+  ): Promise<Response> {
     const callback = safeAppPath(callbackPath, appOrigin);
 
     if (callback === null) {
@@ -238,7 +388,7 @@ export function createAuthService(
         method: "POST",
         headers: requestHeaders,
         body: JSON.stringify({
-          provider: GITHUB_PROVIDER_ID,
+          provider,
           callbackURL: callback,
           errorCallbackURL: errorCallback,
         }),
@@ -340,6 +490,20 @@ export function createAuthService(
     getSession,
     resolveSession,
     startGitHubSignIn,
+    startGoogleSignIn,
+    ...(options.emailSender === undefined
+      ? {}
+      : { emailSender: options.emailSender }),
+    ...(options.emailSender === undefined || options.secret === undefined
+      ? {}
+      : {
+          emailChallenge: createAuthenticatedEmailChallenge({
+            db,
+            sender: options.emailSender,
+            secret: options.secret,
+            rateLimit: otpRateLimit,
+          }),
+        }),
     signOut,
     findLiveSession,
     findUser,

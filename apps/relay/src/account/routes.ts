@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createPublicAssetUploadApp } from "./public-asset-routes.js";
 import { createWorkflowShareApp } from "./workflow-routes.js";
 import type { PublicAssetStore } from "../gate/public-asset-store.js";
@@ -30,6 +30,11 @@ import {
   safeAppPath,
 } from "../auth/auth-service.js";
 import { AUTH_BASE_PATH } from "../auth/better-auth.js";
+import {
+  EmailChallengeError,
+  normalizeVerifiedEmail,
+} from "../auth/verified-email.js";
+import { EmailDeliveryError } from "../auth/mailwerk.js";
 import { deriveRelayKeys } from "../auth/keys.js";
 import {
   accountApiResponse,
@@ -47,7 +52,7 @@ import {
   claimHandle,
   connectApiResponse,
   createConnectCode,
-  createMachineCodeForMember,
+  createMachineCodeForMemberAtomic,
   createMachineCodeForServer,
   findServerByCredential,
   createServer,
@@ -70,6 +75,7 @@ import {
   createServerInvite,
   expiredPendingInviteCookie,
   getServerTeamSnapshot,
+  hasVerifiedInviteEmail,
   isActiveServerMember,
   lookupPendingInviteByCode,
   normalizeMemberHandle,
@@ -77,6 +83,7 @@ import {
   revokeServerMember,
   updateServerMemberRole,
   updateMemberProfile,
+  withVerifiedTeamActor,
 } from "../team/server-team.js";
 import { resolveLabel } from "../gate/resolve.js";
 import type { RelayDb } from "../db.js";
@@ -90,6 +97,7 @@ import {
   dashboardPage,
   errorPage,
   joinConfirmProfilePage,
+  joinEmailChallengePage,
   joinInviteLandingPage,
   joinMismatchAccountPage,
   joinUnavailablePage,
@@ -97,6 +105,7 @@ import {
   messageFor,
   securityTxt,
   signInPage,
+  emailCodePage,
 } from "./html.js";
 import {
   apexSecurityHeaders,
@@ -268,7 +277,16 @@ function linkApprovalTarget(
 }
 
 export function createAccountApp(input: AccountAppDeps): Hono {
-  const deps: Deps = accountDepsFrom(input);
+  const deps: Deps = accountDepsFrom({
+    ...input,
+    config: {
+      ...input.config,
+      ...(input.auth.allowedEmails
+        ? { allowedEmails: input.auth.allowedEmails }
+        : {}),
+    },
+  });
+
   const { auth, rateLimits, log, now } = input;
   const appOrigin = new URL(input.config.appUrl).origin;
   const securityHeaders = apexSecurityHeaders(input.config.baseDomain);
@@ -527,7 +545,61 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       return htmlResponse(errorPage(400), 400);
     }
 
-    return auth.startGitHubSignIn(c.req.raw.headers, next);
+    const method = fields?.get("method") ?? "github";
+
+    if (method === "github")
+      return auth.startGitHubSignIn(c.req.raw.headers, next);
+
+    if (method !== "email" && method !== "verify")
+      return htmlResponse(errorPage(400), 400);
+
+    const email = z.email().safeParse(fields?.get("email")?.trim());
+
+    if (!email.success) return htmlResponse(errorPage(400), 400);
+    const verifying = method === "verify";
+
+    const path = verifying
+      ? "/sign-in/email-otp"
+      : "/email-otp/send-verification-otp";
+
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    headers.set("origin", appOrigin);
+
+    const response = await auth.handler(
+      new Request(`${appOrigin}${AUTH_BASE_PATH}${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(
+          verifying
+            ? { email: email.data, otp: fields?.get("otp") }
+            : { email: email.data, type: "sign-in" },
+        ),
+      }),
+    );
+
+    if (!response.ok) {
+      if (verifying && response.status >= 400 && response.status < 429)
+        return htmlResponse(
+          emailCodePage(
+            next,
+            email.data,
+            "The code is invalid or has expired.",
+          ),
+          400,
+        );
+
+      return htmlResponse(errorPage(response.status), response.status);
+    }
+
+    if (verifying) return seeOther(next, response.headers.getSetCookie());
+
+    return htmlResponse(
+      emailCodePage(next, email.data, null),
+      200,
+      response.headers.getSetCookie(),
+    );
   });
 
   app.get("/sign-in", async (c) => {
@@ -538,7 +610,27 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     if (session !== null) return seeOther(next, session.setCookies);
 
-    return htmlResponse(signInPage(next, null));
+    if (c.req.query("provider") === "google") {
+      if (!auth.googleEnabled || !auth.startGoogleSignIn)
+        return htmlResponse(errorPage(404), 404);
+      const ip = clientIp(c);
+
+      if (ip === null) return missingClientIp(c);
+
+      if (!(await rateLimits.signInStart.limit({ key: ip })).success)
+        return htmlResponse(errorPage(429), 429);
+
+      return auth.startGoogleSignIn(c.req.raw.headers, next);
+    }
+
+    return htmlResponse(
+      signInPage(
+        next,
+        null,
+        auth.googleEnabled === true,
+        auth.emailSender !== undefined,
+      ),
+    );
   });
 
   app.post("/sign-out", async (c) => {
@@ -574,9 +666,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
         joinInviteLandingPage({
           code,
           serverName: lookup.invite.serverName,
-          ownerName: lookup.invite.ownerName,
-          ownerGithubLogin: lookup.invite.ownerGithubLogin,
+          ownerName: lookup.invite.inviterName,
+          ownerGithubLogin: lookup.invite.inviterGithubLogin,
           expectedGithubLogin: lookup.invite.expectedGithubLogin,
+          expectedEmail: lookup.invite.expectedEmail,
           note: lookup.invite.note,
           isMobile,
         }),
@@ -642,6 +735,27 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     const suggestedDisplayName =
       session.user.name.trim() || session.user.githubLogin || suggestedHandle;
 
+    if (
+      lookup.invite.expectedEmail !== null &&
+      !hasVerifiedInviteEmail(
+        input.database.db,
+        session.user.id,
+        lookup.invite.expectedEmail,
+      )
+    ) {
+      return htmlResponse(
+        joinEmailChallengePage({
+          code,
+          email: lookup.invite.expectedEmail,
+          serverName: lookup.invite.serverName,
+          errorMessage: null,
+          codeSent: false,
+        }),
+        200,
+        session.setCookies,
+      );
+    }
+
     return htmlResponse(
       joinConfirmProfilePage({
         code,
@@ -686,6 +800,19 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     const next = `/join/${encodeURIComponent(code)}`;
 
+    const fields = await readForm(c.req.raw);
+
+    if (fields?.get("method") === "choose") {
+      return seeOther(`/sign-in?next=${encodeURIComponent(next)}`, [
+        createPendingInviteCookie(
+          deriveRelayKeys(input.config.betterAuthSecret).betterAuthSecret,
+          code,
+          input.config.appUrl,
+          now(),
+        ),
+      ]);
+    }
+
     const signInResponse = await auth.startGitHubSignIn(
       c.req.raw.headers,
       next,
@@ -714,6 +841,81 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       headers,
     });
   });
+
+  for (const action of ["start", "verify"] as const) {
+    app.post(`/join/:code/email/${action}`, async (c) => {
+      const code = c.req.param("code");
+      const session = await apexSession(c);
+
+      if (session === null)
+        return seeOther(`/join/${encodeURIComponent(code)}`);
+      const lookup = lookupPendingInviteByCode(input.database.db, code, now());
+
+      if (lookup.kind !== "valid" || lookup.invite.expectedEmail === null)
+        return htmlResponse(joinUnavailablePage({ reason: "invalid" }), 404);
+      const challenge = auth.emailChallenge;
+
+      if (challenge === undefined) return htmlResponse(errorPage(503), 503);
+      const fields = await readForm(c.req.raw);
+
+      if (fields === null) return htmlResponse(errorPage(400), 400);
+
+      try {
+        const challengeInput = {
+          userId: session.user.id,
+          email: lookup.invite.expectedEmail,
+          headers: c.req.raw.headers,
+        };
+
+        if (action === "start") await challenge.start(challengeInput);
+        else {
+          await challenge.verify({
+            ...challengeInput,
+            code: fields.get("otp") ?? "",
+          });
+
+          return seeOther(
+            `/join/${encodeURIComponent(code)}`,
+            session.setCookies,
+          );
+        }
+
+        return htmlResponse(
+          joinEmailChallengePage({
+            code,
+            email: lookup.invite.expectedEmail,
+            serverName: lookup.invite.serverName,
+            errorMessage: null,
+            codeSent: true,
+          }),
+          200,
+          session.setCookies,
+        );
+      } catch (error) {
+        const status =
+          error instanceof EmailChallengeError ? error.status : 503;
+
+        return htmlResponse(
+          joinEmailChallengePage({
+            code,
+            email: lookup.invite.expectedEmail,
+            serverName: lookup.invite.serverName,
+            codeSent: action === "verify",
+            errorMessage:
+              status === 429
+                ? "Too many requests. Try again later."
+                : status === 409
+                  ? "This email belongs to another account. Sign in to that account to accept the invitation."
+                  : action === "verify" && status === 400
+                    ? "The code is invalid or expired. Request a new code."
+                    : "The email could not be sent. Try again later.",
+          }),
+          status,
+          session.setCookies,
+        );
+      }
+    });
+  }
 
   app.post("/join/:code", async (c) => {
     const code = c.req.param("code");
@@ -744,6 +946,23 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     const clearInviteCookie = expiredPendingInviteCookie(input.config.appUrl);
 
     if (!accepted.ok) {
+      if (
+        accepted.error === "email-verification-required" &&
+        accepted.expectedEmail !== undefined
+      ) {
+        return htmlResponse(
+          joinEmailChallengePage({
+            code,
+            email: accepted.expectedEmail,
+            serverName: accepted.serverName ?? "this team",
+            errorMessage: null,
+            codeSent: false,
+          }),
+          403,
+          session.setCookies,
+        );
+      }
+
       if (
         (accepted.error === "already-owner" ||
           accepted.error === "already-member") &&
@@ -796,7 +1015,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
           ? "expired"
           : accepted.error === "already-used"
             ? "used"
-            : accepted.error === "revoked"
+            : accepted.error === "revoked" || accepted.error === "stale-invite"
               ? "revoked"
               : "invalid";
 
@@ -833,6 +1052,8 @@ export function createAccountApp(input: AccountAppDeps): Hono {
         signInPage(
           next,
           error === undefined ? null : messageFor(SIGN_IN_FAILED),
+          auth.googleEnabled === true,
+          auth.emailSender !== undefined,
         ),
       );
     }
@@ -947,7 +1168,14 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     const session = await apexSession(c);
 
     if (session === null) {
-      return htmlResponse(signInPage(withQuery("/link", "code", code), null));
+      return htmlResponse(
+        signInPage(
+          withQuery("/link", "code", code),
+          null,
+          auth.googleEnabled === true,
+          auth.emailSender !== undefined,
+        ),
+      );
     }
 
     const refused = await refuseSignedInForm(
@@ -1194,7 +1422,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     }
 
     const parsedBody = z
-      .object({ userId: z.string().min(1).optional() })
+      .object({
+        userId: z.string().min(1).optional(),
+        actorUserId: z.string().min(1).optional(),
+      })
       .safeParse(await c.req.raw.json().catch(() => ({})));
 
     const requestedUserId = parsedBody.success
@@ -1202,9 +1433,30 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       : undefined;
 
     if (requestedUserId !== undefined && requestedUserId !== owner.userId) {
-      return connectApiResponse(
-        await createMachineCodeForMember(deps, owner, requestedUserId),
+      if (!parsedBody.success || parsedBody.data.actorUserId === undefined)
+        return jsonError("invalid-request", 400);
+
+      const result = withVerifiedTeamActor(
+        input.database.db,
+        {
+          serverId: owner.id,
+          actorUserId: parsedBody.data.actorUserId,
+          credential: serverCredentialFromHeaders(c.req.raw.headers),
+          action: "mobile-code",
+          userId: requestedUserId,
+        },
+        (tx) =>
+          createMachineCodeForMemberAtomic(
+            { db: tx, serverUrlTemplate: deps.serverUrlTemplate },
+            owner,
+            requestedUserId,
+            now(),
+          ),
       );
+
+      return result.ok
+        ? connectApiResponse(result.value)
+        : jsonError(result.error, result.status);
     }
 
     return connectApiResponse(await createMachineCodeForServer(deps, owner));
@@ -1250,7 +1502,14 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   });
 
   const createInviteSchema = z.object({
+    actorUserId: z.string().min(1),
     expectedGithubLogin: z.string().max(80).nullish(),
+    expectedEmail: z
+      .string()
+      .max(254)
+      .refine((value) => normalizeVerifiedEmail(value) !== null)
+      .nullish(),
+    role: z.enum(["member", "admin"]).default("member"),
     note: z.string().max(200).nullish(),
     ttlMs: z
       .number()
@@ -1260,20 +1519,26 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       .optional(),
   });
 
-  const revokeInviteSchema = z.object({ inviteId: z.string().min(1) });
+  const revokeInviteSchema = z.object({
+    actorUserId: z.string().min(1),
+    inviteId: z.string().min(1),
+  });
 
   const revokeMemberSchema = z.object({
+    actorUserId: z.string().min(1),
     userId: z.string().min(1),
-    memberOnly: z.boolean().optional(),
+    expectedMembershipGeneration: z.number().int().positive(),
   });
 
   const updateProfileSchema = z.object({
+    actorUserId: z.string().min(1),
     userId: z.string().min(1),
     displayName: z.string().max(80).nullish(),
     handle: z.string().max(64).nullish(),
   });
 
   const memberMobileCodeSchema = z.object({
+    actorUserId: z.string().min(1),
     userId: z.string().min(1).optional(),
   });
 
@@ -1326,15 +1591,68 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     if (!parsed.success) return jsonError("invalid-request", 400);
 
-    const invite = createServerInvite(deps.db as RelayDb, {
-      serverId: authSrv.srv.id,
-      createdByUserId: authSrv.srv.userId,
-      expectedGithubLogin: parsed.data.expectedGithubLogin,
-      note: parsed.data.note,
-      appUrl: deps.appUrl,
-      now: now(),
-      ...(parsed.data.ttlMs === undefined ? {} : { ttlMs: parsed.data.ttlMs }),
-    });
+    if (parsed.data.expectedEmail != null && auth.emailSender === undefined)
+      return jsonError("email-unavailable", 503);
+
+    const result = withVerifiedTeamActor(
+      input.database.db,
+      {
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "invite",
+        role: parsed.data.role,
+      },
+      (tx, actor) =>
+        createServerInvite(tx, {
+          serverId: authSrv.srv.id,
+          createdByUserId: actor.userId,
+          expectedGithubLogin: parsed.data.expectedGithubLogin,
+          expectedEmail: parsed.data.expectedEmail,
+          role: parsed.data.role,
+          note: parsed.data.note,
+          appUrl: deps.appUrl,
+          now: now(),
+          ...(parsed.data.ttlMs === undefined
+            ? {}
+            : { ttlMs: parsed.data.ttlMs }),
+        }),
+    );
+
+    if (!result.ok) return jsonError(result.error, result.status);
+    const invite = result.value;
+
+    if (invite.expectedEmail !== null && auth.emailSender !== undefined) {
+      const inviter = input.database.db.get<{ name: string }>(
+        sql`SELECT name FROM user WHERE id = ${parsed.data.actorUserId}`,
+      );
+
+      const workspace = input.database.db.get<{ name: string }>(
+        sql`SELECT name FROM server WHERE id = ${authSrv.srv.id}`,
+      );
+
+      try {
+        await auth.emailSender.sendTeamInvite({
+          email: invite.expectedEmail,
+          inviterName: inviter?.name ?? "Your teammate",
+          workspaceName: workspace?.name ?? authSrv.srv.subdomain,
+          inviteUrl: invite.inviteUrl,
+          requestId: invite.id,
+        });
+        input.database.db.run(
+          sql`UPDATE server_invite SET delivery_status = 'sent' WHERE id = ${invite.id}`,
+        );
+        invite.deliveryStatus = "sent";
+      } catch (error) {
+        invite.deliveryStatus =
+          error instanceof EmailDeliveryError && error.uncertain
+            ? "pending"
+            : "failed";
+        input.database.db.run(
+          sql`UPDATE server_invite SET delivery_status = ${invite.deliveryStatus} WHERE id = ${invite.id}`,
+        );
+      }
+    }
 
     return Response.json(
       { ok: true, invite },
@@ -1353,12 +1671,21 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
     if (!parsed.success) return jsonError("invalid-request", 400);
 
-    const revoked = revokeServerInvite(
-      deps.db as RelayDb,
-      authSrv.srv.id,
-      parsed.data.inviteId,
-      now(),
+    const result = withVerifiedTeamActor(
+      input.database.db,
+      {
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "revoke-invite",
+        inviteId: parsed.data.inviteId,
+      },
+      (tx) =>
+        revokeServerInvite(tx, authSrv.srv.id, parsed.data.inviteId, now()),
     );
+
+    if (!result.ok) return jsonError(result.error, result.status);
+    const revoked = result.value;
 
     if (!revoked) {
       return Response.json(
@@ -1379,7 +1706,12 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     if ("response" in authSrv) return authSrv.response;
 
     const parsed = z
-      .object({ userId: z.string().min(1), role: z.enum(["member", "admin"]) })
+      .object({
+        actorUserId: z.string().min(1),
+        userId: z.string().min(1),
+        role: z.enum(["member", "admin"]),
+        expectedMembershipGeneration: z.number().int().positive(),
+      })
       .safeParse(await c.req.raw.json().catch(() => null));
 
     if (!parsed.success) return jsonError("invalid-request", 400);
@@ -1387,17 +1719,37 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     if (parsed.data.userId === authSrv.srv.userId)
       return jsonError("owner-role-immutable", 403);
 
-    if (
-      !updateServerMemberRole(
-        deps.db as RelayDb,
-        authSrv.srv.id,
-        parsed.data.userId,
-        parsed.data.role,
-      )
-    )
-      return jsonError("not-found", 404);
+    const result = withVerifiedTeamActor(
+      input.database.db,
+      {
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "role",
+        userId: parsed.data.userId,
+      },
+      (tx) =>
+        updateServerMemberRole(
+          tx,
+          authSrv.srv.id,
+          parsed.data.userId,
+          parsed.data.role,
+          parsed.data.expectedMembershipGeneration,
+          now(),
+        ),
+    );
 
-    return Response.json({ ok: true });
+    if (!result.ok) return jsonError(result.error, result.status);
+
+    if (!result.value.ok)
+      return jsonError(
+        result.value.error,
+        result.value.error === "membership-changed" ? 409 : 404,
+      );
+
+    return Response.json(result.value, {
+      headers: { "cache-control": "no-store" },
+    });
   });
 
   app.post("/api/connect/team/members/revoke", async (c) => {
@@ -1418,13 +1770,29 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       );
     }
 
-    const revoked = revokeServerMember(
-      deps.db as RelayDb,
-      authSrv.srv.id,
-      parsed.data.userId,
-      now(),
-      parsed.data.memberOnly,
+    const result = withVerifiedTeamActor(
+      input.database.db,
+      {
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "revoke",
+        userId: parsed.data.userId,
+      },
+      (tx) =>
+        revokeServerMember(
+          tx,
+          authSrv.srv.id,
+          parsed.data.userId,
+          now(),
+          parsed.data.expectedMembershipGeneration,
+        ),
     );
+
+    if (!result.ok) return jsonError(result.error, result.status);
+    const revoked = result.value;
+
+    if (revoked.error !== undefined) return jsonError(revoked.error, 409);
 
     if (!revoked.revoked) {
       return Response.json(
@@ -1448,7 +1816,11 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     }
 
     return Response.json(
-      { ok: true, revokedMachineIds: revoked.revokedMachineIds },
+      {
+        ok: true,
+        membershipGeneration: revoked.membershipGeneration,
+        revokedMachineIds: revoked.revokedMachineIds,
+      },
       { status: 200, headers: { "cache-control": "no-store" } },
     );
   });
@@ -1471,15 +1843,24 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       );
     }
 
-    const updated = updateMemberProfile(
-      deps.db as RelayDb,
-      authSrv.srv.id,
-      parsed.data.userId,
+    const result = withVerifiedTeamActor(
+      input.database.db,
       {
-        displayName: parsed.data.displayName,
-        handle: parsed.data.handle,
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "profile",
+        userId: parsed.data.userId,
       },
+      (tx) =>
+        updateMemberProfile(tx, authSrv.srv.id, parsed.data.userId, {
+          displayName: parsed.data.displayName,
+          handle: parsed.data.handle,
+        }),
     );
+
+    if (!result.ok) return jsonError(result.error, result.status);
+    const updated = result.value;
 
     if (!updated.ok) {
       const status =
@@ -1518,16 +1899,30 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     );
 
     if (!parsed.success) return jsonError("invalid-request", 400);
-    const targetUserId = parsed.data.userId ?? authSrv.srv.userId;
+    const targetUserId = parsed.data.userId ?? parsed.data.actorUserId;
 
-    const result = await createMachineCodeForMember(
-      deps,
-      authSrv.srv,
-      targetUserId,
+    const result = withVerifiedTeamActor(
+      input.database.db,
+      {
+        serverId: authSrv.srv.id,
+        actorUserId: parsed.data.actorUserId,
+        credential: serverCredentialFromHeaders(c.req.raw.headers),
+        action: "mobile-code",
+        userId: targetUserId,
+      },
+      (tx) =>
+        createMachineCodeForMemberAtomic(
+          { db: tx, serverUrlTemplate: deps.serverUrlTemplate },
+          authSrv.srv,
+          targetUserId,
+          now(),
+        ),
     );
 
-    return Response.json(result, {
-      status: "status" in result ? result.status : 200,
+    if (!result.ok) return jsonError(result.error, result.status);
+
+    return Response.json(result.value, {
+      status: "status" in result.value ? result.value.status : 200,
       headers: { "cache-control": "no-store" },
     });
   });

@@ -112,8 +112,8 @@ describe("auth route and path guards", () => {
   it("allows only the documented better-auth routes", () => {
     expect(isAllowedAuthRoute("GET", "/api/auth/callback/github")).toBe(true);
     expect(isAllowedAuthRoute("POST", "/api/auth/callback/github")).toBe(false);
-    expect(isAllowedAuthRoute("POST", "/api/auth/sign-in/social")).toBe(false);
-    expect(isAllowedAuthRoute("GET", "/api/auth/callback/google")).toBe(false);
+    expect(isAllowedAuthRoute("POST", "/api/auth/sign-in/social")).toBe(true);
+    expect(isAllowedAuthRoute("GET", "/api/auth/callback/google")).toBe(true);
     expect(isAllowedAuthRoute("POST", "/api/auth/sign-up/email")).toBe(false);
     expect(isAllowedAuthRoute("POST", "/api/auth/sign-in/email")).toBe(false);
     expect(isAllowedAuthRoute("GET", "/api/auth/get-session")).toBe(false);

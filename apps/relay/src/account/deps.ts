@@ -29,7 +29,9 @@ export function serverUrlTemplateFor(
 
 export function accountDepsFrom(input: {
   config: Pick<RelayConfig, "appUrl" | "baseDomain"> &
-    Partial<Pick<RelayConfig, "github">>;
+    Partial<Pick<RelayConfig, "github">> & {
+      allowedEmails?: readonly string[];
+    };
   database: Pick<RelayDatabase, "db">;
   tunnels: AccountTunnels;
   revocations: AccountRevocations;
@@ -49,6 +51,13 @@ export function accountDepsFrom(input: {
     appUrl: config.appUrl,
     serverUrlTemplate: serverUrlTemplateFor(config),
     allowedGitHubUserIds,
+    ...(config.allowedEmails === undefined
+      ? {}
+      : {
+          allowedEmails: new Set(
+            config.allowedEmails.map((email) => email.trim().toLowerCase()),
+          ),
+        }),
     closeTunnel: async (routingKey) => {
       tunnels.close(routingKey, OWNER_REVOKED_CLOSE_REASON);
     },

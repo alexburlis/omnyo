@@ -58,6 +58,7 @@ describe("relay multi-user server team foundation", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
 
     while (cleanups.length > 0) {
@@ -184,7 +185,7 @@ describe("relay multi-user server team foundation", () => {
     expect(landing.status).toBe(200);
     const html = await landing.text();
     expect(html).toContain("Continue with GitHub");
-    expect(html).toContain("Create a free GitHub account");
+    expect(html).toContain("More sign-in options");
 
     const start = await app.request(`${APP_URL}/join/${invite.code}/start`, {
       method: "POST",
@@ -356,6 +357,11 @@ describe("relay multi-user server team foundation", () => {
       now: now + 200,
     });
 
+    const priorGeneration =
+      database.db.get<{ generation: number }>(
+        sql`SELECT membership_generation AS generation FROM server_member WHERE server_id = ${serverId} AND user_id = ${memberRow.id}`,
+      )?.generation ?? 0;
+
     const reJoined = acceptServerInviteAtomic(database.db, {
       code: reInvite.code,
       userId: memberRow.id,
@@ -369,6 +375,7 @@ describe("relay multi-user server team foundation", () => {
       ok: true,
       serverId,
       subdomain: "acme-box",
+      membershipGeneration: Math.max(now + 300, priorGeneration + 1),
     });
   });
 
@@ -384,6 +391,7 @@ describe("relay multi-user server team foundation", () => {
     h.database.db.delete(profile).where(eq(profile.userId, member.id)).run();
 
     const joinedAt = h.clock.now();
+    vi.spyOn(Date, "now").mockImplementation(h.clock.now);
     h.database.db.run(
       sql`INSERT INTO server_member (server_id, user_id, role, invited_by_user_id, display_name, handle, joined_at, revoked_at)
           VALUES (${srv.id}, ${member.id}, 'member', ${owner.id}, 'Bob', 'bob', ${joinedAt}, NULL)`,
@@ -475,7 +483,12 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: OWNER_IP,
         },
-        body: JSON.stringify({ userId: member.id, role }),
+        body: JSON.stringify({
+          actorUserId: owner.id,
+          userId: member.id,
+          role,
+          expectedMembershipGeneration: 1,
+        }),
       });
 
     expect((await changeRole("admin")).status).toBe(200);
@@ -514,7 +527,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.55",
         },
-        body: JSON.stringify({ userId: member.id }),
+        body: JSON.stringify({ actorUserId: member.id, userId: member.id }),
       },
     );
 
@@ -630,7 +643,11 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.56",
         },
-        body: JSON.stringify({ userId: owner.id }),
+        body: JSON.stringify({
+          actorUserId: owner.id,
+          userId: owner.id,
+          expectedMembershipGeneration: 1,
+        }),
       },
     );
 
@@ -729,7 +746,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.60",
         },
-        body: JSON.stringify({ note: "Revoke check" }),
+        body: JSON.stringify({ actorUserId: owner.id, note: "Revoke check" }),
       },
     );
 
@@ -748,7 +765,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.60",
         },
-        body: JSON.stringify({ inviteId: invite.id }),
+        body: JSON.stringify({ actorUserId: owner.id, inviteId: invite.id }),
       },
     );
 
@@ -769,7 +786,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.61",
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ actorUserId: owner.id }),
       },
     );
 
@@ -796,7 +813,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.62",
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ actorUserId: owner.id }),
       },
     );
 
@@ -824,6 +841,7 @@ describe("relay multi-user server team foundation", () => {
           [CLIENT_IP_HEADER]: "198.51.100.63",
         },
         body: JSON.stringify({
+          actorUserId: alice.id,
           userId: alice.id,
           handle: "bob3",
         }),
@@ -841,7 +859,7 @@ describe("relay multi-user server team foundation", () => {
           "content-type": "application/json",
           [CLIENT_IP_HEADER]: "198.51.100.64",
         },
-        body: JSON.stringify({ userId: alice.id }),
+        body: JSON.stringify({ actorUserId: alice.id, userId: alice.id }),
       },
     );
 

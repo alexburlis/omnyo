@@ -855,7 +855,7 @@ describe("account site responses", () => {
       "/api/auth/get-session/../update-user",
       "/api/auth/get-session%2F..%2Fupdate-user",
       "/api/auth/change-email",
-      "/api/auth/link-social",
+      "/api/auth/link-social/",
       "/api/auth/sign-in/email",
       "/api/auth/sign-up/email",
       "/api/auth/delete-user",

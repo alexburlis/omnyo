@@ -1,9 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
-import { github as githubProvider } from "better-auth/social-providers";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { emailOTP } from "better-auth/plugins";
+import { APIError, getOAuthState } from "better-auth/api";
+import {
+  github as githubProvider,
+  verifyGoogleIdToken,
+} from "better-auth/social-providers";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import {
   account,
@@ -29,10 +33,15 @@ import {
   isUserBlocked,
 } from "../user-blocks.js";
 import {
-  hasAnyActiveServerMembership,
   hasValidPendingInviteCookie,
   isActiveMemberByGitHubId,
 } from "../team/server-team.js";
+import type { RelayEmailSender } from "./mailwerk.js";
+import {
+  isAuthoritativeGoogleEmail,
+  normalizeVerifiedEmail,
+  recordVerifiedEmail,
+} from "./verified-email.js";
 
 export const AUTH_BASE_PATH = "/api/auth";
 
@@ -47,6 +56,11 @@ export const SIGNED_IN_ACTION = "auth.signed_in";
 export const MAX_SESSIONS_PER_USER = 10;
 
 export const MAX_SIGN_IN_RECORDS_PER_USER = 20;
+
+type AuthRequestContext = (
+  | { kind: "otp"; email: string }
+  | { kind: "oauth"; proof?: string }
+) & { deliveryFailed?: boolean };
 
 export function githubNoReplyEmail(githubId: string, login: string): string {
   return `${githubId}+${login}@users.noreply.github.com`;
@@ -73,6 +87,9 @@ export interface RelayBetterAuthOptions {
   secret: string;
   github: GitHubConfig;
   db: RelayDb;
+  google?: { clientId: string; clientSecret: string };
+  allowedEmails?: readonly string[];
+  emailSender?: RelayEmailSender;
 }
 
 function notAllowedError(): APIError {
@@ -136,6 +153,8 @@ function githubSignIn(
   allowed: ReadonlySet<string> | null,
   isBlocked: (githubId: string) => boolean,
   isInvitedOrMember: (githubId: string, githubLogin: string) => boolean,
+  isExistingGitHubAccount: (githubId: string) => boolean,
+  updateGitHubProfile: (githubId: string, login: string) => void,
 ) {
   const mapProfileToUser = (profile: {
     id: string | number;
@@ -143,12 +162,13 @@ function githubSignIn(
   }) => ({
     githubLogin: profile.login,
     email: githubNoReplyEmail(String(profile.id), profile.login),
+    emailVerified: false,
   });
 
   const base = {
     clientId: github.clientId,
     clientSecret: github.clientSecret,
-    overrideUserInfoOnSignIn: true,
+    overrideUserInfoOnSignIn: false,
     mapProfileToUser,
   };
 
@@ -163,16 +183,20 @@ function githubSignIn(
 
       if (info === null) return null;
       const githubId = String(info.data.id);
+      const explicitLink = (await getOAuthState())?.link !== undefined;
 
       if (
         allowed !== null &&
         !allowed.has(githubId) &&
-        !isInvitedOrMember(githubId, info.data.login)
+        !isInvitedOrMember(githubId, info.data.login) &&
+        !explicitLink &&
+        !isExistingGitHubAccount(githubId)
       ) {
         throw notAllowedError();
       }
 
       if (isBlocked(githubId)) throw suspendedError();
+      updateGitHubProfile(githubId, info.data.login);
 
       return info;
     },
@@ -207,21 +231,128 @@ function keepNewestSessions(db: RelayDb, userId: string): void {
 
 export const AUTH_LIBRARY_LOG_EVENT = "auth.library";
 
+/** The installed provider's redirect callback does not consume its ID-token metadata. */
+function googleCallbackVerification(config: {
+  clientId: string;
+  clientSecret: string;
+}): BetterAuthPlugin {
+  return {
+    id: "relay-google-verification",
+    init(context) {
+      return {
+        context: {
+          socialProviders: context.socialProviders.map((provider) =>
+            provider.id !== "google"
+              ? provider
+              : {
+                  ...provider,
+                  requiresIdTokenNonce: true,
+                  async createAuthorizationURL(input) {
+                    if (!input.idTokenNonce)
+                      throw new Error("Google sign-in requires a nonce");
+
+                    const authorization =
+                      await provider.createAuthorizationURL(input);
+
+                    authorization.searchParams.set("nonce", input.idTokenNonce);
+
+                    return authorization;
+                  },
+                  async getUserInfo(token) {
+                    if (!token.idToken || !token.expectedIdTokenNonce)
+                      return null;
+
+                    const claims = await verifyGoogleIdToken({
+                      token: token.idToken,
+                      audience: config.clientId,
+                      nonce: token.expectedIdTokenNonce,
+                    });
+
+                    if (
+                      !claims ||
+                      typeof claims.sub !== "string" ||
+                      typeof claims.email !== "string"
+                    )
+                      return null;
+
+                    return provider.getUserInfo(token);
+                  },
+                },
+          ),
+        },
+      };
+    },
+  };
+}
+
 function libraryLogger(log: RelayLogger) {
   return {
     level: "warn" as const,
-    log: (level: "debug" | "info" | "warn" | "error", message: string) => {
+    log: (level: "debug" | "info" | "warn" | "error", _message: string) => {
       const emit =
         level === "error" ? log.error : level === "warn" ? log.warn : log.info;
 
-      emit(AUTH_LIBRARY_LOG_EVENT, { message });
+      emit(AUTH_LIBRARY_LOG_EVENT, {
+        message: "Authentication provider failed",
+      });
     },
   };
 }
 
 export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
-  const allowed = resolveAllowedGitHubIds(options.github, options.appUrl);
+  const allowed = resolveAllowedGitHubIds(
+    options.allowedEmails !== undefined &&
+      options.github.allowedUserIds === undefined &&
+      options.github.openSignUp !== true
+      ? { ...options.github, allowedUserIds: [] }
+      : options.github,
+    options.appUrl,
+  );
+
   const requestHeadersStorage = new AsyncLocalStorage<Headers>();
+  const emailProof = new AsyncLocalStorage<AuthRequestContext>();
+
+  const allowedEmails =
+    options.allowedEmails === undefined
+      ? null
+      : new Set(
+          options.allowedEmails.map((email) => email.trim().toLowerCase()),
+        );
+
+  function writeProof(userId: string): void {
+    const context = emailProof.getStore();
+
+    if (context?.kind === "otp") {
+      const current = options.db.get<{ email: string }>(
+        sql`SELECT email FROM user WHERE id = ${userId} AND email_verified = 1`,
+      );
+
+      if (current?.email.toLowerCase() === context.email)
+        recordVerifiedEmail(options.db, userId, context.email, "email-otp");
+    } else if (context?.proof) {
+      const proof = context.proof;
+      options.db.transaction((tx) => {
+        const current = tx.get<{ email: string }>(
+          sql`SELECT email FROM user WHERE id = ${userId}`,
+        );
+
+        const other = tx.get(
+          sql`SELECT id FROM user WHERE lower(email) = ${proof} AND id <> ${userId} LIMIT 1`,
+        );
+
+        if (other)
+          throw new APIError("CONFLICT", {
+            message: "Email is already bound to another account",
+          });
+        recordVerifiedEmail(tx, userId, proof, "google");
+
+        if (current && normalizeVerifiedEmail(current.email) === null)
+          tx.run(
+            sql`UPDATE user SET email = ${proof}, email_verified = 1, updated_at = ${Date.now()} WHERE id = ${userId}`,
+          );
+      });
+    }
+  }
 
   const hasInviteCookie = (
     headers?: Headers | undefined,
@@ -254,7 +385,13 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
       updateAge: CONNECT_SESSION_UPDATE_AGE_SECONDS,
     },
     account: {
-      accountLinking: { enabled: false, disableImplicitLinking: true },
+      accountLinking: {
+        enabled: true,
+        disableImplicitLinking: true,
+        allowDifferentEmails: true,
+        trustedProviders: ["github", "google"],
+        updateUserInfoOnLink: false,
+      },
       skipStateCookieCheck: false,
       storeStateStrategy: "database",
       encryptOAuthTokens: true,
@@ -273,19 +410,119 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
         (githubId, githubLogin) =>
           isActiveMemberByGitHubId(options.db, githubId) ||
           hasInviteCookie(undefined, githubLogin),
+        (githubId) =>
+          options.db.get(
+            sql`SELECT 1 FROM account WHERE provider_id = 'github' AND account_id = ${githubId} LIMIT 1`,
+          ) !== undefined,
+        (githubId, login) => {
+          options.db.run(
+            sql`UPDATE user SET github_login = ${login}, updated_at = ${Date.now()}, email = CASE WHEN email LIKE '%@users.noreply.github.com' THEN ${githubNoReplyEmail(githubId, login)} ELSE email END WHERE id IN (SELECT user_id FROM account WHERE provider_id = 'github' AND account_id = ${githubId})`,
+          );
+        },
       ),
+      ...(options.google === undefined
+        ? {}
+        : {
+            google: {
+              ...options.google,
+              disableDefaultScope: true,
+              scope: ["openid", "email", "profile"],
+              includeGrantedScopes: false,
+              overrideUserInfoOnSignIn: false,
+              mapProfileToUser: (profile: {
+                sub: string;
+                email?: string;
+                email_verified?: boolean;
+                hd?: string;
+              }) => {
+                const trusted = isAuthoritativeGoogleEmail(profile);
+                const context = emailProof.getStore();
+
+                if (context?.kind === "oauth" && trusted && profile.email)
+                  context.proof = profile.email.trim().toLowerCase();
+
+                return {
+                  emailVerified: trusted,
+                  ...(!trusted
+                    ? { email: `${profile.sub}@unverified.google.invalid` }
+                    : {}),
+                };
+              },
+            },
+          }),
     },
+    plugins: [
+      ...(options.google === undefined
+        ? []
+        : [googleCallbackVerification(options.google)]),
+      ...(options.emailSender === undefined
+        ? []
+        : [
+            emailOTP({
+              expiresIn: 300,
+              allowedAttempts: 3,
+              storeOTP: "hashed",
+              sendVerificationOTP: async ({ email, otp, type }) => {
+                if (
+                  type !== "sign-in" ||
+                  normalizeVerifiedEmail(email) === null
+                )
+                  throw new APIError("BAD_REQUEST", {
+                    message: "Unsupported email code request",
+                  });
+
+                try {
+                  await options.emailSender?.sendSignInCode({
+                    email,
+                    code: otp,
+                  });
+                } catch {
+                  const context = emailProof.getStore();
+
+                  if (context) context.deliveryFailed = true;
+                  throw new APIError("SERVICE_UNAVAILABLE", {
+                    message: "Email delivery is unavailable",
+                  });
+                }
+              },
+            }),
+          ]),
+    ],
     databaseHooks: {
       user: {
         create: {
           before: async (row, ctx) => {
-            if (allowed === null) return;
             const githubId = gitHubIdFromNoReplyEmail(row.email);
+
+            if (
+              githubId === null &&
+              options.db.get(
+                sql`SELECT 1 FROM verified_email WHERE email = ${row.email.toLowerCase()} LIMIT 1`,
+              )
+            )
+              throw new APIError("CONFLICT", {
+                message: "Email is already bound to another account",
+              });
 
             const headers = headersFromHookContext(
               ctx,
               requestHeadersStorage.getStore(),
             );
+
+            if (githubId === null) {
+              if (
+                allowedEmails === null
+                  ? allowed === null
+                  : allowedEmails.has(row.email.toLowerCase())
+              )
+                return;
+
+              if (!hasInviteCookie(headers)) throw notAllowedError();
+
+              return;
+            }
+
+            if (allowed === null) return;
 
             if (
               (githubId === null || !allowed.has(githubId)) &&
@@ -297,6 +534,11 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
         },
       },
       account: {
+        update: {
+          after: async (row) => {
+            writeProof(row.userId);
+          },
+        },
         create: {
           before: async (row, ctx) => {
             if (allowed === null || row.providerId !== GITHUB_PROVIDER_ID) {
@@ -308,9 +550,20 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
               requestHeadersStorage.getStore(),
             );
 
-            if (!allowed.has(row.accountId) && !hasInviteCookie(headers)) {
+            const existingUser = options.db.get(
+              sql`SELECT 1 FROM session WHERE user_id = ${row.userId} AND expires_at > ${Date.now()} LIMIT 1`,
+            );
+
+            if (
+              !allowed.has(row.accountId) &&
+              !hasInviteCookie(headers) &&
+              !existingUser
+            ) {
               throw notAllowedError();
             }
+          },
+          after: async (row) => {
+            writeProof(row.userId);
           },
         },
       },
@@ -318,23 +571,8 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
         create: {
           before: async (row, ctx) => {
             if (isUserBlocked(options.db, row.userId)) throw suspendedError();
-
-            if (allowed !== null) {
-              const githubId = gitHubIdForUser(options.db, row.userId);
-
-              const headers = headersFromHookContext(
-                ctx,
-                requestHeadersStorage.getStore(),
-              );
-
-              if (
-                (githubId === null || !allowed.has(githubId)) &&
-                !hasAnyActiveServerMembership(options.db, row.userId) &&
-                !hasInviteCookie(headers)
-              ) {
-                throw notAllowedError();
-              }
-            }
+            writeProof(row.userId);
+            void ctx;
           },
           after: async (row) => {
             if (isUserBlocked(options.db, row.userId)) {
@@ -359,8 +597,41 @@ export function createRelayBetterAuth(options: RelayBetterAuthOptions) {
   });
 
   const baseHandler = auth.handler;
-  auth.handler = (request: Request) =>
-    requestHeadersStorage.run(request.headers, () => baseHandler(request));
+  auth.handler = async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    let context: AuthRequestContext = { kind: "oauth" };
+
+    if (
+      path === `${AUTH_BASE_PATH}/sign-in/email-otp` &&
+      request.method === "POST"
+    ) {
+      const body: unknown = await request
+        .clone()
+        .json()
+        .catch(() => null);
+
+      if (
+        body &&
+        typeof body === "object" &&
+        "email" in body &&
+        typeof body.email === "string"
+      )
+        context = { kind: "otp", email: body.email.trim().toLowerCase() };
+    }
+
+    return requestHeadersStorage.run(request.headers, () =>
+      emailProof.run(context, async () => {
+        const response = await baseHandler(request);
+
+        return context.deliveryFailed
+          ? Response.json(
+              { error: "email-delivery-unavailable" },
+              { status: 503, headers: { "cache-control": "no-store" } },
+            )
+          : response;
+      }),
+    );
+  };
 
   return auth;
 }

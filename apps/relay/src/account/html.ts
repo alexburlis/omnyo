@@ -175,13 +175,54 @@ export const OMNYO_MARK = `<svg class="brand-mark" viewBox="3 5 56 54" aria-hidd
 
 export const GITHUB_MARK = `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>`;
 
-export function signInPage(next: string, message: string | null): string {
+function otpInput(): string {
+  return '<label>Sign-in code<input name="otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>';
+}
+
+export function emailCodePage(
+  next: string,
+  email: string,
+  message: string | null,
+): string {
+  return page(
+    "Check your email",
+    `<div class="auth-card">${OMNYO_MARK}<h1>Check your email</h1>
+<p>Enter the code sent to ${escapeHtml(email)}.</p>${notice(message)}
+<form class="stack" method="post" action="/sign-in">${hidden("next", next)}${hidden("method", "verify")}${hidden("email", email)}${otpInput()}<button class="primary">Sign in</button></form></div>`,
+    "auth",
+  );
+}
+
+export function joinEmailChallengePage(input: {
+  code: string;
+  email: string;
+  serverName: string;
+  errorMessage: string | null;
+  codeSent: boolean;
+}): string {
+  const action = `/join/${encodeURIComponent(input.code)}/email/${input.codeSent ? "verify" : "start"}`;
+
+  return page(
+    "Verify your email",
+    `<h1>Verify your email to join ${escapeHtml(input.serverName)}</h1><p>This invitation is for ${escapeHtml(input.email)}.</p>${notice(input.errorMessage)}
+<form class="stack" method="post" action="${action}">${input.codeSent ? otpInput() : ""}<button class="primary">${input.codeSent ? "Verify email" : "Send code"}</button></form>`,
+  );
+}
+
+export function signInPage(
+  next: string,
+  message: string | null,
+  googleEnabled = false,
+  emailEnabled = true,
+): string {
   return page(
     "Sign in to Omnyo",
     `<div class="auth-card">${OMNYO_MARK}
 <h1>Sign in to Omnyo</h1>
 <p class="lede">Open your Omnyo from anywhere.</p>
 ${notice(message)}
+${emailEnabled ? `<form class="stack" method="post" action="/sign-in">${hidden("next", next)}${hidden("method", "email")}<label>Email address<input type="email" name="email" autocomplete="email" required></label><button class="primary">Email me a code</button></form>` : ""}
+${googleEnabled ? `<p><a href="/sign-in?provider=google&amp;next=${encodeURIComponent(next)}">Continue with Google</a></p>` : ""}
 <form method="post" action="/sign-in">${hidden("next", next)}<button class="github" type="submit">${GITHUB_MARK}<span>Continue with GitHub</span></button></form>
 <p class="fine">Signing in never gives Omnyo access to your repositories.</p>
 <p class="muted terms">By signing in you accept the <a href="${LEGAL_SITE_ORIGIN}/terms">Terms</a>. See <a href="${LEGAL_SITE_ORIGIN}/privacy">Privacy</a>.</p></div>`,
@@ -447,6 +488,7 @@ export function joinInviteLandingPage(input: {
   serverName: string;
   ownerName: string;
   ownerGithubLogin: string | null;
+  expectedEmail?: string | null;
   expectedGithubLogin: string | null;
   note: string | null;
   isMobile: boolean;
@@ -479,8 +521,9 @@ export function joinInviteLandingPage(input: {
 <p class="lede">Invited by ${ownerLabel}.</p>
 ${noteLine}
 ${expectedLine}
+${input.expectedEmail ? `<p>Invitation for <strong>${escapeHtml(input.expectedEmail)}</strong>.</p>` : ""}
 <form method="post" action="/join/${encodedCode}/start"><button class="github" type="submit">${GITHUB_MARK}<span>Continue with GitHub</span></button></form>
-<p class="fine">New to GitHub? <a href="https://github.com/signup" target="_blank" rel="noopener noreferrer">Create a free GitHub account</a> (zero passwords stored by Omnyo).</p>
+<form method="post" action="/join/${encodedCode}/start">${hidden("method", "choose")}<button class="primary">More sign-in options</button></form>
 ${mobileHint}</div>`,
     "auth",
   );

@@ -306,10 +306,8 @@ describe("H1: better-auth cookies are host-only __Host-omnyo cookies", () => {
 
   it("serves only the allowlisted better-auth routes", async () => {
     const blocked = [
-      ["POST", "/api/auth/sign-in/social"],
       ["POST", "/api/auth/sign-up/email"],
       ["POST", "/api/auth/sign-in/email"],
-      ["POST", "/api/auth/link-social"],
       ["GET", "/api/auth/get-access-token"],
       ["POST", "/api/auth/update-user"],
       ["POST", "/api/auth/delete-user"],

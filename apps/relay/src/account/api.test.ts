@@ -2,6 +2,7 @@ import { eq, isNull, sql } from "drizzle-orm";
 import { MAX_MACHINES_PER_USER, MAX_SERVERS_PER_USER } from "../contracts.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  account,
   connectCode,
   labelClaim,
   machine,
@@ -82,6 +83,31 @@ const seedUser = (id: string, githubLogin?: string): void =>
   harness.seedUser(id, { githubLogin, name: "Test" });
 
 describe("claimHandle", () => {
+  it("requires allowlisted email proof even when the user has linked GitHub", async () => {
+    seedUser("u1");
+    db.insert(account)
+      .values({
+        id: "linked-github",
+        accountId: "4242",
+        providerId: "github",
+        userId: "u1",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .run();
+    const restricted = { ...deps, allowedEmails: new Set(["u1@example.com"]) };
+    expect(await claimHandle(restricted, "u1", "example-user")).toEqual({
+      error: "not-allowed",
+    });
+    db.run(
+      sql`INSERT INTO verified_email (user_id, email, verified_at, source) VALUES ('u1', 'u1@example.com', 1, 'email-otp')`,
+    );
+    expect(await claimHandle(restricted, "u1", "example-user")).toEqual({
+      ok: true,
+      handle: "example-user",
+    });
+  });
+
   it("creates the profile and the primary server (subdomain = handle)", async () => {
     seedUser("u1");
     const r = await claimHandle(deps, "u1", "Sawyer");

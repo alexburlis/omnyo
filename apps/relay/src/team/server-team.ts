@@ -10,6 +10,8 @@ import {
   type TunnelConnectedLookup,
 } from "../connect-db/index.js";
 import type { RelayDb } from "../db.js";
+import { isUserBlocked } from "../user-blocks.js";
+import { normalizeVerifiedEmail } from "../auth/verified-email.js";
 import { readCookie } from "../gate/cookies.js";
 import {
   derivePurposeKey,
@@ -29,6 +31,103 @@ export const SECURE_PENDING_INVITE_COOKIE = "__Host-omnyo_pending_invite";
 export const LOCAL_PENDING_INVITE_COOKIE = "omnyo_pending_invite";
 
 type RelaySqlDb = Pick<RelayDb, "get" | "all" | "run" | "transaction">;
+
+type TeamMutation =
+  | { action: "invite"; role: "member" | "admin" }
+  | { action: "revoke-invite"; inviteId: string }
+  | { action: "role" | "revoke" | "profile" | "mobile-code"; userId: string };
+
+export function withVerifiedTeamActor<T>(
+  db: RelaySqlDb,
+  input: {
+    serverId: string;
+    actorUserId: string;
+    credential: string;
+  } & TeamMutation,
+  mutate: (tx: RelaySqlDb, actor: { userId: string; role: WorkspaceRole }) => T,
+): { ok: true; value: T } | { ok: false; error: "forbidden"; status: 403 } {
+  return db.transaction((tx) => {
+    const srv = tx.get<{ user_id: string } | undefined>(
+      sql`SELECT user_id FROM server WHERE id = ${input.serverId}
+          AND credential_hash = ${sha256HexSync(input.credential)} AND revoked_at IS NULL`,
+    );
+
+    if (srv === undefined || isUserBlocked(tx, input.actorUserId)) {
+      return { ok: false, error: "forbidden", status: 403 };
+    }
+
+    const role =
+      srv.user_id === input.actorUserId
+        ? "owner"
+        : activeServerMemberRole(tx, input.serverId, input.actorUserId);
+
+    if (role === null) return { ok: false, error: "forbidden", status: 403 };
+    let allowed = role === "owner";
+
+    if (input.action === "invite") {
+      allowed ||= role === "admin" && input.role === "member";
+    } else if (input.action === "revoke-invite") {
+      const invite = tx.get<{ role: string } | undefined>(
+        sql`SELECT role FROM server_invite WHERE id = ${input.inviteId} AND server_id = ${input.serverId}`,
+      );
+
+      allowed ||= role === "admin" && invite?.role === "member";
+    } else if (input.action === "profile" || input.action === "mobile-code") {
+      allowed = input.userId === input.actorUserId;
+    } else if (input.action !== "role") {
+      const targetRole =
+        input.action === "revoke"
+          ? (tx.get<{ role: "admin" | "member" } | undefined>(
+              sql`SELECT role FROM server_member WHERE server_id = ${input.serverId} AND user_id = ${input.userId}`,
+            )?.role ?? null)
+          : activeServerMemberRole(tx, input.serverId, input.userId);
+
+      allowed ||= role === "admin" && targetRole === "member";
+    }
+
+    if (!allowed) return { ok: false, error: "forbidden", status: 403 };
+
+    return { ok: true, value: mutate(tx, { userId: input.actorUserId, role }) };
+  });
+}
+
+export function hasVerifiedInviteEmail(
+  db: Pick<RelayDb, "get">,
+  userId: string,
+  email: string,
+): boolean {
+  return (
+    db.get(
+      sql`SELECT 1 FROM verified_email WHERE user_id = ${userId} AND email = ${email.trim().toLowerCase()} LIMIT 1`,
+    ) !== undefined
+  );
+}
+
+function inviteCreatorIsAuthorized(
+  db: RelaySqlDb,
+  invite: {
+    server_id: string;
+    created_by_user_id: string;
+    created_by_membership_generation: number | null;
+    role: "admin" | "member";
+  },
+): boolean {
+  if (isUserBlocked(db, invite.created_by_user_id)) return false;
+
+  const owner = db.get(
+    sql`SELECT 1 FROM server WHERE id = ${invite.server_id} AND user_id = ${invite.created_by_user_id} AND revoked_at IS NULL`,
+  );
+
+  if (owner !== undefined) return true;
+
+  return (
+    invite.role === "member" &&
+    db.get(sql`SELECT 1 FROM server_member WHERE server_id = ${invite.server_id}
+    AND user_id = ${invite.created_by_user_id} AND role = 'admin' AND revoked_at IS NULL
+    AND membership_generation = ${invite.created_by_membership_generation}`) !==
+      undefined
+  );
+}
 
 export function pendingInviteCookieName(appUrl: string): string {
   return new URL(appUrl).protocol === "https:"
@@ -102,12 +201,20 @@ export function hasValidPendingInviteCookie(
   if (payload === null || payload.exp <= now) return false;
 
   const row = db.get<
-    { id: string; expected_github_login: string | null } | undefined
+    | {
+        id: string;
+        expected_github_login: string | null;
+        server_id: string;
+        created_by_user_id: string;
+        created_by_membership_generation: number | null;
+        role: "member" | "admin";
+      }
+    | undefined
   >(
-    sql`SELECT id, expected_github_login FROM server_invite WHERE code_hash = ${payload.codeHash} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${now} LIMIT 1`,
+    sql`SELECT id, expected_github_login, server_id, created_by_user_id, created_by_membership_generation, role FROM server_invite WHERE code_hash = ${payload.codeHash} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${now} LIMIT 1`,
   );
 
-  if (row === undefined) return false;
+  if (row === undefined || !inviteCreatorIsAuthorized(db, row)) return false;
 
   if (
     githubLogin !== undefined &&
@@ -231,11 +338,15 @@ export interface ServerTeamMemberSummary {
   handle: string;
   avatarUrl: string | null;
   joinedAt: number;
+  membershipGeneration: number;
 }
 
 export interface ServerInviteSummary {
   id: string;
   expectedGithubLogin: string | null;
+  expectedEmail: string | null;
+  role: "member" | "admin";
+  deliveryStatus: "not-requested" | "pending" | "sent" | "failed";
   note: string | null;
   createdAt: number;
   expiresAt: number;
@@ -290,10 +401,11 @@ export function getServerTeamSnapshot(
     joined_at: number;
     github_login: string | null;
     role: "admin" | "member";
+    membership_generation: number;
     user_name: string;
     user_image: string | null;
   }>(
-    sql`SELECT sm.role, sm.user_id, sm.display_name, sm.handle, sm.joined_at, u.github_login, u.name AS user_name, u.image AS user_image
+    sql`SELECT sm.role, sm.membership_generation, sm.user_id, sm.display_name, sm.handle, sm.joined_at, u.github_login, u.name AS user_name, u.image AS user_image
         FROM server_member sm
         INNER JOIN user u ON u.id = sm.user_id
         WHERE sm.server_id = ${serverId} AND sm.revoked_at IS NULL
@@ -303,6 +415,9 @@ export function getServerTeamSnapshot(
   const inviteRows = db.all<{
     id: string;
     expected_github_login: string | null;
+    expected_email: string | null;
+    role: "member" | "admin";
+    delivery_status: ServerInviteSummary["deliveryStatus"];
     note: string | null;
     created_at: number;
     expires_at: number;
@@ -310,7 +425,7 @@ export function getServerTeamSnapshot(
     accepted_at: number | null;
     revoked_at: number | null;
   }>(
-    sql`SELECT id, expected_github_login, note, created_at, expires_at, accepted_by_user_id, accepted_at, revoked_at
+    sql`SELECT id, expected_github_login, expected_email, role, delivery_status, note, created_at, expires_at, accepted_by_user_id, accepted_at, revoked_at
         FROM server_invite
         WHERE server_id = ${serverId}
         ORDER BY created_at DESC, id ASC`,
@@ -328,6 +443,7 @@ export function getServerTeamSnapshot(
         handle: ownerHandle,
         avatarUrl: srv.owner_image,
         joinedAt: srv.created_at,
+        membershipGeneration: 0,
       },
       ...memberRows.map((row) => {
         const handle = normalizeMemberHandle(
@@ -344,12 +460,16 @@ export function getServerTeamSnapshot(
           handle,
           avatarUrl: row.user_image,
           joinedAt: row.joined_at,
+          membershipGeneration: row.membership_generation,
         };
       }),
     ],
     invites: inviteRows.map((row) => ({
       id: row.id,
       expectedGithubLogin: row.expected_github_login,
+      expectedEmail: row.expected_email,
+      role: row.role,
+      deliveryStatus: row.delivery_status,
       note: row.note,
       createdAt: row.created_at,
       expiresAt: row.expires_at,
@@ -458,6 +578,9 @@ export interface CreatedServerInvite {
   inviteUrl: string;
   expiresAt: number;
   expectedGithubLogin: string | null;
+  expectedEmail: string | null;
+  role: "member" | "admin";
+  deliveryStatus: ServerInviteSummary["deliveryStatus"];
   note: string | null;
 }
 
@@ -467,6 +590,8 @@ export function createServerInvite(
     serverId: string;
     createdByUserId: string;
     expectedGithubLogin?: string | null;
+    expectedEmail?: string | null;
+    role?: "member" | "admin";
     note?: string | null;
     appUrl: string;
     now: number;
@@ -477,14 +602,41 @@ export function createServerInvite(
   const code = randomToken(24);
   const codeHash = sha256HexSync(code);
   const expectedGithubLogin = normalizeOptionalLogin(input.expectedGithubLogin);
+
+  const expectedEmail =
+    input.expectedEmail == null
+      ? null
+      : normalizeVerifiedEmail(input.expectedEmail);
+
+  if (input.expectedEmail != null && expectedEmail === null)
+    throw new Error("A real invitation email address is required");
+
+  const role = input.role ?? "member";
+
+  const generation =
+    db.get<{ membership_generation: number } | undefined>(
+      sql`SELECT membership_generation FROM server_member WHERE server_id = ${input.serverId} AND user_id = ${input.createdByUserId} AND revoked_at IS NULL`,
+    )?.membership_generation ?? null;
+
+  if (
+    !inviteCreatorIsAuthorized(db, {
+      server_id: input.serverId,
+      created_by_user_id: input.createdByUserId,
+      created_by_membership_generation: generation,
+      role,
+    })
+  ) {
+    throw new Error("Invite creator is not authorized");
+  }
+
   const note = normalizeOptionalNote(input.note);
   const ttl = input.ttlMs ?? INVITE_CODE_TTL_MS;
   const expiresAt = input.now + ttl;
   const appOrigin = new URL(input.appUrl).origin;
 
   db.run(
-    sql`INSERT INTO server_invite (id, server_id, code_hash, expected_github_login, note, created_by_user_id, created_at, expires_at, accepted_by_user_id, accepted_at, revoked_at)
-        VALUES (${id}, ${input.serverId}, ${codeHash}, ${expectedGithubLogin}, ${note}, ${input.createdByUserId}, ${input.now}, ${expiresAt}, ${null}, ${null}, ${null})`,
+    sql`INSERT INTO server_invite (id, server_id, code_hash, expected_github_login, expected_email, role, created_by_membership_generation, delivery_status, note, created_by_user_id, created_at, expires_at, accepted_by_user_id, accepted_at, revoked_at)
+        VALUES (${id}, ${input.serverId}, ${codeHash}, ${expectedGithubLogin}, ${expectedEmail}, ${role}, ${generation}, ${expectedEmail === null ? "not-requested" : "pending"}, ${note}, ${input.createdByUserId}, ${input.now}, ${expiresAt}, ${null}, ${null}, ${null})`,
   );
 
   return {
@@ -493,6 +645,9 @@ export function createServerInvite(
     inviteUrl: `${appOrigin}/join/${code}`,
     expiresAt,
     expectedGithubLogin,
+    expectedEmail,
+    role,
+    deliveryStatus: expectedEmail === null ? "not-requested" : "pending",
     note,
   };
 }
@@ -505,7 +660,11 @@ export interface PendingInviteView {
   ownerUserId: string;
   ownerName: string;
   ownerGithubLogin: string | null;
+  inviterName: string;
+  inviterGithubLogin: string | null;
   expectedGithubLogin: string | null;
+  expectedEmail: string | null;
+  role: "member" | "admin";
   note: string | null;
   expiresAt: number;
 }
@@ -529,6 +688,10 @@ export function lookupPendingInviteByCode(
         id: string;
         server_id: string;
         expected_github_login: string | null;
+        expected_email: string | null;
+        role: "member" | "admin";
+        created_by_user_id: string;
+        created_by_membership_generation: number | null;
         note: string | null;
         expires_at: number;
         accepted_at: number | null;
@@ -538,16 +701,20 @@ export function lookupPendingInviteByCode(
         owner_user_id: string;
         owner_name: string;
         owner_login: string | null;
+        inviter_name: string;
+        inviter_login: string | null;
         server_revoked_at: number | null;
       }
     | undefined
   >(
-    sql`SELECT si.id, si.server_id, si.expected_github_login, si.note, si.expires_at, si.accepted_at, si.revoked_at,
+    sql`SELECT si.id, si.server_id, si.expected_github_login, si.expected_email, si.role, si.created_by_user_id, si.created_by_membership_generation, si.note, si.expires_at, si.accepted_at, si.revoked_at,
                s.name AS server_name, s.subdomain, s.user_id AS owner_user_id, s.revoked_at AS server_revoked_at,
-               u.name AS owner_name, u.github_login AS owner_login
+               u.name AS owner_name, u.github_login AS owner_login,
+               inviter.name AS inviter_name, inviter.github_login AS inviter_login
         FROM server_invite si
         INNER JOIN server s ON s.id = si.server_id
         INNER JOIN user u ON u.id = s.user_id
+        INNER JOIN user inviter ON inviter.id = si.created_by_user_id
         WHERE si.code_hash = ${codeHash}
         LIMIT 1`,
   );
@@ -557,6 +724,8 @@ export function lookupPendingInviteByCode(
   }
 
   if (row.revoked_at !== null) return { kind: "revoked" };
+
+  if (!inviteCreatorIsAuthorized(db, row)) return { kind: "revoked" };
 
   if (row.accepted_at !== null) return { kind: "used" };
 
@@ -577,7 +746,11 @@ export function lookupPendingInviteByCode(
       ownerUserId: row.owner_user_id,
       ownerName: row.owner_name,
       ownerGithubLogin: row.owner_login,
+      inviterName: row.inviter_name,
+      inviterGithubLogin: row.inviter_login,
       expectedGithubLogin: row.expected_github_login,
+      expectedEmail: row.expected_email,
+      role: row.role,
       note: row.note,
       expiresAt: row.expires_at,
     },
@@ -585,7 +758,12 @@ export function lookupPendingInviteByCode(
 }
 
 export type AcceptInviteResult =
-  | { ok: true; serverId: string; subdomain: string }
+  | {
+      ok: true;
+      serverId: string;
+      subdomain: string;
+      membershipGeneration: number;
+    }
   | {
       ok: false;
       error:
@@ -594,12 +772,15 @@ export type AcceptInviteResult =
         | "expired"
         | "already-used"
         | "wrong-github-account"
+        | "email-verification-required"
+        | "stale-invite"
         | "already-owner"
         | "already-member"
         | "invalid-handle"
         | "handle-taken";
       serverName?: string;
       expectedGithubLogin?: string | null;
+      expectedEmail?: string;
       subdomain?: string;
     };
 
@@ -625,6 +806,11 @@ export function acceptServerInviteAtomic(
           id: string;
           server_id: string;
           expected_github_login: string | null;
+          expected_email: string | null;
+          role: "member" | "admin";
+          created_at: number;
+          created_by_user_id: string;
+          created_by_membership_generation: number | null;
           expires_at: number;
           accepted_at: number | null;
           revoked_at: number | null;
@@ -635,7 +821,7 @@ export function acceptServerInviteAtomic(
         }
       | undefined
     >(
-      sql`SELECT si.id, si.server_id, si.expected_github_login, si.expires_at, si.accepted_at, si.revoked_at,
+      sql`SELECT si.id, si.server_id, si.expected_github_login, si.expected_email, si.role, si.created_at, si.created_by_user_id, si.created_by_membership_generation, si.expires_at, si.accepted_at, si.revoked_at,
                  s.name AS server_name, s.subdomain, s.user_id AS owner_user_id, s.revoked_at AS server_revoked_at
           FROM server_invite si
           INNER JOIN server s ON s.id = si.server_id
@@ -648,6 +834,13 @@ export function acceptServerInviteAtomic(
     }
 
     if (existing.revoked_at !== null) {
+      return { ok: false, error: "revoked" };
+    }
+
+    if (
+      isUserBlocked(tx, input.userId) ||
+      !inviteCreatorIsAuthorized(tx, existing)
+    ) {
       return { ok: false, error: "revoked" };
     }
 
@@ -667,6 +860,19 @@ export function acceptServerInviteAtomic(
       return { ok: false, error: "expired" };
     }
 
+    const priorMembership = tx.get<
+      { revoked_at: number | null; membership_generation: number } | undefined
+    >(
+      sql`SELECT revoked_at, membership_generation FROM server_member WHERE server_id = ${existing.server_id} AND user_id = ${input.userId}`,
+    );
+
+    if (
+      priorMembership?.revoked_at != null &&
+      existing.created_at <= priorMembership.revoked_at
+    ) {
+      return { ok: false, error: "stale-invite" };
+    }
+
     if (isActiveServerMember(tx, existing.server_id, input.userId)) {
       return {
         ok: false,
@@ -680,6 +886,18 @@ export function acceptServerInviteAtomic(
       existing.server_name.trim() !== "default"
         ? existing.server_name.trim()
         : existing.subdomain;
+
+    if (
+      existing.expected_email !== null &&
+      !hasVerifiedInviteEmail(tx, input.userId, existing.expected_email)
+    ) {
+      return {
+        ok: false,
+        error: "email-verification-required",
+        expectedEmail: existing.expected_email,
+        serverName: serverLabel,
+      };
+    }
 
     if (
       existing.expected_github_login !== null &&
@@ -742,22 +960,29 @@ export function acceptServerInviteAtomic(
       input.githubLogin ||
       handleCheck.handle;
 
+    const membershipGeneration = Math.max(
+      input.now,
+      (priorMembership?.membership_generation ?? 0) + 1,
+    );
+
     tx.run(
-      sql`INSERT INTO server_member (server_id, user_id, role, invited_by_user_id, display_name, handle, joined_at, revoked_at)
-          VALUES (${updated.server_id}, ${input.userId}, 'member', ${updated.created_by_user_id}, ${cleanDisplayName}, ${handleCheck.handle}, ${input.now}, NULL)
+      sql`INSERT INTO server_member (server_id, user_id, role, invited_by_user_id, display_name, handle, joined_at, revoked_at, membership_generation)
+          VALUES (${updated.server_id}, ${input.userId}, ${existing.role}, ${updated.created_by_user_id}, ${cleanDisplayName}, ${handleCheck.handle}, ${input.now}, NULL, ${membershipGeneration})
           ON CONFLICT(server_id, user_id) DO UPDATE SET
             revoked_at = NULL,
             role = excluded.role,
             invited_by_user_id = excluded.invited_by_user_id,
             display_name = excluded.display_name,
             handle = excluded.handle,
-            joined_at = excluded.joined_at`,
+            joined_at = excluded.joined_at,
+            membership_generation = excluded.membership_generation`,
     );
 
     return {
       ok: true,
       serverId: updated.server_id,
       subdomain: existing.subdomain,
+      membershipGeneration,
     };
   });
 }
@@ -783,6 +1008,8 @@ export function revokeServerInvite(
 export interface RevokedMemberResult {
   revoked: boolean;
   revokedMachineIds: string[];
+  membershipGeneration?: number;
+  error?: "membership-changed";
 }
 
 export function updateServerMemberRole(
@@ -790,11 +1017,31 @@ export function updateServerMemberRole(
   serverId: string,
   userId: string,
   role: "member" | "admin",
-): boolean {
-  return (
-    db.run(sql`UPDATE server_member SET role = ${role} WHERE server_id = ${serverId}
-    AND user_id = ${userId} AND revoked_at IS NULL`).changes === 1
+  expectedMembershipGeneration: number,
+  now: number,
+):
+  | { ok: true; membershipGeneration: number }
+  | { ok: false; error: "not-found" | "membership-changed" } {
+  const member = db.get<
+    { membership_generation: number; role: string } | undefined
+  >(
+    sql`SELECT membership_generation, role FROM server_member WHERE server_id = ${serverId} AND user_id = ${userId} AND revoked_at IS NULL`,
   );
+
+  if (member === undefined) return { ok: false, error: "not-found" };
+
+  if (member.membership_generation !== expectedMembershipGeneration)
+    return { ok: false, error: "membership-changed" };
+  db.run(
+    sql`UPDATE server_member SET role = ${role} WHERE server_id = ${serverId} AND user_id = ${userId} AND revoked_at IS NULL`,
+  );
+
+  if (member.role !== role)
+    db.run(
+      sql`UPDATE server_invite SET revoked_at = ${now} WHERE server_id = ${serverId} AND created_by_user_id = ${userId} AND accepted_at IS NULL AND revoked_at IS NULL`,
+    );
+
+  return { ok: true, membershipGeneration: member.membership_generation };
 }
 
 export function revokeServerMember(
@@ -802,21 +1049,55 @@ export function revokeServerMember(
   serverId: string,
   userId: string,
   now: number,
-  memberOnly = false,
+  expectedMembershipGeneration: number,
 ): RevokedMemberResult {
   return db.transaction((tx) => {
+    const member = tx.get<
+      { membership_generation: number; revoked_at: number | null } | undefined
+    >(
+      sql`SELECT membership_generation, revoked_at FROM server_member WHERE server_id = ${serverId} AND user_id = ${userId}`,
+    );
+
+    if (member === undefined) return { revoked: false, revokedMachineIds: [] };
+
+    if (member.membership_generation !== expectedMembershipGeneration)
+      return {
+        revoked: false,
+        revokedMachineIds: [],
+        error: "membership-changed",
+      };
+
     const memberChanges = tx.run(
       sql`UPDATE server_member
           SET revoked_at = ${now}
           WHERE server_id = ${serverId}
             AND user_id = ${userId}
-            AND (${memberOnly ? 1 : 0} = 0 OR role = 'member')
             AND revoked_at IS NULL`,
     ).changes;
 
     if (memberChanges === 0) {
-      return { revoked: false, revokedMachineIds: [] };
+      const revokedMachines = tx.all<{
+        id: string;
+      }>(sql`SELECT m.id FROM machine m
+        INNER JOIN relay_machine_server rms ON rms.machine_id = m.id
+        WHERE rms.server_id = ${serverId} AND m.user_id = ${userId}
+          AND m.revoked_at = ${member.revoked_at}`);
+
+      return {
+        revoked: true,
+        revokedMachineIds: revokedMachines.map((machine) => machine.id),
+        membershipGeneration: member.membership_generation,
+      };
     }
+
+    tx.run(sql`UPDATE server_invite SET revoked_at = ${now}
+      WHERE server_id = ${serverId} AND accepted_at IS NULL AND revoked_at IS NULL
+      AND (created_by_user_id = ${userId}
+        OR LOWER(expected_github_login) IN (SELECT LOWER(github_login) FROM user WHERE id = ${userId})
+        OR expected_email IN (SELECT email FROM verified_email WHERE user_id = ${userId}))`);
+    tx.run(
+      sql`DELETE FROM connect_code WHERE server_id = ${serverId} AND user_id = ${userId} AND purpose = 'machine-pair' AND consumed_at IS NULL`,
+    );
 
     const machines = tx.all<{ id: string }>(
       sql`SELECT m.id
@@ -837,7 +1118,11 @@ export function revokeServerMember(
       if (updated > 0) revokedMachineIds.push(row.id);
     }
 
-    return { revoked: true, revokedMachineIds };
+    return {
+      revoked: true,
+      revokedMachineIds,
+      membershipGeneration: member.membership_generation,
+    };
   });
 }
 

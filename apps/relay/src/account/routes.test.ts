@@ -783,9 +783,25 @@ describe("workflow distribution", () => {
     skills: [],
   });
 
-  it("refuses new workflow links for a signed-in account", async () => {
+  async function verifiedOwner() {
     const owner = browser();
     await signIn(owner);
+    const user = database.db.get<{ id: string }>(sql`SELECT id FROM user`);
+
+    if (!user) throw new Error("Expected the signed-in fixture owner.");
+    const email = "owner@example.com";
+    database.db.run(
+      sql`UPDATE user SET email = ${email}, email_verified = 1 WHERE id = ${user.id}`,
+    );
+    database.db.run(
+      sql`INSERT INTO verified_email (user_id, email, verified_at, source) VALUES (${user.id}, ${email}, ${Date.now()}, 'email-otp')`,
+    );
+
+    return owner;
+  }
+
+  it("refuses new workflow links for a signed-in account", async () => {
+    const owner = await verifiedOwner();
     const origin = { origin: APP_URL };
     const form = new FormData();
     form.set("file", new File([file], "workflow.omnyoworkflow"));
@@ -815,8 +831,7 @@ describe("workflow distribution", () => {
   });
 
   it("serves and revokes a legacy link without disclosing its ID in logs", async () => {
-    const owner = browser();
-    await signIn(owner);
+    const owner = await verifiedOwner();
     const user = database.db.get<{ id: string }>(sql`SELECT id FROM user`);
 
     if (!user) throw new Error("Expected the signed-in fixture owner.");

@@ -30,6 +30,7 @@ import {
 } from "../reserved-labels.js";
 import { deviceBelongsToServer } from "../gate/resolve.js";
 import { isAccountSuspended } from "../user-blocks.js";
+import type { RelayDb } from "../db.js";
 import {
   MACHINE_CREDENTIAL_PREFIX,
   SERVER_CREDENTIAL_PREFIX,
@@ -39,7 +40,11 @@ import {
 
 export type AccountRevocation =
   | { kind: "machine"; id: string; userId: string }
-  | { kind: "server-member"; serverId: string; userId: string }
+  | {
+      kind: "server-member";
+      serverId: string;
+      userId: string;
+    }
   | {
       kind: "server";
       id: string;
@@ -52,22 +57,33 @@ export interface Deps {
   appUrl: string;
   serverUrlTemplate: string;
   allowedGitHubUserIds?: ReadonlySet<string> | null | undefined;
+  allowedEmails?: ReadonlySet<string> | null | undefined;
   closeTunnel: (routingKey: string) => Promise<void>;
   recordRevocation: (revocation: AccountRevocation) => void | Promise<void>;
   tunnelConnected: TunnelConnectedLookup | null;
 }
 
 async function isAllowedToCreateServer(
-  deps: Pick<Deps, "db" | "allowedGitHubUserIds">,
+  deps: Pick<Deps, "db" | "allowedGitHubUserIds" | "allowedEmails">,
   userId: string,
 ): Promise<boolean> {
-  if (deps.allowedGitHubUserIds == null) return true;
+  if (deps.allowedGitHubUserIds == null && deps.allowedEmails == null)
+    return true;
 
   const row = await deps.db.get<{ githubId: string } | undefined>(
     sql`SELECT account_id AS githubId FROM account WHERE user_id = ${userId} AND provider_id = 'github' ORDER BY created_at LIMIT 1`,
   );
 
-  return row !== undefined && deps.allowedGitHubUserIds.has(row.githubId);
+  if (row !== undefined && deps.allowedGitHubUserIds?.has(row.githubId))
+    return true;
+
+  if (deps.allowedEmails == null) return false;
+
+  const emails = await deps.db.all<{ email: string }>(
+    sql`SELECT email FROM verified_email WHERE user_id = ${userId}`,
+  );
+
+  return emails.some((proof) => deps.allowedEmails?.has(proof.email));
 }
 
 export function resolveServerUrlTemplate(
@@ -1127,56 +1143,64 @@ async function createMachineCode(
   };
 }
 
-export async function createMachineCodeForMember(
-  deps: Deps,
+/** Caller holds the membership transaction and rechecks the acting user's role. */
+export function createMachineCodeForMemberAtomic(
+  deps: { db: Pick<RelayDb, "get" | "run">; serverUrlTemplate: string },
   srv: { id: string; userId: string; subdomain: string },
   targetUserId: string,
-): Promise<
+  now = Date.now(),
+):
   | { code: string; expiresInMs: number; serverUrl: string }
-  | { error: string; status: number }
-> {
-  const { db, serverUrlTemplate } = deps;
+  | { error: string; status: number } {
+  const { db } = deps;
 
-  if (await isAccountSuspended(db, targetUserId)) {
-    return { error: "suspended", status: 403 };
-  }
+  const blocked = db.get(
+    sql`SELECT 1 FROM relay_suspension WHERE user_id = ${targetUserId} OR github_id IN (SELECT account_id FROM account WHERE user_id = ${targetUserId} AND provider_id = 'github') LIMIT 1`,
+  );
 
-  const memberRow =
-    targetUserId === srv.userId
-      ? { present: 1 }
-      : await db.get<{ present: number } | undefined>(
-          sql`SELECT 1 AS present FROM server_member WHERE server_id = ${srv.id} AND user_id = ${targetUserId} AND revoked_at IS NULL LIMIT 1`,
-        );
-
-  if (memberRow === undefined) {
-    return { error: "not-a-member", status: 403 };
-  }
-
-  if (!(await hasMachineCapacity(db, targetUserId))) {
-    return { error: "machine-limit", status: 409 };
-  }
-
-  if (!(await hasMachineCodeCapacity(db, targetUserId))) {
-    return { error: "too-many-codes", status: 429 };
-  }
+  if (blocked) return { error: "suspended", status: 403 };
 
   if (
-    !(await hasPairingAllowance(db, targetUserId)) ||
-    !(await serverHasPairingAllowance(db, srv.id))
-  ) {
-    return { error: "pairing-limit", status: 429 };
-  }
+    targetUserId !== srv.userId &&
+    !db.get(
+      sql`SELECT 1 FROM server_member WHERE server_id = ${srv.id} AND user_id = ${targetUserId} AND revoked_at IS NULL LIMIT 1`,
+    )
+  )
+    return { error: "not-a-member", status: 403 };
 
-  const code = await insertConnectCode(db, {
-    userId: targetUserId,
-    serverId: srv.id,
-    purpose: "machine-pair",
-  });
+  const counts = db.get<{
+    machines: number;
+    codes: number;
+    pairings: number;
+    serverPairings: number;
+  }>(sql`SELECT
+    (SELECT COUNT(*) FROM machine WHERE user_id = ${targetUserId} AND revoked_at IS NULL) AS machines,
+    (SELECT COUNT(*) FROM connect_code WHERE user_id = ${targetUserId} AND purpose = 'machine-pair' AND consumed_at IS NULL AND expires_at > ${now}) AS codes,
+    (SELECT COUNT(*) FROM machine WHERE user_id = ${targetUserId} AND created_at > ${now - DAY_MS}) AS pairings,
+    ((SELECT COUNT(*) FROM relay_machine_server WHERE server_id = ${srv.id} AND created_at > ${now - DAY_MS}) + (SELECT COUNT(*) FROM connect_code WHERE server_id = ${srv.id} AND purpose = 'machine-pair' AND consumed_at IS NULL AND expires_at > ${now})) AS serverPairings`);
+
+  if (!counts) throw new Error("Pairing capacity could not be checked");
+
+  if (counts.machines >= MAX_MACHINES_PER_USER)
+    return { error: "machine-limit", status: 409 };
+
+  if (counts.codes >= MAX_PENDING_MACHINE_CODES)
+    return { error: "too-many-codes", status: 429 };
+
+  if (
+    counts.pairings >= MAX_DEVICE_PAIRINGS_PER_DAY ||
+    counts.serverPairings >= MAX_DEVICE_PAIRINGS_PER_SERVER_PER_DAY
+  )
+    return { error: "pairing-limit", status: 429 };
+  const code = generateConnectCode();
+  db.run(
+    sql`INSERT INTO connect_code (code,user_id,server_id,purpose,expires_at,created_at) VALUES (${code},${targetUserId},${srv.id},'machine-pair',${now + CONNECT_CODE_TTL_MS},${now})`,
+  );
 
   return {
     code,
     expiresInMs: CONNECT_CODE_TTL_MS,
-    serverUrl: serverUrlForLabel(srv.subdomain, serverUrlTemplate),
+    serverUrl: serverUrlForLabel(srv.subdomain, deps.serverUrlTemplate),
   };
 }
 

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { inspect } from "node:util";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ import {
   parseSetCookie,
 } from "../../test/github-oauth-stub.js";
 import { createRelayAuth } from "./index.js";
+import { createLocalEmailSender } from "./mailwerk.js";
 import type { RelayAuthService } from "./auth-service.js";
 import {
   AUTH_LIBRARY_LOG_EVENT,
@@ -143,6 +145,144 @@ function storedEmail(githubId: number): string | null {
 }
 
 describe("a GitHub email never blocks sign-up or sign-in", () => {
+  it("keeps the original GitHub identity and verified real email after a login rename", async () => {
+    const sender = createLocalEmailSender();
+    service = createRelayAuth(
+      {
+        appUrl: APP_URL,
+        betterAuthSecret: randomBytes(32).toString("hex"),
+        github: {
+          clientId: "relay-sign-in-client",
+          clientSecret: "relay-sign-in-oauth",
+          openSignUp: true,
+        },
+      },
+      database,
+      { emailSender: sender },
+    ).service;
+    const first = await signInAs(FIRST);
+    const cookie = sessionCookieOf(first);
+
+    if (!cookie || !service.emailChallenge)
+      throw new Error("No signed-in challenge");
+    const current = await service.resolveSession(headers(cookie));
+
+    if (!current) throw new Error("No signed-in user");
+    await service.emailChallenge.start({
+      userId: current.user.id,
+      email: "person@example.com",
+      headers: headers(cookie),
+    });
+    const mail = sender.messages.at(-1);
+
+    if (!mail || !("code" in mail)) throw new Error("No email code");
+    await service.emailChallenge.verify({
+      userId: current.user.id,
+      email: "person@example.com",
+      code: mail.code,
+      headers: headers(cookie),
+    });
+    const returning = await signInAs({ ...FIRST, login: "sawyer-renamed" });
+    expect(userIdForGitHubId(FIRST.id)).toBe(current.user.id);
+    expect(storedEmail(FIRST.id)).toBe("person@example.com");
+    expect(
+      (
+        await service.resolveSession(
+          headers(sessionCookieOf(returning) ?? undefined),
+        )
+      )?.user.githubLogin,
+    ).toBe("sawyer-renamed");
+  });
+  it("links a non-allowlisted GitHub identity only through an authenticated explicit flow", async () => {
+    const sender = createLocalEmailSender();
+    service = createRelayAuth(
+      {
+        appUrl: APP_URL,
+        betterAuthSecret: randomBytes(32).toString("hex"),
+        github: {
+          clientId: "relay-sign-in-client",
+          clientSecret: "relay-sign-in-oauth",
+          allowedUserIds: [],
+        },
+        allowedEmails: ["person@example.com"],
+      },
+      database,
+      { emailSender: sender },
+    ).service;
+
+    const post = (path: string, body: unknown, cookie?: string) =>
+      service.handler(
+        new Request(`${APP_URL}/api/auth${path}`, {
+          method: "POST",
+          headers: {
+            ...Object.fromEntries(headers(cookie)),
+            origin: APP_URL,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    expect(
+      (
+        await post("/email-otp/send-verification-otp", {
+          email: "person@example.com",
+          type: "sign-in",
+        })
+      ).status,
+    ).toBe(200);
+    const mail = sender.messages.at(-1);
+
+    if (!mail || !("code" in mail)) throw new Error("No email code");
+
+    const signedIn = await post("/sign-in/email-otp", {
+      email: "person@example.com",
+      otp: mail.code,
+    });
+
+    const cookie = sessionCookieOf(signedIn);
+
+    if (!cookie) throw new Error("No email session");
+    const current = await service.resolveSession(headers(cookie));
+
+    const started = await post(
+      "/link-social",
+      { provider: "github", callbackURL: "/dashboard" },
+      cookie,
+    );
+
+    expect(started.status).toBe(200);
+    const body: unknown = await started.json();
+
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("url" in body) ||
+      typeof body.url !== "string"
+    )
+      throw new Error("No OAuth URL");
+    const state = new URL(body.url).searchParams.get("state");
+
+    const stateCookies = started.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+
+    const linked = await service.handler(
+      new Request(
+        `${APP_URL}/api/auth/callback/github?code=${github.issueCode()}&state=${state}`,
+        { headers: headers(`${cookie}; ${stateCookies}`) },
+      ),
+    );
+
+    expect(
+      new URL(linked.headers.get("location") ?? "", APP_URL).pathname,
+    ).toBe("/dashboard");
+    expect(userIdForGitHubId(FIRST.id)).toBe(current?.user.id);
+    const returning = await signInAs(FIRST);
+    expect(sessionCookieOf(returning)).not.toBeNull();
+    expect(storedEmail(FIRST.id)).toBe("person@example.com");
+  });
   it("lets a second GitHub account sign up although another user reported the same email", async () => {
     expect((await signInAs(FIRST)).status).toBe(302);
 

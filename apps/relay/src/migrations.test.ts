@@ -47,9 +47,13 @@ const RELAY_LOCAL_TAGS = [
   "0007_relay_workflow_share",
   "0008_relay_server_team",
   "0009_relay_admin_role",
+  "0010_relay_membership_identity",
 ];
 
 const RELAY_TABLES = [
+  "mailwerk_contact",
+  "mailwerk_delivery",
+  "relay_email_challenge",
   "relay_egress_month",
   "relay_machine_server",
   "relay_retired_label",
@@ -57,6 +61,7 @@ const RELAY_TABLES = [
   "relay_workflow_share",
   "server_invite",
   "server_member",
+  "verified_email",
 ];
 
 const LEDGER_TABLES = [
