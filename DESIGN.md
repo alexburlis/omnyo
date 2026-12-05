@@ -261,3 +261,8 @@ Secondary text uses `text-muted-foreground` or `text-subtle-foreground` at
 full strength. Opacity modifiers on text tokens (`text-subtle-foreground/75`)
 fall below the WCAG AA floor and are not used for text; they remain fine on
 icons, which need 3:1.
+
+## Transactional email
+
+Omnyo's transactional email surface (`mailwerk/projects/omnyo/`) consumes
+the brand and surface palette defined above via Mailwerk's shared shell.
