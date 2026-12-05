@@ -9,11 +9,14 @@ export function AttentionInbox() {
 
   return (
     <Page
-      crumbs={[
-        { label: "State machines", route: { screen: "list" } },
-        { label: "Needs you", route: null },
-      ]}
+      back={{ label: "All state machines", route: { screen: "list" } }}
       title="Needs you"
+      meta={
+        attention.data === undefined || items.length === 0
+          ? undefined
+          : `${items.length} ${items.length === 1 ? "item" : "items"}, oldest first`
+      }
+      width="narrow"
     >
       {attention.error !== null ? (
         <ErrorAlert error={attention.error} onRetry={attention.refetch} />

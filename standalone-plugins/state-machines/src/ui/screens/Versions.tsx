@@ -24,7 +24,7 @@ import {
   useNow,
 } from "../primitives.js";
 import type { Selection } from "../routes.js";
-import { FloatingPanel, MachineTabs, Page, useGo } from "../shell.js";
+import { FloatingPanel, MachineTabs, Page, PublishedChip, useGo } from "../shell.js";
 
 const NOOP = () => undefined;
 
@@ -38,67 +38,81 @@ export function VersionList({ machineId }: { machineId: string }) {
 
   return (
     <Page
-      crumbs={[
-        { label: "State machines", route: { screen: "list" } },
-        { label: machine?.name ?? "Machine", route: { screen: "machine", machineId } },
-        { label: "Versions", route: null },
-      ]}
+      back={{ label: "All state machines", route: { screen: "list" } }}
       title={machine?.name ?? "Versions"}
+      titleExtra={
+        machine === undefined ? undefined : (
+          <PublishedChip versionNumber={machine.latestVersionNumber} />
+        )
+      }
       tabs={<MachineTabs machineId={machineId} active="versions" />}
     >
-      <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">
+      <p className="stm-page-lede">
         Each publish saves an unchangeable version. Instances keep the version they started with.
       </p>
       {versions.error === null ? null : (
         <ErrorAlert error={versions.error} onRetry={versions.refetch} />
       )}
       {versions.data === undefined && versions.error === null ? (
-        <Skeleton rows={3} height={36} />
+        <Skeleton rows={3} height={48} />
       ) : null}
       {versions.data !== undefined && versions.data.length === 0 ? (
         <EmptyState title="Not published yet" body="Publish the draft to create v1." />
       ) : null}
       {sorted.length > 0 ? (
-        <table className="stm-table">
-          <thead>
-            <tr>
-              <th scope="col">Version</th>
-              <th scope="col">Published</th>
-              <th scope="col" className="stm-hide-compact">
-                Note
-              </th>
-              <th scope="col">Instances</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((version, index) => (
-              <tr key={version.versionId} className="stm-table-row">
-                <td>
-                  <button
-                    type="button"
-                    className="stm-row-link"
-                    onClick={() =>
-                      go({
-                        screen: "version",
-                        machineId,
-                        versionId: version.versionId,
-                        compareWith: null,
-                        selection: null,
-                      })
-                    }
-                  >
-                    v{version.number} {index === 0 ? <Chip tone="success">Latest</Chip> : null}
-                  </button>
-                </td>
-                <td className="text-muted-foreground">
-                  <TimeAgo at={version.publishedAt} now={now} />
-                </td>
-                <td className="stm-hide-compact">{version.note}</td>
-                <td>{version.instanceCount}</td>
+        <div className="stm-table-frame">
+          <table className="stm-table">
+            <thead>
+              <tr>
+                <th scope="col">Version</th>
+                <th scope="col">Published</th>
+                <th scope="col" className="stm-hide-compact">
+                  Note
+                </th>
+                <th scope="col" className="stm-table-end">
+                  Instances
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sorted.map((version, index) => (
+                <tr key={version.versionId} className="stm-table-row">
+                  <td className="stm-table-primary">
+                    <button
+                      type="button"
+                      className="stm-row-link stm-row-link--inline"
+                      onClick={() =>
+                        go({
+                          screen: "version",
+                          machineId,
+                          versionId: version.versionId,
+                          compareWith: null,
+                          selection: null,
+                        })
+                      }
+                    >
+                      <span className="stm-row-title">v{version.number}</span>
+                      {index === 0 ? <Chip tone="success">Latest</Chip> : null}
+                    </button>
+                  </td>
+                  <td className="text-muted-foreground">
+                    <TimeAgo at={version.publishedAt} now={now} />
+                  </td>
+                  <td className="stm-hide-compact">
+                    {version.note.length > 0 ? (
+                      <span className="stm-row-sub" title={version.note}>
+                        {version.note}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td className="stm-table-end tabular-nums">{version.instanceCount}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </Page>
   );
@@ -258,16 +272,14 @@ export function VersionScreen({
     }
   };
 
-  const crumbs = [
-    { label: "State machines", route: { screen: "list" as const } },
-    { label: machine?.name ?? "Machine", route: { screen: "machine" as const, machineId } },
-    { label: "Versions", route: { screen: "versions" as const, machineId } },
-    { label: version.data === undefined ? "Version" : `v${version.data.number}`, route: null },
-  ];
+  const back = {
+    label: machine === undefined ? "Back to the machine" : `Back to ${machine.name}`,
+    route: { screen: "machine" as const, machineId },
+  };
 
   if (version.data === undefined)
     return (
-      <Page crumbs={crumbs} title="Version">
+      <Page back={back} title="Version">
         {version.error === null ? (
           <Skeleton rows={4} height={48} />
         ) : (
@@ -295,14 +307,23 @@ export function VersionScreen({
   return (
     <Page
       flush
-      crumbs={crumbs}
-      title={`v${version.data.number}`}
-      tabs={<MachineTabs machineId={machineId} active="versions" />}
-      titleExtra={
-        <span className="m-0 text-sm text-muted-foreground">
-          published {new Date(version.data.publishedAt).toLocaleDateString()}
+      back={back}
+      title={machine?.name ?? `v${version.data.number}`}
+      titleExtra={<Chip tone="selected">v{version.data.number}</Chip>}
+      meta={
+        <span className="stm-meta-row">
+          <span>Published {new Date(version.data.publishedAt).toLocaleDateString()}</span>
+          {version.data.note.length > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="stm-meta-truncate" title={version.data.note}>
+                {version.data.note}
+              </span>
+            </>
+          ) : null}
         </span>
       }
+      tabs={<MachineTabs machineId={machineId} active="versions" />}
       actions={
         <>
           <label className="sr-only" htmlFor="stm-compare">
@@ -310,7 +331,7 @@ export function VersionScreen({
           </label>
           <select
             id="stm-compare"
-            className="stm-input stm-input--short"
+            className="stm-input stm-input--short stm-compare-select"
             value={compareWith ?? ""}
             onChange={(event) =>
               go({
@@ -337,37 +358,34 @@ export function VersionScreen({
       }
       banner={
         removed.length > 0 ? (
-          <p className="m-0 text-sm text-[var(--diff-removed)]">
+          <p className="stm-diff-removed-note">
             Removed since the compared version: {removed.join(", ")}
           </p>
         ) : undefined
       }
     >
-      {version.data.note.length > 0 ? (
-        <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">{version.data.note}</p>
-      ) : null}
-      <div className="relative flex gap-4 flex-1 min-h-0">
-        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
-          <Canvas
-            definition={definition}
-            mode="readonly"
-            label={`v${version.data.number}`}
-            selection={selection}
-            onSelect={select}
-            diff={diff}
-            occludeRight={selection !== null}
-          />
-        </div>
+      <div className="stm-stage">
+        <Canvas
+          definition={definition}
+          mode="readonly"
+          label={`v${version.data.number}`}
+          selection={selection}
+          onSelect={select}
+          diff={diff}
+          occludeRight={selection !== null}
+        />
         {state === undefined && edge === undefined ? null : (
-          <FloatingPanel label="Inspector" flushTop onClose={() => select(null)}>
+          <FloatingPanel label="Inspector" onClose={() => select(null)}>
             {state !== undefined ? (
               <StateInspector
+                key={state.id}
                 state={state}
                 stateIndex={stateIndex}
                 editable={false}
                 published
                 isInitial={definition.initialStateId === state.id}
                 problems={[]}
+                definition={definition}
                 outgoing={definition.transitions.filter((item) => item.from === state.id)}
                 incoming={definition.transitions.filter((item) => item.to === state.id)}
                 edgeLabels={definition.layout.edgeLabels}
@@ -384,6 +402,7 @@ export function VersionScreen({
             ) : null}
             {edge !== undefined ? (
               <TransitionInspector
+                key={edge.id}
                 edge={edge}
                 index={edgeIndex}
                 states={definition.states}

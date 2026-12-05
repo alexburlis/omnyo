@@ -51,6 +51,13 @@ export function Chip({
   return <span className={`stm-chip stm-chip--${tone}`}>{children}</span>;
 }
 
+export type RunTone = "live" | "attention" | "failed" | "paused" | "ended";
+
+/** A small status dot in the live status colour language (see the spec's section 1). */
+export function StatusDot({ tone }: { tone: RunTone }) {
+  return <span className={`stm-status-dot stm-status-dot--${tone}`} aria-hidden="true" />;
+}
+
 export function Button({
   children,
   onClick,

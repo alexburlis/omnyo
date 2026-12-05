@@ -3,6 +3,7 @@ import {
   experimental_useAppNavigate,
   useRealtimeConnectionState,
 } from "@omnyo/plugin-sdk/app";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import {
   createContext,
   type ReactNode,
@@ -13,8 +14,9 @@ import {
   useState,
 } from "react";
 
+import type { Lifecycle, Phase } from "./data/contract.js";
 import { useQueryStore } from "./data/query.js";
-import { formatClock } from "./primitives.js";
+import { Chip, formatClock, type RunTone } from "./primitives.js";
 import { formatRoute, PANEL_PATH, type Route } from "./routes.js";
 
 export type Go = (route: Route, options?: { replace?: boolean }) => void;
@@ -99,10 +101,7 @@ export function MachineTabs({ machineId, active }: { machineId: string; active: 
   ];
 
   return (
-    <nav
-      className="flex gap-1 border-b border-border overflow-x-auto"
-      aria-label="Machine sections"
-    >
+    <nav className="stm-tabs-nav" aria-label="Machine sections">
       {tabs.map((tab) => (
         <button
           key={tab.key}
@@ -118,60 +117,115 @@ export function MachineTabs({ machineId, active }: { machineId: string; active: 
   );
 }
 
-export function FloatingPanel({
-  label,
-  onClose,
-  flushTop = false,
-  children,
-}: {
-  label: string;
-  onClose(): void;
-  flushTop?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <aside
-      className={`stm-floating-panel${flushTop ? " stm-floating-panel--flush-top" : ""}`}
-      aria-label={label}
-    >
-      <button
-        type="button"
-        className="stm-tool stm-floating-close"
-        aria-label={`Close ${label.toLowerCase()}`}
-        onClick={onClose}
-      >
-        <Icon name="X" fallback="CircleX" aria-hidden />
-      </button>
-      {children}
-    </aside>
+/** Maps a run's lifecycle and phase onto the live status colour language. */
+export function runTone(lifecycle: Lifecycle, phase: Phase | null): RunTone {
+  if (phase === "needs-person" || phase === "uncertain") return "attention";
+
+  switch (lifecycle) {
+    case "running":
+    case "stopping":
+      return "live";
+    case "paused":
+      return "paused";
+    case "failed":
+      return "failed";
+    case "stopped":
+    case "completed":
+      return "ended";
+  }
+}
+
+/** The "Published vN" / "Not published" chip every machine-section header shows. */
+export function PublishedChip({ versionNumber }: { versionNumber: number | null }) {
+  return versionNumber === null ? (
+    <Chip>Not published</Chip>
+  ) : (
+    <Chip tone="success">Published v{versionNumber}</Chip>
   );
 }
 
-export interface Crumb {
-  label: string;
-  route: Route | null;
+/** Graph · Outline · Activity: how the page body shows the machine. */
+export function ViewSwitch<View extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: View;
+  options: readonly { value: NoInfer<View>; label: string; ariaLabel?: string }[];
+  onChange(next: NoInfer<View>): void;
+}) {
+  return (
+    <SegmentedControl
+      className="stm-view-switch"
+      size="sm"
+      ariaLabel="View"
+      value={value}
+      onValueChange={onChange}
+      options={options}
+    />
+  );
 }
 
+/** The icon toggle that opens the docked details panel. */
+export function DetailsToggle({
+  label,
+  pressed,
+  onToggle,
+}: {
+  label: string;
+  pressed: boolean;
+  onToggle(): void;
+}) {
+  return (
+    <button
+      type="button"
+      className="stm-icon-toggle"
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      onClick={onToggle}
+    >
+      <Icon name="PanelRight" fallback="Info" aria-hidden />
+    </button>
+  );
+}
+
+export { FloatingPanel } from "./panel.js";
+
+export interface BackLink {
+  label: string;
+  route: Route;
+}
+
+/**
+ * One slim header row: back chevron, title with its status and a quiet meta
+ * line, then section tabs, then view controls and actions. Flush pages fill
+ * the body with a canvas; the others scroll a centred column under the header.
+ */
 export function Page({
-  crumbs,
+  back,
   title,
   titleExtra,
-  actions,
-  statusLine,
-  banner,
+  meta,
   tabs,
+  views,
+  actions,
+  banner,
   children,
   flush = false,
+  width = "default",
 }: {
-  crumbs: Crumb[];
+  back?: BackLink;
   title: ReactNode;
   titleExtra?: ReactNode;
-  actions?: ReactNode;
-  statusLine?: ReactNode;
-  banner?: ReactNode;
+  meta?: ReactNode;
   tabs?: ReactNode;
+  views?: ReactNode;
+  actions?: ReactNode;
+  banner?: ReactNode;
   children: ReactNode;
   flush?: boolean;
+  width?: "default" | "narrow";
 }) {
   const go = useGo();
 
@@ -180,45 +234,50 @@ export function Page({
       className={`stm-page${flush ? " stm-page--flush" : ""}`}
       aria-labelledby="stm-page-title"
     >
-      {crumbs.length < 2 ? null : (
-        <nav className="stm-breadcrumb" aria-label="Breadcrumb">
-          <ol>
-            {crumbs.map((crumb, index) => (
-              <li key={`${crumb.label}:${index}`}>
-                {crumb.route === null || index === crumbs.length - 1 ? (
-                  <span aria-current={index === crumbs.length - 1 ? "page" : undefined}>
-                    {crumb.label}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="stm-link"
-                    onClick={() => crumb.route !== null && go(crumb.route)}
-                  >
-                    {crumb.label}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ol>
-        </nav>
-      )}
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <h1 id="stm-page-title" className="m-0 text-base font-semibold">
-            {title}
-          </h1>
-          {titleExtra}
+      <header className="stm-page-bar">
+        <div className="stm-page-bar-lead">
+          {back === undefined ? null : (
+            <button
+              type="button"
+              className="stm-back"
+              aria-label={back.label}
+              title={back.label}
+              onClick={() => go(back.route)}
+            >
+              <Icon name="ChevronLeft" fallback="ArrowLeft" aria-hidden />
+            </button>
+          )}
+          <div className="stm-page-heading">
+            <div className="stm-page-title-row">
+              <h1 id="stm-page-title" className="stm-page-title">
+                {title}
+              </h1>
+              {titleExtra}
+            </div>
+            {meta === undefined ? null : <div className="stm-page-meta">{meta}</div>}
+          </div>
         </div>
-        {actions === undefined ? null : (
-          <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+        {tabs === undefined ? null : <div className="stm-page-bar-tabs">{tabs}</div>}
+        {views === undefined && actions === undefined ? null : (
+          <div className="stm-page-bar-end">
+            {views}
+            {actions === undefined ? null : <div className="stm-page-bar-actions">{actions}</div>}
+          </div>
         )}
       </header>
-      {tabs}
-      {statusLine === undefined ? null : <div className="-mt-1">{statusLine}</div>}
-      <ReconnectBanner />
-      {banner}
-      <div className="stm-page-body">{children}</div>
+      <div className="stm-page-banners">
+        <ReconnectBanner />
+        {banner}
+      </div>
+      <div className="stm-page-body">
+        {flush ? (
+          children
+        ) : (
+          <div className={`stm-page-column${width === "narrow" ? " stm-page-column--narrow" : ""}`}>
+            {children}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -233,10 +292,7 @@ export function ReconnectBanner() {
   if (connection !== "reconnecting") return null;
 
   return (
-    <div
-      className="px-2.5 py-1.5 rounded-lg bg-surface-recessed text-xs text-muted-foreground"
-      role="status"
-    >
+    <div className="stm-reconnect" role="status">
       Reconnecting… Live status may be out of date.
       {lastUpdate === null ? "" : ` Last update ${formatClock(lastUpdate)}.`}
     </div>

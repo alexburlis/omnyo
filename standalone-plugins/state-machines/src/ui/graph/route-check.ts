@@ -60,8 +60,9 @@ function segments(points: readonly Point[]): [Point, Point][] {
 
 function samePath(a: readonly Point[], b: readonly Point[]): boolean {
   return (
-    a.length === b.length &&
-    a.every((point, index) => point.x === b[index]?.x && point.y === b[index]?.y)
+    a === b ||
+    (a.length === b.length &&
+      a.every((point, index) => point.x === b[index]?.x && point.y === b[index]?.y))
   );
 }
 
@@ -99,7 +100,12 @@ export function routeDiagnostics(
     sharedArrivals: [],
   };
 
+  // Each route's segments, worked out once: the checks below compare every pair.
+  const paths = edges.map((edge) => segments(edge.points));
+
   for (const [index, edge] of edges.entries()) {
+    const mine = paths[index] ?? [];
+
     for (const other of edges.slice(index + 1))
       if (boxesOverlap(edge.labelBox, other.labelBox, 0))
         result.labelOverlaps.push(`${edge.id}~${other.id}`);
@@ -107,10 +113,10 @@ export function routeDiagnostics(
     for (const [id, rect] of rects)
       if (boxesOverlap(edge.labelBox, rect, 0)) result.labelsOnNodes.push(`${edge.id}@${id}`);
 
-    for (const other of edges) {
+    for (const [at, other] of edges.entries()) {
       if (other === edge || samePath(other.points, edge.points)) continue;
 
-      if (segments(other.points).some(([a, b]) => segmentCrossesBox(a, b, edge.labelBox, 1)))
+      if (paths[at]?.some(([a, b]) => segmentCrossesBox(a, b, edge.labelBox, 1)))
         result.labelsOnForeignEdges.push(`${edge.id}/${other.id}`);
     }
 
@@ -119,16 +125,18 @@ export function routeDiagnostics(
     for (const [id, rect] of rects) {
       if (own.has(id)) continue;
 
-      if (segments(edge.points).some(([a, b]) => segmentCrossesBox(a, b, rect, 0)))
+      if (mine.some(([a, b]) => segmentCrossesBox(a, b, rect, 0)))
         result.pathsThroughNodes.push(`${edge.id}@${id}`);
     }
 
-    for (const other of edges.slice(index + 1)) {
-      if (samePath(other.points, edge.points)) continue;
+    for (let at = index + 1; at < edges.length; at += 1) {
+      const other = edges[at];
+      const theirs = paths[at];
 
-      const touching = segments(edge.points).some((a) =>
-        segments(other.points).some((b) => collinearOverlap(a, b) > 4),
-      );
+      if (other === undefined || theirs === undefined || samePath(other.points, edge.points))
+        continue;
+
+      const touching = mine.some((a) => theirs.some((b) => collinearOverlap(a, b) > 4));
 
       if (touching) result.coincidentRuns.push(`${edge.id}=${other.id}`);
 

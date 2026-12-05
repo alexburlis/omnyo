@@ -1,3 +1,4 @@
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 function FieldShell({
@@ -15,14 +16,14 @@ function FieldShell({
 }) {
   return (
     <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={id}>
+      <label className="stm-field-label" htmlFor={id}>
         {label}
       </label>
       {children}
       {error ? (
-        <p className="m-0 text-xs text-destructive-text">{error}</p>
+        <p className="stm-field-error">{error}</p>
       ) : hint === undefined ? null : (
-        <p className="m-0 text-xs text-muted-foreground">{hint}</p>
+        <p className="stm-field-hint">{hint}</p>
       )}
     </div>
   );
@@ -175,6 +176,11 @@ export function SelectField<Value extends string>({
   );
 }
 
+/**
+ * A single choice shown as a grouped vertical option list: one row per
+ * option, the chosen row tinted. Native radios keep keyboard and screen
+ * reader behaviour.
+ */
 export function RadioField<Value extends string>({
   label,
   value,
@@ -193,26 +199,31 @@ export function RadioField<Value extends string>({
   const name = useId();
 
   return (
-    <fieldset className="stm-field gap-1.5" disabled={disabled}>
-      <legend className="text-xs font-medium text-muted-foreground p-0">{label}</legend>
-      {options.map((option) => (
-        <label key={option.value} className="inline-flex items-center gap-1.5 text-sm">
-          <input
-            type="radio"
-            name={name}
-            value={option.value}
-            checked={value === option.value}
-            onChange={() => onChange(option.value)}
-          />
-          <span>
-            {option.label}
-            {option.hint === undefined ? null : (
-              <span className="text-muted-foreground text-xs"> · {option.hint}</span>
-            )}
-          </span>
-        </label>
-      ))}
-      {hint === undefined ? null : <p className="m-0 text-xs text-muted-foreground">{hint}</p>}
+    <fieldset className="stm-field" disabled={disabled}>
+      <legend className="stm-field-label">{label}</legend>
+      <div className="stm-option-list">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className={`stm-option${value === option.value ? " stm-option--selected" : ""}`}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
+            <span className="stm-option-text">
+              <span>{option.label}</span>
+              {option.hint === undefined ? null : (
+                <span className="stm-option-hint">{option.hint}</span>
+              )}
+            </span>
+          </label>
+        ))}
+      </div>
+      {hint === undefined ? null : <p className="stm-field-hint">{hint}</p>}
     </fieldset>
   );
 }
@@ -266,37 +277,110 @@ export function DurationField({
   );
 }
 
+/**
+ * One inspector section: a small heading and its content. Collapsible
+ * sections use a button heading (named by the title) with `aria-expanded`;
+ * the body unmounts while closed, so `aria-controls` is set only while open.
+ */
 export function Section({
   title,
   children,
   defaultOpen = true,
+  collapsible = true,
+  aside,
 }: {
   title: string;
   children: ReactNode;
   defaultOpen?: boolean;
+  collapsible?: boolean;
+  aside?: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const id = useId();
+  const expanded = !collapsible || open;
 
   return (
-    <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
-      <h3 className="m-0 text-sm font-medium">
-        <button
-          type="button"
-          className="stm-section-toggle"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {title}
-        </button>
-      </h3>
-      {open ? (
-        <div id={id} className="flex flex-col gap-3">
+    <section className="stm-insp-section">
+      <div className="stm-insp-section-head">
+        <h3 className="stm-insp-section-title">
+          {collapsible ? (
+            <button
+              type="button"
+              className="stm-section-toggle"
+              aria-expanded={open}
+              aria-controls={open ? id : undefined}
+              onClick={() => setOpen((value) => !value)}
+            >
+              <Icon
+                name="ChevronRight"
+                fallback="Circle"
+                aria-hidden
+                className="stm-section-chevron"
+              />
+              {title}
+            </button>
+          ) : (
+            title
+          )}
+        </h3>
+        {aside === undefined ? null : <div className="stm-insp-section-aside">{aside}</div>}
+      </div>
+      {expanded ? (
+        <div id={id} className="stm-insp-section-body">
           {children}
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** A compact two-column list of labelled values. */
+export function KvGrid({ children }: { children: ReactNode }) {
+  return <dl className="stm-kv-grid">{children}</dl>;
+}
+
+export function KvRow({
+  label,
+  children,
+  mono = false,
+}: {
+  label: string;
+  children: ReactNode;
+  mono?: boolean;
+}) {
+  return (
+    <div className="stm-kv-grid-row">
+      <dt>{label}</dt>
+      <dd className={mono ? "font-mono" : undefined}>{children}</dd>
+    </div>
+  );
+}
+
+/** A 28px square icon-only button; the label is its accessible name and tooltip. */
+export function IconButton({
+  icon,
+  label,
+  onClick,
+  disabled = false,
+  tone = "default",
+}: {
+  icon: string;
+  label: string;
+  onClick(): void;
+  disabled?: boolean;
+  tone?: "default" | "danger";
+}) {
+  return (
+    <button
+      type="button"
+      className={`stm-icon-button${tone === "danger" ? " stm-icon-button--danger" : ""}`}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon name={icon} fallback="Circle" aria-hidden />
+    </button>
   );
 }
 

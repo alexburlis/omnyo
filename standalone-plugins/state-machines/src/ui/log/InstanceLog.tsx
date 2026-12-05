@@ -126,7 +126,9 @@ export function InstanceLog({
           ) {
             const newest = previous.entries[0]?.seq ?? 0;
             const fresh = page.entries.filter((entry) => entry.seq > newest).length;
-            const scrolled = (listRef.current?.closest(".stm-page-body")?.scrollTop ?? 0) > 80;
+
+            const scrolled =
+              (listRef.current?.closest(".stm-scroll-host, .stm-page-body")?.scrollTop ?? 0) > 80;
 
             newCount = scrolled && fresh > 0 ? previous.newCount + fresh : previous.newCount;
           }
@@ -238,19 +240,15 @@ export function InstanceLog({
   let lastDay = "";
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="stm-log">
       {compact ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed"
-            role="group"
-            aria-label="Filter events"
-          >
+        <div className="stm-log-toolbar">
+          <div className="stm-filter-group" role="group" aria-label="Filter events">
             {FILTERS.map((filter) => (
               <button
                 key={filter.id}
                 type="button"
-                className="stm-toggle"
+                className="stm-filter-chip"
                 aria-pressed={filters.includes(filter.id)}
                 onClick={() =>
                   setFilters((current) =>
@@ -269,7 +267,7 @@ export function InstanceLog({
           </label>
           <input
             id={searchId}
-            className="stm-input w-auto flex-1 min-w-[160px]"
+            className="stm-input stm-log-search"
             placeholder="Search loaded events"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -284,12 +282,12 @@ export function InstanceLog({
       {newCount > 0 ? (
         <button
           type="button"
-          className="self-center px-2.5 py-0.5 rounded-full border border-border bg-popover font-[inherit] text-xs cursor-pointer"
+          className="stm-log-new"
           onClick={() => {
             setLogState((previous) =>
               previous.kind === "ready" ? { ...previous, newCount: 0 } : previous,
             );
-            listRef.current?.closest(".stm-page-body")?.scrollTo({ top: 0 });
+            listRef.current?.closest(".stm-scroll-host, .stm-page-body")?.scrollTo({ top: 0 });
           }}
         >
           {newCount} new event{newCount === 1 ? "" : "s"}
@@ -302,7 +300,7 @@ export function InstanceLog({
       {entries !== null && visible.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">No events yet.</p>
       ) : null}
-      <ol ref={listRef} className="list-none m-0 p-0 flex flex-col">
+      <ol ref={listRef} className="stm-log-list">
         {visible.map((entry) => {
           const day = dayLabel(entry.at, now);
           const header = day !== lastDay && !compact ? day : null;
@@ -347,17 +345,11 @@ function LogRow({
   const hasDetail = entry.detail.length > 0 || entry.invocationId !== null;
 
   return (
-    <li
-      className={`border-b border-border-hairline${entry.problem ? " stm-log-row--problem" : ""}`}
-    >
-      {header === null ? null : (
-        <div className="sticky top-0 pt-1.5 pb-0.5 bg-background text-xs font-medium text-muted-foreground">
-          {header}
-        </div>
-      )}
+    <li className={`stm-log-row${entry.problem ? " stm-log-row--problem" : ""}`}>
+      {header === null ? null : <div className="stm-log-day">{header}</div>}
       <div className="stm-log-line">
         <time
-          className="text-xs text-muted-foreground tabular-nums font-mono"
+          className="stm-log-time"
           dateTime={formatAbsolute(entry.at)}
           title={formatAbsolute(entry.at)}
         >
@@ -367,9 +359,9 @@ function LogRow({
           name={KIND_GLYPH[entry.kind]}
           fallback="Circle"
           aria-hidden
-          className="size-3.5 text-muted-foreground"
+          className="stm-log-glyph"
         />
-        <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="stm-log-text">
           {entry.text}
           {entry.coalescedCount > 1 ? (
             <span className="text-muted-foreground">

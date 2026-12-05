@@ -1,3 +1,4 @@
+import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -10,20 +11,28 @@ import { Outline } from "../outline/Outline.js";
 import {
   Alert,
   Button,
-  Chip,
   EmptyState,
   ErrorAlert,
   Pill,
   Sheet,
   Skeleton,
+  TimeAgo,
   useNow,
 } from "../primitives.js";
 import type { InstanceTab, Selection } from "../routes.js";
-import { HomeChatButton } from "../attention/CauseSummary.js";
 import { ActiveWork, ContextCard } from "../run/ActiveWork.js";
 import { ControlError, PauseAfterStepNotice, RunControls } from "../run/RunControls.js";
 import { useControl } from "../run/useControl.js";
-import { FloatingPanel, Page, shortId, useAnnounce, useConnectionFrozen, useGo } from "../shell.js";
+import {
+  DetailsToggle,
+  FloatingPanel,
+  Page,
+  shortId,
+  useAnnounce,
+  useConnectionFrozen,
+  useGo,
+  ViewSwitch,
+} from "../shell.js";
 import { LiveInspector } from "./LiveInspector.js";
 import { StartInstanceDialog } from "./StartInstanceDialog.js";
 
@@ -40,18 +49,16 @@ export function InstanceScreen({
 }) {
   const instance = useInstance(instanceId);
 
-  const crumbs = [
-    { label: "State machines", route: { screen: "list" as const } },
-    {
-      label: instance.data?.machineName ?? "Machine",
-      route: { screen: "machine" as const, machineId },
-    },
-    { label: `Instance #${shortId(instanceId)}`, route: null },
-  ];
+  const machineName = instance.data?.machineName ?? null;
+
+  const back = {
+    label: machineName === null ? "Back to the machine" : `Back to ${machineName}`,
+    route: { screen: "machine" as const, machineId },
+  };
 
   if (instance.data === undefined && instance.error !== null)
     return (
-      <Page crumbs={crumbs} title="Instance">
+      <Page back={back} title={`Run ${shortId(instanceId)}`}>
         {instance.error.code === "NOT_FOUND" ? (
           <EmptyState title="This instance doesn't exist." />
         ) : (
@@ -62,7 +69,7 @@ export function InstanceScreen({
 
   if (instance.data === undefined)
     return (
-      <Page crumbs={crumbs} title="Instance">
+      <Page back={back} title={`Run ${shortId(instanceId)}`}>
         <Skeleton rows={1} height={24} />
         <Skeleton rows={1} height={360} />
       </Page>
@@ -196,20 +203,45 @@ function InstanceLoaded({
 
   const liveOverlay = useMemo(() => ({ instance, now, frozen }), [frozen, instance, now]);
 
-  const statusLine = (
-    <p className="m-0 text-sm">
-      <span className="text-muted-foreground">{live ? "Now in " : "Ended in "}</span>
-      <span className="font-medium">{stateTitle}</span>
-      {statusSummary(stateTitle, instance.summary) === null ? null : (
-        <span> · {statusSummary(stateTitle, instance.summary)}</span>
+  const summary = statusSummary(stateTitle, instance.summary);
+
+  const startedAt = machines.data
+    ?.find((item) => item.machineId === instance.machineId)
+    ?.instances.find((item) => item.instanceId === instance.instanceId)?.startedAt;
+
+  // The pill already names the lifecycle, so the sentence only adds where and what.
+  const statusLead = !live
+    ? "Ended at"
+    : instance.lifecycle !== "running" || instance.phase === null
+      ? "At"
+      : `${phaseText(instance.phase)} in`;
+
+  const status = (
+    <span className="stm-page-status" title={summary ?? undefined}>
+      {statusLead} <strong>{stateTitle}</strong>
+      {summary === null ? null : <span className="text-muted-foreground"> · {summary}</span>}
+    </span>
+  );
+
+  const meta = (
+    <span className="stm-meta-row">
+      <span>
+        Run{" "}
+        <span className="font-mono" title={instance.instanceId}>
+          {shortId(instance.instanceId)}
+        </span>
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>v{instance.versionNumber}</span>
+      {startedAt === undefined ? null : (
+        <>
+          <span aria-hidden="true">·</span>
+          <span>
+            started <TimeAgo at={startedAt} now={now} />
+          </span>
+        </>
       )}
-      {instance.phase === null ? null : (
-        <span className="text-muted-foreground"> · {phaseText(instance.phase)}</span>
-      )}
-      {instance.pauseAfterStep && instance.lifecycle === "running" ? (
-        <span className="text-muted-foreground"> · pausing after this step</span>
-      ) : null}
-    </p>
+    </span>
   );
 
   const lowerCards = (
@@ -239,40 +271,59 @@ function InstanceLoaded({
     />
   );
 
+  const viewSwitch = (
+    <>
+      <ViewSwitch
+        value={effectiveView}
+        onChange={setView}
+        options={[
+          { value: "graph", label: "Graph" },
+          { value: "outline", label: "Outline" },
+          { value: "log", label: "Activity", ariaLabel: "Activity log" },
+        ]}
+      />
+      <DetailsToggle
+        label="Details"
+        pressed={panelOpen}
+        onToggle={() => {
+          if (panelOpen) closePanel();
+          else setDetailsChoice(true);
+        }}
+      />
+    </>
+  );
+
   return (
     <Page
       flush
-      crumbs={[
-        { label: "State machines", route: { screen: "list" } },
-        {
-          label: instance.machineName,
-          route: { screen: "machine", machineId: instance.machineId },
-        },
-        { label: `Instance #${shortId(instance.instanceId)}`, route: null },
-      ]}
+      back={{
+        label: `Back to ${instance.machineName}`,
+        route: { screen: "machine", machineId: instance.machineId },
+      }}
       title={instance.machineName}
       titleExtra={
-        <span className="flex flex-wrap items-center gap-1">
+        <>
           <Pill tone={presentation.tone}>
             {instance.lifecycle === "running" && instance.pauseAfterStep
               ? "Running · pausing after this step"
               : presentation.label}
           </Pill>
-          <Chip>v{instance.versionNumber}</Chip>
-        </span>
+          {status}
+        </>
       }
-      statusLine={statusLine}
+      meta={meta}
+      views={viewSwitch}
       actions={
-        <span className="flex flex-wrap items-center gap-1">
+        <>
           {instance.homeThreadId === null ? null : (
-            <HomeChatButton threadId={instance.homeThreadId} />
+            <HomeChatLink threadId={instance.homeThreadId} />
           )}
           <RunControls
             instance={instance}
             control={control}
             onStartNew={() => setDialog({ kind: "start" })}
           />
-        </span>
+        </>
       }
       banner={
         <>
@@ -320,74 +371,51 @@ function InstanceLoaded({
         </>
       }
     >
-      <div className="relative flex gap-4 flex-1 min-h-0">
-        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
-          <div className="flex flex-wrap items-center gap-2 stm-view-switch-row">
-            <div
-              className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed stm-view-switch"
-              role="group"
-              aria-label="View"
-            >
-              {(["graph", "outline", "log"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className="stm-toggle"
-                  aria-pressed={effectiveView === tab}
-                  onClick={() => setView(tab)}
-                >
-                  {tab === "graph" ? "Graph" : tab === "outline" ? "Outline" : "Activity log"}
-                </button>
-              ))}
-            </div>
-            {effectiveView === "graph" ? (
-              <label className="stm-check m-0 text-sm">
-                <input
-                  type="checkbox"
-                  checked={follow}
-                  onChange={(event) => setFollow(event.target.checked)}
+      <div className="stm-stage">
+        {effectiveView === "graph" && !compact ? (
+          <Canvas
+            definition={instance.definition}
+            mode="inspect"
+            label={instance.machineName}
+            selection={selection}
+            onSelect={select}
+            live={liveOverlay}
+            followCurrent={follow}
+            onFollowCurrentChange={setFollow}
+            occludeRight={panelOpen}
+          />
+        ) : (
+          <div className="stm-scroll-host">
+            <div className="stm-scroll-column">
+              {effectiveView === "graph" ? (
+                <Canvas
+                  definition={instance.definition}
+                  mode="inspect"
+                  label={instance.machineName}
+                  selection={selection}
+                  onSelect={select}
+                  live={liveOverlay}
+                  followCurrent={follow}
+                  onFollowCurrentChange={setFollow}
+                  occludeRight={false}
                 />
-                <span>Keep current state in view</span>
-              </label>
-            ) : null}
-            <button
-              type="button"
-              className="stm-toggle stm-details-toggle"
-              aria-pressed={panelOpen}
-              onClick={() => {
-                if (panelOpen) closePanel();
-                else setDetailsChoice(true);
-              }}
-            >
-              Details
-            </button>
+              ) : null}
+              {effectiveView === "outline" ? (
+                <Outline
+                  definition={instance.definition}
+                  label={instance.machineName}
+                  selection={selection}
+                  onSelect={select}
+                  live={liveOverlay}
+                />
+              ) : null}
+              {effectiveView === "log" ? <InstanceLog instanceId={instance.instanceId} /> : null}
+              {effectiveView !== "log" && compact ? (
+                <div className="stm-lower-cards">{lowerCards}</div>
+              ) : null}
+            </div>
           </div>
-          {effectiveView === "graph" ? (
-            <Canvas
-              definition={instance.definition}
-              mode="inspect"
-              label={instance.machineName}
-              selection={selection}
-              onSelect={select}
-              live={liveOverlay}
-              followCurrent={follow}
-              occludeRight={panelOpen && !compact}
-            />
-          ) : null}
-          {effectiveView === "outline" ? (
-            <Outline
-              definition={instance.definition}
-              label={instance.machineName}
-              selection={selection}
-              onSelect={select}
-              live={liveOverlay}
-            />
-          ) : null}
-          {effectiveView === "log" ? <InstanceLog instanceId={instance.instanceId} /> : null}
-          {effectiveView !== "log" && compact ? (
-            <div className="stm-lower-cards">{lowerCards}</div>
-          ) : null}
-        </div>
+        )}
         {compact ? (
           <Sheet open={panelOpen} onOpenChange={(open) => !open && closePanel()} label="Inspector">
             {inspector}
@@ -413,5 +441,21 @@ function InstanceLoaded({
         />
       ) : null}
     </Page>
+  );
+}
+
+/** The run's home chat, opened beside the panel. */
+function HomeChatLink({ threadId }: { threadId: string }) {
+  const navigate = experimental_useAppNavigate();
+
+  return (
+    <Button
+      variant="secondary"
+      icon="MessageSquare"
+      ariaLabel="Open home chat"
+      onClick={() => navigate.toThread(threadId, { split: true })}
+    >
+      Home chat
+    </Button>
   );
 }

@@ -12,6 +12,12 @@ export const MAX_ZOOM = 2.5;
 
 export const READABLE_ZOOM = 0.75;
 
+/**
+ * Read-only overviews show the whole machine first, so they may zoom out
+ * further than READABLE_ZOOM before falling back to a partial view.
+ */
+export const OVERVIEW_ZOOM = 0.55;
+
 export const FIT_MAX_ZOOM = 1.25;
 
 const LINE_HEIGHT = 16;
@@ -80,12 +86,17 @@ export function fitViewport(world: WorldBox, size: CanvasSize, padding: number):
   };
 }
 
-export function readableViewport(world: WorldBox, size: CanvasSize, padding: number): Viewport {
+export function readableViewport(
+  world: WorldBox,
+  size: CanvasSize,
+  padding: number,
+  floor: number = READABLE_ZOOM,
+): Viewport {
   const fitted = fitViewport(world, size, padding);
 
-  if (fitted.zoom >= READABLE_ZOOM) return fitted;
+  if (fitted.zoom >= floor) return fitted;
 
-  const zoom = READABLE_ZOOM;
+  const zoom = floor;
   const fitsWidth = world.width * zoom <= size.width - padding * 2;
   const fitsHeight = world.height * zoom <= size.height - padding * 2;
 
@@ -101,7 +112,7 @@ export function readableViewport(world: WorldBox, size: CanvasSize, padding: num
 }
 
 export function panelOcclusion(canvasWidth: number): number {
-  return Math.min(400, canvasWidth * 0.45) + 16;
+  return Math.min(400, canvasWidth * 0.45) + 8;
 }
 
 export function revealRect(viewport: Viewport, rect: WorldBox, area: CanvasSize): Viewport {

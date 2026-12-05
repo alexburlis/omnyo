@@ -820,11 +820,9 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
 
   return (
     <Page
-      crumbs={[
-        { label: "State machines", route: { screen: "list" } },
-        { label: "New machine", route: null },
-      ]}
+      back={{ label: "All state machines", route: { screen: "list" } }}
       title="New machine"
+      width="narrow"
     >
       <form className="flex flex-col gap-4 max-w-[600px]" onSubmit={(event) => void submit(event)}>
         <fieldset className="stm-choice-cards">

@@ -16,10 +16,12 @@ import { DecisionActions } from "./DecisionActions.js";
 export function AttentionCard({
   item,
   compact = false,
+  inInstance = false,
   onResolved,
 }: {
   item: AttentionItem;
   compact?: boolean;
+  inInstance?: boolean;
   onResolved?: () => void;
 }) {
   const client = useSmClient();
@@ -57,31 +59,87 @@ export function AttentionCard({
     onResolved?.();
   }
 
+  const stopAction =
+    !compact && item.kind === "authority-required" && item.decisions.length === 0 ? (
+      <StopRunButton
+        instanceId={item.instanceId}
+        machineName={item.machineName}
+        onStopped={onResolved}
+      />
+    ) : null;
+
+  const instanceAction =
+    !compact && !inInstance ? (
+      <Button
+        variant="ghost"
+        onClick={() =>
+          go({
+            screen: "instance",
+            machineId: item.machineId,
+            instanceId: item.instanceId,
+            view: "graph",
+            selection: null,
+          })
+        }
+      >
+        Open instance
+      </Button>
+    ) : null;
+
+  const homeChatAction =
+    !compact && !inInstance && item.homeThreadId !== null ? (
+      <HomeChatButton threadId={item.homeThreadId} />
+    ) : null;
+
+  const agentLink =
+    item.kind === "agent-input" && item.invocationId !== null ? (
+      <AgentThreadLink instanceId={item.instanceId} invocationId={item.invocationId} />
+    ) : null;
+
+  const hasFooter =
+    compact ||
+    stopAction !== null ||
+    instanceAction !== null ||
+    homeChatAction !== null ||
+    agentLink !== null;
+
   return (
-    <article className="stm-attention" aria-labelledby={titleId}>
-      <header className="flex flex-wrap items-center gap-2">
-        {compact ? null : <Pill tone="attention">Needs you</Pill>}
-        <button
-          type="button"
-          className="stm-attention-machine m-0 text-sm"
-          onClick={() =>
-            go({
-              screen: "instance",
-              machineId: item.machineId,
-              instanceId: item.instanceId,
-              view: "graph",
-              selection: { kind: "state", id: item.stateId },
-            })
-          }
-        >
-          {item.stateTitle === item.title
-            ? item.machineName
-            : `${item.machineName} · ${item.stateTitle}`}
-        </button>
-        <span className="text-muted-foreground text-xs">
-          waiting {formatRelativeDuration(now - item.createdAt)}
-        </span>
-      </header>
+    <article
+      className={`stm-attention${inInstance ? " stm-attention--panel" : ""}`}
+      aria-labelledby={titleId}
+    >
+      {inInstance ? (
+        <header className="flex items-center justify-between gap-2">
+          <Pill tone="attention">Needs you</Pill>
+          <span className="text-muted-foreground text-xs tabular-nums">
+            waiting {formatRelativeDuration(now - item.createdAt)}
+          </span>
+        </header>
+      ) : (
+        <header className="flex flex-wrap items-center gap-2">
+          {compact ? null : <Pill tone="attention">Needs you</Pill>}
+          <button
+            type="button"
+            className="stm-attention-machine m-0 text-sm"
+            onClick={() =>
+              go({
+                screen: "instance",
+                machineId: item.machineId,
+                instanceId: item.instanceId,
+                view: "graph",
+                selection: { kind: "state", id: item.stateId },
+              })
+            }
+          >
+            {item.stateTitle === item.title
+              ? item.machineName
+              : `${item.machineName} · ${item.stateTitle}`}
+          </button>
+          <span className="text-muted-foreground text-xs">
+            waiting {formatRelativeDuration(now - item.createdAt)}
+          </span>
+        </header>
+      )}
       <h3 id={titleId} className="m-0 text-sm font-medium">
         {item.kind === "authority-required" && item.title === "AUTHORITY_REQUIRED"
           ? "Standing approval required"
@@ -99,39 +157,20 @@ export function AttentionCard({
       {item.decisions.length > 0 && !compact ? (
         <DecisionActions key={item.attentionId} decisions={item.decisions} onDecide={decide} />
       ) : null}
-      <footer className="flex flex-wrap items-center justify-end gap-2">
-        {compact ? (
-          <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
-        ) : (
-          <>
-            {item.kind === "authority-required" && item.decisions.length === 0 ? (
-              <StopRunButton
-                instanceId={item.instanceId}
-                machineName={item.machineName}
-                onStopped={onResolved}
-              />
-            ) : null}
-            <Button
-              variant="ghost"
-              onClick={() =>
-                go({
-                  screen: "instance",
-                  machineId: item.machineId,
-                  instanceId: item.instanceId,
-                  view: "graph",
-                  selection: null,
-                })
-              }
-            >
-              Open instance
-            </Button>
-            {item.homeThreadId === null ? null : <HomeChatButton threadId={item.homeThreadId} />}
-          </>
-        )}
-        {item.kind === "agent-input" && item.invocationId !== null ? (
-          <AgentThreadLink instanceId={item.instanceId} invocationId={item.invocationId} />
-        ) : null}
-      </footer>
+      {hasFooter ? (
+        <footer className="flex flex-wrap items-center justify-end gap-2">
+          {compact ? (
+            <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
+          ) : (
+            <>
+              {stopAction}
+              {instanceAction}
+              {homeChatAction}
+            </>
+          )}
+          {agentLink}
+        </footer>
+      ) : null}
     </article>
   );
 }

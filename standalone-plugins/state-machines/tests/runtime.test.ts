@@ -736,3 +736,74 @@ test("reload resolves legacy stopped gates and publishes the committed attention
   ]);
   expect(current.revision).toBe(stored.revision + 1);
 });
+
+test("authorize RPC errors and non-external-write denials fail closed without authority-required", async () => {
+  const f1 = fixture();
+  f1.adapter.authorize = async () => {
+    throw new Error("rpc input validation failed");
+  };
+
+  const { instance: errInst } = await publish(f1, (definition) => ({
+    ...definition,
+    states: definition.states.map((state) =>
+      state.kind === "command" ? { ...state, effect: "external-read" } : state,
+    ),
+  }));
+
+  signal(f1.service, errInst.instanceId, "sig-auth-err");
+  await f1.service.tick();
+  await f1.service.tick();
+
+  expect(f1.adapter.starts).toHaveLength(0);
+  const errView = f1.service.inspectInstance({ instanceId: errInst.instanceId });
+  expect(errView.stateId).toBe("needs-person");
+
+  const errAttention = f1.service.listAttention({ instanceId: errInst.instanceId });
+  expect(errAttention).toHaveLength(1);
+  expect(errAttention[0]?.kind).toBe("gate");
+  expect(errAttention[0]?.cause).toMatchObject({
+    outcome: "failed",
+    reason: "rpc input validation failed",
+  });
+
+  const f2 = fixture();
+  f2.adapter.authorize = async () => {
+    throw new Error("rpc transport failed");
+  };
+
+  const { instance: extErrInst } = await publish(f2, (definition) => ({
+    ...definition,
+    states: definition.states.map((state) =>
+      state.kind === "command" ? { ...state, effect: "external-write" } : state,
+    ),
+  }));
+
+  signal(f2.service, extErrInst.instanceId, "sig-ext-err");
+  await f2.service.tick();
+  await f2.service.tick();
+
+  expect(f2.adapter.starts).toHaveLength(0);
+  expect(f2.service.listAttention({ instanceId: extErrInst.instanceId })[0]?.kind).toBe("gate");
+
+  const f3 = fixture();
+  f3.adapter.authorization = { allowed: false, reference: "", scope: "" };
+
+  const { instance: readDeniedInst } = await publish(f3, (definition) => ({
+    ...definition,
+    states: definition.states.map((state) =>
+      state.kind === "command" ? { ...state, effect: "external-read" } : state,
+    ),
+  }));
+
+  signal(f3.service, readDeniedInst.instanceId, "sig-read-denied");
+  await f3.service.tick();
+  await f3.service.tick();
+
+  expect(f3.adapter.starts).toHaveLength(0);
+  const deniedAttention = f3.service.listAttention({ instanceId: readDeniedInst.instanceId });
+  expect(deniedAttention[0]?.kind).toBe("gate");
+  expect(deniedAttention[0]?.cause).toMatchObject({
+    outcome: "failed",
+    reason: "Step precondition check refused execution before start.",
+  });
+});

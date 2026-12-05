@@ -3,6 +3,7 @@ import type {
   DraftTransition,
   EditorGuard,
   JsonValue,
+  PatchOperation,
   Path,
   StateKind,
   Trigger,
@@ -195,11 +196,45 @@ function wrap(guard: EditorGuard): string {
   return "all" in guard || "any" in guard ? `(${text})` : text;
 }
 
+function isPathValue(value: JsonValue | Path): value is Path {
+  return (
+    value !== null &&
+    !Array.isArray(value) &&
+    value instanceof Object &&
+    "root" in value &&
+    "segments" in value &&
+    (value.root === "context" || value.root === "event" || value.root === "result") &&
+    Array.isArray(value.segments)
+  );
+}
+
+export function patchSummary(patch: PatchOperation): string {
+  const target = patch.path.join(".");
+
+  if (patch.op === "remove") return `Remove ${target}`;
+
+  const value = isPathValue(patch.value) ? pathLabel(patch.value) : JSON.stringify(patch.value);
+
+  return `Set ${target} = ${value}`;
+}
+
+/**
+ * The text on a transition's canvas pill: its custom label, else its trigger. The
+ * guard stays off the canvas (the pill shows a small "if" marker instead); the full
+ * `edgeLabel` goes into the pill's tooltip and accessible name.
+ */
+export function canvasEdgeLabel(
+  edge: Pick<DraftTransition, "id" | "trigger">,
+  labels: Readonly<Record<string, string>>,
+): string {
+  return labels[edge.id] ?? triggerLabel(edge.trigger);
+}
+
 export function edgeLabel(
   edge: Pick<DraftTransition, "id" | "trigger" | "guard">,
   labels: Readonly<Record<string, string>>,
 ): string {
-  const base = labels[edge.id] ?? triggerLabel(edge.trigger);
+  const base = canvasEdgeLabel(edge, labels);
   const guard = guardSummary(edge.guard);
 
   return guard.length > 0 ? `${base} · ${guard}` : base;

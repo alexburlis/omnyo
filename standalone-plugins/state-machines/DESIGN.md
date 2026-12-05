@@ -1,8 +1,94 @@
 # State Machines plugin — UI/UX design
 
-Status: implemented. §H (2026-11-19 home chats) and §R (2026-10-21 redesign)
-are current and override any older section they name; the rest of this file
-remains the original SM-2 specification where they do not change it.
+Status: implemented. §V (2026-12-04 visual redesign), §H (2026-11-19 home
+chats) and §R (2026-10-21 redesign) are current and override any older section
+they name, newest first; the rest of this file remains the original SM-2
+specification where they do not change it.
+
+## V. 2026-12-04 visual redesign (current)
+
+Goal: anyone grasps what a machine does, its happy path and what it is doing
+now in about a second. Overrides §3.3 (page shell), §5.2–5.5 (node, edge,
+live and read-only styling) and the layout parts of §7 (inspector). No RPC,
+contract or runtime change.
+
+- **Happy path first.** `src/ui/graph/flow.ts` (`analyzeFlow`) splits
+  transitions into primary and secondary. Secondary = an exception trigger
+  (`failed`, `timed-out`, `cancelled`, `no-result`, `budget-exhausted`, or a
+  result outcome naming a failure such as `*-failed`, `unfixable`, `not-*`)
+  or any edge leaving a state the main path cannot reach. The canvas hides
+  secondary edges by default; a state with hidden exits shows a small `↳ N`
+  count. Hovering, focusing or selecting a state reveals its own error paths
+  (dashed, warm `--stm-edge-alt`), and a live run's current state always shows
+  its error exits (not the paths into it), because they are what can happen
+  next. The toolbar's "Error paths N" toggle (accessible name "Error paths
+  (N)", state in `aria-pressed`) shows all of them and is remembered in
+  `localStorage` (`stm.canvas.showAllPaths`).
+  Off-path states (reachable only through error paths) are the recovery tier:
+  a dashed amber border (`--stm-recovery-border`), a faint amber surface and a
+  medium-weight title, solid again while current, failed or paused. Secondary
+  edges are routed after primary ones with the primary geometry as fixed
+  obstacles, so revealing them never moves the main path.
+- **Recovery tier placement.** Read-only canvases (overview, instance) pull
+  each trailing row made only of recovery states up to the main path
+  (`src/ui/graph/compact.ts`): 56px plus 8px per error path touching the row.
+  Rows only move up, the main path keeps its exact geometry, and a row whose
+  paths carry saved waypoints stays put. The draft editor shows saved
+  positions.
+- **Error-path labels.** With every error path shown, no error label sits on
+  another line in the four shipped templates. Error lines step or reroute
+  around main-path pills. When a wide pill spans a gap between states, the
+  router can extend the main connector along one state to leave room for
+  error lines through the gap. This clears both Sentry auto-solve crossings
+  at "if open PR" using the saved node positions.
+- **Edges.** One opaque stroke colour per tier (opaque so bundled edges do
+  not darken where they overlap). Same-direction transitions share one path
+  and one pill with a `+N` count; hovering the pill expands the bundle. The
+  last-taken transition is drawn strong; labels are 20px pills.
+- **Nodes.** 224×60, radius 12, a `KindGlyph` (`src/ui/kind.tsx`, one tinted
+  tile per kind, used in nodes, inspector and outline), title, then either
+  the subtitle or, for the current state, a live status line. Current = green
+  tint (`--stm-current-bg`, mixed in oklab to avoid hue drift) with a soft
+  halo that breathes only while work runs; needs-you, failed and paused have
+  their own tints. The initial state gets a dot-and-stem start marker.
+- **Routing cost.** Routing inputs keep their identity while their content is
+  unchanged, so edits that do not move states or change transitions reuse the
+  previous routes. The exception pass uses one tuning once the whole machine
+  has more than 40 transitions.
+- **Tokens.** `src/styles/base.css` is the source of truth for the `--stm-*`
+  custom properties; the list in §14.1 is historical. Dark mode lifts node
+  surfaces (ink 9% over the canvas), node borders (24%), main connectors
+  (60%), subtitles and pill text above the host's muted tones, so cards,
+  lines and metadata separate as clearly as in light mode.
+- **Toolbar.** One floating bar bottom-left: Add state, Undo, Redo (draft
+  only) | Fit, −, zoom %, + | Error paths N | Keep current state in view
+  (instances only) | keyboard help. No minimap.
+- **Viewports.** Live and draft canvases open at a readable zoom (≥ 75%);
+  read-only overviews fit the whole machine down to 55%. Fit and the first
+  view use only the area not covered by the docked inspector, and take in
+  every visible line and label, since outer return lanes run beyond the
+  states.
+- **Page shell.** One header row, ≥ 48px: back chevron, `h1` and its pill,
+  a quiet meta line under the title; section tabs centred; view switch
+  (shared `SegmentedControl`) and actions on the right. No breadcrumb, status
+  or sub-bar rows. The instance `h1` is the machine name, followed by the
+  lifecycle pill and "Waiting in **State**"; the run id moves to the meta
+  line. Non-canvas pages scroll a centred column; canvas pages are flush.
+- **Overview.** Under the header, one strip: the description on one line and
+  a "Runs" cluster of chips (live first, at most 4 ended runs, "+N earlier").
+  Each chip reads `● State · Status · vN · time`, with middot separators. The
+  status appears unless the run is simply running, and the version only for
+  runs on an older version. State and status are emphasised; the version and
+  time are smaller and muted. The graph fills the rest.
+- **Inspector.** Docked flush right (`min(400px, 45%)`), no title bar, one
+  hairline, floating close button. Order: header (large glyph, title, kind,
+  Start and id chips), attention, a "Now" card for the current state, "What
+  it does" in plain words, "Next" as clickable rows (`trigger → glyph
+target`, error exits grouped under "If something goes wrong"), then
+  collapsed "Comes from", "Recent visits" and "Execution details" (working
+  dir, runs in, exit codes, attempts, deadline). Draft editing keeps the same
+  order with Basics, the kind section, Next, Retries and deadline, and
+  Effects and authority.
 
 ## H. 2026-11-19 home chats (current)
 

@@ -45,21 +45,18 @@ export function MachineList() {
 
   return (
     <Page
-      crumbs={[{ label: "State machines", route: null }]}
       title="State machines"
+      meta="Repeatable workflows of steps, checks and approvals that keep running in the background."
       actions={
         <Button variant="primary" icon="Plus" onClick={() => go({ screen: "new" })}>
           New machine
         </Button>
       }
     >
-      <p className="m-0 text-sm text-muted-foreground max-w-[72ch]">
-        Repeatable workflows of steps, checks and approvals that keep running in the background.
-      </p>
       {openAttention.length > 0 ? (
-        <section className="stm-section" aria-labelledby="stm-needs-you">
-          <div className="flex items-center justify-between mb-2">
-            <h2 id="stm-needs-you" className="m-0 text-sm font-semibold">
+        <section className="stm-page-section" aria-labelledby="stm-needs-you">
+          <div className="stm-page-section-head">
+            <h2 id="stm-needs-you" className="stm-section-title">
               Needs you
             </h2>
             <Button variant="ghost" onClick={() => go({ screen: "attention" })}>
@@ -77,7 +74,7 @@ export function MachineList() {
         <ErrorAlert error={machines.error} onRetry={machines.refetch} subject="list" />
       ) : null}
       {machines.data === undefined && machines.error === null ? (
-        <Skeleton rows={4} height={44} />
+        <Skeleton rows={4} height={56} />
       ) : null}
       {machines.data !== undefined && machines.data.length === 0 ? (
         <EmptyState
@@ -96,98 +93,103 @@ export function MachineList() {
         />
       ) : null}
       {sorted.length > 0 ? (
-        <table className="stm-table">
-          <thead>
-            <tr>
-              <th scope="col">Machine</th>
-              <th scope="col">Status</th>
-              <th scope="col" className="stm-hide-compact">
-                Current state
-              </th>
-              <th scope="col" className="stm-hide-compact">
-                Version
-              </th>
-              <th scope="col" className="stm-hide-compact">
-                Updated
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((machine) => {
-              const urgent = mostUrgent(machine);
+        <div className="stm-table-frame">
+          <table className="stm-table">
+            <thead>
+              <tr>
+                <th scope="col">Machine</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="stm-hide-compact">
+                  Version
+                </th>
+                <th scope="col" className="stm-hide-compact stm-table-end">
+                  Updated
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((machine) => {
+                const urgent = mostUrgent(machine);
 
-              const presentation =
-                urgent === undefined ? null : lifecyclePresentation(urgent.lifecycle, false);
+                const presentation =
+                  urgent === undefined ? null : lifecyclePresentation(urgent.lifecycle, false);
 
-              return (
-                <tr key={machine.machineId} className="stm-table-row">
-                  <td>
-                    <button
-                      type="button"
-                      className="stm-row-link"
-                      onClick={() => go({ screen: "machine", machineId: machine.machineId })}
-                    >
-                      <span className="font-medium">{machine.name}</span>
-                      {machine.description.length > 0 ? (
-                        <span className="text-muted-foreground block overflow-hidden text-ellipsis whitespace-nowrap max-w-[48ch]">
-                          {machine.description}
-                        </span>
-                      ) : null}
-                    </button>
-                  </td>
-                  <td>
-                    {machine.openAttentionCount > 0 ? (
-                      <Pill tone="attention">Needs you</Pill>
-                    ) : presentation === null ? (
-                      <span className="text-muted-foreground">No instances</span>
-                    ) : (
-                      <Pill tone={presentation.tone}>{presentation.label}</Pill>
-                    )}
-                    {machine.instances.length > 1 ? (
-                      <span className="text-muted-foreground text-xs">
-                        {" "}
-                        {`+${machine.instances.length - 1} more ${machine.instances.length === 2 ? "instance" : "instances"}`}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="stm-hide-compact">
-                    {urgent === undefined ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <>
-                        <span>{urgent.stateTitle}</span>
-                        {urgent.phase === null ? null : (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · {phaseText(urgent.phase)}
+                const phase =
+                  urgent === undefined || urgent.phase === null ? "" : phaseText(urgent.phase);
+
+                const more = machine.instances.length - 1;
+
+                return (
+                  <tr key={machine.machineId} className="stm-table-row">
+                    <td className="stm-table-primary">
+                      <button
+                        type="button"
+                        className="stm-row-link"
+                        onClick={() => go({ screen: "machine", machineId: machine.machineId })}
+                      >
+                        <span className="stm-row-title">{machine.name}</span>
+                        {machine.description.length > 0 ? (
+                          <span className="stm-row-sub" title={machine.description}>
+                            {machine.description}
+                          </span>
+                        ) : null}
+                      </button>
+                    </td>
+                    <td>
+                      <span className="stm-row-status">
+                        {machine.openAttentionCount > 0 ? (
+                          <Pill tone="attention">Needs you</Pill>
+                        ) : presentation === null ? (
+                          <span className="text-muted-foreground">No instances</span>
+                        ) : (
+                          <Pill tone={presentation.tone}>{presentation.label}</Pill>
+                        )}
+                        {urgent === undefined ? null : (
+                          <span
+                            className="stm-row-state"
+                            title={
+                              phase.length > 0
+                                ? `${urgent.stateTitle} · ${phase}`
+                                : urgent.stateTitle
+                            }
+                          >
+                            {urgent.stateTitle}
+                            {phase.length > 0 && phase !== presentation?.label ? (
+                              <span className="text-muted-foreground"> · {phase}</span>
+                            ) : null}
                           </span>
                         )}
-                      </>
-                    )}
-                  </td>
-                  <td className="stm-hide-compact">
-                    <span className="flex flex-wrap items-center gap-1">
-                      {machine.latestVersionNumber === null ? (
-                        <Chip>Not published</Chip>
-                      ) : (
-                        <Chip>Published v{machine.latestVersionNumber}</Chip>
-                      )}
-                      {machine.draftChangeCount > 0 ? (
-                        <Chip tone="selected">
-                          {machine.draftChangeCount} unpublished change
-                          {machine.draftChangeCount === 1 ? "" : "s"}
-                        </Chip>
-                      ) : null}
-                    </span>
-                  </td>
-                  <td className="stm-hide-compact text-muted-foreground">
-                    <TimeAgo at={machine.updatedAt} now={now} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                        {more > 0 ? (
+                          <span className="stm-row-more">
+                            +{more} more {more === 1 ? "instance" : "instances"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </td>
+                    <td className="stm-hide-compact">
+                      <span className="flex flex-wrap items-center gap-1">
+                        {machine.latestVersionNumber === null ? (
+                          <Chip>Not published</Chip>
+                        ) : (
+                          <Chip>v{machine.latestVersionNumber}</Chip>
+                        )}
+                        {machine.draftChangeCount > 0 ? (
+                          <Chip tone="selected">
+                            {machine.draftChangeCount} unpublished change
+                            {machine.draftChangeCount === 1 ? "" : "s"}
+                          </Chip>
+                        ) : null}
+                      </span>
+                    </td>
+                    <td className="stm-hide-compact stm-table-end text-muted-foreground">
+                      <TimeAgo at={machine.updatedAt} now={now} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </Page>
   );

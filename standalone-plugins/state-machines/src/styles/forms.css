@@ -1,0 +1,486 @@
+/* Fields and form controls shared by the inspector, dialogs and screens. */
+
+.stm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.stm-field-label {
+  padding: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+legend.stm-field-label {
+  margin-bottom: 6px;
+}
+
+.stm-field-label--strong {
+  color: var(--foreground);
+}
+
+.stm-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.stm-field-hint,
+.stm-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--muted-foreground);
+}
+
+.stm-field-error {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--destructive-text);
+}
+
+.stm-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.stm-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.stm-input::placeholder {
+  color: var(--subtle-foreground);
+}
+
+.stm-input:hover:not(:disabled, :focus) {
+  border-color: color-mix(in oklab, var(--foreground) 24%, var(--input));
+}
+
+.stm-input:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 22%, transparent);
+}
+
+.stm-input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+select.stm-input {
+  padding-right: 6px;
+  cursor: pointer;
+}
+
+.stm-input--short {
+  width: auto;
+  min-width: 72px;
+}
+
+.stm-field > input.stm-input--short {
+  width: 96px;
+}
+
+.stm-input--invalid,
+.stm-field--error .stm-input {
+  border-color: var(--destructive-text);
+}
+
+.stm-textarea {
+  min-height: 72px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.stm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.stm-check input {
+  margin: 0;
+  accent-color: var(--foreground);
+}
+
+.stm-check--compact {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+/* 28px icon-only button (IconButton). */
+
+.stm-icon-button {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.stm-icon-button:hover:not(:disabled) {
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+
+.stm-icon-button--danger:hover:not(:disabled) {
+  background: var(--surface-destructive);
+  color: var(--destructive-text);
+}
+
+.stm-icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.stm-icon-button:focus-visible {
+  outline: 2px solid var(--stm-focus);
+  outline-offset: 1px;
+}
+
+.stm-icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Single choice as a grouped vertical option list (RadioField). */
+
+.stm-option-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--stm-hairline);
+  background: var(--background);
+}
+
+.stm-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 7px 12px;
+  box-sizing: border-box;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  cursor: pointer;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.stm-option + .stm-option {
+  border-top: 1px solid var(--stm-hairline);
+}
+
+.stm-option:hover {
+  background: var(--state-hover);
+}
+
+.stm-option--selected,
+.stm-option--selected:hover {
+  background: var(--stm-selected-bg);
+}
+
+.stm-option:has(input:focus-visible) {
+  outline: 2px solid var(--stm-focus);
+  outline-offset: -2px;
+}
+
+.stm-option input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--foreground);
+}
+
+.stm-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.stm-option-hint {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--muted-foreground);
+}
+
+fieldset:disabled .stm-option {
+  cursor: default;
+}
+
+fieldset:disabled .stm-option:not(.stm-option--selected):hover {
+  background: transparent;
+}
+
+/* Editable lists: outcomes, triggers, decisions, runtime context. */
+
+.stm-edit-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--stm-hairline);
+}
+
+.stm-edit-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 4px 4px 12px;
+  box-sizing: border-box;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.stm-edit-item + .stm-edit-item {
+  border-top: 1px solid var(--stm-hairline);
+}
+
+.stm-edit-item-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stm-edit-item-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--muted-foreground);
+}
+
+.stm-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stm-add-row > .stm-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.stm-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-hairline);
+  background: var(--surface-recessed);
+}
+
+.stm-add-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: 8px;
+}
+
+.stm-add-form-row .stm-input--short {
+  width: 100%;
+}
+
+.stm-add-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Command arguments: [value][source][↑ ↓ ×]. The value leads because it is
+   what people read and edit; the source is a compact qualifier. */
+
+.stm-argv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stm-argv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.stm-argv-row .stm-row-actions {
+  gap: 0;
+}
+
+.stm-argv-row .stm-icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.stm-start-row {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.stm-start-row .stm-insp-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stm-disclosure summary {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  margin-left: -6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  list-style: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.stm-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.stm-disclosure summary:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+
+.stm-disclosure[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* Compact two-column label/value grid (KvGrid). */
+
+.stm-kv-grid {
+  display: grid;
+  grid-template-columns: minmax(84px, 38%) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+}
+
+.stm-kv-grid-row {
+  display: contents;
+}
+
+.stm-kv-grid dt {
+  min-width: 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.stm-kv-grid dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.stm-kv-grid .stm-icon-button {
+  width: 22px;
+  height: 22px;
+}
+
+.stm-kv-grid .stm-icon-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Choice cards (new machine template picker). */
+
+.stm-choice-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.stm-choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.stm-choice-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stm-choice-card--selected {
+  border-color: var(--surface-selected-border);
+  background: var(--surface-selected);
+}
+
+.stm-choice-card:focus-within {
+  outline: 2px solid var(--stm-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .stm-field-pair {
+    grid-template-columns: 1fr;
+  }
+}

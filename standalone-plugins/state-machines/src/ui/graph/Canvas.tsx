@@ -1,6 +1,7 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -11,8 +12,16 @@ import {
   useState,
 } from "react";
 
-import type { DraftState, GraphDefinition, InstanceView, StateKind } from "../data/contract.js";
+import type {
+  DraftState,
+  DraftTransition,
+  GraphDefinition,
+  InstanceView,
+  StateKind,
+} from "../data/contract.js";
+import { isFailureEnd, KindGlyph } from "../kind.js";
 import type { Selection } from "../routes.js";
+import { analyzeFlow } from "./flow.js";
 import {
   bounds,
   CANVAS_PADDING,
@@ -23,14 +32,22 @@ import {
   type Rect,
 } from "./geometry.js";
 import {
-  edgeLabel,
-  KIND_ICON,
   KIND_LABEL,
   KIND_SHORTCUT,
   STATE_KINDS,
+  canvasEdgeLabel,
+  edgeLabel,
   stateSubtitle,
 } from "./labels.js";
-import { arrowHead, pathData, type RoutedEdge, routeEdges } from "./route.js";
+import { compactRecoveryRows } from "./compact.js";
+import {
+  edgeLayerInputs,
+  type EdgeLayerInputs,
+  revealedSecondary,
+  routePrimaryLayer,
+  routeSecondaryLayer,
+} from "./layers.js";
+import { arrowHead, pathData, type RoutedEdge, trimEnd } from "./route.js";
 import { nearestInDirection, outlineOrder } from "./spatial-nav.js";
 import { findByData } from "./dom.js";
 import {
@@ -40,10 +57,12 @@ import {
   type FocusTarget,
   hitTestRect,
 } from "./gesture-machine.js";
-import { nodeStatus, type NodeStatus } from "./status-style.js";
+import { nodeStatus, type NodeStatus, statusTone } from "./status-style.js";
 import {
   fitViewport,
+  OVERVIEW_ZOOM,
   panelOcclusion,
+  READABLE_ZOOM,
   readableViewport,
   revealRect,
   type Viewport,
@@ -84,55 +103,73 @@ export interface CanvasProps {
   problems?: ReadonlyMap<string, "error" | "warning" | "info">;
   edit?: CanvasEditHandlers;
   followCurrent?: boolean;
+  /** When set, the canvas toolbar shows a "Keep current state in view" toggle. */
+  onFollowCurrentChange?(follow: boolean): void;
   occludeRight?: boolean;
   multiSelection?: ReadonlySet<string>;
   onMultiSelectionChange?(ids: ReadonlySet<string>): void;
 }
 
-function edgeVisual(
-  id: string,
-  from: string,
-  live: LiveOverlay | undefined,
-): "default" | "last" | "candidate" | "dim" {
-  if (live === undefined) return "default";
+type EdgeTier = "primary" | "secondary";
 
-  if (live.instance.lastTransition?.transitionId === id) return "last";
-
-  if (from === live.instance.stateId) return "candidate";
-
-  return "dim";
+/** What the pointer is over: a state reveals its error paths, a bundle expands its labels. */
+interface CanvasHover {
+  node: string | null;
+  bundle: string | null;
 }
 
-const SECONDARY_TRIGGER_KINDS = new Set([
-  "failed",
-  "timed-out",
-  "no-result",
-  "cancelled",
-  "budget-exhausted",
-]);
+const NO_HOVER: CanvasHover = { node: null, bundle: null };
 
-function highFanoutChoiceStates(definition: GraphDefinition): ReadonlySet<string> {
-  const choiceIds = new Set(
-    definition.states.flatMap((state) => (state.kind === "choice" ? [state.id] : [])),
-  );
+function rectsKey(rects: ReadonlyMap<string, Rect>): string {
+  return JSON.stringify([...rects]);
+}
 
-  const counts = new Map<string, number>();
+function inputsKey(inputs: EdgeLayerInputs): string {
+  return JSON.stringify(inputs);
+}
 
-  for (const edge of definition.transitions) {
-    if (edge.to === null || edge.trigger.kind !== "always" || !choiceIds.has(edge.from)) continue;
+/**
+ * Returns the first value seen for as long as its key stays the same, so memos
+ * that depend on it skip work when only an equal copy arrives. `toKey` must be
+ * a module-level function.
+ */
+function useStructurallyStable<T>(value: T, toKey: (value: T) => string): T {
+  const key = useMemo(() => toKey(value), [toKey, value]);
+  const ref = useRef({ key, value });
 
-    counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1);
+  if (ref.current.key !== key) ref.current = { key, value };
+
+  return ref.current.value;
+}
+
+/** The toolbar's "Error paths" choice, shared by every canvas and kept across visits. */
+const SHOW_ALL_PATHS_KEY = "stm.canvas.showAllPaths";
+
+function readShowAllPaths(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_ALL_PATHS_KEY) === "true";
+  } catch {
+    // Storage can be blocked (private mode, sandboxed frames); the toggle then starts off.
+    return false;
   }
-
-  return new Set(
-    [...counts.entries()].flatMap(([stateId, count]) => (count >= 4 ? [stateId] : [])),
-  );
 }
+
+function writeShowAllPaths(value: boolean): void {
+  try {
+    window.localStorage.setItem(SHOW_ALL_PATHS_KEY, value ? "true" : "false");
+  } catch {
+    // Without storage the choice still applies to this canvas; it is just not remembered.
+  }
+}
+
+/** How long a hover reveal survives the pointer leaving, so it can travel to a revealed edge. */
+const HOVER_GRACE_MS = 240;
 
 function nodeAccessibleName(
   state: DraftState,
   status: NodeStatus | null,
   outgoing: number,
+  hiddenErrorPaths: number,
 ): string {
   const parts = [
     `${state.title}, ${KIND_LABEL[state.kind].toLowerCase()}, ${stateSubtitle(state)}.`,
@@ -140,9 +177,37 @@ function nodeAccessibleName(
 
   if (status?.isCurrent === true) parts.push(`Current, ${status.meta}.`);
 
-  parts.push(`${outgoing} transition${outgoing === 1 ? "" : "s"} out.`);
+  // The node's hidden-error-path badge is decorative, so its count is spoken here.
+  const hidden =
+    hiddenErrorPaths > 0
+      ? `, ${hiddenErrorPaths} of them hidden error path${hiddenErrorPaths === 1 ? "" : "s"}`
+      : "";
+
+  parts.push(`${outgoing} transition${outgoing === 1 ? "" : "s"} out${hidden}.`);
 
   return parts.join(" ");
+}
+
+/** A command's default subtitle is its argv, which reads best in mono; everything else is prose. */
+function monoSubtitle(state: DraftState): boolean {
+  return state.kind === "command" && state.subtitle.trim().length === 0;
+}
+
+/** Tells the floating toolbar and status how much of the right edge a docked panel covers. */
+function occludedStyle(width: number): CSSProperties {
+  // SAFETY: React passes custom properties through `style` as written; CSSProperties
+  // only lacks a declaration for them.
+  return { "--stm-occlude-right": `${width}px` } as CSSProperties;
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+interface LabelGroup {
+  key: string;
+  tier: EdgeTier;
+  members: RoutedEdge[];
 }
 
 export function Canvas(props: CanvasProps) {
@@ -155,7 +220,9 @@ export function Canvas(props: CanvasProps) {
   const [focus, setFocus] = useState<FocusTarget>(null);
   const [addMenu, setAddMenu] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [showAllEdges, setShowAllEdges] = useState(false);
+  const [showAllPaths, setShowAllPaths] = useState(readShowAllPaths);
+  const [hover, setHover] = useState<CanvasHover>(NO_HOVER);
+  const hoverTimer = useRef<number | null>(null);
   const lastUserPan = useRef(0);
   const userAdjusted = useRef(false);
   const interactive = mode !== "preview";
@@ -163,14 +230,70 @@ export function Canvas(props: CanvasProps) {
   const multi = props.multiSelection ?? new Set<string>();
   const focusedId = focus?.kind === "node" ? focus.id : null;
   const focusedEdge = focus?.kind === "edge" ? focus.id : null;
+  const edgeAnchor = focus?.kind === "edge" ? (focus.anchor ?? null) : null;
+  const selectedStateId = selection?.kind === "state" ? selection.id : null;
+  const selectedTransitionId = selection?.kind === "transition" ? selection.id : null;
   const drag = gesture.kind === "node-drag" ? gesture : null;
+  const dragging = drag !== null;
 
   const updateGesture = useCallback((next: CanvasGesture) => {
     gestureRef.current = next;
     setGesture(next);
   }, []);
 
-  const baseRects = useMemo(() => nodeRects(definition, live !== undefined), [definition, live]);
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimer.current === null) return;
+
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }, []);
+
+  const holdHover = useCallback(
+    (next: { node?: string; bundle?: string }) => {
+      clearHoverTimer();
+      setHover((previous) => {
+        // A label or line keeps the hovered state's error paths open under the pointer;
+        // moving onto a state collapses whichever bundle was open before.
+        const node = next.node ?? previous.node;
+        const bundle = next.bundle ?? (next.node === undefined ? previous.bundle : null);
+
+        return node === previous.node && bundle === previous.bundle ? previous : { node, bundle };
+      });
+    },
+    [clearHoverTimer],
+  );
+
+  const releaseHover = useCallback(() => {
+    clearHoverTimer();
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      setHover(NO_HOVER);
+    }, HOVER_GRACE_MS);
+  }, [clearHoverTimer]);
+
+  useEffect(() => clearHoverTimer, [clearHoverTimer]);
+
+  const toggleShowAllPaths = () => {
+    const next = !showAllPaths;
+
+    setShowAllPaths(next);
+    writeShowAllPaths(next);
+  };
+
+  // Routing is the canvas's costliest step, so its inputs keep their identity while
+  // their content is unchanged: edits to prompts, commands or retries, and refetches
+  // of the same version, then reuse the previous routes.
+  const flow = useMemo(() => analyzeFlow(definition), [definition]);
+
+  // Outside the editor, a recovery tier left far below the main path moves up
+  // (see compact.ts); the editor always shows the saved positions it edits.
+  const freshRects = useMemo(() => {
+    const saved = nodeRects(definition, false);
+
+    return mode === "edit" ? saved : compactRecoveryRows(saved, definition, flow);
+  }, [definition, flow, mode]);
+
+  const baseRects = useStructurallyStable(freshRects, rectsKey);
 
   const rects = useMemo(() => {
     if (drag === null) return baseRects;
@@ -186,107 +309,161 @@ export function Canvas(props: CanvasProps) {
     return moved;
   }, [baseRects, drag]);
 
-  const secondaryEdgeIds = useMemo(() => {
-    const highFanout = highFanoutChoiceStates(definition);
+  const transitionsById = useMemo(
+    () => new Map(definition.transitions.map((edge) => [edge.id, edge])),
+    [definition.transitions],
+  );
 
-    return new Set(
-      definition.transitions.flatMap((edge) =>
-        SECONDARY_TRIGGER_KINDS.has(edge.trigger.kind) ||
-        (edge.trigger.kind === "always" && highFanout.has(edge.from))
-          ? [edge.id]
-          : [],
-      ),
-    );
-  }, [definition]);
+  const titles = useMemo(
+    () => new Map(definition.states.map((state) => [state.id, state.title])),
+    [definition.states],
+  );
 
-  const dense = definition.transitions.length > 20;
+  const freshInputs = useMemo(() => edgeLayerInputs(definition, flow), [definition, flow]);
+  const inputs = useStructurallyStable(freshInputs, inputsKey);
 
-  const visibleTransitions = useMemo(() => {
-    if (!dense || showAllEdges) return definition.transitions;
+  // The main path is routed alone, then exception paths around it: revealing or hiding
+  // exception paths only filters what is drawn and never moves the main path.
+  const primaryRouted = useMemo(
+    () => routePrimaryLayer(inputs, rects, { fast: dragging }),
+    [dragging, inputs, rects],
+  );
 
-    return definition.transitions.filter((edge) => {
-      if (!secondaryEdgeIds.has(edge.id)) return true;
+  const secondaryRouted = useMemo(
+    () => routeSecondaryLayer(inputs, rects, primaryRouted, { fast: dragging }),
+    [dragging, inputs, primaryRouted, rects],
+  );
 
-      if (selection?.kind === "transition" && selection.id === edge.id) return true;
+  const allRouted = useMemo(
+    () => [...primaryRouted, ...secondaryRouted],
+    [primaryRouted, secondaryRouted],
+  );
 
-      if (selection?.kind === "state" && (edge.from === selection.id || edge.to === selection.id))
-        return true;
+  const tierOf = useCallback(
+    (id: string): EdgeTier => (flow.tier.get(id) === "secondary" ? "secondary" : "primary"),
+    [flow],
+  );
 
-      if (
-        live !== undefined &&
-        (live.instance.lastTransition?.transitionId === edge.id ||
-          edge.from === live.instance.stateId)
-      )
-        return true;
+  const lastTakenId = live?.instance.lastTransition?.transitionId ?? null;
+  const currentId = live?.instance.stateId ?? null;
 
-      if (props.diff?.has(`tr:${edge.id}`) === true) return true;
+  // A live run's current state shows its error exits: they are what can happen next.
+  // Error paths into it stay hidden, so a run resting in an error hub stays calm.
+  const pinnedSecondary = useMemo(() => {
+    const ids = new Set<string>();
 
-      return props.problems?.has(`tr:${edge.id}`) === true;
-    });
+    for (const edge of secondaryRouted) if (edge.from === currentId) ids.add(edge.id);
+
+    if (selectedTransitionId !== null) ids.add(selectedTransitionId);
+
+    if (focusedEdge !== null) ids.add(focusedEdge);
+
+    if (lastTakenId !== null) ids.add(lastTakenId);
+
+    for (const marks of [props.diff, props.problems])
+      for (const key of marks?.keys() ?? []) if (key.startsWith("tr:")) ids.add(key.slice(3));
+
+    return ids;
   }, [
-    definition.transitions,
-    dense,
-    live,
+    currentId,
+    focusedEdge,
+    lastTakenId,
     props.diff,
     props.problems,
-    secondaryEdgeIds,
-    selection,
-    showAllEdges,
+    secondaryRouted,
+    selectedTransitionId,
   ]);
 
-  const hiddenSecondaryCount = useMemo(() => {
-    const total = definition.transitions.filter((edge) => edge.to !== null).length;
-    const shown = visibleTransitions.filter((edge) => edge.to !== null).length;
+  const anchors = useMemo(() => {
+    const ids = new Set<string>(multi);
 
-    return Math.max(0, total - shown);
-  }, [definition.transitions, visibleTransitions]);
+    for (const id of [hover.node, focusedId, edgeAnchor, selectedStateId])
+      if (id !== null) ids.add(id);
 
-  const edges = useMemo(
+    return ids;
+  }, [edgeAnchor, focusedId, hover.node, multi, selectedStateId]);
+
+  const revealed = useMemo(
     () =>
-      visibleTransitions.flatMap((edge) =>
-        edge.to === null
-          ? []
-          : [
-              {
-                id: edge.id,
-                from: edge.from,
-                to: edge.to,
-                label: edgeLabel(edge, definition.layout.edgeLabels),
-                sourceSide: definition.layout.edges[edge.id]?.sourceSide ?? null,
-                targetSide: definition.layout.edges[edge.id]?.targetSide ?? null,
-                waypoints: definition.layout.edges[edge.id]?.waypoints ?? [],
-                labelAt: definition.layout.edges[edge.id]?.labelAt ?? null,
-              },
-            ],
-      ),
-    [definition.layout.edgeLabels, definition.layout.edges, visibleTransitions],
+      revealedSecondary(secondaryRouted, {
+        showAll: showAllPaths,
+        anchors,
+        pinned: pinnedSecondary,
+      }),
+    [anchors, pinnedSecondary, secondaryRouted, showAllPaths],
   );
 
-  const dragging = drag !== null;
-
-  const routed = useMemo(
-    () => routeEdges(edges, rects, { fast: dragging }),
-    [dragging, edges, rects],
+  const visible = useMemo(
+    () => [...primaryRouted, ...secondaryRouted.filter((edge) => revealed.has(edge.id))],
+    [primaryRouted, revealed, secondaryRouted],
   );
+
+  const visibleIds = useMemo(() => new Set(visible.map((edge) => edge.id)), [visible]);
+
+  const secondaryCount = secondaryRouted.length;
+
+  const revealedStates = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const edge of secondaryRouted)
+      if (revealed.has(edge.id)) {
+        ids.add(edge.from);
+        ids.add(edge.to);
+      }
+
+    return ids;
+  }, [revealed, secondaryRouted]);
+
+  const hiddenExits = useMemo(() => {
+    const counts = new Map<string, number>();
+
+    for (const edge of secondaryRouted)
+      if (!revealed.has(edge.id)) counts.set(edge.from, (counts.get(edge.from) ?? 0) + 1);
+
+    return counts;
+  }, [revealed, secondaryRouted]);
 
   const drawOrder = useMemo(() => {
     const weight = (edge: RoutedEdge): number => {
-      if (selection?.kind === "transition" && selection.id === edge.id) return 4;
+      if (selectedTransitionId === edge.id) return 4;
 
-      const source = visibleTransitions.find((candidate) => candidate.id === edge.id);
-      const visual = edgeVisual(edge.id, source?.from ?? "", live);
+      if (lastTakenId === edge.id) return 3;
 
-      return visual === "last" ? 3 : visual === "candidate" ? 2 : visual === "dim" ? 0 : 1;
+      return tierOf(edge.id) === "secondary" ? 0 : 1;
     };
 
-    return [...routed].sort((a, b) => weight(a) - weight(b));
-  }, [live, routed, selection, visibleTransitions]);
+    return [...visible].sort((a, b) => weight(a) - weight(b));
+  }, [lastTakenId, selectedTransitionId, tierOf, visible]);
+
+  const labelGroups = useMemo(() => {
+    const groups = new Map<string, LabelGroup>();
+
+    for (const edge of visible) {
+      const tier = tierOf(edge.id);
+      const key = `${tier}|${edge.bundle}`;
+      const group = groups.get(key) ?? { key, tier, members: [] };
+
+      group.members.push(edge);
+      groups.set(key, group);
+    }
+
+    for (const group of groups.values())
+      group.members.sort((a, b) => a.bundleIndex - b.bundleIndex);
+
+    return [...groups.values()];
+  }, [tierOf, visible]);
 
   const initial = initialPoint(definition, rects);
 
+  // Fitting takes in everything drawn: states, the start marker, and each visible
+  // line and label, since outer return lanes can run beyond the states.
   const world = useMemo(
-    () => bounds(rects.values(), initial === null ? [] : [initial]),
-    [initial, rects],
+    () =>
+      bounds(
+        [...rects.values(), ...visible.map((edge) => edge.labelBox)],
+        [...(initial === null ? [] : [initial]), ...visible.flatMap((edge) => edge.points)],
+      ),
+    [initial, rects, visible],
   );
 
   const order = useMemo(
@@ -331,13 +508,35 @@ export function Canvas(props: CanvasProps) {
     return () => observer.disconnect();
   }, []);
 
+  const occluded = props.occludeRight === true;
+
+  const visibleArea = useMemo(
+    () => ({
+      width: Math.max(160, size.width - (occluded ? panelOcclusion(size.width) : 0)),
+      height: size.height,
+    }),
+    [occluded, size],
+  );
+
+  // Fit into the part of the canvas the inspector does not cover.
   const fit = useCallback(() => {
-    setViewport(fitViewport(world, size, CANVAS_PADDING));
-  }, [size, world]);
+    setViewport(fitViewport(world, visibleArea, CANVAS_PADDING));
+  }, [visibleArea, world]);
+
+  // A read-only overview leads with the whole machine; live and editing views
+  // keep text readable and let people pan.
+  const overview = mode === "readonly" && live === undefined;
 
   const initialView = useCallback(() => {
-    setViewport(readableViewport(world, size, CANVAS_PADDING));
-  }, [size, world]);
+    setViewport(
+      readableViewport(
+        world,
+        visibleArea,
+        CANVAS_PADDING,
+        overview ? OVERVIEW_ZOOM : READABLE_ZOOM,
+      ),
+    );
+  }, [overview, visibleArea, world]);
 
   const fitKey = `${definition.states.length}:${size.width}x${size.height}`;
 
@@ -348,17 +547,6 @@ export function Canvas(props: CanvasProps) {
   useEffect(() => {
     if (!userAdjusted.current) initialRef.current();
   }, [fitKey]);
-
-  const currentId = live?.instance.stateId ?? null;
-  const occluded = props.occludeRight === true;
-
-  const visibleArea = useMemo(
-    () => ({
-      width: Math.max(160, size.width - (occluded ? panelOcclusion(size.width) : 0)),
-      height: size.height,
-    }),
-    [occluded, size],
-  );
 
   useEffect(() => {
     if (props.followCurrent !== true || currentId === null) return;
@@ -376,12 +564,9 @@ export function Canvas(props: CanvasProps) {
 
   rectsRef.current = baseRects;
 
-  const routedRef = useRef(routed);
+  const routedRef = useRef(allRouted);
 
-  routedRef.current = routed;
-
-  const selectedStateId = selection?.kind === "state" ? selection.id : null;
-  const selectedTransitionId = selection?.kind === "transition" ? selection.id : null;
+  routedRef.current = allRouted;
 
   useEffect(() => {
     const rect =
@@ -658,8 +843,8 @@ export function Canvas(props: CanvasProps) {
     requestAnimationFrame(() => findByData(containerRef.current, "nodeId", id)?.focus());
   };
 
-  const focusEdge = (id: string) => {
-    setFocus({ kind: "edge", id });
+  const focusEdge = (id: string, anchor?: string) => {
+    setFocus({ kind: "edge", id, anchor });
     requestAnimationFrame(() => findByData(containerRef.current, "edgeId", id)?.focus());
   };
 
@@ -677,7 +862,7 @@ export function Canvas(props: CanvasProps) {
 
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key;
-    const nodeId = focusedId ?? selection?.id ?? order[0] ?? null;
+    const nodeId = focusedId ?? edgeAnchor ?? selectedStateId ?? order[0] ?? null;
     const active = gestureRef.current;
 
     if (active.kind === "add-chord" && editable) {
@@ -735,7 +920,7 @@ export function Canvas(props: CanvasProps) {
     }
 
     if (focusedEdge !== null && (key === "Escape" || key === "e" || key === "E")) {
-      const edge = definition.transitions.find((candidate) => candidate.id === focusedEdge);
+      const edge = transitionsById.get(focusedEdge);
 
       if (key === "Escape" && edge !== undefined) {
         event.preventDefault();
@@ -796,8 +981,11 @@ export function Canvas(props: CanvasProps) {
     if ((key === "e" || key === "E") && nodeId !== null && !meta) {
       event.preventDefault();
 
-      const list = visibleTransitions
-        .filter((edge) => (event.shiftKey ? edge.to === nodeId : edge.from === nodeId))
+      const list = definition.transitions
+        .filter(
+          (edge) =>
+            visibleIds.has(edge.id) && (event.shiftKey ? edge.to === nodeId : edge.from === nodeId),
+        )
         .sort((a, b) => a.priority - b.priority);
 
       if (list.length === 0) return;
@@ -805,7 +993,7 @@ export function Canvas(props: CanvasProps) {
       const index = focusedEdge === null ? -1 : list.findIndex((edge) => edge.id === focusedEdge);
       const next = list[(index + 1) % list.length];
 
-      if (next !== undefined) focusEdge(next.id);
+      if (next !== undefined) focusEdge(next.id, nodeId);
 
       return;
     }
@@ -916,9 +1104,15 @@ export function Canvas(props: CanvasProps) {
   const canvasLabel = `${props.label} graph, ${definition.states.length} state${definition.states.length === 1 ? "" : "s"}${statusSummary}`;
   const connectLine = connectPreview(gesture, rects);
 
+  const selectEdge = (id: string) => {
+    setFocus({ kind: "edge", id });
+    onSelect({ kind: "transition", id });
+  };
+
   return (
     <div
       className={`stm-canvas stm-canvas--${mode}${live !== undefined && live.instance.lifecycle === "paused" ? " stm-canvas--paused" : ""}`}
+      style={occludedStyle(occluded ? panelOcclusion(size.width) : 0)}
     >
       <div
         ref={containerRef}
@@ -958,27 +1152,31 @@ export function Canvas(props: CanvasProps) {
               <InitialEdge point={initial} target={rects.get(definition.initialStateId)} />
             ) : null}
             {drawOrder.map((edge) => {
-              const source = definition.transitions.find((candidate) => candidate.id === edge.id);
-
-              if (source === undefined) return null;
-
-              const visual = edgeVisual(edge.id, source.from, live);
+              const tier = tierOf(edge.id);
               const diffMark = props.diff?.get(`tr:${edge.id}`);
               const problem = props.problems?.get(`tr:${edge.id}`);
-              const selected = selection?.kind === "transition" && selection.id === edge.id;
+
+              const classes = [
+                "stm-edge",
+                `stm-edge--${tier}`,
+                lastTakenId === edge.id ? "stm-edge--last" : "",
+                selectedTransitionId === edge.id ? "stm-edge--selected" : "",
+                diffMark === undefined ? "" : `stm-edge--diff-${diffMark}`,
+                problem === "error" ? "stm-edge--problem" : "",
+              ]
+                .filter((name) => name.length > 0)
+                .join(" ");
 
               return (
-                <g
-                  key={edge.id}
-                  data-route-id={edge.id}
-                  className={`stm-edge stm-edge--${visual}${selected ? " stm-edge--selected" : ""}${diffMark === undefined ? "" : ` stm-edge--diff-${diffMark}`}${problem === "error" ? " stm-edge--problem" : ""}`}
-                >
+                <g key={edge.id} data-route-id={edge.id} className={classes}>
                   <path
-                    className="fill-none stroke-transparent stroke-[12] cursor-pointer pointer-events-stroke"
+                    className="stm-edge-hit"
                     d={pathData(edge.points)}
                     onClick={() => interactive && onSelect({ kind: "transition", id: edge.id })}
+                    onPointerEnter={() => holdHover({})}
+                    onPointerLeave={releaseHover}
                   />
-                  <path className="stm-edge-line" d={pathData(edge.points)} />
+                  <path className="stm-edge-line" d={pathData(trimEnd(edge.points))} />
                   <path className="stm-edge-arrow" d={arrowHead(edge.points)} />
                 </g>
               );
@@ -987,26 +1185,87 @@ export function Canvas(props: CanvasProps) {
               <path className="stm-edge-connecting" d={pathData(connectLine)} />
             ) : null}
           </svg>
-          {routed.map((edge) => (
-            <EdgeLabel
-              key={edge.id}
-              edge={edge}
-              definition={definition}
-              selected={selection?.kind === "transition" && selection.id === edge.id}
-              focusable={interactive}
-              visual={edgeVisual(
-                edge.id,
-                definition.transitions.find((candidate) => candidate.id === edge.id)?.from ?? "",
-                live,
-              )}
-              focused={focusedEdge === edge.id}
-              onSelect={() => {
-                setFocus({ kind: "edge", id: edge.id });
-                onSelect({ kind: "transition", id: edge.id });
-              }}
-              onActivate={() => props.onActivate?.({ kind: "transition", id: edge.id })}
-            />
-          ))}
+          {labelGroups.flatMap((group) => {
+            const expanded =
+              group.members.length > 1 &&
+              (hover.bundle === group.key ||
+                group.members.some(
+                  (edge) => edge.id === selectedTransitionId || edge.id === focusedEdge,
+                ));
+
+            const shown = expanded
+              ? group.members
+              : [group.members.find((edge) => edge.id === lastTakenId) ?? group.members[0]];
+
+            // The expanded pills drop the "+N" and leave gaps between them, so the spot
+            // that opened the bundle may sit on none of them. This backdrop over the whole
+            // stack keeps the pointer inside, or the bundle would close and reopen under it.
+            const box = group.members[0]?.bundleBox;
+
+            const backdrop =
+              expanded && hover.bundle === group.key && box !== undefined
+                ? [
+                    <div
+                      key={`${group.key}:hover`}
+                      className="stm-bundle-hover"
+                      aria-hidden="true"
+                      style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+                      onPointerEnter={() => holdHover({ bundle: group.key })}
+                      onPointerLeave={releaseHover}
+                    />,
+                  ]
+                : [];
+
+            return [
+              ...backdrop,
+              ...shown.flatMap((edge) => {
+                const transition = edge === undefined ? undefined : transitionsById.get(edge.id);
+
+                if (edge === undefined || transition === undefined) return [];
+
+                const single = edge.bundleSize === 1 || expanded;
+
+                const at = single
+                  ? edge.label
+                  : {
+                      x: edge.bundleBox.x + edge.bundleBox.width / 2,
+                      y: edge.bundleBox.y + edge.bundleBox.height / 2,
+                    };
+
+                const others = expanded
+                  ? []
+                  : group.members.flatMap((member) => {
+                      const sibling = member === edge ? undefined : transitionsById.get(member.id);
+
+                      return sibling === undefined
+                        ? []
+                        : [canvasEdgeLabel(sibling, definition.layout.edgeLabels)];
+                    });
+
+                return [
+                  <EdgeLabel
+                    key={edge.id}
+                    edgeId={edge.id}
+                    at={at}
+                    transition={transition}
+                    labels={definition.layout.edgeLabels}
+                    from={titles.get(transition.from) ?? transition.from}
+                    to={titles.get(edge.to) ?? edge.to}
+                    tier={group.tier}
+                    hidden={others}
+                    last={lastTakenId === edge.id}
+                    selected={selectedTransitionId === edge.id}
+                    focusable={interactive}
+                    focused={focusedEdge === edge.id}
+                    onSelect={() => selectEdge(edge.id)}
+                    onActivate={() => props.onActivate?.({ kind: "transition", id: edge.id })}
+                    onPointerEnter={() => holdHover({ bundle: group.key })}
+                    onPointerLeave={releaseHover}
+                  />,
+                ];
+              }),
+            ];
+          })}
           {definition.states.map((state) => {
             const rect = rects.get(state.id);
 
@@ -1024,6 +1283,16 @@ export function Canvas(props: CanvasProps) {
               (gesture.kind === "pointer-connect" || gesture.kind === "keyboard-connect") &&
               gesture.target === state.id;
 
+            const quiet =
+              flow.offPath.has(state.id) &&
+              !revealedStates.has(state.id) &&
+              !selected &&
+              status?.isCurrent !== true &&
+              hover.node !== state.id &&
+              focusedId !== state.id;
+
+            const exits = hiddenExits.get(state.id) ?? 0;
+
             return (
               <button
                 key={state.id}
@@ -1032,11 +1301,18 @@ export function Canvas(props: CanvasProps) {
                 data-state-id={state.id}
                 tabIndex={interactive && rovingId === state.id ? 0 : -1}
                 aria-pressed={selected}
-                aria-label={nodeAccessibleName(state, status, outgoingCount.get(state.id) ?? 0)}
+                aria-label={nodeAccessibleName(
+                  state,
+                  status,
+                  outgoingCount.get(state.id) ?? 0,
+                  exits,
+                )}
                 aria-current={status?.isCurrent === true ? "step" : undefined}
                 className={[
                   "stm-node",
                   `stm-node--${status?.visual ?? "idle"}`,
+                  status !== null && statusTone(status) === "paused" ? "stm-node--paused" : "",
+                  quiet ? "stm-node--off-path" : "",
                   selected ? "stm-node--selected" : "",
                   diffMark === undefined ? "" : `stm-node--diff-${diffMark}`,
                   problem === undefined ? "" : `stm-node--problem-${problem}`,
@@ -1045,11 +1321,13 @@ export function Canvas(props: CanvasProps) {
                 ]
                   .filter((name) => name.length > 0)
                   .join(" ")}
-                style={{ left: rect.x, top: rect.y, width: rect.width, minHeight: rect.height }}
+                style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
                 onPointerDown={(event) => onNodePointerDown(event, state.id)}
                 onPointerMove={onNodePointerMove}
                 onPointerUp={(event) => onNodePointerUp(event, state.id)}
                 onPointerCancel={onNodePointerCancel}
+                onPointerEnter={() => holdHover({ node: state.id })}
+                onPointerLeave={releaseHover}
                 onFocus={() => setFocus({ kind: "node", id: state.id })}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -1067,27 +1345,45 @@ export function Canvas(props: CanvasProps) {
                 }}
                 onDoubleClick={() => editable && edit.onRename(state.id)}
               >
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <Icon
-                    name={KIND_ICON[state.kind]}
-                    fallback="Circle"
-                    className="stm-node-glyph"
-                    aria-hidden
-                  />
-                  <span className="flex-1 min-w-0 text-sm font-semibold overflow-hidden text-ellipsis whitespace-nowrap">
-                    {state.title}
+                <KindGlyph kind={state.kind} failure={isFailureEnd(state)} />
+                <span className="stm-node-body">
+                  <span className="stm-node-head">
+                    <span className="stm-node-title">{state.title}</span>
+                    <NodeBadges state={state} status={status} problem={problem} diff={diffMark} />
                   </span>
-                  <NodeBadges state={state} status={status} problem={problem} diff={diffMark} />
+                  <span className="stm-node-line">
+                    {status?.isCurrent === true ? (
+                      <span
+                        className={`stm-node-status stm-node-status--${statusTone(status)}`}
+                        title={status.meta}
+                      >
+                        {status.paused ? (
+                          <Icon name="Pause" className="stm-node-status-icon" aria-hidden />
+                        ) : (
+                          <span className="stm-node-status-dot" aria-hidden="true" />
+                        )}
+                        <span className="stm-node-status-text">{status.meta}</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`stm-node-sub${monoSubtitle(state) ? " stm-node-sub--mono" : ""}`}
+                        title={stateSubtitle(state)}
+                      >
+                        {stateSubtitle(state)}
+                      </span>
+                    )}
+                    {exits > 0 ? (
+                      <span
+                        className="stm-node-exits"
+                        title={`${plural(exits, "error path")} — hover to show`}
+                        aria-hidden="true"
+                      >
+                        <Icon name="CornerDownRight" aria-hidden />
+                        {exits}
+                      </span>
+                    ) : null}
+                  </span>
                 </span>
-                <span className="stm-node-sub">{stateSubtitle(state)}</span>
-                {live !== undefined ? (
-                  <span className="stm-node-meta">
-                    {status?.isCurrent === true ? status.meta : " "}
-                  </span>
-                ) : null}
-                {status?.visual === "current-executing" ? (
-                  <span className="stm-node-progress" aria-hidden="true" />
-                ) : null}
                 {editable ? (
                   <>
                     {(["top", "right", "bottom", "left"] as const).map((side) => (
@@ -1119,56 +1415,45 @@ export function Canvas(props: CanvasProps) {
         ) : null}
       </div>
       {interactive ? (
-        <div
-          className="absolute left-2 top-2 flex items-center gap-0.5 p-0.5 rounded-lg border border-border bg-popover"
-          role="toolbar"
-          aria-label="Canvas"
-        >
-          {editable ? (
-            <div className="relative">
-              <button
-                type="button"
-                className="stm-tool"
-                aria-haspopup="menu"
-                aria-expanded={addMenu}
-                onClick={() => setAddMenu((value) => !value)}
-              >
-                <Icon name="Plus" aria-hidden />
-                <span>Add state</span>
-              </button>
-              {addMenu ? (
-                <div
-                  className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
-                  role="menu"
-                  aria-label="Add state"
-                >
-                  {STATE_KINDS.map((kind) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      role="menuitem"
-                      className="stm-menu-item"
-                      onClick={() => {
-                        setAddMenu(false);
-                        edit.onAddState(kind, {
-                          x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
-                          y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
-                        });
-                      }}
-                    >
-                      <Icon name={KIND_ICON[kind]} fallback="Circle" aria-hidden />
-                      <span>{KIND_LABEL[kind]}</span>
-                      <kbd className="ml-auto px-1 rounded border border-border font-mono text-2xs text-muted-foreground">
-                        N {KIND_SHORTCUT[kind].toUpperCase()}
-                      </kbd>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+        <div className="stm-toolbar" role="toolbar" aria-label="Canvas">
           {editable ? (
             <>
+              <div className="stm-toolbar-anchor">
+                <button
+                  type="button"
+                  className="stm-tool stm-tool--text"
+                  aria-haspopup="menu"
+                  aria-expanded={addMenu}
+                  onClick={() => setAddMenu((value) => !value)}
+                >
+                  <Icon name="Plus" aria-hidden />
+                  <span>Add state</span>
+                  <Icon name="ChevronDown" className="stm-tool-caret" aria-hidden />
+                </button>
+                {addMenu ? (
+                  <div className="stm-toolbar-menu" role="menu" aria-label="Add state">
+                    {STATE_KINDS.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="menuitem"
+                        className="stm-menu-item"
+                        onClick={() => {
+                          setAddMenu(false);
+                          edit.onAddState(kind, {
+                            x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
+                            y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
+                          });
+                        }}
+                      >
+                        <KindGlyph kind={kind} size="sm" />
+                        <span>{KIND_LABEL[kind]}</span>
+                        <kbd className="stm-kbd ml-auto">N {KIND_SHORTCUT[kind].toUpperCase()}</kbd>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               <button
                 type="button"
                 className="stm-tool"
@@ -1187,6 +1472,7 @@ export function Canvas(props: CanvasProps) {
               >
                 <Icon name="ArrowTurnForward" aria-hidden />
               </button>
+              <span className="stm-toolbar-sep" aria-hidden="true" />
             </>
           ) : null}
           <button
@@ -1219,47 +1505,52 @@ export function Canvas(props: CanvasProps) {
           >
             <Icon name="Plus" aria-hidden />
           </button>
+          <span className="stm-toolbar-sep" aria-hidden="true" />
+          {secondaryCount > 0 ? (
+            <button
+              type="button"
+              className="stm-tool stm-tool--text stm-tool--toggle"
+              aria-pressed={showAllPaths}
+              aria-label={`Error paths (${secondaryCount})`}
+              title={
+                showAllPaths
+                  ? "Hide error paths again; hover a state to see its own"
+                  : `Show all ${plural(secondaryCount, "error path")}`
+              }
+              onClick={toggleShowAllPaths}
+            >
+              <Icon name="CornerDownRight" aria-hidden />
+              <span>Error paths</span>
+              {showAllPaths ? null : <span className="stm-tool-count">{secondaryCount}</span>}
+            </button>
+          ) : null}
+          {props.onFollowCurrentChange !== undefined ? (
+            <button
+              type="button"
+              className="stm-tool stm-tool--toggle"
+              aria-pressed={props.followCurrent === true}
+              aria-label="Keep current state in view"
+              title="Keep current state in view"
+              onClick={() => props.onFollowCurrentChange?.(props.followCurrent !== true)}
+            >
+              <Icon name="Target" aria-hidden />
+            </button>
+          ) : null}
           <button
             type="button"
-            className="stm-tool"
+            className="stm-tool stm-tool--glyph"
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
             aria-expanded={showHelp}
             onClick={() => setShowHelp((value) => !value)}
           >
-            <Icon name="Keyboard" aria-hidden />
+            <span aria-hidden="true">?</span>
           </button>
-          {dense && secondaryEdgeIds.size > 0 ? (
-            <button
-              type="button"
-              className="stm-tool"
-              aria-pressed={showAllEdges}
-              title={
-                showAllEdges
-                  ? "Hide error and retry transitions"
-                  : `Show ${hiddenSecondaryCount} hidden error and retry transitions`
-              }
-              onClick={() => setShowAllEdges((value) => !value)}
-            >
-              <Icon name="GitBranch" aria-hidden />
-              <span className="whitespace-nowrap">
-                {showAllEdges
-                  ? "Hide error paths"
-                  : `Error & retry paths (${hiddenSecondaryCount})`}
-              </span>
-            </button>
-          ) : null}
-          <span className="stm-canvas-gesture-hint" aria-hidden="true">
-            Scroll to zoom · drag to pan
-          </span>
         </div>
       ) : null}
       {showHelp ? <ShortcutHelp editable={editable} onClose={() => setShowHelp(false)} /> : null}
       {gesture.kind === "keyboard-connect" ? (
-        <p
-          className="absolute left-1/2 bottom-2 -translate-x-1/2 m-0 px-2 py-1 rounded-md bg-popover border border-border text-xs"
-          role="status"
-        >
+        <p className="stm-canvas-status" role="status">
           Choose a target with the arrow keys, then press Enter. Esc cancels.
         </p>
       ) : null}
@@ -1275,54 +1566,75 @@ function InitialEdge({ point, target }: { point: Point; target: Rect | undefined
   const points =
     point.y < target.y
       ? [{ x: point.x, y: point.y + INITIAL_RADIUS }, end]
-      : [point, { x: point.x, y: target.y + target.height }];
+      : [
+          { x: point.x, y: point.y - INITIAL_RADIUS },
+          { x: point.x, y: target.y + target.height },
+        ];
 
   return (
     <g className="stm-initial">
-      <circle cx={point.x} cy={point.y} r={INITIAL_RADIUS} />
-      <path className="stm-edge-line" d={pathData(points)} />
+      <circle className="stm-initial-ring" cx={point.x} cy={point.y} r={INITIAL_RADIUS} />
+      <circle className="stm-initial-dot" cx={point.x} cy={point.y} r={INITIAL_RADIUS / 2} />
+      <path className="stm-edge-line" d={pathData(trimEnd(points))} />
       <path className="stm-edge-arrow" d={arrowHead(points)} />
     </g>
   );
 }
 
 function EdgeLabel(props: {
-  edge: RoutedEdge;
-  definition: GraphDefinition;
+  edgeId: string;
+  at: Point;
+  transition: DraftTransition;
+  labels: Readonly<Record<string, string>>;
+  from: string;
+  to: string;
+  tier: EdgeTier;
+  /** Labels of bundle siblings folded into this pill's "+N". */
+  hidden: readonly string[];
+  last: boolean;
   selected: boolean;
   focusable: boolean;
   focused: boolean;
-  visual: string;
   onSelect(): void;
   onActivate(): void;
+  onPointerEnter(): void;
+  onPointerLeave(): void;
 }) {
-  const transition = props.definition.transitions.find(
-    (candidate) => candidate.id === props.edge.id,
-  );
+  const text = canvasEdgeLabel(props.transition, props.labels);
+  const full = edgeLabel(props.transition, props.labels);
+  const guarded = props.transition.guard !== null;
+  const more = props.hidden.length;
 
-  if (transition === undefined) return null;
+  const name = [
+    `From ${props.from} to ${props.to} on ${full}.`,
+    props.last ? "Last taken." : "",
+    more > 0 ? `${plural(more, "more transition")} on this line.` : "",
+  ]
+    .filter((part) => part.length > 0)
+    .join(" ");
 
-  const text = edgeLabel(transition, props.definition.layout.edgeLabels);
-
-  const from =
-    props.definition.states.find((state) => state.id === transition.from)?.title ?? transition.from;
-
-  const to =
-    props.definition.states.find((state) => state.id === transition.to)?.title ??
-    transition.to ??
-    "nowhere";
+  const title = more > 0 ? `${full}\n+ ${props.hidden.join("\n+ ")}` : full;
 
   return (
     <button
       type="button"
-      data-edge-id={props.edge.id}
+      data-edge-id={props.edgeId}
       tabIndex={props.focusable && props.focused ? 0 : -1}
       aria-pressed={props.selected}
-      aria-label={`From ${from} to ${to} on ${text}.${props.visual === "last" ? " Last taken." : ""}`}
-      title={text}
-      className={`stm-edge-label stm-edge-label--${props.visual}${props.selected ? " stm-edge-label--selected" : ""}`}
-      style={{ left: props.edge.label.x, top: props.edge.label.y }}
+      aria-label={name}
+      title={title}
+      className={[
+        "stm-edge-label",
+        `stm-edge-label--${props.tier}`,
+        props.last ? "stm-edge-label--last" : "",
+        props.selected ? "stm-edge-label--selected" : "",
+      ]
+        .filter((part) => part.length > 0)
+        .join(" ")}
+      style={{ left: props.at.x, top: props.at.y }}
       onPointerDown={(event) => event.stopPropagation()}
+      onPointerEnter={props.onPointerEnter}
+      onPointerLeave={props.onPointerLeave}
       onClick={props.onSelect}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
@@ -1332,7 +1644,17 @@ function EdgeLabel(props: {
         }
       }}
     >
-      {text}
+      {guarded ? (
+        <span className="stm-edge-label-if" aria-hidden="true">
+          if
+        </span>
+      ) : null}
+      <span className="stm-edge-label-text">{text}</span>
+      {more > 0 ? (
+        <span className="stm-edge-label-more" aria-hidden="true">
+          +{more}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -1375,7 +1697,7 @@ function NodeBadges({
   if (badges.length === 0) return null;
 
   return (
-    <span className="inline-flex gap-0.5 shrink-0">
+    <span className="stm-node-badges">
       {badges.slice(0, 3).map((badge) => (
         <span key={badge.key} className={`stm-badge stm-badge--${badge.key}`} title={badge.label}>
           <Icon name={badge.icon} fallback="Circle" aria-label={badge.label} />
@@ -1389,6 +1711,7 @@ function ShortcutHelp({ editable, onClose }: { editable: boolean; onClose(): voi
   const rows: [string, string][] = [
     ["Scroll or pinch", "Zoom around the pointer"],
     ["Drag background", "Pan"],
+    ["Hover a state", "Show its error paths"],
     ["Arrows", "Move focus to the nearest state"],
     ["Home / End", "First / last state"],
     ["J", "Jump to the current state"],
@@ -1409,24 +1732,18 @@ function ShortcutHelp({ editable, onClose }: { editable: boolean; onClose(): voi
     );
 
   return (
-    <div
-      className="absolute right-2 top-12 z-20 w-80 max-h-[calc(100%-64px)] overflow-auto p-3 rounded-[10px] border border-border bg-popover stm-shortcuts"
-      role="dialog"
-      aria-label="Keyboard shortcuts"
-    >
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="m-0 text-sm font-medium">Keyboard shortcuts</h3>
+    <div className="stm-shortcuts" role="dialog" aria-label="Keyboard shortcuts">
+      <div className="stm-shortcuts-head">
+        <h3 className="m-0 text-sm font-semibold">Keyboard shortcuts</h3>
         <button type="button" className="stm-tool" aria-label="Close" onClick={onClose}>
-          <Icon name="CircleX" aria-hidden />
+          <Icon name="X" aria-hidden />
         </button>
       </div>
       <dl className="m-0 flex flex-col gap-1.5">
         {rows.map(([keys, text]) => (
           <div key={keys} className="stm-shortcut-row">
             <dt>
-              <kbd className="ml-auto px-1 rounded border border-border font-mono text-2xs text-muted-foreground">
-                {keys}
-              </kbd>
+              <kbd className="stm-kbd">{keys}</kbd>
             </dt>
             <dd>{text}</dd>
           </div>

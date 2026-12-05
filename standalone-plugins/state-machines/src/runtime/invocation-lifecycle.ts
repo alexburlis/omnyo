@@ -120,6 +120,7 @@ export type InvocationEvent =
       authority: InvocationAuthority | null;
     }
   | { kind: "exhaust-budget" }
+  | { kind: "fail-before-dispatch"; at: number }
   | {
       kind: "submit-result";
       candidate: InvocationResult;
@@ -570,6 +571,26 @@ export function transitionInvocation(
               retired: true,
             },
           };
+        case "fail-before-dispatch":
+          return {
+            ...model,
+            phase: {
+              kind: "terminal",
+              status: "failed",
+              dispatchedAt: 0,
+              deadlineAt: 0,
+              quiescentAt: event.at,
+              dueAt: phase.dueAt,
+              authority: null,
+              threadId: null,
+              cancelReason: null,
+              candidate: null,
+              receivedAt: null,
+              retrySafe: false,
+              unknownAcknowledged: false,
+              retired: true,
+            },
+          };
         case "request-cancel":
           return {
             ...model,
@@ -869,6 +890,7 @@ export function transitionInvocation(
         case "defer-admission":
         case "admit":
         case "exhaust-budget":
+        case "fail-before-dispatch":
         case "schedule-retry":
         case "retire":
           return invalidTransition(phase, event);
@@ -894,6 +916,7 @@ export function transitionInvocation(
         case "defer-admission":
         case "admit":
         case "exhaust-budget":
+        case "fail-before-dispatch":
         case "submit-result":
         case "request-cancel":
         case "mark-unknown":

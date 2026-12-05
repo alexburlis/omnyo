@@ -41,6 +41,36 @@ export function currentVisual(lifecycle: Lifecycle, phase: Phase | null): NodeVi
   }
 }
 
+/**
+ * The colour family of a live state: running green, needs-you yellow, failed red,
+ * paused grey, ended muted. Something waiting on a person stays yellow even while
+ * the run is paused, because it still needs them.
+ */
+export type StatusTone = "live" | "attention" | "failed" | "paused" | "final" | "idle";
+
+export function statusTone(status: NodeStatus): StatusTone {
+  if (!status.isCurrent) return "idle";
+
+  if (status.visual === "current-needs-person" || status.visual === "current-uncertain")
+    return "attention";
+
+  if (status.paused) return "paused";
+
+  switch (status.visual) {
+    case "failed":
+      return "failed";
+    case "final":
+      return "final";
+    case "current-waiting":
+    case "current-queued":
+    case "current-executing":
+    case "current-retry":
+      return "live";
+    case "idle":
+      return "idle";
+  }
+}
+
 function currentStep(instance: InstanceView): StepView | undefined {
   return (
     instance.steps.find(

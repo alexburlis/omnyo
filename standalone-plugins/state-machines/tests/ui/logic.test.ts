@@ -31,6 +31,7 @@ import {
   fitViewport,
   MAX_ZOOM,
   MIN_ZOOM,
+  OVERVIEW_ZOOM,
   panelOcclusion,
   READABLE_ZOOM,
   readableViewport,
@@ -526,6 +527,17 @@ describe("canvas initial zoom", () => {
     expect(narrow.zoom).toBe(READABLE_ZOOM);
     expect(narrow.x).toBe(48);
     expect(narrow.y).toBeCloseTo((650 - 540 * READABLE_ZOOM) / 2, 6);
+  });
+
+  test("an overview fits the whole machine below the readable zoom, down to its own floor", () => {
+    const size = { width: 1200, height: 640 };
+    const sentry = { x: 0, y: 0, width: 1720, height: 780 };
+    const fitted = fitViewport(sentry, size, 48);
+
+    expect(fitted.zoom).toBeLessThan(READABLE_ZOOM);
+    expect(fitted.zoom).toBeGreaterThan(OVERVIEW_ZOOM);
+    expect(readableViewport(sentry, size, 48, OVERVIEW_ZOOM)).toEqual(fitted);
+    expect(readableViewport(sentry, size, 48).zoom).toBe(READABLE_ZOOM);
   });
 });
 

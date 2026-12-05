@@ -65,7 +65,7 @@ function PanelRoute({ subPath }: { subPath: string }) {
       return <MachineSettings machineId={route.machineId} />;
     case "not-found":
       return (
-        <Page crumbs={[{ label: "State machines", route: { screen: "list" } }]} title="Not found">
+        <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Not found">
           <EmptyState
             title="This page doesn't exist."
             actions={<Button onClick={() => go({ screen: "list" })}>Back to State machines</Button>}

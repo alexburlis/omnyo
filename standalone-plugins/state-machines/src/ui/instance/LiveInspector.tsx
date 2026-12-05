@@ -1,3 +1,4 @@
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { AttentionCard } from "../attention/AttentionCard.js";
@@ -9,17 +10,44 @@ import type {
   StateVisit,
 } from "../data/contract.js";
 import { useEventCatalog } from "../data/hooks.js";
-import { formatDuration, phaseText, stepStatusText } from "../data/projection.js";
+import {
+  formatDuration,
+  formatRelativeDuration,
+  lifecyclePresentation,
+  phaseText,
+  statusSummary,
+  stepStatusText,
+} from "../data/projection.js";
 import { useQueryStore } from "../data/query.js";
-import { Section } from "../inspector/fields.js";
+import { KvGrid, KvRow, Section } from "../inspector/fields.js";
 import { StateInspector } from "../inspector/StateInspector.js";
 import { TransitionInspector } from "../inspector/TransitionInspector.js";
 import { InstanceLog } from "../log/InstanceLog.js";
-import { Button, ErrorAlert, formatAbsolute, Pill } from "../primitives.js";
+import { isFailureEnd, KindGlyph } from "../kind.js";
+import { Button, ErrorAlert, formatAbsolute, formatRelative, useNow } from "../primitives.js";
 import type { Selection } from "../routes.js";
 import type { ControlState } from "../run/useControl.js";
 
 const NOOP = () => undefined;
+
+function environmentLabels(instance: InstanceView): ReadonlyMap<string, string> {
+  return new Map(instance.steps.map((step) => [step.environmentId, step.environmentLabel]));
+}
+
+type NowTone = "live" | "attention" | "failed" | "paused" | "ended";
+
+function nowTone(instance: InstanceView, blocked: boolean): NowTone {
+  if (instance.lifecycle === "failed") return "failed";
+
+  if (blocked || instance.phase === "needs-person" || instance.phase === "uncertain")
+    return "attention";
+
+  if (instance.lifecycle === "paused" || instance.lifecycle === "stopping") return "paused";
+
+  if (instance.lifecycle === "stopped" || instance.lifecycle === "completed") return "ended";
+
+  return "live";
+}
 
 export function LiveInspector({
   instance,
@@ -45,81 +73,135 @@ export function LiveInspector({
   const definition = instance.definition;
   const stateTitles = new Map(definition.states.map((state) => [state.id, state.title]));
 
+  const instancePanel = (
+    <InstancePanel
+      instance={instance}
+      attention={attention}
+      onViewLog={onViewLog}
+      lowerCards={lowerCards}
+    />
+  );
+
   if (selection?.kind === "state") {
     const index = definition.states.findIndex((state) => state.id === selection.id);
     const state = definition.states[index];
 
-    if (state === undefined)
-      return <InstancePanel instance={instance} onViewLog={onViewLog} lowerCards={lowerCards} />;
+    if (state === undefined) return instancePanel;
 
     const current = instance.stateId === state.id;
     const step = current ? instance.steps.find((item) => item.stateId === state.id) : undefined;
     const authority = instance.standingAuthority.find((item) => item.stateId === state.id) ?? null;
+    const stateAttention = attention.filter((item) => item.stateId === state.id);
 
-    return (
-      <div className="flex flex-col gap-3 pb-6">
-        {attention
-          .filter((item) => item.stateId === state.id)
-          .map((item) => (
-            <AttentionCard key={item.attentionId} item={item} />
-          ))}
+    const blockedBeforeStart =
+      step?.status === "pending" &&
+      stateAttention.some(
+        (item) =>
+          item.kind === "authority-required" ||
+          item.kind === "capability-unavailable" ||
+          item.kind === "instance-failed",
+      );
+
+    const tone = nowTone(instance, blockedBeforeStart);
+    const phase = phaseText(instance.phase);
+    const summary = statusSummary(state.title, instance.summary);
+
+    const cancelStep =
+      step !== undefined &&
+      (step.status === "running" || step.status === "pending" || step.status === "dispatching") ? (
+        <div className="stm-now-actions">
+          <Button
+            variant="secondary"
+            pending={control.pending === "cancel-step"}
+            onClick={() =>
+              void control.run({
+                kind: "cancel-step",
+                invocationId: step.invocationId,
+                entryId: step.entryId,
+              })
+            }
+          >
+            Cancel step
+          </Button>
+        </div>
+      ) : null;
+
+    const beforeSections = (
+      <>
+        {stateAttention.map((item) => (
+          <AttentionCard key={item.attentionId} item={item} inInstance />
+        ))}
         {current ? (
-          <Section title="Now">
-            <p className="m-0 text-sm">
-              <Pill tone="warning">Current</Pill> {phaseText(instance.phase)}
+          <section className={`stm-now stm-now--${tone}`} aria-label="Now">
+            <p className="stm-now-eyebrow">
+              <span
+                className={`stm-now-dot${instance.phase === "executing" ? " stm-now-dot--breathing" : ""}`}
+                aria-hidden="true"
+              />
+              <span>Now</span>
+              {blockedBeforeStart || phase.length === 0 ? null : (
+                <span className="stm-now-phase">{phase}</span>
+              )}
             </p>
-            {step === undefined ? null : (
+            {step === undefined ? (
+              summary === null ? null : (
+                <p className="stm-now-status">{summary}</p>
+              )
+            ) : blockedBeforeStart ? (
               <>
-                <p className="m-0 text-sm">{stepStatusText(step, now, frozen)}</p>
+                <p className="stm-now-status">Blocked before start.</p>
+                {cancelStep}
+              </>
+            ) : (
+              <>
+                <p className="stm-now-status">{stepStatusText(step, now, frozen)}</p>
                 {step.deadlineAt === null ? null : (
-                  <p className="text-xs text-muted-foreground">
-                    Deadline {formatAbsolute(step.deadlineAt)}
+                  <p className="stm-now-meta">
+                    <time
+                      dateTime={formatAbsolute(step.deadlineAt)}
+                      title={new Date(step.deadlineAt).toLocaleString()}
+                    >
+                      {step.deadlineAt > now
+                        ? `Deadline in ${formatRelativeDuration(step.deadlineAt - now)}`
+                        : "Deadline passed"}
+                    </time>
                   </p>
                 )}
-                {step.status === "running" ||
-                step.status === "pending" ||
-                step.status === "dispatching" ? (
-                  <Button
-                    variant="ghost"
-                    pending={control.pending === "cancel-step"}
-                    onClick={() =>
-                      void control.run({
-                        kind: "cancel-step",
-                        invocationId: step.invocationId,
-                        entryId: step.entryId,
-                      })
-                    }
-                  >
-                    Cancel step
-                  </Button>
-                ) : null}
+                {cancelStep}
               </>
             )}
             <PersonActions instance={instance} stateId={state.id} />
-          </Section>
+          </section>
         ) : null}
-        <RecentVisits instanceId={instance.instanceId} stateId={state.id} />
-        <StateInspector
-          state={state}
-          stateIndex={index}
-          editable={false}
-          published
-          isInitial={definition.initialStateId === state.id}
-          problems={[]}
-          outgoing={definition.transitions.filter((edge) => edge.from === state.id)}
-          incoming={definition.transitions.filter((edge) => edge.to === state.id)}
-          edgeLabels={definition.layout.edgeLabels}
-          stateTitles={stateTitles}
-          contextSchema={definition.contextSchema}
-          environments={[]}
-          projectId={null}
-          standingAuthority={authority}
-          dispatch={NOOP}
-          onSelectTransition={(id) => onSelect({ kind: "transition", id })}
-          onAddTransition={NOOP}
-          onReorder={NOOP}
-        />
-      </div>
+      </>
+    );
+
+    return (
+      <StateInspector
+        key={state.id}
+        state={state}
+        stateIndex={index}
+        editable={false}
+        published
+        isInitial={definition.initialStateId === state.id}
+        problems={[]}
+        outgoing={definition.transitions.filter((edge) => edge.from === state.id)}
+        incoming={definition.transitions.filter((edge) => edge.to === state.id)}
+        edgeLabels={definition.layout.edgeLabels}
+        stateTitles={stateTitles}
+        contextSchema={definition.contextSchema}
+        environments={[]}
+        environmentLabels={environmentLabels(instance)}
+        definition={definition}
+        projectId={null}
+        standingAuthority={authority}
+        beforeSections={beforeSections}
+        afterSections={<RecentVisits instanceId={instance.instanceId} stateId={state.id} />}
+        dispatch={NOOP}
+        onSelectTransition={(id) => onSelect({ kind: "transition", id })}
+        onAddTransition={NOOP}
+        onReorder={NOOP}
+      />
     );
   }
 
@@ -127,11 +209,11 @@ export function LiveInspector({
     const index = definition.transitions.findIndex((edge) => edge.id === selection.id);
     const edge = definition.transitions[index];
 
-    if (edge === undefined)
-      return <InstancePanel instance={instance} onViewLog={onViewLog} lowerCards={lowerCards} />;
+    if (edge === undefined) return instancePanel;
 
     return (
       <TransitionInspector
+        key={edge.id}
         edge={edge}
         index={index}
         states={definition.states}
@@ -151,48 +233,70 @@ export function LiveInspector({
     );
   }
 
-  return (
-    <>
-      {attention.map((item) => (
-        <AttentionCard key={item.attentionId} item={item} />
-      ))}
-      <InstancePanel instance={instance} onViewLog={onViewLog} lowerCards={lowerCards} />
-    </>
-  );
+  return instancePanel;
 }
 
 function InstancePanel({
   instance,
+  attention,
   onViewLog,
   lowerCards,
 }: {
   instance: InstanceView;
+  attention: readonly AttentionItem[];
   onViewLog(): void;
   lowerCards: ReactNode;
 }) {
-  const stateTitle =
-    instance.definition.states.find((state) => state.id === instance.stateId)?.title ??
-    instance.stateId;
-
+  const state = instance.definition.states.find((item) => item.id === instance.stateId);
+  const stateTitle = state?.title ?? instance.stateId;
   const phase = phaseText(instance.phase);
+  const summary = statusSummary(stateTitle, instance.summary);
+  const lifecycle = lifecyclePresentation(instance.lifecycle, instance.unknownOutcomes.length > 0);
+  const tone = nowTone(instance, false);
 
   return (
-    <div className="flex flex-col gap-3 pb-6">
-      <header className="stm-inspector-header">
-        <p className="text-xs text-muted-foreground">This instance</p>
-        <h2 className="m-0 text-sm font-semibold">{stateTitle}</h2>
-        {phase.length > 0 ? <p className="m-0 text-sm">{phase}</p> : null}
-        <p className="text-xs text-muted-foreground">
-          Select a state or transition to see its details.
-        </p>
+    <div className="stm-insp">
+      <header className="stm-inspector-header stm-state-header">
+        {state === undefined ? null : (
+          <KindGlyph kind={state.kind} failure={isFailureEnd(state)} size="lg" />
+        )}
+        <div className="stm-state-header-text">
+          <p className="stm-eyebrow">This instance</p>
+          <h2 className="stm-inspector-title">{stateTitle}</h2>
+          {summary === null ? null : <p className="stm-inspector-subtitle">{summary}</p>}
+        </div>
       </header>
-      {lowerCards === null ? null : <div className="flex flex-col gap-3">{lowerCards}</div>}
+      {attention.map((item) => (
+        <AttentionCard key={item.attentionId} item={item} inInstance />
+      ))}
+      <dl className="stm-run-summary">
+        <div className={`stm-run-stat stm-run-stat--${tone}`}>
+          <dt>Status</dt>
+          <dd>
+            <span
+              className={`stm-now-dot${instance.phase === "executing" ? " stm-now-dot--breathing" : ""}`}
+              aria-hidden="true"
+            />
+            {phase.length > 0 && instance.lifecycle === "running" ? phase : lifecycle.label}
+          </dd>
+        </div>
+        <div className="stm-run-stat">
+          <dt>Cycles</dt>
+          <dd className="tabular-nums">{instance.cyclesCompleted}</dd>
+        </div>
+        <div className="stm-run-stat">
+          <dt>Version</dt>
+          <dd>v{instance.versionNumber}</dd>
+        </div>
+      </dl>
+      <p className="stm-field-hint">Select a state or transition to see its details.</p>
+      {lowerCards === null ? null : <div className="stm-insp-cards">{lowerCards}</div>}
       {instance.standingAuthority.length > 0 ? (
         <Section title="Standing authority (read only)">
-          <ul className="m-0 pl-4 flex flex-col gap-1">
+          <ul className="stm-patch-list">
             {instance.standingAuthority.map((item) => (
-              <li key={`${item.stateId}:${item.reference}`} className="m-0 text-sm">
-                {item.stateId}: <code className="font-mono">{item.reference}</code> · {item.scope}
+              <li key={`${item.stateId}:${item.reference}`}>
+                {item.stateId}: {item.reference} · {item.scope}
               </li>
             ))}
           </ul>
@@ -200,25 +304,24 @@ function InstancePanel({
       ) : null}
       <Section title="Recent events">
         <InstanceLog instanceId={instance.instanceId} limit={5} compact />
-        <button type="button" className="stm-link m-0 text-sm" onClick={onViewLog}>
-          Open full activity log
-        </button>
+        <div>
+          <button type="button" className="stm-text-button" onClick={onViewLog}>
+            Open full activity log
+            <Icon name="ArrowRight" fallback="ChevronRight" aria-hidden />
+          </button>
+        </div>
       </Section>
-      <Section title="Details" defaultOpen={false}>
-        <dl className="flex flex-col gap-1 m-0">
-          <div className="stm-kv-row">
-            <dt className="text-muted-foreground">Version</dt>
-            <dd>v{instance.versionNumber}</dd>
-          </div>
-          <div className="stm-kv-row">
-            <dt className="text-muted-foreground">Cycles completed</dt>
-            <dd>{instance.cyclesCompleted}</dd>
-          </div>
-          <div className="stm-kv-row">
-            <dt className="text-muted-foreground">Instance id</dt>
-            <dd className="font-mono [overflow-wrap:anywhere]">{instance.instanceId}</dd>
-          </div>
-        </dl>
+      <Section title="Technical details" defaultOpen={false}>
+        <KvGrid>
+          <KvRow label="Version">v{instance.versionNumber}</KvRow>
+          <KvRow label="Cycles completed">{instance.cyclesCompleted}</KvRow>
+          <KvRow label="State id" mono>
+            {instance.stateId}
+          </KvRow>
+          <KvRow label="Instance id" mono>
+            {instance.instanceId}
+          </KvRow>
+        </KvGrid>
       </Section>
     </div>
   );
@@ -240,6 +343,7 @@ type VisitsState =
 
 function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: string }) {
   const client = useSmClient();
+  const now = useNow(true, 30_000);
   const [state, setState] = useState<VisitsState>({ kind: "loading", generation: 0 });
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -352,26 +456,34 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
         <ErrorAlert error={state.error} onRetry={() => void loadInitial()} />
       ) : null}
       {visits !== null && visits.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">No visits in retained history.</p>
+        <p className="stm-empty-text">No visits in retained history.</p>
       ) : null}
-      <ul className="m-0 pl-4 flex flex-col gap-1">
-        {(visits ?? []).map((visit) => (
-          <li key={visit.entryId} className="m-0 text-sm">
-            <time dateTime={formatAbsolute(visit.enteredAt)}>
-              {new Date(visit.enteredAt).toLocaleString()}
-            </time>
-            {visit.exitedAt === null
-              ? " · current"
-              : ` · ${formatDuration(visit.exitedAt - visit.enteredAt)}`}
-            {visit.exitTrigger === null ? "" : ` · left on ${visit.exitTrigger}`}
-            {visit.attempts > 0
-              ? ` · ${visit.attempts} attempt${visit.attempts === 1 ? "" : "s"}`
-              : ""}
-          </li>
-        ))}
-      </ul>
+      {visits !== null && visits.length > 0 ? (
+        <ol className="stm-visit-list">
+          {visits.map((visit) => (
+            <li key={visit.entryId} className="stm-visit">
+              <time
+                className="stm-visit-time"
+                dateTime={formatAbsolute(visit.enteredAt)}
+                title={new Date(visit.enteredAt).toLocaleString()}
+              >
+                {formatRelative(visit.enteredAt, now)}
+              </time>
+              <span className="stm-visit-detail">
+                {visit.exitedAt === null
+                  ? "here now"
+                  : `stayed ${formatDuration(visit.exitedAt - visit.enteredAt)}`}
+                {visit.exitTrigger === null ? "" : ` · left on ${visit.exitTrigger}`}
+                {visit.attempts > 0
+                  ? ` · ${visit.attempts} attempt${visit.attempts === 1 ? "" : "s"}`
+                  : ""}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
       {retainedSince === null ? null : (
-        <p className="text-xs text-muted-foreground">
+        <p className="stm-field-hint">
           Showing visits since {new Date(retainedSince).toLocaleDateString()}; older detail
           compacted.
         </p>
@@ -380,12 +492,15 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
         <ErrorAlert error={olderError} onRetry={() => void loadOlder()} />
       )}
       {cursor === null ? null : (
-        <Button
-          pending={state.kind === "ready" && state.older.kind === "loading"}
-          onClick={() => void loadOlder()}
-        >
-          Load older
-        </Button>
+        <div>
+          <Button
+            variant="ghost"
+            pending={state.kind === "ready" && state.older.kind === "loading"}
+            onClick={() => void loadOlder()}
+          >
+            Load older
+          </Button>
+        </div>
       )}
     </Section>
   );
@@ -405,7 +520,7 @@ function PersonActions({ instance, stateId }: { instance: InstanceView; stateId:
   if (actions.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="stm-person-actions">
       {actions.map((entry) => (
         <PersonActionButton
           key={`${entry.eventType}:${entry.epoch ?? 0}`}
@@ -414,7 +529,7 @@ function PersonActions({ instance, stateId }: { instance: InstanceView; stateId:
           onExpired={catalog.refetch}
         />
       ))}
-      <p className="m-0 text-xs text-muted-foreground">
+      <p className="stm-field-hint">
         This records a request from this Omnyo client. It enters a manual gate and authorizes
         nothing.
       </p>
@@ -510,12 +625,12 @@ function PersonActionButton({
 
   return (
     <div className="stm-field">
-      <Button pending={currentState.kind === "sending"} onClick={() => void send()}>
-        Request {entry.label.toLowerCase()}
-      </Button>
-      {currentState.kind === "sent" ? (
-        <p className="m-0 text-sm text-muted-foreground">Request sent.</p>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button pending={currentState.kind === "sending"} onClick={() => void send()}>
+          Request {entry.label.toLowerCase()}
+        </Button>
+      </div>
+      {currentState.kind === "sent" ? <p className="stm-field-hint">Request sent.</p> : null}
       {currentState.kind === "failed" ? <ErrorAlert error={currentState.error} /> : null}
     </div>
   );

@@ -5,10 +5,33 @@ import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import type { GraphDefinition, StateKind } from "../data/contract.js";
 import type { LiveOverlay } from "../graph/Canvas.js";
 import { findByData } from "../graph/dom.js";
-import { edgeLabel, KIND_ICON, KIND_LABEL, STATE_KINDS, stateSubtitle } from "../graph/labels.js";
+import { analyzeFlow } from "../graph/flow.js";
+import { edgeLabel, KIND_LABEL, STATE_KINDS, stateSubtitle } from "../graph/labels.js";
 import { outlineOrder } from "../graph/spatial-nav.js";
-import { nodeStatus } from "../graph/status-style.js";
+import { type NodeStatus, nodeStatus } from "../graph/status-style.js";
+import { isFailureEnd, KindGlyph } from "../kind.js";
+import { type RunTone, StatusDot } from "../primitives.js";
 import type { Selection } from "../routes.js";
+
+function outlineTone(status: NodeStatus): RunTone {
+  if (status.paused) return "paused";
+
+  switch (status.visual) {
+    case "current-needs-person":
+    case "current-uncertain":
+      return "attention";
+    case "failed":
+      return "failed";
+    case "final":
+    case "idle":
+      return "ended";
+    case "current-waiting":
+    case "current-queued":
+    case "current-executing":
+    case "current-retry":
+      return "live";
+  }
+}
 
 interface Row {
   key: string;
@@ -42,6 +65,8 @@ export function Outline({
       ),
     [definition.initialStateId, definition.states, definition.transitions],
   );
+
+  const flow = useMemo(() => analyzeFlow(definition), [definition]);
 
   const statesById = useMemo(
     () => new Map(definition.states.map((state) => [state.id, state])),
@@ -118,12 +143,12 @@ export function Outline({
   };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <ul
         ref={treeRef}
         role="tree"
         aria-label={`${label} outline`}
-        className="list-none m-0 p-0 flex flex-col rounded-[10px] border border-border bg-card"
+        className="stm-outline"
         onKeyDown={onKeyDown}
       >
         {rows.map((row) => {
@@ -149,31 +174,30 @@ export function Outline({
                 aria-expanded={true}
                 data-row-key={row.key}
                 tabIndex={row.key === activeKey ? 0 : -1}
-                className={`stm-outline-state${status?.isCurrent === true ? ` stm-outline-state--${status.visual}` : ""}${selected ? " stm-outline--selected" : ""}`}
+                className={`stm-outline-state${status?.isCurrent === true ? ` stm-outline-state--${status.visual}` : ""}${flow.offPath.has(state.id) && status?.isCurrent !== true ? " stm-outline-state--off-path" : ""}${selected ? " stm-outline--selected" : ""}`}
                 onClick={() => {
                   setFocusKey(row.key);
                   onSelect(row.selection);
                 }}
               >
-                <Icon
-                  name={KIND_ICON[state.kind]}
-                  fallback="Circle"
-                  aria-hidden
-                  className="size-3.5 mt-[3px] text-muted-foreground"
-                />
-                <span className="flex flex-col gap-0.5 flex-1 min-w-0">
-                  <span className="font-medium">
-                    {state.title}
+                <KindGlyph kind={state.kind} failure={isFailureEnd(state)} size="sm" />
+                <span className="stm-outline-state-text">
+                  <span className="stm-outline-state-title">
+                    <span className="stm-outline-title-text">{state.title}</span>
                     {definition.initialStateId === state.id ? (
-                      <span className="text-muted-foreground"> · initial</span>
+                      <span className="stm-outline-start">Start</span>
                     ) : null}
                   </span>
-                  <span className="text-muted-foreground text-xs">
-                    {KIND_LABEL[state.kind]} · {stateSubtitle(state)}
-                  </span>
                   {status?.isCurrent === true ? (
-                    <span className="text-xs tabular-nums">{status.meta}</span>
-                  ) : null}
+                    <span className="stm-outline-live">
+                      <StatusDot tone={outlineTone(status)} />
+                      <span className="tabular-nums">{status.meta}</span>
+                    </span>
+                  ) : (
+                    <span className="stm-outline-sub">
+                      {KIND_LABEL[state.kind]} · {stateSubtitle(state)}
+                    </span>
+                  )}
                 </span>
                 {onAddTransition !== undefined && state.kind !== "end" ? (
                   <button
@@ -212,16 +236,22 @@ export function Outline({
               aria-selected={selected}
               data-row-key={row.key}
               tabIndex={row.key === activeKey ? 0 : -1}
-              className={`stm-outline-transition${selected ? " stm-outline--selected" : ""}${last ? " stm-outline-transition--last" : ""}`}
+              className={`stm-outline-transition${flow.tier.get(edge.id) === "secondary" ? " stm-outline-transition--secondary" : ""}${selected ? " stm-outline--selected" : ""}${last ? " stm-outline-transition--last" : ""}`}
               onClick={() => {
                 setFocusKey(row.key);
                 onSelect(row.selection);
               }}
             >
-              <span className="text-muted-foreground">on</span>{" "}
-              <span>{edgeLabel(edge, definition.layout.edgeLabels)}</span>{" "}
-              <span className="text-muted-foreground">→</span> <span>{target}</span>
-              {last ? <span className="text-muted-foreground text-xs"> · last taken</span> : null}
+              <span className="stm-outline-trigger">
+                <span className="sr-only">on </span>
+                {edgeLabel(edge, definition.layout.edgeLabels)}
+              </span>
+              <span className="stm-outline-arrow" aria-hidden="true">
+                →
+              </span>
+              <span className="sr-only">to </span>
+              <span className="stm-outline-target">{target}</span>
+              {last ? <span className="stm-outline-last"> · last taken</span> : null}
             </li>
           );
         })}
@@ -243,7 +273,7 @@ export function Outline({
           </Button>
           {addOpen ? (
             <div
-              className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
+              className="stm-menu absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
               role="menu"
               aria-label="Add state"
             >
@@ -258,7 +288,7 @@ export function Outline({
                     onAddState(kind);
                   }}
                 >
-                  <Icon name={KIND_ICON[kind]} fallback="Circle" aria-hidden />
+                  <KindGlyph kind={kind} size="sm" />
                   <span>{KIND_LABEL[kind]}</span>
                 </button>
               ))}

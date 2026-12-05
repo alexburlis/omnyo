@@ -2413,6 +2413,7 @@ export class StateMachineService {
     )
       return;
     let authority: AuthorityDecision = { allowed: original.state.effect !== "external-write" };
+    let authorizeError: string | null = null;
 
     try {
       if (this.adapter.authorize)
@@ -2421,8 +2422,12 @@ export class StateMachineService {
           generation: this.generation,
           deadlineAt: this.clock() + original.state.deadlineMs,
         });
-    } catch {
+    } catch (error) {
       authority = { allowed: false };
+      authorizeError =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message.trim()
+          : "Authorization check failed before start.";
     }
 
     const invocation = this.tx(() => {
@@ -2441,9 +2446,33 @@ export class StateMachineService {
       )
         return null;
 
+      const preDispatchFailureReason =
+        authorizeError ??
+        (current.state.effect !== "external-write" && !authority.allowed
+          ? "Step precondition check refused execution before start."
+          : null);
+
+      if (preDispatchFailureReason !== null) {
+        this.saveInvocation(
+          this.stepInvocation(current, { kind: "fail-before-dispatch", at: this.clock() }),
+        );
+        this.enqueue(latest, "failed", { reason: preDispatchFailureReason }, current.invocationId);
+        latest.revision++;
+        this.saveInstance(latest);
+        this.history(latest, "attempt-ended", {
+          invocationId: current.invocationId,
+          attemptId: current.attemptId,
+          status: "failed",
+          quiescentAt: this.clock(),
+          reason: preDispatchFailureReason,
+        });
+
+        return null;
+      }
+
       if (
-        !authority.allowed ||
-        (current.state.effect === "external-write" && (!authority.reference || !authority.scope))
+        current.state.effect === "external-write" &&
+        (!authority.allowed || !authority.reference || !authority.scope)
       ) {
         this.attention(
           latest,

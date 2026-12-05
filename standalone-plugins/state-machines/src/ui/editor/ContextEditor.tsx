@@ -1,3 +1,4 @@
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { useState } from "react";
 import { z } from "zod";
 
@@ -8,7 +9,7 @@ import {
 import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
 import type { ContextSchema, EditorDraft, JsonValue, ValueSchema } from "../data/contract.js";
 import { type EditOperation, updateMachineOperation } from "../graph/edit-model.js";
-import { Section } from "../inspector/fields.js";
+import { IconButton, Section } from "../inspector/fields.js";
 import { Button } from "../primitives.js";
 
 type VarType = "string" | "number" | "boolean";
@@ -139,7 +140,7 @@ function ValueControl({
     );
   }
 
-  return <code className="font-mono text-xs">{JSON.stringify(value ?? null)}</code>;
+  return <code className="stm-inline-code">{JSON.stringify(value ?? null)}</code>;
 }
 
 export function ContextEditor({
@@ -219,30 +220,29 @@ export function ContextEditor({
     );
 
   return (
-    <Section title={`Context values (${entries.length})`} defaultOpen={entries.length > 0}>
-      <p className="m-0 text-xs text-muted-foreground">
+    <Section
+      title="Context values"
+      defaultOpen={entries.length > 0}
+      aside={entries.length === 0 ? undefined : <span className="stm-count">{entries.length}</span>}
+    >
+      <p className="stm-field-hint">
         Configure defaults here before publishing, or override per run when starting an instance.
       </p>
-      {entries.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">None declared.</p>
-      ) : null}
+      {entries.length === 0 ? <p className="stm-empty-text">None declared.</p> : null}
       {configEntries.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Configuration defaults</span>
+        <div className="stm-insp-group">
+          <span className="stm-micro-label">Configuration defaults</span>
           {configEntries.map(([key, propSchema]) => {
             const meta = CONFIG_META_MAP.get(key);
 
             return (
               <div key={key} className="stm-field">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium">{meta?.label ?? key}</span>
+                <div className="stm-field-head">
+                  <span className="stm-field-label stm-field-label--strong">
+                    {meta?.label ?? key}
+                  </span>
                   {editable ? (
-                    <Button
-                      variant="ghost"
-                      icon="CircleX"
-                      ariaLabel={`Remove ${key}`}
-                      onClick={() => remove(key)}
-                    />
+                    <IconButton icon="X" label={`Remove ${key}`} onClick={() => remove(key)} />
                   ) : null}
                 </div>
                 <ValueControl
@@ -252,34 +252,35 @@ export function ContextEditor({
                   editable={editable}
                   onChange={(next) => setDefault(key, next)}
                 />
-                {meta?.hint ? (
-                  <p className="m-0 text-xs text-muted-foreground">{meta.hint}</p>
-                ) : null}
+                {meta?.hint ? <p className="stm-field-hint">{meta.hint}</p> : null}
               </div>
             );
           })}
         </div>
       ) : null}
       {runtimeEntries.length > 0 ? (
-        <details open={configEntries.length === 0}>
-          <summary className="text-xs font-medium text-muted-foreground cursor-pointer">
+        <details className="stm-disclosure" open={configEntries.length === 0}>
+          <summary>
+            <Icon
+              name="ChevronRight"
+              fallback="Circle"
+              aria-hidden
+              className="stm-section-chevron"
+            />
             Runtime state ({runtimeEntries.length})
           </summary>
-          <ul className="m-0 mt-1.5 pl-4 flex flex-col gap-1">
+          <ul className="stm-edit-list">
             {runtimeEntries.map(([key, value]) => (
-              <li key={key} className="flex flex-wrap items-center gap-1">
-                <code className="font-mono">{key}</code>
-                <span className="text-xs text-muted-foreground">
-                  {typeOf(value)} · writable · initial{" "}
-                  {JSON.stringify(draft.initialContext[key] ?? null)}
+              <li key={key} className="stm-edit-item">
+                <span className="stm-edit-item-text">
+                  <code className="font-mono">{key}</code>
+                  <span className="stm-edit-item-meta">
+                    {typeOf(value)} · writable · initial{" "}
+                    {JSON.stringify(draft.initialContext[key] ?? null)}
+                  </span>
                 </span>
                 {editable ? (
-                  <Button
-                    variant="ghost"
-                    icon="CircleX"
-                    ariaLabel={`Remove ${key}`}
-                    onClick={() => remove(key)}
-                  />
+                  <IconButton icon="X" label={`Remove ${key}`} onClick={() => remove(key)} />
                 ) : null}
               </li>
             ))}
@@ -287,37 +288,41 @@ export function ContextEditor({
         </details>
       ) : null}
       {editable && !adding ? (
-        <Button icon="Plus" onClick={() => setAdding(true)}>
-          Add context value
-        </Button>
+        <div>
+          <Button variant="ghost" icon="Plus" onClick={() => setAdding(true)}>
+            Add context value
+          </Button>
+        </div>
       ) : null}
       {editable && adding ? (
-        <div className="flex flex-wrap items-center gap-1">
-          <input
-            className="stm-input font-mono"
-            aria-label="Name"
-            placeholder="Name, e.g. sourceSha"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <select
-            className="stm-input stm-input--short"
-            aria-label="Type"
-            value={type}
-            onChange={(event) =>
-              setType(
-                event.target.value === "number"
-                  ? "number"
-                  : event.target.value === "boolean"
-                    ? "boolean"
-                    : "string",
-              )
-            }
-          >
-            <option value="string">Text</option>
-            <option value="number">Number</option>
-            <option value="boolean">Yes/no</option>
-          </select>
+        <div className="stm-add-form">
+          <div className="stm-add-form-row">
+            <input
+              className="stm-input font-mono"
+              aria-label="Name"
+              placeholder="Name, e.g. sourceSha"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <select
+              className="stm-input stm-input--short"
+              aria-label="Type"
+              value={type}
+              onChange={(event) =>
+                setType(
+                  event.target.value === "number"
+                    ? "number"
+                    : event.target.value === "boolean"
+                      ? "boolean"
+                      : "string",
+                )
+              }
+            >
+              <option value="string">Text</option>
+              <option value="number">Number</option>
+              <option value="boolean">Yes/no</option>
+            </select>
+          </div>
           <input
             className="stm-input"
             aria-label="Initial value"
@@ -325,17 +330,19 @@ export function ContextEditor({
             value={initial}
             onChange={(event) => setInitial(event.target.value)}
           />
-          <label className="stm-check">
-            <input
-              type="checkbox"
-              checked={writable}
-              onChange={(event) => setWritable(event.target.checked)}
-            />
-            <span>Writable</span>
-          </label>
-          <Button disabled={!validName} onClick={add}>
-            Add value
-          </Button>
+          <div className="stm-add-form-footer">
+            <label className="stm-check">
+              <input
+                type="checkbox"
+                checked={writable}
+                onChange={(event) => setWritable(event.target.checked)}
+              />
+              <span>Writable</span>
+            </label>
+            <Button disabled={!validName} onClick={add}>
+              Add value
+            </Button>
+          </div>
         </div>
       ) : null}
     </Section>

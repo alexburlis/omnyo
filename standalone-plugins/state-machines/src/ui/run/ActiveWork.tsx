@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 
 import type { InstanceView, StepView } from "../data/contract.js";
 import { displayStepStatus, formatRelativeDuration, stepStatusText } from "../data/projection.js";
+import { IconButton, KvGrid, KvRow } from "../inspector/fields.js";
 import { Button, Dialog, ErrorAlert, formatAbsolute } from "../primitives.js";
 import { activeSteps } from "./RunControls.js";
 import type { ControlState } from "./useControl.js";
@@ -37,79 +38,82 @@ export function ActiveWork({
   const steps = activeSteps(instance);
 
   return (
-    <section
-      className="flex flex-col gap-2 p-4 rounded-[10px] border border-border bg-card min-w-0"
-      aria-labelledby="stm-active-work"
-    >
-      <h2 id="stm-active-work" className="m-0 text-sm font-semibold">
+    <section className="stm-card" aria-labelledby="stm-active-work">
+      <h2 id="stm-active-work" className="stm-card-title">
         Active work
       </h2>
-      {steps.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">No work running.</p>
-      ) : null}
-      <ul className="list-none m-0 p-0 flex flex-col gap-2">
-        {steps.map((step) => {
-          const display = displayStepStatus(step);
+      {steps.length === 0 ? <p className="stm-empty-text">No work running.</p> : null}
+      {steps.length > 0 ? (
+        <ul className="stm-work-list">
+          {steps.map((step) => {
+            const display = displayStepStatus(step);
 
-          return (
-            <li key={step.attemptId} className={`stm-work stm-work--${display}`}>
-              <div className="flex flex-col gap-0.5 min-w-0 tabular-nums">
-                <span className="font-medium">{stateTitle(instance, step.stateId)}</span>
-                <span className="m-0 text-sm">{stepStatusText(step, now, frozen)}</span>
-                <span className="text-xs text-muted-foreground">
-                  {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
-                  {step.maxAttempts} · {step.environmentLabel}
-                  {step.deadlineAt === null ? null : (
-                    <>
-                      {" · "}
-                      <time
-                        dateTime={formatAbsolute(step.deadlineAt)}
-                        title={formatAbsolute(step.deadlineAt)}
-                      >
-                        {step.deadlineAt > now
-                          ? `deadline in ${formatRelativeDuration(step.deadlineAt - now)}`
-                          : "deadline passed"}
-                      </time>
-                    </>
-                  )}
-                  {step.confirmedLive ? " · confirmed running" : ""}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1">
-                {step.threadId !== null ? (
-                  <Button
-                    icon="MessageSquare"
-                    onClick={() =>
-                      step.threadId !== null && navigate.toThread(step.threadId, { split: true })
-                    }
-                  >
-                    Open thread
-                  </Button>
-                ) : null}
-                {step.kind === "command" ? (
-                  <Button icon="FileText" onClick={() => onOpenOutput(step)}>
-                    Output
-                  </Button>
-                ) : null}
-                {display !== "cancelling" &&
-                display !== "uncertain" &&
-                instance.lifecycle !== "stopped" ? (
-                  <Button variant="ghost" onClick={() => setDialog({ kind: "cancel", step })}>
-                    Cancel step
-                  </Button>
-                ) : null}
-                {instance.lifecycle === "stopping" &&
-                step.markUnknownAllowed &&
-                !step.confirmedLive ? (
-                  <Button variant="ghost" onClick={() => setDialog({ kind: "mark-unknown", step })}>
-                    Mark outcome unknown…
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+            return (
+              <li key={step.attemptId} className={`stm-work stm-work--${display}`}>
+                <div className="stm-work-main">
+                  <span className="stm-work-dot" aria-hidden="true" />
+                  <div className="stm-work-text">
+                    <span className="stm-work-title">{stateTitle(instance, step.stateId)}</span>
+                    <span className="stm-work-status">{stepStatusText(step, now, frozen)}</span>
+                    <span className="stm-work-meta">
+                      {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
+                      {step.maxAttempts} · {step.environmentLabel}
+                      {step.deadlineAt === null ? null : (
+                        <>
+                          {" · "}
+                          <time
+                            dateTime={formatAbsolute(step.deadlineAt)}
+                            title={formatAbsolute(step.deadlineAt)}
+                          >
+                            {step.deadlineAt > now
+                              ? `deadline in ${formatRelativeDuration(step.deadlineAt - now)}`
+                              : "deadline passed"}
+                          </time>
+                        </>
+                      )}
+                      {step.confirmedLive ? " · confirmed running" : ""}
+                    </span>
+                  </div>
+                </div>
+                <div className="stm-work-actions">
+                  {step.threadId !== null ? (
+                    <Button
+                      icon="MessageSquare"
+                      onClick={() =>
+                        step.threadId !== null && navigate.toThread(step.threadId, { split: true })
+                      }
+                    >
+                      Open thread
+                    </Button>
+                  ) : null}
+                  {step.kind === "command" ? (
+                    <Button icon="FileText" onClick={() => onOpenOutput(step)}>
+                      Output
+                    </Button>
+                  ) : null}
+                  {display !== "cancelling" &&
+                  display !== "uncertain" &&
+                  instance.lifecycle !== "stopped" ? (
+                    <Button variant="ghost" onClick={() => setDialog({ kind: "cancel", step })}>
+                      Cancel step
+                    </Button>
+                  ) : null}
+                  {instance.lifecycle === "stopping" &&
+                  step.markUnknownAllowed &&
+                  !step.confirmedLive ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => setDialog({ kind: "mark-unknown", step })}
+                    >
+                      Mark outcome unknown…
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       {dialog.kind === "cancel" ? (
         <CancelStepDialog
           instance={instance}
@@ -234,7 +238,7 @@ function MarkUnknownDialog({
         {step.environmentLabel} yourself.
       </p>
       <div className="stm-field">
-        <label className="text-xs font-medium text-muted-foreground p-0" htmlFor={evidenceId}>
+        <label className="stm-field-label" htmlFor={evidenceId}>
           What you checked (required)
         </label>
         <textarea
@@ -260,39 +264,32 @@ function MarkUnknownDialog({
 
 export function ContextCard({ instance }: { instance: InstanceView }) {
   return (
-    <section
-      className="flex flex-col gap-2 p-4 rounded-[10px] border border-border bg-card min-w-0"
-      aria-labelledby="stm-context"
-    >
-      <h2 id="stm-context" className="m-0 text-sm font-semibold">
+    <section className="stm-card" aria-labelledby="stm-context">
+      <h2 id="stm-context" className="stm-card-title">
         Context
       </h2>
       {instance.context.length === 0 && instance.budgets.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">No context values.</p>
+        <p className="stm-empty-text">No context values.</p>
       ) : null}
-      <dl className="flex flex-col gap-1 m-0">
-        {instance.context.map((entry) => (
-          <div key={entry.path} className="stm-kv-row">
-            <dt className="text-muted-foreground">{entry.path}</dt>
-            <dd className={entry.isHash ? "font-mono" : undefined}>
-              {entry.display}
+      {instance.context.length > 0 ? (
+        <KvGrid>
+          {instance.context.map((entry) => (
+            <KvRow key={entry.path} label={entry.path} mono={entry.isHash}>
+              <span className="stm-kv-value">{entry.display}</span>
               {entry.isHash ? (
-                <button
-                  type="button"
-                  className="stm-tool"
-                  aria-label={`Copy ${entry.path}`}
+                <IconButton
+                  icon="Copy"
+                  label={`Copy ${entry.path}`}
                   onClick={() => void copyToClipboard({ text: entry.display })}
-                >
-                  Copy
-                </button>
+                />
               ) : null}
-            </dd>
-          </div>
-        ))}
-      </dl>
+            </KvRow>
+          ))}
+        </KvGrid>
+      ) : null}
       {instance.budgets.map((budget) => (
         <div key={`${budget.label}:${budget.subject}`} className="stm-meter">
-          <span className="m-0 text-sm">
+          <span className="stm-meter-label">
             {budget.label}
             {budget.subject.length > 0 ? ` for ${budget.subject}` : ""}: {budget.used} of{" "}
             {budget.limit}
@@ -304,9 +301,7 @@ export function ContextCard({ instance }: { instance: InstanceView }) {
           />
         </div>
       ))}
-      <p className="m-0 text-sm text-muted-foreground">
-        Cycles completed: {instance.cyclesCompleted}
-      </p>
+      <p className="stm-field-hint">Cycles completed: {instance.cyclesCompleted}</p>
     </section>
   );
 }

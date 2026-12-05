@@ -29,6 +29,7 @@ const ENVIRONMENT = {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
 
   for (const fixture of fixtures.splice(0)) fixture.database.close();
 });
@@ -628,13 +629,36 @@ describe("grouped transitions", () => {
     const slot = await mount(`m/${machine.machineId}/i/${instance.instanceId}`, f);
     const user = userEvent.setup();
     const group = await slot.findByRole("group", { name: /graph, 3 states/ });
+
+    // Before the toggle only the live current state's own error paths show.
+    const current = group
+      .querySelector('[aria-current="step"]')
+      ?.getAttribute("aria-label")
+      ?.split(",")[0];
+
+    expect(current).toBeTruthy();
+
+    const early = [...group.querySelectorAll(".stm-edge-label--secondary")];
+
+    for (const label of early) expect(label.getAttribute("aria-label")).toContain(current);
+
+    await user.click(slot.getByRole("button", { name: "Error paths (5)" }));
+    expect(group.querySelectorAll(".stm-edge-label--secondary").length).toBeGreaterThan(
+      early.length,
+    );
+    await user.hover(
+      within(group).getByRole("button", {
+        name: /^From Check workspace to Needs a person on failed\. 2 more transitions on this line\.$/,
+      }),
+    );
+
     const labels = group.querySelectorAll(".stm-edge-label");
 
     const lines = new Set(
       Array.from(group.querySelectorAll(".stm-edge-line"), (path) => path.getAttribute("d")),
     );
 
-    expect(labels).toHaveLength(8);
+    expect(labels).toHaveLength(7);
     expect(lines.size).toBeLessThan(labels.length);
 
     for (const trigger of ["failed", "timed out", "cancelled"])
@@ -797,7 +821,7 @@ describe("grouped transitions", () => {
       within(group).queryByRole("button", { name: /^From Retry route to Step 1 on always\./ }),
     ).toBeNull();
 
-    const toggle = slot.getByRole("button", { name: "Error & retry paths (21)" });
+    const toggle = slot.getByRole("button", { name: "Error paths (21)" });
 
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
 
@@ -805,11 +829,10 @@ describe("grouped transitions", () => {
     expect(
       within(group).getByRole("button", { name: /^From Step 2 to Blocked on failed\./ }),
     ).toBeTruthy();
-    expect(
-      slot.getByRole("button", { name: "Hide error paths" }).getAttribute("aria-pressed"),
-    ).toBe("true");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
 
-    await user.click(slot.getByRole("button", { name: "Hide error paths" }));
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(
       within(group).queryByRole("button", { name: /^From Step 2 to Blocked on failed\./ }),
     ).toBeNull();
@@ -845,7 +868,7 @@ describe("compact instance", () => {
 
     expect(await slot.findByRole("tree")).toBeTruthy();
 
-    await userEvent.setup().click(slot.getByRole("button", { name: "Graph" }));
+    await userEvent.setup().click(slot.getByRole("radio", { name: "Graph" }));
 
     expect(await slot.findByRole("group", { name: /graph, 3 states/ })).toBeTruthy();
     expect(slot.queryByRole("tree")).toBeNull();
@@ -997,5 +1020,39 @@ describe("attention", () => {
       operation: { kind: "stop" },
     });
     expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
+  });
+
+  test("live instance inspector shows read-only command summary, omits redundant attention links and Queued, and keeps Cancel step when blocked", async () => {
+    const f = fixture();
+    f.adapter.authorization = { allowed: false, reference: "", scope: "" };
+
+    const { machine, instance } = await publish(
+      f,
+      (definition) => ({
+        ...definition,
+        states: definition.states.map((state) =>
+          state.kind === "command" ? { ...state, effect: "external-write" } : state,
+        ),
+      }),
+      { kind: "new", title: "Home" },
+    );
+
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+
+    const slot = await mount(`m/${machine.machineId}/i/${instance.instanceId}/@state:check`, f);
+    const panel = await slot.findByRole("complementary", { name: "Inspector" });
+
+    expect(within(panel).getByText("Standing approval required")).toBeTruthy();
+    expect(within(panel).getByText("Blocked before start.")).toBeTruthy();
+    expect(within(panel).getByText("ls -A")).toBeTruthy();
+    expect(within(panel).queryByText("Queued")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Cancel step" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Open instance" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Open home chat" })).toBeNull();
+    expect(within(panel).queryByLabelText("Title")).toBeNull();
+    expect(within(panel).queryByLabelText("Program")).toBeNull();
+    expect(within(panel).queryByText("Used by published versions.")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Stop run" })).toBeTruthy();
   });
 });

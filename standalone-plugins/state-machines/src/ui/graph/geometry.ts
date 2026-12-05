@@ -47,6 +47,8 @@ export function nodeRects(definition: GraphDefinition, withMeta: boolean): Map<s
   return rects;
 }
 
+const INITIAL_CORNER_CLEARANCE = 24;
+
 export function initialPoint(definition: GraphDefinition, rects: Map<string, Rect>): Point | null {
   if (definition.initialStateId === null) return null;
 
@@ -58,7 +60,14 @@ export function initialPoint(definition: GraphDefinition, rects: Map<string, Rec
 
   if (stored.x === 0 && stored.y === 0) return { x: target.x + 40, y: target.y - 72 };
 
-  return stored;
+  // The start arrow drops straight onto the state, so keep it clear of the rounded corners.
+  return {
+    x: Math.max(
+      target.x + INITIAL_CORNER_CLEARANCE,
+      Math.min(target.x + target.width - INITIAL_CORNER_CLEARANCE, stored.x),
+    ),
+    y: stored.y,
+  };
 }
 
 export function bounds(rects: Iterable<Rect>, extra: readonly Point[]): Rect {

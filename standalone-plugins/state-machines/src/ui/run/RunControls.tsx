@@ -75,7 +75,7 @@ export function RunControls({
             {overlay.kind === "menu" ? (
               <div
                 id={menuId}
-                className="absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground stm-menu--end"
+                className="stm-menu stm-menu--end absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
                 role="menu"
                 aria-label="Run controls"
               >

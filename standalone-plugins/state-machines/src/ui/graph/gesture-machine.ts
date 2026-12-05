@@ -32,7 +32,15 @@ export type CanvasGesture =
   | { kind: "keyboard-connect"; from: string; target: string | null }
   | { kind: "add-chord" };
 
-export type FocusTarget = { kind: "node"; id: string } | { kind: "edge"; id: string } | null;
+/**
+ * Keyboard focus on the canvas. An edge reached with E / ⇧E remembers the state it
+ * was cycled from, so the next E keeps cycling that state's transitions and its
+ * exception paths stay revealed while focus is on one of them.
+ */
+export type FocusTarget =
+  | { kind: "node"; id: string }
+  | { kind: "edge"; id: string; anchor?: string }
+  | null;
 
 export function hitTestRect(rects: ReadonlyMap<string, Rect>, point: Point): string | null {
   for (const [id, rect] of rects)

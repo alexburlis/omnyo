@@ -30,7 +30,15 @@ import {
   Skeleton,
 } from "../primitives.js";
 import type { Selection } from "../routes.js";
-import { FloatingPanel, MachineTabs, Page, useAnnounce, useGo } from "../shell.js";
+import {
+  DetailsToggle,
+  FloatingPanel,
+  MachineTabs,
+  Page,
+  useAnnounce,
+  useGo,
+  ViewSwitch,
+} from "../shell.js";
 import { ContextEditor } from "./ContextEditor.js";
 import { PublishDialog } from "./PublishDialog.js";
 import { type DraftEditorController, useDraftEditor } from "./useDraftEditor.js";
@@ -46,13 +54,7 @@ export function DraftEditorScreen({
 
   if (draft.error !== null && draft.data === undefined)
     return (
-      <Page
-        crumbs={[
-          { label: "State machines", route: { screen: "list" } },
-          { label: "Draft", route: null },
-        ]}
-        title="Draft"
-      >
+      <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Draft">
         {draft.error.code === "NOT_FOUND" ? (
           <EmptyState title="This machine doesn't exist or was removed." />
         ) : (
@@ -63,13 +65,7 @@ export function DraftEditorScreen({
 
   if (draft.data === undefined)
     return (
-      <Page
-        crumbs={[
-          { label: "State machines", route: { screen: "list" } },
-          { label: "Draft", route: null },
-        ]}
-        title="Draft"
-      >
+      <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Draft">
         <Skeleton rows={6} height={48} />
       </Page>
     );
@@ -237,14 +233,32 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
       : [],
   );
 
+  const viewControls = (
+    <>
+      <ViewSwitch
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "graph", label: "Graph" },
+          { value: "outline", label: "Outline" },
+        ]}
+      />
+      <DetailsToggle
+        label={
+          Object.values(draft.contextSchema.properties).some((prop) => prop.readOnly === true)
+            ? "Configure & details"
+            : "Draft details"
+        }
+        pressed={panelOpen}
+        onToggle={() => (panelOpen ? closePanel() : setInfoOpen(true))}
+      />
+    </>
+  );
+
   return (
     <Page
       flush
-      crumbs={[
-        { label: "State machines", route: { screen: "list" } },
-        { label: draft.name, route: { screen: "machine", machineId: initial.machineId } },
-        { label: "Draft", route: null },
-      ]}
+      back={{ label: "All state machines", route: { screen: "list" } }}
       title={
         renameName === null ? (
           <button
@@ -285,18 +299,18 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         )
       }
       titleExtra={
-        <span className="flex flex-wrap items-center gap-1">
-          <Pill tone="info" icon="Edit">
-            Draft
-          </Pill>
-          <span className="m-0 text-sm text-muted-foreground">
+        <Pill tone="info" icon="Edit">
+          Draft
+        </Pill>
+      }
+      meta={
+        <span className="stm-meta-row">
+          <span>
             {editor.baseVersionNumber === null
               ? "Not published yet"
               : `Based on v${editor.baseVersionNumber}`}
           </span>
-          <span className="m-0 text-sm text-muted-foreground" aria-hidden="true">
-            ·
-          </span>
+          <span aria-hidden="true">·</span>
           <span className={`stm-save stm-save--${editor.saveStatus}`} role="status">
             {SAVE_LABEL[editor.saveStatus]}
           </span>
@@ -332,6 +346,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         </>
       }
       tabs={<MachineTabs machineId={initial.machineId} active="draft" />}
+      views={viewControls}
       banner={
         <>
           {published === null ? null : (
@@ -395,83 +410,51 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
         </>
       }
     >
-      <div className="relative flex gap-4 flex-1 min-h-0">
-        <div className="flex flex-col gap-3 flex-1 min-w-0 min-h-0 overflow-auto">
-          <div className="flex flex-wrap items-center gap-2 stm-view-switch-row">
-            <div
-              className="inline-flex gap-0.5 p-0.5 rounded-lg bg-surface-recessed stm-view-switch"
-              role="group"
-              aria-label="View"
-            >
-              <button
-                type="button"
-                className="stm-toggle"
-                aria-pressed={view === "graph"}
-                onClick={() => setView("graph")}
-              >
-                Graph
-              </button>
-              <button
-                type="button"
-                className="stm-toggle"
-                aria-pressed={view === "outline"}
-                onClick={() => setView("outline")}
-              >
-                Outline
-              </button>
-            </div>
-            <button
-              type="button"
-              className="stm-toggle stm-details-toggle"
-              aria-pressed={panelOpen}
-              onClick={() => (panelOpen ? closePanel() : setInfoOpen(true))}
-            >
-              {Object.values(draft.contextSchema.properties).some((prop) => prop.readOnly === true)
-                ? "Configure & details"
-                : "Draft details"}
-            </button>
-          </div>
-          {view === "graph" ? (
-            <Canvas
-              definition={draft}
-              mode={compact ? "readonly" : "edit"}
-              label={draft.name}
-              selection={selection}
-              onSelect={select}
-              problems={problemMarks}
-              multiSelection={multi}
-              onMultiSelectionChange={setMulti}
-              occludeRight={panelOpen && !compact}
-              edit={{
-                onMove: (positions) => editor.dispatch(moveStatesOperation(positions)),
-                onConnect: (from, to) => addTransition(from, to),
-                onDelete: requestDelete,
-                onAddState: (kind, at) => addState(kind, at),
-                onDuplicate: (id) =>
-                  editor.dispatch(
-                    duplicateStateOperation(id, (copy) =>
-                      window.setTimeout(() => select({ kind: "state", id: copy }), 0),
-                    ),
+      <div className="stm-stage">
+        {view === "graph" ? (
+          <Canvas
+            definition={draft}
+            mode={compact ? "readonly" : "edit"}
+            label={draft.name}
+            selection={selection}
+            onSelect={select}
+            problems={problemMarks}
+            multiSelection={multi}
+            onMultiSelectionChange={setMulti}
+            occludeRight={panelOpen && !compact}
+            edit={{
+              onMove: (positions) => editor.dispatch(moveStatesOperation(positions)),
+              onConnect: (from, to) => addTransition(from, to),
+              onDelete: requestDelete,
+              onAddState: (kind, at) => addState(kind, at),
+              onDuplicate: (id) =>
+                editor.dispatch(
+                  duplicateStateOperation(id, (copy) =>
+                    window.setTimeout(() => select({ kind: "state", id: copy }), 0),
                   ),
-                onRename: (id) => {
-                  select({ kind: "state", id });
-                  window.setTimeout(() => titleInput.current?.focus(), 50);
-                },
-                onUndo: editor.undo,
-                onRedo: editor.redo,
-              }}
-            />
-          ) : (
-            <Outline
-              definition={draft}
-              label={draft.name}
-              selection={selection}
-              onSelect={select}
-              onAddState={(kind) => addState(kind, null)}
-              onAddTransition={(from) => addTransition(from, null)}
-            />
-          )}
-        </div>
+                ),
+              onRename: (id) => {
+                select({ kind: "state", id });
+                window.setTimeout(() => titleInput.current?.focus(), 50);
+              },
+              onUndo: editor.undo,
+              onRedo: editor.redo,
+            }}
+          />
+        ) : (
+          <div className="stm-scroll-host">
+            <div className="stm-scroll-column">
+              <Outline
+                definition={draft}
+                label={draft.name}
+                selection={selection}
+                onSelect={select}
+                onAddState={(kind) => addState(kind, null)}
+                onAddTransition={(from) => addTransition(from, null)}
+              />
+            </div>
+          </div>
+        )}
         {compact ? (
           <Sheet open={panelOpen} onOpenChange={(open) => !open && closePanel()} label="Inspector">
             {inspector}
@@ -591,12 +574,14 @@ function InspectorBody({
     return (
       <>
         <StateInspector
+          key={state.id}
           state={state}
           stateIndex={index}
           editable
           published={publishedOnce}
           isInitial={draft.initialStateId === state.id}
           problems={editor.problems}
+          definition={draft}
           outgoing={draft.transitions.filter((edge) => edge.from === state.id)}
           incoming={draft.transitions.filter((edge) => edge.to === state.id)}
           edgeLabels={draft.layout.edgeLabels}
@@ -611,7 +596,7 @@ function InspectorBody({
           onReorder={(id, direction) => editor.dispatch(reorderTransitionOperation(id, direction))}
           titleRef={titleRef}
         />
-        <div className="pt-3 border-t border-border-hairline">
+        <div className="stm-danger-row">
           <Button
             variant="destructive"
             icon="Trash2"
@@ -632,6 +617,7 @@ function InspectorBody({
 
     return (
       <TransitionInspector
+        key={edge.id}
         edge={edge}
         index={index}
         states={draft.states}

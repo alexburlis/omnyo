@@ -1,5 +1,8 @@
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+
 import type { ChangeSummary, EditorDraft, Problem } from "../data/contract.js";
 import type { Selection } from "../routes.js";
+import { Section } from "./fields.js";
 
 export function selectionForProblem(
   problem: Problem,
@@ -45,69 +48,99 @@ export function DraftOverview({
   const others = problems.filter((problem) => problem.severity !== "error");
 
   return (
-    <div className="flex flex-col gap-3 pb-6">
-      <header className="stm-inspector-header">
-        <p className="text-xs text-muted-foreground">Draft</p>
-        <h2 className="m-0 text-sm font-semibold">{draft.name}</h2>
+    <div className="stm-insp">
+      <header className="stm-inspector-header stm-state-header">
+        <span className="stm-header-tile" aria-hidden="true">
+          <Icon name="Edit" fallback="Circle" />
+        </span>
+        <div className="stm-state-header-text">
+          <p className="stm-eyebrow">Draft</p>
+          <h2 className="stm-inspector-title">{draft.name}</h2>
+        </div>
       </header>
-      <section
-        className="flex flex-col gap-2 pt-3 border-t border-border-hairline"
-        aria-labelledby="stm-draft-howto"
+      <Section
+        title="Problems"
+        collapsible={false}
+        aside={
+          problems.length === 0 ? null : (
+            <span className={`stm-count${errors.length > 0 ? " stm-count--danger" : ""}`}>
+              {problems.length}
+            </span>
+          )
+        }
       >
-        <h3 id="stm-draft-howto" className="m-0 text-sm font-medium">
+        {problems.length === 0 ? (
+          <p className="stm-ready">
+            {draft.states.length === 0 ? null : (
+              <Icon name="CircleCheck" fallback="Circle" aria-hidden />
+            )}
+            {draft.states.length === 0 ? "Add a state to begin." : "No problems. Ready to publish."}
+          </p>
+        ) : null}
+        {problems.length > 0 ? (
+          <ul className="stm-problem-list">
+            {[...errors, ...others].map((problem) => {
+              const target = selectionForProblem(problem, draft);
+
+              return (
+                <li
+                  key={`${problem.code}:${problem.path}`}
+                  className={`stm-problem stm-problem--${problem.severity}`}
+                >
+                  <button
+                    type="button"
+                    className="stm-problem-row"
+                    disabled={target === null}
+                    onClick={() => target !== null && onSelect(target)}
+                  >
+                    <Icon
+                      name={problem.severity === "error" ? "AlertCircle" : "AlertTriangle"}
+                      fallback="Circle"
+                      aria-hidden
+                      className="stm-problem-icon"
+                    />
+                    <span className="stm-problem-message">{problem.message}</span>
+                    {target === null ? null : (
+                      <Icon
+                        name="ChevronRight"
+                        fallback="Circle"
+                        aria-hidden
+                        className="stm-problem-chevron"
+                      />
+                    )}
+                  </button>
+                  {target === null ? (
+                    <span className="stm-problem-path">{problem.path}</span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {errors.length > 0 ? (
+          <p className="stm-field-hint">Errors block publishing. Warnings don't.</p>
+        ) : null}
+      </Section>
+      <Section
+        title={`Changes ${baseVersion === null ? "(not published yet)" : `since v${baseVersion}`}`}
+        collapsible={false}
+      >
+        {changeSummary === null ? (
+          <p className="stm-empty-text">Save to compare.</p>
+        ) : (
+          <ChangeSummaryList summary={changeSummary} />
+        )}
+      </Section>
+      <section className="stm-tips" aria-labelledby="stm-draft-howto">
+        <h3 id="stm-draft-howto" className="stm-tips-title">
           How editing works
         </h3>
-        <ul className="m-0 pl-4 flex flex-col gap-1 m-0 text-sm">
+        <ul className="stm-tips-list">
           <li>Select a state or arrow to edit it here.</li>
           <li>Add states from the toolbar; drag from a state's edge to connect it.</li>
           <li>Changes save automatically to this draft. Running instances don't change.</li>
           <li>Publish turns the draft into a new version you can start.</li>
         </ul>
-      </section>
-      <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
-        <h3 className="m-0 text-sm font-medium">Problems</h3>
-        {problems.length === 0 ? (
-          <p className="m-0 text-sm text-muted-foreground">
-            {draft.states.length === 0 ? "Add a state to begin." : "No problems. Ready to publish."}
-          </p>
-        ) : null}
-        <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
-          {[...errors, ...others].map((problem) => {
-            const target = selectionForProblem(problem, draft);
-
-            return (
-              <li
-                key={`${problem.code}:${problem.path}`}
-                className={`stm-problem stm-problem--${problem.severity}`}
-              >
-                <button
-                  type="button"
-                  className="stm-link"
-                  disabled={target === null}
-                  onClick={() => target !== null && onSelect(target)}
-                >
-                  {problem.message}
-                </button>
-                {target === null ? (
-                  <span className="text-xs text-muted-foreground font-mono">{problem.path}</span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-        {errors.length > 0 ? (
-          <p className="m-0 text-sm">Errors block publishing. Warnings don't.</p>
-        ) : null}
-      </section>
-      <section className="flex flex-col gap-2 pt-3 border-t border-border-hairline">
-        <h3 className="m-0 text-sm font-medium">
-          Changes {baseVersion === null ? "(not published yet)" : `since v${baseVersion}`}
-        </h3>
-        {changeSummary === null ? (
-          <p className="m-0 text-sm text-muted-foreground">Save to compare.</p>
-        ) : (
-          <ChangeSummaryList summary={changeSummary} />
-        )}
       </section>
     </div>
   );
@@ -128,13 +161,13 @@ export function ChangeSummaryList({ summary }: { summary: ChangeSummary }) {
 
   const visible = rows.filter(([, items]) => items.length > 0);
 
-  if (visible.length === 0) return <p className="m-0 text-sm text-muted-foreground">No changes.</p>;
+  if (visible.length === 0) return <p className="stm-empty-text">No changes.</p>;
 
   return (
-    <dl className="flex flex-col gap-1 m-0">
+    <dl className="stm-kv-grid">
       {visible.map(([label, items]) => (
-        <div key={label} className="stm-kv-row">
-          <dt className="text-muted-foreground">{label}</dt>
+        <div key={label} className="stm-kv-grid-row">
+          <dt>{label}</dt>
           <dd>{items.join("; ")}</dd>
         </div>
       ))}

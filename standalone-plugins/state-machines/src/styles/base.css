@@ -1,0 +1,578 @@
+.stm-root {
+  /* Surfaces */
+  --stm-canvas: var(--card);
+  --stm-canvas-draft: var(--surface-recessed-soft-solid);
+  --stm-grid-dot: color-mix(in oklab, var(--foreground) 11%, transparent);
+  --stm-panel-bg: var(--popover);
+  --stm-hairline: var(--border-hairline);
+
+  /* Nodes */
+  --stm-node-bg: var(--popover);
+  --stm-node-border: var(--border);
+  --stm-node-title: var(--foreground);
+  --stm-node-sub: var(--muted-foreground);
+  --stm-node-shadow: var(--shadow-xs);
+  --stm-node-radius: 12px;
+
+  /* Edges. Opaque on purpose: bundled transitions share one path, and
+     translucent strokes would darken wherever they overlap. */
+  --stm-edge: color-mix(in oklab, var(--foreground) 45%, var(--stm-canvas));
+  --stm-edge-strong: var(--foreground);
+  --stm-edge-alt: color-mix(in oklab, var(--warning-text) 62%, var(--stm-canvas));
+  --stm-edge-label: var(--muted-foreground);
+
+  /* Live status */
+  --stm-live: var(--success);
+  --stm-live-text: var(--success-foreground);
+  --stm-live-ring: color-mix(in oklab, var(--success) 24%, transparent);
+  --stm-current-bg: color-mix(in oklab, var(--success) 8%, var(--popover));
+  --stm-attention: var(--attention);
+  --stm-attention-text: var(--attention-text);
+  --stm-attention-bg: var(--surface-attention);
+  --stm-attention-ring: color-mix(in oklab, var(--attention) 30%, transparent);
+  --stm-failed: var(--destructive-text);
+  --stm-failed-bg: var(--surface-destructive);
+  --stm-failed-ring: color-mix(in oklab, var(--destructive-text) 22%, transparent);
+  --stm-paused: var(--subtle-foreground);
+  --stm-final-bg: var(--surface-recessed);
+
+  /* Selection and diff */
+  --stm-focus: var(--ring);
+  --stm-selected-bg: var(--surface-selected);
+  --stm-selected-border: var(--surface-selected-border);
+  --stm-diff-added: var(--diff-added);
+  --stm-diff-removed: var(--diff-removed);
+
+  /* State kinds: one calm accent per kind, used only on the kind glyph */
+  --stm-kind-agent: var(--pr-merged);
+  --stm-kind-command: var(--timeline-accent);
+  --stm-kind-wait: var(--subtle-foreground);
+  --stm-kind-choice: var(--attention-text);
+  --stm-kind-manual: var(--warning-text);
+  --stm-kind-end: var(--success-foreground);
+  --stm-kind-end-failure: var(--destructive-text);
+
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+/* Dark mode: the host's card and popover sit close together, so nodes, lines and
+   quiet text get a little more separation to read as crisply as in light mode. */
+.dark .stm-root {
+  --stm-grid-dot: color-mix(in oklab, var(--foreground) 13%, transparent);
+  --stm-node-bg: color-mix(in oklab, var(--foreground) 9%, var(--card));
+  --stm-node-border: color-mix(in oklab, var(--foreground) 24%, var(--card));
+  --stm-node-sub: color-mix(in oklab, var(--muted-foreground) 85%, var(--foreground));
+  --stm-edge: color-mix(in oklab, var(--foreground) 60%, var(--stm-canvas));
+  --stm-edge-alt: color-mix(in oklab, var(--warning-text) 80%, var(--stm-canvas));
+  --stm-edge-label: color-mix(in oklab, var(--muted-foreground) 70%, var(--foreground));
+}
+
+.stm-kind {
+  --stm-kind-color: var(--stm-kind-wait);
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--stm-kind-color) 14%, transparent);
+  color: var(--stm-kind-color);
+}
+
+.stm-kind svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stm-kind--sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.stm-kind--sm svg {
+  width: 12px;
+  height: 12px;
+}
+
+.stm-kind--lg {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.stm-kind--lg svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stm-kind--agent {
+  --stm-kind-color: var(--stm-kind-agent);
+}
+
+.stm-kind--command {
+  --stm-kind-color: var(--stm-kind-command);
+}
+
+.stm-kind--wait {
+  --stm-kind-color: var(--stm-kind-wait);
+}
+
+.stm-kind--choice {
+  --stm-kind-color: var(--stm-kind-choice);
+}
+
+.stm-kind--manual {
+  --stm-kind-color: var(--stm-kind-manual);
+}
+
+.stm-kind--end {
+  --stm-kind-color: var(--stm-kind-end);
+}
+
+.stm-kind--end-failure {
+  --stm-kind-color: var(--stm-kind-end-failure);
+}
+
+.stm-link {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.stm-problem .stm-link {
+  text-align: left;
+}
+
+.stm-link:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.stm-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+:is(.stm-tool, .stm-cause-link):hover {
+  background: var(--state-hover);
+}
+
+.stm-tool:focus-visible {
+  outline: 2px solid var(--stm-focus);
+  outline-offset: 1px;
+}
+
+.stm-tool svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Status pill: a softly tinted capsule; colour carries the meaning. */
+
+.stm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 8px;
+  border-radius: 999px;
+  background: var(--surface-recessed);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.stm-pill-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.stm-pill--success {
+  background: color-mix(in oklab, var(--success) 13%, transparent);
+  color: var(--success-foreground);
+}
+
+.stm-pill--success .stm-pill-dot {
+  background: var(--stm-live);
+  box-shadow: 0 0 0 3px var(--stm-live-ring);
+}
+
+.stm-pill--warning {
+  background: color-mix(in oklab, var(--warning-text) 12%, transparent);
+  color: var(--warning-text);
+}
+
+.stm-pill--muted {
+  color: var(--muted-foreground);
+}
+
+.stm-pill--muted .stm-pill-dot {
+  background: var(--stm-paused);
+}
+
+.stm-pill--danger {
+  background: var(--surface-destructive);
+  color: var(--destructive-text);
+}
+
+.stm-pill--attention {
+  background: var(--surface-attention);
+  color: var(--foreground);
+}
+
+.stm-pill--attention .stm-pill-dot,
+.stm-pill-dot--attention {
+  background: var(--attention);
+}
+
+.stm-pill--info {
+  background: var(--surface-selected);
+  color: var(--foreground);
+}
+
+/* Chip: quiet metadata (version, counts). */
+
+.stm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--surface-recessed);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.stm-chip--selected {
+  background: var(--surface-selected);
+  color: var(--foreground);
+}
+
+.stm-chip--danger {
+  background: var(--surface-destructive);
+  color: var(--destructive-text);
+}
+
+.stm-chip--success {
+  background: color-mix(in oklab, var(--success) 11%, transparent);
+  color: var(--success-foreground);
+}
+
+.stm-chip--attention {
+  background: var(--surface-attention);
+  color: var(--foreground);
+}
+
+/* Status dot in the live status colour language. */
+
+.stm-status-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+}
+
+.stm-status-dot--live {
+  background: var(--stm-live);
+  box-shadow: 0 0 0 3px var(--stm-live-ring);
+}
+
+.stm-status-dot--attention {
+  background: var(--stm-attention);
+  box-shadow: 0 0 0 3px var(--stm-attention-ring);
+}
+
+.stm-status-dot--failed {
+  background: var(--stm-failed);
+  box-shadow: 0 0 0 3px var(--stm-failed-ring);
+}
+
+.stm-status-dot--paused {
+  background: var(--stm-paused);
+}
+
+.stm-status-dot--ended {
+  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+
+/* Tables: a rounded hairline frame with roomy, instantly hoverable rows. */
+
+.stm-table-frame {
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+}
+
+.stm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.stm-table th {
+  height: 34px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.stm-table td {
+  height: 56px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: middle;
+}
+
+.stm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.stm-table :is(th, td):first-child {
+  padding-left: 16px;
+}
+
+.stm-table :is(th, td):last-child {
+  padding-right: 16px;
+}
+
+.stm-table .stm-table-end {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stm-table-primary {
+  width: 44%;
+  max-width: 0;
+}
+
+.stm-table-row {
+  position: relative;
+}
+
+.stm-table-row:hover {
+  background: var(--state-hover);
+}
+
+.stm-row-link {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stm-row-link--inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.stm-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.stm-row-link:focus-visible {
+  outline: none;
+}
+
+.stm-row-link:focus-visible::after {
+  outline: 2px solid var(--stm-focus);
+  outline-offset: -2px;
+}
+
+.stm-row-title {
+  font-weight: 500;
+}
+
+.stm-row-sub {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stm-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.stm-row-state {
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stm-row-more {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* Key/value rows */
+
+.stm-kv-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 40%) 1fr;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.stm-kv-row dt {
+  color: var(--muted-foreground);
+}
+
+.stm-kv-row dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.stm-kv-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.stm-kv-list > .stm-kv-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.stm-kv-list > .stm-kv-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.stm-kv-list > .stm-kv-row:last-child {
+  padding-bottom: 0;
+}
+
+.stm-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stm-meter progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--attention);
+}
+
+/* Menus */
+
+.stm-menu {
+  box-shadow: var(--shadow-md);
+}
+
+.stm-menu--end {
+  right: 0;
+  left: auto;
+}
+
+.stm-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.stm-menu-item svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stm-menu-item:hover,
+.stm-menu-item:focus-visible {
+  background: var(--state-hover);
+  outline: none;
+}
+
+.stm-menu-item:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.stm-menu-item:disabled:hover {
+  background: transparent;
+}
+
+.stm-menu-item--danger {
+  color: var(--destructive-text);
+}
+
+.stm-shortcut-row {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.stm-shortcut-row dd {
+  margin: 0;
+}

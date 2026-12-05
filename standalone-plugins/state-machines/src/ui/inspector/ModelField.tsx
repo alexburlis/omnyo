@@ -60,7 +60,7 @@ export function ModelField({
   if (value !== null)
     return (
       <div className="stm-field">
-        <span className="text-xs font-medium text-muted-foreground p-0">Model</span>
+        <span className="stm-field-label">Model</span>
         <ProviderModelPicker
           value={value}
           onChange={onCommit}
@@ -73,14 +73,14 @@ export function ModelField({
   if (pick.kind === "picking")
     return (
       <div className="stm-field">
-        <span className="text-xs font-medium text-muted-foreground p-0">Model</span>
+        <span className="stm-field-label">Model</span>
         <ProviderModelPicker
           value={pick.candidate}
           onChange={(candidate) => setPick({ kind: "picking", candidate })}
           routing={routing}
           disabled={disabled}
         />
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="stm-add-row">
           <Button
             variant="primary"
             disabled={pick.candidate.model.length === 0 || disabled}
@@ -96,9 +96,7 @@ export function ModelField({
             Cancel
           </Button>
         </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          No model is chosen until you confirm one.
-        </p>
+        <p className="stm-field-hint">No model is chosen until you confirm one.</p>
       </div>
     );
 
@@ -106,14 +104,14 @@ export function ModelField({
 
   return (
     <div className={`stm-field${error ? " stm-field--error" : ""}`}>
-      <span className="text-xs font-medium text-muted-foreground p-0">Model</span>
+      <span className="stm-field-label">Model</span>
       <Button disabled={disabled} onClick={begin}>
         Choose a model
       </Button>
       {seedError !== null ? (
-        <p className="m-0 text-xs text-destructive-text">{seedError}</p>
+        <p className="stm-field-error">{seedError}</p>
       ) : error === null ? null : (
-        <p className="m-0 text-xs text-destructive-text">{error}</p>
+        <p className="stm-field-error">{error}</p>
       )}
     </div>
   );
@@ -135,14 +133,14 @@ export function PermissionField({
   if (providerId === null)
     return (
       <div className="stm-field">
-        <span className="text-xs font-medium text-muted-foreground p-0">Permission mode</span>
-        <p className="m-0 text-xs text-muted-foreground">Choose a model first.</p>
+        <span className="stm-field-label">Permission mode</span>
+        <p className="stm-field-hint">Choose a model first.</p>
       </div>
     );
 
   return (
     <div className="stm-field">
-      <span className="text-xs font-medium text-muted-foreground p-0">Permission mode</span>
+      <span className="stm-field-label">Permission mode</span>
       <PermissionModePicker
         providerId={providerId}
         value={value}

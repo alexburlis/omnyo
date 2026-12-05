@@ -9,6 +9,7 @@ import type {
   ValueSchema,
 } from "../data/contract.js";
 import { Button } from "../primitives.js";
+import { IconButton } from "./fields.js";
 
 type Operator = "exists" | "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in";
 
@@ -191,8 +192,8 @@ export function GuardBuilder({
         ))}
       </datalist>
       {guard === null ? (
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="m-0 text-sm text-muted-foreground">
+        <div className="stm-guard-empty">
+          <span className="stm-insp-text stm-insp-text--muted">
             No condition. This transition always matches its trigger.
           </span>
           <Button disabled={disabled} onClick={() => onChange({ all: [DEFAULT_LEAF] })}>
@@ -241,7 +242,7 @@ function GuardNode({
         role="group"
         aria-label={mode === "all" ? "All of" : "Any of"}
       >
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="stm-guard-head">
           <select
             className="stm-input stm-input--short"
             aria-label="Group type"
@@ -254,13 +255,7 @@ function GuardNode({
             <option value="all">All of</option>
             <option value="any">Any of</option>
           </select>
-          <Button
-            variant="ghost"
-            icon="CircleX"
-            ariaLabel="Remove group"
-            disabled={disabled}
-            onClick={onRemove}
-          />
+          <IconButton icon="X" label="Remove group" disabled={disabled} onClick={onRemove} />
         </div>
         {children.map((child, index) => (
           <GuardNode
@@ -275,7 +270,7 @@ function GuardNode({
             onRemove={() => update(children.filter((_, itemIndex) => itemIndex !== index))}
           />
         ))}
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="stm-guard-actions">
           <Button
             variant="ghost"
             icon="Plus"
@@ -312,15 +307,9 @@ function GuardNode({
   if ("not" in guard)
     return (
       <div className="stm-guard-group" role="group" aria-label="Not">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="m-0 text-sm font-medium">Not</span>
-          <Button
-            variant="ghost"
-            icon="CircleX"
-            ariaLabel="Remove not"
-            disabled={disabled}
-            onClick={onRemove}
-          />
+        <div className="stm-guard-head">
+          <span className="stm-guard-label">Not</span>
+          <IconButton icon="X" label="Remove not" disabled={disabled} onClick={onRemove} />
         </div>
         <GuardNode
           guard={guard.not}
@@ -421,14 +410,8 @@ function GuardLeaf({
           onBlur={() => commit(operator, pathText, valueText)}
         />
       )}
-      <Button
-        variant="ghost"
-        icon="CircleX"
-        ariaLabel="Remove condition"
-        disabled={disabled}
-        onClick={onRemove}
-      />
-      {pathError === null ? null : <p className="m-0 text-xs text-destructive-text">{pathError}</p>}
+      <IconButton icon="X" label="Remove condition" disabled={disabled} onClick={onRemove} />
+      {pathError === null ? null : <p className="stm-field-error">{pathError}</p>}
     </div>
   );
 }
@@ -449,9 +432,7 @@ export function PatchEditor({
 
   return (
     <div className="stm-patches">
-      {patches.length === 0 ? (
-        <p className="m-0 text-sm text-muted-foreground">No context changes.</p>
-      ) : null}
+      {patches.length === 0 ? <p className="stm-empty-text">No context changes.</p> : null}
       {patches.map((patch, index) => (
         <div key={index} className="stm-guard-leaf">
           <select
@@ -503,29 +484,30 @@ export function PatchEditor({
               onCommit={(value) => update(index, { op: "set", path: patch.path, value })}
             />
           ) : null}
-          <Button
-            variant="ghost"
-            icon="CircleX"
-            ariaLabel="Remove change"
+          <IconButton
+            icon="X"
+            label="Remove change"
             disabled={disabled}
             onClick={() => onChange(patches.filter((_, itemIndex) => itemIndex !== index))}
           />
         </div>
       ))}
-      <Button
-        variant="ghost"
-        icon="Plus"
-        disabled={disabled || writablePaths.length === 0}
-        disabledReason="Declare a writable context value in machine settings first."
-        onClick={() =>
-          onChange([
-            ...patches,
-            { op: "set", path: (writablePaths[0] ?? "value").split("."), value: "" },
-          ])
-        }
-      >
-        Context change
-      </Button>
+      <div>
+        <Button
+          variant="ghost"
+          icon="Plus"
+          disabled={disabled || writablePaths.length === 0}
+          disabledReason="Declare a writable context value in machine settings first."
+          onClick={() =>
+            onChange([
+              ...patches,
+              { op: "set", path: (writablePaths[0] ?? "value").split("."), value: "" },
+            ])
+          }
+        >
+          Context change
+        </Button>
+      </div>
     </div>
   );
 }
