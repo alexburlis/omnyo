@@ -1,20 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { QUESTIONS } from "../home/content";
-import LandingPage from "../home/page";
 import { getPublicMacDownload } from "../landing/mac-download";
-import { pageMeta } from "../landing/page-head";
 import {
   MACOS_DOWNLOAD_URL,
   type PublicMacDownload,
   REPO_URL,
   SITE_URL,
+  unfurlMeta,
 } from "../landing/site";
-
-const PAGE_TITLE = "Omnyo: run Claude Code and Codex side by side";
-
-const PAGE_DESCRIPTION =
-  "Omnyo is a free app that runs Claude Code and Codex side by side on your own machines. See which agent needs you, check its work and steer it from your phone.";
+import {
+  PAGE_DESCRIPTION,
+  PAGE_TITLE,
+  QUESTIONS,
+  SHARE_IMAGE,
+} from "../launch/content";
+import LaunchPage from "../launch/page";
 
 const structuredData = (macDownload?: PublicMacDownload | null) =>
   JSON.stringify([
@@ -56,7 +56,11 @@ const structuredData = (macDownload?: PublicMacDownload | null) =>
 export const Route = createFileRoute("/")({
   loader: () => getPublicMacDownload(),
   head: ({ loaderData }) => ({
-    meta: pageMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/"),
+    meta: [
+      { title: PAGE_TITLE },
+      { name: "description", content: PAGE_DESCRIPTION },
+      ...unfurlMeta(PAGE_TITLE, PAGE_DESCRIPTION, "/", SHARE_IMAGE),
+    ],
     scripts: [
       { type: "application/ld+json", children: structuredData(loaderData) },
     ],
@@ -65,5 +69,5 @@ export const Route = createFileRoute("/")({
 });
 
 function LandingRoute() {
-  return <LandingPage macDownload={Route.useLoaderData()} />;
+  return <LaunchPage macDownload={Route.useLoaderData()} />;
 }
