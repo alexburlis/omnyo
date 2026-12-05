@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
+import type { ContextType } from "react";
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 
 import {
@@ -579,72 +581,109 @@ describe("MarkdownPreview", () => {
     ).toBe("file:///workspace/notes/my%20notes.md");
   });
 
-  it("shows a context menu on local file links when the context provides items", () => {
-    const openBuiltin = vi.fn();
-    const openFinder = vi.fn();
-    const openWithPlugin = vi.fn();
-    render(
-      <MarkdownLocalFileContextMenuContext.Provider
-        value={(link) =>
-          link.path.endsWith(".md")
-            ? [
-                {
-                  id: "open-in",
-                  items: [
+  it.each(["HTML", "native"] as const)(
+    "shows the %s context menu on local file links when provided",
+    async (mode) => {
+      const openBuiltin = vi.fn();
+      const openFinder = vi.fn();
+      const openWithPlugin = vi.fn();
+
+      type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+      const show = vi.fn<Bridge["show"]>(async (request) => {
+        return (
+          request.items.find(
+            (item) =>
+              item.type === "item" && item.label === "Open with Notes editor",
+          )?.id ?? null
+        );
+      });
+
+      const reportError = vi.fn<Bridge["reportError"]>();
+
+      const bridge =
+        mode === "native" ? { show, reportError, navigate: vi.fn() } : null;
+
+      render(
+        <NativeMenuBridgeContext.Provider value={bridge}>
+          <MarkdownLocalFileContextMenuContext.Provider
+            value={(link) =>
+              link.path.endsWith(".md")
+                ? [
                     {
-                      id: "finder",
-                      label: "Open in Finder",
-                      onSelect: openFinder,
+                      id: "open-in",
+                      items: [
+                        {
+                          id: "finder",
+                          label: "Open in Finder",
+                          onSelect: openFinder,
+                        },
+                      ],
+                      label: "Open in",
+                      type: "submenu",
                     },
-                  ],
-                  label: "Open in",
-                  type: "submenu",
+                    {
+                      id: "open-in-separator",
+                      type: "separator",
+                    },
+                    {
+                      id: "builtin",
+                      label: "Open with built-in preview",
+                      onSelect: openBuiltin,
+                    },
+                    {
+                      id: "separator",
+                      type: "separator",
+                    },
+                    {
+                      id: "notes:editor",
+                      label: "Open with Notes editor",
+                      onSelect: openWithPlugin,
+                    },
+                  ]
+                : null
+            }
+          >
+            <MarkdownPreview
+              content="See [notes](/workspace/notes/todo.md) and [app](/workspace/src/app.ts)."
+              linkRouting={{
+                localFile: {
+                  absoluteLinks: { kind: "trusted-host" },
+                  onOpenLink: vi.fn(() => true),
                 },
-                {
-                  id: "open-in-separator",
-                  type: "separator",
-                },
-                {
-                  id: "builtin",
-                  label: "Open with built-in preview",
-                  onSelect: openBuiltin,
-                },
-                {
-                  id: "separator",
-                  type: "separator",
-                },
-                {
-                  id: "notes:editor",
-                  label: "Open with Notes editor",
-                  onSelect: openWithPlugin,
-                },
-              ]
-            : null
-        }
-      >
-        <MarkdownPreview
-          content="See [notes](/workspace/notes/todo.md) and [app](/workspace/src/app.ts)."
-          linkRouting={{
-            localFile: {
-              absoluteLinks: { kind: "trusted-host" },
-              onOpenLink: vi.fn(() => true),
-            },
-          }}
-        />
-      </MarkdownLocalFileContextMenuContext.Provider>,
-    );
+              }}
+            />
+          </MarkdownLocalFileContextMenuContext.Provider>
+        </NativeMenuBridgeContext.Provider>,
+      );
 
-    const link = screen.getByRole("link", { name: /notes/ });
-    fireEvent.contextMenu(link);
-    expect(screen.getByText("Open in")).not.toBeNull();
-    fireEvent.click(screen.getByText("Open with Notes editor"));
-    expect(openWithPlugin).toHaveBeenCalledTimes(1);
-    expect(openFinder).not.toHaveBeenCalled();
-    expect(openBuiltin).not.toHaveBeenCalled();
+      const link = screen.getByRole("link", { name: /notes/ });
+      fireEvent.contextMenu(link);
 
-    fireEvent.contextMenu(screen.getByRole("link", { name: /app/ }));
-    expect(screen.queryByText(/Open with/)).toBeNull();
-  });
+      if (mode === "native") {
+        await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+        expect(show.mock.calls[0]?.[0].items).toMatchObject([
+          { label: "Open in", submenu: [{ label: "Open in Finder" }] },
+          { type: "separator" },
+          { label: "Open with built-in preview" },
+          { type: "separator" },
+          { label: "Open with Notes editor" },
+        ]);
+        expect(reportError).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menu")).toBeNull();
+      } else {
+        expect(screen.getByText("Open in")).not.toBeNull();
+        fireEvent.click(screen.getByText("Open with Notes editor"));
+      }
+
+      await waitFor(() => expect(openWithPlugin).toHaveBeenCalledTimes(1));
+      expect(openFinder).not.toHaveBeenCalled();
+      expect(openBuiltin).not.toHaveBeenCalled();
+
+      fireEvent.contextMenu(screen.getByRole("link", { name: /app/ }));
+      expect(screen.queryByText(/Open with/)).toBeNull();
+    },
+  );
 
   it("leaves inline-code Markdown paths as code without local file routing", () => {
     render(<MarkdownPreview content="Read `README.md`." />);

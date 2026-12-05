@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
+import type { ContextType } from "react";
 
 import {
   act,
@@ -101,25 +103,28 @@ function renderRail(
   store = createStore(),
   isCompactViewport = false,
   currentProjectId: string | null = null,
+  nativeBridge: ContextType<typeof NativeMenuBridgeContext> = null,
 ) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Provider store={store}>
-        <MemoryRouter
-          initialEntries={["/projects/proj_omnyo/threads/thr_omnyo_idle"]}
-        >
-          <TooltipProvider>
-            <SidebarProvider>
-              <CompactViewportOverrideProvider
-                isCompactViewport={isCompactViewport}
-              >
-                <Harness currentProjectId={currentProjectId} />
-              </CompactViewportOverrideProvider>
-            </SidebarProvider>
-          </TooltipProvider>
-        </MemoryRouter>
-      </Provider>
-    </QueryClientProvider>,
+    <NativeMenuBridgeContext.Provider value={nativeBridge}>
+      <QueryClientProvider client={new QueryClient()}>
+        <Provider store={store}>
+          <MemoryRouter
+            initialEntries={["/projects/proj_omnyo/threads/thr_omnyo_idle"]}
+          >
+            <TooltipProvider>
+              <SidebarProvider>
+                <CompactViewportOverrideProvider
+                  isCompactViewport={isCompactViewport}
+                >
+                  <Harness currentProjectId={currentProjectId} />
+                </CompactViewportOverrideProvider>
+              </SidebarProvider>
+            </TooltipProvider>
+          </MemoryRouter>
+        </Provider>
+      </QueryClientProvider>
+    </NativeMenuBridgeContext.Provider>,
   );
 }
 
@@ -881,4 +886,41 @@ describe("ProjectRail arrangement", () => {
       ).toBeNull();
     },
   );
+});
+
+it("collects the real project rail menu and invokes its new-chat callback natively", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(
+      items.filter((item) => item.type === "item").map((item) => item.label),
+    ).toEqual([
+      "New chat in web",
+      "Project settings",
+      "Move up",
+      "Move down",
+      "Hide from rail",
+    ]);
+
+    return (
+      items.find(
+        (item) => item.type === "item" && item.label === "New chat in web",
+      )?.id ?? null
+    );
+  });
+
+  renderRail(createStore(), false, null, {
+    show,
+    navigate: vi.fn(),
+    reportError,
+  });
+  fireEvent.contextMenu(tile("proj_web"));
+  await waitFor(() =>
+    expect(screen.getByTestId("compose-project").textContent).toBe("proj_web"),
+  );
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

@@ -1,6 +1,7 @@
 import { appCommandIdSchema } from "@omnyo/domain";
 import {
   OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+  OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
   omnyoDesktopBrowserEvaluateResultSchema,
@@ -598,6 +599,16 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   },
   reloadWindow: sendChannel(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL),
   setMenuState: sendChannel(OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL),
+  async showContextMenu(request) {
+    const chosen: unknown = await ipcRenderer.invoke(
+      OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
+      request,
+    );
+
+    if (chosen === null || typeof chosen === "string") return chosen;
+
+    throw new Error("Invalid desktop context-menu response");
+  },
   setSplitNavigationEnabled: sendChannel(
     OMNYO_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   ),

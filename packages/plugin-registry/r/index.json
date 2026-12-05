@@ -198,6 +198,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "native-context-menu",
+      "type": "registry:ui"
+    },
+    {
       "name": "navigation-menu",
       "type": "registry:ui"
     },

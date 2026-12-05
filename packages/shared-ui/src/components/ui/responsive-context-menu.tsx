@@ -20,6 +20,7 @@ export interface ResponsiveContextMenuProps {
   dragging?: boolean;
   label: string;
   modal?: boolean;
+  nativeMenu?: boolean;
   contentClassName?: string;
   onOpenChange?: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -82,6 +83,7 @@ function ResponsiveDesktopContextMenu({
   dragging = false,
   label,
   modal = false,
+  nativeMenu,
   contentClassName,
   onOpenChange,
   onCloseAutoFocus,
@@ -110,7 +112,12 @@ function ResponsiveDesktopContextMenu({
   }, [dragging, handleOpenChange, open]);
 
   return (
-    <ContextMenu modal={modal} open={open} onOpenChange={handleOpenChange}>
+    <ContextMenu
+      nativeMenu={nativeMenu}
+      modal={modal}
+      open={open}
+      onOpenChange={handleOpenChange}
+    >
       <ContextMenuTrigger asChild disabled={disabled || dragging}>
         {children}
       </ContextMenuTrigger>

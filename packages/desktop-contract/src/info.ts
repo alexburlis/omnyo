@@ -1,3 +1,4 @@
+import type { OmnyoDesktopContextMenuRequest } from "./context-menu.js";
 import type { WorkflowImportReference } from "./workflow-import.js";
 import type { OmnyoDesktopServerChoice } from "./servers.js";
 import type { StatusResponse } from "@omnyo/host-daemon-contract";
@@ -156,6 +157,9 @@ export const omnyoDesktopLocalDaemonStatusPortSchema = z
 import type { OmnyoDesktopMenuState } from "./menu.js";
 
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
+  showContextMenu?(
+    request: OmnyoDesktopContextMenuRequest,
+  ): Promise<string | null>;
   setMenuState?(state: OmnyoDesktopMenuState): void;
   windowRole?: "app" | "settings";
   openSettingsWindow?(): void;

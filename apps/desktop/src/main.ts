@@ -1,3 +1,4 @@
+import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
 import { createSettingsWindowController } from "./desktop-settings-window.js";
 import {
   parseSkillPackImportLink,
@@ -1607,6 +1608,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     (browserWindow as BrowserWindow).webContents,
   );
   registerDesktopContextMenu({
+    window: nativeWindow ?? undefined,
     webContents: browserWindow.webContents,
     openExternalUrl: openDesktopExternalUrl,
   });
@@ -2881,6 +2883,10 @@ function registerDesktopUpdateIpc(): void {
   });
   registerDesktopWindowFocusIpc(applicationIpcSenderOptions);
   registerDesktopClipboardIpc(applicationIpcSenderOptions);
+  registerDesktopNativeMenuIpc({
+    ...applicationIpcSenderOptions,
+    logWarning: (message) => desktopLogger.warn(message),
+  });
   registerDesktopLocalDaemonStatusIpc(applicationIpcSenderOptions);
   registerDesktopNativeFilesIpc({
     applicationWindowWebContentsIds,

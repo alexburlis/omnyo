@@ -16,7 +16,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, Provider } from "jotai";
-import { memo, type ReactElement } from "react";
+import { memo, type ContextType, type ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,6 +32,7 @@ import {
 } from "@omnyo/domain";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
 import {
@@ -294,7 +295,10 @@ function twoPaneLayout(focusedPaneId: string): SplitLayout {
   };
 }
 
+type NativeBridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
 interface HostState {
+  nativeBridge?: NativeBridge | null;
   route?: string;
   layout?: SplitLayout | null;
   cached?: boolean;
@@ -325,6 +329,7 @@ function renderSurface(
     cached = true,
     threadActions = [],
     commands = false,
+    nativeBridge = null,
   }: HostState = {},
 ) {
   const queryClient = new QueryClient();
@@ -362,11 +367,13 @@ function renderSurface(
             <CompactViewportOverrideProvider
               isCompactViewport={surface.compact}
             >
-              {commands ? (
-                <AppCommandProvider>{surfaceTree}</AppCommandProvider>
-              ) : (
-                surfaceTree
-              )}
+              <NativeMenuBridgeContext.Provider value={nativeBridge}>
+                {commands ? (
+                  <AppCommandProvider>{surfaceTree}</AppCommandProvider>
+                ) : (
+                  surfaceTree
+                )}
+              </NativeMenuBridgeContext.Provider>
             </CompactViewportOverrideProvider>
           </MemoryRouter>
         </Provider>
@@ -1321,5 +1328,74 @@ describe("thread action data input", () => {
     expect(seen).toEqual([[]]);
     view.rerender(<Surface ids={ids.slice(0, 2)} visible />);
     await waitFor(() => expect(seen.at(-1)).toEqual(["thr_0", "thr_1"]));
+  });
+});
+
+describe("native thread action collection", () => {
+  it("collects the real row's custom labels and choice hint, then runs the selected choice", async () => {
+    const run = vi.fn(async () => {});
+
+    const show = vi.fn<NativeBridge["show"]>(async ({ items }) => {
+      const action = items.find(
+        (item) => item.type === "item" && item.label === "Move Work section",
+      );
+
+      if (action?.type !== "item") throw new Error("missing move action");
+      expect(action.submenu).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "label",
+            label: "Choose where this chat belongs",
+          }),
+        ]),
+      );
+
+      return (
+        action.submenu?.find(
+          (item) => item.type === "item" && item.label === "Building",
+        )?.id ?? null
+      );
+    });
+
+    const reportError = vi.fn();
+
+    const surface = SURFACES.find(
+      (item) => item.name === "desktop context menu",
+    );
+
+    if (!surface) throw new Error("missing context surface");
+
+    renderSurface(
+      surface,
+      {
+        thread: baseThread,
+        inline: [
+          {
+            key: "fixture/native-move",
+            group: "8_native",
+            action: {
+              label: "Move",
+              detail: "Work section",
+              icon: "SectionMove",
+              choices: {
+                hint: "Choose where this chat belongs",
+                items: [{ id: "building", label: "Building" }],
+              },
+              run,
+            },
+          },
+        ],
+      },
+      { nativeBridge: { show, navigate: vi.fn(), reportError } },
+    );
+    await surface.open();
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        expect.objectContaining({ value: "building" }),
+      ),
+    );
+    expect(show).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
