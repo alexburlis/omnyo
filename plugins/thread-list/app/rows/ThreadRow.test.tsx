@@ -1614,18 +1614,28 @@ describe("ThreadRow", () => {
     ["blocked", false],
     ["open", false],
     ["ready-to-archive", false],
-  ] as const)("dims a %s row: %s", (label, dimmed) => {
-    renderThreadRow({
-      thread: createThread({ experimental_work: makeSidebarWork(label) }),
-    });
+  ] as const)(
+    "marks a %s row as working: %s, without fading it",
+    (label, working) => {
+      renderThreadRow({
+        thread: createThread({ experimental_work: makeSidebarWork(label) }),
+      });
 
-    const row = screen
-      .getByRole("link", { name: /^Open / })
-      .closest("[data-sidebar-rename-row]");
+      const row = screen
+        .getByRole("link", { name: /^Open / })
+        .closest("[data-sidebar-rename-row]");
 
-    expect(row?.classList.contains("opacity-70")).toBe(dimmed);
-    expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(dimmed);
-  });
+      expect(row).not.toBeNull();
+      expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(
+        working,
+      );
+      expect(
+        Array.from(row?.classList ?? []).filter((c) =>
+          c.startsWith("opacity-"),
+        ),
+      ).toEqual([]);
+    },
+  );
 
   it("drops the subtitle while the chat is working and restores it after", () => {
     const thread = createThread({

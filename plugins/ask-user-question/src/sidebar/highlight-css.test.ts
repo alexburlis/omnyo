@@ -33,3 +33,20 @@ test("rows without the opt-out keep the legacy rail, tint and dimming rules", ()
     /background-image: linear-gradient\(var\(--needs-you-tint\)/u,
   );
 });
+
+test("working rows swap the title colour instead of fading with opacity", () => {
+  assert.doesNotMatch(HIGHLIGHT_CSS, /opacity\s*:/u);
+  assert.doesNotMatch(HIGHLIGHT_CSS, /--needs-you-working-opacity/u);
+  assert.match(
+    HIGHLIGHT_CSS,
+    /:root \{[^}]*--needs-you-working-title: var\(--muted-foreground\);/u,
+  );
+  assert.match(
+    HIGHLIGHT_CSS,
+    /html\[data-needs-you-intensity="bold"\] \{[^}]*--needs-you-working-title: var\(--subtle-foreground\);/u,
+  );
+  assert.match(
+    HIGHLIGHT_CSS,
+    /\[data-needs-you="working"\]\)(?::not\([^{]*\))+ \.omnyo-thread-title \{\s*color: var\(--needs-you-working-title\);\s*\}/u,
+  );
+});

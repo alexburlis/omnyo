@@ -5,6 +5,7 @@ import {
   type AppShortcut,
   type AppShortcutInput,
 } from "../src/app-keybindings.js";
+import { DEFAULT_APP_KEYBINDINGS } from "../src/default-app-keybindings.js";
 
 function shortcut(key: string, modifiers: Partial<AppShortcut> = {}) {
   return {
@@ -219,5 +220,24 @@ describe("app shortcut keys across keyboard layouts", () => {
         true,
       ),
     ).toBe(false);
+  });
+
+  it("keeps macOS Cmd+ArrowUp/ArrowDown out of focused editable inputs for caret navigation", () => {
+    const macBindings = DEFAULT_APP_KEYBINDINGS.filter(
+      (entry) =>
+        (entry.command === "thread.previous" ||
+          entry.command === "thread.next") &&
+        (entry.shortcut?.key === "ArrowUp" ||
+          entry.shortcut?.key === "ArrowDown"),
+    );
+
+    expect(macBindings).toHaveLength(2);
+
+    for (const entry of macBindings) {
+      expect(entry.when.all).toContain("mainSurface");
+      expect(entry.when.all).toContain("macPlatform");
+      expect(entry.when.none).toContain("modalOpen");
+      expect(entry.when.none).toContain("editableFocus");
+    }
   });
 });

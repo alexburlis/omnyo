@@ -2,6 +2,7 @@ import { capitalize } from "@omnyo/thread-view";
 import { useId, useState, type FormEvent, type RefObject } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import {
+  DialogClose,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -80,6 +81,11 @@ export function RenameDialogContent({
           ) : null}
         </div>
         <DialogFooter>
+          <DialogClose asChild>
+            <Button type="button" variant="outline" disabled={pending}>
+              Cancel
+            </Button>
+          </DialogClose>
           <Button type="submit" disabled={pending}>
             Rename {entityLabel}
           </Button>

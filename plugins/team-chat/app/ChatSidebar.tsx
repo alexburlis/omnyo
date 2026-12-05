@@ -645,7 +645,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                     className={`rounded p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
                       channel.muted
                         ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
                     }`}
                   >
                     <Icon
@@ -705,7 +705,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           },
                         );
                     }}
-                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100"
+                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
                   >
                     <Icon name="X" className="size-3" />
                   </button>
@@ -726,7 +726,9 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                     <button
                       key={channel.id}
                       type="button"
-                      onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                      onPointerDown={() =>
+                        store.prefetchChannel(rpc, channel.id)
+                      }
                       onMouseEnter={() =>
                         store.prefetchChannel(rpc, channel.id)
                       }

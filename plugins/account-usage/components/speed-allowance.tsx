@@ -347,7 +347,7 @@ function SpeedAllowanceDetails({
                   <span>Account</span>
                   <select
                     aria-label="Allowance account"
-                    className="min-w-0 flex-1 rounded border border-sidebar-border bg-sidebar px-1.5 py-0.5 text-2xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
+                    className="min-w-0 flex-1 rounded border border-sidebar-border bg-sidebar px-1.5 py-0.5 text-2xs pointer-coarse:text-base focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
                     value={accountId ?? ""}
                     onChange={(event) =>
                       setAccountId(event.target.value || null)

@@ -39,6 +39,12 @@ import { GridCanvasRenderer, supportsCanvas2d } from "./grid-canvas";
 
 const framePanDelta = z.object({ deltaX: z.number().finite(), deltaY: z.number().finite() });
 
+const safariGesture = z.object({
+  scale: z.number().finite().positive(),
+  clientX: z.number().finite().optional().catch(undefined),
+  clientY: z.number().finite().optional().catch(undefined),
+});
+
 export interface BoardCommands {
   fit(): void;
   latest(): void;
@@ -1017,7 +1023,7 @@ export function WorldSurface({
     if (target === null) return;
 
     function wheel(event: WheelEvent) {
-      const zooming = !event.shiftKey && event.deltaY !== 0;
+      const zooming = (event.ctrlKey || event.metaKey) && event.deltaY !== 0;
 
       if (!event.ctrlKey && !event.metaKey && target !== null) {
         const horizontal = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
@@ -1052,6 +1058,7 @@ export function WorldSurface({
       event.preventDefault();
 
       if (target === null) return;
+
       stopInertia();
 
       if (!wheelActiveRef.current) {
@@ -1105,20 +1112,63 @@ export function WorldSurface({
       scheduleSettleCommit();
     }
 
-    function preventGesture(event: Event) {
+    let gestureScale = 1;
+
+    function gestureStart(event: Event) {
       event.preventDefault();
+
+      if (target === null) return;
+
+      stopInertia();
+      cancelGlide();
+      gestureScale = 1;
+
+      if (!wheelActiveRef.current) {
+        wheelActiveRef.current = true;
+        updateInteractingDom();
+        surfaceBoundsRef.current = target.getBoundingClientRect();
+      }
+    }
+
+    function gestureChange(event: Event) {
+      event.preventDefault();
+
+      if (target === null) return;
+
+      const input = safariGesture.safeParse(event);
+
+      if (!input.success) return;
+
+      const nextScale = input.data.scale;
+      const factor = nextScale / gestureScale;
+      gestureScale = nextScale;
+
+      const bounds = surfaceBoundsRef.current ?? target.getBoundingClientRect();
+      const x = (input.data.clientX ?? bounds.left + bounds.width / 2) - bounds.left;
+      const y = (input.data.clientY ?? bounds.top + bounds.height / 2) - bounds.top;
+
+      pushCameraLive(cameraZoom(viewportRef.current, factor, x, y));
+      scheduleSettleCommit();
+    }
+
+    function gestureEnd(event: Event) {
+      event.preventDefault();
+      gestureScale = 1;
+      scheduleSettleCommit();
     }
 
     target.addEventListener("canvas-frame-pan", pan);
     target.addEventListener("wheel", wheel, { passive: false });
-    target.addEventListener("gesturestart", preventGesture, { passive: false });
-    target.addEventListener("gesturechange", preventGesture, { passive: false });
+    target.addEventListener("gesturestart", gestureStart, { passive: false });
+    target.addEventListener("gesturechange", gestureChange, { passive: false });
+    target.addEventListener("gestureend", gestureEnd, { passive: false });
 
     return () => {
       target.removeEventListener("canvas-frame-pan", pan);
       target.removeEventListener("wheel", wheel);
-      target.removeEventListener("gesturestart", preventGesture);
-      target.removeEventListener("gesturechange", preventGesture);
+      target.removeEventListener("gesturestart", gestureStart);
+      target.removeEventListener("gesturechange", gestureChange);
+      target.removeEventListener("gestureend", gestureEnd);
     };
   }, [
     cameraZoom,

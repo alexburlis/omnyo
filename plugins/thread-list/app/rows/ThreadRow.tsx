@@ -719,7 +719,7 @@ function ThreadRowComponent({
   const rowClassName = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
     "group/thread-row",
-    rowIsWorking && "omnyo-sidebar-working-row opacity-70",
+    rowIsWorking && "omnyo-sidebar-working-row",
     SIDEBAR_ROW_BASE_CLASS,
     options.isChild && "text-xs",
     LIST_HOVER_TRANSITION,

@@ -1710,12 +1710,15 @@ describe("PromptBoxInternal controlled value sync", () => {
         ownsWindowTopLeft: false,
         navigateInPane: () => undefined,
       });
+
       const props = createPromptBoxProps();
+
       const view = render(
         <PaneContext.Provider value={pane(false)}>
           <PromptBoxInternal {...props} />
         </PaneContext.Provider>,
       );
+
       await waitFor(() =>
         expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
       );
@@ -2065,6 +2068,27 @@ describe("PromptBoxInternal submit shortcuts", () => {
 
       expect(wasNotCanceled).toBe(false);
       expect(onSubmit).toHaveBeenCalledOnce();
+    }));
+
+  it("inserts a newline on Option/Alt+Enter instead of submitting", async () =>
+    withPointerCoarse(false, async () => {
+      const onChange = vi.fn();
+      const onSubmit = vi.fn();
+      renderBox({ value: "First line", onChange, onSubmit });
+
+      const editor = getPromptEditorElement();
+
+      const wasNotCanceled = fireEvent.keyDown(editor, {
+        key: "Enter",
+        code: "Enter",
+        altKey: true,
+      });
+
+      expect(wasNotCanceled).toBe(false);
+      expect(onSubmit).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith("First line\n", []),
+      );
     }));
 
   it("submits a Magic Keyboard Enter on coarse-pointer iPadOS WebKit", () =>

@@ -47,6 +47,10 @@ import { cn } from "@/lib/utils";
 
 const DRAG_THRESHOLD_PX = 5;
 
+const TOUCH_DRAG_HOLD_MS = 350;
+
+const TOUCH_SCROLL_CANCEL_PX = 8;
+
 function CardMeta({
   icon,
   label,
@@ -364,7 +368,7 @@ function TaskCard({
         "transition-opacity duration-(--motion-duration-fast)",
         ghost
           ? "scale-[1.02] animate-in shadow-md ease-out zoom-in-[0.98]"
-          : "cursor-pointer touch-none hover:border-input",
+          : "cursor-pointer touch-pan-x touch-pan-y hover:border-input",
         !ghost && FOCUS_RING_CLASS,
         dragging && "opacity-40",
       )}
@@ -615,6 +619,8 @@ export function BoardView({ projectId }: BoardViewProps) {
   ) => {
     if (event.button !== 0 || dragCleanupRef.current) return;
     const rect = event.currentTarget.getBoundingClientRect();
+    const pointerId = event.pointerId;
+    const isTouch = event.pointerType === "touch";
 
     const start = {
       x: event.clientX,
@@ -625,17 +631,16 @@ export function BoardView({ projectId }: BoardViewProps) {
     };
 
     let active = false;
+    let touchArmed = !isTouch;
+    let latestPoint = { clientX: start.x, clientY: start.y };
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const updateDrag = (moveEvent: PointerEvent) => {
-      const target = findDropTarget(
-        moveEvent.clientX,
-        moveEvent.clientY,
-        task.id,
-      );
+    const updateDrag = (point: { clientX: number; clientY: number }) => {
+      const target = findDropTarget(point.clientX, point.clientY, task.id);
 
       ghostPositionRef.current = {
-        x: moveEvent.clientX - start.offsetX,
-        y: moveEvent.clientY - start.offsetY,
+        x: point.clientX - start.offsetX,
+        y: point.clientY - start.offsetY,
       };
 
       scheduleGhostPosition();
@@ -656,21 +661,6 @@ export function BoardView({ projectId }: BoardViewProps) {
               dropIndex,
             },
       );
-    };
-
-    const onMove = (moveEvent: PointerEvent) => {
-      if (!active) {
-        const distance = Math.hypot(
-          moveEvent.clientX - start.x,
-          moveEvent.clientY - start.y,
-        );
-
-        if (distance < DRAG_THRESHOLD_PX) return;
-        active = true;
-      }
-
-      moveEvent.preventDefault();
-      updateDrag(moveEvent);
     };
 
     const finish = (upEvent: PointerEvent | null) => {
@@ -696,16 +686,82 @@ export function BoardView({ projectId }: BoardViewProps) {
       }, 0);
     };
 
-    const onUp = (upEvent: PointerEvent) => finish(upEvent);
-    const onCancel = () => finish(null);
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      latestPoint = { clientX: moveEvent.clientX, clientY: moveEvent.clientY };
+
+      const distance = Math.hypot(
+        moveEvent.clientX - start.x,
+        moveEvent.clientY - start.y,
+      );
+
+      if (isTouch && !touchArmed) {
+        if (distance >= TOUCH_SCROLL_CANCEL_PX) {
+          finish(null);
+        }
+
+        return;
+      }
+
+      if (!active) {
+        if (distance < DRAG_THRESHOLD_PX) return;
+        active = true;
+      }
+
+      moveEvent.preventDefault();
+      updateDrag(moveEvent);
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      finish(upEvent);
+    };
+
+    const onCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      finish(null);
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      finish(null);
+    };
+
+    const onTouchMove = (touchEvent: TouchEvent) => {
+      if (active) {
+        touchEvent.preventDefault();
+      }
+    };
+
+    if (isTouch) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        touchArmed = true;
+        active = true;
+        updateDrag(latestPoint);
+      }, TOUCH_DRAG_HOLD_MS);
+      window.addEventListener("touchmove", onTouchMove, { passive: false });
+    }
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
     dragCleanupRef.current = () => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+
+      if (isTouch) {
+        window.removeEventListener("touchmove", onTouchMove);
+      }
+
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
     };
   };
 

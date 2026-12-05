@@ -225,7 +225,7 @@ function FirstRunPrompt({
       presentation="prompt"
       controller={sheet}
       title="Get notified when a thread needs you?"
-      cancelLabel={process.env.EXPO_OS === "ios" ? "Cancel" : null}
+      cancelLabel="Not now"
       message="Omnyo can send a push notification when a thread finishes, hits an error, or is waiting for your input. You can change this per server in Settings."
       actions={[
         {
@@ -247,11 +247,6 @@ function FirstRunPrompt({
               }
             });
           },
-        },
-        {
-          key: "later",
-          label: "Not now",
-          onPress: () => store.markPrompted(),
         },
       ]}
       onDismiss={() => {

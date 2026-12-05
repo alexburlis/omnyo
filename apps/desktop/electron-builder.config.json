@@ -48,6 +48,9 @@
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",
     "gatekeeperAssess": false,
     "hardenedRuntime": true,
+    "extendInfo": {
+      "NSMicrophoneUsageDescription": "Omnyo uses the microphone for voice dictation into prompts."
+    },
     "icon": "assets/icon.icns",
     "identity": null,
     "notarize": false,
