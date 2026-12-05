@@ -1,0 +1,97 @@
+html[data-desktop-platform]
+  :is(
+    button,
+    summary,
+    label,
+    select,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="treeitem"]
+  ):not([class*="cursor-"]):not([data-link-cursor]),
+html[data-desktop-platform]
+  .cursor-pointer:not(a[href]):not([data-link-cursor]),
+html[data-desktop-platform] [data-sidebar="sidebar"] a[href] {
+  cursor: default;
+}
+
+html[data-desktop-platform] a[href]:not([data-sidebar="sidebar"] a),
+html[data-desktop-platform] [data-link-cursor] {
+  cursor: pointer;
+}
+
+html[data-desktop-platform]
+  :is(:disabled, [aria-disabled="true"], .cursor-not-allowed),
+html[data-desktop-platform] a[href][aria-disabled="true"] {
+  cursor: default;
+}
+
+html[data-desktop-platform]
+  :is(
+    button,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="option"],
+    [role="switch"],
+    [role="toolbar"],
+    [role="tablist"],
+    label,
+    summary,
+    header,
+    [data-sidebar="sidebar"]
+  ) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html[data-desktop-platform]
+  :is(
+    button,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="option"],
+    [role="switch"],
+    [role="toolbar"],
+    [role="tablist"],
+    label,
+    summary,
+    header,
+    [data-sidebar="sidebar"]
+  )
+  :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  user-select: text;
+}
+
+html[data-desktop-platform] :is(img, svg),
+html[data-desktop-platform]
+  :is([data-sidebar="sidebar"], [role="toolbar"], [role="tablist"])
+  a[href] {
+  -webkit-user-drag: none;
+}
+
+html[data-desktop-platform]
+  :is(.omnyo-window-drag, [data-sidebar-header-slot])
+  :where(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="menuitem"],
+    [contenteditable],
+    [tabindex]:not([tabindex="-1"])
+  ) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}

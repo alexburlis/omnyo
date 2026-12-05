@@ -4,25 +4,6 @@ import {
   type AppShortcut,
 } from "@omnyo/domain";
 
-export interface ApplicationMenuAccelerators {
-  closeWindowOrSideTab: string | undefined;
-  createNewWindow: string | undefined;
-  openNewTab: string | undefined;
-  openNewThread: string | undefined;
-  openSettings: string | undefined;
-  reopenClosedTab: string | undefined;
-}
-
-export const DEFAULT_APPLICATION_MENU_ACCELERATORS: ApplicationMenuAccelerators =
-  {
-    closeWindowOrSideTab: "CommandOrControl+W",
-    createNewWindow: "CommandOrControl+Shift+N",
-    openNewTab: "CommandOrControl+T",
-    openNewThread: "CommandOrControl+N",
-    openSettings: "CommandOrControl+,",
-    reopenClosedTab: "CommandOrControl+Shift+T",
-  };
-
 const ELECTRON_KEY_NAMES: Readonly<Record<string, string>> = {
   ArrowDown: "Down",
   ArrowLeft: "Left",
@@ -80,33 +61,47 @@ export function formatElectronAccelerator(
   return parts.join("+");
 }
 
-function acceleratorForCommand(
+export function menuAcceleratorForCommand(
   keybindings: AppKeybindings,
   command: AppCommandId,
+  platform: NodeJS.Platform,
 ): string | undefined {
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
 
-    if (binding?.command === command) {
-      return formatElectronAccelerator(binding.shortcut);
-    }
+    if (binding?.command !== command) continue;
+
+    const os =
+      platform === "darwin"
+        ? "macPlatform"
+        : platform === "win32"
+          ? "windowsPlatform"
+          : "linuxPlatform";
+
+    if (
+      binding.when.all.some(
+        (key) =>
+          [
+            "macPlatform",
+            "windowsPlatform",
+            "linuxPlatform",
+            "webSurface",
+          ].includes(key) && key !== os,
+      ) ||
+      binding.when.none.includes(os)
+    )
+      continue;
+    const shortcut = binding.shortcut;
+
+    if (
+      !(shortcut.mod || shortcut.meta) ||
+      shortcut.key.startsWith("Arrow") ||
+      ["Escape", "Esc"].includes(shortcut.key)
+    )
+      return undefined;
+
+    return formatElectronAccelerator(shortcut);
   }
 
   return undefined;
-}
-
-export function resolveApplicationMenuAccelerators(
-  keybindings: AppKeybindings,
-): ApplicationMenuAccelerators {
-  return {
-    closeWindowOrSideTab: acceleratorForCommand(keybindings, "panel.close"),
-    createNewWindow: acceleratorForCommand(keybindings, "window.new"),
-    openNewTab: acceleratorForCommand(keybindings, "panel.newTab"),
-    openNewThread: acceleratorForCommand(keybindings, "thread.new"),
-    openSettings: acceleratorForCommand(keybindings, "settings.open"),
-    reopenClosedTab: acceleratorForCommand(
-      keybindings,
-      "panel.reopenClosedTab",
-    ),
-  };
 }

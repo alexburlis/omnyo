@@ -1,24 +1,17 @@
 import { useId, type ReactNode } from "react";
 import { Button } from "../button";
 import { Icon, type IconName } from "../icon";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "../tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { cn } from "../../../lib/utils";
 
 function withTooltip(control: ReactNode, tooltip: ReactNode | undefined) {
   if (tooltip === undefined) return control;
 
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>{control}</TooltipTrigger>
-        <TooltipContent>{tooltip}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>{control}</TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
   );
 }
 

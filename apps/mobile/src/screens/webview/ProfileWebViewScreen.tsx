@@ -487,7 +487,9 @@ export function ProfileWebViewScreen() {
         key={`${loadScope}#${reloadKey}`}
         ref={webViewRef}
         initialUrl={sourceUrl}
-        style={{ backgroundColor: tokens.background }}
+        decelerationRate="normal"
+        style={{ backgroundColor: "transparent" }}
+        containerStyle={{ backgroundColor: tokens.background }}
         originWhitelist={SHELL_ORIGIN_WHITELIST}
         sharedCookiesEnabled
         javaScriptEnabled

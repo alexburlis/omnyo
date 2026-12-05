@@ -6,7 +6,6 @@ import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -103,30 +102,28 @@ export function SidebarHistoryNavigationControls({
   }, [canGoForward, goForward, onNavigate]);
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <div
-        className={cn(
-          "relative flex items-center gap-(--omnyo-chrome-control-gap)",
-          className,
-        )}
-      >
-        {showShortcutHints ? <SidebarHistoryShortcutHints /> : null}
-        <SidebarHistoryNavButton
-          command="history.back"
-          icon="ChevronLeft"
-          label="Go back"
-          disabled={!canGoBack}
-          onClick={handleBack}
-        />
-        <SidebarHistoryNavButton
-          command="history.forward"
-          icon="ChevronRight"
-          label="Go forward"
-          disabled={!canGoForward}
-          onClick={handleForward}
-        />
-      </div>
-    </TooltipProvider>
+    <div
+      className={cn(
+        "relative flex items-center gap-(--omnyo-chrome-control-gap)",
+        className,
+      )}
+    >
+      {showShortcutHints ? <SidebarHistoryShortcutHints /> : null}
+      <SidebarHistoryNavButton
+        command="history.back"
+        icon="ChevronLeft"
+        label="Go back"
+        disabled={!canGoBack}
+        onClick={handleBack}
+      />
+      <SidebarHistoryNavButton
+        command="history.forward"
+        icon="ChevronRight"
+        label="Go forward"
+        disabled={!canGoForward}
+        onClick={handleForward}
+      />
+    </div>
   );
 }
 

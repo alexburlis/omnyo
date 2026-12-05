@@ -1,3 +1,4 @@
+import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -701,6 +702,14 @@ function FollowUpPromptBoxWithComposer({
         }),
       ),
     [isFocusedPane],
+  );
+
+  useDesktopMenuTitle(
+    "composer.terminal.toggle",
+    composerTerminal?.isShown
+      ? "Hide Composer Terminal"
+      : "Show Composer Terminal",
+    isFocusedPane,
   );
 
   const showChat = useCallback(() => {

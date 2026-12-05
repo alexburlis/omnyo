@@ -13,6 +13,7 @@ import type { WorkspaceChangedFilesSection } from "@/components/workspace/worksp
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -139,6 +140,16 @@ export function ThreadGitActionDialogContent({
           </DetailCard>
         ) : null}
         <DialogFooter className="flex-row flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:space-x-0">
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+            >
+              Cancel
+            </Button>
+          </DialogClose>
           <Button type="submit" size="sm" className="shrink-0">
             Send commit request
           </Button>

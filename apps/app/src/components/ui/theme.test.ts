@@ -288,11 +288,19 @@ describe("theme.css neutral ramp", () => {
         );
       });
 
-      it("keeps card and popover flush with the background", () => {
+      it("keeps card flush with canvas and lifts dark floating surfaces", () => {
         expect(steps.has("card")).toBe(false);
-        expect(steps.has("popover")).toBe(false);
         expect(block).toMatch(/--card:\s*var\(--canvas\);/);
-        expect(block).toMatch(/--popover:\s*var\(--canvas\);/);
+
+        if (mode === "light") {
+          expect(steps.has("popover")).toBe(false);
+          expect(steps.has("surface-elevated")).toBe(false);
+          expect(block).toMatch(/--popover:\s*var\(--canvas\);/);
+          expect(block).toMatch(/--surface-elevated:\s*var\(--canvas\);/);
+        } else {
+          expect(step("popover")).toBeGreaterThan(0);
+          expect(step("surface-elevated")).toBeGreaterThan(step("popover"));
+        }
       });
 
       it("orders fills below borders below input", () => {
@@ -321,11 +329,41 @@ describe("theme.css neutral ramp", () => {
           (token) =>
             !token.startsWith("material-") &&
             token !== "system-accent" &&
-            token !== "window-backdrop",
+            token !== "window-backdrop" &&
+            !token.startsWith("shadow-") &&
+            token !== "popover" &&
+            token !== "surface-elevated",
         )
         .sort();
 
     expect(rampTokens("light")).toEqual(rampTokens("dark"));
+  });
+
+  it("uses soft blurred shadows across the entire ramp", () => {
+    for (const mode of MODES) {
+      const block = modeBlock(mode);
+
+      for (const token of [
+        "shadow-2xs",
+        "shadow-xs",
+        "shadow-sm",
+        "shadow-md",
+        "shadow-lg",
+        "shadow-xl",
+        "shadow-2xl",
+      ]) {
+        const value = variableValue(block, token);
+        expect(value, `${mode} --${token}`).not.toContain("0px 2px 0px 0px");
+
+        if (!value.startsWith("var(")) {
+          const blurMatch = value.match(/^0px\s+[\d.]+px\s+([\d.]+)px/);
+          expect(
+            Number(blurMatch?.[1] ?? 0),
+            `${mode} --${token}`,
+          ).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   it("derives translucent (transparent-mixed) tokens in oklab, not oklch", () => {
@@ -369,6 +407,16 @@ describe("theme.css Cadence text tokens", () => {
         variableValue(block, "destructive-text"),
       );
 
+      const attentionTextRaw = variableValue(block, "attention-text");
+
+      const attentionText = parseOklch(
+        attentionTextRaw === "var(--attention)"
+          ? variableValue(block, "attention")
+          : attentionTextRaw,
+      );
+
+      const warningText = parseOklch(variableValue(block, "warning-text"));
+
       expect(contrastRatio(readbackForeground, canvas)).toBeGreaterThanOrEqual(
         4.5,
       );
@@ -376,6 +424,8 @@ describe("theme.css Cadence text tokens", () => {
       expect(contrastRatio(destructiveText, canvas)).toBeGreaterThanOrEqual(
         4.5,
       );
+      expect(contrastRatio(attentionText, canvas)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(warningText, canvas)).toBeGreaterThanOrEqual(4.5);
     });
   }
 });

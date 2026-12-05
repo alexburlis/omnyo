@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -16,8 +17,55 @@ import {
   useOpenLinksInAppBrowserPreference,
 } from "@/lib/in-app-browser-link-preference";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
+import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 
-type OpenInAppBrowserUrl = (url: string) => void;
+export type OpenInAppBrowserUrl = (url: string) => void;
+
+interface RegisteredInAppBrowserOpener {
+  paneId: string | null;
+  isFocused: boolean;
+  open: OpenInAppBrowserUrl;
+}
+
+const registeredInAppBrowserOpeners = new Map<
+  symbol,
+  RegisteredInAppBrowserOpener
+>();
+
+export function resolveInAppBrowserOpenerForElement(
+  element: Element | null,
+): OpenInAppBrowserUrl | null {
+  const entries = [...registeredInAppBrowserOpeners.values()];
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  const paneId =
+    element
+      ?.closest("[data-split-pane-id]")
+      ?.getAttribute("data-split-pane-id") ?? null;
+
+  if (paneId !== null) {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+
+      if (entry && entry.paneId === paneId) {
+        return entry.open;
+      }
+    }
+  }
+
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+
+    if (entry?.isFocused) {
+      return entry.open;
+    }
+  }
+
+  return entries.at(-1)?.open ?? null;
+}
 
 interface UrlOpenRoutingProviderProps {
   children: ReactNode;
@@ -52,6 +100,27 @@ export function UrlOpenRoutingProvider({
   children,
   openInAppBrowser,
 }: UrlOpenRoutingProviderProps) {
+  const pane = useOptionalPaneContext();
+  const paneId = pane?.paneId ?? null;
+  const isFocused = pane?.isFocused ?? true;
+
+  useEffect(() => {
+    if (openInAppBrowser === null) {
+      return;
+    }
+
+    const registrationKey = Symbol("in-app-browser-opener");
+    registeredInAppBrowserOpeners.set(registrationKey, {
+      paneId,
+      isFocused,
+      open: openInAppBrowser,
+    });
+
+    return () => {
+      registeredInAppBrowserOpeners.delete(registrationKey);
+    };
+  }, [isFocused, openInAppBrowser, paneId]);
+
   return (
     <InAppBrowserUrlOpenContext.Provider value={openInAppBrowser}>
       <AppNavigationUrlHost>{children}</AppNavigationUrlHost>

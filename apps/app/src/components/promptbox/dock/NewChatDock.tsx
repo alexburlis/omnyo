@@ -125,7 +125,7 @@ const SHELF_CELL_CLASS_NAME = cn(
 const SHELF_TILE_CLASS_NAME = cn(
   "block size-8 shrink-0 overflow-hidden rounded-lg opacity-60",
   "transition-opacity duration-(--motion-duration-fast) motion-reduce:transition-none",
-  "group-hover/shelf-cell:opacity-100 group-aria-pressed/shelf-cell:opacity-100 group-aria-expanded/shelf-cell:opacity-100",
+  "group-hover/shelf-cell:opacity-100 group-focus-within/shelf-cell:opacity-100 group-aria-pressed/shelf-cell:opacity-100 group-aria-expanded/shelf-cell:opacity-100",
 );
 
 const MENU_ROW_CLASS_NAME = cn(

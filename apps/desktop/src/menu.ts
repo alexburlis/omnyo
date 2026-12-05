@@ -6,35 +6,18 @@ import {
   type MenuItemConstructorOptions,
 } from "electron";
 import type { OmnyoDesktopZoomCommand } from "@omnyo/desktop-contract";
-import type { ApplicationMenuAccelerators } from "./desktop-menu-shortcuts.js";
+import {
+  APP_MENU_LAYOUT,
+  type AppMenuNode,
+  type AppCommandId,
+  type AppKeybindings,
+} from "@omnyo/domain";
+import type { OmnyoDesktopMenuState } from "@omnyo/desktop-contract";
+import { menuAcceleratorForCommand } from "./desktop-menu-shortcuts.js";
 import type { ConnectServerSyncSkipReason } from "./connect-server-sync.js";
 import { BUILTIN_SERVER_NAME } from "./server-target.js";
 
-const SERVER_DAEMON_LOGS_MENU_LABEL = "Server & Daemon Logs";
-
-const OPEN_NEW_TAB_MENU_LABEL = "New Tab";
-
-const REOPEN_CLOSED_TAB_MENU_LABEL = "Reopen Closed Tab";
-
-const NEW_THREAD_MENU_LABEL = "New Thread";
-
-const NEW_WINDOW_MENU_LABEL = "New Window";
-
-const CLOSE_WINDOW_MENU_LABEL = "Close Window";
-
-const OPEN_SETTINGS_MENU_LABEL = "Settings…";
-
-const VIEW_LICENSE_MENU_LABEL = "View License";
-
 const LICENSE_URL = "https://github.com/alexburlis/omnyo/blob/main/LICENSE";
-
-const TOGGLE_DEVELOPER_TOOLS_MENU_LABEL = "Toggle Developer Tools";
-
-const TOGGLE_DEVELOPER_TOOLS_ACCELERATOR = "Command+Option+I";
-
-const RELOAD_ACCELERATOR = "CommandOrControl+R";
-
-const FORCE_RELOAD_ACCELERATOR = "CommandOrControl+Shift+R";
 
 const DESKTOP_SETTINGS_MENU_LABEL = "Desktop Settings";
 
@@ -70,7 +53,14 @@ interface ApplicationMenuServerItem {
 }
 
 export interface InstallApplicationMenuArgs {
-  accelerators: ApplicationMenuAccelerators;
+  keybindings: AppKeybindings;
+  menuState?: OmnyoDesktopMenuState;
+  showDeveloperMenu: boolean;
+  settingsWindowFocused?: boolean;
+  dispatchCommand(command: AppCommandId): void;
+  undoText(direction: "undo" | "redo"): void;
+  onMenuWillShow?(): void;
+  onMenuWillClose?(): void;
   isMac: boolean;
   openAbout(): void;
   version: string;
@@ -93,21 +83,6 @@ export interface InstallApplicationMenuArgs {
   serverDaemonLogsMenuEnabled: boolean;
   servers: ApplicationMenuServerItem[];
   connectServersSkipReason: ConnectServerSyncSkipReason | null;
-}
-
-function createServerDaemonLogsMenuItems(
-  args: InstallApplicationMenuArgs,
-): MenuItemConstructorOptions[] {
-  return [
-    { type: "separator" },
-    {
-      enabled: args.serverDaemonLogsMenuEnabled,
-      label: SERVER_DAEMON_LOGS_MENU_LABEL,
-      click() {
-        args.openServerDaemonLogs();
-      },
-    },
-  ];
 }
 
 export type ServerMenuArgs = Pick<
@@ -164,209 +139,190 @@ export function createServerMenuItems(
 export function buildApplicationMenuTemplate(
   args: InstallApplicationMenuArgs,
 ): MenuItemConstructorOptions[] {
-  return [
-    {
-      label: app.name,
-      submenu: [
-        {
-          label: `About ${app.name}`,
-          click() {
-            args.openAbout();
-          },
-        },
-        { type: "separator" },
-        {
-          accelerator: args.accelerators.openSettings,
-          click() {
-            args.openSettings();
-          },
-          label: OPEN_SETTINGS_MENU_LABEL,
-        },
-        {
-          label: DESKTOP_SETTINGS_MENU_LABEL,
-          submenu: [
-            {
-              id: DESKTOP_SETTINGS_SERVER_MENU_ITEM_ID,
-              label: SERVER_MENU_LABEL,
-              submenu: createServerMenuItems(args),
-            },
-          ],
-        },
-        { type: "separator" },
-        ...(args.isMac
-          ? [
-              { role: "services" as const },
-              { type: "separator" as const },
-              { role: "hide" as const },
-              { role: "hideOthers" as const },
-              { role: "unhide" as const },
-              { type: "separator" as const },
-            ]
-          : []),
-        { role: "quit" },
-      ],
-    },
-    {
-      label: "File",
-      submenu: [
-        {
-          accelerator: args.accelerators.openNewTab,
-          click() {
-            args.openNewTab();
-          },
-          label: OPEN_NEW_TAB_MENU_LABEL,
-        },
-        {
-          accelerator: args.accelerators.reopenClosedTab,
-          click() {
-            args.reopenClosedTab();
-          },
-          label: REOPEN_CLOSED_TAB_MENU_LABEL,
-        },
-        {
-          accelerator: args.accelerators.openNewThread,
-          click() {
-            args.openNewThread();
-          },
-          label: NEW_THREAD_MENU_LABEL,
-        },
-        {
-          accelerator: args.accelerators.createNewWindow,
-          click() {
-            args.createNewWindow();
-          },
-          label: NEW_WINDOW_MENU_LABEL,
-        },
-        { type: "separator" },
-        {
-          accelerator: args.accelerators.closeWindowOrSideTab,
-          click(_menuItem, browserWindow) {
-            if (browserWindow === null) {
-              if (args.isMac) {
-                Menu.sendActionToFirstResponder("performClose:");
-              }
+  const usedAccelerators = new Set<string>();
 
-              return;
-            }
+  function build(items: readonly AppMenuNode[]): MenuItemConstructorOptions[] {
+    return items.flatMap((item): MenuItemConstructorOptions[] => {
+      if (item.kind === "separator") return [{ type: "separator" }];
 
-            args.closeWindowOrSideTab(browserWindow);
-          },
-          label: CLOSE_WINDOW_MENU_LABEL,
-        },
-      ],
-    },
-    {
-      label: "Edit",
-      submenu: [
-        { role: "undo" },
-        { role: "redo" },
-        { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "selectAll" },
-      ],
-    },
-    {
-      label: "View",
-      submenu: [
-        {
-          accelerator: RELOAD_ACCELERATOR,
-          label: "Reload",
-          registerAccelerator: false,
-          click(_menuItem, browserWindow) {
-            args.reloadWindow(browserWindow, false);
-          },
-        },
-        {
-          accelerator: FORCE_RELOAD_ACCELERATOR,
-          label: "Force Reload",
-          registerAccelerator: false,
-          click(_menuItem, browserWindow) {
-            args.reloadWindow(browserWindow, true);
-          },
-        },
-        {
-          accelerator: args.isMac
-            ? TOGGLE_DEVELOPER_TOOLS_ACCELERATOR
-            : "Control+Shift+I",
-          label: TOGGLE_DEVELOPER_TOOLS_MENU_LABEL,
-          role: "toggleDevTools",
-        },
-        { type: "separator" },
-        {
-          accelerator: "CommandOrControl+0",
-          label: "Actual Size",
-          click() {
-            args.zoomFocusedPage("reset");
-          },
-        },
-        {
-          accelerator: "CommandOrControl+Plus",
-          label: "Zoom In",
-          click() {
-            args.zoomFocusedPage("in");
-          },
-        },
-        ...(args.isMac
-          ? []
-          : [
+      if (item.kind === "role") {
+        if (
+          !args.isMac &&
+          [
+            "services",
+            "hide",
+            "hideOthers",
+            "unhide",
+            "front",
+            "zoom",
+          ].includes(item.role)
+        )
+          return [];
+
+        return [{ role: item.role }];
+      }
+
+      if (item.kind === "submenu")
+        return [{ label: item.title, submenu: build(item.items) }];
+
+      if (item.kind === "special") {
+        switch (item.name) {
+          case "about":
+            return [{ label: `About ${app.name}`, click: args.openAbout }];
+          case "version":
+            return [
+              { label: `Version ${args.version}`, click: args.openAbout },
+            ];
+          case "license":
+            return [
               {
-                accelerator: "CommandOrControl+=",
-                label: "Zoom In",
-                visible: false,
-                click() {
-                  args.zoomFocusedPage("in");
+                label: "View License",
+                click: () => {
+                  void shell.openExternal(LICENSE_URL);
                 },
               },
-            ]),
+            ];
+          case "server":
+            return [
+              {
+                id: WINDOW_SERVER_MENU_ITEM_ID,
+                label: SERVER_MENU_LABEL,
+                submenu: createServerMenuItems(args),
+              },
+            ];
+          case "desktopSettings":
+            return [
+              {
+                label: DESKTOP_SETTINGS_MENU_LABEL,
+                submenu: [
+                  {
+                    id: DESKTOP_SETTINGS_SERVER_MENU_ITEM_ID,
+                    label: SERVER_MENU_LABEL,
+                    submenu: createServerMenuItems(args),
+                  },
+                ],
+              },
+            ];
+          case "zoom":
+            return [
+              {
+                label: "Actual Size",
+                accelerator: "CommandOrControl+0",
+                click: () => args.zoomFocusedPage("reset"),
+              },
+              {
+                label: "Zoom In",
+                accelerator: "CommandOrControl+Plus",
+                click: () => args.zoomFocusedPage("in"),
+              },
+              ...(!args.isMac
+                ? [
+                    {
+                      label: "Zoom In",
+                      accelerator: "CommandOrControl+=",
+                      visible: false,
+                      click: () => args.zoomFocusedPage("in"),
+                    },
+                  ]
+                : []),
+              {
+                label: "Zoom Out",
+                accelerator: "CommandOrControl+-",
+                click: () => args.zoomFocusedPage("out"),
+              },
+            ];
+          case "developer":
+            return [
+              {
+                label: "Force Reload",
+                accelerator: "CommandOrControl+Shift+R",
+                registerAccelerator: false,
+                click: (_item, window) => args.reloadWindow(window, true),
+              },
+              {
+                label: "Toggle Developer Tools",
+                accelerator: args.isMac
+                  ? "Command+Option+I"
+                  : "Control+Shift+I",
+                role: "toggleDevTools",
+              },
+            ];
+        }
+      }
+
+      const id = item.command;
+      const state = args.menuState?.commands[id];
+
+      const edit =
+        id === "edit.undo"
+          ? args.menuState?.undo
+          : id === "edit.redo"
+            ? args.menuState?.redo
+            : undefined;
+
+      let accelerator =
+        id === "window.reload"
+          ? "CommandOrControl+R"
+          : menuAcceleratorForCommand(
+              args.keybindings,
+              id,
+              args.isMac ? "darwin" : process.platform,
+            );
+
+      if (accelerator !== undefined) {
+        const canonical = accelerator
+          .replace(/CommandOrControl|Command/g, "Primary")
+          .toLowerCase();
+
+        if (usedAccelerators.has(canonical)) accelerator = undefined;
+        else usedAccelerators.add(canonical);
+      }
+
+      return [
         {
-          accelerator: "CommandOrControl+-",
-          label: "Zoom Out",
-          click() {
-            args.zoomFocusedPage("out");
+          id,
+          label: edit?.title ?? state?.title ?? item.title,
+          enabled:
+            ["window.new", "settings.open", "logs.openServerDaemon"].includes(
+              id,
+            ) ||
+            (id === "panel.close" && args.settingsWindowFocused === true) ||
+            (edit?.enabled ?? state?.enabled ?? false),
+          ...(state?.checked !== undefined
+            ? { type: "checkbox", checked: state.checked }
+            : {}),
+          accelerator,
+          ...(id === "window.reload" ? { registerAccelerator: false } : {}),
+          click(_item, window) {
+            if (
+              edit?.target === "text" &&
+              (id === "edit.undo" || id === "edit.redo")
+            )
+              args.undoText(id === "edit.undo" ? "undo" : "redo");
+            else if (id === "window.new") args.createNewWindow();
+            else if (id === "settings.open") args.openSettings();
+            else if (id === "logs.openServerDaemon")
+              args.openServerDaemonLogs();
+            else if (id === "window.reload") args.reloadWindow(window, false);
+            else if (id === "panel.close") {
+              if (window === null) {
+                if (args.isMac)
+                  Menu.sendActionToFirstResponder("performClose:");
+              } else args.closeWindowOrSideTab(window);
+            } else args.dispatchCommand(id);
           },
         },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-        ...createServerDaemonLogsMenuItems(args),
-      ],
-    },
-    {
-      label: "Window",
-      submenu: [
-        { role: "minimize" },
-        ...(args.isMac ? [{ role: "zoom" as const }] : []),
-        { type: "separator" },
-        {
-          id: WINDOW_SERVER_MENU_ITEM_ID,
-          label: SERVER_MENU_LABEL,
-          submenu: createServerMenuItems(args),
-        },
-        ...(args.isMac
-          ? [{ type: "separator" as const }, { role: "front" as const }]
-          : []),
-      ],
-    },
-    {
-      role: "help",
-      submenu: [
-        {
-          label: `Version ${args.version}`,
-          click() {
-            args.openAbout();
-          },
-        },
-        { type: "separator" },
-        {
-          label: VIEW_LICENSE_MENU_LABEL,
-          click: () => {
-            void shell.openExternal(LICENSE_URL);
-          },
-        },
-      ],
-    },
-  ];
+      ];
+    });
+  }
+
+  return APP_MENU_LAYOUT.filter(
+    (menu) => menu.title !== "Developer" || args.showDeveloperMenu,
+  ).map((menu) => ({
+    label: menu.title === "Omnyo" ? app.name : menu.title,
+    ...(menu.title === "Help" ? { role: "help" as const } : {}),
+    submenu: build(menu.items),
+  }));
 }
 
 export function installApplicationMenu(args: InstallApplicationMenuArgs): void {
@@ -381,5 +337,13 @@ export function installApplicationMenu(args: InstallApplicationMenuArgs): void {
     }
   }
 
+  function observe(current: Menu): void {
+    current.on("menu-will-show", () => args.onMenuWillShow?.());
+    current.on("menu-will-close", () => args.onMenuWillClose?.());
+
+    for (const item of current.items) if (item.submenu) observe(item.submenu);
+  }
+
+  observe(menu);
   Menu.setApplicationMenu(menu);
 }

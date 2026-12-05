@@ -161,7 +161,13 @@ export const omnyoDesktopLocalDaemonStatusPortSchema = z
   .min(1)
   .max(65_535);
 
+import type { OmnyoDesktopMenuState } from "./menu.js";
+
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
+  setMenuState?(state: OmnyoDesktopMenuState): void;
+  windowRole?: "app" | "settings";
+  openSettingsWindow?(): void;
+  openApplicationRoute?(path: string): void;
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
   onWorkflowImport?(listener: () => void): () => void;

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "responsive-context-menu",
+  "type": "registry:ui",
+  "title": "responsive-context-menu",
+  "description": "Omnyo ui \"responsive-context-menu\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/action-menu-items",
+    "@omnyo/compact-long-press-menu",
+    "@omnyo/context-menu",
+    "@omnyo/use-compact-viewport"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/responsive-context-menu.tsx",
+      "content": "import {\n  useCallback,\n  useEffect,\n  useState,\n  type MouseEventHandler,\n  type ReactNode,\n} from \"react\";\nimport type { ActionMenuSurface } from \"./action-menu-items\";\nimport { CompactLongPressMenu } from \"./compact-long-press-menu\";\nimport {\n  ContextMenu,\n  ContextMenuContent,\n  ContextMenuTrigger,\n} from \"./context-menu\";\nimport { useIsCompactViewport } from \"./hooks/use-compact-viewport\";\n\nexport interface ResponsiveContextMenuProps {\n  children: ReactNode;\n  disabled?: boolean;\n  dragging?: boolean;\n  label: string;\n  modal?: boolean;\n  contentClassName?: string;\n  onOpenChange?: (open: boolean) => void;\n  onCloseAutoFocus?: (event: Event) => void;\n  onContentClick?: MouseEventHandler<HTMLDivElement>;\n  renderItems: (context: {\n    surface: ActionMenuSurface;\n    isDrawer: boolean;\n  }) => ReactNode;\n}\n\nexport function ResponsiveContextMenu(props: ResponsiveContextMenuProps) {\n  const isCompactViewport = useIsCompactViewport();\n\n  return isCompactViewport ? (\n    <ResponsiveLongPressContextMenu {...props} />\n  ) : (\n    <ResponsiveDesktopContextMenu {...props} />\n  );\n}\n\nfunction ResponsiveLongPressContextMenu({\n  children,\n  disabled,\n  dragging,\n  label,\n  onOpenChange,\n  renderItems,\n}: ResponsiveContextMenuProps) {\n  const [hasOpened, setHasOpened] = useState(false);\n\n  const handleOpenChange = useCallback(\n    (nextOpen: boolean) => {\n      if (nextOpen) {\n        setHasOpened(true);\n      }\n\n      onOpenChange?.(nextOpen);\n    },\n    [onOpenChange],\n  );\n\n  return (\n    <CompactLongPressMenu\n      label={label}\n      disabled={disabled}\n      dragging={dragging}\n      onOpenChange={handleOpenChange}\n      items={\n        hasOpened ? renderItems({ surface: \"dropdown\", isDrawer: true }) : null\n      }\n    >\n      {children}\n    </CompactLongPressMenu>\n  );\n}\n\nfunction ResponsiveDesktopContextMenu({\n  children,\n  disabled = false,\n  dragging = false,\n  label,\n  modal = false,\n  contentClassName,\n  onOpenChange,\n  onCloseAutoFocus,\n  onContentClick,\n  renderItems,\n}: ResponsiveContextMenuProps) {\n  const [open, setOpen] = useState(false);\n  const [hasOpened, setHasOpened] = useState(false);\n\n  const handleOpenChange = useCallback(\n    (nextOpen: boolean) => {\n      if (nextOpen && dragging) return;\n\n      if (nextOpen) {\n        setHasOpened(true);\n      }\n\n      setOpen(nextOpen);\n      onOpenChange?.(nextOpen);\n    },\n    [dragging, onOpenChange],\n  );\n\n  useEffect(() => {\n    if (dragging && open) handleOpenChange(false);\n  }, [dragging, handleOpenChange, open]);\n\n  return (\n    <ContextMenu modal={modal} open={open} onOpenChange={handleOpenChange}>\n      <ContextMenuTrigger asChild disabled={disabled || dragging}>\n        {children}\n      </ContextMenuTrigger>\n      {hasOpened || open ? (\n        <ContextMenuContent\n          aria-label={label}\n          className={contentClassName}\n          onCloseAutoFocus={onCloseAutoFocus}\n          onClick={onContentClick}\n        >\n          {renderItems({ surface: \"context\", isDrawer: false })}\n        </ContextMenuContent>\n      ) : null}\n    </ContextMenu>\n  );\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/responsive-context-menu.tsx"
+    }
+  ]
+}

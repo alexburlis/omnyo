@@ -2,12 +2,9 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import type { MachineStatusTone } from "./machine-status";
-
-const TOOLTIP_DELAY_MS = 300;
 
 export function MachineStatusDot({
   connected,
@@ -46,11 +43,9 @@ export function MachineStatusDot({
   if (label === undefined) return dot;
 
   return (
-    <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>
-      <Tooltip>
-        <TooltipTrigger asChild>{dot}</TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>{dot}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }

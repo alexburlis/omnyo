@@ -402,6 +402,7 @@ function AccountUsage({
   const email = usage?.status === "ok" ? usage.accountEmail : null;
   const title = account.accountLabel ?? email ?? account.displayName;
   const plan = usage?.status === "ok" ? usage.planLabel : null;
+
   const windows =
     usage?.status === "ok" ? currentUsageWindows(usage.windows) : [];
 
@@ -898,7 +899,8 @@ export function ProviderUsageStatusContent({
                     fallback="Bot"
                     className={cn(
                       "size-3.5 transition-opacity",
-                      !isActive && "opacity-60 group-hover/tab:opacity-100",
+                      !isActive &&
+                        "opacity-60 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100",
                     )}
                   />
                   {tone === null || isActive || isAllTab ? null : (

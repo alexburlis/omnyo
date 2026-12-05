@@ -133,6 +133,7 @@ interface CreateDesktopWindowFactoryArgs {
 }
 
 interface CreateDesktopWindowArgs {
+  role?: "app" | "settings";
   initialUrl: string | null;
   stateKey: WindowStateKey | null;
 }
@@ -159,6 +160,7 @@ export interface DesktopWindowFactory {
 }
 
 interface DesktopWindowEntry {
+  role: "app" | "settings";
   browserWindow: DesktopBrowserWindow;
   navigation: ReturnType<typeof createDesktopWindowNavigation>;
 }
@@ -306,21 +308,47 @@ export function createDesktopWindowFactory(
         userDataPath: args.userDataPath,
       });
 
-      const browserWindow = args.browserWindowCreator.create(
-        createWindowOptions({
-          backgroundColor: args.isMac
-            ? null
-            : args.shouldUseDarkColors()
-              ? "#151515"
-              : "#ffffff",
-          bounds: restoredState.bounds,
-          icon: args.icon,
-          isLinuxTransparent: args.isLinuxTransparent,
-          isMac: args.isMac,
-          isLinuxFrameless: args.isLinuxFrameless,
-          preloadPath: args.preloadPath,
-        }),
-      );
+      const role = createArgs.role ?? "app";
+
+      const options = createWindowOptions({
+        backgroundColor: args.isMac
+          ? null
+          : args.shouldUseDarkColors()
+            ? "#151515"
+            : "#ffffff",
+        bounds: restoredState.bounds,
+        icon: args.icon,
+        isLinuxTransparent: args.isLinuxTransparent,
+        isMac: args.isMac,
+        isLinuxFrameless: args.isLinuxFrameless,
+        preloadPath: args.preloadPath,
+      });
+
+      if (role === "settings") {
+        Object.assign(options, {
+          width: 720,
+          height: 560,
+          minWidth: 640,
+          minHeight: 420,
+          useContentSize: true,
+          title: "Settings",
+          minimizable: false,
+          maximizable: false,
+          fullscreenable: false,
+          frame: true,
+          titleBarStyle: "default",
+          trafficLightPosition: undefined,
+        });
+        options.webPreferences = {
+          ...options.webPreferences,
+          additionalArguments: [
+            ...(options.webPreferences?.additionalArguments ?? []),
+            "--omnyo-window-role=settings",
+          ],
+        };
+      }
+
+      const browserWindow = args.browserWindowCreator.create(options);
 
       if (args.isMac) browserWindow.setSheetOffset(MACOS_WINDOW_TOOLBAR_HEIGHT);
 
@@ -344,7 +372,7 @@ export function createDesktopWindowFactory(
         logWarning: args.logWarning,
       });
 
-      activeWindows.set(stateKey, { browserWindow, navigation });
+      activeWindows.set(stateKey, { browserWindow, navigation, role });
 
       const onWillFrameNavigate = (
         event: DesktopWillFrameNavigateEvent,
@@ -379,11 +407,11 @@ export function createDesktopWindowFactory(
       webContents.on("will-frame-navigate", onWillFrameNavigate);
       webContents.on("will-redirect", onWillRedirect);
 
-      if (restoredState.isMaximized) {
+      if (role !== "settings" && restoredState.isMaximized) {
         browserWindow.maximize();
       }
 
-      if (restoredState.isFullScreen) {
+      if (role !== "settings" && restoredState.isFullScreen) {
         browserWindow.setFullScreen(true);
       }
 
@@ -396,7 +424,7 @@ export function createDesktopWindowFactory(
         navigation.stop();
         activeWindows.delete(stateKey);
 
-        if (!args.isQuitting()) {
+        if (!args.isQuitting() && role !== "settings") {
           void removePersistedWindowState({
             stateKey,
             userDataPath: args.userDataPath,
@@ -471,9 +499,15 @@ export function createDesktopWindowFactory(
 
     const loadPromises: Promise<void>[] = [];
 
-    for (const { browserWindow, navigation } of activeWindows.values()) {
+    for (const { browserWindow, navigation, role } of activeWindows.values()) {
       browserWindow.webContents.setZoomFactor(1);
-      loadPromises.push(navigation.load(args.url).then(() => undefined));
+
+      const url =
+        role === "settings"
+          ? new URL("/settings?window=settings", args.url).href
+          : args.url;
+
+      loadPromises.push(navigation.load(url).then(() => undefined));
     }
 
     await Promise.all(loadPromises);
@@ -495,7 +529,9 @@ export function createDesktopWindowFactory(
   }
 
   function focusFirstWindow(): boolean {
-    for (const { browserWindow } of activeWindows.values()) {
+    for (const { browserWindow, role } of activeWindows.values()) {
+      if (role === "settings") continue;
+
       if (browserWindow.isMinimized()) {
         browserWindow.restore();
       }
@@ -517,7 +553,8 @@ export function createDesktopWindowFactory(
   async function persistOpenWindows(): Promise<void> {
     const snapshots: PersistBrowserWindowStateSnapshot[] = [];
 
-    for (const [stateKey, { browserWindow }] of activeWindows.entries()) {
+    for (const [stateKey, { browserWindow, role }] of activeWindows.entries()) {
+      if (role === "settings") continue;
       snapshots.push({ browserWindow, stateKey });
     }
 

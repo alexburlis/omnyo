@@ -1,7 +1,6 @@
 import {
   forwardRef,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,12 +16,7 @@ import type {
   PluginThreadActionsTriggerProps,
   PluginThreadActionTarget,
 } from "@omnyo/plugin-sdk";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuShortcut,
-  ContextMenuTrigger,
-} from "@omnyo/shared-ui/context-menu";
+import { ContextMenuShortcut } from "@omnyo/shared-ui/context-menu";
 import { ActionMenuItem } from "@omnyo/shared-ui/action-menu-items";
 import {
   DropdownMenu,
@@ -30,7 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { CompactLongPressMenu } from "@omnyo/shared-ui/compact-long-press-menu";
+import { ResponsiveContextMenu } from "@omnyo/shared-ui/responsive-context-menu";
 import {
   useAppCommandShortcut,
   useAppCommandShortcuts,
@@ -273,54 +267,7 @@ export function ThreadActionsMenu({
   );
 }
 
-export function ThreadActionsContextMenu(
-  props: PluginThreadActionsContextMenuProps,
-) {
-  const isCompactViewport = useIsCompactViewport();
-
-  return isCompactViewport ? (
-    <ThreadActionsLongPressMenu {...props} />
-  ) : (
-    <ThreadActionsDesktopContextMenu {...props} />
-  );
-}
-
-function ThreadActionsLongPressMenu({
-  thread,
-  children,
-  inline,
-  requestRename,
-  onOpenChange,
-  disabled,
-  dragging,
-}: PluginThreadActionsContextMenuProps) {
-  const { drawerStep, setDrawerStep, handleOpenChange } =
-    useDrawerStep(onOpenChange);
-
-  return (
-    <CompactLongPressMenu
-      label={MENU_LABEL}
-      disabled={disabled}
-      dragging={dragging}
-      onOpenChange={handleOpenChange}
-      items={
-        <ThreadActionsMenuItems
-          thread={thread}
-          inline={inline}
-          requestRename={requestRename}
-          surface="dropdown"
-          isDrawer
-          drawerStep={drawerStep}
-          onDrawerStepChange={setDrawerStep}
-        />
-      }
-    >
-      {children}
-    </CompactLongPressMenu>
-  );
-}
-
-function ThreadActionsDesktopContextMenu({
+export function ThreadActionsContextMenu({
   thread,
   children,
   inline,
@@ -330,36 +277,37 @@ function ThreadActionsDesktopContextMenu({
   disabled,
   dragging = false,
 }: PluginThreadActionsContextMenuProps) {
-  const [open, setOpen] = useState(false);
-
-  const handleOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen && dragging) return;
-      setOpen(nextOpen);
-      onOpenChange?.(nextOpen);
-    },
-    [dragging, onOpenChange],
-  );
-
-  useEffect(() => {
-    if (dragging && open) handleOpenChange(false);
-  }, [dragging, handleOpenChange, open]);
+  const { drawerStep, setDrawerStep, handleOpenChange } =
+    useDrawerStep(onOpenChange);
 
   return (
-    <ContextMenu modal={false} open={open} onOpenChange={handleOpenChange}>
-      <ContextMenuTrigger asChild disabled={disabled || dragging}>
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        aria-label={MENU_LABEL}
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
-        <ThreadContextMenuItems
-          thread={thread}
-          inline={inline}
-          requestRename={requestRename}
-        />
-      </ContextMenuContent>
-    </ContextMenu>
+    <ResponsiveContextMenu
+      label={MENU_LABEL}
+      disabled={disabled}
+      dragging={dragging}
+      onOpenChange={handleOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
+      renderItems={({ surface, isDrawer }) =>
+        isDrawer ? (
+          <ThreadActionsMenuItems
+            thread={thread}
+            inline={inline}
+            requestRename={requestRename}
+            surface={surface}
+            isDrawer
+            drawerStep={drawerStep}
+            onDrawerStepChange={setDrawerStep}
+          />
+        ) : (
+          <ThreadContextMenuItems
+            thread={thread}
+            inline={inline}
+            requestRename={requestRename}
+          />
+        )
+      }
+    >
+      {children}
+    </ResponsiveContextMenu>
   );
 }

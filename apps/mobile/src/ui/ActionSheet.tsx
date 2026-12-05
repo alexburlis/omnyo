@@ -276,20 +276,22 @@ export function ActionSheet({
             </Fragment>
           ))}
         </View>
-        <Pressable
-          accessibilityRole="button"
-          onPress={controller.dismiss}
-          className={cn(
-            "min-h-[50px] items-center justify-center overflow-hidden bg-surface-grouped-cell px-4",
-            IS_IOS ? "active:bg-state-active" : "active:bg-state-hover",
-          )}
-          style={card}
-          testID="action-sheet-cancel"
-        >
-          <Text variant="bodyLarge" weight="semibold" tone="primary">
-            Cancel
-          </Text>
-        </Pressable>
+        {cancelLabel ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={controller.dismiss}
+            className={cn(
+              "min-h-[50px] items-center justify-center overflow-hidden bg-surface-grouped-cell px-4",
+              IS_IOS ? "active:bg-state-active" : "active:bg-state-hover",
+            )}
+            style={card}
+            testID="action-sheet-cancel"
+          >
+            <Text variant="bodyLarge" weight="semibold" tone="primary">
+              {cancelLabel}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     </Sheet>
   );

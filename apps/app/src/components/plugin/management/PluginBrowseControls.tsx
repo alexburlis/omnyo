@@ -432,8 +432,6 @@ function PluginControlsMenu({
   );
 }
 
-const SCROLLBAR_IDLE_DELAY_MS = 600;
-
 function CategoryOptionCheckbox({ enabled }: { enabled: boolean }) {
   return (
     <span
@@ -503,7 +501,6 @@ function PluginCategoryOptions({
   value,
   onChange,
 }: PluginCategoryFilterProps) {
-  const [scrollbarScrolling, setScrollbarScrolling] = useState(false);
   const selected = new Set(value);
   const [listElement, setListElement] = useState<HTMLDivElement | null>(null);
 
@@ -525,8 +522,6 @@ function PluginCategoryOptions({
     [listRef],
   );
 
-  const scrollbarIdleRef = useRef<number | null>(null);
-
   useEffect(() => {
     const animationFrame = requestAnimationFrame(() =>
       categoryOptionElements(listRef.current)[0]?.focus(),
@@ -534,30 +529,6 @@ function PluginCategoryOptions({
 
     return () => cancelAnimationFrame(animationFrame);
   }, [listRef]);
-
-  useEffect(
-    () => () => {
-      if (scrollbarIdleRef.current !== null) {
-        window.clearTimeout(scrollbarIdleRef.current);
-      }
-    },
-    [],
-  );
-
-  const revealScrollbarWhileScrolling = (
-    _event: React.UIEvent<HTMLDivElement>,
-  ) => {
-    setScrollbarScrolling(true);
-
-    if (scrollbarIdleRef.current !== null) {
-      window.clearTimeout(scrollbarIdleRef.current);
-    }
-
-    scrollbarIdleRef.current = window.setTimeout(() => {
-      scrollbarIdleRef.current = null;
-      setScrollbarScrolling(false);
-    }, SCROLLBAR_IDLE_DELAY_MS);
-  };
 
   const clearSelection = () => {
     onChange([]);
@@ -576,12 +547,10 @@ function PluginCategoryOptions({
       <div className="relative isolate">
         <div
           ref={attachList}
-          data-scrollbar-scrolling={scrollbarScrolling ? "true" : undefined}
           role="listbox"
           aria-label="Plugin categories"
           aria-multiselectable={true}
-          className="transient-scrollbar max-h-64 overflow-y-auto"
-          onScroll={revealScrollbarWhileScrolling}
+          className="max-h-64 overflow-y-auto"
         >
           <div ref={topSentinelRef} aria-hidden className="h-px w-full" />
           {options.length === 0 ? (

@@ -52,10 +52,12 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-text: var(--destructive-text);
   --color-attention: var(--attention);
+  --color-attention-text: var(--attention-text);
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-surface-elevated: var(--surface-elevated);
   --color-diff-added: var(--diff-added);
   /* GitHub's merged-PR purple — the one chromatic exception in the PR state
    * dots, matching the universal merged-PR color language. */
@@ -395,6 +397,17 @@
     to {
       opacity: 0;
     }
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --text-base: 1rem;
+    --text-base--line-height: 1.5rem;
+  }
+
+  .xterm-helper-textarea {
+    font-size: 16px !important;
   }
 }
 
@@ -743,6 +756,7 @@
   --card-foreground: var(--ink);
   --popover: var(--canvas);
   --popover-foreground: var(--ink);
+  --surface-elevated: var(--canvas);
   --primary: oklch(0.27 0.014 268);
   --primary-foreground: var(--canvas);
   /* Subtle fill. secondary and accent share one low-emphasis step a touch more
@@ -790,6 +804,7 @@
    * fill is ~3.56:1 there) while keeping its 3:1 UI duties. */
   --destructive-text: oklch(0.45 0.19 25.8625);
   --attention: oklch(0.74 0.15 80);
+  --attention-text: oklch(0.54 0.13 80);
   --warning: oklch(0.7 0.16 50);
   --warning-text: oklch(0.55 0.14 50);
   --success: oklch(0.7 0.15 155);
@@ -943,7 +958,7 @@
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
     "Segoe UI", system-ui, sans-serif;
-  --font-serif: Georgia, serif;
+  --font-serif: ui-serif, "New York", Georgia, serif;
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
@@ -955,27 +970,33 @@
   --omnyo-sidebar-row-height: 1.75rem;
   --omnyo-sidebar-row-height-coarse: 2.5rem;
   --shadow-x: 0px;
-  --shadow-y: 2px;
-  --shadow-blur: 0px;
-  --shadow-spread: 0px;
-  --shadow-opacity: 0.15;
-  --shadow-color: hsl(0 0% 20% / 0.1);
-  --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 20% / 0.07);
-  --shadow-xs: 0px 2px 0px 0px hsl(0 0% 20% / 0.07);
+  --shadow-y: 4px;
+  --shadow-blur: 12px;
+  --shadow-spread: -2px;
+  --shadow-opacity: 0.12;
+  --shadow-color: color-mix(in oklab, var(--ink) 16%, transparent);
+  --shadow-2xs: 0px 0.5px 1px color-mix(in oklab, var(--ink) 8%, transparent);
+  --shadow-xs: 0px 1px 1.5px color-mix(in oklab, var(--ink) 8%, transparent);
   --shadow-sm:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 1px 2px -1px hsl(0 0% 20% / 0.15);
-  --shadow:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 1px 2px -1px hsl(0 0% 20% / 0.15);
+    0px 1px 2px color-mix(in oklab, var(--ink) 6%, transparent),
+    0px 1px 3px color-mix(in oklab, var(--ink) 8%, transparent);
+  --shadow: var(--shadow-sm);
   --shadow-md:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 2px 4px -1px hsl(0 0% 20% / 0.15);
+    0px 4px 12px -2px color-mix(in oklab, var(--ink) 12%, transparent),
+    0px 1px 3px color-mix(in oklab, var(--ink) 8%, transparent);
   /* Soft upward-cast lift for bottom-anchored surfaces (the composer), so the
    * shadow reads on the content above rather than below the screen edge. */
-  --shadow-lift: 0px -4px 12px -4px hsl(0 0% 20% / 0.07);
+  --shadow-lift: 0px -4px 12px -4px
+    color-mix(in oklab, var(--ink) 12%, transparent);
   --shadow-lg:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 4px 6px -1px hsl(0 0% 20% / 0.15);
+    0px 10px 28px -8px color-mix(in oklab, var(--ink) 16%, transparent),
+    0px 2px 6px color-mix(in oklab, var(--ink) 8%, transparent);
   --shadow-xl:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 8px 10px -1px hsl(0 0% 20% / 0.15);
-  --shadow-2xl: 0px 2px 0px 0px hsl(0 0% 20% / 0.38);
+    0px 18px 40px -10px color-mix(in oklab, var(--ink) 20%, transparent),
+    0px 3px 10px color-mix(in oklab, var(--ink) 10%, transparent);
+  --shadow-2xl:
+    0px 28px 64px -12px color-mix(in oklab, var(--ink) 26%, transparent),
+    0px 6px 16px color-mix(in oklab, var(--ink) 12%, transparent);
   --tracking-normal: 0em;
   --spacing: 0.25rem;
   /* Resource shelves share one spacing contract so their header, cards,
@@ -1040,13 +1061,13 @@
   --ink: oklch(0.897 0.01 267);
   --background: var(--canvas);
   --foreground: var(--ink);
-  /* Card and popover stay flush with the canvas here too — elevation comes from
-   * border + shadow. The lift ramp below uses larger steps than light so the
-   * neutral surfaces still read against the darker canvas. */
+  /* Cards stay flush with the canvas; floating overlays lift in dark mode so
+   * menus, popovers, dialogs, and sheets separate cleanly without harsh lines. */
   --card: var(--canvas);
   --card-foreground: var(--ink);
-  --popover: var(--canvas);
+  --popover: color-mix(in oklch, var(--ink) 7%, var(--canvas));
   --popover-foreground: var(--ink);
+  --surface-elevated: color-mix(in oklch, var(--ink) 10%, var(--canvas));
   --primary: oklch(0.82 0.008 267);
   --primary-foreground: oklch(0.2178 0.011 268);
   /* Subtle fill: secondary and accent share one step; muted is a distinct step
@@ -1080,10 +1101,11 @@
   --state-active: color-mix(in oklab, var(--ink) 22.5%, transparent);
   --destructive: oklch(0.56 0.19 22.1703);
   --destructive-foreground: oklch(1 0 0);
-  /* Lighter/less-saturated than the fill so error TEXT clears AA (~4.8:1) on the
-   * dark canvas; the --destructive fill stays for icons/buttons/ring (3:1 UI). */
-  --destructive-text: oklch(0.65 0.16 22);
+  /* Lighter/less-saturated than the fill so error TEXT clears AA on canvas
+   * and elevated dark surfaces; --destructive keeps its 3:1 UI duties. */
+  --destructive-text: oklch(0.68 0.15 22);
   --attention: oklch(0.8 0.15 80);
+  --attention-text: var(--attention);
   --warning: oklch(0.75 0.16 50);
   --warning-text: oklch(0.75 0.16 50);
   --success: oklch(0.74 0.15 155);
@@ -1204,11 +1226,7 @@
   --material-line: color-mix(in oklab, var(--ink) 10%, transparent);
   --material-highlight: color-mix(in oklab, var(--ink) 6%, transparent);
   --material-shadow: var(--shadow-color);
-  --material-raised: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--ink) 4%, var(--canvas)) 92%,
-    transparent
-  );
+  --material-raised: color-mix(in oklab, var(--popover) 94%, transparent);
   --material-chrome-solid: color-mix(in oklch, var(--ink) 1.4%, var(--canvas));
   --material-drawer-surface: color-mix(
     in oklab,
@@ -1232,7 +1250,7 @@
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
     "Segoe UI", system-ui, sans-serif;
-  --font-serif: Georgia, serif;
+  --font-serif: ui-serif, "New York", Georgia, serif;
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
@@ -1241,25 +1259,24 @@
    * invisible on the dark canvas, so floating surfaces (popovers, dropdowns)
    * stop separating from the card beneath them. */
   --shadow-x: 0px;
-  --shadow-y: 2px;
-  --shadow-blur: 0px;
-  --shadow-spread: 0px;
-  --shadow-opacity: 0.4;
+  --shadow-y: 4px;
+  --shadow-blur: 12px;
+  --shadow-spread: -2px;
+  --shadow-opacity: 0.45;
   --shadow-color: hsl(0 0% 0% / 0.4);
-  --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.2);
-  --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.2);
-  --shadow-sm:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 1px 2px -1px hsl(0 0% 0% / 0.4);
-  --shadow:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 1px 2px -1px hsl(0 0% 0% / 0.4);
+  --shadow-2xs: 0px 0.5px 1px hsl(0 0% 0% / 0.3);
+  --shadow-xs: 0px 1px 1.5px hsl(0 0% 0% / 0.35);
+  --shadow-sm: 0px 1px 2px hsl(0 0% 0% / 0.3), 0px 1px 3px hsl(0 0% 0% / 0.35);
+  --shadow: 0px 1px 2px hsl(0 0% 0% / 0.3), 0px 1px 3px hsl(0 0% 0% / 0.35);
   --shadow-md:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 2px 4px -1px hsl(0 0% 0% / 0.5);
+    0px 4px 12px -2px hsl(0 0% 0% / 0.45), 0px 1px 3px hsl(0 0% 0% / 0.3);
   --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
   --shadow-lg:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 4px 6px -1px hsl(0 0% 0% / 0.5);
+    0px 10px 28px -8px hsl(0 0% 0% / 0.5), 0px 2px 6px hsl(0 0% 0% / 0.35);
   --shadow-xl:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.35), 0px 8px 10px -1px hsl(0 0% 0% / 0.55);
-  --shadow-2xl: 0px 2px 0px 0px hsl(0 0% 0% / 0.6);
+    0px 18px 40px -10px hsl(0 0% 0% / 0.55), 0px 3px 10px hsl(0 0% 0% / 0.4);
+  --shadow-2xl:
+    0px 28px 64px -12px hsl(0 0% 0% / 0.6), 0px 6px 16px hsl(0 0% 0% / 0.45);
   /* ANSI 16-color palette (dark mode) tuned for readable terminal output. */
   --ansi-0: #858585;
   --ansi-1: #d85e5e;
@@ -1354,9 +1371,58 @@ html[data-window-focused="false"] {
     --ambient-3: transparent;
     --material-chrome: var(--sidebar);
     --material-smoke: var(--popover);
-    --material-raised: color-mix(in oklch, var(--ink) 4%, var(--canvas));
+    --material-raised: var(--popover);
     --material-chrome-solid: var(--sidebar);
     --material-drawer-surface: var(--sidebar);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .light {
+    --border: color-mix(in oklch, var(--ink) 32%, var(--canvas));
+    --border-hairline: color-mix(in oklab, var(--ink) 45%, transparent);
+    --border-seam: color-mix(in oklch, var(--ink) 24%, var(--canvas));
+    --input: color-mix(in oklch, var(--ink) 55%, var(--canvas));
+    --muted-foreground: oklch(0.36 0.01 268);
+    --subtle-foreground: oklch(0.4 0.01 268);
+    --state-hover: color-mix(in oklab, var(--ink) 10%, transparent);
+    --state-active: color-mix(in oklab, var(--ink) 18%, transparent);
+    --material-line: color-mix(in oklab, var(--ink) 40%, transparent);
+    --material-raised: var(--popover);
+    --material-chrome: var(--material-chrome-solid);
+    --material-drawer-surface: var(--sidebar);
+  }
+
+  .dark {
+    --border: color-mix(in oklch, var(--ink) 42%, var(--canvas));
+    --border-hairline: color-mix(in oklab, var(--ink) 50%, transparent);
+    --border-seam: color-mix(in oklch, var(--ink) 30%, var(--canvas));
+    --input: color-mix(in oklch, var(--ink) 60%, var(--canvas));
+    --muted-foreground: oklch(0.88 0.008 267);
+    --subtle-foreground: oklch(0.82 0.008 267);
+    --destructive-text: oklch(0.74 0.14 22);
+    --state-hover: color-mix(in oklab, var(--ink) 18%, transparent);
+    --state-active: color-mix(in oklab, var(--ink) 28%, transparent);
+    --material-line: color-mix(in oklab, var(--ink) 40%, transparent);
+    --material-raised: var(--popover);
+    --material-chrome: var(--material-chrome-solid);
+    --material-drawer-surface: var(--sidebar);
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --ring: Highlight;
+    --border: CanvasText;
+    --border-hairline: CanvasText;
+    --material-line: CanvasText;
+  }
+
+  [data-highlighted],
+  [aria-selected="true"] {
+    background: Highlight;
+    color: HighlightText;
   }
 }
 

@@ -20,7 +20,6 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { formatHomePathForDisplay } from "@omnyo/shared-ui/lib/utils";
@@ -120,21 +119,17 @@ function PluginLocalSource({
         aria-hidden
       />
       <div className="min-w-0 flex-1">
-        <TooltipProvider delayDuration={250}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                tabIndex={0}
-                className="block truncate rounded-sm font-mono text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {formatHomePathForDisplay(path)}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-sm break-all">
-              {path}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              tabIndex={0}
+              className="block truncate rounded-sm font-mono text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {formatHomePathForDisplay(path)}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-sm break-all">{path}</TooltipContent>
+        </Tooltip>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <ResourceActionButton

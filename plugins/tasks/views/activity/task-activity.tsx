@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -540,43 +539,41 @@ export function AgentNotificationControl({
         : "The agent that last replied can’t receive messages right now.";
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            size={enabled ? "xs" : "icon-xs"}
-            variant={on ? "soft" : "ghost"}
-            role="switch"
-            aria-checked={on}
-            aria-disabled={!enabled}
-            aria-label={label}
-            onClick={() => {
-              if (enabled) onCheckedChange(!checked);
-            }}
-            className={cn(
-              "mr-auto min-w-0 max-w-56 shrink",
-              on ? "text-foreground" : "text-muted-foreground",
-              !enabled &&
-                "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-muted-foreground",
-            )}
-          >
-            <HugeiconsIcon
-              icon={on ? Notification02Icon : NotificationOff02Icon}
-              className="size-3.5 shrink-0"
-            />
-            {enabled ? (
-              <span aria-hidden="true" className="truncate">
-                {on ? "Notify agent" : "Don't notify agent"}
-              </span>
-            ) : null}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-64">
-          {hint}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          size={enabled ? "xs" : "icon-xs"}
+          variant={on ? "soft" : "ghost"}
+          role="switch"
+          aria-checked={on}
+          aria-disabled={!enabled}
+          aria-label={label}
+          onClick={() => {
+            if (enabled) onCheckedChange(!checked);
+          }}
+          className={cn(
+            "mr-auto min-w-0 max-w-56 shrink",
+            on ? "text-foreground" : "text-muted-foreground",
+            !enabled &&
+              "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-muted-foreground",
+          )}
+        >
+          <HugeiconsIcon
+            icon={on ? Notification02Icon : NotificationOff02Icon}
+            className="size-3.5 shrink-0"
+          />
+          {enabled ? (
+            <span aria-hidden="true" className="truncate">
+              {on ? "Notify agent" : "Don't notify agent"}
+            </span>
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-64">
+        {hint}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

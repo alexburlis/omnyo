@@ -6,7 +6,6 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { formatCompactTokenCount } from "@/components/thread/timeline/thread-context-window-usage";
@@ -41,38 +40,36 @@ export function CompactBeforeSendChip({
   const tokensLabel = formatCompactTokenCount(tokens);
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-pressed={compactFirst}
-            aria-label={
-              compactFirst
-                ? `Compact ${tokensLabel} tokens before sending`
-                : `Keep all ${tokensLabel} tokens of history`
-            }
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onCompactFirstChange(!compactFirst)}
-            className={cn(
-              COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
-              PILL_CLASS,
-              "gap-1.5 [&_[data-icon-root]]:size-3.5",
-              compactFirst ? COMPACT_TONE_CLASS : KEEP_TONE_CLASS,
-            )}
-          >
-            <Icon name="CircleArrowShrink" aria-hidden />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top">
-          {compactFirst
-            ? `The prompt cache expired. The next send compacts ${tokensLabel} tokens first. Click to keep full history`
-            : `The next send keeps all ${tokensLabel} tokens. Click to compact first`}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-pressed={compactFirst}
+          aria-label={
+            compactFirst
+              ? `Compact ${tokensLabel} tokens before sending`
+              : `Keep all ${tokensLabel} tokens of history`
+          }
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onCompactFirstChange(!compactFirst)}
+          className={cn(
+            COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
+            PILL_CLASS,
+            "gap-1.5 [&_[data-icon-root]]:size-3.5",
+            compactFirst ? COMPACT_TONE_CLASS : KEEP_TONE_CLASS,
+          )}
+        >
+          <Icon name="CircleArrowShrink" aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        {compactFirst
+          ? `The prompt cache expired. The next send compacts ${tokensLabel} tokens first. Click to keep full history`
+          : `The next send keeps all ${tokensLabel} tokens. Click to compact first`}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

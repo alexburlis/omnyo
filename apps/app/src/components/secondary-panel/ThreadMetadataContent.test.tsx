@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Environment, Host, Thread } from "@omnyo/domain";
@@ -179,9 +173,7 @@ afterEach(() => {
 });
 
 describe("ThreadMetadataCard", () => {
-  it("shows its scrollbar only during active scrolling", () => {
-    vi.useFakeTimers();
-
+  it("leaves scrollbar visibility to the system", () => {
     const { container } = render(
       <ThreadMetadataCard>
         <div>Thread information</div>
@@ -194,16 +186,10 @@ describe("ThreadMetadataCard", () => {
       throw new Error("missing info scroll area");
     }
 
-    expect(scrollArea.classList).toContain("transient-scrollbar");
+    expect(scrollArea.classList).not.toContain("transient-scrollbar");
     expect(scrollArea.hasAttribute("data-scrollbar-scrolling")).toBe(false);
 
     fireEvent.scroll(scrollArea);
-    expect(scrollArea.dataset.scrollbarScrolling).toBe("true");
-
-    act(() => vi.advanceTimersByTime(599));
-    expect(scrollArea.dataset.scrollbarScrolling).toBe("true");
-
-    act(() => vi.advanceTimersByTime(1));
     expect(scrollArea.hasAttribute("data-scrollbar-scrolling")).toBe(false);
   });
 });

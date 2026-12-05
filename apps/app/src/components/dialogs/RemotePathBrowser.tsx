@@ -25,7 +25,6 @@ import { Input } from "@omnyo/shared-ui/input";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import {
@@ -495,7 +494,7 @@ export function RemotePathBrowser({
     <div className="min-w-0 overflow-hidden rounded-lg border">
       <div className="space-y-2 border-b bg-muted/30 p-2">
         <div className="flex min-w-0 items-center gap-1">
-          <TooltipProvider>
+          <>
             {(
               [
                 {
@@ -545,7 +544,7 @@ export function RemotePathBrowser({
                 <TooltipContent>{label}</TooltipContent>
               </Tooltip>
             ))}
-          </TooltipProvider>
+          </>
           <nav
             ref={breadcrumbRef}
             aria-label="Folder path"

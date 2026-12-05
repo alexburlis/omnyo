@@ -1,15 +1,9 @@
 import type { MouseEvent, ReactNode } from "react";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
-import {
   ActionMenuItem,
   ActionMenuSeparator,
 } from "@/components/ui/action-menu-items";
-import { CompactLongPressMenu } from "@/components/ui/compact-long-press-menu";
+import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
 import type { SidebarProject } from "../model/use-sidebar-data.js";
 
 export type ProjectActionsMenuSurface = "context" | "dropdown";
@@ -69,48 +63,7 @@ export function ProjectActionsMenuItems({
   );
 }
 
-export function ProjectActionsContextMenu(
-  props: ProjectActionsContextMenuProps,
-) {
-  const isCompactViewport = useIsCompactViewport();
-
-  if (isCompactViewport) {
-    return <ProjectActionsCompactLongPressMenu {...props} />;
-  }
-
-  return <ProjectActionsDesktopContextMenu {...props} />;
-}
-
-function ProjectActionsCompactLongPressMenu({
-  children,
-  disabled,
-  project,
-  onOpenChange,
-  onRename,
-  onRemove,
-  extraActions,
-}: ProjectActionsContextMenuProps) {
-  return (
-    <CompactLongPressMenu
-      label={`${project.name} actions`}
-      onOpenChange={onOpenChange}
-      disabled={disabled}
-      items={
-        <ProjectActionsMenuItems
-          project={project}
-          surface="dropdown"
-          onRename={onRename}
-          onRemove={onRemove}
-          extraActions={extraActions}
-        />
-      }
-    >
-      {children}
-    </CompactLongPressMenu>
-  );
-}
-
-function ProjectActionsDesktopContextMenu({
+export function ProjectActionsContextMenu({
   children,
   disabled,
   project,
@@ -121,23 +74,23 @@ function ProjectActionsDesktopContextMenu({
   extraActions,
 }: ProjectActionsContextMenuProps) {
   return (
-    <ContextMenu onOpenChange={onOpenChange}>
-      <ContextMenuTrigger asChild disabled={disabled}>
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        aria-label={`${project.name} actions`}
-        onCloseAutoFocus={onCloseAutoFocus}
-        onClick={stopProjectActionsMenuClickPropagation}
-      >
+    <ResponsiveContextMenu
+      label={`${project.name} actions`}
+      disabled={disabled}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
+      onContentClick={stopProjectActionsMenuClickPropagation}
+      renderItems={({ surface }) => (
         <ProjectActionsMenuItems
           project={project}
-          surface="context"
+          surface={surface}
           onRename={onRename}
           onRemove={onRemove}
           extraActions={extraActions}
         />
-      </ContextMenuContent>
-    </ContextMenu>
+      )}
+    >
+      {children}
+    </ResponsiveContextMenu>
   );
 }

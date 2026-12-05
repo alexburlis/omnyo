@@ -1,5 +1,6 @@
 export interface HistoryEntry {
   label: string;
+  menuLabel?: string;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
 }
@@ -73,6 +74,7 @@ export class ActionHistory {
 
   yieldToTextEditing(): void {
     this.textEditRevision += 1;
+    this.changed();
   }
 
   get canUndo(): boolean {

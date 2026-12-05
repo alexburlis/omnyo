@@ -19,7 +19,6 @@ import {
 } from "react-router-dom";
 import type { ProjectResponse } from "@omnyo/server-contract";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { RESOURCE_ROUTE_LABEL_EVENT } from "@omnyo/shared-ui/resource-route-label";
 import {
   SidebarProvider,
@@ -125,6 +124,7 @@ import { PluginTitleBarCenter } from "@/components/plugin/PluginTitleBarCenter";
 import {
   hasOpenModal,
   useAppCommandHandler,
+  useDesktopMenuTitle,
   useAppCommandShortcut,
   useIsAppCommandModifierHeld,
 } from "@/components/commands/AppCommandProvider";
@@ -267,6 +267,7 @@ function SidebarStateBridge({
     [setOpen],
   );
 
+  useDesktopMenuTitle("sidebar.toggle", open ? "Hide Sidebar" : "Show Sidebar");
   useAppCommandHandler("sidebar.toggle", () => {
     handleOpenChange(!open);
 
@@ -725,7 +726,11 @@ export function AppLayout({ children }: AppLayoutProps) {
     return true;
   });
   useAppCommandHandler("settings.open", () => {
-    void navigate(settingsRoutePath);
+    const desktop = getOmnyoDesktopInfo();
+
+    if (desktop?.platform === "macos" && desktop.openSettingsWindow)
+      desktop.openSettingsWindow();
+    else void navigate(settingsRoutePath);
 
     return true;
   });
@@ -1139,107 +1144,96 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   return (
     <SidebarThreadEntriesProvider navigation={sidebarNavigationQuery.data}>
-      <TooltipProvider delayDuration={300} disableHoverableContent>
-        <ProjectActionsProvider>
-          <ThreadTitleMentionResourcesProvider {...titleMentionResources}>
-            <ActionHistoryProvider>
-              <ThreadActionsProvider>
-                <SidebarStateBridge
-                  framed
-                  usesDesktopChrome={usesDesktopChrome}
-                >
-                  <WindowTitleBarSlotsContext.Provider value={titleBarSlots}>
-                    {canonicalThreadRoutePath !== null ? (
-                      <Navigate
-                        to={{
-                          pathname: canonicalThreadRoutePath,
-                          search: location.search,
-                          hash: location.hash,
-                        }}
-                        replace
-                      />
-                    ) : null}
-                    {backToAppRoutePath !== null && !isSidebarResizing ? (
-                      <BackToAppCommandHandler routePath={backToAppRoutePath} />
-                    ) : null}
-                    <HistoryCommandHandlers />
-                    <ActionHistoryCommandHandlers />
-                    <AppShellFrame
-                      mode={
-                        isGlobalSettingsView
-                          ? "settings"
-                          : isPluginsWorkspace
-                            ? "plugins"
-                            : "app"
-                      }
-                      pluginSidebar={activePluginSidebar}
-                      onResizeMouseDown={handleResizeMouseDown}
-                      isResizing={isSidebarResizing}
-                      settingsToggleRoutePath={
-                        isGlobalSettingsView ? appRoutePath : settingsRoutePath
-                      }
-                    >
-                      <div
-                        ref={setContentShell}
-                        data-testid="app-layout-content-shell"
-                        data-app-content-shell=""
-                        className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                      >
-                        {showHeader ? (
-                          <AppHeader
-                            usesDesktopChrome={usesDesktopChrome}
-                            usesProjectChromeStyle={
-                              isRootView || isArchivedView
-                            }
-                            projectId={projectId}
-                            project={project}
-                            meta={meta}
-                          />
-                        ) : null}
-                        <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                          {children}
-                        </main>
-                      </div>
-                    </AppShellFrame>
-                    <SidebarTriggerOverlay
-                      hostsPageChrome={
-                        isThreadView || pluginPanelMatch !== null
-                      }
-                      reserveMacosTrafficLights={reserveMacosTrafficLights}
-                      slotSetters={titleBarSlotSetters}
-                      usesDesktopChrome={usesDesktopChrome}
+      <ProjectActionsProvider>
+        <ThreadTitleMentionResourcesProvider {...titleMentionResources}>
+          <ActionHistoryProvider>
+            <ThreadActionsProvider>
+              <SidebarStateBridge framed usesDesktopChrome={usesDesktopChrome}>
+                <WindowTitleBarSlotsContext.Provider value={titleBarSlots}>
+                  {canonicalThreadRoutePath !== null ? (
+                    <Navigate
+                      to={{
+                        pathname: canonicalThreadRoutePath,
+                        search: location.search,
+                        hash: location.hash,
+                      }}
+                      replace
                     />
-                  </WindowTitleBarSlotsContext.Provider>
-                </SidebarStateBridge>
-                <PluginAppOverlays />
-                <IframeDragGuardOverlay
-                  active={isSidebarResizing}
-                  cursor="col-resize"
-                />
-                <CommandPalette
-                  threadId={threadId ?? null}
-                  projectId={projectId ?? null}
-                />
-                {isChatOnlyMember ? null : <NewChatLauncherOverlay />}
-                <ThreadGroupCommandHandler />
-                <NotificationCenter />
-                <ProjectPathDialog
-                  target={quickCreateProject.projectPathDialog.target}
-                  pending={quickCreateProject.isCreating}
-                  platform={quickCreateProject.platform}
-                  hostId={quickCreateProject.hostId}
-                  hostName={quickCreateProject.hostName}
-                  hosts={quickCreateProject.hosts}
-                  onOpenChange={
-                    quickCreateProject.projectPathDialog.onOpenChange
-                  }
-                  onSubmit={quickCreateProject.submitProjectPath}
-                />
-              </ThreadActionsProvider>
-            </ActionHistoryProvider>
-          </ThreadTitleMentionResourcesProvider>
-        </ProjectActionsProvider>
-      </TooltipProvider>
+                  ) : null}
+                  {backToAppRoutePath !== null && !isSidebarResizing ? (
+                    <BackToAppCommandHandler routePath={backToAppRoutePath} />
+                  ) : null}
+                  <HistoryCommandHandlers />
+                  <ActionHistoryCommandHandlers />
+                  <AppShellFrame
+                    mode={
+                      isGlobalSettingsView
+                        ? "settings"
+                        : isPluginsWorkspace
+                          ? "plugins"
+                          : "app"
+                    }
+                    pluginSidebar={activePluginSidebar}
+                    onResizeMouseDown={handleResizeMouseDown}
+                    isResizing={isSidebarResizing}
+                    settingsToggleRoutePath={
+                      isGlobalSettingsView ? appRoutePath : settingsRoutePath
+                    }
+                  >
+                    <div
+                      ref={setContentShell}
+                      data-testid="app-layout-content-shell"
+                      data-app-content-shell=""
+                      className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
+                    >
+                      {showHeader ? (
+                        <AppHeader
+                          usesDesktopChrome={usesDesktopChrome}
+                          usesProjectChromeStyle={isRootView || isArchivedView}
+                          projectId={projectId}
+                          project={project}
+                          meta={meta}
+                        />
+                      ) : null}
+                      <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                        {children}
+                      </main>
+                    </div>
+                  </AppShellFrame>
+                  <SidebarTriggerOverlay
+                    hostsPageChrome={isThreadView || pluginPanelMatch !== null}
+                    reserveMacosTrafficLights={reserveMacosTrafficLights}
+                    slotSetters={titleBarSlotSetters}
+                    usesDesktopChrome={usesDesktopChrome}
+                  />
+                </WindowTitleBarSlotsContext.Provider>
+              </SidebarStateBridge>
+              <PluginAppOverlays />
+              <IframeDragGuardOverlay
+                active={isSidebarResizing}
+                cursor="col-resize"
+              />
+              <CommandPalette
+                threadId={threadId ?? null}
+                projectId={projectId ?? null}
+              />
+              {isChatOnlyMember ? null : <NewChatLauncherOverlay />}
+              <ThreadGroupCommandHandler />
+              <NotificationCenter />
+              <ProjectPathDialog
+                target={quickCreateProject.projectPathDialog.target}
+                pending={quickCreateProject.isCreating}
+                platform={quickCreateProject.platform}
+                hostId={quickCreateProject.hostId}
+                hostName={quickCreateProject.hostName}
+                hosts={quickCreateProject.hosts}
+                onOpenChange={quickCreateProject.projectPathDialog.onOpenChange}
+                onSubmit={quickCreateProject.submitProjectPath}
+              />
+            </ThreadActionsProvider>
+          </ActionHistoryProvider>
+        </ThreadTitleMentionResourcesProvider>
+      </ProjectActionsProvider>
     </SidebarThreadEntriesProvider>
   );
 }

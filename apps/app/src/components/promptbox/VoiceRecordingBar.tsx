@@ -5,7 +5,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { WaveformVisualizer } from "./WaveformVisualizer.js";
@@ -90,7 +89,7 @@ export function VoiceRecordingBar({
           {microphoneWarning}
         </span>
       ) : null}
-      <TooltipProvider delayDuration={300}>
+      <>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -154,7 +153,7 @@ export function VoiceRecordingBar({
           </TooltipTrigger>
           <TooltipContent side="top">Send</TooltipContent>
         </Tooltip>
-      </TooltipProvider>
+      </>
     </div>
   );
 }

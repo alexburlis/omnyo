@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AppKeybindings } from "@omnyo/domain";
 import {
-  DEFAULT_APPLICATION_MENU_ACCELERATORS,
   formatElectronAccelerator,
-  resolveApplicationMenuAccelerators,
+  menuAcceleratorForCommand,
 } from "../src/desktop-menu-shortcuts.js";
 
 function binding(
@@ -27,17 +26,6 @@ function binding(
 }
 
 describe("desktop menu shortcuts", () => {
-  it("keeps native defaults available before server config loads", () => {
-    expect(DEFAULT_APPLICATION_MENU_ACCELERATORS).toEqual({
-      closeWindowOrSideTab: "CommandOrControl+W",
-      createNewWindow: "CommandOrControl+Shift+N",
-      openNewTab: "CommandOrControl+T",
-      openNewThread: "CommandOrControl+N",
-      openSettings: "CommandOrControl+,",
-      reopenClosedTab: "CommandOrControl+Shift+T",
-    });
-  });
-
   it("formats app shortcut modifiers as Electron accelerators", () => {
     expect(
       formatElectronAccelerator(
@@ -51,17 +39,40 @@ describe("desktop menu shortcuts", () => {
     ).toBe("Alt+Left");
   });
 
-  it("uses the latest resolved binding and removes disabled menu accelerators", () => {
-    const accelerators = resolveApplicationMenuAccelerators([
+  it("uses the last available platform binding and rejects bare, option-only and arrow keys", () => {
+    const keys: AppKeybindings = [
       binding("thread.new", "n", { mod: true }),
-      binding("thread.new", "u", { mod: true, shift: true }),
-      binding("settings.open", ",", { mod: true }),
-      binding("panel.reopenClosedTab", "t", { mod: true, shift: true }),
-    ]);
+      {
+        ...binding("thread.new", "x", { mod: true }),
+        when: { all: ["windowsPlatform"], none: [] },
+      },
+    ];
 
-    expect(accelerators.openNewThread).toBe("CommandOrControl+Shift+U");
-    expect(accelerators.openSettings).toBe("CommandOrControl+,");
-    expect(accelerators.reopenClosedTab).toBe("CommandOrControl+Shift+T");
-    expect(accelerators.openNewTab).toBeUndefined();
+    expect(menuAcceleratorForCommand(keys, "thread.new", "darwin")).toBe(
+      "CommandOrControl+N",
+    );
+
+    for (const [key, modifiers] of [
+      ["x", {}],
+      ["m", { alt: true }],
+      ["ArrowLeft", { mod: true }],
+      ["Escape", { mod: true }],
+    ] as const) {
+      expect(
+        menuAcceleratorForCommand(
+          [binding("thread.new", key, modifiers)],
+          "thread.new",
+          "darwin",
+        ),
+      ).toBeUndefined();
+    }
+
+    expect(
+      menuAcceleratorForCommand(
+        [binding("thread.new", "u", { mod: true, shift: true })],
+        "thread.new",
+        "darwin",
+      ),
+    ).toBe("CommandOrControl+Shift+U");
   });
 });

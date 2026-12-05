@@ -3,7 +3,6 @@ import {
   type PluginThreadListProps,
 } from "@omnyo/plugin-sdk/app";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   PreferencesSync,
   PreferencesSyncController,
@@ -22,7 +21,7 @@ function ThreadList({
 
   return (
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
-      <TooltipProvider>
+      <>
         <PreferencesSync />
         <ProjectList
           activeThreadId={activeThreadId}
@@ -33,7 +32,7 @@ function ThreadList({
           }
           onProjectSelect={onNavigate}
         />
-      </TooltipProvider>
+      </>
     </CompactViewportOverrideProvider>
   );
 }

@@ -27,6 +27,7 @@ import {
   installWebErrorReporting,
 } from "./lib/web-error-reporting";
 import "./app.css";
+import "./platform-behavior.css";
 
 const viewport = document.querySelector<HTMLMetaElement>(
   'meta[name="viewport"]',

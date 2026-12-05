@@ -1,12 +1,5 @@
 import { EnvironmentProviderIcon } from "@/components/plugin/EnvironmentProviderIcon";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  type ReactNode,
-  type UIEvent,
-} from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { UncommittedChangesSection } from "./info/ChangesSection";
 import { CommitsSection } from "./info/CommitsSection";
 import {
@@ -929,42 +922,11 @@ interface DetailCardWrapperProps {
   children: ReactNode;
 }
 
-const INFO_SCROLLBAR_IDLE_DELAY_MS = 600;
-
 export function ThreadMetadataCard({ children }: DetailCardWrapperProps) {
-  const scrollbarIdleTimeoutRef = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (scrollbarIdleTimeoutRef.current !== null) {
-        window.clearTimeout(scrollbarIdleTimeoutRef.current);
-      }
-    },
-    [],
-  );
-
-  const handleScroll = useCallback((event: UIEvent<HTMLDListElement>) => {
-    const scrollArea = event.currentTarget;
-
-    if (scrollArea.dataset.scrollbarScrolling !== "true") {
-      scrollArea.dataset.scrollbarScrolling = "true";
-    }
-
-    if (scrollbarIdleTimeoutRef.current !== null) {
-      window.clearTimeout(scrollbarIdleTimeoutRef.current);
-    }
-
-    scrollbarIdleTimeoutRef.current = window.setTimeout(() => {
-      scrollbarIdleTimeoutRef.current = null;
-      scrollArea.removeAttribute("data-scrollbar-scrolling");
-    }, INFO_SCROLLBAR_IDLE_DELAY_MS);
-  }, []);
-
   return (
     <DetailCard
       appearance="flat"
-      className="transient-scrollbar min-h-0 flex-1 gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3 max-md:py-1 max-md:[--detail-label-width:7.5rem]"
-      onScroll={handleScroll}
+      className="min-h-0 flex-1 gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3 max-md:py-1 max-md:[--detail-label-width:7.5rem]"
     >
       {children}
     </DetailCard>

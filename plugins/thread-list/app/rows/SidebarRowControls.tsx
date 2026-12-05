@@ -55,7 +55,7 @@ export function SidebarControlButton({
   disabled?: boolean;
 }) {
   return (
-    <Tooltip delayDuration={350} disableHoverableContent>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           type="button"

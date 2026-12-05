@@ -338,7 +338,7 @@ export function ThreadDetailHeader({
               dimsInactiveSplits &&
               CONTEXT_INACTIVE_TEXT_CLASS,
             usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-            beginPaneDrag && !isEditing && "cursor-grab touch-none select-none",
+            beginPaneDrag && !isEditing && "touch-none select-none",
           )}
           onDoubleClick={handleTitleDoubleClick}
           onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}

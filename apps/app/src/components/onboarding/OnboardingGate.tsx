@@ -11,7 +11,6 @@ import {
   UNSAFE_LocationContext as RouterLocationContext,
   UNSAFE_NavigationContext as RouterNavigationContext,
 } from "react-router-dom";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
@@ -152,29 +151,27 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   if (!firstRun) return children;
 
   return (
-    <TooltipProvider delayDuration={300} disableHoverableContent>
-      <Suspense fallback={<OnboardingLoading />}>
-        <div className={ONBOARDING_SCREEN_CLASS}>
-          <OnboardingFlow
-            initialStep="agent"
-            entry={seenBefore ? "replay" : "first_run"}
-            onClose={() => {
-              setFirstRunClosed(true);
-              updateSettings.mutate(
-                {
-                  ...settings,
-                  onboardingCompletedAt: new Date().toISOString(),
+    <Suspense fallback={<OnboardingLoading />}>
+      <div className={ONBOARDING_SCREEN_CLASS}>
+        <OnboardingFlow
+          initialStep="agent"
+          entry={seenBefore ? "replay" : "first_run"}
+          onClose={() => {
+            setFirstRunClosed(true);
+            updateSettings.mutate(
+              {
+                ...settings,
+                onboardingCompletedAt: new Date().toISOString(),
+              },
+              {
+                onError: () => {
+                  setFirstRunClosed(false);
                 },
-                {
-                  onError: () => {
-                    setFirstRunClosed(false);
-                  },
-                },
-              );
-            }}
-          />
-        </div>
-      </Suspense>
-    </TooltipProvider>
+              },
+            );
+          }}
+        />
+      </div>
+    </Suspense>
   );
 }

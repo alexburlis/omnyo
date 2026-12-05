@@ -16,7 +16,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import {
@@ -65,8 +64,6 @@ const SWITCHER_COPY: Record<
 const FAVORITES_FULL_REASON = "Favorites are full";
 
 const FAVORITES_FAILED_LABEL = "Couldn't load favorites";
-
-const TOOLTIP_DELAY_MS = 300;
 
 const SEGMENT_CLASS_NAME = cn(
   "flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -146,73 +143,71 @@ export function ModelFavoritesBar({
   };
 
   return (
-    <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>
-      <div
-        data-model-favorites-bar=""
-        aria-live="off"
-        className={cn(
-          "flex min-w-0 flex-1 flex-col gap-2",
-          centered ? "items-center" : "items-start",
-        )}
-      >
-        {preference.status === "failed" ? (
-          <div className="flex min-w-0 max-w-full items-center gap-2">
-            <PillWithSpeed pill={pill} speed={speed} />
-            <span className="min-w-0 truncate text-xs text-subtle-foreground">
-              {FAVORITES_FAILED_LABEL}
-            </span>
-          </div>
-        ) : centered && selects === "model-and-effort" ? (
-          <OpenFavorites
-            favorites={preference.items}
-            current={current}
-            providerOrder={providerOrder}
-            label={copy.label}
-            speed={speed}
-            allModels={allModels}
-            favoritesFull={preference.isFull}
-            onPick={onPick}
-            onKeep={onKeep}
-          />
-        ) : selects === "model" ? (
-          <FittedTrack
-            {...track}
-            build={buildModelBars}
-            renderGroup={(model) => (
-              <TrackModel
-                model={model}
+    <div
+      data-model-favorites-bar=""
+      aria-live="off"
+      className={cn(
+        "flex min-w-0 flex-1 flex-col gap-2",
+        centered ? "items-center" : "items-start",
+      )}
+    >
+      {preference.status === "failed" ? (
+        <div className="flex min-w-0 max-w-full items-center gap-2">
+          <PillWithSpeed pill={pill} speed={speed} />
+          <span className="min-w-0 truncate text-xs text-subtle-foreground">
+            {FAVORITES_FAILED_LABEL}
+          </span>
+        </div>
+      ) : centered && selects === "model-and-effort" ? (
+        <OpenFavorites
+          favorites={preference.items}
+          current={current}
+          providerOrder={providerOrder}
+          label={copy.label}
+          speed={speed}
+          allModels={allModels}
+          favoritesFull={preference.isFull}
+          onPick={onPick}
+          onKeep={onKeep}
+        />
+      ) : selects === "model" ? (
+        <FittedTrack
+          {...track}
+          build={buildModelBars}
+          renderGroup={(model) => (
+            <TrackModel
+              model={model}
+              favoritesFull={preference.isFull}
+              onPick={onPick}
+              onKeep={onKeep}
+            />
+          )}
+        />
+      ) : (
+        <FittedTrack
+          {...track}
+          build={buildFavoriteBars}
+          renderGroup={(group) =>
+            group.current ? (
+              <TrackGroup
+                group={group}
                 favoritesFull={preference.isFull}
                 onPick={onPick}
                 onKeep={onKeep}
+                onOpenModels={onOpenModels}
               />
-            )}
-          />
-        ) : (
-          <FittedTrack
-            {...track}
-            build={buildFavoriteBars}
-            renderGroup={(group) =>
-              group.current ? (
-                <TrackGroup
-                  group={group}
-                  favoritesFull={preference.isFull}
-                  onPick={onPick}
-                  onKeep={onKeep}
-                  onOpenModels={onOpenModels}
-                />
-              ) : (
-                <TrackChip group={group} onPick={onPick} />
-              )
-            }
-          />
-        )}
-        {centered &&
-        preference.status === "ready" &&
-        preference.items.length === 0 ? (
-          <p className="text-xs text-subtle-foreground">{copy.hint}</p>
-        ) : null}
-      </div>
-    </TooltipProvider>
+            ) : (
+              <TrackChip group={group} onPick={onPick} />
+            )
+          }
+        />
+      )}
+      {centered &&
+      preference.status === "ready" &&
+      preference.items.length === 0 ? (
+        <p className="text-xs text-subtle-foreground">{copy.hint}</p>
+      ) : null}
+    </div>
   );
 }
 

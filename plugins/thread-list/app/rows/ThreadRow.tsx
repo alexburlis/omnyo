@@ -718,8 +718,8 @@ function ThreadRowComponent({
 
   const rowClassName = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
-    "group/thread-row cursor-pointer",
-    rowIsWorking && "omnyo-sidebar-working-row opacity-70",
+    "group/thread-row",
+    rowIsWorking && "omnyo-sidebar-working-row",
     SIDEBAR_ROW_BASE_CLASS,
     options.isChild && "text-xs",
     LIST_HOVER_TRANSITION,
@@ -909,10 +909,7 @@ function ThreadRowComponent({
               return;
             }
 
-            if (
-              event.detail > 0 &&
-              consumeSidebarTitleDoubleClick(thread.id)
-            ) {
+            if (event.detail > 0 && consumeSidebarTitleDoubleClick(thread.id)) {
               startEditingFromDoubleClick();
               event.preventDefault();
               event.stopPropagation();

@@ -38,7 +38,6 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { AddMachineDialog } from "@/components/dialogs/AddMachineDialog";
@@ -369,24 +368,22 @@ function MachineAgentClis({
               : "Update available in Updates";
 
           return (
-            <TooltipProvider key={providerId} delayDuration={300}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link
-                    to={getSettingsRoutePath("updates")}
-                    data-row-action
-                    className={cn(
-                      "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-attention px-1.5 text-xs font-medium text-warning-text outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-                      CONTROL_HOVER_TRANSITION,
-                    )}
-                  >
-                    {iconNode}
-                    <span>{entry.displayName} needs update</span>
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent side="top">{tooltipText}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <Tooltip key={providerId}>
+              <TooltipTrigger asChild>
+                <Link
+                  to={getSettingsRoutePath("updates")}
+                  data-row-action
+                  className={cn(
+                    "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-attention px-1.5 text-xs font-medium text-warning-text outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                    CONTROL_HOVER_TRANSITION,
+                  )}
+                >
+                  {iconNode}
+                  <span>{entry.displayName} needs update</span>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="top">{tooltipText}</TooltipContent>
+            </Tooltip>
           );
         }
 

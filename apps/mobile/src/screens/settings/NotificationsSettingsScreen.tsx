@@ -1,3 +1,4 @@
+import { Linking } from "react-native";
 import { iosHaptic } from "@/lib/haptics";
 import { useProfiles } from "@/app-shell";
 import { usePushRegistration } from "@/notifications";
@@ -34,6 +35,16 @@ function PushProfileSection({ profile }: { profile: ServerProfile }) {
 
   const setEnabled = (enabled: boolean) => {
     void push.setEnabled(enabled).then((outcome) => {
+      if (
+        enabled &&
+        outcome.action === "skipped" &&
+        outcome.reason === "permission-denied"
+      ) {
+        permissionSheet.present();
+
+        return;
+      }
+
       if (outcome.action !== "failed") return;
       iosHaptic("error");
       toast.error(
@@ -44,6 +55,8 @@ function PushProfileSection({ profile }: { profile: ServerProfile }) {
       );
     });
   };
+
+  const permissionDenied = push.permission === "denied";
 
   return (
     <>
@@ -73,16 +86,37 @@ function PushProfileSection({ profile }: { profile: ServerProfile }) {
       <ActionSheet
         presentation="prompt"
         controller={permissionSheet}
-        title="Allow push notifications?"
-        message={`Omnyo will ask this phone for permission, then register it with ${profile.label}.`}
-        actions={[
-          {
-            key: "enable",
-            label: "Turn on notifications",
-            icon: "Bell",
-            onPress: () => setEnabled(true),
-          },
-        ]}
+        title={
+          permissionDenied
+            ? "Notifications are turned off"
+            : "Allow push notifications?"
+        }
+        message={
+          permissionDenied
+            ? `Enable notifications for Omnyo in your device Settings to get alerts from ${profile.label}.`
+            : `Omnyo will ask this phone for permission, then register it with ${profile.label}.`
+        }
+        actions={
+          permissionDenied
+            ? [
+                {
+                  key: "open-settings",
+                  label: "Open Settings",
+                  icon: "Settings",
+                  onPress: () => {
+                    void Linking.openSettings();
+                  },
+                },
+              ]
+            : [
+                {
+                  key: "enable",
+                  label: "Turn on notifications",
+                  icon: "Bell",
+                  onPress: () => setEnabled(true),
+                },
+              ]
+        }
       />
     </>
   );

@@ -43,9 +43,14 @@ describe("app.css sidebar drag cursor", () => {
   it("scopes the grabbing cursor to the sidebar panel on fine pointers only", () => {
     expect(css).not.toMatch(/body\[data-sidebar-dragging="true"\]\s*\*/);
 
-    const block = css.match(
-      /@media \(pointer: fine\) \{\s*body\[data-sidebar-dragging="true"\],\s*body\[data-sidebar-dragging="true"\] \[data-sidebar="panel"\] \* \{([^}]*)\}/,
-    )?.[1];
+    const block = css.match(/@media \(pointer: fine\) \{([^}]+)\}/)?.[1];
+
+    expect(
+      block?.match(/html:not\(\[data-desktop-platform="macos"\]\)/g),
+    ).toHaveLength(2);
+    expect(block).toMatch(
+      /body\[data-sidebar-dragging="true"\]\s*\[data-sidebar="panel"\]\s*\*/,
+    );
 
     expect(block).toBeDefined();
     expect(block).toMatch(/cursor:\s*grabbing !important;/);

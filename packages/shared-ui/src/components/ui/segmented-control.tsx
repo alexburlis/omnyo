@@ -164,7 +164,7 @@ export function SegmentedControl<Value extends string>({
             onClick={() => onValueChange(option.value)}
             onKeyDown={onKeyDown}
             className={cn(
-              "flex min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium disabled:cursor-not-allowed disabled:opacity-50 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",
+              "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium disabled:opacity-50 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",
               CONTROL_HOVER_TRANSITION,
               INSET_FOCUS_RING_CLASS,
               dimensions.segment,

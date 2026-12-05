@@ -287,6 +287,7 @@ export function ThreadActionsProvider({
 
       const entry: HistoryEntry = {
         label: describeThreadAction("Rename", previous),
+        menuLabel: "Rename Chat",
         undo: async () => {
           const applied =
             renamed.current === undefined
@@ -682,6 +683,7 @@ export function ThreadActionsProvider({
       const announce = (count: number) => {
         const entry: HistoryEntry = {
           label: count === 1 ? "Archive 1 chat" : `Archive ${count} chats`,
+          menuLabel: "Archive Chats",
           undo: async () => {
             latestPending.undoRequested = true;
             const archive = latest.current;
@@ -842,6 +844,7 @@ export function ThreadActionsProvider({
 
       const entry: HistoryEntry = {
         label: describeThreadAction("Archive", thread),
+        menuLabel: "Archive Chat",
         undo: async () => {
           const latest = pending.latest;
 

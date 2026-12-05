@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_APP_KEYBINDINGS } from "@omnyo/domain";
 import type { BaseWindow, MenuItemConstructorOptions } from "electron";
 
 vi.mock("electron", () => ({
@@ -22,14 +23,14 @@ function menuArgs(
   overrides: Partial<InstallApplicationMenuArgs> = {},
 ): InstallApplicationMenuArgs {
   return {
-    accelerators: {
-      closeWindowOrSideTab: undefined,
-      createNewWindow: undefined,
-      openNewTab: undefined,
-      openNewThread: undefined,
-      openSettings: undefined,
-      reopenClosedTab: undefined,
-    },
+    keybindings: DEFAULT_APP_KEYBINDINGS.flatMap((binding) =>
+      binding.shortcut === null
+        ? []
+        : [{ ...binding, shortcut: binding.shortcut }],
+    ),
+    showDeveloperMenu: true,
+    dispatchCommand: () => {},
+    undoText: () => {},
     closeWindowOrSideTab: () => {},
     connectServersSkipReason: null,
     createNewWindow: () => {},
@@ -114,14 +115,7 @@ describe("application menu", () => {
 
     const template = buildApplicationMenuTemplate(
       menuArgs(() => {}, {
-        accelerators: {
-          closeWindowOrSideTab: undefined,
-          createNewWindow: undefined,
-          openNewTab: undefined,
-          openNewThread: undefined,
-          openSettings: undefined,
-          reopenClosedTab: "CommandOrControl+Shift+T",
-        },
+        dispatchCommand: reopenClosedTab,
         reopenClosedTab,
       }),
     );
@@ -132,7 +126,7 @@ describe("application menu", () => {
 
     expect(reopen?.accelerator).toBe("CommandOrControl+Shift+T");
     reopen?.click?.({} as never, {} as BaseWindow, {} as never);
-    expect(reopenClosedTab).toHaveBeenCalledTimes(1);
+    expect(reopenClosedTab).toHaveBeenCalledWith("panel.reopenClosedTab");
   });
 
   it("closes a native panel when Electron omits its window", () => {
@@ -198,11 +192,14 @@ describe("application menu", () => {
 
   it("registers unshifted Control+Equals to zoom the focused page on Windows and Linux", () => {
     const zoomFocusedPage = vi.fn();
+
     const template = buildApplicationMenuTemplate(
       menuArgs(vi.fn(), { isMac: false, zoomFocusedPage }),
     );
+
     const viewMenu = template.find((item) => item.label === "View");
     const submenu = viewMenu?.submenu as MenuItemConstructorOptions[];
+
     const shortcut = submenu.find(
       (item) => item.accelerator === "CommandOrControl+=",
     );
@@ -216,7 +213,7 @@ describe("application menu", () => {
   it("shows reload shortcuts without globally stealing browser commands", () => {
     const reloadWindow = vi.fn();
     const template = buildApplicationMenuTemplate(menuArgs(reloadWindow));
-    const viewMenu = template.find((item) => item.label === "View");
+    const viewMenu = template.find((item) => item.label === "Developer");
     const submenu = viewMenu?.submenu as MenuItemConstructorOptions[];
     const reload = submenu.find((item) => item.label === "Reload");
     const forceReload = submenu.find((item) => item.label === "Force Reload");
@@ -380,7 +377,7 @@ describe("application menu", () => {
     const appMenu = template[0]?.submenu as MenuItemConstructorOptions[];
     const windowMenu = template.find((item) => item.label === "Window");
     const windowSubmenu = windowMenu?.submenu as MenuItemConstructorOptions[];
-    const viewMenu = template.find((item) => item.label === "View");
+    const viewMenu = template.find((item) => item.label === "Developer");
     const viewSubmenu = viewMenu?.submenu as MenuItemConstructorOptions[];
     const fileMenu = template.find((item) => item.label === "File");
     const fileSubmenu = fileMenu?.submenu as MenuItemConstructorOptions[];
@@ -401,5 +398,76 @@ describe("application menu", () => {
 
     closeWindow?.click?.({} as never, null as never, {} as never);
     expect(Menu.sendActionToFirstResponder).not.toHaveBeenCalled();
+  });
+  it("generates the complete native menu and omits development tools in production", () => {
+    const template = buildApplicationMenuTemplate(
+      menuArgs(vi.fn(), { showDeveloperMenu: false }),
+    );
+
+    expect(template.map((item) => item.label)).toEqual([
+      "Omnyo",
+      "File",
+      "Edit",
+      "View",
+      "Go",
+      "Chat",
+      "Window",
+      "Help",
+    ]);
+
+    const edit = template.find((item) => item.label === "Edit")
+      ?.submenu as MenuItemConstructorOptions[];
+
+    expect(
+      edit.some((item) => item.role === "undo" || item.role === "redo"),
+    ).toBe(false);
+    expect(edit[0]?.enabled).toBe(false);
+  });
+  it("routes named app Undo and text Undo to their respective histories", () => {
+    const dispatchCommand = vi.fn();
+    const undoText = vi.fn();
+
+    for (const target of ["app", "text"] as const) {
+      const template = buildApplicationMenuTemplate(
+        menuArgs(vi.fn(), {
+          dispatchCommand,
+          undoText,
+          menuState: {
+            commands: {},
+            undo: {
+              target,
+              title: target === "app" ? "Undo Archive Chat" : "Undo",
+              enabled: true,
+            },
+            redo: { target, title: "Redo", enabled: false },
+          },
+        }),
+      );
+
+      const edit = template.find((item) => item.label === "Edit")
+        ?.submenu as MenuItemConstructorOptions[];
+
+      expect(edit[0]?.label).toBe(
+        target === "app" ? "Undo Archive Chat" : "Undo",
+      );
+      edit[0]?.click?.({} as never, undefined, {} as never);
+    }
+
+    expect(dispatchCommand).toHaveBeenCalledWith("edit.undo");
+    expect(undoText).toHaveBeenCalledWith("undo");
+  });
+  it("does not publish duplicate key equivalents", () => {
+    const flatten = (
+      items: MenuItemConstructorOptions[],
+    ): MenuItemConstructorOptions[] =>
+      items.flatMap((item) =>
+        Array.isArray(item.submenu) ? [item, ...flatten(item.submenu)] : [item],
+      );
+
+    const accelerators = flatten(
+      buildApplicationMenuTemplate(menuArgs(vi.fn())),
+    ).flatMap((item) => (item.accelerator ? [item.accelerator] : []));
+
+    expect(new Set(accelerators).size).toBe(accelerators.length);
   });
 });
