@@ -49,6 +49,7 @@ export default {
     "../../plugins/keep-awake/*.stories.tsx",
     "../../plugins/memory/*.stories.tsx",
     "../../plugins/push-notifications/*.stories.tsx",
+    "../../standalone-plugins/canvas/components/*.stories.tsx",
   ],
   defaultStory: "",
   viteConfig: "./.ladle/vite.config.ts",

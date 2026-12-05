@@ -18,6 +18,7 @@
 @source "../../../plugins/keep-awake";
 @source "../../../plugins/memory";
 @source "../../../plugins/push-notifications";
+@source "../../../standalone-plugins/canvas";
 
 .ladle-main {
   padding: 0;
