@@ -48,6 +48,11 @@ const step = z.object({
 });
 
 const instance = z.object({
+  principal: z.object({
+    userId: id,
+    role: z.enum(["owner", "admin", "member"]),
+    callerSurface: z.enum(["app", "cli", "agent", "plugin"]),
+  }),
   instanceId: id,
   machineId: id,
   versionId: id,
@@ -258,6 +263,13 @@ export class WorkflowMachine {
 
     if (actual.machineId !== policy.machineId || actual.versionId !== policy.versionId)
       throw new Error("SCOPE_MISMATCH: the started workflow uses another machine or version");
+
+    if (
+      actual.principal.userId !== policy.principal.userId ||
+      actual.principal.role !== policy.principal.role ||
+      actual.principal.callerSurface !== "plugin"
+    )
+      throw new Error("SCOPE_MISMATCH: the started workflow uses another execution principal");
 
     return { instanceId: actual.instanceId, homeThreadId: actual.homeThreadId };
   }

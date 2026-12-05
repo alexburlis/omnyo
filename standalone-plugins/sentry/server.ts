@@ -3,7 +3,7 @@ import { z } from "zod";
 import { completionSchema, rpcContract, packageInputSchema, batchFinishSchema } from "./contract";
 import { coordinatorInterrupted, ProjectBatches } from "./src/batches";
 import { rateLimited, SentryClient } from "./src/intake";
-import { SentryRunner } from "./src/runner";
+import { defaultDiscoveryIntervalMs, discoveryIntervalSchema, SentryRunner } from "./src/runner";
 import { isActiveRun } from "./src/run-state";
 import { SentryAutoSolve } from "./src/auto-solve";
 import { SentryWorkflow } from "./src/workflow";
@@ -43,6 +43,14 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
         label: "Webhook signing secret",
         description: "The client secret of the Sentry internal integration sending issue webhooks.",
       },
+      discoveryIntervalMs: {
+        type: "number",
+        label: "Discovery interval (milliseconds)",
+        description:
+          "Check Sentry every 15 minutes by default. Manual refresh and signed webhooks check immediately; workflow reconciliation continues every minute.",
+        default: defaultDiscoveryIntervalMs,
+        experimental_schema: discoveryIntervalSchema,
+      },
       resolveFixedIssues: {
         type: "boolean",
         label: "Triage issues after solving",
@@ -70,7 +78,9 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       const routeIds = workflow.watchedRoutes(projectIds);
 
       if (!routeIds.length) return;
-      await runner.sync(false, routeIds);
+
+      if (projectIds?.length) await runner.sync(false, routeIds);
+      else await runner.discover(routeIds);
       await workflow.reconcile();
     };
 
@@ -107,17 +117,43 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
     });
 
     function requireClientCaller(context: ExperimentalPluginRpcHandlerContext): void {
-      if (context.experimental_caller.kind !== "client") {
+      if (
+        context.experimental_caller.kind !== "client" ||
+        context.experimental_callerUser?.role !== "owner" ||
+        context.experimental_callerUser.userId !== "local-owner"
+      ) {
         throw new Error("Only the Omnyo client may modify Sentry configuration or runs");
       }
+    }
+
+    function workflowOwner(context: ExperimentalPluginRpcHandlerContext) {
+      requireClientCaller(context);
+
+      if (context.callerSurface !== "app" && context.callerSurface !== "cli")
+        throw new Error("Workflow control requires the owner app or CLI");
+
+      return {
+        userId: "local-owner",
+        role: "owner",
+        callerSurface: context.callerSurface,
+      } as const;
     }
 
     function requireWorkflowCaller(context: ExperimentalPluginRpcHandlerContext): void {
       const caller = context.experimental_caller;
 
-      if (caller.kind === "client") return;
+      if (caller.kind === "client" && context.callerSurface !== "agent")
+        return requireClientCaller(context);
 
-      if (caller.kind === "plugin" && caller.pluginId === "state-machines") return;
+      if (
+        caller.kind === "plugin" &&
+        caller.pluginId === "state-machines" &&
+        context.callerSurface === "plugin" &&
+        (!context.experimental_callerUser ||
+          (context.experimental_callerUser.role === "owner" &&
+            context.experimental_callerUser.userId === "local-owner"))
+      )
+        return;
 
       throw new Error("Only the Omnyo client or State Machines may invoke Sentry workflow steps");
     }
@@ -126,12 +162,10 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       rpcContract,
       {
         "workflow.configure": (input, context) => {
-          requireClientCaller(context);
-
-          return workflow.configure(input);
+          return workflow.configure(input, workflowOwner(context));
         },
         "workflow.recoverSetup": ({ runId }, context) => {
-          requireClientCaller(context);
+          workflowOwner(context);
 
           return workflow.recoverSetup(runId);
         },
@@ -188,12 +222,12 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
         },
         "autoSolve.machines": ({ projectId }) => autoSolve.machines(projectId),
         "autoSolve.setup": (input, context) => {
-          requireClientCaller(context);
+          workflowOwner(context);
 
           return autoSolve.setup(input);
         },
         "autoSolve.checkNow": ({ instanceId }, context) => {
-          requireClientCaller(context);
+          workflowOwner(context);
 
           return autoSolve.checkNow(instanceId);
         },
@@ -527,9 +561,9 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       await webhook.drain();
       await scanWorkflow();
     });
-    api.background.schedule("sync", "*/5 * * * *", async () => {
+    api.background.schedule("sync", "* * * * *", async () => {
       await reconcileQueue();
-      await runner.sync(false);
+      await runner.discover();
     });
     api.background.service("reconcile", {
       async start(signal) {

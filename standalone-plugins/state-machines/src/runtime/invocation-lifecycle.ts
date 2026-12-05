@@ -2,6 +2,7 @@ import { assertNever } from "../assert-never.js";
 import type { JsonObject } from "../contracts/definition.js";
 import type { Invocation } from "../data/records.js";
 import type { ActionState, InvocationResult } from "./adapter.js";
+import { legacyOwnerPrincipal, type ExecutionPrincipal } from "./principal.js";
 
 export interface InvocationAuthority {
   reference: string;
@@ -92,6 +93,7 @@ export type InvocationPhase =
     };
 
 export interface InvocationModel {
+  principal?: ExecutionPrincipal;
   instanceId: string;
   entryId: string;
   invocationId: string;
@@ -197,6 +199,7 @@ export function isInvocationTerminal(phase: InvocationPhase): boolean {
 export function decodeInvocation(record: Invocation): InvocationModel {
   const base = {
     instanceId: record.instanceId,
+    principal: record.principal,
     entryId: record.entryId,
     invocationId: record.invocationId,
     attemptId: record.attemptId,
@@ -333,6 +336,7 @@ export function decodeInvocation(record: Invocation): InvocationModel {
 export function encodeInvocation(model: InvocationModel): Invocation {
   const base = {
     instanceId: model.instanceId,
+    principal: model.principal ?? legacyOwnerPrincipal,
     entryId: model.entryId,
     invocationId: model.invocationId,
     attemptId: model.attemptId,

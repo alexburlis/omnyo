@@ -1,3 +1,4 @@
+import { scrubPublicText } from "./public-text";
 import { z } from "zod";
 import { incidentSchema, sentryProjectSchema, type Incident, type Route } from "../contract";
 import { allEnvironments, scanScope } from "./route-scope";
@@ -93,16 +94,6 @@ function safeExceptionType(issue: SentryIssue): string {
     : "Error";
 }
 
-function scrubCredentials(value: string): string {
-  return value
-    .replace(/\bBearer\s+[A-Za-z0-9._~-]{12,}/giu, "Bearer [REDACTED]")
-    .replace(/\b(?:sk|ghp|gho|ghs)[_-][A-Za-z0-9]{16,}/giu, "[REDACTED_TOKEN]")
-    .replace(
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu,
-      "[REDACTED_KEY]",
-    );
-}
-
 const latestEventSchema = z.object({
   title: z.string().optional(),
   culprit: z.string().optional(),
@@ -166,7 +157,7 @@ function incidentFromIssue(route: Route, issue: SentryIssue, exceptionType: stri
     release: issue.lastRelease?.version ?? null,
     environment: route.environment,
     title: null,
-    culprit: issue.culprit ?? null,
+    culprit: issue.culprit ? scrubPublicText(issue.culprit) : null,
     count: issue.count ?? null,
     userCount: issue.userCount ?? null,
     matchedRouteIds: [route.id],
@@ -313,31 +304,18 @@ export class SentryClient {
       const event = parsed.data;
       const lines: string[] = [];
 
-      if (event.title) lines.push(`Title: ${event.title}`);
-
-      if (event.culprit) lines.push(`Culprit: ${event.culprit}`);
-
-      if (event.message && event.message !== event.title) lines.push(`Message: ${event.message}`);
-
-      if (event.release?.version) lines.push(`Release: ${event.release.version}`);
-
-      const safeTags = (event.tags ?? [])
-        .filter((tag) =>
-          ["environment", "release", "runtime", "os", "url", "transaction", "mechanism"].includes(
-            tag.key,
-          ),
-        )
-        .map((tag) => `${tag.key}=${tag.value ?? ""}`);
-
-      if (safeTags.length > 0) lines.push(`Tags: ${safeTags.join(", ")}`);
-
+      // Provider messages, exception values and frame arguments are arbitrary user
+      // content. Only export diagnostic structure and repo-relative source locations.
       const excEntry = event.entries?.find((entry) => entry.type === "exception");
       const excValue = excEntry?.data?.values?.[0];
 
       if (excValue) {
-        if (excValue.type || excValue.value) {
-          lines.push(`Exception: ${excValue.type ?? "Error"}: ${excValue.value ?? ""}`);
-        }
+        const type =
+          excValue.type && /^[A-Za-z_$][\w.$]{0,99}$/u.test(excValue.type)
+            ? excValue.type
+            : "Error";
+
+        lines.push(`Exception: ${type}`);
 
         const frames = excValue.stacktrace?.frames ?? [];
         const inAppFrames = frames.filter((frame) => frame.inApp !== false);
@@ -347,14 +325,21 @@ export class SentryClient {
           lines.push("Top frames:");
 
           for (const frame of picked) {
-            lines.push(
-              `  - ${frame.filename ?? "<unknown>"}:${frame.lineNo ?? "?"} (${frame.function ?? "<anonymous>"})`,
-            );
+            const filename = frame.filename;
+
+            const safeFile =
+              filename &&
+              /^(?:[\w.-]+\/)*[\w.-]+\.[a-z0-9]{1,8}$/iu.test(filename) &&
+              !filename.split("/").some((part) => part.startsWith("."))
+                ? filename
+                : "<unknown>";
+
+            lines.push(`  - ${safeFile}:${frame.lineNo ?? "?"}`);
           }
         }
       }
 
-      const summary = scrubCredentials(lines.join("\n")).trim();
+      const summary = scrubPublicText(lines.join("\n")).trim();
 
       return summary.length > 0
         ? summary.slice(0, 7500)
@@ -552,7 +537,7 @@ export class SentryClient {
     try {
       await this.request(new URL("comments/", url), {
         method: "POST",
-        body: JSON.stringify({ text: text + "\n\n" + token }),
+        body: JSON.stringify({ text: scrubPublicText(text) + "\n\n" + token }),
       });
     } catch (error) {
       if (!(error instanceof SentryFailure)) throw error;

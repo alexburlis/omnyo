@@ -2,7 +2,7 @@ import { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import { hostContract } from "./contract";
-import { GitHost } from "./src/git-host";
+import { GitHost, type DraftPullRequestPublisher } from "./src/git-host";
 import { WorkflowHost } from "./src/workflow-host";
 
 type Operation = { controller: AbortController; done: Promise<void> };
@@ -33,141 +33,149 @@ async function tracked<T>(
   }
 }
 
-export default experimental_defineHostEntry({
-  contract: hostContract,
-  handlers: {
-    discoverRepositories: (input, context) =>
-      new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).discoverRepositories(
-        input.rootPath,
-      ),
-    inspectRepository: (input, context) =>
-      new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).inspectRepository(
-        input.repositoryPath,
-        input.baseRef,
-        input.expectedRepository,
-      ),
-    coordinatorWorkspace: async ({ pathKey, action }, context) => {
-      const path = join(context.experimental_paths.dataDir, "coordinators", pathKey);
+export function createSentryHost(publisher?: DraftPullRequestPublisher) {
+  return experimental_defineHostEntry({
+    contract: hostContract,
+    handlers: {
+      discoverRepositories: (input, context) =>
+        new GitHost(
+          AbortSignal.any([context.signal, context.lifecycle.signal]),
+        ).discoverRepositories(input.rootPath),
+      inspectRepository: (input, context) =>
+        new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).inspectRepository(
+          input.repositoryPath,
+          input.baseRef,
+          input.expectedRepository,
+        ),
+      coordinatorWorkspace: async ({ pathKey, action }, context) => {
+        const path = join(context.experimental_paths.dataDir, "coordinators", pathKey);
 
-      if (action === "ensure") await mkdir(path, { recursive: true });
-      else {
-        try {
-          await rmdir(path);
-        } catch (error) {
-          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        if (action === "ensure") await mkdir(path, { recursive: true });
+        else {
+          try {
+            await rmdir(path);
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+              throw error;
+          }
         }
-      }
 
-      return { path };
-    },
-    worktreePath: async ({ pathKey }, context) => {
-      const root = join(context.experimental_paths.dataDir, "worktrees");
-      await mkdir(root, { recursive: true });
+        return { path };
+      },
+      worktreePath: async ({ pathKey }, context) => {
+        const root = join(context.experimental_paths.dataDir, "worktrees");
+        await mkdir(root, { recursive: true });
 
-      return { path: join(root, pathKey) };
-    },
-    createWorktree: (input, context) =>
-      new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).createWorktree(
-        input.sourcePath,
-        input.path,
-        input.branch,
-        input.baseSha,
-        input.restore,
-      ),
-    removeWorktree: (input, context) =>
-      new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).removeWorktree(
-        input.sourcePath,
-        input.path,
-        input.branch,
-      ),
-    verify: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new GitHost(signal).verify(
+        return { path: join(root, pathKey) };
+      },
+      createWorktree: (input, context) =>
+        new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).createWorktree(
+          input.sourcePath,
           input.path,
-          input.baseSha,
-          input.head,
-          input.changedFiles,
-          input.checks,
-          input.repairBranch,
-        ),
-      ),
-    publish: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new GitHost(signal).publish(
-          input.path,
-          input.repository,
-          input.head,
           input.branch,
-          input.baseBranch,
-          input.runId,
-          input.title,
-          input.body,
+          input.baseSha,
+          input.restore,
         ),
-      ),
-    autoSolvePublish: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new GitHost(signal).autoSolvePublish(input),
-      ),
-    autoSolveMerge: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new GitHost(signal).autoSolveMerge(input),
-      ),
-    autoSolveCleanupWorktree: (input, context) =>
-      new GitHost(
-        AbortSignal.any([context.signal, context.lifecycle.signal]),
-      ).autoSolveCleanupWorktree(input.sourcePath, input.path, input.branch, input.forceDiscard),
-    workflowWorktreePath: (input, context) =>
-      new WorkflowHost(
-        join(context.experimental_paths.dataDir, "workflows"),
-        AbortSignal.any([context.signal, context.lifecycle.signal]),
-      ).worktreePath(input),
-    workflowMerge: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).merge(
-          input,
+      removeWorktree: (input, context) =>
+        new GitHost(AbortSignal.any([context.signal, context.lifecycle.signal])).removeWorktree(
+          input.sourcePath,
+          input.path,
+          input.branch,
         ),
-      ),
-    workflowPlan: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).plan(input),
-      ),
-    workflowRelease: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).release(
-          input,
+      verify: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new GitHost(signal).verify(
+            input.path,
+            input.baseSha,
+            input.head,
+            input.changedFiles,
+            input.checks,
+            input.repairBranch,
+          ),
         ),
-      ),
-    workflowDeliver: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).deliver(
-          input,
+      publish: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new GitHost(signal, publisher).publish(
+            input.path,
+            input.repository,
+            input.head,
+            input.branch,
+            input.baseBranch,
+            input.runId,
+            input.title,
+            input.body,
+            input.publisher,
+          ),
         ),
-      ),
-    workflowPluginTargets: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+      autoSolvePublish: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new GitHost(signal, publisher).autoSolvePublish(input),
+        ),
+      autoSolveMerge: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new GitHost(signal).autoSolveMerge(input),
+        ),
+      autoSolveCleanupWorktree: (input, context) =>
+        new GitHost(
+          AbortSignal.any([context.signal, context.lifecycle.signal]),
+        ).autoSolveCleanupWorktree(input.sourcePath, input.path, input.branch, input.forceDiscard),
+      workflowWorktreePath: (input, context) =>
         new WorkflowHost(
           join(context.experimental_paths.dataDir, "workflows"),
-          signal,
-        ).pluginTargets(input),
-      ),
-    workflowVerify: (input, context) =>
-      tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
-        new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).verify(
-          input,
+          AbortSignal.any([context.signal, context.lifecycle.signal]),
+        ).worktreePath(input),
+      workflowMerge: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).merge(
+            input,
+          ),
         ),
-      ),
-    stop: async ({ runId }) => {
-      const operation = operations.get(runId);
-      operation?.controller.abort();
-      await operation?.done;
+      workflowPlan: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).plan(
+            input,
+          ),
+        ),
+      workflowRelease: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).release(
+            input,
+          ),
+        ),
+      workflowDeliver: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).deliver(
+            input,
+          ),
+        ),
+      workflowPluginTargets: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(
+            join(context.experimental_paths.dataDir, "workflows"),
+            signal,
+          ).pluginTargets(input),
+        ),
+      workflowVerify: (input, context) =>
+        tracked(input.runId, context.signal, context.lifecycle.signal, (signal) =>
+          new WorkflowHost(join(context.experimental_paths.dataDir, "workflows"), signal).verify(
+            input,
+          ),
+        ),
+      stop: async ({ runId }) => {
+        const operation = operations.get(runId);
+        operation?.controller.abort();
+        await operation?.done;
 
-      return { stopped: true as const };
+        return { stopped: true as const };
+      },
     },
-  },
-  dispose: async () => {
-    const active = [...operations.values()];
+    dispose: async () => {
+      const active = [...operations.values()];
 
-    for (const operation of active) operation.controller.abort();
-    await Promise.all(active.map((operation) => operation.done));
-  },
-});
+      for (const operation of active) operation.controller.abort();
+      await Promise.all(active.map((operation) => operation.done));
+    },
+  });
+}
+
+export default createSentryHost();

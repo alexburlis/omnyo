@@ -25,6 +25,7 @@ import { SentryClient, SentryFailure } from "./intake";
 import { SentryStore } from "./store";
 import { isActiveRun } from "./run-state";
 import { assertRequiredChecks } from "./repair-result-contract";
+import { publicTitle } from "./public-text";
 import { assertPublishable, renderPullRequest } from "./report";
 import { assertNever } from "./state-machine";
 
@@ -32,9 +33,14 @@ export type Connection = {
   apiOrigin: string;
   apiToken?: string;
   webhookSecret?: string;
+  discoveryIntervalMs?: number;
   resolveFixedIssues?: boolean;
   mergeReviewedPullRequests?: boolean;
 };
+
+export const defaultDiscoveryIntervalMs = 15 * 60_000;
+
+export const discoveryIntervalSchema = z.number().int().min(60_000).max(86_400_000);
 
 const legacyModel = "gpt-6.1-sol";
 
@@ -403,12 +409,25 @@ export class SentryRunner {
     return { ready: checks.every((check) => check.ok), checks };
   }
 
+  publicationProvider(route: Route): Route["publisher"] {
+    const team = this.api.experimental_team
+      ?.listMembers()
+      .some((member) => member.role !== "owner");
+
+    return team ? "github-app" : route.publisher;
+  }
+
   saveRoute(input: Route) {
     const previous = this.store.listRoutes().find((route) => route.id === input.id);
 
     if (previous?.enabled)
       throw new Error("Pause the route before changing its target or publication scope");
-    const route = this.store.saveRoute({ ...input, enabled: false });
+
+    const publisher = this.publicationProvider(
+      previous?.publisher === "github-app" ? previous : input,
+    );
+
+    const route = this.store.saveRoute({ ...input, publisher, enabled: false });
     this.changed();
 
     return route;
@@ -426,7 +445,12 @@ export class SentryRunner {
         if (run.route.id === id) this.lifecycle.finishes.get(run.id)?.controller.abort();
     }
 
-    const result = this.store.saveRoute({ ...route, enabled });
+    const result = this.store.saveRoute({
+      ...route,
+      publisher: this.publicationProvider(route),
+      enabled,
+    });
+
     this.changed();
 
     return result;
@@ -464,7 +488,36 @@ export class SentryRunner {
     return result;
   }
 
-  async sync(dryRun: boolean, routeIds?: string[]) {
+  private discoveryRoutes(intervalMs: number, routeIds?: string[]) {
+    return this.store
+      .listRoutes()
+      .filter((route) => {
+        if (!route.enabled || !route.watch || (routeIds && !routeIds.includes(route.id)))
+          return false;
+        const state = this.store.sync(route.id);
+
+        if (state.retryAt !== null && state.retryAt > Date.now()) return false;
+
+        return (
+          state.cursor !== null ||
+          state.completedAt === null ||
+          Date.now() >= Date.parse(state.completedAt) + intervalMs
+        );
+      })
+      .map((route) => route.id);
+  }
+
+  async discover(routeIds?: string[]) {
+    const interval = (await this.connection()).discoveryIntervalMs ?? defaultDiscoveryIntervalMs;
+
+    const due = this.discoveryRoutes(interval, routeIds);
+
+    if (!due.length) return { candidates: [], scanned: 0, dryRun: false };
+
+    return this.sync(false, due, interval);
+  }
+
+  async sync(dryRun: boolean, routeIds?: string[], discoveryIntervalMs?: number) {
     if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
 
     if (dryRun) return this.scan(true, routeIds);
@@ -488,6 +541,13 @@ export class SentryRunner {
     }
 
     if (this.lifecycle.kind !== "running") throw new Error("Sentry is stopping");
+
+    if (discoveryIntervalMs !== undefined) {
+      routeIds = this.discoveryRoutes(discoveryIntervalMs, routeIds);
+
+      if (!routeIds.length) return { candidates: [], scanned: 0, dryRun: false };
+    }
+
     const work = this.scan(false, routeIds);
     const current: SyncJob = { routeIds: routeIds ? new Set(routeIds) : null, work };
     this.lifecycle.sync = current;
@@ -952,7 +1012,11 @@ export class SentryRunner {
           title:
             run.packageTitle ??
             run.incident.shortId + ": investigate " + run.incident.exceptionType,
-          prompt: workerPrompt(prepared, this.solvePolicy(config)),
+          prompt: workerPrompt(
+            prepared,
+            this.solvePolicy(config),
+            this.publicationProvider(prepared.route),
+          ),
           pluginMetadata: { runId: run.id },
           environment: {
             type: "provider",
@@ -1373,7 +1437,8 @@ export class SentryRunner {
             branch: owned.branch,
             baseBranch: live.baseRef.replace(/^origin\//u, ""),
             runId: owned.id,
-            title: owned.incident.shortId + ": " + proposal.summary,
+            publisher: this.publicationProvider(live),
+            title: publicTitle(owned.incident.shortId + ": " + proposal.summary),
             body: renderPullRequest(
               owned.incident,
               owned.id,
@@ -1816,7 +1881,7 @@ export class SentryRunner {
             type: "text",
             text:
               "Continue this existing Sentry investigation from its preserved source and evidence. Inspect any queued native retry, remote branch and PR before repeating a side effect.\n\n" +
-              workerPrompt(run, this.solvePolicy(config)),
+              workerPrompt(run, this.solvePolicy(config), this.publicationProvider(run.route)),
             mentions: [],
           },
         ],

@@ -12,6 +12,8 @@ import * as graph from "../src/workflow-graph";
 import type { Diagnosis } from "../src/workflow-contract";
 import { incident, route } from "./fixtures";
 
+const policyOwner = { userId: "local-owner", role: "owner", callerSurface: "app" } as const;
+
 const dispose: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -111,8 +113,17 @@ async function fixture(issueCount = 1, substatus = "new") {
       },
       plugins: {
         callRpc: async (request) => {
-          const call = async <I, O>(schema: z.ZodType<I>, fn: (arg: I) => Promise<O> | O) =>
-            await fn(schema.parse(request.input));
+          const caller = {
+            experimental_caller: { kind: "plugin", pluginId: "sentry" },
+            experimental_callerUser: null,
+            callerSurface: "plugin",
+            experimental_signal: new AbortController().signal,
+          } as const;
+
+          const call = async <I, O>(
+            schema: z.ZodType<I>,
+            fn: (arg: I, context: typeof caller) => Promise<O> | O,
+          ) => await fn(schema.parse(request.input), caller);
 
           switch (request.method) {
             case "sm_machine_create":
@@ -180,7 +191,7 @@ async function fixture(issueCount = 1, substatus = "new") {
     nativeSurfaces: [],
   };
 
-  await workflow.configure(input);
+  await workflow.configure(input, policyOwner);
   runner.store.acceptPage(
     savedRoute,
     Array.from({ length: issueCount }, (_, index) => ({
@@ -280,6 +291,45 @@ async function fixture(issueCount = 1, substatus = "new") {
 }
 
 describe("Sentry workflow authority and durable ownership", () => {
+  it("retains effect ownership while a legacy workflow remains active after local preparation", async () => {
+    const f = await fixture();
+    f.runner.store.updateRun(f.current().runId, { state: "local-ready" });
+    expect(f.runner.store.automaticIssueAvailable({ ...incident(), substatus: "regressed" })).toBe(
+      false,
+    );
+  });
+
+  it("coalesces Auto-Solve ownership through legacy reconciliation and reopens a later regression", async () => {
+    const f = await fixture(0);
+    const now = new Date().toISOString();
+    f.runner.store.acceptPage(f.savedRoute, [incident()], null, now);
+    f.runner.store.database
+      .prepare("INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        "auto-owner",
+        "auto-instance",
+        f.savedRoute.projectId,
+        f.savedRoute.id,
+        incident().key,
+        now.slice(0, 10),
+        "active",
+        JSON.stringify({ issueRevision: { lastSeen: incident().lastSeen, substatus: "new" } }),
+        now,
+        now,
+      );
+    await f.workflow.reconcile();
+    expect(f.workflow.status().tasks).toHaveLength(0);
+    f.runner.store.database.prepare("UPDATE auto_solve_attempts SET state='completed'").run();
+    await f.workflow.reconcile();
+    expect(f.workflow.status().tasks).toHaveLength(0);
+    f.runner.store.acceptPage(f.savedRoute, [{ ...incident(), substatus: "regressed" }], null, now);
+    await f.workflow.reconcile();
+    expect(f.workflow.status().tasks).toHaveLength(1);
+    expect(f.runner.store.automaticIssueAvailable({ ...incident(), substatus: "regressed" })).toBe(
+      false,
+    );
+  });
+
   it("reads delivery receipts from before explicit release approval", async () => {
     const f = await fixture();
     const invocation = f.current();
@@ -363,7 +413,7 @@ describe("Sentry workflow authority and durable ownership", () => {
     expect(f.workflow.status().tasks[0]?.steps.at(-1)?.state).toBe("cancelled");
     await f.advance("cancelled", { type: "cancelled", payload: {} });
     await f.workflow.reconcile();
-    const newPolicy = await f.workflow.configure(f.input);
+    const newPolicy = await f.workflow.configure(f.input, policyOwner);
 
     expect(f.workflow.status().tasks[0]).toMatchObject({
       status: "blocked",
@@ -508,7 +558,7 @@ describe("Sentry workflow authority and durable ownership", () => {
   it("revokes stale policy authority and does not start queued stale work", async () => {
     const f = await fixture(2);
     const invocation = f.current();
-    await f.workflow.configure({ ...f.input, enabled: false });
+    await f.workflow.configure({ ...f.input, enabled: false }, policyOwner);
     expect((await f.workflow.authorize(invocation)).allowed).toBe(false);
     await f.advance("deferred");
     await f.advance("recorded");
@@ -836,7 +886,7 @@ describe("Sentry workflow authority and durable ownership", () => {
     await f.advance("cancelled", { type: "cancelled", payload: {} });
     await f.workflow.reconcile();
 
-    await f.workflow.configure(f.input);
+    await f.workflow.configure(f.input, policyOwner);
 
     vi.spyOn(f.runner, "workflowWorkspace").mockResolvedValue("environment");
 

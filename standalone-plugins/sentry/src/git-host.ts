@@ -6,7 +6,8 @@ import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
 import { publicationSchema, type Route, type Verification } from "../contract";
 import { sha as shaSchema } from "./contract-fields";
 import { execute } from "./host-execution";
-import { hasRunMarker } from "./publication-identity";
+import { publicTitle } from "./public-text";
+import { hasRunMarker, publicBody } from "./publication-identity";
 import { checkPassed } from "./repair-result-contract";
 
 const pullRequests = z.array(
@@ -21,6 +22,25 @@ const pullRequests = z.array(
     state: z.string(),
   }),
 );
+
+type PublicationTarget = {
+  runId: string;
+  repository: string;
+  branch: string;
+  baseBranch: string;
+  head: string;
+  signal?: AbortSignal;
+};
+
+export type PublishedPullRequests = z.infer<typeof pullRequests>;
+
+// Implementations own credential custody. Only the verified target and public
+// contents cross this interface. Push returns the SHA read back from the remote.
+export interface DraftPullRequestPublisher {
+  list(target: PublicationTarget): Promise<PublishedPullRequests>;
+  push(target: PublicationTarget & { path: string }): Promise<string>;
+  create(input: PublicationTarget & { title: string; body: string; draft: true }): Promise<void>;
+}
 
 const statusRollupItemSchema = z.object({
   conclusion: z.string().nullable().optional(),
@@ -47,8 +67,8 @@ const mergePullSchema = z.object({
 function assertSafeChangedFiles(files: readonly string[]) {
   for (const name of files) {
     if (
-      (/^\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
-      /(?:^|\/)(?:id_rsa|id_ed25519)$|\.(?:p12|pfx|key)$/u.test(name)
+      (/(?:^|\/)\.env(?:\.|$)/u.test(name) && !name.endsWith(".example")) ||
+      /(?:^|\/)(?:id_rsa|id_ed25519)$|\.(?:p12|pfx|key|pem)$/iu.test(name)
     ) {
       throw new Error("Sensitive file cannot be included in an automatic repair");
     }
@@ -114,7 +134,10 @@ function safeDiff(content: string) {
 }
 
 export class GitHost {
-  constructor(private signal?: AbortSignal) {}
+  constructor(
+    private signal?: AbortSignal,
+    private teamPublisher?: DraftPullRequestPublisher,
+  ) {}
 
   private async git(cwd: string, ...args: string[]) {
     const result = await execute("git", args, cwd, 60000, true, this.signal);
@@ -425,9 +448,17 @@ export class GitHost {
     runId: string;
     title: string;
     body: string;
-    draft: boolean;
+    draft?: boolean;
+    publisher?: Route["publisher"];
   }) {
-    const { path, repository, head, branch, baseBranch, runId, title, body, draft } = input;
+    const { path, repository, head, branch, baseBranch, runId } = input;
+    const app = input.publisher === "github-app" ? this.teamPublisher : undefined;
+
+    if (input.publisher === "github-app" && !app)
+      throw new Error("The GitHub App draft publisher is unavailable for this route");
+    const draft = app ? true : (input.draft ?? true);
+    const title = publicTitle(input.title);
+    const body = publicBody(input.body, runId);
     const remote = githubName(await this.git(path, "remote", "get-url", "origin"));
 
     if (remote?.toLowerCase() !== repository.toLowerCase())
@@ -457,7 +488,10 @@ export class GitHost {
       "number,url,headRefName,baseRefName,headRefOid,isDraft,body,state",
     ];
 
+    const target = { runId, repository, branch, baseBranch, head, signal: this.signal };
+
     const read = async () => {
+      if (app) return pullRequests.parse(await app.list(target));
       const result = await execute("gh", query, path, 60000, true, this.signal);
 
       if (result.exitCode !== 0) throw new Error("Cannot inspect existing pull requests");
@@ -472,16 +506,27 @@ export class GitHost {
 
     if (existing.some((item) => item.state !== "OPEN"))
       throw new Error("The existing pull request was closed; owner action is required");
-    await this.git(path, "push", "origin", head + ":refs/heads/" + branch);
 
-    const remoteHead = (
-      await this.git(path, "ls-remote", "--heads", "origin", "refs/heads/" + branch)
-    ).split(/\s/u)[0];
+    if (!app) await this.git(path, "push", "origin", head + ":refs/heads/" + branch);
+
+    const remoteHead = app
+      ? await app.push({ ...target, path })
+      : (await this.git(path, "ls-remote", "--heads", "origin", "refs/heads/" + branch)).split(
+          /\s/u,
+        )[0];
 
     if (remoteHead !== head)
       throw new Error("The remote fix ref did not match the verified commit");
 
-    if (!existing.length) {
+    if (!existing.length && app) {
+      try {
+        await app.create({ ...target, title, body, draft: true });
+      } catch {
+        // The provider may have accepted the request before the response was lost.
+        if (!(await read()).some((pr) => hasRunMarker(pr.body, runId)))
+          throw new Error("Fix branch pushed; draft PR creation needs a targeted retry");
+      }
+    } else if (!existing.length) {
       const scratch = await mkdtemp(join(tmpdir(), "omnyo-sentry-pr-"));
 
       try {
@@ -527,6 +572,7 @@ export class GitHost {
 
     if (
       !pr ||
+      pr.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${pr.number}` ||
       pr.headRefOid !== head ||
       pr.headRefName !== branch ||
       pr.baseRefName !== baseBranch ||
@@ -554,6 +600,7 @@ export class GitHost {
     runId: string,
     title: string,
     body: string,
+    publisher: Route["publisher"] = "personal",
   ) {
     const result = await this.publishPullRequest({
       path,
@@ -565,6 +612,7 @@ export class GitHost {
       title,
       body,
       draft: true,
+      publisher,
     });
 
     return publicationSchema.parse(result);
@@ -580,7 +628,8 @@ export class GitHost {
     runId: string;
     title: string;
     body: string;
-    draft: boolean;
+    draft?: boolean;
+    publisher?: Route["publisher"];
     checks: Route["checks"];
   }) {
     shaSchema.parse(input.baseSha);
@@ -720,7 +769,7 @@ export class GitHost {
         head: input.head,
         mergeCommit: null,
         prUrl: pull.url,
-        reason: `Pull request check failed: ${label}`,
+        reason: publicTitle(`Pull request check failed: ${label}`),
       };
     }
 
@@ -793,7 +842,7 @@ export class GitHost {
         head: input.head,
         mergeCommit: null,
         prUrl: pull.url,
-        reason: detail.slice(0, 400) || "Waiting for branch protection requirements",
+        reason: "Waiting for branch protection requirements",
       };
     }
 
@@ -802,7 +851,7 @@ export class GitHost {
       head: input.head,
       mergeCommit: null,
       prUrl: pull.url,
-      reason: detail.slice(0, 400) || "Pull request could not be merged",
+      reason: "Pull request could not be merged",
     };
   }
 

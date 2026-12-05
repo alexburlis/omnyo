@@ -1,3 +1,4 @@
+import { scrubPublicText } from "./public-text";
 import { isDeepStrictEqual } from "node:util";
 import type { PluginAgentConfigurationContext, PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -20,6 +21,7 @@ import {
   type WorkflowStep as Step,
 } from "./workflow-store";
 import {
+  policyPrincipalSchema,
   reviewEvidencePathPattern,
   workflowPolicyInputSchema,
   workflowPolicySchema,
@@ -305,7 +307,11 @@ export class SentryWorkflow {
     return true;
   }
 
-  async configure(raw: z.input<typeof workflowPolicyInputSchema>) {
+  async configure(
+    raw: z.input<typeof workflowPolicyInputSchema>,
+    caller: z.input<typeof policyPrincipalSchema>,
+  ) {
+    const principal = policyPrincipalSchema.parse(caller);
     const input = workflowPolicyInputSchema.parse(raw);
     const route = this.runner.store.getRoute(input.routeId);
 
@@ -351,6 +357,7 @@ export class SentryWorkflow {
     const policy = workflowPolicySchema.parse({
       ...input,
       ...machine,
+      principal,
       projectId: route.projectId,
       repository: route.githubRepository,
       repairRoutes,
@@ -464,6 +471,8 @@ export class SentryWorkflow {
         if (started >= policy.dailyLimit) break;
 
         if (incident.status !== "unresolved") continue;
+
+        if (!this.runner.store.automaticIssueAvailable(incident, true)) continue;
 
         const previousResolved = tasks
           .filter((task) => task.issueKey === incident.key && task.status === "resolved")
@@ -863,7 +872,10 @@ export class SentryWorkflow {
       try {
         await this.perform(input);
       } catch (error) {
-        const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+        const message = scrubPublicText(
+          error instanceof Error ? error.message : String(error),
+        ).slice(0, 500);
+
         this.api.log.warn(`Sentry ${input.operation} step for ${input.runId} stopped: ${message}`);
 
         if (error instanceof WorkerNotStarted) {
@@ -1242,6 +1254,9 @@ export class SentryWorkflow {
       if (!published.publication) throw new Error("Publication did not return a verified PR");
       outcome = result("published", { pr: published.publication.number });
     } else if (input.operation === "merge") {
+      if (this.runner.publicationProvider(run.route) === "github-app")
+        throw new Error("The team draft PR requires human review");
+
       if (
         !run.worktreePath ||
         !run.publication ||
@@ -1477,12 +1492,14 @@ export class SentryWorkflow {
   log(input: WorkflowInvocation & { cursor: number; limit: number }) {
     const { step } = this.knownStep(input);
 
-    const text = JSON.stringify({
-      operation: step?.invocation.operation,
-      state: step?.state,
-      reason: step?.reason,
-      observation: step?.observation,
-    });
+    const text = scrubPublicText(
+      JSON.stringify({
+        operation: step?.invocation.operation,
+        state: step?.state,
+        reason: step?.reason,
+        observation: step?.observation,
+      }),
+    );
 
     return {
       text: text.slice(input.cursor, input.cursor + input.limit),

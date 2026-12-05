@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { GitHost } from "../src/git-host";
+import {
+  GitHost,
+  type DraftPullRequestPublisher,
+  type PublishedPullRequests,
+} from "../src/git-host";
 import { renderPullRequest } from "../src/report";
 import { completionSchema } from "../contract";
 import { incident } from "./fixtures";
@@ -122,6 +126,60 @@ else if (args[1] === "create") {
           body.replace("sentry-run:run_fixture", "sentry-run:run_fixture_other"),
         ),
       ).rejects.toThrow("Publication branch or incident marker is invalid");
+      expect(JSON.parse(await readFile(state, "utf8")).requests).toBe(0);
+
+      const teamPublish = (publisher: GitHost) =>
+        publisher.publish(
+          source,
+          "fixture/example",
+          head,
+          "sentry/run_fixture",
+          "main",
+          "run_fixture",
+          "Repair for user@example.com",
+          "API_TOKEN=tok_example_123\n" + body,
+          "github-app",
+        );
+
+      await expect(teamPublish(host)).rejects.toThrow("GitHub App draft publisher is unavailable");
+      const teamPulls: PublishedPullRequests = [];
+      let title = "";
+
+      const publisher: DraftPullRequestPublisher = {
+        list: async () => teamPulls,
+        push: async (target) => {
+          expect(target).toMatchObject({
+            repository: "fixture/example",
+            head,
+            branch: "sentry/run_fixture",
+          });
+
+          return head;
+        },
+        create: async (request) => {
+          title = request.title;
+          expect(request.body).not.toContain("tok_example_123");
+          expect(request.body).toContain("sentry-run:run_fixture");
+          expect(request.draft).toBe(true);
+          teamPulls.push({
+            number: 9,
+            url: "https://github.com/fixture/example/pull/9",
+            headRefName: request.branch,
+            baseRefName: request.baseBranch,
+            headRefOid: request.head,
+            isDraft: request.draft,
+            state: "OPEN",
+            body: request.body,
+          });
+          throw new Error("Lost create response");
+        },
+      };
+
+      const teamHost = new GitHost(undefined, publisher);
+      await expect(teamPublish(teamHost)).resolves.toMatchObject({ number: 9, draft: true });
+      await expect(teamPublish(teamHost)).resolves.toMatchObject({ number: 9, draft: true });
+      expect(title).not.toContain("user@example.com");
+      expect(teamPulls).toHaveLength(1);
       expect(JSON.parse(await readFile(state, "utf8")).requests).toBe(0);
 
       const first = await host.publish(

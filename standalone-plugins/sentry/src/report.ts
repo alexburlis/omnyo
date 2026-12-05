@@ -1,4 +1,5 @@
 import type { Completion, Incident, Route, Verification } from "../contract";
+import { scrubPublicText } from "./public-text";
 import { runMarker } from "./publication-identity";
 import { assertRequiredChecks } from "./repair-result-contract";
 
@@ -57,8 +58,6 @@ export function renderPullRequest(
           " — " +
           (finding?.summary ?? "No per-issue result was supplied"),
       );
-
-      if (finding?.evidence.length) lines.push("  Evidence: " + finding.evidence.join(", "));
     }
   }
 
@@ -68,7 +67,6 @@ export function renderPullRequest(
       "Reproduction: " + proposal.reproduction.command,
       "Before: " + proposal.reproduction.before,
       "After: " + proposal.reproduction.after,
-      "Evidence files: " + proposal.reproduction.evidence.join(", "),
     );
 
   if (proposal.checks.length)
@@ -79,7 +77,9 @@ export function renderPullRequest(
 
   if (proposal.limitations.length)
     lines.push("", "Limits:", ...proposal.limitations.map((value) => "- " + value));
-  lines.push("", "sentry-incident:" + incident.key, runMarker(runId), "", "> AGENT GENERATED", "");
+  lines.push("", "sentry-incident:" + incident.key);
 
-  return lines.join("\n");
+  return [scrubPublicText(lines.join("\n")), runMarker(runId), "", "> AGENT GENERATED", ""].join(
+    "\n",
+  );
 }

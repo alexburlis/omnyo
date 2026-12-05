@@ -32,6 +32,7 @@ export const migrationStatements = [
   `CREATE TABLE IF NOT EXISTS sm_retirements (attempt_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, entry_id TEXT NOT NULL, due_at INTEGER NOT NULL, created_at INTEGER NOT NULL, byte_count INTEGER NOT NULL, document TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS sm_retirements_entry ON sm_retirements(entry_id)`,
   `CREATE INDEX IF NOT EXISTS sm_retirements_instance ON sm_retirements(instance_id,created_at)`,
+  `CREATE INDEX IF NOT EXISTS sm_retirements_accounting ON sm_retirements(instance_id,created_at,due_at,byte_count)`,
   `CREATE INDEX IF NOT EXISTS sm_retirements_due ON sm_retirements(due_at,attempt_id)`,
   `CREATE TABLE IF NOT EXISTS sm_attention (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, entry_id TEXT NOT NULL, resolved_at INTEGER, document TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS sm_attention_entry ON sm_attention(entry_id,resolved_at)`,
@@ -104,8 +105,10 @@ export interface SqliteDocumentRow {
   document: string;
 }
 
+const documentRowSchema = z.object({ document: z.string() }).optional();
+
 export function row<T, Input>(schema: z.ZodType<T>, value: Input): T | null {
-  const source = z.object({ document: z.string() }).optional().parse(value);
+  const source = documentRowSchema.parse(value);
 
   if (!source) return null;
 

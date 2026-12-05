@@ -4,7 +4,12 @@ Investigate Sentry errors in local Omnyo chats and deliver verified, independent
 as pull requests. You choose the model for single issues, for project-wide Solve all and for the
 review; the defaults are GPT-6.1 Sol Max, Ultra and Max.
 
-The plugin watches explicitly selected Sentry routes every five minutes. The issue inbox and icon badge
+The plugin watches explicitly selected Sentry routes every fifteen minutes by default, configurable
+with `discoveryIntervalMs` in plugin settings. Both background discovery paths use the same durable
+per-route scan watermark. Manual refresh and signed webhooks check immediately; receipt and control
+reconciliation continues every minute. Empty checks start no agents. Auto-Solve uses its State
+Machines watch schedule: new machines default to fifteen minutes, while existing machines retain
+their configured schedule and immediate webhook/manual checks without a migration. The issue inbox and icon badge
 show open error and fatal issues. Solvers start manually by default, with one visible Omnyo
 investigation at a time in the route's exact project and repository. Each investigation receives a
 linked Git worktree, existing repository instructions and a structured completion tool. The tool

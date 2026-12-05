@@ -131,6 +131,89 @@ function setupDelegation(allowed = true) {
 }
 
 describe("Sentry Auto-Solve template", () => {
+  it.each([undefined, 120_000])(
+    "uses its configured timer as the discovery authority (%s), with immediate event wakeups",
+    async (checkEveryMs) => {
+      const f = setup();
+
+      try {
+        const input: Parameters<typeof f.service.createMachine>[0] = {
+          projectId: "project",
+          name: "Cadence fixture",
+          template: "sentry-auto-solve",
+          environmentId: "environment",
+          defaultExecution: DEFAULT_EXECUTION,
+          requestId: "create-cadence",
+        };
+
+        if (checkEveryMs !== undefined) input.checkEveryMs = checkEveryMs;
+        const machine = f.service.createMachine(input);
+
+        const version = f.service.publishVersion({
+          machineId: machine.machineId,
+          expectedRevision: 0,
+          requestId: "publish-cadence",
+        });
+
+        const instance = await f.service.startInstance({
+          machineId: machine.machineId,
+          versionId: version.versionId,
+          environmentId: "environment",
+          home: { kind: "none" },
+          requestId: "start-cadence",
+        });
+
+        const tick = async () => {
+          await f.service.tick();
+          await f.service.tick();
+        };
+
+        const finishEmptyCheck = async () => {
+          const invocation = f.adapter.starts.at(-1);
+
+          if (!invocation) throw new Error("Expected a deterministic discovery command");
+          expect(invocation.state.id).toBe("check-issues");
+          expect(invocation.state.kind).toBe("command");
+          f.adapter.settle(invocation, {
+            status: "quiescent",
+            confirmedLive: false,
+            result: { type: "result", outcome: "no-issues", payload: {} },
+          });
+          f.advance(35_000);
+          await tick();
+          expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
+            "watch",
+          );
+        };
+
+        await tick();
+        await finishEmptyCheck();
+        const starts = f.adapter.starts.length;
+        f.advance((checkEveryMs ?? 900_000) - 1);
+        await tick();
+        expect(f.adapter.starts).toHaveLength(starts);
+        f.advance(1);
+        await tick();
+        expect(f.adapter.starts).toHaveLength(starts + 1);
+        await finishEmptyCheck();
+
+        for (const eventType of ["sentry.check-now", "sentry.issue-received"]) {
+          const before = f.adapter.starts.length;
+          signal(f.service, instance.instanceId, eventType, eventType);
+          await tick();
+          expect(f.adapter.starts).toHaveLength(before + 1);
+          await finishEmptyCheck();
+        }
+
+        expect(f.adapter.starts.every((invocation) => invocation.state.kind === "command")).toBe(
+          true,
+        );
+      } finally {
+        f.database.close();
+      }
+    },
+  );
+
   it("compiles and validates with zero errors and zero warnings", () => {
     const draft = makeAutoSolveDraft();
     const compiled = compileDraft(draft);

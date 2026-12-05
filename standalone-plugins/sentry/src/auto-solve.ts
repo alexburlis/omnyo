@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import type { Route } from "../contract";
+import { inboxPageSize, type Incident, type Route } from "../contract";
 import { SentryClient } from "./intake";
-import { hasRunMarker, runMarker } from "./publication-identity";
+import { incidentRevisionSchema } from "./incident-lifecycle";
+import { publicTitle, scrubPublicText } from "./public-text";
+import { runMarker } from "./publication-identity";
 import type { SentryRunner } from "./runner";
 import {
   autoSolveDeliveryModeSchema,
@@ -35,6 +37,8 @@ const attemptPayloadSchema = z
     lastOutcome: z.string().default(""),
     prNumber: z.number().int().nonnegative().default(0),
     prUrl: z.string().default(""),
+    issueRevision: incidentRevisionSchema.nullable().default(null),
+    fixAvailableAt: z.iso.datetime({ offset: true }).nullable().default(null),
   })
   .passthrough();
 
@@ -154,6 +158,10 @@ type RpcInput = Parameters<PluginApi["sdk"]["plugins"]["callRpc"]>[0]["input"];
 
 export class SentryAutoSolve {
   private readonly db;
+  private readonly inFlightSteps = new Map<
+    string,
+    { invocation: AutoSolveInvocation; work: Promise<Observation> }
+  >();
 
   constructor(
     private readonly api: PluginApi,
@@ -215,10 +223,10 @@ export class SentryAutoSolve {
       if (config.deliveryMode === "local") return { allowed: false };
       const activeRouteId = stringField.parse(invocation.context.activeRouteId);
       const repoFromCtx = stringField.parse(invocation.context.githubRepository);
-      const route = routes.find((item) => item.id === activeRouteId) ?? routes[0];
-      const repo = repoFromCtx || route?.githubRepository || "";
+      const route = routes.find((item) => item.id === activeRouteId);
+      const repo = route?.githubRepository;
 
-      if (!repo) return { allowed: false };
+      if (!repo || (repoFromCtx && repoFromCtx !== repo)) return { allowed: false };
 
       return {
         allowed: true,
@@ -231,6 +239,16 @@ export class SentryAutoSolve {
       if (config.deliveryMode !== "pr-auto-merge") return { allowed: false };
       const prNumber = intField.parse(invocation.context.prNumber);
       const repo = stringField.parse(invocation.context.githubRepository);
+
+      if (
+        !routes.some(
+          (route) =>
+            route.id === invocation.context.activeRouteId &&
+            route.githubRepository === repo &&
+            this.runner.publicationProvider(route) !== "github-app",
+        )
+      )
+        return { allowed: false };
 
       if (prNumber <= 0 || !repo) return { allowed: false };
 
@@ -272,7 +290,7 @@ export class SentryAutoSolve {
         invocation.operation,
         observation.status,
         JSON.stringify(observation),
-        log,
+        scrubPublicText(log),
         new Date().toISOString(),
       );
 
@@ -281,12 +299,24 @@ export class SentryAutoSolve {
 
   private savedStep(invocation: AutoSolveInvocation) {
     const row = this.db
-      .prepare("SELECT payload, log FROM auto_solve_steps WHERE attempt_id=?")
+      .prepare(
+        "SELECT payload, log, instance_id, operation FROM auto_solve_steps WHERE attempt_id=?",
+      )
       .get(invocation.attemptId);
 
     if (!row) return null;
 
-    const parsed = z.object({ payload: z.string(), log: z.string() }).parse(row);
+    const parsed = z
+      .object({
+        payload: z.string(),
+        log: z.string(),
+        instance_id: z.string(),
+        operation: z.string(),
+      })
+      .parse(row);
+
+    if (parsed.instance_id !== invocation.instanceId || parsed.operation !== invocation.operation)
+      throw new Error("Attempt belongs to a different workflow step");
 
     return {
       observation: workflowObservationSchema.parse(JSON.parse(parsed.payload)),
@@ -295,6 +325,29 @@ export class SentryAutoSolve {
   }
 
   async start(invocation: AutoSolveInvocation): Promise<Observation> {
+    const active = this.inFlightSteps.get(invocation.attemptId);
+
+    if (active) {
+      if (
+        active.invocation.instanceId !== invocation.instanceId ||
+        active.invocation.operation !== invocation.operation
+      )
+        throw new Error("Attempt belongs to a different workflow step");
+
+      return active.work;
+    }
+
+    const work = this.performStart(invocation);
+    this.inFlightSteps.set(invocation.attemptId, { invocation, work });
+
+    try {
+      return await work;
+    } finally {
+      this.inFlightSteps.delete(invocation.attemptId);
+    }
+  }
+
+  private async performStart(invocation: AutoSolveInvocation): Promise<Observation> {
     const existing = this.savedStep(invocation);
 
     if (existing) return existing.observation;
@@ -318,7 +371,7 @@ export class SentryAutoSolve {
           return finish(await this.runCleanup(invocation, logs));
       }
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = scrubPublicText(error instanceof Error ? error.message : String(error));
       logs.push(`Error: ${reason}`);
 
       return finish(stepFailed(reason.slice(0, 500)));
@@ -355,7 +408,7 @@ export class SentryAutoSolve {
 
   log(invocation: AutoSolveInvocation, cursor: number, limit: number) {
     const existing = this.savedStep(invocation);
-    const full = existing?.log ?? "";
+    const full = scrubPublicText(existing?.log ?? "");
     const text = full.slice(cursor, cursor + limit);
     const nextCursor = cursor + text.length;
 
@@ -406,59 +459,44 @@ export class SentryAutoSolve {
       routes.map((item) => item.id),
     );
 
-    const cutoffIso = new Date(Date.now() - 86_400_000).toISOString();
+    const eligible: Incident[] = [];
 
-    const attemptedRows = z
-      .array(z.object({ issue_key: z.string(), state: z.string(), updated_at: z.string() }))
-      .parse(
-        this.db
-          .prepare(
-            "SELECT issue_key, state, updated_at FROM auto_solve_attempts WHERE instance_id=?",
-          )
-          .all(invocation.instanceId),
+    for (let offset = 0; ; offset += inboxPageSize) {
+      const page = this.runner.store.listInbox({
+        projectId: invocation.projectId,
+        routeId: config.routeId || null,
+        search: "",
+        severity: "",
+        sort: "recent",
+        offset,
+      });
+
+      eligible.push(
+        ...page.incidents.filter((incident) => {
+          if (!routes.some((route) => incident.matchedRouteIds.includes(route.id))) return false;
+
+          if (!this.runner.store.automaticIssueAvailable(incident)) return false;
+
+          if (config.severityFilter === "fatal") return incident.level === "fatal";
+
+          if (config.severityFilter === "error")
+            return incident.level === "error" || incident.level === "fatal";
+
+          return true;
+        }),
       );
 
-    const excludedKeys = new Set(
-      attemptedRows
-        .filter(
-          (row) =>
-            row.state === "active" ||
-            row.state === "completed" ||
-            row.state === "skipped" ||
-            (row.state === "failed" && row.updated_at > cutoffIso),
-        )
-        .map((row) => row.issue_key),
-    );
+      if (offset + inboxPageSize >= page.total) break;
+    }
 
-    const page = this.runner.store.listInbox({
-      projectId: invocation.projectId,
-      routeId: config.routeId || null,
-      search: "",
-      severity: "",
-      sort: "recent",
-      offset: 0,
+    eligible.sort((a, b) => {
+      const aFatal = a.level === "fatal" ? 1 : 0;
+      const bFatal = b.level === "fatal" ? 1 : 0;
+
+      if (aFatal !== bFatal) return bFatal - aFatal;
+
+      return Date.parse(b.lastSeen) - Date.parse(a.lastSeen);
     });
-
-    const eligible = page.incidents
-      .filter((incident) => {
-        if (excludedKeys.has(incident.key)) return false;
-
-        if (config.severityFilter === "fatal") return incident.level === "fatal";
-
-        if (config.severityFilter === "error") {
-          return incident.level === "error" || incident.level === "fatal";
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        const aFatal = a.level === "fatal" ? 1 : 0;
-        const bFatal = b.level === "fatal" ? 1 : 0;
-
-        if (aFatal !== bFatal) return bFatal - aFatal;
-
-        return b.lastSeen.localeCompare(a.lastSeen);
-      });
 
     const candidate = eligible[0];
 
@@ -468,7 +506,9 @@ export class SentryAutoSolve {
       return stepResult("no-issues");
     }
 
-    const route = routes.find((item) => candidate.matchedRouteIds.includes(item.id)) ?? routes[0]!;
+    const route = routes.find((item) => candidate.matchedRouteIds.includes(item.id));
+
+    if (!route) return stepFailed("The incident has no matching enabled route");
 
     if (config.deliveryMode !== "local" && !route.githubRepository) {
       return stepFailed(
@@ -476,8 +516,54 @@ export class SentryAutoSolve {
       );
     }
 
+    const runId = "asrun_" + randomUUID().replaceAll("-", "");
+    const now = new Date().toISOString();
+
+    const reserved = this.db.transaction(() => {
+      const currentRoute = this.runner.store.getRoute(route.id);
+
+      if (!currentRoute.enabled || currentRoute.version !== route.version) return false;
+
+      if (!this.runner.store.automaticIssueAvailable(candidate)) return false;
+
+      const used = z
+        .object({ count: z.number() })
+        .parse(
+          this.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM auto_solve_attempts WHERE instance_id=? AND day=?",
+            )
+            .get(invocation.instanceId, day),
+        ).count;
+
+      if (used >= config.dailyLimit) return false;
+
+      this.db.prepare("INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)").run(
+        runId,
+        invocation.instanceId,
+        invocation.projectId,
+        route.id,
+        candidate.key,
+        day,
+        "active",
+        JSON.stringify({
+          shortId: candidate.shortId,
+          issueUrl: candidate.url,
+          issueRevision: incidentRevisionSchema.parse(candidate),
+          routeVersion: route.version,
+          deliveryMode: config.deliveryMode,
+          lastOutcome: "preparing",
+        }),
+        now,
+        now,
+      );
+
+      return true;
+    })();
+
+    if (!reserved) return stepResult("no-issues");
+
     const client = new SentryClient(conn.apiOrigin, conn.apiToken, this.transport);
-    const issueSummary = await client.latestEventSummary(route, candidate.id);
     const configuredTarget = config.targetBranch.trim();
 
     const inspectRef = configuredTarget
@@ -490,17 +576,32 @@ export class SentryAutoSolve {
 
     const baseBranch = inspectRef.replace(/^(?:origin\/|refs\/heads\/)/u, "");
 
-    const repo = await this.runner.host.call(
-      "inspectRepository",
-      {
-        repositoryPath: route.repositoryPath,
-        baseRef: inspectRef,
-        expectedRepository: route.githubRepository,
-      },
-      { hostId: route.hostId, timeoutMs: 60_000 },
-    );
+    let prepared;
 
-    const runId = "asrun_" + randomUUID().replaceAll("-", "");
+    try {
+      prepared = await Promise.all([
+        client.latestEventSummary(route, candidate.id),
+        this.runner.host.call(
+          "inspectRepository",
+          {
+            repositoryPath: route.repositoryPath,
+            baseRef: inspectRef,
+            expectedRepository: route.githubRepository,
+          },
+          { hostId: route.hostId, timeoutMs: 60_000 },
+        ),
+        this.runner.host.call(
+          "worktreePath",
+          { pathKey: runId },
+          { hostId: route.hostId, timeoutMs: 30_000 },
+        ),
+      ]);
+    } catch (error) {
+      this.updateAttempt(runId, "failed", { lastOutcome: "preflight-failed" });
+      throw error;
+    }
+
+    const [issueSummary, repo, wt] = prepared;
 
     const slug =
       candidate.shortId
@@ -511,11 +612,12 @@ export class SentryAutoSolve {
 
     const branch = `sentry/auto-${slug}-${runId.slice(-6)}`;
 
-    const wt = await this.runner.host.call(
-      "worktreePath",
-      { pathKey: runId },
-      { hostId: route.hostId, timeoutMs: 30_000 },
-    );
+    this.updateAttempt(runId, "active", {
+      worktreePath: wt.path,
+      branch,
+      baseBranch,
+      baseSha: repo.baseSha,
+    });
 
     const createdWt = await this.runner.host.call(
       "createWorktree",
@@ -529,11 +631,7 @@ export class SentryAutoSolve {
       { hostId: route.hostId, timeoutMs: 60_000 },
     );
 
-    const now = new Date().toISOString();
-
-    const storedPayload = {
-      shortId: candidate.shortId,
-      issueUrl: candidate.url,
+    this.updateAttempt(runId, "active", {
       worktreePath: createdWt.path,
       branch: createdWt.branch,
       baseBranch,
@@ -541,22 +639,7 @@ export class SentryAutoSolve {
       lastOutcome: "investigating",
       prNumber: 0,
       prUrl: "",
-    };
-
-    this.db
-      .prepare("INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .run(
-        runId,
-        invocation.instanceId,
-        invocation.projectId,
-        route.id,
-        candidate.key,
-        day,
-        "active",
-        JSON.stringify(storedPayload),
-        now,
-        now,
-      );
+    });
 
     logs.push(`Selected ${candidate.shortId} on route ${route.name} -> worktree ${createdWt.path}`);
 
@@ -587,13 +670,35 @@ export class SentryAutoSolve {
     }
   }
 
+  private publicationAttempt(invocation: AutoSolveInvocation, runId: string, route: Route) {
+    const row = this.db
+      .prepare(
+        "SELECT payload FROM auto_solve_attempts WHERE id=? AND instance_id=? AND project_id=? AND route_id=? AND state='active'",
+      )
+      .get(runId, invocation.instanceId, invocation.projectId, route.id);
+
+    if (!row) throw new Error("The workflow does not own an active publication attempt");
+
+    const attempt = attemptPayloadSchema.parse(
+      JSON.parse(z.object({ payload: z.string() }).parse(row).payload),
+    );
+
+    if (
+      attempt.worktreePath !== invocation.context.worktreePath ||
+      attempt.branch !== invocation.context.branch ||
+      attempt.baseBranch !== invocation.context.baseBranch ||
+      (attempt.routeVersion !== undefined && attempt.routeVersion !== route.version)
+    )
+      throw new Error("The publication target differs from the owned attempt");
+
+    return attempt;
+  }
+
   private async runCreatePr(invocation: AutoSolveInvocation, logs: string[]): Promise<Observation> {
     const config = readConfig(invocation.context);
     const runId = stringField.parse(invocation.context.runId);
     const activeRouteId = stringField.parse(invocation.context.activeRouteId);
-    const shortId = stringField.parse(invocation.context.shortId);
     const issueTitle = stringField.parse(invocation.context.issueTitle);
-    const issueUrl = stringField.parse(invocation.context.issueUrl);
     const worktreePath = stringField.parse(invocation.context.worktreePath);
     const branch = stringField.parse(invocation.context.branch);
     const baseBranch = stringField.parse(invocation.context.baseBranch);
@@ -608,11 +713,28 @@ export class SentryAutoSolve {
     const githubRepoCtx = stringField.parse(invocation.context.githubRepository);
 
     const route = this.runner.store.getRoute(activeRouteId);
-    const repository = githubRepoCtx || route.githubRepository;
 
-    if (!repository) return stepFailed("GitHub repository is required to open a PR");
+    if (
+      !route.enabled ||
+      route.projectId !== invocation.projectId ||
+      (githubRepoCtx && githubRepoCtx !== route.githubRepository)
+    )
+      return stepFailed("The configured publication route has changed");
+    const repository = route.githubRepository;
 
-    const title = `fix(${shortId}): ${issueTitle || "Resolve Sentry issue"}`.slice(0, 190);
+    if (!repository || config.deliveryMode === "local")
+      return stepFailed("PR delivery is not enabled");
+
+    const attempt = this.publicationAttempt(invocation, runId, route);
+
+    if (
+      attempt.baseSha !== baseSha ||
+      (attempt.deliveryMode !== undefined && attempt.deliveryMode !== config.deliveryMode)
+    )
+      return stepFailed("Publication differs from the admitted revision or delivery policy");
+
+    const { shortId, issueUrl } = attempt;
+    const title = publicTitle(`fix(${shortId}): ${issueTitle || "Resolve Sentry issue"}`);
 
     const reproSection = reproCommand
       ? reproCommand.includes("\n") || reproCommand.includes("`")
@@ -628,14 +750,14 @@ export class SentryAutoSolve {
       fixSummary ? `### Fix summary\n${fixSummary}` : "",
       verificationReport ? `### Before / after verification\n${verificationReport}` : "",
       reviewSummary ? `### Independent review\n${reviewSummary}` : "",
-      runMarker(runId),
     ]
       .filter(Boolean)
       .join("\n\n");
 
-    const body = hasRunMarker(rawBody, runId) ? rawBody : `${rawBody}\n\n${runMarker(runId)}`;
+    const body = `${scrubPublicText(rawBody)}\n\n${runMarker(runId)}`;
 
-    const draft = config.deliveryMode === "draft-pr";
+    const draft =
+      this.runner.publicationProvider(route) === "github-app" || config.deliveryMode === "draft-pr";
 
     const published = await this.runner.host.call(
       "autoSolvePublish",
@@ -650,6 +772,7 @@ export class SentryAutoSolve {
         title,
         body,
         draft,
+        publisher: this.runner.publicationProvider(route),
         checks: route.checks,
       },
       { hostId: route.hostId, timeoutMs: 300_000 },
@@ -657,6 +780,8 @@ export class SentryAutoSolve {
 
     this.updateAttempt(runId, "active", {
       prNumber: published.number,
+      prHead: published.head,
+      fixAvailableAt: attempt.fixAvailableAt ?? new Date().toISOString(),
       prUrl: published.url,
       lastOutcome: "pr-created",
     });
@@ -695,14 +820,14 @@ export class SentryAutoSolve {
 
     const receipt = await this.runner.notify(
       `sentry-autosolve-pr-${runId}`,
-      notifyTitle,
-      notifyBody,
+      publicTitle(notifyTitle),
+      scrubPublicText(notifyBody),
       noticeOptions,
     );
 
     if (receipt)
       logs.push(
-        `Sent Omnyo push notification (${receipt.status}, targets=${receipt.acceptedTargetCount}, id=${receipt.id})`,
+        `Sent Omnyo push notification (${receipt.status}, target count ${receipt.acceptedTargetCount})`,
       );
     else logs.push("Push notification route unavailable; PR status is retained");
 
@@ -725,9 +850,30 @@ export class SentryAutoSolve {
     const githubRepoCtx = stringField.parse(invocation.context.githubRepository);
 
     const route = this.runner.store.getRoute(activeRouteId);
-    const repository = githubRepoCtx || route.githubRepository;
 
-    if (!repository) return stepFailed("GitHub repository is required to auto-merge PR");
+    if (
+      !route.enabled ||
+      route.projectId !== invocation.projectId ||
+      (githubRepoCtx && githubRepoCtx !== route.githubRepository)
+    )
+      return stepFailed("The configured publication route has changed");
+    const repository = route.githubRepository;
+
+    if (
+      !repository ||
+      this.runner.publicationProvider(route) === "github-app" ||
+      config.deliveryMode !== "pr-auto-merge"
+    )
+      return stepFailed("Automatic merge is not authorized for this publisher");
+
+    const attempt = this.publicationAttempt(invocation, runId, route);
+
+    if (
+      attempt.prNumber !== prNumber ||
+      (attempt.prHead !== undefined && attempt.prHead !== headSha) ||
+      (attempt.deliveryMode !== undefined && attempt.deliveryMode !== config.deliveryMode)
+    )
+      return stepFailed("Merge differs from the admitted pull request or delivery policy");
 
     const merged = await this.runner.host.call(
       "autoSolveMerge",
@@ -816,6 +962,33 @@ export class SentryAutoSolve {
     const branch = stringField.parse(invocation.context.branch);
     const lastOutcome = stringField.parse(invocation.context.lastOutcome);
     const prUrl = stringField.parse(invocation.context.prUrl);
+
+    if (runId) {
+      const row = this.db
+        .prepare(
+          "SELECT state,payload,route_id FROM auto_solve_attempts WHERE id=? AND instance_id=? AND project_id=?",
+        )
+        .get(runId, invocation.instanceId, invocation.projectId);
+
+      if (!row) return stepFailed("The workflow does not own this cleanup attempt");
+
+      const owned = z
+        .object({ state: z.string(), payload: z.string(), route_id: z.string() })
+        .parse(row);
+
+      const payload = attemptPayloadSchema.parse(JSON.parse(owned.payload));
+
+      if (
+        (activeRouteId && activeRouteId !== owned.route_id) ||
+        (worktreePath && worktreePath !== payload.worktreePath) ||
+        (branch && branch !== payload.branch)
+      )
+        return stepFailed("The cleanup target differs from the owned attempt");
+
+      if (owned.state !== "active") return stepResult("cleaned");
+    } else if (worktreePath || branch) {
+      return stepFailed("Cleanup requires an owned attempt");
+    }
 
     const succeeded = ["fixed", "pr-created", "merged"].includes(lastOutcome);
     const skipped = ["not-reproducible", "not-actionable", "cannot-fix"].includes(lastOutcome);

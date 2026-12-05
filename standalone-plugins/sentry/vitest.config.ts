@@ -18,6 +18,7 @@ export default defineConfig({
             "tests/monitoring.test.ts",
             "tests/publication.test.ts",
             "tests/server.test.ts",
+            "tests/discovery.test.ts",
             "tests/lifecycle.integration.test.ts",
             "tests/interrupted-solvers.integration.test.ts",
             "tests/submission-authority.integration.test.ts",

@@ -1,12 +1,10 @@
+import { createOwnerHost, withOwnerCalls } from "./owner-host.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import {
-  createFakePluginHost,
-  makePluginAgentConfigurationContext,
-} from "@omnyo/plugin-sdk/testing";
+import { makePluginAgentConfigurationContext } from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { createSentryPlugin } from "../server.ts";
 import { SentryStore } from "../src/store.ts";
@@ -95,7 +93,7 @@ try {
     );
   });
 
-  host = createFakePluginHost({
+  host = createOwnerHost({
     pluginId: "sentry",
     agentSkillIds: ["sentry", "solve-sentry-issues"],
     settings: { apiToken: "fixture-non-secret" },
@@ -103,6 +101,7 @@ try {
     sdk: {
       projects: { list: () => [project] },
       providers: {
+        list: () => [{ id: "codex", capabilities: { interactiveOnly: false } }],
         models: () => ({
           models: [
             {
@@ -229,7 +228,7 @@ try {
   const batch = await host.harness.behavior.callRpc("projects.solveAll", { projectId: "proj_app" });
   await host.harness.behavior.runSchedule("sync");
   assert.deepEqual(ownershipConflicts, [], "coordinator must not claim the project checkout");
-  assert.equal(modelInputs.length, 1);
+  assert.equal(modelInputs.length, 1, store.getBatch(batch.id).reason);
   let current = store.getBatch(batch.id);
   assert.equal(current.threadId, "thr_journey_1");
   assert.equal(current.incidents.length, 4);
@@ -315,7 +314,7 @@ try {
   turnHistory.completedTurn("thr_journey_1");
   threads.get("thr_journey_1").status = "idle";
   threads.get("thr_journey_2").status = "idle";
-  host = await host.harness.lifecycle.reload(factory);
+  host = withOwnerCalls(await host.harness.lifecycle.reload(factory));
   store = new SentryStore(host.api.storage);
   const service = host.harness.behavior.runService("reconcile");
   await host.harness.behavior.runSchedule("sync");

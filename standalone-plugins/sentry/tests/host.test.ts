@@ -127,8 +127,9 @@ describe("repository resource and verification boundary", () => {
     const path = join(f.root, "auto-worktree");
     await host.createWorktree(f.source, path, "sentry/auto-fix", info.baseSha);
 
-    await writeFile(join(path, ".env"), "SECRET=value\n");
-    git(path, "add", ".env");
+    await mkdir(join(path, "config"));
+    await writeFile(join(path, "config", ".env"), "EXAMPLE_SETTING=example\n");
+    git(path, "add", "config/.env");
     git(
       path,
       "-c",

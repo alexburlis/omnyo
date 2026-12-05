@@ -1,15 +1,20 @@
+import { createOwnerHost } from "./owner-host";
 import { createHmac } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
-import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
 import { rpcContract } from "../contract";
 import { createSentryPlugin } from "../server";
 import { hasRunMarker } from "../src/publication-identity";
-import { route, sentryIssue } from "./fixtures";
+import { SentryAutoSolve } from "../src/auto-solve";
+import { SentryRunner } from "../src/runner";
+import { incident, projects, route, sentryIssue } from "./fixtures";
 
 const hosts: FakePluginHost[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
+
   for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
 });
 
@@ -53,11 +58,322 @@ function makeInvocation(
   };
 }
 
+async function dedupFixture(worktreeFailure = false) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  let current = incident();
+  let observed = [current];
+  const hostCalls: string[] = [];
+
+  const host = createOwnerHost({
+    pluginId: "sentry",
+    sdk: { providers: { models: () => ({ models: [] }) }, projects },
+    experimental_callHostRpc: (request) => {
+      hostCalls.push(request.method);
+
+      if (request.method === "inspectRepository")
+        return {
+          repositoryPath: baseRoute.repositoryPath,
+          commonDirectory: "/projects/umbrella/.git",
+          baseSha: "a".repeat(40),
+          branch: "main",
+          remoteUrl: "acme/app",
+          dirtyPaths: [],
+        };
+
+      if (request.method === "worktreePath") return { path: "/tmp/fixture-auto-solve" };
+
+      if (request.method === "createWorktree") {
+        if (worktreeFailure) throw new Error("Worktree creation result is uncertain");
+        const input = z.object({ branch: z.string() }).parse(request.input);
+
+        return { path: "/tmp/fixture-auto-solve", branch: input.branch, baseSha: "a".repeat(40) };
+      }
+
+      if (request.method === "autoSolvePublish") {
+        const input = z.object({ branch: z.string() }).parse(request.input);
+
+        return {
+          url: "https://github.com/acme/app/pull/12",
+          number: 12,
+          head: "b".repeat(40),
+          branch: input.branch,
+          baseBranch: "main",
+          draft: true,
+        };
+      }
+
+      throw new Error(`Unexpected host call: ${request.method}`);
+    },
+  });
+
+  hosts.push(host);
+
+  const transport: typeof fetch = async (input) =>
+    Response.json(
+      new URL(String(input)).pathname.endsWith("/issues/")
+        ? observed.map((item) => ({
+            ...sentryIssue(item.id),
+            lastSeen: item.lastSeen,
+            substatus: item.substatus,
+            status: item.status,
+          }))
+        : {},
+    );
+
+  const connection = async () => ({
+    apiOrigin: "https://sentry.example.test",
+    apiToken: "fixture",
+  });
+
+  const runner = new SentryRunner(host.api, connection, transport);
+  const saved = runner.store.saveRoute(baseRoute);
+  const auto = new SentryAutoSolve(host.api, runner, connection, transport);
+  let sequence = 0;
+
+  const check = (instanceId = "ins_1") =>
+    auto.start({
+      ...makeInvocation("check-issues", { discoveryIntervalMs: 900_000 }, `check_${++sequence}`),
+      instanceId,
+    });
+
+  const observe = (patch: Partial<typeof current>) => {
+    current = { ...current, ...patch };
+    observed = [current];
+    runner.store.acceptPage(saved, [current], null, new Date().toISOString());
+  };
+
+  const observeAll = (items: typeof observed) => {
+    observed = items;
+    runner.store.acceptPage(saved, items, null, new Date().toISOString());
+  };
+
+  return { auto, check, observe, observeAll, runner, hostCalls };
+}
+
+describe("automatic issue lifecycle ownership", () => {
+  it.each(["fixed", "pr-created", "not-actionable"])(
+    "deduplicates unchanged %s work across instances and reopens regressions once",
+    async (lastOutcome) => {
+      const f = await dedupFixture();
+      const first = await f.check();
+      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+      await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome }));
+      expect((await f.check("ins_other")).result).toMatchObject({ outcome: "no-issues" });
+      f.observe({ substatus: "regressed" });
+      expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+      expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    },
+  );
+
+  it("reopens a later occurrence after the prior fix even when regressed substatus is unchanged", async () => {
+    const f = await dedupFixture();
+    f.observe({ substatus: "regressed" });
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
+    f.observe({ lastSeen: "2026-12-01T11:59:59Z" });
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    f.observe({ lastSeen: "2026-12-02T11:59:59Z" });
+    expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+  });
+
+  it("reserves one owner before asynchronous worktree preparation across concurrent instances", async () => {
+    const f = await dedupFixture();
+    const results = await Promise.all([f.check(), f.check("ins_other")]);
+    expect(results.map((result) => result.result?.outcome).sort()).toEqual([
+      "issue-found",
+      "no-issues",
+    ]);
+    expect(f.hostCalls.filter((method) => method === "createWorktree")).toHaveLength(1);
+  });
+
+  it("coalesces native queued work and Auto-Solve without another worktree", async () => {
+    const f = await dedupFixture();
+    const run = f.runner.store.enqueue(incident(), baseRoute);
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    expect(f.runner.store.listRuns().map((item) => item.id)).toEqual([run.id]);
+  });
+
+  it.each(["local-ready", "pr-open"] as const)(
+    "reopens native %s work only after a new regression or a post-fix occurrence",
+    async (state) => {
+      const f = await dedupFixture();
+      const run = f.runner.store.enqueue(incident(), baseRoute);
+      f.runner.store.updateRun(run.id, { state });
+      expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+      f.observe({ lastSeen: "2026-12-01T11:59:59Z" });
+      expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+      vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+      f.observe({ lastSeen: "2026-12-02T11:59:59Z" });
+      expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+    },
+  );
+
+  it("preserves the durable owner when worktree creation has an uncertain result", async () => {
+    const f = await dedupFixture(true);
+    expect((await f.check()).result).toMatchObject({ type: "failed" });
+    expect((await f.check("ins_other")).result).toMatchObject({ outcome: "no-issues" });
+    expect(f.hostCalls.filter((method) => method === "createWorktree")).toHaveLength(1);
+
+    const row = z
+      .object({ state: z.string(), payload: z.string() })
+      .parse(
+        f.runner.store.database.prepare("SELECT state,payload FROM auto_solve_attempts").get(),
+      );
+
+    expect(row.state).toBe("active");
+    expect(JSON.parse(row.payload)).toMatchObject({ worktreePath: "/tmp/fixture-auto-solve" });
+  });
+
+  it("ignores an older regression delivery and resolved snapshots", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
+    f.observe({ substatus: "regressed", lastSeen: "2026-10-18T10:00:59Z" });
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+    f.observe({ substatus: "regressed", status: "resolved" });
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+  });
+
+  it("lets native discovery own a regression after Auto-Solve completed", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "fixed" }));
+    f.runner.store.savePolicy({ projectId: baseRoute.projectId, autoSolve: true, dailyLimit: 5 });
+    f.observe({ substatus: "regressed" });
+    expect(f.runner.store.listRuns()).toHaveLength(1);
+    expect((await f.check()).result).toMatchObject({ outcome: "no-issues" });
+  });
+
+  it("keeps native polling from creating work while Auto-Solve owns a regression", async () => {
+    const f = await dedupFixture();
+    expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+    f.runner.store.savePolicy({ projectId: baseRoute.projectId, autoSolve: true, dailyLimit: 5 });
+    f.observe({ substatus: "regressed" });
+    expect(f.runner.store.listRuns()).toHaveLength(0);
+  });
+
+  it("uses the known PR boundary when a new occurrence precedes cleanup", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+    const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+    f.runner.store.database
+      .prepare(
+        "UPDATE auto_solve_attempts SET payload=json_set(payload, '$.fixAvailableAt', ?) WHERE id=?",
+      )
+      .run(new Date().toISOString(), runId);
+    vi.setSystemTime(new Date("2026-12-01T12:10:00Z"));
+    await f.auto.start(makeInvocation("cleanup", { runId, lastOutcome: "pr-created" }));
+    f.observe({ lastSeen: "2026-12-01T12:05:00Z" });
+    expect((await f.check()).result).toMatchObject({ outcome: "issue-found" });
+  });
+
+  it.each(["instanceId", "projectId"] as const)(
+    "rejects cleanup by a different %s",
+    async (field) => {
+      const f = await dedupFixture();
+      const first = await f.check();
+      const { runId } = z.object({ runId: z.string() }).parse(first.result?.payload);
+
+      const cleanup = {
+        ...makeInvocation("cleanup", { runId, lastOutcome: "fixed" }),
+        [field]: "other",
+      };
+
+      expect((await f.auto.start(cleanup)).result).toMatchObject({ type: "failed" });
+      expect((await f.check("ins_other")).result).toMatchObject({ outcome: "no-issues" });
+      expect(
+        f.runner.store.database
+          .prepare("SELECT state FROM auto_solve_attempts WHERE id=?")
+          .get(runId),
+      ).toMatchObject({ state: "active" });
+    },
+  );
+
+  it("finds eligible work after a full page of already completed incidents", async () => {
+    const f = await dedupFixture();
+    const now = new Date().toISOString();
+
+    const duplicates = Array.from({ length: 200 }, (_, index) => ({
+      ...incident(String(1000 + index)),
+      lastSeen: "2026-12-01T11:59:00Z",
+    }));
+
+    const target = incident("9999");
+    f.observeAll([...duplicates, target]);
+
+    const insert = f.runner.store.database.prepare(
+      "INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)",
+    );
+
+    for (const item of duplicates)
+      insert.run(
+        `old_${item.id}`,
+        "previous-instance",
+        baseRoute.projectId,
+        baseRoute.id,
+        item.key,
+        now.slice(0, 10),
+        "completed",
+        JSON.stringify({ issueRevision: { substatus: item.substatus, lastSeen: item.lastSeen } }),
+        now,
+        now,
+      );
+    expect((await f.check()).result).toMatchObject({
+      outcome: "issue-found",
+      payload: { issueId: target.id },
+    });
+  });
+
+  it("coalesces concurrent retries of the same publication step", async () => {
+    const f = await dedupFixture();
+    const first = await f.check();
+
+    const found = z
+      .object({
+        runId: z.string(),
+        activeRouteId: z.string(),
+        worktreePath: z.string(),
+        branch: z.string(),
+        baseBranch: z.string(),
+        baseSha: z.string(),
+        shortId: z.string(),
+        issueUrl: z.string(),
+      })
+      .parse(first.result?.payload);
+
+    const invocation = makeInvocation("create-pr", {
+      ...found,
+      githubRepository: baseRoute.githubRepository,
+      commitSha: "b".repeat(40),
+      issueTitle: "Fixture failure",
+      fixSummary: "Fix fixture failure",
+    });
+
+    const foreign = { ...invocation, instanceId: "ins_other" };
+
+    const [left, right] = await Promise.all([
+      f.auto.start(invocation),
+      f.auto.start(invocation),
+      expect(f.auto.start(foreign)).rejects.toThrow("different workflow step"),
+    ]);
+
+    expect(() => f.auto.inspect(foreign)).toThrow("different workflow step");
+    expect(left.result).toMatchObject({ outcome: "pr-created" });
+    expect(right).toEqual(left);
+    expect(f.hostCalls.filter((method) => method === "autoSolvePublish")).toHaveLength(1);
+  });
+});
+
 describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   it("always spawns distinct fresh chats for chat.solveIssue and chat.solveProject without blocking on repo_claims", async () => {
     let threadSeq = 0;
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
@@ -160,6 +476,8 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     const firstPrompt = JSON.stringify(spawns[0]);
     expect(firstPrompt).not.toContain("secret_token_1234567890");
     expect(firstPrompt).toContain("src/app.ts:42");
+    expect(firstPrompt).not.toContain("/home/example");
+    expect(firstPrompt).not.toContain("rawFrameValue");
 
     const inboxByEvents = rpcContract["inbox.list"].output.parse(
       await host.harness.behavior.callRpc("inbox.list", {
@@ -181,7 +499,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     const sentryRequests: Array<{ method: string; path: string; body: string | null }> = [];
     const hostCalls: Array<{ method: string; input: unknown }> = [];
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       experimental_callHostRpc: (request) => {
@@ -362,6 +680,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       await host.harness.behavior.callRpc(
         "autoSolve.start",
         makeInvocation("merge-pr", {
+          deliveryMode: "pr-auto-merge",
           runId,
           activeRouteId: baseRoute.id,
           worktreePath: "/tmp/wt-as-1",
@@ -435,7 +754,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   it("wakes running State Machine instances via sm_instance_signal when a signed Sentry webhook arrives", async () => {
     const signals: unknown[] = [];
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: {
         apiOrigin: "https://de.sentry.io",
@@ -540,7 +859,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   it("selects the active environment matching the target route repository path in autoSolve.setup", async () => {
     const createdPayloads: unknown[] = [];
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
@@ -621,7 +940,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
   it("autoSolve.setup skips interactive-only providers when falling back from preferredSolver", async () => {
     const createdPayloads: unknown[] = [];
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
@@ -721,7 +1040,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
 
     const remoteRoute = { ...baseRoute, id: "client_remote", baseRef: "origin/main" };
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
@@ -850,7 +1169,7 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
         runId: found.runId,
         activeRouteId: remoteRoute.id,
         shortId: "CLIENT-103",
-        issueTitle: "Unhandled status",
+        issueTitle: "Unhandled status for user@example.com",
         issueUrl: "https://acme.sentry.io/issues/103/",
         worktreePath: "/tmp/wt-as-remote",
         branch: found.branch,
@@ -862,13 +1181,15 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
         rootCause: "STATUS_CONTENT lookup returned undefined",
         fixSummary: "Fallback unknown status values cleanly",
         verificationReport: "Before: TypeError crash; After: renders unknown status cleanly",
-        reviewSummary: "Approved",
+        reviewSummary: "Approved. API_KEY=tok_example_123",
         deliveryMode: "draft-pr",
         githubRepository: "acme/app",
       }),
     );
 
     expect(publishInputs).toHaveLength(1);
+    expect(JSON.stringify(publishInputs)).not.toContain("user@example.com");
+    expect(JSON.stringify(publishInputs)).not.toContain("tok_example_123");
     const publishedBody = z.object({ body: z.string() }).parse(publishInputs[0]).body;
     expect(hasRunMarker(publishedBody, found.runId)).toBe(true);
     expect(publishedBody.split("\n")).toContain(`sentry-run:${found.runId}`);
@@ -903,15 +1224,14 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       }),
     );
 
-    expect(logRes.text).toContain(
-      "Sent Omnyo push notification (dispatched, targets=1, id=ntf_pr_1)",
-    );
+    expect(logRes.text).not.toContain("ntf_pr_1");
+    expect(logRes.text).toContain("Sent Omnyo push notification (dispatched, target count 1)");
   });
 
   it("omits recipientUserIds when home thread owner cannot be resolved for create-pr notification", async () => {
     const notifications: unknown[] = [];
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
       sdk: {
@@ -970,6 +1290,31 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
     await createSentryPlugin(async () => Response.json([]))(host.api);
     await host.harness.behavior.callRpc("routes.save", baseRoute);
     await host.harness.behavior.callRpc("routes.enable", { id: baseRoute.id, enabled: true });
+
+    const target = {
+      shortId: "CLIENT-104",
+      issueUrl: "https://acme.sentry.io/issues/104/",
+      worktreePath: "/tmp/wt-as-local",
+      branch: "sentry/auto-client-104",
+      baseBranch: "main",
+      baseSha: "a".repeat(40),
+    };
+
+    host.api.storage
+      .database()
+      .prepare("INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        "run_local_owner",
+        "ins_1",
+        baseRoute.projectId,
+        baseRoute.id,
+        "acme:104",
+        "2026-01-01",
+        "active",
+        JSON.stringify(target),
+        "2026-01-01",
+        "2026-01-01",
+      );
 
     await host.harness.behavior.callRpc(
       "autoSolve.start",

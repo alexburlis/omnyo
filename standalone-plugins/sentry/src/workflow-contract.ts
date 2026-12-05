@@ -49,7 +49,18 @@ export const workflowPolicyInputSchema = z
   })
   .strict();
 
+export const policyPrincipalSchema = z.strictObject({
+  userId: z.literal("local-owner"),
+  role: z.literal("owner"),
+  callerSurface: z.enum(["app", "cli", "plugin"]),
+});
+
 export const workflowPolicySchema = workflowPolicyInputSchema.extend({
+  principal: policyPrincipalSchema.default({
+    userId: "local-owner",
+    role: "owner",
+    callerSurface: "plugin",
+  }),
   machineId: id,
   versionId: id,
   projectId: id,
@@ -259,7 +270,7 @@ export const autoSolveSetupInputSchema = z
     onFailure: autoSolveOnFailureSchema.default("skip-and-continue"),
     dailyLimit: z.number().int().min(1).max(100).default(5),
     routeId: z.string().max(120).default(""),
-    checkEveryMs: z.number().int().min(30_000).max(86_400_000).default(600_000),
+    checkEveryMs: z.number().int().min(30_000).max(86_400_000).default(900_000),
     startNow: z.boolean().default(false),
   })
   .strict();

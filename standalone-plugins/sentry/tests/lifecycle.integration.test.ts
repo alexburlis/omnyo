@@ -1,5 +1,5 @@
+import { createOwnerHost } from "./owner-host";
 import { afterEach, describe, expect, it } from "vitest";
-import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
 import { runSchema } from "../contract";
 import { createSentryPlugin } from "../server";
@@ -43,7 +43,7 @@ function stubSpawnPrompt(harness: ReturnType<typeof setup>["harness"]) {
 }
 
 function setup(resolveFixedIssues = false, mergeReviewedPullRequests = false) {
-  const host = createFakePluginHost({
+  const host = createOwnerHost({
     pluginId: "sentry",
     sdk: {
       projects,
@@ -349,7 +349,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
   );
 
   it("reconciles an idle settled claim through the supported recovery route without replacing its worker", async () => {
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       sdk: {
         threads: {
@@ -441,7 +441,7 @@ describe("scheduler, SQLite and native worker recovery", () => {
     expect(harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
   });
   it("previews a paused route without enabling it or creating a worker", async () => {
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiToken: "fixture-non-secret" },
     });
@@ -543,7 +543,9 @@ describe("scheduler, SQLite and native worker recovery", () => {
         queuedMessageCount: 0,
         activeBackgroundAgentCount: 0,
       }));
-      await reloadedHarness.behavior.callRpc("queue.reconcile", null);
+      await reloadedHarness.behavior.callRpc("queue.reconcile", null, {
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
+      });
 
       const revised = {
         ...retainedResult(outcome),

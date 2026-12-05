@@ -9,6 +9,8 @@ import plugin from "../server.js";
 
 const hosts: FakePluginHost[] = [];
 
+const owner = { userId: "local-owner", role: "owner" } as const;
+
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
 });
@@ -74,37 +76,49 @@ it("scopes omnyo_state_machines tool strictly to context.projectId and rejects c
   const created = z
     .object({ ok: z.literal(true), value: z.object({ machineId: z.string() }) })
     .parse(
-      await host.harness.behavior.callRpc("sm_machine_create", {
-        projectId: "proj-a",
-        name: "Project A Loop",
-        description: "",
-        template: "local-check-loop",
-        environmentId: "env-a",
-        requestId: "req-create-a",
-      }),
+      await host.harness.behavior.callRpc(
+        "sm_machine_create",
+        {
+          projectId: "proj-a",
+          name: "Project A Loop",
+          description: "",
+          template: "local-check-loop",
+          environmentId: "env-a",
+          requestId: "req-create-a",
+        },
+        { experimental_callerUser: owner, callerSurface: "app" },
+      ),
     );
 
   const published = z
     .object({ ok: z.literal(true), value: z.object({ versionId: z.string() }) })
     .parse(
-      await host.harness.behavior.callRpc("sm_machine_publish", {
-        machineId: created.value.machineId,
-        expectedRevision: 0,
-        note: "v1",
-        requestId: "req-pub-a",
-      }),
+      await host.harness.behavior.callRpc(
+        "sm_machine_publish",
+        {
+          machineId: created.value.machineId,
+          expectedRevision: 0,
+          note: "v1",
+          requestId: "req-pub-a",
+        },
+        { experimental_callerUser: owner, callerSurface: "app" },
+      ),
     );
 
   const started = z
     .object({ ok: z.literal(true), value: z.object({ instanceId: z.string() }) })
     .parse(
-      await host.harness.behavior.callRpc("sm_instance_start", {
-        machineId: created.value.machineId,
-        versionId: published.value.versionId,
-        environmentId: "env-a",
-        context: {},
-        requestId: "req-start-a",
-      }),
+      await host.harness.behavior.callRpc(
+        "sm_instance_start",
+        {
+          machineId: created.value.machineId,
+          versionId: published.value.versionId,
+          environmentId: "env-a",
+          context: {},
+          requestId: "req-start-a",
+        },
+        { experimental_callerUser: owner, callerSurface: "app" },
+      ),
     );
 
   const ownList = JSON.parse(
@@ -112,7 +126,7 @@ it("scopes omnyo_state_machines tool strictly to context.projectId and rejects c
       await host.harness.behavior.callAgentTool(
         "omnyo_state_machines",
         { operation: "list", projectId: "proj-a" },
-        { projectId: "proj-a" },
+        { projectId: "proj-a", threadId: "thr_home_a" },
       ),
     ),
   );
@@ -158,11 +172,17 @@ it("runs CLI commands locally with client authority instead of self-RPC rejectio
   hosts.push(host);
   await plugin(host.api);
 
-  const listed = await host.harness.behavior.runCli(["list", "--json"]);
+  const listed = await host.harness.behavior.runCli(["list", "--json"], {
+    experimental_callerUser: owner,
+  });
+
   expect(listed.exitCode).toBe(0);
   expect(JSON.parse(listed.stdout)).toEqual({ ok: true, value: [] });
 
-  const attention = await host.harness.behavior.runCli(["attention", "--json"]);
+  const attention = await host.harness.behavior.runCli(["attention", "--json"], {
+    experimental_callerUser: owner,
+  });
+
   expect(attention.exitCode).toBe(0);
   expect(JSON.parse(attention.stdout)).toEqual({ ok: true, value: [] });
 });

@@ -718,7 +718,7 @@ export function SentryView({
                         </div>
                         {linkedMachines.length === 0 ? (
                           <p className="sentry-muted">
-                            Configure schedule (10 min default + Sentry webhook wake),
+                            Configure schedule (15 min default + Sentry webhook wake),
                             replicate-first solver, review gate, PR delivery or auto-merge, and
                             Sentry triage inside State Machines.
                           </p>

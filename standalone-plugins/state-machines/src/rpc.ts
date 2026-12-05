@@ -21,6 +21,7 @@ import {
   DefinitionValidationError,
 } from "./definition/index.js";
 import { type EditorDraft } from "./definition/draft.js";
+import { actorPrincipal, isLocalOwner, legacyOwnerPrincipal } from "./runtime/principal.js";
 import { type Actor } from "./runtime/adapter.js";
 import { StateMachineError, StateMachineService, type InstanceView } from "./service.js";
 
@@ -36,7 +37,25 @@ export interface RpcOptions {
   listEnvironments(projectId: string): Promise<RpcEnvironment[]>;
 }
 
-const actor: Actor = { kind: "client" };
+function callerActor(context?: ExperimentalPluginRpcHandlerContext): Actor {
+  if (!context) throw new StateMachineError("FORBIDDEN", "An authenticated caller is required.");
+  const principal = context.experimental_callerUser;
+
+  if (principal)
+    return { kind: "client", principal: { ...principal, callerSurface: context.callerSurface } };
+
+  if (context.experimental_caller.kind === "plugin")
+    return { kind: "client", principal: { ...legacyOwnerPrincipal, callerSurface: "plugin" } };
+  throw new StateMachineError("FORBIDDEN", "An authenticated user is required.");
+}
+
+function requireOwnerSdk(actor: Actor): void {
+  if (!isLocalOwner(actorPrincipal(actor)))
+    throw new StateMachineError(
+      "CAPABILITY_UNAVAILABLE",
+      "Team execution requires a caller-scoped SDK. Owner execution was not used.",
+    );
+}
 
 const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
 
@@ -170,7 +189,7 @@ function problems(document: EditorDraft, items: DefinitionProblem[]): RpcDraftVi
   });
 }
 
-function draftView(service: StateMachineService, machineId: string): RpcDraftView {
+function draftView(service: StateMachineService, machineId: string, actor?: Actor): RpcDraftView {
   const draft = service.getDraft({ machineId }, actor);
   const versions = service.listVersions({ machineId }, actor);
   const latest = versions[0];
@@ -187,13 +206,13 @@ function draftView(service: StateMachineService, machineId: string): RpcDraftVie
   };
 }
 
-function versionSummary(service: StateMachineService, version: Version) {
+function versionSummary(service: StateMachineService, version: Version, actor?: Actor) {
   return {
     versionId: version.versionId,
     number: version.number,
     publishedAt: version.createdAt,
     note: version.note,
-    instanceCount: service.countVersionInstances({ versionId: version.versionId }),
+    instanceCount: service.countVersionInstances({ versionId: version.versionId }, actor),
   };
 }
 
@@ -211,8 +230,8 @@ function instanceSummary(instance: InstanceView) {
   };
 }
 
-function machineSummary(service: StateMachineService, machine: Machine) {
-  const draft = draftView(service, machine.machineId);
+function machineSummary(service: StateMachineService, machine: Machine, actor?: Actor) {
+  const draft = draftView(service, machine.machineId, actor);
   const change = draft.changeSummary;
 
   const latest = machine.publishedVersionId
@@ -236,18 +255,23 @@ function machineSummary(service: StateMachineService, machine: Machine) {
         change.transitions.changed.length,
     ),
     instances: service.listInstances({ machineId: machine.machineId }, actor).map(instanceSummary),
-    openAttentionCount: service.countMachineAttention({ machineId: machine.machineId }),
+    openAttentionCount: service.countMachineAttention({ machineId: machine.machineId }, actor),
     updatedAt: machine.updatedAt,
   };
 }
 
-function instanceView(service: StateMachineService, instance: InstanceView): RpcInstanceView {
+function instanceView(
+  service: StateMachineService,
+  instance: InstanceView,
+  actor?: Actor,
+): RpcInstanceView {
   const version = service.getVersion({ versionId: instance.versionId }, actor);
   const machine = service.getDraft({ machineId: instance.machineId }, actor);
 
   return {
     instanceId: instance.instanceId,
     machineId: instance.machineId,
+    principal: instance.principal,
     machineName: machine.document.name,
     versionId: instance.versionId,
     versionNumber: instance.versionNumber,
@@ -310,6 +334,7 @@ function instanceView(service: StateMachineService, instance: InstanceView): Rpc
 export function attentionView(
   service: StateMachineService,
   item: ReturnType<StateMachineService["listAttention"]>[number],
+  actor?: Actor,
 ): RpcAttentionView {
   const instance = service.inspectInstance({ instanceId: item.instanceId }, actor);
   const version = service.getVersion({ versionId: instance.versionId }, actor);
@@ -485,42 +510,45 @@ export function createStateMachineRpcHandlers(
 ): OptionalRpcHandlers<typeof stateMachinesRpc> {
   const handle =
     <Input, Output>(
-      run: (input: Input) => Output | Promise<Output>,
+      run: (input: Input, actor: Actor) => Output | Promise<Output>,
       allowed: readonly string[] = [],
     ) =>
     (input: Input, context?: ExperimentalPluginRpcHandlerContext) =>
       attempt(() => {
         assertCaller(context, allowed);
 
-        return run(input);
+        return run(input, callerActor(context));
       });
 
-  const handleWorkflow = <Input, Output>(run: (input: Input) => Output | Promise<Output>) =>
-    handle(run, SENTRY_WORKFLOW_PLUGINS);
+  const handleWorkflow = <Input, Output>(
+    run: (input: Input, actor: Actor) => Output | Promise<Output>,
+  ) => handle(run, SENTRY_WORKFLOW_PLUGINS);
 
   const historyPageCursor = <T>(items: T[], limit: number, nextCursor: number | null) =>
     items.length === limit ? nextCursor : null;
 
   return {
     sm_machine_list: handle(
-      (input) =>
+      (input, actor) =>
         service
           .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
-          .map((machine) => machineSummary(service, machine)),
+          .map((machine) => machineSummary(service, machine, actor)),
       MACHINE_LIST_PLUGINS,
     ),
-    sm_machine_create: handleWorkflow((input) => ({
+    sm_machine_create: handleWorkflow((input, actor) => ({
       machineId: service.createMachine(input, actor).machineId,
     })),
-    sm_machine_draft_get: handleWorkflow((input) => draftView(service, input.machineId)),
-    sm_machine_draft_save: handleWorkflow((input) => {
+    sm_machine_draft_get: handleWorkflow((input, actor) =>
+      draftView(service, input.machineId, actor),
+    ),
+    sm_machine_draft_save: handleWorkflow((input, actor) => {
       service.saveDraft(input, actor);
 
-      return draftView(service, input.machineId);
+      return draftView(service, input.machineId, actor);
     }),
-    sm_machine_validate: handleWorkflow((input) => {
+    sm_machine_validate: handleWorkflow((input, actor) => {
       const checked = service.validateDraft(input, actor);
-      const draft = draftView(service, input.machineId);
+      const draft = draftView(service, input.machineId, actor);
 
       return {
         revision: draft.draftRevision,
@@ -529,15 +557,15 @@ export function createStateMachineRpcHandlers(
         changeSummary: draft.changeSummary,
       };
     }),
-    sm_machine_publish: handleWorkflow((input) => {
+    sm_machine_publish: handleWorkflow((input, actor) => {
       const version = service.publishVersion(input, actor);
 
       return { versionId: version.versionId, number: version.number };
     }),
-    sm_machine_versions: handleWorkflow((input) =>
-      service.listVersions(input, actor).map((version) => versionSummary(service, version)),
+    sm_machine_versions: handleWorkflow((input, actor) =>
+      service.listVersions(input, actor).map((version) => versionSummary(service, version, actor)),
     ),
-    sm_machine_version_get: handleWorkflow((input) => {
+    sm_machine_version_get: handleWorkflow((input, actor) => {
       const version = service.getVersion(input, actor);
 
       if (version.machineId !== input.machineId)
@@ -547,31 +575,38 @@ export function createStateMachineRpcHandlers(
         );
 
       return {
-        ...versionSummary(service, version),
+        ...versionSummary(service, version, actor),
         machineId: version.machineId,
         definition: version.document,
       };
     }),
-    sm_machine_export: handle((input) => ({ definition: service.exportDefinition(input, actor) })),
-    sm_instance_list: handleWorkflow((input) =>
+    sm_machine_export: handle((input, actor) => ({
+      definition: service.exportDefinition(input, actor),
+    })),
+    sm_instance_list: handleWorkflow((input, actor) =>
       service.listInstances(input, actor).map(instanceSummary),
     ),
-    sm_instance_start: handleWorkflow(async ({ home, ...input }) => ({
-      instanceId: (
-        await service.startInstance(
-          {
-            ...input,
-            home:
-              home?.kind === "thread"
-                ? { kind: "thread", threadId: home.threadId }
-                : { kind: "new", title: home?.title ?? null },
-          },
-          actor,
-        )
-      ).instanceId,
-    })),
-    sm_instance_inspect: handleWorkflow((input) =>
-      instanceView(service, service.inspectInstance(input, actor)),
+    sm_instance_start: handleWorkflow(async ({ home, ...input }, actor) => {
+      service.getDraft({ machineId: input.machineId }, actor);
+      requireOwnerSdk(actor);
+
+      return {
+        instanceId: (
+          await service.startInstance(
+            {
+              ...input,
+              home:
+                home?.kind === "thread"
+                  ? { kind: "thread", threadId: home.threadId }
+                  : { kind: "new", title: home?.title ?? null },
+            },
+            actor,
+          )
+        ).instanceId,
+      };
+    }),
+    sm_instance_inspect: handleWorkflow((input, actor) =>
+      instanceView(service, service.inspectInstance(input, actor), actor),
     ),
     sm_instance_control: (input, context) => {
       const operation = input.operation;
@@ -579,7 +614,7 @@ export function createStateMachineRpcHandlers(
       const allowWorkflow = operation.kind !== "mark-unknown" && operation.kind !== "cancel-step";
 
       return handle(
-        () => {
+        (_input, actor) => {
           const specific = allowWorkflow
             ? {}
             : { entryId: operation.entryId, invocationId: operation.invocationId };
@@ -607,12 +642,13 @@ export function createStateMachineRpcHandlers(
               },
               actor,
             ),
+            actor,
           );
         },
         allowWorkflow ? SENTRY_WORKFLOW_PLUGINS : [],
       )(input, context);
     },
-    sm_instance_signal: handleWorkflow((input) => ({
+    sm_instance_signal: handleWorkflow((input, actor) => ({
       eventId: service.signalInstance(
         {
           instanceId: input.instanceId,
@@ -629,20 +665,20 @@ export function createStateMachineRpcHandlers(
         actor,
       ).eventId,
     })),
-    sm_attention_list: handle((input) =>
+    sm_attention_list: handle((input, actor) =>
       service
         .listAttention(
           { instanceId: input.instanceId ?? undefined, machineId: input.machineId ?? undefined },
           actor,
         )
-        .map((item) => attentionView(service, item)),
+        .map((item) => attentionView(service, item, actor)),
     ),
-    sm_attention_resolve: handle(async (input) => {
+    sm_attention_resolve: handle(async (input, actor) => {
       await service.resolveAttention(input, actor);
 
       return { resolved: true as const };
     }),
-    sm_history_list: handle((input) => {
+    sm_history_list: handle((input, actor) => {
       const kinds = input.kinds.flatMap((kind) =>
         kind === "step"
           ? ["result-ready", "attempt-ended"]
@@ -667,7 +703,7 @@ export function createStateMachineRpcHandlers(
         nextCursor: historyPageCursor(page.items, input.limit, page.nextCursor),
       };
     }),
-    sm_state_history: handle((input) => {
+    sm_state_history: handle((input, actor) => {
       const page = service.listStateHistory(
         {
           instanceId: input.instanceId,
@@ -691,7 +727,7 @@ export function createStateMachineRpcHandlers(
         retainedSince: page.retainedSince,
       };
     }),
-    sm_events_catalog: handleWorkflow((input) => {
+    sm_events_catalog: handleWorkflow((input, actor) => {
       const instance = service.inspectInstance(input, actor);
 
       return service.eventCatalog(input, actor).map((entry) => ({
@@ -704,7 +740,7 @@ export function createStateMachineRpcHandlers(
         stateIds: [instance.stateId],
       }));
     }),
-    sm_log_read: handle(async (input) => {
+    sm_log_read: handle(async (input, actor) => {
       const page = await service.readLog(input, actor);
 
       return {
@@ -713,7 +749,11 @@ export function createStateMachineRpcHandlers(
           page.nextCursor === input.cursor && page.text.length === 0 ? null : page.nextCursor,
       };
     }),
-    sm_environment_list: handle((input) => options.listEnvironments(input.projectId)),
+    sm_environment_list: handle((input, actor) => {
+      requireOwnerSdk(actor);
+
+      return options.listEnvironments(input.projectId);
+    }),
   };
 }
 

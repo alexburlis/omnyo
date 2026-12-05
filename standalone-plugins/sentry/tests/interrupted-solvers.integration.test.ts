@@ -1,9 +1,6 @@
+import { createOwnerHost } from "./owner-host";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createFakePluginHost,
-  makeHostResponse,
-  makeThreadResponse,
-} from "@omnyo/plugin-sdk/testing";
+import { makeHostResponse, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import type { Completion, Incident } from "../contract";
 import { createSentryPlugin } from "../server";
 import { SentryRunner } from "../src/runner";
@@ -80,7 +77,7 @@ async function setup() {
   const history = new TurnHistory();
   let spawned = 0;
 
-  const host = createFakePluginHost({
+  const host = createOwnerHost({
     pluginId: "sentry",
     sdk: {
       projects,

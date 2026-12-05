@@ -1,9 +1,7 @@
+import { createOwnerHost } from "./owner-host";
 import { afterEach, describe, expect, it } from "vitest";
 import { readdir, readFile } from "node:fs/promises";
-import {
-  createFakePluginHost,
-  makePluginAgentConfigurationContext,
-} from "@omnyo/plugin-sdk/testing";
+import { makePluginAgentConfigurationContext } from "@omnyo/plugin-sdk/testing";
 import { createSentryPlugin } from "../server";
 import { incident, projects, route, sentryIssue } from "./fixtures";
 import { SentryStore } from "../src/store";
@@ -18,7 +16,7 @@ afterEach(async () => {
 
 async function setup() {
   const agentSkillIds = await readdir(new URL("../skills/", import.meta.url));
-  const host = createFakePluginHost({ pluginId: "sentry", agentSkillIds });
+  const host = createOwnerHost({ pluginId: "sentry", agentSkillIds });
   disposers.push(() => host.harness.lifecycle.dispose());
   await createSentryPlugin()(host.api);
 
@@ -89,6 +87,35 @@ describe("native plugin boundary", () => {
     expect(saved).toMatchObject({ id: "client", enabled: false });
     await host.harness.behavior.runSchedule("sync");
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
+  it("binds new team routes to the GitHub App and rejects configuration without the owner", async () => {
+    const host = await setup();
+    await host.harness.behavior.callRpc("routes.save", route());
+    const member = { userId: "user-1", role: "admin" as const };
+    host.harness.experimental_setTeamMembers([
+      { ...member, displayName: "Member", handle: "member", avatarUrl: null, githubLogin: null },
+    ]);
+
+    for (const principal of [member, null]) {
+      await expect(
+        host.harness.behavior.callRpc("routes.save", route(), {
+          experimental_callerUser: principal,
+          callerSurface: "app",
+        }),
+      ).rejects.toThrow();
+    }
+
+    const saved = await host.harness.behavior.callRpc("routes.enable", {
+      id: route().id,
+      enabled: false,
+    });
+
+    expect(saved).toMatchObject({ publisher: "github-app" });
+    host.harness.experimental_setTeamMembers([]);
+    expect(await host.harness.behavior.callRpc("routes.save", route())).toMatchObject({
+      publisher: "github-app",
+    });
   });
 
   it("rejects untrusted plugin RPC callers on routes.save and projects.add", async () => {
@@ -468,7 +495,7 @@ describe("responsive background work", () => {
 
     let requests = 0;
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       settings: { apiToken: "fixture-non-secret" },
     });
@@ -510,7 +537,7 @@ describe("responsive background work", () => {
       release = resolve;
     });
 
-    const host = createFakePluginHost({
+    const host = createOwnerHost({
       pluginId: "sentry",
       sdk: {
         projects,
@@ -569,7 +596,7 @@ describe("responsive background work", () => {
   });
 
   it("reports a background connection failure instead of leaving a permanent syncing indicator", async () => {
-    const host = createFakePluginHost({ pluginId: "sentry" });
+    const host = createOwnerHost({ pluginId: "sentry" });
     disposers.push(() => host.harness.lifecycle.dispose());
     await createSentryPlugin()(host.api);
     await host.harness.behavior.callRpc("routes.save", route());

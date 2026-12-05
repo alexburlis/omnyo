@@ -30,6 +30,7 @@ const input = {
 
 function policy(ids: { machineId: string; versionId: string }): WorkflowPolicy {
   return {
+    principal: { userId: "local-owner", role: "owner", callerSurface: "plugin" },
     ...input,
     ...ids,
     projectId: "project",
@@ -43,9 +44,18 @@ function policy(ids: { machineId: string; versionId: string }): WorkflowPolicy {
 function fixture() {
   const f = setup();
   fixtures.push(f);
+
+  const caller = {
+    experimental_caller: { kind: "plugin", pluginId: "sentry" },
+    experimental_callerUser: null,
+    callerSurface: "plugin",
+    experimental_signal: new AbortController().signal,
+  } as const;
+
   const handlers = createStateMachineRpcHandlers(f.service, { listEnvironments: async () => [] });
   let loseResponse: string | null = null;
   let invalidEnvelope = false;
+  let mismatchPrincipal = false;
 
   const host = createFakePluginHost({
     pluginId: "sentry",
@@ -62,47 +72,68 @@ function fixture() {
         callRpc: async (request) => {
           if (invalidEnvelope) return { ok: "incorrect" };
 
-          const result = await (() => {
+          const result = await (async () => {
             switch (request.method) {
               case "sm_machine_create":
                 return handlers.sm_machine_create(
                   stateMachinesRpc.sm_machine_create.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_draft_get":
                 return handlers.sm_machine_draft_get(
                   stateMachinesRpc.sm_machine_draft_get.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_draft_save":
                 return handlers.sm_machine_draft_save(
                   stateMachinesRpc.sm_machine_draft_save.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_validate":
                 return handlers.sm_machine_validate(
                   stateMachinesRpc.sm_machine_validate.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_publish":
                 return handlers.sm_machine_publish(
                   stateMachinesRpc.sm_machine_publish.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_versions":
                 return handlers.sm_machine_versions(
                   stateMachinesRpc.sm_machine_versions.input.parse(request.input),
+                  caller,
                 );
               case "sm_machine_version_get":
                 return handlers.sm_machine_version_get(
                   stateMachinesRpc.sm_machine_version_get.input.parse(request.input),
+                  caller,
                 );
               case "sm_instance_start":
                 return handlers.sm_instance_start(
                   stateMachinesRpc.sm_instance_start.input.parse(request.input),
+                  caller,
                 );
-              case "sm_instance_inspect":
-                return handlers.sm_instance_inspect(
+              case "sm_instance_inspect": {
+                const response = await handlers.sm_instance_inspect(
                   stateMachinesRpc.sm_instance_inspect.input.parse(request.input),
+                  caller,
                 );
+
+                if (response.ok && mismatchPrincipal)
+                  response.value.principal = {
+                    userId: "another-user",
+                    role: "member",
+                    callerSurface: "plugin",
+                  };
+
+                return response;
+              }
+
               case "sm_instance_control":
                 return handlers.sm_instance_control(
                   stateMachinesRpc.sm_instance_control.input.parse(request.input),
+                  caller,
                 );
               default:
                 throw new Error(`Unexpected method ${request.method}`);
@@ -131,6 +162,9 @@ function fixture() {
     },
     invalidate: () => {
       invalidEnvelope = true;
+    },
+    mismatchPrincipal: () => {
+      mismatchPrincipal = true;
     },
   };
 }
@@ -165,6 +199,28 @@ async function finish(f: ReturnType<typeof fixture>, outcome: string) {
 }
 
 describe("State Machines-owned Sentry workflow", () => {
+  it("verifies the effective owner and plugin surface of the started workflow", async () => {
+    const f = fixture();
+    const ids = await f.machine.configure(input);
+
+    const started = await f.machine.start(
+      { ...policy(ids), principal: { userId: "local-owner", role: "owner", callerSurface: "app" } },
+      "run_owner",
+      "start_owner",
+      "Owner workflow",
+    );
+
+    expect(f.service.inspectInstance({ instanceId: started.instanceId }).principal).toEqual({
+      userId: "local-owner",
+      role: "owner",
+      callerSurface: "plugin",
+    });
+    f.mismatchPrincipal();
+    await expect(
+      f.machine.start(policy(ids), "run_other", "start_other", "Other workflow"),
+    ).rejects.toThrow("another execution principal");
+  });
+
   it.each(["proven-defect", "reporting-noise", "already-fixed"])(
     "allows resolution only after the %s branch reaches runtime proof",
     async (classification) => {

@@ -197,7 +197,7 @@ export function createSentryAutoSolveDraft(input: {
 
   const environmentId = input.environmentId ?? null;
   const execution = input.defaultExecution ?? null;
-  const checkEveryMs = Math.max(30_000, Math.min(86_400_000, input.checkEveryMs ?? 600_000));
+  const checkEveryMs = Math.max(30_000, Math.min(86_400_000, input.checkEveryMs ?? 900_000));
 
   const edges: EdgeSpec[] = [
     [
@@ -694,7 +694,7 @@ export function createSentryAutoSolveDraft(input: {
         id: "watch",
         kind: "wait",
         title: "Watch Sentry",
-        subtitle: "10m poll + webhook",
+        subtitle: "Scheduled checks + webhook",
         triggers: [
           { kind: "check", everyMs: checkEveryMs },
           { kind: "event", eventType: "sentry.issue-received", filter: {} },

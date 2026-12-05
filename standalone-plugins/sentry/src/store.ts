@@ -35,6 +35,7 @@ import {
 } from "./run-state";
 import { WorkflowStore, workflowTableDefinitions } from "./workflow-store";
 import { diagnosticsHoldSchema, type DiagnosticsHold } from "./diagnostics-release";
+import { incidentRevisionSchema, isRenewedIncident } from "./incident-lifecycle";
 
 const payloadRow = z.object({ payload: z.string() });
 
@@ -123,6 +124,7 @@ export class SentryStore {
       "CREATE TABLE auto_solve_attempts (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, project_id TEXT NOT NULL, route_id TEXT NOT NULL, issue_key TEXT NOT NULL, day TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
       "CREATE INDEX auto_solve_attempts_by_day ON auto_solve_attempts (instance_id, day)",
       "CREATE TABLE auto_solve_steps (attempt_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, log TEXT NOT NULL, updated_at TEXT NOT NULL)",
+      "CREATE INDEX auto_solve_attempts_by_issue ON auto_solve_attempts (issue_key, state)",
     ]);
   }
 
@@ -273,6 +275,85 @@ export class SentryStore {
       .get(key, key);
 
     return row ? parseRun(payloadRow.parse(row).payload) : null;
+  }
+  automaticIssueAvailable(incident: Incident, adoptQueued = false): boolean {
+    if (incident.status !== "unresolved") return false;
+
+    const attempts = z
+      .array(z.object({ state: z.string(), payload: z.string(), updated_at: z.string() }))
+      .parse(
+        this.db
+          .prepare(
+            "SELECT state,payload,updated_at FROM auto_solve_attempts WHERE issue_key=? ORDER BY rowid DESC",
+          )
+          .all(incident.key),
+      );
+
+    if (attempts.some((attempt) => attempt.state === "active")) return false;
+
+    const attempt = attempts[0];
+
+    if (attempt) {
+      if (attempt.state === "failed") {
+        if (Date.parse(attempt.updated_at) > Date.now() - 86_400_000) return false;
+      } else {
+        const payload = z
+          .object({
+            issueRevision: incidentRevisionSchema.nullable().default(null),
+            fixAvailableAt: z.iso.datetime({ offset: true }).nullable().default(null),
+          })
+          .parse(JSON.parse(attempt.payload));
+
+        if (
+          !isRenewedIncident(
+            incident,
+            payload.issueRevision,
+            payload.fixAvailableAt ?? attempt.updated_at,
+          )
+        )
+          return false;
+      }
+    }
+
+    const runs = this.db
+      .prepare(
+        "SELECT payload FROM runs WHERE incident_id=? OR EXISTS (SELECT 1 FROM json_each(json_extract(runs.payload, '$.relatedIncidents')) WHERE json_extract(value, '$.key')=?) ORDER BY rowid DESC",
+      )
+      .all(incident.key, incident.key)
+      .map((row) => parseRun(payloadRow.parse(row).payload));
+
+    if (
+      runs.some(
+        (run) =>
+          this.hasClaim(run.id) ||
+          (isActiveRun(run.state) &&
+            !(adoptQueued && run.state === "queued" && !run.threadId && !run.spawnRequestedAt)),
+      )
+    )
+      return false;
+
+    const tasks = this.workflow.tasks().filter((task) => task.issueKey === incident.key);
+
+    if (tasks.some((task) => task.status === "active")) return false;
+
+    const owner = runs[0];
+
+    if (owner && owner.state !== "queued") {
+      const task = tasks.find((value) => value.runId === owner.id);
+
+      const previous =
+        owner.incident.key === incident.key
+          ? owner.incident
+          : (owner.relatedIncidents.find((value) => value.key === incident.key) ?? null);
+
+      const finishedAt = task?.finishedAt ?? owner.updatedAt;
+
+      if (owner.state === "failed") {
+        if (Date.parse(finishedAt) > Date.now() - 86_400_000) return false;
+      } else if (!isRenewedIncident(incident, previous, finishedAt)) return false;
+    }
+
+    return true;
   }
   projectIssueCounts() {
     return this.db
@@ -523,7 +604,19 @@ export class SentryStore {
           previous.substatus !== "regressed" &&
           incident.substatus === "regressed";
 
-        if (mayAutoSolve && (!previous || regression)) this.enqueue(incident, route, regression);
+        const owner = this.issueOwner(incident.key);
+
+        const renewed =
+          owner &&
+          ["local-ready", "pr-open"].includes(owner.state) &&
+          isRenewedIncident(incident, owner.incident, owner.updatedAt);
+
+        if (
+          mayAutoSolve &&
+          (!previous || regression || renewed) &&
+          this.automaticIssueAvailable(incident)
+        )
+          this.enqueue(incident, route, Boolean(regression || renewed));
       }
 
       if (!cursor)

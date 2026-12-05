@@ -1,9 +1,6 @@
+import { createOwnerHost } from "./owner-host";
 import { afterEach, expect, it } from "vitest";
-import {
-  createFakePluginHost,
-  makePluginAgentConfigurationContext,
-  makeThreadResponse,
-} from "@omnyo/plugin-sdk/testing";
+import { makePluginAgentConfigurationContext, makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { callbackStatusSchema } from "../contract";
 import { ProjectBatches } from "../src/batches";
 import { SentryRunner } from "../src/runner";
@@ -39,7 +36,7 @@ function setup(transport: typeof fetch) {
   history.completedTurn("thr_coordinator");
   history.completedTurn("thr_worker");
 
-  const host = createFakePluginHost({
+  const host = createOwnerHost({
     pluginId: "sentry",
     sdk: {
       projects: {
@@ -601,7 +598,7 @@ it("projects the paginated Sentry catalog without raw keys and rejects unsafe pa
 });
 
 it("grants no project coordinator tools from forged display metadata or a wrong project", async () => {
-  const host = createFakePluginHost({ pluginId: "sentry", agentSkillIds: ["sentry"] });
+  const host = createOwnerHost({ pluginId: "sentry", agentSkillIds: ["sentry"] });
   disposers.push(() => host.harness.lifecycle.dispose());
   await createSentryPlugin()(host.api);
 

@@ -68,6 +68,12 @@ export function registerSentryCli(
     ],
     async run(argv, context) {
       try {
+        if (
+          context.experimental_callerUser?.role !== "owner" ||
+          context.experimental_callerUser.userId !== "local-owner"
+        )
+          throw new Error("Sentry commands require the workspace owner");
+
         const values = new Map<string, string>();
         const positional: string[] = [];
 
@@ -121,6 +127,9 @@ export function registerSentryCli(
         };
 
         if (command === "workflow") {
+          if (context.callerSurface !== "app" && context.callerSurface !== "cli")
+            throw new Error("Workflow control requires the owner app or CLI");
+
           if (positional[1] === "status") result = workflow.status();
           else if (positional[1] === "configure") {
             const file = await api.sdk.files.read({
@@ -130,6 +139,7 @@ export function registerSentryCli(
 
             result = await workflow.configure(
               workflowPolicyInputSchema.parse(JSON.parse(file.content)),
+              { userId: "local-owner", role: "owner", callerSurface: context.callerSurface },
             );
           } else if (positional[1] === "recover-setup") {
             result = await workflow.recoverSetup(z.string().min(1).parse(values.get("--run")));

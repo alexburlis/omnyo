@@ -7,8 +7,10 @@ import {
 } from "../contracts/definition.js";
 import { editorDraftSchema } from "../definition/draft.js";
 import { lifecycleSchema, phaseSchema, attemptStatusSchema } from "../contracts/events.js";
+import { executionPrincipalSchema, legacyOwnerPrincipal } from "../runtime/principal.js";
 
 export const machineSchema = z.strictObject({
+  ownerUserId: z.string().min(1).default("local-owner"),
   machineId: z.string(),
   projectId: z.string(),
   name: z.string(),
@@ -31,6 +33,7 @@ export const versionSchema = z.strictObject({
 });
 
 export const instanceSchema = z.strictObject({
+  principal: executionPrincipalSchema.default(legacyOwnerPrincipal),
   instanceId: z.string(),
   machineId: z.string(),
   versionId: z.string(),
@@ -111,6 +114,7 @@ export const invocationResultSchema = z.strictObject({
 });
 
 export const invocationSchema = z.strictObject({
+  principal: executionPrincipalSchema.default(legacyOwnerPrincipal),
   instanceId: z.string(),
   entryId: z.string(),
   invocationId: z.string(),

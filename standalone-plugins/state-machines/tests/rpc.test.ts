@@ -1,3 +1,4 @@
+import { ownerRpcContext } from "./rpc-context.js";
 import { afterEach, describe, expect, test } from "vitest";
 import { z } from "zod";
 import { stateMachinesRpc } from "../src/contracts/rpc.js";
@@ -49,10 +50,13 @@ describe("public RPC boundary", () => {
     f.advance();
     await f.service.tick();
 
-    const attention = await f.handlers.sm_attention_list({
-      machineId: null,
-      instanceId: instance.instanceId,
-    });
+    const attention = await f.handlers.sm_attention_list(
+      {
+        machineId: null,
+        instanceId: instance.instanceId,
+      },
+      ownerRpcContext,
+    );
 
     const parsed = stateMachinesRpc.sm_attention_list.output.parse(attention);
 
@@ -108,6 +112,7 @@ describe("public RPC boundary", () => {
 
     const replay = await f.handlers.sm_machine_draft_save(
       stateMachinesRpc.sm_machine_draft_save.input.parse(request),
+      ownerRpcContext,
     );
 
     expect(replay).toMatchObject({
@@ -129,41 +134,53 @@ describe("public RPC boundary", () => {
   test("publishes a draft and returns strict frontend projections bound to the saved version", async () => {
     const f = fixture();
 
-    const created = await f.handlers.sm_machine_create({
-      projectId: "project",
-      name: "Loop",
-      description: "A local check",
-      template: "blank",
-      requestId: "create",
-    });
+    const created = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Loop",
+        description: "A local check",
+        template: "blank",
+        requestId: "create",
+      },
+      ownerRpcContext,
+    );
 
     expect(created.ok).toBe(true);
 
     if (!created.ok) throw new Error(created.error.message);
     const { machineId } = created.value;
 
-    const saved = await f.handlers.sm_machine_draft_save({
-      machineId,
-      expectedRevision: 0,
-      requestId: "save",
-      document: createLocalCheckLoop({ machineId, environmentId: "environment" }),
-    });
+    const saved = await f.handlers.sm_machine_draft_save(
+      {
+        machineId,
+        expectedRevision: 0,
+        requestId: "save",
+        document: createLocalCheckLoop({ machineId, environmentId: "environment" }),
+      },
+      ownerRpcContext,
+    );
 
     expect(stateMachinesRpc.sm_machine_draft_save.output.parse(saved).ok).toBe(true);
 
-    const published = await f.handlers.sm_machine_publish({
-      machineId,
-      expectedRevision: 1,
-      note: "Verified local directory check",
-      requestId: "publish",
-    });
+    const published = await f.handlers.sm_machine_publish(
+      {
+        machineId,
+        expectedRevision: 1,
+        note: "Verified local directory check",
+        requestId: "publish",
+      },
+      ownerRpcContext,
+    );
 
     if (!published.ok) throw new Error(published.error.message);
 
-    const version = await f.handlers.sm_machine_version_get({
-      machineId,
-      versionId: published.value.versionId,
-    });
+    const version = await f.handlers.sm_machine_version_get(
+      {
+        machineId,
+        versionId: published.value.versionId,
+      },
+      ownerRpcContext,
+    );
 
     if (!version.ok) throw new Error(version.error.message);
     expect(stateMachinesRpc.sm_machine_version_get.output.parse(version)).toEqual(version);
@@ -171,23 +188,30 @@ describe("public RPC boundary", () => {
     expect(version.value.instanceCount).toBe(0);
     expect(version.value.definition.machineId).toBe(machineId);
 
-    const started = await f.handlers.sm_instance_start({
-      machineId,
-      versionId: published.value.versionId,
-      environmentId: "environment",
-      context: {},
-      requestId: "start",
-    });
+    const started = await f.handlers.sm_instance_start(
+      {
+        machineId,
+        versionId: published.value.versionId,
+        environmentId: "environment",
+        context: {},
+        requestId: "start",
+      },
+      ownerRpcContext,
+    );
 
     if (!started.ok) throw new Error(started.error.message);
-    const instance = await f.handlers.sm_instance_inspect({ instanceId: started.value.instanceId });
+
+    const instance = await f.handlers.sm_instance_inspect(
+      { instanceId: started.value.instanceId },
+      ownerRpcContext,
+    );
 
     if (!instance.ok) throw new Error(instance.error.message);
     expect(stateMachinesRpc.sm_instance_inspect.output.parse(instance)).toEqual(instance);
     expect(instance.value.definition).toEqual(version.value.definition);
     expect(instance.value.machineName).toBe("Local check loop");
     expect(instance.value.steps).toEqual([]);
-    const versions = await f.handlers.sm_machine_versions({ machineId });
+    const versions = await f.handlers.sm_machine_versions({ machineId }, ownerRpcContext);
 
     if (!versions.ok) throw new Error(versions.error.message);
     expect(versions.value[0]?.instanceCount).toBe(1);
@@ -197,23 +221,29 @@ describe("public RPC boundary", () => {
   test("returns field issues and revision conflicts without overwriting a draft", async () => {
     const f = fixture();
 
-    const created = await f.handlers.sm_machine_create({
-      projectId: "project",
-      name: "Draft",
-      description: "",
-      template: "blank",
-      requestId: "create",
-    });
+    const created = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Draft",
+        description: "",
+        template: "blank",
+        requestId: "create",
+      },
+      ownerRpcContext,
+    );
 
     if (!created.ok) throw new Error(created.error.message);
     const { machineId } = created.value;
 
-    const rejected = await f.handlers.sm_machine_publish({
-      machineId,
-      expectedRevision: 0,
-      note: "",
-      requestId: "publish",
-    });
+    const rejected = await f.handlers.sm_machine_publish(
+      {
+        machineId,
+        expectedRevision: 0,
+        note: "",
+        requestId: "publish",
+      },
+      ownerRpcContext,
+    );
 
     expect(rejected).toEqual(
       expect.objectContaining({
@@ -225,18 +255,21 @@ describe("public RPC boundary", () => {
       }),
     );
 
-    const stale = await f.handlers.sm_machine_draft_save({
-      machineId,
-      expectedRevision: 99,
-      document: createLocalCheckLoop({ machineId, environmentId: "environment" }),
-      requestId: "stale",
-    });
+    const stale = await f.handlers.sm_machine_draft_save(
+      {
+        machineId,
+        expectedRevision: 99,
+        document: createLocalCheckLoop({ machineId, environmentId: "environment" }),
+        requestId: "stale",
+      },
+      ownerRpcContext,
+    );
 
     expect(stale).toEqual({
       ok: false,
       error: { code: "REVISION_CONFLICT", message: "The draft changed. Reload the latest draft." },
     });
-    const untouched = await f.handlers.sm_machine_draft_get({ machineId });
+    const untouched = await f.handlers.sm_machine_draft_get({ machineId }, ownerRpcContext);
 
     if (!untouched.ok) throw new Error(untouched.error.message);
     expect(untouched.value.draftRevision).toBe(0);
@@ -268,7 +301,10 @@ describe("public RPC boundary", () => {
       requestId: "start",
     });
 
-    const events = await f.handlers.sm_events_catalog({ instanceId: instance.instanceId });
+    const events = await f.handlers.sm_events_catalog(
+      { instanceId: instance.instanceId },
+      ownerRpcContext,
+    );
 
     if (!events.ok) throw new Error(events.error.message);
     const subscription = events.value.find((entry) => entry.eventType === "check.requested");
@@ -289,21 +325,28 @@ describe("public RPC boundary", () => {
       subject: "workspace",
     };
 
-    const signal = await f.handlers.sm_instance_signal(input);
-    expect(await f.handlers.sm_instance_signal(input)).toEqual(signal);
+    const signal = await f.handlers.sm_instance_signal(input, ownerRpcContext);
+    expect(await f.handlers.sm_instance_signal(input, ownerRpcContext)).toEqual(signal);
     await f.service.tick();
-    const inspected = await f.handlers.sm_instance_inspect({ instanceId: instance.instanceId });
+
+    const inspected = await f.handlers.sm_instance_inspect(
+      { instanceId: instance.instanceId },
+      ownerRpcContext,
+    );
 
     if (!inspected.ok) throw new Error(inspected.error.message);
     expect(stateMachinesRpc.sm_instance_inspect.output.parse(inspected)).toEqual(inspected);
     expect(inspected.value.steps[0]?.entryId).toBe(inspected.value.entryId);
 
-    const history = await f.handlers.sm_history_list({
-      instanceId: instance.instanceId,
-      before: null,
-      limit: 100,
-      kinds: ["control", "transition"],
-    });
+    const history = await f.handlers.sm_history_list(
+      {
+        instanceId: instance.instanceId,
+        before: null,
+        limit: 100,
+        kinds: ["control", "transition"],
+      },
+      ownerRpcContext,
+    );
 
     if (!history.ok) throw new Error(history.error.message);
     expect(stateMachinesRpc.sm_history_list.output.parse(history)).toEqual(history);
@@ -312,12 +355,15 @@ describe("public RPC boundary", () => {
     );
     expect(history.value.entries.some((entry) => entry.kind === "transition")).toBe(true);
 
-    const visits = await f.handlers.sm_state_history({
-      instanceId: instance.instanceId,
-      stateId: "waiting",
-      before: null,
-      limit: 100,
-    });
+    const visits = await f.handlers.sm_state_history(
+      {
+        instanceId: instance.instanceId,
+        stateId: "waiting",
+        before: null,
+        limit: 100,
+      },
+      ownerRpcContext,
+    );
 
     if (!visits.ok) throw new Error(visits.error.message);
     expect(stateMachinesRpc.sm_state_history.output.parse(visits)).toEqual(visits);
@@ -355,10 +401,13 @@ describe("public RPC boundary", () => {
     });
 
     expect(
-      await f.handlers.sm_machine_version_get({
-        machineId: other.machineId,
-        versionId: version.versionId,
-      }),
+      await f.handlers.sm_machine_version_get(
+        {
+          machineId: other.machineId,
+          versionId: version.versionId,
+        },
+        ownerRpcContext,
+      ),
     ).toEqual({
       ok: false,
       error: { code: "SCOPE_MISMATCH", message: "The version belongs to a different machine." },
@@ -491,13 +540,16 @@ describe("public RPC boundary", () => {
       experimental_signal: signal,
     };
 
-    const created = await f.handlers.sm_machine_create({
-      projectId: "project",
-      name: "Visible machine",
-      description: "",
-      template: "blank",
-      requestId: "create-visible",
-    });
+    const created = await f.handlers.sm_machine_create(
+      {
+        projectId: "project",
+        name: "Visible machine",
+        description: "",
+        template: "blank",
+        requestId: "create-visible",
+      },
+      ownerRpcContext,
+    );
 
     expect(created.ok).toBe(true);
 

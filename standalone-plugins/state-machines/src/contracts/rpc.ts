@@ -8,6 +8,7 @@ import {
 } from "./definition.js";
 import { attemptStatusSchema, lifecycleSchema, phaseSchema } from "./events.js";
 import { editorDraftInputSchema, editorDraftSchema } from "../definition/draft.js";
+import { executionPrincipalSchema } from "../runtime/principal.js";
 
 const id = z.string().min(1).max(256);
 
@@ -119,6 +120,7 @@ const stepViewSchema = z.strictObject({
 });
 
 export const instanceViewSchema = z.strictObject({
+  principal: executionPrincipalSchema.optional(),
   instanceId: id,
   machineId: id,
   machineName: z.string(),

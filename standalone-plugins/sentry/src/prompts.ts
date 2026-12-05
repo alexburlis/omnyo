@@ -51,7 +51,7 @@ function reviewStep(run: Run, reviewer: ModelSelection) {
   ].join("\n");
 }
 
-function deliveryStep(run: Run, policy: SolvePolicy) {
+function deliveryStep(run: Run, policy: SolvePolicy, publisher: Route["publisher"]) {
   const canPublish = run.route.enabled && run.route.delivery === "pr";
   const baseBranch = run.route.baseRef.replace(/^origin\//u, "");
 
@@ -59,6 +59,8 @@ function deliveryStep(run: Run, policy: SolvePolicy) {
     return "Delivery: this is a local-only run. Commit locally and submit through sentry_finish_run. Do not push, open a PR or merge.";
 
   const publish = `Delivery: do not push or open a PR yourself. sentry_finish_run reruns the required checks and opens a draft PR into ${JSON.stringify(baseBranch)} in ${JSON.stringify(run.route.githubRepository)}. That is this run's working base branch, not necessarily the repository default. Before a fix-ready submission, inspect the repository's push and PR automation. If submission would deploy production without an explicit production request, keep the local commit and report blocked instead. Otherwise the enabled route authorizes this draft PR; do not ask again.`;
+
+  if (publisher === "github-app") return publish + " Leave the team draft PR for human review.";
 
   if (!policy.mergeReviewedPullRequests)
     return (
@@ -91,7 +93,7 @@ function triageStep(run: Run, policy: SolvePolicy) {
   ].join("\n");
 }
 
-export function workerPrompt(run: Run, policy: SolvePolicy) {
+export function workerPrompt(run: Run, policy: SolvePolicy, publisher = run.route.publisher) {
   const grouped = Boolean(run.batchId);
 
   return [
@@ -106,7 +108,7 @@ export function workerPrompt(run: Run, policy: SolvePolicy) {
       sentryToolsGuidance,
     "Establish and record the intended development branch and version before editing. For a route mismatch, use an existing approval only if it covers the exact target and its supported route. Otherwise request the exact missing authority and continue independent work. Reuse existing repairs after verifying their content and per-issue coverage.",
     reviewStep(run, policy.reviewer),
-    deliveryStep(run, policy),
+    deliveryStep(run, policy, publisher),
     "Submit through sentry_finish_run with outcome, classification, root cause, change, commit, exact changed files, before/after proof and repo-relative evidence paths. A proven diagnostic-gap repair may use fix-ready to obtain verification and an authorized PR; classify the diagnostic defect and its proof, preserve the incident cause as unknown in rootCause and limitations, and keep affected issueFindings blocked unless the incident itself was proved fixed. A report without code uses no-fix, needs-evidence or blocked as appropriate. Never describe an unknown incident cause as proven.",
     triageStep(run, policy),
     ...(policy.triageIssues

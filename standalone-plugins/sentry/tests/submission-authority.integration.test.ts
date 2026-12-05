@@ -1,6 +1,6 @@
+import { createOwnerHost } from "./owner-host";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  createFakePluginHost,
   makeHostResponse,
   makeThreadResponse,
   type ExperimentalFakeHostRpcCall,
@@ -124,7 +124,7 @@ async function setup(answer: typeof answerHost = answerHost, configured: Route =
   const history = new TurnHistory();
   let spawned = 0;
 
-  const host = createFakePluginHost({
+  const host = createOwnerHost({
     pluginId: "sentry",
     experimental_callHostRpc: answer,
     sdk: {

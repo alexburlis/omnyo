@@ -147,6 +147,23 @@ function agentInvocation(): ActionInvocation {
 }
 
 describe("Omnyo action adapter boundaries", () => {
+  it("rejects team invocation principals before owner SDK, host or standing integration use", async () => {
+    const { host, adapter } = makeAdapter();
+
+    const request = {
+      ...invocation(),
+      principal: { userId: "member-a", role: "member", callerSurface: "agent" } as const,
+    };
+
+    await expect(adapter.authorize!(request)).rejects.toThrow("caller-scoped SDK");
+    await expect(adapter.start(request)).rejects.toThrow("caller-scoped SDK");
+    await expect(adapter.inspect(request)).rejects.toThrow("caller-scoped SDK");
+    await expect(adapter.cancel(request)).rejects.toThrow("caller-scoped SDK");
+    expect(host.harness.sdk.callsTo("plugins.callRpc")).toHaveLength(0);
+    expect(host.harness.sdk.callsTo("environments.get")).toHaveLength(0);
+    expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
   it("pins the exact selected execution and default service tier when starting an agent", async () => {
     const request = agentInvocation();
     request.threadId = null;

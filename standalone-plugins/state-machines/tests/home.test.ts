@@ -1,3 +1,4 @@
+import { ownerRpcContext } from "./rpc-context.js";
 import { afterEach, describe, expect, test } from "vitest";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { stateMachinesRpc } from "../src/contracts/rpc.js";
@@ -48,7 +49,7 @@ async function failCheck(f: ReturnType<typeof fixture>, instanceId: string, reas
 
 async function attention(f: ReturnType<typeof fixture>, instanceId: string) {
   const parsed = stateMachinesRpc.sm_attention_list.output.parse(
-    await f.handlers.sm_attention_list({ machineId: null, instanceId }),
+    await f.handlers.sm_attention_list({ machineId: null, instanceId }, ownerRpcContext),
   );
 
   if (!parsed.ok) throw new Error(parsed.error.message);
@@ -176,12 +177,15 @@ describe("run home chats", () => {
     await failCheck(f, instance.instanceId, "ls exited with code 2");
 
     const page = stateMachinesRpc.sm_history_list.output.parse(
-      await f.handlers.sm_history_list({
-        instanceId: instance.instanceId,
-        before: null,
-        limit: 100,
-        kinds: [],
-      }),
+      await f.handlers.sm_history_list(
+        {
+          instanceId: instance.instanceId,
+          before: null,
+          limit: 100,
+          kinds: [],
+        },
+        ownerRpcContext,
+      ),
     );
 
     if (!page.ok) throw new Error(page.error.message);

@@ -13,6 +13,7 @@ import { ImportedWorkflowService } from "./src/imported/service.js";
 import { createImportedTextRunner } from "./src/imported/provider.js";
 import { registerImportedWorkflows } from "./src/imported/rpc.js";
 import { HomeQuestions } from "./src/home-questions.js";
+import type { Actor } from "./src/runtime/adapter.js";
 
 function homeInstructions(instanceId: string): string {
   return `This chat is the home of State Machines run ${instanceId}. Each step's chat nests under it and reports here when it ends: acknowledge each report in one short line and take no other action. The run's decisions open as forms in this chat; never answer or resolve them yourself. If a step chat asks you a question, relay it to the owner with your question tool instead of answering it. When the owner asks about the run, inspect ${instanceId} with omnyo_state_machines.`;
@@ -20,6 +21,20 @@ function homeInstructions(instanceId: string): string {
 
 export default async function plugin(api: PluginApi) {
   let changed = () => {};
+
+  function nativeActor(threadId: string): Actor {
+    const userId = api.experimental_team?.getThreadOwnerUserId(threadId);
+
+    const role =
+      userId === "local-owner"
+        ? "owner"
+        : api.experimental_team?.listMembers().find((member) => member.userId === userId)?.role;
+
+    if (!userId || !role)
+      throw new Error("FORBIDDEN: this chat has no authenticated workflow principal");
+
+    return { kind: "client", principal: { userId, role, callerSurface: "agent" } };
+  }
 
   registerImportedWorkflows(
     api,
@@ -68,6 +83,7 @@ export default async function plugin(api: PluginApi) {
     ),
     async execute(rawInput, context) {
       const input = actionResultSchema.parse(rawInput);
+      const actor = nativeActor(context.threadId);
 
       const metadata = workerMetadataSchema.parse(
         await api.sdk.threads.getPluginMetadata({ threadId: context.threadId }),
@@ -75,7 +91,7 @@ export default async function plugin(api: PluginApi) {
 
       if (
         !service
-          .inspectInstance({ instanceId: metadata.instanceId })
+          .inspectInstance({ instanceId: metadata.instanceId }, actor)
           .steps.some(
             (step) => step.attemptId === metadata.attemptId && step.threadId === context.threadId,
           )
@@ -85,7 +101,7 @@ export default async function plugin(api: PluginApi) {
       return JSON.stringify(
         service.submitResult(
           { ...metadata, result: input },
-          { kind: "worker", threadId: context.threadId },
+          { ...actor, kind: "worker", threadId: context.threadId },
         ),
       );
     },
@@ -110,6 +126,8 @@ export default async function plugin(api: PluginApi) {
       "Inspect durable state machines, or pause/resume/stop an instance when authorized by the current task. This cannot grant release authority or resolve human effect approvals.",
     parameters: controlInput,
     execute(input, context) {
+      const actor = nativeActor(context.threadId);
+
       if (!context.projectId)
         throw new Error("SCOPE_MISMATCH: omnyo_state_machines requires a project context");
 
@@ -118,7 +136,7 @@ export default async function plugin(api: PluginApi) {
           throw new Error("SCOPE_MISMATCH: cannot list state machines for another project");
 
         return JSON.stringify(
-          service.listMachines({ projectId: context.projectId, limit: 25 }).map((item) => ({
+          service.listMachines({ projectId: context.projectId, limit: 25 }, actor).map((item) => ({
             machineId: item.machineId,
             name: item.name,
             publishedVersionId: item.publishedVersionId,
@@ -126,7 +144,7 @@ export default async function plugin(api: PluginApi) {
         );
       }
 
-      const inspected = service.inspectInstance({ instanceId: input.instanceId });
+      const inspected = service.inspectInstance({ instanceId: input.instanceId }, actor);
 
       if (inspected.projectId !== context.projectId)
         throw new Error("SCOPE_MISMATCH: this instance belongs to another project");
@@ -134,7 +152,7 @@ export default async function plugin(api: PluginApi) {
       const instance =
         input.operation === "inspect"
           ? inspected
-          : service.controlInstance({ ...input, operation: input.operation });
+          : service.controlInstance({ ...input, operation: input.operation }, actor);
 
       return JSON.stringify({
         instanceId: instance.instanceId,

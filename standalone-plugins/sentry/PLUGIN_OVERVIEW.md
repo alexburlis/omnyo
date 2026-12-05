@@ -13,6 +13,6 @@ Inspect open Sentry issues inside Omnyo and spin up a brand-new investigation ch
 
 Connect Sentry to the configurable **Sentry Auto-Solve** template in State Machines for hands-off remediation:
 
-- Checks for new issues every 10 minutes by default and wakes immediately when a signed Sentry webhook arrives.
+- Checks for new issues every 15 minutes by default and wakes immediately when a signed Sentry webhook arrives. Existing configured intervals stay unchanged.
 - Replicates the issue before patching, runs repo verification checks, and performs an independent read-only code review.
 - Fully configurable in State Machines: delivery mode (`local`, `draft-pr`, `pr`, or `pr-auto-merge`), target branch, merge method (`squash`, `merge`, `rebase`), reproduction/review toggles, Sentry triage policy, severity filter, failure behavior, and daily limit.

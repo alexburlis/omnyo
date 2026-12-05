@@ -4,6 +4,11 @@ import { hostContract, type CommandReceipt } from "../contracts/host.js";
 import { jsonValueSchema, type JsonValue } from "../contracts/definition.js";
 import { isJsonObject } from "../contracts/definition.js";
 import { parseContextPath } from "../definition/values.js";
+import {
+  isLocalOwner,
+  legacyOwnerPrincipal,
+  type ExecutionPrincipal,
+} from "../runtime/principal.js";
 import type {
   ActionInvocation,
   InvocationObservation,
@@ -99,6 +104,11 @@ function readArgument(path: string, context: ActionInvocation["context"]): strin
 }
 
 export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdapter {
+  function requireOwnerSdk(input: { principal?: ExecutionPrincipal }): void {
+    if (!isLocalOwner(input.principal ?? legacyOwnerPrincipal))
+      throw new Error("CAPABILITY_UNAVAILABLE: team execution requires a caller-scoped SDK");
+  }
+
   const host = api.hosts.experimental_client({ contract: hostContract });
   const db = api.storage.database();
   db.exec(
@@ -171,7 +181,10 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     });
   }
 
-  async function environment(invocation: Pick<ActionInvocation, "projectId" | "environmentId">) {
+  async function environment(
+    invocation: Pick<ActionInvocation, "projectId" | "environmentId" | "principal">,
+  ) {
+    requireOwnerSdk(invocation);
     const target = await api.sdk.environments.get({ environmentId: invocation.environmentId });
 
     if (
@@ -204,6 +217,8 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
   }
 
   async function discover(invocation: ActionInvocation): Promise<string | null> {
+    requireOwnerSdk(invocation);
+
     if (invocation.threadId) {
       const thread = await api.sdk.threads.get({ threadId: invocation.threadId });
 
@@ -344,6 +359,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return { persistent: true };
     },
     async createHomeThread(input) {
+      requireOwnerSdk(input);
       let providers: Awaited<ReturnType<typeof api.sdk.providers.list>> = [];
 
       try {
@@ -398,6 +414,8 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return { threadId: home.id };
     },
     async homeThreadProblem(input) {
+      requireOwnerSdk(input);
+
       const [thread] = await api.sdk.threads.list({
         threadIds: [input.threadId],
         includeHidden: true,
@@ -414,6 +432,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return null;
     },
     async authorize(input) {
+      requireOwnerSdk(input);
       const request = workflow(input);
 
       if (request) return authorizeWorkflow(request);
@@ -592,6 +611,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return { status: "running", confirmedLive: false, threadId: child.id };
     },
     async inspect(invocation) {
+      requireOwnerSdk(invocation);
       const request = workflow(invocation);
 
       if (request)
@@ -634,6 +654,8 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       return commandObservation(receipt, invocation);
     },
     async retire(invocation) {
+      requireOwnerSdk(invocation);
+
       if (workflow(invocation) || autoSolve(invocation) || githubAutoSolve(invocation)) return;
 
       if (invocation.state.kind === "agent") {
@@ -669,6 +691,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       db.prepare("DELETE FROM sm_action_bindings WHERE attempt_id=?").run(invocation.attemptId);
     },
     async cancel(invocation) {
+      requireOwnerSdk(invocation);
       const request = workflow(invocation);
 
       if (request)
@@ -734,6 +757,7 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       );
     },
     async readLog(input) {
+      requireOwnerSdk(input.invocation);
       const request = workflow(input.invocation);
 
       if (request)

@@ -1,8 +1,10 @@
 import type { JsonObject, JsonValue, StateDefinition } from "../contracts/definition.js";
+import type { ExecutionPrincipal } from "./principal.js";
 
 export type ActionState = Extract<StateDefinition, { kind: "agent" | "command" }>;
 
 export interface ActionInvocation {
+  principal?: ExecutionPrincipal;
   instanceId: string;
   entryId: string;
   invocationId: string;
@@ -28,6 +30,7 @@ export interface HomeThreadExecution {
 }
 
 export interface HomeThreadRequest {
+  principal?: ExecutionPrincipal;
   instanceId: string;
   projectId: string;
   environmentId: string;
@@ -55,11 +58,16 @@ export interface InvocationObservation {
 
 export interface StateMachineAdapter {
   validateEnvironment(input: {
+    principal?: ExecutionPrincipal;
     projectId: string;
     environmentId: string;
   }): Promise<{ persistent: boolean }>;
   createHomeThread(input: HomeThreadRequest): Promise<{ threadId: string }>;
-  homeThreadProblem(input: { projectId: string; threadId: string }): Promise<string | null>;
+  homeThreadProblem(input: {
+    projectId: string;
+    threadId: string;
+    principal?: ExecutionPrincipal;
+  }): Promise<string | null>;
   start(invocation: ActionInvocation): Promise<InvocationObservation>;
   retire?(invocation: ActionInvocation): Promise<void>;
   inspect(invocation: ActionInvocation): Promise<InvocationObservation>;
@@ -73,6 +81,7 @@ export interface StateMachineAdapter {
     input: ActionInvocation,
   ): Promise<{ allowed: boolean; reference?: string; scope?: string }>;
   observe?(input: {
+    principal: ExecutionPrincipal;
     instanceId: string;
     entryId: string;
     subscriptionId: string;
@@ -111,4 +120,5 @@ export type AttemptStatus =
 export interface Actor {
   kind: "client" | "worker";
   threadId?: string;
+  principal?: ExecutionPrincipal;
 }

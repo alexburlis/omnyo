@@ -70,6 +70,7 @@ import type {
   InvocationResult,
   StateMachineAdapter,
 } from "./runtime/adapter.js";
+import { actorPrincipal, isLocalOwner } from "./runtime/principal.js";
 import { DispatcherLoop } from "./runtime/dispatcher-loop.js";
 import {
   applyInstanceRunState,
@@ -148,6 +149,8 @@ export interface InstanceView extends Omit<
   standingAuthority: { stateId: string; reference: string; scope: string }[];
   quarantined: { code: string; reference: string } | null;
 }
+
+const activeRowSchema = z.object({ instance_id: z.string(), document: z.string() });
 
 function id(prefix: string): string {
   return `${prefix}_${randomUUID()}`;
@@ -263,6 +266,24 @@ export class StateMachineService {
       ) ?? fail("NOT_FOUND", "Machine not found.")
     );
   }
+  private ownedMachine(machineId: string, actor?: Actor): void {
+    if (
+      actor?.kind === "worker" ||
+      !this.query(
+        "SELECT 1 FROM sm_machines WHERE id=? AND COALESCE(json_extract(document,'$.ownerUserId'),'local-owner')=?",
+      ).get(machineId, actorPrincipal(actor).userId)
+    )
+      fail("NOT_FOUND", "Machine not found.");
+  }
+  private ownedInstance(instanceId: string, actor?: Actor): void {
+    const principal = actorPrincipal(actor);
+
+    const owned = this.query(
+      "SELECT i.id FROM sm_instances i JOIN sm_machines m ON m.id=i.machine_id WHERE i.id=? AND CASE WHEN json_valid(i.document) THEN COALESCE(json_extract(i.document,'$.principal.userId'),'local-owner')=? ELSE 1 END AND COALESCE(json_extract(m.document,'$.ownerUserId'),'local-owner')=?",
+    ).get(instanceId, principal.userId, principal.userId);
+
+    if (actor?.kind === "worker" || !owned) fail("NOT_FOUND", "Instance not found.");
+  }
   private version(versionId: string): Version {
     const cached = this.versions.get(versionId);
 
@@ -289,7 +310,7 @@ export class StateMachineService {
     const result: T[] = [];
 
     for (const input of inputs) {
-      const envelope = z.object({ instance_id: z.string(), document: z.string() }).parse(input);
+      const envelope = activeRowSchema.parse(input);
 
       try {
         result.push(schema.parse(JSON.parse(envelope.document)));
@@ -460,32 +481,28 @@ export class StateMachineService {
       checkEveryMs?: number;
       initialContext?: JsonObject;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ): Machine {
     needString(input.projectId, "projectId");
     needString(input.name, "name");
 
     const result = this.tx(() =>
-      this.request(`create:${input.projectId}`, input.requestId, input, machineSchema, () => {
-        const machineId = id("mch");
+      this.request(
+        actorPrincipal(actor).userId === "local-owner"
+          ? `create:${input.projectId}`
+          : `create:user:${JSON.stringify([actorPrincipal(actor).userId, input.projectId])}`,
+        input.requestId,
+        input,
+        machineSchema,
+        () => {
+          const machineId = id("mch");
 
-        if (input.template === "local-check-loop")
-          needString(input.environmentId ?? "", "environmentId");
+          if (input.template === "local-check-loop")
+            needString(input.environmentId ?? "", "environmentId");
 
-        const document =
-          input.template === "github-watcher"
-            ? createGithubWatcherDraft({
-                machineId,
-                name: input.name,
-                description:
-                  input.description && input.description.length > 0 ? input.description : undefined,
-                environmentId: input.environmentId,
-                defaultExecution: input.defaultExecution,
-                checkEveryMs: input.checkEveryMs,
-                initialContext: input.initialContext,
-              })
-            : input.template === "github-auto-solve"
-              ? createGithubAutoSolveDraft({
+          const document =
+            input.template === "github-watcher"
+              ? createGithubWatcherDraft({
                   machineId,
                   name: input.name,
                   description:
@@ -497,8 +514,8 @@ export class StateMachineService {
                   checkEveryMs: input.checkEveryMs,
                   initialContext: input.initialContext,
                 })
-              : input.template === "sentry-auto-solve"
-                ? createSentryAutoSolveDraft({
+              : input.template === "github-auto-solve"
+                ? createGithubAutoSolveDraft({
                     machineId,
                     name: input.name,
                     description:
@@ -510,84 +527,103 @@ export class StateMachineService {
                     checkEveryMs: input.checkEveryMs,
                     initialContext: input.initialContext,
                   })
-                : input.template === "release-loop"
-                  ? createReleaseLoopDraft({
+                : input.template === "sentry-auto-solve"
+                  ? createSentryAutoSolveDraft({
                       machineId,
                       name: input.name,
+                      description:
+                        input.description && input.description.length > 0
+                          ? input.description
+                          : undefined,
                       environmentId: input.environmentId,
+                      defaultExecution: input.defaultExecution,
+                      checkEveryMs: input.checkEveryMs,
+                      initialContext: input.initialContext,
                     })
-                  : input.template === "local-check-loop"
-                    ? createLocalCheckLoop({
+                  : input.template === "release-loop"
+                    ? createReleaseLoopDraft({
                         machineId,
                         name: input.name,
-                        environmentId: input.environmentId ?? "",
+                        environmentId: input.environmentId,
                       })
-                    : createEmptyDraft({
-                        machineId,
-                        name: input.name,
-                        description: input.description,
-                      });
+                    : input.template === "local-check-loop"
+                      ? createLocalCheckLoop({
+                          machineId,
+                          name: input.name,
+                          environmentId: input.environmentId ?? "",
+                        })
+                      : createEmptyDraft({
+                          machineId,
+                          name: input.name,
+                          description: input.description,
+                        });
 
-        if (input.description !== undefined && input.description.length > 0)
-          document.description = input.description;
+          if (input.description !== undefined && input.description.length > 0)
+            document.description = input.description;
 
-        let importedDocument = document;
+          let importedDocument = document;
 
-        if (input.document !== undefined) {
-          const rawJson = jsonValueSchema.parse(input.document);
+          if (input.document !== undefined) {
+            const rawJson = jsonValueSchema.parse(input.document);
 
-          if (isJsonObject(rawJson)) {
-            const patched: JsonObject = {
-              ...rawJson,
-              machineId,
-              name: input.name,
-            };
+            if (isJsonObject(rawJson)) {
+              const patched: JsonObject = {
+                ...rawJson,
+                machineId,
+                name: input.name,
+              };
 
-            if (input.description !== undefined && input.description.length > 0)
-              patched.description = input.description;
+              if (input.description !== undefined && input.description.length > 0)
+                patched.description = input.description;
 
-            importedDocument = parseDraft(patched);
-          } else {
-            importedDocument = parseDraft(input.document);
+              importedDocument = parseDraft(patched);
+            } else {
+              importedDocument = parseDraft(input.document);
+            }
           }
-        }
 
-        const machine: Machine = {
-          machineId,
-          projectId: input.projectId,
-          name: input.name,
-          description: importedDocument.description,
-          draftRevision: 0,
-          document: importedDocument,
-          publishedVersionId: null,
-          updatedAt: this.clock(),
-        };
+          const machine: Machine = {
+            ownerUserId: actorPrincipal(actor).userId,
+            machineId,
+            projectId: input.projectId,
+            name: input.name,
+            description: importedDocument.description,
+            draftRevision: 0,
+            document: importedDocument,
+            publishedVersionId: null,
+            updatedAt: this.clock(),
+          };
 
-        this.saveMachine(machine);
+          this.saveMachine(machine);
 
-        return machine;
-      }),
+          return machine;
+        },
+      ),
     );
 
     this.changed("machine", result.machineId, result.draftRevision);
 
     return result;
   }
-  listMachines(query: { projectId?: string; limit?: number } = {}, _actor?: Actor): Machine[] {
+  listMachines(query: { projectId?: string; limit?: number } = {}, actor?: Actor): Machine[] {
     const limit = Math.min(limits.readPage, Math.max(1, query.limit ?? limits.readPage));
+    const clauses = ["COALESCE(json_extract(document,'$.ownerUserId'),'local-owner')=?"];
+    const parameters: (string | number)[] = [actorPrincipal(actor).userId];
+
+    if (query.projectId) {
+      clauses.push("project_id=?");
+      parameters.push(query.projectId);
+    }
 
     return rows(
       machineSchema,
-      query.projectId
-        ? this.query(
-            "SELECT document FROM sm_machines WHERE project_id=? ORDER BY updated_at DESC LIMIT ?",
-          ).all(query.projectId, limit)
-        : this.query("SELECT document FROM sm_machines ORDER BY updated_at DESC LIMIT ?").all(
-            limit,
-          ),
+      this.query(
+        `SELECT document FROM sm_machines WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
+      ).all(...parameters, limit),
     );
   }
-  getDraft(input: { machineId: string }, _actor?: Actor) {
+  getDraft(input: { machineId: string }, actor?: Actor) {
+    this.ownedMachine(input.machineId, actor);
     const machine = this.machine(input.machineId);
 
     return {
@@ -599,8 +635,9 @@ export class StateMachineService {
   }
   saveDraft(
     input: { machineId: string; expectedRevision: number; document: unknown; requestId: string },
-    _actor?: Actor,
+    actor?: Actor,
   ) {
+    this.ownedMachine(input.machineId, actor);
     boundJson(input.document, 262_144);
 
     const result = this.tx(() =>
@@ -620,7 +657,7 @@ export class StateMachineService {
         machine.updatedAt = this.clock();
         this.saveMachine(machine);
 
-        return this.getDraft(input);
+        return this.getDraft(input, actor);
       }),
     );
 
@@ -630,8 +667,9 @@ export class StateMachineService {
   }
   validateDraft(
     input: { machineId: string; revision?: number },
-    _actor?: Actor,
+    actor?: Actor,
   ): ReturnType<typeof validateDefinition> {
+    this.ownedMachine(input.machineId, actor);
     const machine = this.machine(input.machineId);
 
     if (input.revision !== undefined && machine.draftRevision !== input.revision)
@@ -641,8 +679,10 @@ export class StateMachineService {
   }
   publishVersion(
     input: { machineId: string; expectedRevision: number; requestId: string; note?: string },
-    _actor?: Actor,
+    actor?: Actor,
   ): Version {
+    this.ownedMachine(input.machineId, actor);
+
     const result = this.tx(() =>
       this.request(`publish:${input.machineId}`, input.requestId, input, versionSchema, () => {
         const machine = this.machine(input.machineId);
@@ -698,7 +738,9 @@ export class StateMachineService {
 
     return result;
   }
-  listVersions(input: { machineId: string }, _actor?: Actor): Version[] {
+  listVersions(input: { machineId: string }, actor?: Actor): Version[] {
+    this.ownedMachine(input.machineId, actor);
+
     return rows(
       versionSchema,
       this.query(
@@ -706,10 +748,13 @@ export class StateMachineService {
       ).all(input.machineId),
     );
   }
-  getVersion(input: { versionId: string }, _actor?: Actor): Version {
+  getVersion(input: { versionId: string }, actor?: Actor): Version {
+    this.ownedMachine(this.version(input.versionId).machineId, actor);
+
     return structuredClone(this.version(input.versionId));
   }
-  exportDefinition(input: { machineId: string; versionId?: string }, _actor?: Actor) {
+  exportDefinition(input: { machineId: string; versionId?: string }, actor?: Actor) {
+    this.ownedMachine(input.machineId, actor);
     const machine = this.machine(input.machineId);
 
     if (!input.versionId) return machine.document;
@@ -729,8 +774,9 @@ export class StateMachineService {
       home: StartHome;
       requestId: string;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ): Promise<InstanceView> {
+    this.ownedMachine(input.machineId, actor);
     const machine = this.machine(input.machineId);
     const version = this.version(input.versionId);
 
@@ -749,6 +795,7 @@ export class StateMachineService {
       );
 
     const environment = await this.adapter.validateEnvironment({
+      principal: actorPrincipal(actor),
       projectId: machine.projectId,
       environmentId: input.environmentId,
     });
@@ -772,6 +819,7 @@ export class StateMachineService {
     const firstAgentState = version.document.states.find((state) => state.kind === "agent");
 
     const homeRequest: HomeThreadRequest = {
+      principal: actorPrincipal(actor),
       instanceId,
       projectId: machine.projectId,
       environmentId: input.environmentId,
@@ -795,6 +843,7 @@ export class StateMachineService {
           fail("INVOCATION_UNCERTAIN", "An unresolved invocation still owns this environment.");
 
         const instance: Instance = {
+          principal: actorPrincipal(actor),
           instanceId,
           machineId: machine.machineId,
           versionId: version.versionId,
@@ -827,7 +876,7 @@ export class StateMachineService {
           entryId: instance.entryId,
         });
 
-        return this.inspectInstance({ instanceId: instance.instanceId });
+        return this.inspectInstance({ instanceId: instance.instanceId }, actor);
       }),
     );
 
@@ -841,6 +890,7 @@ export class StateMachineService {
     if (home.kind === "thread") {
       const problem = await this.adapter.homeThreadProblem({
         projectId: request.projectId,
+        principal: request.principal,
         threadId: home.threadId,
       });
 
@@ -924,6 +974,7 @@ export class StateMachineService {
 
     if (state.kind === "agent" || state.kind === "command") {
       const invocation = encodeInvocation({
+        principal: instance.principal,
         instanceId: instance.instanceId,
         entryId: instance.entryId,
         invocationId: id("inv"),
@@ -1045,7 +1096,7 @@ export class StateMachineService {
   }
   eventCatalog(
     input: { instanceId: string },
-    _actor?: Actor,
+    actor?: Actor,
   ): {
     eventType: string;
     label: string;
@@ -1055,6 +1106,7 @@ export class StateMachineService {
     epoch: number;
     payloadSchema: JsonValue;
   }[] {
+    this.ownedInstance(input.instanceId, actor);
     const instance = this.instance(input.instanceId);
 
     return this.subscriptions(instance.instanceId, instance.entryId).map((subscription) => ({
@@ -1080,8 +1132,9 @@ export class StateMachineService {
       payload: JsonValue;
       requestId?: string;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ): { eventId: string; sequence: number; disposition: string; epoch: number } {
+    this.ownedInstance(input.instanceId, actor);
     boundJson(input.payload, 16_384);
     needString(input.sourceId, "sourceId");
     needString(input.eventId, "eventId");
@@ -1253,8 +1306,10 @@ export class StateMachineService {
       expectedRevision?: number;
       acknowledged?: boolean;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ): InstanceView {
+    this.ownedInstance(input.instanceId, actor);
+
     const result = this.tx(() =>
       this.request(
         `control:${input.instanceId}`,
@@ -1394,7 +1449,7 @@ export class StateMachineService {
             recordedBy: "Omnyo client",
           });
 
-          return this.inspectInstance(input);
+          return this.inspectInstance(input, actor);
         },
       ),
     );
@@ -1403,14 +1458,18 @@ export class StateMachineService {
 
     return result;
   }
-  countVersionInstances(input: { versionId: string }): number {
+  countVersionInstances(input: { versionId: string }, actor?: Actor): number {
+    this.ownedMachine(this.version(input.versionId).machineId, actor);
+
     return countRowSchema.parse(
       this.query("SELECT COUNT(*) AS count FROM sm_instances WHERE version_id=?").get(
         input.versionId,
       ),
     ).count;
   }
-  countMachineAttention(input: { machineId: string }): number {
+  countMachineAttention(input: { machineId: string }, actor?: Actor): number {
+    this.ownedMachine(input.machineId, actor);
+
     return countRowSchema.parse(
       this.query(
         "SELECT COUNT(*) AS count FROM sm_attention a JOIN sm_instances i ON i.id=a.instance_id WHERE i.machine_id=? AND a.resolved_at IS NULL",
@@ -1419,10 +1478,18 @@ export class StateMachineService {
   }
   listAttention(
     input: { instanceId?: string; machineId?: string; limit?: number } = {},
-    _actor?: Actor,
+    actor?: Actor,
   ): AttentionItem[] {
-    const clauses = ["a.resolved_at IS NULL"];
-    const parameters: (string | number)[] = [];
+    const clauses = [
+      "a.resolved_at IS NULL",
+      "COALESCE(json_extract(i.document,'$.principal.userId'),'local-owner')=?",
+    ];
+
+    const parameters: (string | number)[] = [actorPrincipal(actor).userId];
+
+    if (input.instanceId) this.ownedInstance(input.instanceId, actor);
+
+    if (input.machineId) this.ownedMachine(input.machineId, actor);
 
     if (input.instanceId) {
       clauses.push("a.instance_id=?");
@@ -1461,8 +1528,9 @@ export class StateMachineService {
       evidence: string;
       requestId: string;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ): Promise<InstanceView> {
+    this.ownedInstance(input.instanceId, actor);
     let observation: InvocationObservation | null = null;
 
     const original = row(
@@ -1549,7 +1617,7 @@ export class StateMachineService {
             recordedBy: "Omnyo client",
           });
 
-          return this.inspectInstance(input);
+          return this.inspectInstance(input, actor);
         },
       ),
     );
@@ -1587,6 +1655,7 @@ export class StateMachineService {
         !invocation.threadId ||
         actor.kind !== "worker" ||
         actor.threadId !== invocation.threadId ||
+        actorPrincipal(actor).userId !== invocation.principal.userId ||
         !invocation.owned
       )
         fail("SCOPE_MISMATCH", "Result tool is restricted to the exact owned step.");
@@ -1640,7 +1709,8 @@ export class StateMachineService {
 
     return result;
   }
-  inspectInstance(input: { instanceId: string }, _actor?: Actor): InstanceView {
+  inspectInstance(input: { instanceId: string }, actor?: Actor): InstanceView {
+    this.ownedInstance(input.instanceId, actor);
     const instance = this.instance(input.instanceId);
     const invocations = this.invocations(instance.instanceId);
 
@@ -1714,10 +1784,15 @@ export class StateMachineService {
       cursor?: string;
       limit?: number;
     } = {},
-    _actor?: Actor,
+    actor?: Actor,
   ): InstanceView[] {
-    const clauses: string[] = [];
-    const parameters: (string | number)[] = [];
+    const clauses: string[] = [
+      "COALESCE(json_extract(document,'$.principal.userId'),'local-owner')=?",
+    ];
+
+    const parameters: (string | number)[] = [actorPrincipal(actor).userId];
+
+    if (input.machineId) this.ownedMachine(input.machineId, actor);
 
     if (input.machineId) {
       clauses.push("machine_id=?");
@@ -1749,7 +1824,7 @@ export class StateMachineService {
         ).all(...parameters),
       );
 
-    return matches.map((item) => this.inspectInstance({ instanceId: item.id }));
+    return matches.map((item) => this.inspectInstance({ instanceId: item.id }, actor));
   }
   private historyPageQuery(input: { after?: number; before?: number; limit?: number }) {
     if (input.after !== undefined && input.before !== undefined)
@@ -1772,8 +1847,9 @@ export class StateMachineService {
       kinds?: string[];
       limit?: number;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ) {
+    this.ownedInstance(input.instanceId, actor);
     this.instance(input.instanceId);
 
     const page = this.historyPageQuery(input);
@@ -1812,8 +1888,9 @@ export class StateMachineService {
       before?: number;
       limit?: number;
     },
-    _actor?: Actor,
+    actor?: Actor,
   ) {
+    this.ownedInstance(input.instanceId, actor);
     this.instance(input.instanceId);
 
     const page = this.historyPageQuery(input);
@@ -1851,13 +1928,15 @@ export class StateMachineService {
   }
   async readLog(
     input: { invocationId: string; cursor?: number; limit?: number },
-    _actor?: Actor,
+    actor?: Actor,
   ): Promise<{ text: string; nextCursor: number; truncated: boolean }> {
     const invocation =
       row(
         invocationSchema,
         this.query("SELECT document FROM sm_invocations WHERE id=?").get(input.invocationId),
       ) ?? fail("NOT_FOUND", "Step not found.");
+
+    this.ownedInstance(invocation.instanceId, actor);
 
     if (invocation.retired) fail("NOT_FOUND", "This step's retained log was compacted.");
 
@@ -1961,7 +2040,20 @@ export class StateMachineService {
   private async retireClosed(): Promise<void> {
     const source = this.adapter.retire
       ? this.query(
-          `WITH due AS MATERIALIZED(SELECT instance_id,MIN(created_at) AS oldest FROM sm_retirements WHERE due_at<=? AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_retirements.instance_id) AND NOT EXISTS(SELECT 1 FROM sm_attention a WHERE a.instance_id=sm_retirements.instance_id AND a.resolved_at IS NULL) GROUP BY instance_id ORDER BY oldest LIMIT 100), totals AS MATERIALIZED(SELECT d.instance_id,SUM(r.byte_count) AS bytes FROM due d CROSS JOIN sm_retirements r WHERE r.instance_id=d.instance_id GROUP BY d.instance_id), cutoffs AS MATERIALIZED(SELECT d.instance_id,(SELECT sequence FROM sm_entries WHERE instance_id=d.instance_id ORDER BY sequence DESC LIMIT 1 OFFSET 9999) AS sequence FROM due d), global_total AS MATERIALIZED(SELECT COALESCE(SUM(byte_count),0) AS bytes FROM sm_retirements), pressure AS MATERIALIZED(SELECT d.instance_id FROM due d JOIN totals t ON t.instance_id=d.instance_id CROSS JOIN global_total g WHERE t.bytes>=? OR g.bytes>=?), old_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM cutoffs c CROSS JOIN sm_entries e CROSS JOIN sm_retirements r WHERE e.instance_id=c.instance_id AND e.sequence<c.sequence AND e.closed_at IS NOT NULL AND r.entry_id=e.id AND r.due_at<=? ORDER BY r.created_at,r.attempt_id LIMIT 2), aged_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM due d CROSS JOIN sm_retirements r CROSS JOIN sm_entries e WHERE r.instance_id=d.instance_id AND r.created_at<? AND r.due_at<=? AND e.id=r.entry_id AND e.closed_at IS NOT NULL ORDER BY r.created_at,r.attempt_id LIMIT 2), pressure_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM pressure p CROSS JOIN sm_retirements r CROSS JOIN sm_entries e WHERE r.instance_id=p.instance_id AND r.due_at<=? AND e.id=r.entry_id AND e.closed_at IS NOT NULL ORDER BY r.created_at,r.attempt_id LIMIT 2), candidates AS(SELECT * FROM old_candidates UNION SELECT * FROM aged_candidates UNION SELECT * FROM pressure_candidates ORDER BY created_at,attempt_id LIMIT 2) SELECT r.instance_id,r.document FROM candidates c JOIN sm_retirements r ON r.attempt_id=c.attempt_id ORDER BY c.created_at,c.attempt_id`,
+          `WITH retained AS MATERIALIZED (
+            SELECT instance_id, MIN(CASE WHEN due_at<=? THEN created_at END) AS oldest, SUM(byte_count) AS bytes
+            FROM sm_retirements GROUP BY instance_id
+          ), due AS MATERIALIZED (
+            SELECT r.instance_id,r.bytes FROM retained r
+            WHERE r.oldest IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=r.instance_id)
+              AND NOT EXISTS(SELECT 1 FROM sm_attention a WHERE a.instance_id=r.instance_id AND a.resolved_at IS NULL)
+            ORDER BY r.oldest,r.instance_id LIMIT 100
+          ), cutoffs AS MATERIALIZED (
+            SELECT d.instance_id,(SELECT sequence FROM sm_entries WHERE instance_id=d.instance_id ORDER BY sequence DESC LIMIT 1 OFFSET 9999) AS sequence FROM due d
+          ), pressure AS MATERIALIZED (
+            SELECT instance_id FROM due WHERE bytes>=? OR (SELECT COALESCE(SUM(bytes),0) FROM retained)>=?
+          ), old_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM cutoffs c CROSS JOIN sm_entries e CROSS JOIN sm_retirements r WHERE e.instance_id=c.instance_id AND e.sequence<c.sequence AND e.closed_at IS NOT NULL AND r.entry_id=e.id AND r.due_at<=? ORDER BY r.created_at,r.attempt_id LIMIT 2), aged_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM due d CROSS JOIN sm_retirements r CROSS JOIN sm_entries e WHERE r.instance_id=d.instance_id AND r.created_at<? AND r.due_at<=? AND e.id=r.entry_id AND e.closed_at IS NOT NULL ORDER BY r.created_at,r.attempt_id LIMIT 2), pressure_candidates AS MATERIALIZED(SELECT r.attempt_id,r.created_at FROM pressure p CROSS JOIN sm_retirements r CROSS JOIN sm_entries e WHERE r.instance_id=p.instance_id AND r.due_at<=? AND e.id=r.entry_id AND e.closed_at IS NOT NULL ORDER BY r.created_at,r.attempt_id LIMIT 2), candidates AS(SELECT * FROM old_candidates UNION SELECT * FROM aged_candidates UNION SELECT * FROM pressure_candidates ORDER BY created_at,attempt_id LIMIT 2) SELECT r.instance_id,r.document FROM candidates c JOIN sm_retirements r ON r.attempt_id=c.attempt_id ORDER BY c.created_at,c.attempt_id`,
         ).all(
           this.clock(),
           45 * 1024 * 1024,
@@ -2084,6 +2176,7 @@ export class StateMachineService {
       try {
         observation = this.adapter.observe
           ? await this.adapter.observe({
+              principal: original.principal,
               instanceId: original.instanceId,
               entryId: original.entryId,
               subscriptionId: subscription.subscriptionId,
@@ -2178,8 +2271,11 @@ export class StateMachineService {
 
       if (instance.entryId !== original.entryId || instance.lifecycle !== "running") return;
 
-      const current = this.subscriptions(instance.instanceId, instance.entryId).find(
-        (item) => item.subscriptionId === subscriptionId,
+      const current = row(
+        subscriptionSchema,
+        this.query(
+          "SELECT document FROM sm_subscriptions WHERE id=? AND instance_id=? AND entry_id=?",
+        ).get(subscriptionId, instance.instanceId, instance.entryId),
       );
 
       if (!current) return;
@@ -2407,15 +2503,23 @@ export class StateMachineService {
     if (
       instance.lifecycle !== "running" ||
       instance.entryId !== original.entryId ||
-      this.listAttention({ instanceId: instance.instanceId }).some(
-        (attention) => attention.entryId === instance.entryId && attention.kind !== "gate",
-      )
+      this.query(
+        "SELECT 1 FROM sm_attention WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL AND json_extract(document,'$.kind')!='gate' LIMIT 1",
+      ).get(instance.instanceId, instance.entryId)
     )
       return;
     let authority: AuthorityDecision = { allowed: original.state.effect !== "external-write" };
     let authorizeError: string | null = null;
 
     try {
+      this.ownedMachine(instance.machineId, { kind: "client", principal: original.principal });
+
+      if (
+        original.principal.userId !== instance.principal.userId ||
+        (!isLocalOwner(original.principal) && original.state.effect === "external-write")
+      )
+        fail("AUTHORITY_REQUIRED", "The execution principal cannot use this standing authority.");
+
       if (this.adapter.authorize)
         authority = await this.adapter.authorize({
           ...original,

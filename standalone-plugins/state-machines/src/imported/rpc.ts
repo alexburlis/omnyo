@@ -48,7 +48,10 @@ export function importedWorkflowHandlers(
   ): void {
     if (
       context.experimental_caller.kind !== "plugin" ||
-      context.experimental_caller.pluginId !== "automations"
+      context.experimental_caller.pluginId !== "automations" ||
+      (context.experimental_callerUser != null &&
+        (context.experimental_callerUser.userId !== "local-owner" ||
+          context.experimental_callerUser.role !== "owner"))
     )
       throw new Error("Only the coordinator workflow owner can access imported execution");
   }

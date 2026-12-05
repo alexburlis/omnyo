@@ -72,6 +72,8 @@ const checkSchema = z
   })
   .strict();
 
+const publisherSchema = z.enum(["personal", "github-app"]).default("personal");
+
 export const routeSchema = z
   .object({
     id,
@@ -109,6 +111,7 @@ export const routeSchema = z
       .nullable()
       .default(null),
     delivery: z.enum(["local", "pr"]).default("local"),
+    publisher: publisherSchema,
     checks: z.array(checkSchema).min(1).max(10),
     instructionPaths: z.array(z.string().min(1).max(1000)).max(10).default([]),
   })
@@ -402,6 +405,7 @@ export const hostContract = defineRpcContract({
         branch: z.string(),
         baseBranch: z.string(),
         runId: id,
+        publisher: publisherSchema,
         title: text,
         body: z.string().min(1).max(20000),
       })
@@ -418,9 +422,10 @@ export const hostContract = defineRpcContract({
         branch: z.string().min(1),
         baseBranch: z.string().min(1),
         runId: id,
+        publisher: publisherSchema,
         title: text.max(200),
         body: z.string().min(1).max(20000),
-        draft: z.boolean(),
+        draft: z.boolean().default(true),
         checks: z.array(checkSchema).max(10),
       })
       .strict(),

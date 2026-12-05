@@ -59,7 +59,8 @@ interface ProjectOption {
 
 const POLL_OPTIONS = [
   { value: 300_000, label: "Every 5 minutes" },
-  { value: 600_000, label: "Every 10 minutes (recommended)" },
+  { value: 600_000, label: "Every 10 minutes" },
+  { value: 900_000, label: "Every 15 minutes" },
   { value: 1_800_000, label: "Every 30 minutes" },
   { value: 3_600_000, label: "Every 1 hour" },
 ] as const;
@@ -647,7 +648,7 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
     requireReview: SENTRY_AUTO_SOLVE_DEFAULTS.requireReview,
     sentryTriage: SENTRY_AUTO_SOLVE_DEFAULTS.sentryTriage,
     onFailure: SENTRY_AUTO_SOLVE_DEFAULTS.onFailure,
-    checkEveryMs: 600_000,
+    checkEveryMs: 900_000,
   });
 
   const [githubConfig, setGithubConfig] = useState<{
