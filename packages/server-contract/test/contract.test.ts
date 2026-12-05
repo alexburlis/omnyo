@@ -580,8 +580,12 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Timeline responses omit context-window usage when the provider did not report it.",
-    fields: ["threadTimelineResponseSchema.contextWindowUsage"],
+      "The timeline includes context-window usage when the provider reports it. Command authors and installation dates appear when the command source supplies them.",
+    fields: [
+      "threadTimelineResponseSchema.contextWindowUsage",
+      "threadTimelineResponseSchema.providerCommands.authors",
+      "threadTimelineResponseSchema.providerCommands.installedAt",
+    ],
   },
   {
     reason:
