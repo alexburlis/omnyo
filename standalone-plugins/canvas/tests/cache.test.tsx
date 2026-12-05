@@ -266,3 +266,26 @@ it("does not drop a revision signal queued while a successful read is finalizing
   unsubscribe();
   expect(reads).toBe(2);
 });
+
+it("keeps a failed cache entry retryable for subsequent non-forced loads while subscribed", async () => {
+  const cache = new ModelCache<number>("Refresh failed");
+  let reads = 0;
+
+  const read = async () => {
+    reads += 1;
+
+    if (reads === 1) throw new Error("flaky");
+
+    return 42;
+  };
+
+  const unsubscribe = cache.subscribe("retry-after-fail", () => {});
+
+  cache.load("retry-after-fail", read);
+  await waitFor(() => expect(cache.read("retry-after-fail").error).toBe("Refresh failed"));
+
+  cache.load("retry-after-fail", read);
+  await waitFor(() => expect(cache.read("retry-after-fail")).toEqual({ value: 42, error: null }));
+  unsubscribe();
+  expect(reads).toBe(2);
+});

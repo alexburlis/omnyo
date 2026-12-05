@@ -236,7 +236,9 @@ export class ModelCache<Value> {
     }
 
     entry.fetch =
-      queued !== null || entry.listeners.size === 0 ? { kind: "dirty" } : { kind: "clean" };
+      queued !== null || entry.listeners.size === 0 || entry.data.kind === "failed"
+        ? { kind: "dirty" }
+        : { kind: "clean" };
     this.prune();
   }
 

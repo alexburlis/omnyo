@@ -524,6 +524,42 @@
   color: var(--warning-text);
 }
 
+.cnv-overlay-toast {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(480px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  background: var(--material-raised, var(--popover, var(--card)));
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  box-shadow: var(--material-shadow-raised, var(--shadow-lg));
+}
+
+.cnv-overlay-toast[data-state="failed"] {
+  border-color: color-mix(in oklab, var(--destructive-text) 35%, var(--border));
+}
+
+.cnv-overlay-toast-text {
+  min-width: 0;
+}
+
+.cnv-overlay-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .cnv-option {
   display: flex;
   width: 100%;
