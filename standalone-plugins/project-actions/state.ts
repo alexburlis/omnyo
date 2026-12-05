@@ -83,8 +83,12 @@ async function refreshProject(projectId: string, load: LoadProject) {
               if (snapshot.revision >= entry.value.snapshot.revision) {
                 publish(entry, { snapshot, loadError: null });
               }
-            } catch {
-              const loadError = "Could not refresh project actions.";
+            } catch (cause) {
+              const reason = cause instanceof Error ? cause.message.trim() : "";
+
+              const loadError = reason
+                ? `Could not refresh project actions: ${reason}`
+                : "Could not refresh project actions.";
 
               if (entry.value.loadError !== loadError) {
                 publish(entry, { snapshot: entry.value.snapshot, loadError });

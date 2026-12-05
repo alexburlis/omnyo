@@ -1230,6 +1230,9 @@ describe("compact thread header", () => {
     renderCompactHeader({ menuArgs });
 
     expect(await screen.findByText("Plugin branch")).not.toBeNull();
+    const pluginGroup = screen.getByRole("group", { name: "Branch" });
+    expect(pluginGroup.className).toContain("shrink-0");
+    expect(pluginGroup.className).not.toContain("max-w-64");
     expect(screen.getByText("Continued from parent")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
     expect(await screen.findByText("Shelved")).not.toBeNull();

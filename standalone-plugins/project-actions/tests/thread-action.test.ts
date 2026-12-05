@@ -212,7 +212,7 @@ test("a failed run, a thrown run and a refused URL reach the user", async () => 
 
   assert.deepEqual(errors, [
     "Build: exit 2",
-    "Could not run Build.",
+    "Could not run Build: rpc down",
     "Omnyo could not open the URL.",
   ]);
 });
@@ -285,5 +285,5 @@ test("a failing stop is reported", async () => {
   });
 
   await action?.run({ value: "confirm-stop:build", requestRename: () => {} });
-  assert.deepEqual(errors, ["Could not force quit Build."]);
+  assert.deepEqual(errors, ["Could not force quit Build: rpc down"]);
 });

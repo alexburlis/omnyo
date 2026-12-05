@@ -85,10 +85,11 @@ test("invalid URL, duplicate IDs and relative paths fail boundary validation", a
   await harness.lifecycle.dispose();
 });
 
-test("command completion and failure expose actual exit metadata without output", async () => {
+test("command completion and failure expose actual exit metadata or status reason without stdout/stderr", async () => {
   let exitCode = 0;
+  let activity: { text: string; progress: null } | null = null;
 
-  const harness = startPlugin(async () => ({ exitCode, signal: null, stopped: false }));
+  const harness = startPlugin(async () => ({ exitCode, signal: null, stopped: false, activity }));
 
   await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
   assert.equal(
@@ -103,7 +104,78 @@ test("command completion and failure expose actual exit metadata without output"
 
   assert.equal(failure.status, "failed");
   assert.match(failure.detail, /7/);
+
+  activity = { text: "Build failed: missing package", progress: null };
+
+  const reasonFailure = runSchema.parse(
+    await harness.behavior.callRpc("run", { projectId: "a", id: "launch" }),
+  );
+
+  assert.equal(reasonFailure.status, "failed");
+  assert.equal(reasonFailure.detail, "Build failed: missing package");
   await harness.lifecycle.dispose();
+});
+
+test("start returns immediately as running and settles in the background via realtime", async () => {
+  let finish: (() => void) | undefined;
+
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  const harness = startPlugin(async () => {
+    await gate;
+
+    return {
+      exitCode: 1,
+      signal: null,
+      stopped: false,
+      activity: { text: "Helper tools failed: missing Xcode", progress: null },
+    };
+  });
+
+  await harness.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
+
+  const initial = runSchema.parse(
+    await harness.behavior.callRpc("start", { projectId: "a", id: "launch" }),
+  );
+
+  assert.equal(initial.status, "running");
+
+  await assert.rejects(harness.behavior.callRpc("start", { projectId: "a", id: "launch" }));
+  await assert.rejects(
+    harness.behavior.callRpc(
+      "start",
+      { projectId: "a", id: "launch" },
+      { experimental_caller: { kind: "plugin", pluginId: "other" } },
+    ),
+    /Only the Omnyo client/i,
+  );
+
+  finish?.();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const listed = configSchema
+    .extend({ runs: runSchema.array() })
+    .parse(await harness.behavior.callRpc("list", { projectId: "a" }));
+
+  assert.equal(listed.runs[0]?.status, "failed");
+  assert.equal(listed.runs[0]?.detail, "Helper tools failed: missing Xcode");
+  await harness.lifecycle.dispose();
+
+  const failingHost = startPlugin(async () => {
+    throw new Error("Host offline");
+  });
+
+  await failingHost.behavior.callRpc("replace", { projectId: "a", revision: 0, actions: [action] });
+
+  const thrown = runSchema.parse(
+    await failingHost.behavior.callRpc("run", { projectId: "a", id: "launch" }),
+  );
+
+  assert.equal(thrown.status, "failed");
+  assert.equal(thrown.detail, "Host offline");
+  await failingHost.lifecycle.dispose();
 });
 
 test("running action blocks duplicate execution and removal", async () => {
@@ -119,7 +191,7 @@ test("running action blocks duplicate execution and removal", async () => {
     experimental_callHostRpc: async () => {
       await gate;
 
-      return { exitCode: 0, signal: null, stopped: false };
+      return { exitCode: 0, signal: null, stopped: false, activity: null };
     },
   });
 
@@ -155,7 +227,7 @@ test("force quit marks the run stopping, then stopped, and rejects idle actions"
         finish = resolve;
       });
 
-      return { exitCode: null, signal: "SIGTERM", stopped };
+      return { exitCode: null, signal: "SIGTERM", stopped, activity: null };
     },
   });
 
@@ -222,7 +294,7 @@ test("host activity reaches only its running action and clears when the run ends
         finish = resolve;
       });
 
-      return { exitCode: 0, signal: null, stopped: false };
+      return { exitCode: 0, signal: null, stopped: false, activity: null };
     },
   });
 
@@ -308,7 +380,7 @@ function checkedHost() {
       if (call.method === "execute") {
         exitCode = 0;
 
-        return { exitCode: 0, signal: null, stopped: false };
+        return { exitCode: 0, signal: null, stopped: false, activity: null };
       }
 
       checks.push({ hostId: call.hostId, input: call.input });
@@ -571,7 +643,7 @@ test("stale stop rejection from an earlier runId does not restore a newer stoppi
           finishExecute.set(runId, resolve);
         });
 
-        return { exitCode: 0, signal: null, stopped: false };
+        return { exitCode: 0, signal: null, stopped: false, activity: null };
       }
 
       if (call.method === "stop") {
@@ -633,7 +705,7 @@ test("post-exit activity signal is ignored", async () => {
         finish = resolve;
       });
 
-      return { exitCode: 0, signal: null, stopped: false };
+      return { exitCode: 0, signal: null, stopped: false, activity: null };
     },
   });
 

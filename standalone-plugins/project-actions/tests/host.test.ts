@@ -34,10 +34,21 @@ test("host executes exact argv, exposes nonzero exit, and enforces timeout", asy
     exitCode: 0,
     signal: null,
     stopped: false,
+    activity: null,
   });
   assert.deepEqual(
-    await harness.experimental_call("execute", { runId: "b", action: node("process.exit(7)") }),
-    { exitCode: 7, signal: null, stopped: false },
+    await harness.experimental_call("execute", {
+      runId: "b",
+      action: node(
+        `require("node:fs").writeFileSync(process.env.OMNYO_ACTION_STATUS, "Build failed: missing symbol\\n"); process.exit(7)`,
+      ),
+    }),
+    {
+      exitCode: 7,
+      signal: null,
+      stopped: false,
+      activity: { text: "Build failed: missing symbol", progress: null },
+    },
   );
 
   const timed = await harness.experimental_call("execute", {
@@ -51,6 +62,11 @@ test("host executes exact argv, exposes nonzero exit, and enforces timeout", asy
       runId: "d",
       action: { ...action, argv: ["/nonexistent-project-actions"] },
     }),
+    /ENOENT/,
+  );
+  assert.deepEqual(
+    readdirSync(tempDir).filter((name) => name.startsWith("activity-")),
+    [],
   );
   await harness.experimental_dispose();
 });

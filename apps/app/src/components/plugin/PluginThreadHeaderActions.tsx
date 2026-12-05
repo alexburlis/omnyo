@@ -33,7 +33,7 @@ export function PluginThreadHeaderActions({
             <span
               role="group"
               aria-label={slot.title}
-              className="flex max-h-7 min-w-0 max-w-64 shrink items-center empty:hidden"
+              className="flex max-h-7 min-w-0 shrink-0 items-center empty:hidden"
             >
               <Component
                 threadId={threadId}

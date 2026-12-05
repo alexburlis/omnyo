@@ -89,9 +89,11 @@ export function projectActionsThreadAction(input: {
 
         try {
           await data.stop(projectId, id);
-        } catch {
+        } catch (cause) {
+          const label = snapshot.actions.find((item) => item.id === id)?.label ?? id;
+          const reason = cause instanceof Error ? cause.message.trim() : "";
           notifyError(
-            `Could not force quit ${snapshot.actions.find((item) => item.id === id)?.label ?? id}.`,
+            reason ? `Could not force quit ${label}: ${reason}` : `Could not force quit ${label}.`,
           );
         }
 
@@ -113,8 +115,11 @@ export function projectActionsThreadAction(input: {
 
         if (result.status === "failed") notifyError(`${action.label}: ${result.detail}`);
         else if (result.url && !openUrl(result.url)) notifyError("Omnyo could not open the URL.");
-      } catch {
-        notifyError(`Could not run ${action.label}.`);
+      } catch (cause) {
+        const reason = cause instanceof Error ? cause.message.trim() : "";
+        notifyError(
+          reason ? `Could not run ${action.label}: ${reason}` : `Could not run ${action.label}.`,
+        );
       }
     },
   };

@@ -3,12 +3,17 @@
   align-items: center;
   gap: 2px;
   max-height: 28px;
+  min-width: 0;
+  max-width: 100%;
 }
 .pa-button,
 .pa-menu summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font: inherit;
   font-size: var(--text-xs, 0.75rem);
   font-weight: 500;
@@ -23,6 +28,16 @@
   transition:
     background-color var(--motion-duration-fast, 120ms) var(--motion-ease-standard, ease),
     color var(--motion-duration-fast, 120ms) var(--motion-ease-standard, ease);
+}
+.pa-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-icon-only {
+  padding: 0 6px;
+  flex: none;
 }
 .pa-button:hover,
 .pa-menu summary:hover,
@@ -39,6 +54,9 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   border-radius: 7px;
 }
 .pa-elapsed {
@@ -78,14 +96,15 @@
 .pa-status {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
   z-index: 100;
   display: none;
   flex-direction: column;
   gap: 2px;
   min-width: 200px;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 24px));
   padding: 6px 8px;
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--popover);
   color: var(--popover-foreground);
@@ -100,6 +119,10 @@
 }
 .pa-status-text {
   color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.pa-status-error {
+  color: var(--destructive-text);
   overflow-wrap: anywhere;
 }
 .pa-status-meta {
@@ -135,9 +158,148 @@
 .pa-done .pa-glyph {
   color: var(--success-foreground, var(--foreground));
 }
+.pa-failed > .pa-button {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: var(--foreground);
+}
+.pa-failed > .pa-button:hover {
+  background: color-mix(in srgb, var(--destructive) 16%, transparent);
+}
 .pa-failed .pa-glyph,
-.pa-menu summary .pa-glyph-failed {
+.pa-menu summary .pa-glyph-failed,
+.pa-error-heading .pa-glyph {
   color: var(--destructive-text);
+}
+.pa-error-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 110;
+  width: max-content;
+  min-width: 240px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--material-shadow-float, var(--shadow-md));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  user-select: text;
+}
+.pa-error-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pa-error-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pa-error-title {
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-error-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  flex: none;
+}
+.pa-error-close:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+.pa-error-message {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.pa-error-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.pa-error-button {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 500;
+  cursor: pointer;
+}
+.pa-error-button:hover {
+  background: var(--state-hover);
+}
+.pa-error-retry {
+  background: var(--state-hover);
+}
+.pa-error-button:focus-visible,
+.pa-error-close:focus-visible,
+.pa-inline-dismiss:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.pa-inline-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 8px 6px;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--destructive-text);
+  white-space: normal;
+}
+.pa-inline-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pa-inline-dismiss {
+  flex: none;
+  padding: 0 6px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-xs, 0.75rem);
+  cursor: pointer;
+}
+.pa-inline-dismiss:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
 }
 .pa-dot {
   width: 7px;
@@ -192,6 +354,7 @@
 }
 .pa-menu {
   position: relative;
+  flex: none;
 }
 .pa-menu summary {
   list-style: none;
@@ -246,6 +409,7 @@
   min-width: 0;
   max-width: 240px;
   padding: 0 8px 6px;
+  border: 0;
   background: none;
   box-shadow: none;
 }

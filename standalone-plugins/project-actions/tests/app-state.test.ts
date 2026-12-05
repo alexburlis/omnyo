@@ -160,18 +160,28 @@ test("useStopConfirmation disarms on project switch, action completion, and time
   }
 });
 
-test("useProjectExecutionState scopes starting and error by project and clears starting only on busy run or matching requestId settlement", async () => {
+test("useProjectExecutionState scopes starting and errors by project, handles async failures, and supports dismiss", async () => {
   let currentStarting: ReadonlyMap<string, string> = new Map();
-  let currentError: string | null = null;
+  let currentErrors: ReadonlyMap<string, string> = new Map();
+  let currentDismissed: ReadonlyMap<string, string> = new Map();
+  let currentOpenError: string | null = null;
   let dispatchFn: ReturnType<typeof useProjectExecutionState>["dispatch"] = () => {};
 
   function ExecProbe({ projectId, runs }: { projectId: string; runs: Run[] }) {
-    const { starting, executionError, dispatch } = useProjectExecutionState(projectId, runs);
+    const { starting, actionErrors, dismissedRunFailures, openErrorActionId, dispatch } =
+      useProjectExecutionState(projectId, runs);
+
     currentStarting = starting;
-    currentError = executionError;
+    currentErrors = actionErrors;
+    currentDismissed = dismissedRunFailures;
+    currentOpenError = openErrorActionId;
     dispatchFn = dispatch;
 
-    return createElement("span", null, `${projectId}:${starting.size}:${executionError ?? ""}`);
+    return createElement(
+      "span",
+      null,
+      `${projectId}:${starting.size}:${actionErrors.size}:${openErrorActionId ?? ""}`,
+    );
   }
 
   let root: ReturnType<typeof create>;
@@ -197,9 +207,35 @@ test("useProjectExecutionState scopes starting and error by project and clears s
   assert.equal(currentStarting.has("build"), false);
 
   await act(async () => {
+    root!.update(
+      createElement(ExecProbe, {
+        projectId: "p1",
+        runs: [{ ...makeRun("build", "failed"), detail: "Xcode exited 65" }],
+      }),
+    );
+  });
+  assert.equal(currentOpenError, "build");
+
+  await act(async () => {
+    dispatchFn({ type: "CLOSE_ERROR_POPOVER", projectId: "p1" });
+  });
+  assert.equal(currentOpenError, null);
+
+  await act(async () => {
+    dispatchFn({
+      type: "DISMISS_ERROR",
+      projectId: "p1",
+      actionId: "build",
+      runFailureDetail: "Xcode exited 65",
+    });
+  });
+  assert.equal(currentDismissed.get("build"), "Xcode exited 65");
+
+  await act(async () => {
     dispatchFn({ type: "RUN_START", projectId: "p1", actionId: "build", requestId: "req-2" });
   });
   assert.equal(currentStarting.get("build"), "req-2");
+  assert.equal(currentDismissed.has("build"), false);
 
   await act(async () => {
     dispatchFn({
@@ -213,10 +249,23 @@ test("useProjectExecutionState scopes starting and error by project and clears s
   assert.equal(currentStarting.get("build"), "req-2");
 
   await act(async () => {
+    dispatchFn({
+      type: "RUN_SETTLED",
+      projectId: "p1",
+      actionId: "build",
+      requestId: "req-2",
+      error: "Host disconnected",
+    });
+  });
+  assert.equal(currentErrors.get("build"), "Host disconnected");
+  assert.equal(currentOpenError, "build");
+
+  await act(async () => {
     root!.update(createElement(ExecProbe, { projectId: "p2", runs: [] }));
   });
   assert.equal(currentStarting.size, 0);
-  assert.equal(currentError, null);
+  assert.equal(currentErrors.size, 0);
+  assert.equal(currentOpenError, null);
 
   await act(async () => {
     dispatchFn({
@@ -229,11 +278,12 @@ test("useProjectExecutionState scopes starting and error by project and clears s
     dispatchFn({
       type: "STOP_ERROR",
       projectId: "p1",
+      actionId: "build",
       message: "Could not force quit Build.",
     });
   });
   assert.equal(currentStarting.size, 0);
-  assert.equal(currentError, null);
+  assert.equal(currentErrors.size, 0);
 
   await act(async () => {
     root!.unmount();

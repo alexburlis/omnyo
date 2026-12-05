@@ -138,6 +138,7 @@ export const rpcContract = defineRpcContract({
     output: configSchema.extend({ runs: z.array(runSchema), states: z.array(stateSchema) }),
   },
   replace: { input: replaceSchema, output: configSchema },
+  start: { input: z.object({ ...project, id: text }), output: runSchema },
   run: { input: z.object({ ...project, id: text }), output: runSchema },
   stop: { input: z.object({ ...project, id: text }), output: runSchema },
 });
@@ -149,6 +150,7 @@ export const hostContract = {
       exitCode: z.number().nullable(),
       signal: z.string().nullable(),
       stopped: z.boolean(),
+      activity: activitySchema.nullable(),
     }),
   },
   stop: {

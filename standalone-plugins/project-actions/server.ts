@@ -574,7 +574,7 @@ export default function plugin(api: PluginApi) {
     return list(projectId);
   }
 
-  async function run(projectId: string, id: string): Promise<Run> {
+  function beginRun(projectId: string, id: string) {
     const action = read(projectId).actions.find((item) => item.id === id);
 
     if (!action) throw new Error("Project action not found.");
@@ -591,54 +591,93 @@ export default function plugin(api: PluginApi) {
       };
 
       const next = dispatchRun(runKey, { type: "OPEN_URL", projectId, id, url: action.url });
+      const initial = toPublicRun(next ?? fallback);
 
-      return toPublicRun(next ?? fallback);
+      return { initial, done: Promise.resolve(initial) };
     }
 
     const runId = randomUUID();
-    dispatchRun(runKey, {
+    const startedAt = Date.now();
+
+    const startedRun = dispatchRun(runKey, {
       type: "START_COMMAND",
       projectId,
       id,
       runId,
       hostId: action.hostId,
-      startedAt: Date.now(),
+      startedAt,
     });
 
-    let outcome: TerminalRunState;
-
-    try {
-      const output = await host.call(
-        "execute",
-        { runId, action },
-        {
-          hostId: action.hostId,
-          timeoutMs: action.timeoutMs + 10000,
-          signal: lifetime.signal,
-        },
-      );
-
-      outcome = output.stopped
-        ? { id, status: "stopped", detail: "Force quit" }
-        : output.exitCode === 0
-          ? { id, status: "succeeded", detail: "Command completed", url: null }
-          : {
-              id,
-              status: "failed",
-              detail: `Command failed (${output.signal ?? output.exitCode ?? "unknown exit"})`,
-            };
-    } catch {
-      outcome = {
+    const initial = toPublicRun(
+      startedRun ?? {
         id,
-        status: "failed",
-        detail: "Action failed. Check the machine, saved action and timeout.",
-      };
-    }
+        status: "running",
+        projectId,
+        runId,
+        hostId: action.hostId,
+        detail: "Running",
+        startedAt,
+        activity: null,
+      },
+    );
 
-    const next = dispatchRun(runKey, { type: "EXECUTE_SETTLED", runId, result: outcome });
-    void check(projectId, action, true);
+    const done = (async () => {
+      let outcome: TerminalRunState;
 
-    return toPublicRun(next ?? outcome);
+      try {
+        const output = await host.call(
+          "execute",
+          { runId, action },
+          {
+            hostId: action.hostId,
+            timeoutMs: action.timeoutMs + 10000,
+            signal: lifetime.signal,
+          },
+        );
+
+        const reason = output.activity?.text.trim() ?? "";
+
+        outcome = output.stopped
+          ? { id, status: "stopped", detail: "Force quit" }
+          : output.exitCode === 0
+            ? { id, status: "succeeded", detail: "Command completed", url: null }
+            : {
+                id,
+                status: "failed",
+                detail: reason
+                  ? clipText(reason)
+                  : `Command failed (${output.signal ?? output.exitCode ?? "unknown exit"})`,
+              };
+      } catch (error) {
+        const message = error instanceof Error ? error.message.trim() : "";
+
+        outcome = {
+          id,
+          status: "failed",
+          detail: message
+            ? clipText(message)
+            : "Action failed. Check the machine, saved action and timeout.",
+        };
+      }
+
+      const next = dispatchRun(runKey, { type: "EXECUTE_SETTLED", runId, result: outcome });
+      void check(projectId, action, true);
+
+      return toPublicRun(next ?? outcome);
+    })();
+
+    return { initial, done };
+  }
+
+  function start(projectId: string, id: string): Run {
+    const { initial, done } = beginRun(projectId, id);
+    void done;
+
+    return initial;
+  }
+
+  function run(projectId: string, id: string): Promise<Run> {
+    return beginRun(projectId, id).done;
   }
 
   async function stop(projectId: string, id: string): Promise<Run> {
@@ -672,6 +711,11 @@ export default function plugin(api: PluginApi) {
       assertClientCaller(context);
 
       return replace(input);
+    },
+    start: ({ projectId, id }, context) => {
+      assertClientCaller(context);
+
+      return start(projectId, id);
     },
     run: ({ projectId, id }, context) => {
       assertClientCaller(context);

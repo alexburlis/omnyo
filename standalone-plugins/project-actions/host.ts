@@ -91,7 +91,7 @@ export type ExecEvent =
   | { type: "ABORT" }
   | { type: "TIMEOUT" }
   | { type: "GRACE_ELAPSED" }
-  | { type: "CHILD_ERROR" }
+  | { type: "CHILD_ERROR"; code: string }
   | { type: "CHILD_CLOSE"; exitCode: number | null; exitSignal: NodeJS.Signals | null }
   | { type: "POLL_START" }
   | { type: "POLL_DONE"; activity: Activity | null; serialized: string }
@@ -184,7 +184,10 @@ export function transitionExec(
             state: { kind: "settled" },
             effects: [
               { type: "CLEANUP_ALL" },
-              { type: "REJECT", message: "Command could not start on the selected machine." },
+              {
+                type: "REJECT",
+                message: `Command could not start on the selected machine (${event.code}).`,
+              },
             ],
           };
         case "CHILD_CLOSE":
@@ -232,7 +235,10 @@ export function transitionExec(
             effects: [
               { type: "CLEAR_GRACE_TIMER", timer: state.graceTimer },
               { type: "CLEANUP_ALL" },
-              { type: "REJECT", message: "Command could not start on the selected machine." },
+              {
+                type: "REJECT",
+                message: `Command could not start on the selected machine (${event.code}).`,
+              },
             ],
           };
         case "CHILD_CLOSE":
@@ -269,7 +275,10 @@ export function transitionExec(
             state: { kind: "settled" },
             effects: [
               { type: "CLEANUP_ALL" },
-              { type: "REJECT", message: "Command could not start on the selected machine." },
+              {
+                type: "REJECT",
+                message: `Command could not start on the selected machine (${event.code}).`,
+              },
             ],
           };
         case "CHILD_CLOSE":
@@ -472,7 +481,8 @@ export default experimental_defineHostEntry({
         const abort = () => dispatch({ type: "ABORT" });
         const signal = AbortSignal.any([context.signal, context.lifecycle.signal]);
 
-        const onError = () => dispatch({ type: "CHILD_ERROR" });
+        const onError = (error: NodeJS.ErrnoException) =>
+          dispatch({ type: "CHILD_ERROR", code: error.code ?? "unknown error" });
 
         const onClose = (exitCode: number | null, exitSignal: NodeJS.Signals | null) =>
           dispatch({ type: "CHILD_CLOSE", exitCode, exitSignal });
@@ -484,7 +494,6 @@ export default experimental_defineHostEntry({
           child.off("error", onError);
           child.off("close", onClose);
           children.delete(runId);
-          rmSync(statusPath, { force: true });
         };
 
         function dispatch(event: ExecEvent) {
@@ -503,13 +512,20 @@ export default experimental_defineHostEntry({
                 cleanupAll();
                 break;
               case "RESOLVE":
-                resolve({
-                  exitCode: effect.exitCode,
-                  signal: effect.signal,
-                  stopped: effect.stopped,
-                });
+                void readActivity(statusPath)
+                  .catch(() => null)
+                  .then((activity) => {
+                    rmSync(statusPath, { force: true });
+                    resolve({
+                      exitCode: effect.exitCode,
+                      signal: effect.signal,
+                      stopped: effect.stopped,
+                      activity,
+                    });
+                  });
                 break;
               case "REJECT":
+                rmSync(statusPath, { force: true });
                 reject(new Error(effect.message));
                 break;
               case "EMIT_ACTIVITY":

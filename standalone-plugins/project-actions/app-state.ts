@@ -241,7 +241,10 @@ export function useStopConfirmation(projectId: string | null, runningIds: Readon
 export type ProjectExecutionState = {
   projectId: string;
   starting: ReadonlyMap<string, string>;
-  error: string | null;
+  actionErrors: ReadonlyMap<string, string>;
+  dismissedRunFailures: ReadonlyMap<string, string>;
+  openErrorActionId: string | null;
+  seenStatuses: ReadonlyMap<string, Run["status"]>;
 };
 
 export type ProjectExecutionEvent =
@@ -253,9 +256,23 @@ export type ProjectExecutionEvent =
       actionId: string;
       requestId: string;
       error: string | null;
+      startedStatus?: Run["status"];
     }
-  | { type: "STOP_START"; projectId: string }
-  | { type: "STOP_ERROR"; projectId: string; message: string };
+  | { type: "STOP_START"; projectId: string; actionId: string }
+  | { type: "STOP_ERROR"; projectId: string; actionId: string; message: string }
+  | { type: "OPEN_ERROR"; projectId: string; actionId: string }
+  | { type: "CLOSE_ERROR_POPOVER"; projectId: string }
+  | { type: "DISMISS_ERROR"; projectId: string; actionId: string; runFailureDetail: string | null };
+
+function sameStatuses(previous: ReadonlyMap<string, Run["status"]>, runs: readonly Run[]): boolean {
+  if (previous.size !== runs.length) return false;
+
+  for (const run of runs) {
+    if (previous.get(run.id) !== run.status) return false;
+  }
+
+  return true;
+}
 
 export function transitionProjectExecution(
   state: ProjectExecutionState,
@@ -264,24 +281,81 @@ export function transitionProjectExecution(
   switch (event.type) {
     case "SYNC": {
       if (state.projectId !== event.projectId) {
-        return { projectId: event.projectId, starting: new Map(), error: null };
+        return {
+          projectId: event.projectId,
+          starting: new Map(),
+          actionErrors: new Map(),
+          dismissedRunFailures: new Map(),
+          openErrorActionId: null,
+          seenStatuses: new Map(event.runs.map((run) => [run.id, run.status])),
+        };
       }
 
-      if (state.starting.size === 0) return state;
+      let nextStarting: Map<string, string> | null = null;
+      let nextErrors: Map<string, string> | null = null;
+      let nextDismissed: Map<string, string> | null = null;
+      let nextOpenError = state.openErrorActionId;
 
-      let changed = false;
-      const nextStarting = new Map(state.starting);
+      const editStarting = () => (nextStarting ??= new Map(state.starting));
+      const editErrors = () => (nextErrors ??= new Map(state.actionErrors));
+      const editDismissed = () => (nextDismissed ??= new Map(state.dismissedRunFailures));
 
-      for (const actionId of state.starting.keys()) {
-        const run = event.runs.find((item) => item.id === actionId);
+      const clearErrorForRun = (runId: string) => {
+        if (state.actionErrors.has(runId)) editErrors().delete(runId);
+
+        if (state.dismissedRunFailures.has(runId)) editDismissed().delete(runId);
+
+        if (nextOpenError === runId) nextOpenError = null;
+      };
+
+      for (const run of event.runs) {
+        const previousStatus = state.seenStatuses.get(run.id);
+        const wasStarting = state.starting.has(run.id);
 
         if (isRunBusy(run)) {
-          nextStarting.delete(actionId);
-          changed = true;
+          if (wasStarting) editStarting().delete(run.id);
+          clearErrorForRun(run.id);
+          continue;
+        }
+
+        if (run.status === "succeeded" || run.status === "stopped") {
+          clearErrorForRun(run.id);
+          continue;
+        }
+
+        if (run.status === "failed") {
+          const freshFailure =
+            previousStatus === "running" || previousStatus === "stopping" || wasStarting;
+
+          if (freshFailure) {
+            if (wasStarting) editStarting().delete(run.id);
+            clearErrorForRun(run.id);
+            nextOpenError = run.id;
+          }
         }
       }
 
-      return changed ? { ...state, starting: nextStarting } : state;
+      const statusesChanged = !sameStatuses(state.seenStatuses, event.runs);
+
+      const changed =
+        nextStarting !== null ||
+        nextErrors !== null ||
+        nextDismissed !== null ||
+        nextOpenError !== state.openErrorActionId ||
+        statusesChanged;
+
+      if (!changed) return state;
+
+      return {
+        projectId: state.projectId,
+        starting: nextStarting ?? state.starting,
+        actionErrors: nextErrors ?? state.actionErrors,
+        dismissedRunFailures: nextDismissed ?? state.dismissedRunFailures,
+        openErrorActionId: nextOpenError,
+        seenStatuses: statusesChanged
+          ? new Map(event.runs.map((run) => [run.id, run.status]))
+          : state.seenStatuses,
+      };
     }
 
     case "RUN_START": {
@@ -289,7 +363,31 @@ export function transitionProjectExecution(
       const nextStarting = new Map(state.starting);
       nextStarting.set(event.actionId, event.requestId);
 
-      return { projectId: state.projectId, starting: nextStarting, error: null };
+      const nextErrors = state.actionErrors.has(event.actionId)
+        ? new Map(state.actionErrors)
+        : state.actionErrors;
+
+      if (nextErrors instanceof Map && state.actionErrors !== nextErrors) {
+        nextErrors.delete(event.actionId);
+      }
+
+      const nextDismissed = state.dismissedRunFailures.has(event.actionId)
+        ? new Map(state.dismissedRunFailures)
+        : state.dismissedRunFailures;
+
+      if (nextDismissed instanceof Map && state.dismissedRunFailures !== nextDismissed) {
+        nextDismissed.delete(event.actionId);
+      }
+
+      return {
+        projectId: state.projectId,
+        starting: nextStarting,
+        actionErrors: nextErrors,
+        dismissedRunFailures: nextDismissed,
+        openErrorActionId:
+          state.openErrorActionId === event.actionId ? null : state.openErrorActionId,
+        seenStatuses: state.seenStatuses,
+      };
     }
 
     case "RUN_SETTLED": {
@@ -300,27 +398,107 @@ export function transitionProjectExecution(
         nextStarting.delete(event.actionId);
       }
 
+      const nextErrors = new Map(state.actionErrors);
+      let nextOpenError = state.openErrorActionId;
+
+      if (event.error !== null) {
+        nextErrors.set(event.actionId, event.error);
+        nextOpenError = event.actionId;
+      } else if (nextErrors.has(event.actionId)) {
+        nextErrors.delete(event.actionId);
+      }
+
+      let nextStatuses = state.seenStatuses;
+
+      if (
+        event.startedStatus &&
+        (event.startedStatus === "running" || event.startedStatus === "stopping")
+      ) {
+        const updated = new Map(state.seenStatuses);
+        updated.set(event.actionId, event.startedStatus);
+        nextStatuses = updated;
+      }
+
       return {
         projectId: state.projectId,
         starting: nextStarting,
-        error: event.error !== null ? event.error : state.error,
+        actionErrors: nextErrors,
+        dismissedRunFailures: state.dismissedRunFailures,
+        openErrorActionId: nextOpenError,
+        seenStatuses: nextStatuses,
       };
     }
 
-    case "STOP_START":
+    case "STOP_START": {
       if (state.projectId !== event.projectId) return state;
 
-      return state.error === null ? state : { ...state, error: null };
-    case "STOP_ERROR":
+      if (!state.actionErrors.has(event.actionId) && state.openErrorActionId !== event.actionId) {
+        return state;
+      }
+
+      const nextErrors = new Map(state.actionErrors);
+      nextErrors.delete(event.actionId);
+
+      return {
+        ...state,
+        actionErrors: nextErrors,
+        openErrorActionId:
+          state.openErrorActionId === event.actionId ? null : state.openErrorActionId,
+      };
+    }
+
+    case "STOP_ERROR": {
+      if (state.projectId !== event.projectId) return state;
+      const nextErrors = new Map(state.actionErrors);
+      nextErrors.set(event.actionId, event.message);
+
+      return {
+        ...state,
+        actionErrors: nextErrors,
+        openErrorActionId: event.actionId,
+      };
+    }
+
+    case "OPEN_ERROR":
       if (state.projectId !== event.projectId) return state;
 
-      return { ...state, error: event.message };
+      return state.openErrorActionId === event.actionId
+        ? state
+        : { ...state, openErrorActionId: event.actionId };
+
+    case "CLOSE_ERROR_POPOVER":
+      if (state.projectId !== event.projectId || state.openErrorActionId === null) return state;
+
+      return { ...state, openErrorActionId: null };
+
+    case "DISMISS_ERROR": {
+      if (state.projectId !== event.projectId) return state;
+      const nextErrors = new Map(state.actionErrors);
+      nextErrors.delete(event.actionId);
+
+      const nextDismissed = new Map(state.dismissedRunFailures);
+
+      if (event.runFailureDetail !== null)
+        nextDismissed.set(event.actionId, event.runFailureDetail);
+      else nextDismissed.delete(event.actionId);
+
+      return {
+        ...state,
+        actionErrors: nextErrors,
+        dismissedRunFailures: nextDismissed,
+        openErrorActionId:
+          state.openErrorActionId === event.actionId ? null : state.openErrorActionId,
+      };
+    }
+
     default:
       return assertNever(event);
   }
 }
 
 const EMPTY_STARTING: ReadonlyMap<string, string> = new Map();
+
+const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 
 export function useProjectExecutionState(projectId: string, runs: readonly Run[]) {
   const [state, dispatch] = useReducer(
@@ -329,7 +507,10 @@ export function useProjectExecutionState(projectId: string, runs: readonly Run[]
     (initialProjectId) => ({
       projectId: initialProjectId,
       starting: new Map(),
-      error: null,
+      actionErrors: new Map(),
+      dismissedRunFailures: new Map(),
+      openErrorActionId: null,
+      seenStatuses: new Map(),
     }),
   );
 
@@ -341,7 +522,9 @@ export function useProjectExecutionState(projectId: string, runs: readonly Run[]
 
   return {
     starting: active ? state.starting : EMPTY_STARTING,
-    executionError: active ? state.error : null,
+    actionErrors: active ? state.actionErrors : EMPTY_ERRORS,
+    dismissedRunFailures: active ? state.dismissedRunFailures : EMPTY_ERRORS,
+    openErrorActionId: active ? state.openErrorActionId : null,
     dispatch,
   };
 }
