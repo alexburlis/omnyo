@@ -8,7 +8,7 @@ import {
 it("accounts for every registered command exactly once", () => {
   const ids = [...APP_MENU_COMMAND_IDS, ...Object.keys(MENU_EXCLUDED_COMMANDS)];
   expect(new Set(ids).size).toBe(ids.length);
-  expect(ids.toSorted()).toEqual([...APP_COMMAND_IDS].sort());
+  expect(ids.sort()).toEqual([...APP_COMMAND_IDS].sort());
   expect(APP_MENU_COMMAND_IDS).toHaveLength(72);
   expect(
     Object.values(MENU_EXCLUDED_COMMANDS).every(
