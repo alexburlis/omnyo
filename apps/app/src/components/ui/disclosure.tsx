@@ -125,7 +125,7 @@ export function CollapsibleHeader({
       <span className={summaryClass}>{summaryContent}</span>
       <Chevron
         className={cn(
-          "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 [transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard),rotate_var(--motion-duration-base)_var(--motion-ease-smooth)] motion-reduce:[transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard)]",
+          "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground [transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard),rotate_var(--motion-duration-base)_var(--motion-ease-smooth)] motion-reduce:[transition:opacity_var(--motion-duration-fast)_var(--motion-ease-standard)]",
           isExpanded
             ? "rotate-90"
             : forceChevronVisible

@@ -1674,7 +1674,7 @@ export function ModelReasoningPicker({
           name="ChevronDown"
           className={cn(
             "size-3.5 shrink-0",
-            muted ? "text-subtle-foreground/75" : "text-muted-foreground",
+            muted ? "text-subtle-foreground" : "text-muted-foreground",
           )}
         />
       )}

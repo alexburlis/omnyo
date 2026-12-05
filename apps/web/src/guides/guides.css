@@ -1027,7 +1027,8 @@
 }
 
 .gd-btab-url .gd-btab-insecure {
-  color: var(--attention);
+  --attention-text: light-dark(oklch(0.54 0.13 80), oklch(0.78 0.15 82));
+  color: var(--attention-text);
 }
 
 .gd-btab-annotate {

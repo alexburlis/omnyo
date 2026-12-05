@@ -269,7 +269,58 @@ const noComments = {
   },
 };
 
+function classLiteralRule(test, message) {
+  return {
+    create(context) {
+      return {
+        Literal(node) {
+          if (typeof node.value === "string" && test(node.value))
+            context.report({ node, message });
+        },
+        TemplateElement(node) {
+          if (typeof node.value.cooked === "string" && test(node.value.cooked))
+            context.report({ node, message });
+        },
+      };
+    },
+  };
+}
+
+const textTokenOpacity =
+  /(?:^|[\s:])text-(?:foreground|muted-foreground|subtle-foreground|faint-foreground|[a-z]+-text)\/\d+/u;
+
+const statusFillText =
+  /(?:^|[\s:])text-(?:destructive|success|warning|attention)(?=\/|\s|$)/u;
+
+const tailwindV3Var = /[a-z]-\[--[a-z]/u;
+
+const baseTextAbove2xs = /(?:^|\s)text-(?:xs|sm|base|lg|\d*xl)(?=\/|\s|$)/u;
+
+const baseTextAboveXs = /(?:^|\s)text-(?:sm|base|lg|\d*xl)(?=\/|\s|$)/u;
+
+const coarse2xs = /(?:^|[\s:])pointer-coarse:text-2xs(?=\/|\s|$)/u;
+
+const coarseXs = /(?:^|[\s:])pointer-coarse:text-xs(?=\/|\s|$)/u;
+
 export const rules = {
+  "no-text-token-opacity": classLiteralRule(
+    (value) => textTokenOpacity.test(value),
+    "Use the full-strength text token to preserve contrast.",
+  ),
+  "no-status-fill-text": classLiteralRule(
+    (value) => statusFillText.test(value),
+    "Use a status text token or put the status color on the glyph.",
+  ),
+  "no-tailwind-v3-var": classLiteralRule(
+    (value) => tailwindV3Var.test(value),
+    "Use Tailwind's (--variable) shorthand for CSS variables.",
+  ),
+  "no-coarse-text-shrink": classLiteralRule(
+    (value) =>
+      (coarse2xs.test(value) && baseTextAbove2xs.test(value)) ||
+      (coarseXs.test(value) && baseTextAboveXs.test(value)),
+    "Keep the base text size on coarse pointers.",
+  ),
   "forkable-plugin-imports": forkablePluginImports,
   "no-blocking-child-process-call": noBlockingChildProcessCall,
   "no-comments": noComments,

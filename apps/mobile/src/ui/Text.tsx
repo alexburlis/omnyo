@@ -26,7 +26,7 @@ const textVariants = cva("font-sans text-foreground", {
       primary: "text-primary",
       destructive: "text-destructive-text",
       warning: "text-warning-text",
-      success: "text-success",
+      success: "text-muted-foreground",
     },
   },
   defaultVariants: {

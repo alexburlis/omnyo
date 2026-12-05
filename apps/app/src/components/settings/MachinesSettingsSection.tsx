@@ -816,7 +816,7 @@ export function MachineRowContent({
           <MachineIcon
             host={host}
             machineProvider={machineProvider}
-            className={cn("size-4", !isOnline && "text-muted-foreground/45")}
+            className={cn("size-4", !isOnline && "text-subtle-foreground")}
           />
         ) : (
           <MachineHardwareGraphic

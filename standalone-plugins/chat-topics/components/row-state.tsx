@@ -11,7 +11,7 @@ export function RowStateGlyph({
 }) {
   if (scoped)
     return failed ? (
-      <span className="shrink-0 text-destructive font-semibold" role="img" aria-label="Failed">
+      <span className="shrink-0 text-destructive-text font-semibold" role="img" aria-label="Failed">
         !
       </span>
     ) : null;

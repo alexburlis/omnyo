@@ -95,7 +95,7 @@ export function PermissionModePicker({
       options={compactOptions}
       onChange={onChange}
       className={className}
-      caretClassName="text-subtle-foreground/75"
+      caretClassName="text-subtle-foreground"
       contentClassName="max-w-72"
       muted={muted}
       defaultOpen={defaultOpen}

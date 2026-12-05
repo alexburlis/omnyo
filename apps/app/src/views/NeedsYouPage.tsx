@@ -47,8 +47,8 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
         name={row.kind === "failed" ? "CircleAlert" : "Circle"}
         className={
           row.kind === "failed"
-            ? "mt-0.5 size-4 shrink-0 text-destructive"
-            : "mt-1 size-2 shrink-0 fill-warning text-warning"
+            ? "mt-0.5 size-4 shrink-0 text-destructive-text"
+            : "mt-1 size-2 shrink-0 fill-warning stroke-none"
         }
         aria-hidden="true"
       />

@@ -206,7 +206,7 @@ export function MobilePanelTabPager({
         <Button
           variant="ghost"
           size="icon"
-          className={`${PANEL_TAB_CONTROL_CLASS} text-muted-foreground/70`}
+          className={`${PANEL_TAB_CONTROL_CLASS} text-subtle-foreground`}
           aria-label="Previous tab"
           disabled={previousTab === undefined}
           onClick={() => previousTab?.onSelect()}
@@ -217,7 +217,7 @@ export function MobilePanelTabPager({
           ref={viewportRef}
           data-testid="mobile-panel-tab-viewport"
           data-no-secondary-panel-swipe
-          className="min-w-0 shrink-0 touch-pan-y overflow-hidden [&_[data-tab-pill-close]]:text-muted-foreground/70 [&_[data-tab-pill-close]_[data-icon-root]]:size-3.5"
+          className="min-w-0 shrink-0 touch-pan-y overflow-hidden [&_[data-tab-pill-close]]:text-subtle-foreground [&_[data-tab-pill-close]_[data-icon-root]]:size-3.5"
           style={{
             width: Math.min(visible.width, visible.available),
           }}
@@ -305,7 +305,7 @@ export function MobilePanelTabPager({
         <Button
           variant="ghost"
           size="icon"
-          className={`${PANEL_TAB_CONTROL_CLASS} text-muted-foreground/70`}
+          className={`${PANEL_TAB_CONTROL_CLASS} text-subtle-foreground`}
           aria-label="Next tab"
           disabled={nextTab === undefined}
           onClick={() => nextTab?.onSelect()}

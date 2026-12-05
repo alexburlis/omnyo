@@ -464,6 +464,7 @@ function renderPicker({
     {
       queryClient: harnessQueryClient,
       store: harnessStore,
+      tooltip: true,
       ...(compact ? { compactViewport: true } : {}),
     },
   );
@@ -637,7 +638,7 @@ describe("ModelReasoningPicker", () => {
 
     expect(
       trigger.querySelector('[data-icon="ChevronDown"]')?.classList,
-    ).toContain("text-subtle-foreground/75");
+    ).toContain("text-subtle-foreground");
     expect(trigger.classList).toContain("font-normal");
   });
 

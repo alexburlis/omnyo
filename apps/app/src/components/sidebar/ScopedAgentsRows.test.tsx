@@ -29,7 +29,7 @@ describe("scoped Agents row glyphs", () => {
     );
 
     expect(html).toContain('aria-label="Failed"');
-    expect(html).toContain("text-destructive");
+    expect(html).toContain("text-destructive-text");
     expect(html).toContain(">!</span>");
   });
   it("keeps the existing state glyph in All projects", () => {

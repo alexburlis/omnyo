@@ -546,7 +546,7 @@ function RowHardwareIcon({
 }) {
   const toneClassName = online
     ? "text-muted-foreground"
-    : "text-muted-foreground/45";
+    : "text-subtle-foreground";
 
   return (
     <svg
@@ -616,7 +616,7 @@ export function MachineHardwareGraphic({
       aria-hidden="true"
       className={cn(
         "relative flex items-center justify-center",
-        size === "card" && !online && "text-muted-foreground/45",
+        size === "card" && !online && "text-subtle-foreground",
         size === "card" && isServer && online && "text-foreground",
         className,
       )}

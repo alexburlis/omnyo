@@ -2,6 +2,10 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "extends": ["./.oxlintrc.json"],
   "rules": {
+    "omnyo/no-text-token-opacity": "warn",
+    "omnyo/no-status-fill-text": "warn",
+    "omnyo/no-tailwind-v3-var": "warn",
+    "omnyo/no-coarse-text-shrink": "warn",
     "anti-slop/no-array-filter-map": "warn",
     "anti-slop/no-conditional-empty-object-spread": "warn",
     "anti-slop/no-known-value-widening": "warn",
@@ -15,6 +19,12 @@
     "anti-slop/no-unsafe-dictionary-type": "warn"
   },
   "overrides": [
+    {
+      "files": ["**/*.test.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+      "rules": {
+        "omnyo/no-status-fill-text": "off"
+      }
+    },
     {
       "files": ["**/*.{ts,tsx}"],
       "plugins": ["react"],

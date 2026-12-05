@@ -241,7 +241,7 @@ export function SessionOptionsMenu({
       {disabled ? null : (
         <Icon
           name="ChevronDown"
-          className="size-3.5 shrink-0 text-subtle-foreground/75"
+          className="size-3.5 shrink-0 text-subtle-foreground"
         />
       )}
     </Button>
