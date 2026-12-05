@@ -3,13 +3,14 @@ name: inline-ui
 description: Compose glanceable Omnyo chat replies with native status tables, file cards, metrics, charts, comparison bars, ordered steps, callouts, progress bars and badges, with short prose between blocks.
 ---
 
-The reader is a busy owner deciding between many chats. They should get the answer from a two-second scan. Every substantive reply follows this shape:
+The reader is a busy owner deciding between many chats. They should get the answer from a two-second scan. **Standard Markdown is the default**; reach for Inline UI blocks selectively when a specialized widget clearly communicates better than plain Markdown or an Omnyo workflow expects one:
 
-1. **Answer first.** One plain sentence with the result or the decision needed, key words in bold.
-2. **Structure, not paragraphs.** Put results, changes, checks, scope and risks in a `status-table`; numbers in a `metric-row`; sequences in `ordered-steps`.
-3. **Images inline; other deliverables as cards.** Render images inline by default with native click-to-open previews. Other files, reports, previews, plans and downloads get a `file-card`.
-4. **One callout at most**, for the thing the reader must act on.
-5. **Say each fact once.** Prose between blocks is one or two short sentences. Bold the lead term of list items.
+1. **Answer first.** Open with the answer or decision in one plain sentence with key words in bold.
+2. **Standard Markdown by default.** Use headings, concise bullet lists with bold lead terms, inline code, clickable links, and standard Markdown tables for ordinary results, checks, changes, scope, risks, or comparisons — especially whenever cells contain inline code, backticks, links, `@thread` mentions, or more than 3 columns.
+3. **Images inline; saved plans and key deliverables as cards.** Render images inline by default with native click-to-open previews. Include a `file-card` for saved plan documents (so Pursue plan actions attach) and key deliverables/downloads after verifying the file exists on this chat's machine.
+4. **Inline UI blocks when a widget adds real clarity.** Use `mini-chart`, `comparison-bars`, `progress`, `metric-row`, explicit `ordered-steps`, at most one high-signal `callout` for an owner action, or a compact plain-text `status-table` where colored status pills make scannability clearly better than a Markdown table.
+5. **Validate before sending.** Whenever a reply includes an Inline UI directive or `status-table`/`file-card` fence, validate it first with `inline_ui_validate` (or `omnyo inline-ui validate --markdown "<draft>"` / `--markdown-stdin` for one single directive line). Fix every reported error — or replace the block with standard Markdown — before sending.
+6. **Say each fact once.** Prose between blocks stays to one or two short sentences.
 
 A one-line answer stays plain text.
 
@@ -37,24 +38,33 @@ This replaces three paragraphs that repeat the scope, cost and policy twice.
 
 ::status-table{label="What changed" columns="Drop|New behavior" labels="Junk Rare, even Ancestral|Rare with 2+ useful stats|Any Greater Affix|All Legendaries" values="Hidden|Gold|Cyan|Visible" tones="negative|warning|info|neutral"}
 
-Never wrap a directive in a code fence. Only `status-table` and `file-card` fences are read: a two- or three-column Markdown table (✅ ❌ ⚠️ set the tone; a third column becomes the details) or `title:`/`href:`/`meta:` lines. A fence that does not parse shows a warning above its source, and every other fence language stays code.
+Never wrap a directive in a code fence. Only `status-table` and `file-card` fences are read: a two- or three-column Markdown table (✅ ❌ ⚠️ set the tone; a third column becomes the details) or `title:`/`href:`/`meta:` lines. A fence that does not parse falls back to plain text or stays code (validate with `inline_ui_validate` first), and every other fence language stays code.
 
 ## Choose the format
 
-| Information                                     | Use                            | Keep beside it                                   |
-| ----------------------------------------------- | ------------------------------ | ------------------------------------------------ |
-| Results, changes, checks, scope, risks          | `status-table`                 | Tone per value; detail for the reason            |
-| An image                                        | Markdown image                 | Native click-to-open preview                     |
-| Another file, report, preview, plan or download | `file-card`                    | Short meta line: size, count, date or scope      |
-| A few headline quantities                       | `metric-row`                   | Measurement window and units                     |
-| One observed series over time                   | `mini-chart`                   | Dates, time zone and missing coverage            |
-| Named categories or one benchmark condition     | `comparison-bars`              | Full names and one common unit                   |
-| Two conditions measured on the same categories  | Paired `comparison-bars`       | Series names, sample size and measurement limits |
-| Ordered stages, a flow or a status sequence     | `ordered-steps`                | Explicit supplied states, timestamp and evidence |
-| Quantity toward a known total                   | `progress`                     | Actual numerator and denominator                 |
-| Tradeoffs, mixed units or detailed options      | Markdown table                 | Evidence and material uncertainty                |
-| Rows with links, mentions or extra columns      | Markdown table                 | One row per item, with links in the cells        |
-| One important conclusion                        | `callout` or ordinary Markdown | The reason it matters                            |
+| Information                                                     | Use                                          | Keep beside it                                   |
+| --------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------ |
+| Ordinary results, checks, changes, scope, risks, or comparisons | **Standard Markdown** (table or bullet list) | Inline code, clickable links, and brief context  |
+| Short plain-text statuses where colored pills clearly help      | `status-table`                               | Tone per value; plain text only (no backticks)   |
+| An image                                                        | Markdown image                               | Native click-to-open preview                     |
+| Saved plan document or key deliverable / download               | `file-card`                                  | Verified local path or URL + short meta line     |
+| Two to four headline quantities                                 | `metric-row`                                 | Measurement window and units                     |
+| One observed series over time                                   | `mini-chart`                                 | Dates, time zone and missing coverage            |
+| Named categories or one benchmark condition                     | `comparison-bars`                            | Full names and one common unit                   |
+| Two conditions measured on the same categories                  | Paired `comparison-bars`                     | Series names, sample size and measurement limits |
+| Ordered stages, a flow or a status sequence                     | `ordered-steps`                              | Explicit supplied states, timestamp and evidence |
+| Quantity toward a known total                                   | `progress`                                   | Actual numerator and denominator                 |
+| Rows with links, `@thread` mentions, backticks, or 4+ columns   | **Markdown table**                           | One row per item, with links in the cells        |
+| One important conclusion or required owner action               | `callout` or ordinary Markdown               | The reason it matters                            |
+
+## Validate before sending
+
+Before sending any message that contains an Inline UI directive (`::status-table`, `::file-card`, `::metric-row`, `::mini-chart`, `::comparison-bars`, `::ordered-steps`, `::callout`, `::inline-badge`, `::progress`) or a `status-table`/`file-card` code fence, run the validator on the draft:
+
+- **Agent tool:** call `inline_ui_validate` with `{ "markdown": "<draft reply or block>" }`. It checks directive line boundaries, plain-text rules (rejecting backticks/links/bold/`@thread`), attribute names, `labels`/`values`/`tones`/`details` column counts, tone vocabulary, step states, chart numbers, and local `file-card` path existence on this chat's machine.
+- **CLI fallback:** pass the draft to `omnyo inline-ui validate --markdown "<draft>" --json` for multiline drafts (or pipe a single directive line via `--markdown-stdin --json`); exits `0` when valid, `1` with actionable error codes when invalid.
+
+Fix every reported error and re-validate — or fall back to standard Markdown — before sending.
 
 ## Tones
 
@@ -155,4 +165,4 @@ A real quantity toward a known total. value>=0, max>0, value<=max, max<=1e12; ma
 
 ::progress{label="Checks passed" value="4" max="4"}
 
-Use restrained bold, short paragraphs, whitespace, lists for parallel items and Markdown tables for comparisons. Visuals inherit Omnyo's theme. Rendered strings remain inert, including Markdown punctuation. Status-table, comparison and step text fields reject HTML tags, comments and control characters but accept bracketed email addresses and URLs; callout text can display markup literally. Unknown attributes, incomplete data and invalid input remain visible as escaped source text under a warning that names the problem, such as `Couldn’t show this callout: it has no text`. Correct the input rather than hiding it or silently truncating it. Disabling Inline UI leaves directives literal.
+Use restrained bold, short paragraphs, whitespace, lists for parallel items and Markdown tables by default. Visuals inherit Omnyo's theme. Rendered strings remain inert, including Markdown punctuation. Status-table, comparison and step text fields reject HTML tags, comments and control characters at render time; use `inline_ui_validate` before sending to catch column mismatches, literal backticks, unknown attributes, missing local `file-card` paths, or invalid tones before they fall back to plain text (`ReadableFallback`). Disabling Inline UI leaves directives literal.

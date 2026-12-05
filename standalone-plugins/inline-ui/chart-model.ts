@@ -1,5 +1,4 @@
-import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk/app";
-import { readTone, type Tone } from "./block-fields";
+import { readTone, type DirectiveAttributes, type Tone } from "./block-fields";
 import { containsMarkup } from "./record-fields";
 
 /**
@@ -44,9 +43,7 @@ function failed(reason: string): ChartParseResult {
   return { ok: false, reason };
 }
 
-export function parseMiniChart(
-  attributes: PluginMessageDirectiveProps["attributes"],
-): ChartParseResult {
+export function parseMiniChart(attributes: DirectiveAttributes): ChartParseResult {
   const valuesSource = attributes.values;
 
   if (!valuesSource) return failed("it needs comma-separated values");

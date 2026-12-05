@@ -4,7 +4,7 @@ Native React blocks inside Omnyo messages, with consistent assistant typography.
 
 Supported message directives: `status-table`, `file-card`, `metric-row`, `mini-chart`, `comparison-bars`, `ordered-steps`, `callout`, `inline-badge`, `progress`. Place each on its own line and interleave normal Markdown. See [the native-block skill](skills/inline-ui/SKILL.md) for exact syntax.
 
-Agent instructions ask for glanceable replies by default: the answer first in bold, then status tables for results and scope, file cards for deliverables and at most one callout for the required action.
+Agent instructions tell agents to use **standard Markdown by default** and use Inline UI blocks selectively when a specialized widget clearly adds clarity (or a `file-card` is needed for a saved plan/deliverable). Before sending any Inline UI directive or `status-table`/`file-card` fence, agents validate the draft with the `inline_ui_validate` tool (or `omnyo inline-ui validate --markdown "<draft>"` / `--markdown-stdin` for one directive line).
 
 Status tables color each value by meaning (positive, warning, negative, info, muted or neutral). File cards resolve local paths against the containing message's machine/workspace, check that the file exists there, and use Omnyo's semantic file link to open the preview. A missing file shows **File not found** with the checked path, no link and no plan actions; cards check again when the window regains focus. Web URLs use Omnyo's Markdown renderer. Unavailable file locations stay visibly unavailable instead of navigating to a website path.
 

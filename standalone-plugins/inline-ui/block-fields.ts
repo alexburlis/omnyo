@@ -2,7 +2,17 @@ export type DirectiveAttributes = Readonly<Record<string, string>>;
 
 export const toneNames = ["neutral", "info", "positive", "warning", "negative", "muted"] as const;
 
+export const documentedToneNames = toneNames;
+
+export const documentedToneAliases: ReadonlySet<string> = new Set(["success", "error", "note"]);
+
 export type Tone = (typeof toneNames)[number];
+
+export function isDocumentedTone(value: string): boolean {
+  const name = value.trim().toLowerCase();
+
+  return toneNames.some((tone) => tone === name) || documentedToneAliases.has(name);
+}
 
 const toneAliases: ReadonlyMap<string, Tone> = new Map([
   ["success", "positive"],
