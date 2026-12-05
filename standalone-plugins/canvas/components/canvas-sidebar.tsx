@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
+  experimental_useScope,
   experimental_useSidebarThreads,
   type ExperimentalPluginNavPanelSidebarProps,
 } from "@omnyo/plugin-sdk/app";
@@ -65,7 +66,15 @@ export function groupCanvases({
   };
 }
 
+export function canvasListForScope(
+  entries: readonly AccessListEntry[],
+  projectId: string | null,
+): readonly AccessListEntry[] {
+  return projectId === null ? entries : entries.filter((entry) => entry.projectId === projectId);
+}
+
 export function useCanvasGroups() {
+  const { projectId } = experimental_useScope();
   const viewer = useCanvasViewer();
   const { entries, error, reload } = useCanvasList();
   const teamName = useWorkspaceName();
@@ -76,15 +85,18 @@ export function useCanvasGroups() {
 
   const navigate = experimental_useAppNavigate();
 
-  const groups = useMemo(
-    () =>
-      groupCanvases({
-        viewer,
-        entries: entries ?? [],
-        ownerProjects: viewer?.userId === LOCAL_OWNER ? projects : [],
-      }),
-    [viewer, entries, projects],
-  );
+  const groups = useMemo(() => {
+    const ownerProjects = viewer?.userId === LOCAL_OWNER ? projects : [];
+
+    return groupCanvases({
+      viewer,
+      entries: canvasListForScope(entries ?? [], projectId),
+      ownerProjects:
+        projectId === null
+          ? ownerProjects
+          : ownerProjects.filter((project) => project.id === projectId),
+    });
+  }, [viewer, entries, projects, projectId]);
 
   const open = useCallback(
     (projectId: string) => {
