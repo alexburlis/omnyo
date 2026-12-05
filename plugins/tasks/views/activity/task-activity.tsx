@@ -362,6 +362,7 @@ export function CommentComposer({
       taskId,
       kind: "user",
       authorName: "You",
+      authorUserId: "local-owner",
       presetName: null,
       threadId: null,
       body: text,

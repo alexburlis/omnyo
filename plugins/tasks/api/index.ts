@@ -6,6 +6,7 @@ import {
   type Task as StoredTask,
   type TasksStore,
 } from "../db";
+import { createWorkStore, type WorkStore } from "../db/work-store";
 import {
   AttachmentReferencedError,
   deleteAttachmentById,
@@ -51,6 +52,7 @@ const MAX_THREAD_SEARCH_RESULTS = 10;
 
 export interface TasksApiStore {
   readonly tasks: TasksStore;
+  readonly work: WorkStore;
   transaction<T>(operation: () => T): T;
   taskLabelIds(taskIds: readonly string[]): Map<string, string[]>;
   projectTaskCount(projectId: string): number;
@@ -65,6 +67,7 @@ export function createStore(api: PluginApi): TasksApiStore {
 
   return {
     tasks,
+    work: createWorkStore(database),
     transaction<T>(operation: () => T): T {
       return database.transaction(operation)();
     },

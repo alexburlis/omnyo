@@ -564,6 +564,10 @@ describe("delegation seed prompt", () => {
       position: 1_024,
       createdAt: "2026-07-15T17:01:00.000Z",
       updatedAt: "2026-07-15T17:01:00.000Z",
+      ownerUserId: "local-owner",
+      creatorUserId: "local-owner",
+      statusSource: "manual",
+      statusChangedAt: null,
     };
 
     const subtask: Task = {
@@ -582,6 +586,7 @@ describe("delegation seed prompt", () => {
         taskId: task.id,
         kind: "user",
         authorName: "Sawyer",
+        authorUserId: "local-owner",
         presetName: null,
         threadId: null,
         body: "Preserve the existing domain path.",
@@ -593,6 +598,7 @@ describe("delegation seed prompt", () => {
         taskId: task.id,
         kind: "agent",
         authorName: "Worker",
+        authorUserId: null,
         presetName: "Sonnet · high",
         threadId: "thr_prior",
         body: "The schema study is complete.",

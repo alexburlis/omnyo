@@ -69,6 +69,11 @@ const workerThread: TaskThread = {
   presetName: "Worker",
   title: "Worker",
   liveStatus: "working",
+  ownerUserId: "local-owner",
+  providerId: null,
+  branchName: null,
+  branchSeenAt: null,
+  statusReportedAt: null,
   attachedAt: "2026-07-15T00:00:00.000Z",
   updatedAt: "2026-07-15T00:00:00.000Z",
 };

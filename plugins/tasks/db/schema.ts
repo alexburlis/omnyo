@@ -2,7 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 
 type PluginDatabase = ReturnType<PluginApi["storage"]["database"]>;
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
     CREATE TABLE IF NOT EXISTS folders (
       id TEXT PRIMARY KEY,
@@ -243,9 +243,105 @@ const MIGRATIONS = [
     ALTER TABLE presets RENAME COLUMN service_tier_open TO service_tier;
   `,
   "ALTER TABLE projects RENAME COLUMN linked_bb_project_id TO linked_app_project_id;",
+  `
+    ALTER TABLE tasks ADD COLUMN owner_user_id TEXT DEFAULT 'local-owner';
+    ALTER TABLE tasks ADD COLUMN creator_user_id TEXT NOT NULL DEFAULT 'local-owner';
+    ALTER TABLE tasks ADD COLUMN status_source TEXT NOT NULL DEFAULT 'manual'
+      CHECK (status_source IN ('manual', 'derived'));
+    ALTER TABLE tasks ADD COLUMN status_changed_at TEXT;
+    ALTER TABLE comments ADD COLUMN author_user_id TEXT;
+    UPDATE comments SET author_user_id = 'local-owner' WHERE kind = 'user';
+    ALTER TABLE task_threads ADD COLUMN owner_user_id TEXT DEFAULT 'local-owner';
+    ALTER TABLE task_threads ADD COLUMN provider_id TEXT;
+    ALTER TABLE task_threads ADD COLUMN branch_name TEXT;
+    ALTER TABLE task_threads ADD COLUMN branch_seen_at TEXT;
+    ALTER TABLE task_threads ADD COLUMN status_reported_at TEXT;
+    CREATE INDEX idx_tasks_owner ON tasks(owner_user_id, status);
+    CREATE TRIGGER tasks_status_changed_at AFTER UPDATE OF status ON tasks
+    WHEN OLD.status IS NOT NEW.status AND NEW.status_changed_at IS OLD.status_changed_at
+    BEGIN
+      UPDATE tasks SET status_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
+    END;
+  `,
+  `
+    CREATE TABLE work_pull_requests (
+      id TEXT PRIMARY KEY,
+      repo TEXT NOT NULL COLLATE NOCASE,
+      number INTEGER NOT NULL CHECK (number >= 1),
+      url TEXT NOT NULL,
+      title TEXT,
+      state TEXT CHECK (state IS NULL OR state IN ('open', 'draft', 'merged', 'closed')),
+      head_ref TEXT,
+      base_ref TEXT,
+      merge_commit_sha TEXT,
+      merged_at TEXT,
+      checks_state TEXT CHECK (checks_state IS NULL OR checks_state IN ('passing', 'failing', 'pending', 'none')),
+      checks_failed INTEGER CHECK (checks_failed IS NULL OR checks_failed >= 0),
+      checks_total INTEGER CHECK (checks_total IS NULL OR checks_total >= 0),
+      review_decision TEXT,
+      gh_updated_at TEXT,
+      first_seen_at TEXT NOT NULL,
+      fetched_at TEXT,
+      fetch_error TEXT,
+      UNIQUE (repo, number),
+      CHECK (repo GLOB '?*/?*')
+    );
+    CREATE TABLE task_pull_requests (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      pr_id TEXT NOT NULL REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK (source IN ('chat', 'agent', 'manual')),
+      thread_id TEXT CHECK (thread_id IS NULL OR thread_id GLOB 'thr_*'),
+      linked_by_user_id TEXT NOT NULL,
+      linked_at TEXT NOT NULL,
+      PRIMARY KEY (task_id, pr_id)
+    );
+    CREATE INDEX idx_task_pull_requests_pr ON task_pull_requests(pr_id);
+    CREATE TABLE work_pr_review_requests (
+      pr_id TEXT NOT NULL REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('user', 'team')),
+      login TEXT NOT NULL COLLATE NOCASE,
+      requested_at TEXT,
+      first_seen_at TEXT NOT NULL,
+      PRIMARY KEY (pr_id, kind, login)
+    );
+    CREATE INDEX idx_work_pr_review_requests_login ON work_pr_review_requests(login, pr_id);
+    CREATE TABLE work_deploy_sources (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL DEFAULT 'github-deployments' CHECK (provider = 'github-deployments'),
+      repo TEXT NOT NULL COLLATE NOCASE,
+      environment TEXT NOT NULL,
+      set_by_user_id TEXT NOT NULL,
+      set_at TEXT NOT NULL,
+      last_checked_at TEXT,
+      last_error TEXT,
+      CHECK (repo GLOB '?*/?*')
+    );
+    CREATE TABLE work_pr_deploys (
+      pr_id TEXT NOT NULL REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      environment TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('pending', 'live')),
+      deployment_id INTEGER,
+      deploy_sha TEXT,
+      environment_url TEXT,
+      live_at TEXT,
+      checked_at TEXT NOT NULL,
+      error TEXT,
+      PRIMARY KEY (pr_id, environment)
+    );
+    CREATE TABLE work_repositories (
+      repo TEXT PRIMARY KEY COLLATE NOCASE,
+      reason TEXT NOT NULL CHECK (reason IN ('owner_link', 'deploy_source', 'owner_approved')),
+      approved_by_user_id TEXT NOT NULL,
+      approved_at TEXT NOT NULL,
+      CHECK (repo GLOB '?*/?*')
+    );
+  `,
 ] as const;
 
-export function initializeTasksSchema(db: PluginDatabase): void {
+export function initializeTasksSchema(
+  db: PluginDatabase,
+  migrations: readonly string[] = MIGRATIONS,
+): void {
   db.pragma("foreign_keys = ON");
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_version (
@@ -263,7 +359,7 @@ export function initializeTasksSchema(db: PluginDatabase): void {
   );
 
   const migrate = db.transaction(() => {
-    for (const [index, sql] of MIGRATIONS.entries()) {
+    for (const [index, sql] of migrations.entries()) {
       const version = index + 1;
 
       if (hasVersion.get(version)) continue;

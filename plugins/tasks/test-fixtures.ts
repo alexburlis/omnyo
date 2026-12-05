@@ -16,6 +16,10 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     createdAt: "2026-07-15T00:00:00.000Z",
     updatedAt: "2026-07-15T00:00:00.000Z",
     labelIds: [],
+    ownerUserId: "local-owner",
+    creatorUserId: "local-owner",
+    statusSource: "manual",
+    statusChangedAt: null,
     ...overrides,
   };
 }

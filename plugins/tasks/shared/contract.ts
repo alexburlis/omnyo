@@ -140,6 +140,10 @@ const taskSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     labelIds: z.array(idSchema),
+    ownerUserId: z.string().min(1).nullable(),
+    creatorUserId: z.string().min(1),
+    statusSource: z.enum(["manual", "derived"]),
+    statusChangedAt: z.string().nullable(),
   })
   .strict();
 
@@ -158,6 +162,7 @@ const commentSchema = z
     taskId: idSchema,
     kind: z.enum(["user", "agent", "system"]),
     authorName: z.string(),
+    authorUserId: z.string().nullable(),
     presetName: z.string().nullable(),
     threadId: z.string().startsWith("thr_").nullable(),
     body: z.string(),
@@ -212,6 +217,11 @@ const taskThreadSchema = z
     title: z.string(),
     liveStatus: z.enum(TASK_THREAD_LIVE_STATUSES),
     attachedAt: z.string(),
+    ownerUserId: z.string().nullable(),
+    providerId: z.string().nullable(),
+    branchName: z.string().nullable(),
+    branchSeenAt: z.string().nullable(),
+    statusReportedAt: z.string().nullable(),
     updatedAt: z.string(),
   })
   .strict();
@@ -311,6 +321,7 @@ const updateTaskInputSchema = z
     dueDate: dueDateSchema.nullable().optional(),
     parentTaskId: idSchema.nullable().optional(),
     labelIds: taskLabelsSchema.optional(),
+    ownerUserId: z.string().min(1).nullable().optional(),
     authorName: nonBlankStringSchema.default("You"),
   })
   .strict()
@@ -322,7 +333,8 @@ const updateTaskInputSchema = z
       input.priority !== undefined ||
       input.dueDate !== undefined ||
       input.parentTaskId !== undefined ||
-      input.labelIds !== undefined,
+      input.labelIds !== undefined ||
+      input.ownerUserId !== undefined,
     { message: "at least one task field must be updated" },
   );
 

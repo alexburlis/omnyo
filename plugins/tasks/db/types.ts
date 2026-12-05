@@ -11,6 +11,8 @@ import type {
 
 export type { TaskPriority, TaskStatus };
 
+export type TaskStatusSource = "manual" | "derived";
+
 type CommentKind = "user" | "agent" | "system";
 
 export type TaskThreadLiveStatus = (typeof TASK_THREAD_LIVE_STATUSES)[number];
@@ -43,6 +45,10 @@ export interface Task {
   title: string;
   description: string;
   status: TaskStatus;
+  ownerUserId: string | null;
+  creatorUserId: string;
+  statusSource: TaskStatusSource;
+  statusChangedAt: string | null;
   priority: TaskPriority;
   dueDate: string | null;
   parentTaskId: string | null;
@@ -68,6 +74,7 @@ export interface Comment {
   taskId: string;
   kind: CommentKind;
   authorName: string;
+  authorUserId: string | null;
   presetName: string | null;
   threadId: string | null;
   body: string;
@@ -94,6 +101,11 @@ export interface TaskThread {
   presetName: string;
   title: string;
   liveStatus: TaskThreadLiveStatus;
+  ownerUserId: string | null;
+  providerId: string | null;
+  branchName: string | null;
+  branchSeenAt: string | null;
+  statusReportedAt: string | null;
   attachedAt: string;
   updatedAt: string;
 }
@@ -147,6 +159,9 @@ export interface UpdateProjectInput {
 }
 
 export interface CreateTaskInput {
+  ownerUserId?: string | null;
+  creatorUserId?: string;
+  statusSource?: TaskStatusSource;
   projectId: string;
   title: string;
   description?: string;
@@ -157,6 +172,8 @@ export interface CreateTaskInput {
 }
 
 export interface UpdateTaskInput {
+  ownerUserId?: string | null;
+  statusSource?: TaskStatusSource;
   title?: string;
   description?: string;
   status?: TaskStatus;
@@ -189,6 +206,7 @@ export interface ListTasksPage {
 }
 
 export interface UpdateTaskPositionInput {
+  statusSource?: TaskStatusSource;
   status: TaskStatus;
   beforeTaskId?: string | null;
   afterTaskId?: string | null;
@@ -206,6 +224,7 @@ export interface UpdateLabelInput {
 }
 
 export interface CreateCommentInput {
+  authorUserId?: string | null;
   taskId: string;
   kind: CommentKind;
   authorName: string;
@@ -233,6 +252,8 @@ export interface UpdateAttachmentInput {
 }
 
 export interface UpsertTaskThreadInput {
+  ownerUserId?: string | null;
+  providerId?: string | null;
   taskId: string;
   threadId: string;
   presetName: string;
@@ -266,4 +287,72 @@ export interface UpdatePresetInput {
   machineId?: string | null;
   instructions?: string;
   builtin?: boolean;
+}
+
+export interface WorkPullRequestRecord {
+  id: string;
+  repo: string;
+  number: number;
+  url: string;
+  title: string | null;
+  state: "open" | "draft" | "merged" | "closed" | null;
+  headRef: string | null;
+  baseRef: string | null;
+  mergeCommitSha: string | null;
+  mergedAt: string | null;
+  checksState: "passing" | "failing" | "pending" | "none" | null;
+  checksFailed: number | null;
+  checksTotal: number | null;
+  reviewDecision: string | null;
+  ghUpdatedAt: string | null;
+  firstSeenAt: string;
+  fetchedAt: string | null;
+  fetchError: string | null;
+}
+
+export interface TaskPullRequestLink {
+  taskId: string;
+  prId: string;
+  source: "chat" | "agent" | "manual";
+  threadId: string | null;
+  linkedByUserId: string;
+  linkedAt: string;
+}
+
+export interface WorkReviewRequestRecord {
+  prId: string;
+  kind: "user" | "team";
+  login: string;
+  requestedAt: string | null;
+  firstSeenAt: string;
+}
+
+export interface WorkDeploySourceRecord {
+  projectId: string;
+  provider: "github-deployments";
+  repo: string;
+  environment: string;
+  setByUserId: string;
+  setAt: string;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface WorkPrDeployRecord {
+  prId: string;
+  environment: string;
+  state: "pending" | "live";
+  deploymentId: number | null;
+  deploySha: string | null;
+  environmentUrl: string | null;
+  liveAt: string | null;
+  checkedAt: string;
+  error: string | null;
+}
+
+export interface WorkRepositoryRecord {
+  repo: string;
+  reason: "owner_link" | "deploy_source" | "owner_approved";
+  approvedByUserId: string;
+  approvedAt: string;
 }

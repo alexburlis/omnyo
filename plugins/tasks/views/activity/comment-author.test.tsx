@@ -10,6 +10,7 @@ const base: DisplayComment = {
   id: "01HZZZZZZZZZZZZZZZZZZZZZC1",
   taskId: "01HZZZZZZZZZZZZZZZZZZZZZT1",
   kind: "agent",
+  authorUserId: null,
   authorName: "agent (thr_worker)",
   presetName: null,
   threadId: "thr_worker",

@@ -376,6 +376,10 @@ function TaskDetail({
 
     const optimisticSubtask: Task = {
       id: optimisticId,
+      ownerUserId: "local-owner",
+      creatorUserId: "local-owner",
+      statusSource: "derived",
+      statusChangedAt: now,
       projectId: task.projectId,
       number: (previous?.length ?? 0) + 1,
       key: "…",

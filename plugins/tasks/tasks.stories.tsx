@@ -388,6 +388,11 @@ function thread(
     presetName,
     title,
     liveStatus,
+    ownerUserId: "local-owner",
+    providerId: null,
+    branchName: null,
+    branchSeenAt: null,
+    statusReportedAt: null,
     attachedAt,
     updatedAt: attachedAt,
   };

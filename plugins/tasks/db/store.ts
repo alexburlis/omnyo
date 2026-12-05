@@ -84,6 +84,10 @@ interface TaskRow {
   title: string;
   description: string;
   status: Task["status"];
+  owner_user_id: string | null;
+  creator_user_id: string;
+  status_source: Task["statusSource"];
+  status_changed_at: string | null;
   priority: Task["priority"];
   due_date: string | null;
   parent_task_id: string | null;
@@ -123,6 +127,7 @@ interface CommentRow {
   task_id: string;
   kind: Comment["kind"];
   author_name: string;
+  author_user_id: string | null;
   preset_name: string | null;
   thread_id: string | null;
   body: string;
@@ -149,6 +154,11 @@ interface TaskThreadRow {
   preset_name: string;
   title: string;
   live_status: TaskThreadLiveStatus;
+  owner_user_id: string | null;
+  provider_id: string | null;
+  branch_name: string | null;
+  branch_seen_at: string | null;
+  status_reported_at: string | null;
   attached_at: string;
   updated_at: string;
 }
@@ -274,10 +284,6 @@ function createUlid(now = Date.now()): string {
   return id;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
 function requireNonEmpty(value: string, field: string): string {
   const trimmed = value.trim();
 
@@ -383,6 +389,10 @@ function taskFromRow(row: TaskRow): Task {
     title: row.title,
     description: row.description,
     status: row.status,
+    ownerUserId: row.owner_user_id,
+    creatorUserId: row.creator_user_id,
+    statusSource: row.status_source,
+    statusChangedAt: row.status_changed_at,
     priority: row.priority,
     dueDate: row.due_date,
     parentTaskId: row.parent_task_id,
@@ -411,6 +421,7 @@ function commentFromRow(row: CommentRow): Comment {
     taskId: row.task_id,
     kind: row.kind,
     authorName: row.author_name,
+    authorUserId: row.author_user_id,
     presetName: row.preset_name,
     threadId: row.thread_id,
     body: row.body,
@@ -441,6 +452,11 @@ function taskThreadFromRow(row: TaskThreadRow): TaskThread {
     presetName: row.preset_name,
     title: row.title,
     liveStatus: row.live_status,
+    ownerUserId: row.owner_user_id,
+    providerId: row.provider_id,
+    branchName: row.branch_name,
+    branchSeenAt: row.branch_seen_at,
+    statusReportedAt: row.status_reported_at,
     attachedAt: row.attached_at,
     updatedAt: row.updated_at,
   };
@@ -505,7 +521,11 @@ export function escapeLike(value: string): string {
     .replaceAll("_", "\\_");
 }
 
-export function createTasksStore(db: PluginDatabase) {
+export function createTasksStore(
+  db: PluginDatabase,
+  options: { now?: () => Date } = {},
+) {
+  const nowIso = (): string => (options.now?.() ?? new Date()).toISOString();
   initializeTasksSchema(db);
 
   const getFolderRow = db.prepare<[string], FolderRow>(
@@ -892,13 +912,18 @@ export function createTasksStore(db: PluginDatabase) {
           number,
           string,
           string,
+          string | null,
+          string,
+          Task["statusSource"],
+          string,
         ]
       >(
         `
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
-        parent_task_id, position, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        parent_task_id, position, created_at, updated_at,
+        owner_user_id, creator_user_id, status_source, status_changed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       ).run(
         id,
@@ -912,6 +937,10 @@ export function createTasksStore(db: PluginDatabase) {
         parentTaskId,
         position,
         createdAt,
+        createdAt,
+        input.ownerUserId === undefined ? "local-owner" : input.ownerUserId,
+        input.creatorUserId ?? "local-owner",
+        input.statusSource ?? "derived",
         createdAt,
       );
 
@@ -1213,6 +1242,8 @@ export function createTasksStore(db: PluginDatabase) {
             .get(current.projectId, status)?.position ?? POSITION_STEP;
       }
 
+      const timestamp = nowIso();
+
       db.prepare<
         [
           string,
@@ -1223,13 +1254,17 @@ export function createTasksStore(db: PluginDatabase) {
           string | null,
           number,
           string,
+          string | null,
+          Task["statusSource"],
+          string | null,
           string,
         ]
       >(
         `
         UPDATE tasks SET
           title = ?, description = ?, status = ?, priority = ?, due_date = ?,
-          parent_task_id = ?, position = ?, updated_at = ?
+          parent_task_id = ?, position = ?, updated_at = ?,
+          owner_user_id = ?, status_source = ?, status_changed_at = ?
         WHERE id = ?
       `,
       ).run(
@@ -1244,7 +1279,12 @@ export function createTasksStore(db: PluginDatabase) {
           : validateDueDate(input.dueDate),
         parentTaskId,
         position,
-        nowIso(),
+        timestamp,
+        input.ownerUserId === undefined
+          ? current.ownerUserId
+          : input.ownerUserId,
+        input.statusSource ?? current.statusSource,
+        status === current.status ? current.statusChangedAt : timestamp,
         id,
       );
 
@@ -1460,11 +1500,19 @@ export function createTasksStore(db: PluginDatabase) {
             .get(task.projectId, input.status, id)?.position ?? POSITION_STEP;
       }
 
-      db.prepare<[Task["status"], number, string, string]>(
+      db.prepare<
+        [Task["status"], number, string, Task["statusSource"], string]
+      >(
         `
-        UPDATE tasks SET status = ?, position = ?, updated_at = ? WHERE id = ?
+        UPDATE tasks SET status = ?, position = ?, updated_at = ?, status_source = ? WHERE id = ?
       `,
-      ).run(input.status, position, nowIso(), id);
+      ).run(
+        input.status,
+        position,
+        nowIso(),
+        input.statusSource ?? task.statusSource,
+        id,
+      );
 
       return requireTask(id);
     },
@@ -1622,13 +1670,14 @@ export function createTasksStore(db: PluginDatabase) {
         string | null,
         string,
         string,
+        string | null,
       ]
     >(
       `
       INSERT INTO comments (
         id, task_id, kind, author_name, preset_name, thread_id, body,
-        created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, author_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     ).run(
       id,
@@ -1639,6 +1688,11 @@ export function createTasksStore(db: PluginDatabase) {
       validateThreadId(input.threadId ?? null),
       input.body,
       nowIso(),
+      input.authorUserId === undefined
+        ? input.kind === "user"
+          ? "local-owner"
+          : null
+        : input.authorUserId,
     );
 
     return requireComment(id);
@@ -1857,17 +1911,22 @@ export function createTasksStore(db: PluginDatabase) {
         TaskThreadLiveStatus,
         string,
         string,
+        string | null,
+        string | null,
       ]
     >(
       `
       INSERT INTO task_threads (
-        id, task_id, thread_id, preset_name, title, live_status, attached_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, task_id, thread_id, preset_name, title, live_status, attached_at, updated_at,
+        owner_user_id, provider_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (task_id, thread_id) DO UPDATE SET
         preset_name = excluded.preset_name,
         title = excluded.title,
         live_status = excluded.live_status,
-        updated_at = excluded.updated_at
+        updated_at = excluded.updated_at,
+        owner_user_id = COALESCE(excluded.owner_user_id, task_threads.owner_user_id),
+        provider_id = COALESCE(excluded.provider_id, task_threads.provider_id)
     `,
     ).run(
       id,
@@ -1878,12 +1937,123 @@ export function createTasksStore(db: PluginDatabase) {
       input.liveStatus,
       timestamp,
       timestamp,
+      input.ownerUserId === undefined ? "local-owner" : input.ownerUserId,
+      input.providerId ?? null,
     );
     const thread = getTaskThreadByThreadId(input.taskId, input.threadId);
 
     if (!thread) throw new Error("Task thread upsert failed");
 
     return thread;
+  }
+
+  const linkThreadFromChat = db.transaction(
+    (input: {
+      taskId: string;
+      threadId: string;
+      ownerUserId: string | null;
+      providerId: string | null;
+      branchName?: string | null;
+      at: string;
+    }): { thread: TaskThread; created: boolean } => {
+      requireTask(input.taskId);
+      validateThreadId(input.threadId);
+      const existing = getTaskThreadByThreadId(input.taskId, input.threadId);
+      const branchName = input.branchName ?? null;
+      db.prepare<
+        [
+          string,
+          string,
+          string,
+          string,
+          string,
+          string | null,
+          string | null,
+          string | null,
+          string | null,
+          string,
+        ]
+      >(
+        `
+        INSERT INTO task_threads (
+          id, task_id, thread_id, preset_name, title, live_status,
+          attached_at, updated_at, owner_user_id, provider_id,
+          branch_name, branch_seen_at, status_reported_at
+        ) VALUES (?, ?, ?, 'Linked from chat', 'Linked chat', 'working', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (task_id, thread_id) DO UPDATE SET
+          owner_user_id = COALESCE(task_threads.owner_user_id, excluded.owner_user_id),
+          provider_id = COALESCE(task_threads.provider_id, excluded.provider_id),
+          branch_name = COALESCE(excluded.branch_name, task_threads.branch_name),
+          branch_seen_at = COALESCE(excluded.branch_seen_at, task_threads.branch_seen_at),
+          status_reported_at = excluded.status_reported_at,
+          live_status = CASE WHEN task_threads.live_status IN ('starting', 'idle')
+            THEN 'working' ELSE task_threads.live_status END,
+          updated_at = excluded.updated_at
+        `,
+      ).run(
+        createUlid(),
+        input.taskId,
+        input.threadId,
+        input.at,
+        input.at,
+        input.ownerUserId,
+        input.providerId,
+        branchName,
+        branchName === null ? null : input.at,
+        input.at,
+      );
+      const thread = getTaskThreadByThreadId(input.taskId, input.threadId);
+
+      if (!thread) throw new Error("Task thread link failed");
+
+      return { thread, created: existing === undefined };
+    },
+  );
+
+  function updateTaskThreadEvidence(
+    id: string,
+    input: {
+      ownerUserId?: string | null;
+      providerId?: string | null;
+      branchName?: string | null;
+      branchSeenAt?: string | null;
+      statusReportedAt?: string | null;
+      title?: string;
+    },
+  ): TaskThread {
+    const current = requireTaskThread(id);
+    db.prepare<
+      [
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string,
+        string,
+        string,
+      ]
+    >(
+      `UPDATE task_threads SET owner_user_id = ?, provider_id = ?, branch_name = ?,
+        branch_seen_at = ?, status_reported_at = ?, title = ?, updated_at = ? WHERE id = ?`,
+    ).run(
+      current.ownerUserId ?? input.ownerUserId ?? null,
+      input.providerId === undefined ? current.providerId : input.providerId,
+      input.branchName === undefined ? current.branchName : input.branchName,
+      input.branchSeenAt === undefined
+        ? current.branchSeenAt
+        : input.branchSeenAt,
+      input.statusReportedAt === undefined
+        ? current.statusReportedAt
+        : input.statusReportedAt,
+      input.title === undefined
+        ? current.title
+        : requireNonEmpty(input.title, "Task thread title"),
+      nowIso(),
+      id,
+    );
+
+    return requireTaskThread(id);
   }
 
   function listTaskThreads(taskId: string): TaskThread[] {
@@ -2103,6 +2273,8 @@ export function createTasksStore(db: PluginDatabase) {
     updateAttachment,
     deleteAttachment,
     upsertTaskThread,
+    linkThreadFromChat,
+    updateTaskThreadEvidence,
     getTaskThread,
     getTaskThreadByThreadId,
     listTaskThreadsByThreadId,

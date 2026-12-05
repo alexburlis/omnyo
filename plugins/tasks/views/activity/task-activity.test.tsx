@@ -67,6 +67,7 @@ function comment(
     id: `01HZZZZZZZZZZZZZZZZZZZZZ${kind === "agent" ? "A" : "U"}`,
     taskId: "01HZZZZZZZZZZZZZZZZZZZZZT1",
     kind,
+    authorUserId: null,
     authorName: kind === "agent" ? "Agent" : "You",
     presetName: null,
     threadId,

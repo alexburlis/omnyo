@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { expect, test } from "vitest";
-import { initializeTasksSchema } from "./db/schema";
+import { initializeTasksSchema, MIGRATIONS } from "./db/schema";
 import { createTasksStore } from "./db/store";
 
 const legacyStatementHashesV1 = [
@@ -15,6 +15,12 @@ const legacyStatementHashesV1 = [
   "609b59f72cb5ff68a7377d15cc116d8182bd7bc9f4a6c62ca6279e66e5f87d43",
   "3673aaf69e67431322e375f52906a3985e86f54eec400dfdfe6e594ce4f159ca",
   "1fd0e8bb37de9a6a532b9ea3d89473c59ed2f8729356d887af6c370c17a3a479",
+];
+
+const appliedStatementHashesV9toV11 = [
+  "c1ed58df5accf324a56cbd636fdc89aaa91a30a16907324b60e5571fe34717ea",
+  "90cf00fa02ea7ff0ba51464bd54da2bd4bc26816d835f3de86889dd0149db536",
+  "bb55ebc56609cebffd67d96591cba1fd7dba175a8330edfb5b118e75e441f818",
 ];
 
 function legacyStatements() {
@@ -129,7 +135,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 9 });
+    ).toEqual({ count: 11 });
     expect(
       db
         .prepare(
@@ -179,6 +185,187 @@ test("refuses conflicting task columns and leaves both values and prior versions
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
     ).toEqual({ count: 8 });
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("pins statement hashes for v9 through v11", () => {
+  expect(
+    MIGRATIONS.slice(8, 11).map((sql) =>
+      createHash("sha256").update(sql).digest("hex"),
+    ),
+  ).toEqual(appliedStatementHashesV9toV11);
+});
+
+test("the previous build tolerates schema version 11", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    initializeTasksSchema(db);
+    expect(() =>
+      initializeTasksSchema(db, MIGRATIONS.slice(0, 9)),
+    ).not.toThrow();
+    expect(
+      db.prepare("SELECT count(*) AS count FROM schema_version").get(),
+    ).toEqual({ count: 11 });
+    db.prepare(`
+      INSERT INTO tasks (
+        id, project_id, number, title, description, status, priority, due_date,
+        parent_task_id, position, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "old-task",
+      "stable-project",
+      2,
+      "Old task",
+      "",
+      "todo",
+      "none",
+      null,
+      null,
+      2,
+      "created",
+      "updated",
+    );
+    db.prepare(`
+      INSERT INTO comments (
+        id, task_id, kind, author_name, preset_name, thread_id, body,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "old-comment",
+      "old-task",
+      "user",
+      "Owner",
+      null,
+      null,
+      "comment",
+      "created",
+    );
+    db.prepare(`
+      INSERT INTO task_threads (
+        id, task_id, thread_id, preset_name, title, live_status, attached_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (task_id, thread_id) DO UPDATE SET
+        preset_name = excluded.preset_name,
+        title = excluded.title,
+        live_status = excluded.live_status,
+        updated_at = excluded.updated_at
+    `).run(
+      "old-link",
+      "old-task",
+      "thr_old",
+      "Preset",
+      "Chat",
+      "working",
+      "created",
+      "updated",
+    );
+    expect(
+      db
+        .prepare(
+          "SELECT owner_user_id, creator_user_id, status_source, status_changed_at FROM tasks WHERE id = 'old-task'",
+        )
+        .get(),
+    ).toEqual({
+      owner_user_id: "local-owner",
+      creator_user_id: "local-owner",
+      status_source: "manual",
+      status_changed_at: null,
+    });
+    expect(
+      db
+        .prepare("SELECT author_user_id FROM comments WHERE id = 'old-comment'")
+        .get(),
+    ).toEqual({ author_user_id: null });
+    expect(
+      db
+        .prepare(
+          "SELECT owner_user_id, provider_id, branch_name, branch_seen_at, status_reported_at FROM task_threads WHERE id = 'old-link'",
+        )
+        .get(),
+    ).toEqual({
+      owner_user_id: "local-owner",
+      provider_id: null,
+      branch_name: null,
+      branch_seen_at: null,
+      status_reported_at: null,
+    });
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("v10 backfills existing rows", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    const insertComment = db.prepare(`
+      INSERT INTO comments (id, task_id, kind, author_name, thread_id, body, created_at)
+      VALUES (?, 'stable-task', ?, 'Original', ?, 'body', 'created')
+    `);
+
+    insertComment.run("user", "user", null);
+    insertComment.run("agent", "agent", "thr_agent");
+    insertComment.run("system", "system", null);
+    db.prepare(`
+      INSERT INTO task_threads (id, task_id, thread_id, preset_name, title, live_status, attached_at, updated_at)
+      VALUES ('link', 'stable-task', 'thr_agent', 'Original', 'Chat', 'working', 'created', 'updated')
+    `).run();
+
+    initializeTasksSchema(db);
+    expect(
+      db
+        .prepare(
+          "SELECT owner_user_id, creator_user_id, status_source FROM tasks",
+        )
+        .all(),
+    ).toEqual([
+      {
+        owner_user_id: "local-owner",
+        creator_user_id: "local-owner",
+        status_source: "manual",
+      },
+    ]);
+    expect(
+      db
+        .prepare("SELECT kind, author_user_id FROM comments ORDER BY kind")
+        .all(),
+    ).toEqual([
+      { kind: "agent", author_user_id: null },
+      { kind: "system", author_user_id: null },
+      { kind: "user", author_user_id: "local-owner" },
+    ]);
+    expect(db.prepare("SELECT owner_user_id FROM task_threads").all()).toEqual([
+      { owner_user_id: "local-owner" },
+    ]);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("status changes stamp status_changed_at on every path", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    const stamp = "2026-12-05T12:00:00.000Z";
+    const store = createTasksStore(db, { now: () => new Date(stamp) });
+    store.updatePosition("stable-task", {
+      status: "done",
+      statusSource: "manual",
+    });
+    expect(store.getTask("stable-task")).toMatchObject({
+      status: "done",
+      statusSource: "manual",
+      statusChangedAt: expect.any(String),
+    });
+    store.updateTask("stable-task", { status: "in_review" });
+    expect(store.getTask("stable-task")).toMatchObject({
+      status: "in_review",
+      statusChangedAt: stamp,
+    });
   } finally {
     await harness.dispose();
   }
