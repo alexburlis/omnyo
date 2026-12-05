@@ -109,13 +109,20 @@ describe.runIf(process.platform === "darwin")("shared daemon execution", () => {
       { env: gitEnv },
     );
     await build({
-      entryPoints: [
-        fileURLToPath(
+      entryPoints: {
+        "omnyo-provider-bridge-worker": fileURLToPath(
           import.meta
             .resolve("@omnyo/provider-bridge-protocol/bridge-worker-entry"),
         ),
-      ],
-      outfile: path.join(bundle, "omnyo-provider-bridge-worker.mjs"),
+        "scripted-echo-provider": fileURLToPath(
+          new URL(
+            "../../../tests/scripted-echo-provider/src/provider-bridge.ts",
+            import.meta.url,
+          ),
+        ),
+      },
+      outdir: bundle,
+      outExtension: { ".js": ".mjs" },
       platform: "node",
       format: "esm",
       target: "node22",
@@ -210,18 +217,59 @@ describe.runIf(process.platform === "darwin")("shared daemon execution", () => {
     const token = `run1.${randomUUID()}`;
 
     const fixtureBridge = await readFile(
-      fileURLToPath(
-        new URL(
-          "../../../packages/agent-runtime/dist/test-bridges/scripted-echo-provider.mjs",
-          import.meta.url,
-        ),
-      ),
+      path.join(bundle, "scripted-echo-provider.mjs"),
       "utf8",
+    );
+
+    const hostPrivateFile = path.join(root, "host-private-fixture");
+
+    const firstProofFile = path.join(
+      prepared.workspacePath,
+      "runtime-proof.json",
     );
 
     const script =
       fixtureBridge +
-      `\nconst fixtureFs=await import('node:fs');const originalFixtureLine=experimental_providerBridge.handleLine;experimental_providerBridge.handleLine=async line=>{const request=JSON.parse(line);if(request.method==='thread/start'){const env=request.params?.options?.envVars;if(!env?.CODEX_POOL_AUTH_TOKEN||!env?.CODEX_OPENAI_BASE_URL||!env?.ANTHROPIC_AUTH_TOKEN||!env?.ANTHROPIC_BASE_URL)throw Error('missing contributed credentials');let denied=false;try{fixtureFs.readFileSync(${JSON.stringify(path.join(root, "host-private-fixture"))})}catch{denied=true}if(!denied)throw Error('missing boundary');let crossActorDenied=true;if(process.cwd()!==${JSON.stringify(prepared.workspacePath)}){crossActorDenied=false;try{fixtureFs.readFileSync(${JSON.stringify(path.join(prepared.workspacePath, "runtime-proof.json"))})}catch{crossActorDenied=true}}if(!crossActorDenied)throw Error('cross actor read');const catalog=await fetch(env.CODEX_OPENAI_BASE_URL+'/models',{headers:{authorization:'Bearer '+env.CODEX_POOL_AUTH_TOKEN}});const anthropic=await fetch(env.ANTHROPIC_BASE_URL+'/v1/messages',{method:'POST',headers:{'x-api-key':env.ANTHROPIC_AUTH_TOKEN,'content-type':'application/json'},body:JSON.stringify({model:'fixture',messages:[],max_tokens:1})});if(catalog.status!==200||anthropic.status!==200)throw Error('pool denied');fixtureFs.writeFileSync('runtime-proof.json',JSON.stringify({privateDenied:denied,home:process.env.HOME,processId:process.pid,contributedCredentials:true,crossActorDenied}));}return originalFixtureLine(line)};\n`;
+      `
+      const fixtureFs = await import("node:fs");
+      const originalFixtureLine = experimental_providerBridge.handleLine;
+      function readDenied(file) {
+        try {
+          fixtureFs.readFileSync(file);
+          return false;
+        } catch (error) {
+          return error.code === "EPERM" || error.code === "EACCES";
+        }
+      }
+      experimental_providerBridge.handleLine = async line => {
+        const request = JSON.parse(line);
+        if (request.method === "thread/start") {
+          const env = request.params?.options?.envVars;
+          if (!env?.CODEX_POOL_AUTH_TOKEN || !env?.CODEX_OPENAI_BASE_URL ||
+              !env?.ANTHROPIC_AUTH_TOKEN || !env?.ANTHROPIC_BASE_URL) {
+            throw Error("Missing contributed credentials");
+          }
+          const privateDenied = readDenied(${JSON.stringify(hostPrivateFile)});
+          const crossActorDenied = process.cwd() === ${JSON.stringify(prepared.workspacePath)}
+            || readDenied(${JSON.stringify(firstProofFile)});
+          if (!privateDenied || !crossActorDenied) throw Error("Missing filesystem boundary");
+          const catalog = await fetch(env.CODEX_OPENAI_BASE_URL + "/models", {
+            headers: {authorization: "Bearer " + env.CODEX_POOL_AUTH_TOKEN},
+          });
+          const anthropic = await fetch(env.ANTHROPIC_BASE_URL + "/v1/messages", {
+            method: "POST",
+            headers: {"x-api-key": env.ANTHROPIC_AUTH_TOKEN, "content-type": "application/json"},
+            body: JSON.stringify({model: "fixture", messages: [], max_tokens: 1}),
+          });
+          if (catalog.status !== 200 || anthropic.status !== 200) throw Error("Pool denied");
+          fixtureFs.writeFileSync("runtime-proof.json", JSON.stringify({
+            privateDenied, crossActorDenied, contributedCredentials: true,
+            home: process.env.HOME, processId: process.pid,
+          }));
+        }
+        return originalFixtureLine(line);
+      };
+    `;
 
     const artifact = path.join(root, "fixture-provider.mjs");
     await writeFile(artifact, script);
