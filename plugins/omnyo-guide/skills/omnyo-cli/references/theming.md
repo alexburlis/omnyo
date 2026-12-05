@@ -131,7 +131,7 @@ semantic** tokens; the rest derive.
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `--ambient-1`, `--ambient-2`, `--ambient-3`           | the glow painted once behind the shell: top left, bottom centre, right edge             | tinted oklch (dark); `transparent` (light)         |
 | `--material-chrome`                                   | translucent chrome over the glow: sidebar, navigation rail, title bar, status bar       | canvas/ink at 68% (dark); `= --sidebar` (light)    |
-| `--material-chrome-solid`                             | opaque twin of the chrome over the canvas, behind sticky sidebar rows                   | ink ~1.4% (dark); `= --sidebar` (light)            |
+| `--material-chrome-solid`                             | opaque twin of chrome; sticky rows use --omnyo-sidebar-shield                           | ink ~1.4% (dark); `= --sidebar` (light)            |
 | `--material-raised`                                   | raised surfaces lighter than the canvas: the composer and the notification centre       | ink 4% at 92% (dark); `= --popover` (light)        |
 | `--material-smoke`                                    | dark smoke: toasts and the running-chats island                                         | canvas with shadow (dark); `= --popover` (light)   |
 | `--material-line`, `--material-highlight`             | the 0.5px hairline edge and the top highlight on every material surface                 | translucent ink; `= --border`, transparent (light) |
@@ -336,3 +336,5 @@ There is no separate code-theme setting. `omnyo theme show` prints the resolved
 Pierre names for the active palette.
 
 Changes apply live to every open window — no reload needed.
+
+Framed desktop windows use `--window-backdrop` behind the card and `--card-edge` for its 1 px outline and dividers. Sticky rows use `--omnyo-sidebar-shield`, which resolves to the card background inside a framed shell.

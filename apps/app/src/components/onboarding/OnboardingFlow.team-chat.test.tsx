@@ -110,8 +110,8 @@ vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
   useSidebarNavigation: () => ({ data: { projects: [] } }),
 }));
 
-vi.mock("@/hooks/useDesktopWindowState", () => ({
-  useDesktopWindowState: () => null,
+vi.mock("@/hooks/useDesktopIsFullScreen", () => ({
+  useDesktopIsFullScreen: () => false,
 }));
 
 vi.mock("@/lib/omnyo-desktop", () => ({

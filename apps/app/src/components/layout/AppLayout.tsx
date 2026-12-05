@@ -86,7 +86,8 @@ import {
   shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import { useDesktopWindowState } from "@/hooks/useDesktopWindowState";
+import { useWindowVibrancyAttribute } from "./useWindowVibrancyAttribute";
+import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useDataDirectoryCommand } from "@/hooks/useDataDirectoryCommand";
 import { useWindowReloadCommand } from "@/hooks/useWindowReloadCommand";
 import { usePluginSafeModeCommands } from "@/hooks/usePluginSafeModeCommands";
@@ -334,6 +335,7 @@ function SidebarTriggerOverlay({
   const isCompactViewport = useIsCompactViewport();
   const { openMobile } = useSidebar();
   const isFramed = useIsSidebarFramed();
+  useWindowVibrancyAttribute(isFramed);
 
   const panelShelfState = usePanelShelfState({
     isCompactViewport,
@@ -450,7 +452,7 @@ function SidebarTriggerOverlay({
           <div
             data-title-bar-view-toggles=""
             className={cn(
-              "flex items-center gap-0.5 rounded-lg bg-surface-recessed p-0.5 empty:hidden",
+              "flex items-center gap-1 empty:hidden",
               MACOS_CHROME_CONTROL_AXIS_CLASS,
             )}
           >
@@ -902,7 +904,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const animationFrameRef = useRef<number | null>(null);
   const showHeader = !isThreadView && !isRootView && pluginPanelMatch === null;
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const desktopWindowState = useDesktopWindowState();
+  const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
   const reserveMacosTrafficLights = shouldReserveMacosTrafficLights({

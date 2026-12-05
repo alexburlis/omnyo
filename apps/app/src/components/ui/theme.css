@@ -467,7 +467,7 @@
     display: block;
     height: var(--omnyo-sidebar-sticky-stack-padding-top);
     margin-top: calc(-1 * var(--omnyo-sidebar-sticky-stack-padding-top));
-    background-color: var(--material-chrome-solid);
+    background-color: var(--omnyo-sidebar-shield);
   }
 
   [data-sidebar-sticky-stack][data-sidebar-sticky-density="compact-actions"] {
@@ -495,7 +495,7 @@
     right: 0;
     z-index: -1;
     pointer-events: none;
-    background-color: var(--material-chrome-solid);
+    background-color: var(--omnyo-sidebar-shield);
   }
 
   [data-sidebar-sticky-stack] [data-sidebar-sticky-tier]::before {
@@ -515,10 +515,7 @@
     [data-sidebar-sticky-tier].omnyo-sidebar-selected-row {
     background-image:
       linear-gradient(var(--state-active), var(--state-active)),
-      linear-gradient(
-        var(--material-chrome-solid),
-        var(--material-chrome-solid)
-      );
+      linear-gradient(var(--omnyo-sidebar-shield), var(--omnyo-sidebar-shield));
   }
 
   /* This state is sidebar-only, so resolve its quiet accent tint against the
@@ -528,7 +525,7 @@
     --omnyo-sidebar-open-in-split-background: color-mix(
       in oklch,
       var(--sidebar-accent) 50%,
-      var(--material-chrome-solid)
+      var(--omnyo-sidebar-shield)
     );
     background-color: var(--omnyo-sidebar-open-in-split-background);
   }
@@ -553,10 +550,7 @@
     ):not([data-sidebar-touch-armed="true"]) {
     background-image:
       linear-gradient(var(--sidebar-accent), var(--sidebar-accent)),
-      linear-gradient(
-        var(--material-chrome-solid),
-        var(--material-chrome-solid)
-      );
+      linear-gradient(var(--omnyo-sidebar-shield), var(--omnyo-sidebar-shield));
   }
 
   .omnyo-sidebar-hover-actions {
@@ -761,6 +755,15 @@
   --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas));
   /* Secondary text tiers. Sit at ~7.4:1 and ~5.9:1 on the white background
    * while keeping muted darker than subtle so the hierarchy survives. */
+  --window-backdrop: color-mix(in oklch, var(--ink) 5%, var(--canvas));
+  --card-edge: color-mix(in oklab, var(--ink) 10%, transparent);
+  --sidebar-selected: color-mix(in oklab, var(--ink) 9%, transparent);
+  --omnyo-sidebar-shield: var(--material-chrome-solid);
+  --system-accent: var(--primary);
+  --system-accent-foreground: var(--primary-foreground);
+  --system-selection: var(--system-accent);
+  --system-selection-foreground: var(--system-accent-foreground);
+  --chrome-foreground: var(--muted-foreground);
   --muted-foreground: oklch(0.44 0.01 268);
   --subtle-foreground: oklch(0.5 0.01 268);
   /* Recede tier between muted (7.77:1) and subtle (6.00:1); ~6.83:1 on white. */
@@ -1033,7 +1036,7 @@
 
 .dark {
   color-scheme: dark;
-  --canvas: oklch(0.178 0.011 268);
+  --canvas: oklch(0.21 0.011 268);
   --ink: oklch(0.897 0.01 267);
   --background: var(--canvas);
   --foreground: var(--ink);
@@ -1053,6 +1056,15 @@
   --accent: color-mix(in oklch, var(--ink) 13%, var(--canvas));
   --accent-foreground: var(--ink);
   --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas));
+  --window-backdrop: oklch(0.155 0.007 268);
+  --card-edge: color-mix(in oklab, var(--ink) 8%, transparent);
+  --sidebar-selected: color-mix(in oklab, var(--ink) 10%, transparent);
+  --omnyo-sidebar-shield: var(--material-chrome-solid);
+  --system-accent: color-mix(in oklch, var(--ink) 42%, var(--canvas));
+  --system-accent-foreground: #ffffff;
+  --system-selection: var(--system-accent);
+  --system-selection-foreground: var(--system-accent-foreground);
+  --chrome-foreground: var(--muted-foreground);
   --muted-foreground: oklch(0.78 0.008 267);
   --subtle-foreground: oklch(0.68 0.008 267);
   /* Recede tier between muted (9.43:1) and subtle (6.55:1); ~7.47:1 on canvas. */
@@ -1292,6 +1304,44 @@
   --diffs-dark-deletion-color: var(--diff-removed);
 }
 
+[data-framed] {
+  --omnyo-sidebar-shield: var(--background);
+}
+html[data-window-vibrancy] {
+  --window-backdrop: color-mix(
+    in oklab,
+    color-mix(in oklch, var(--ink) 5%, var(--canvas)) 55%,
+    transparent
+  );
+}
+html.dark[data-window-vibrancy] {
+  --window-backdrop: color-mix(
+    in oklab,
+    oklch(0.155 0.007 268) 72%,
+    transparent
+  );
+}
+html[data-system-accent] {
+  --system-accent: var(--system-accent-user);
+  --system-accent-foreground: #ffffff;
+  --system-selection: var(--system-selection-user);
+  --system-selection-foreground: #ffffff;
+  --ring: var(--system-accent-user);
+}
+html[data-window-focused="false"] {
+  --system-accent: color-mix(in oklch, var(--ink) 55%, var(--canvas));
+  --system-accent-foreground: var(--canvas);
+  --system-selection: var(--sidebar-selected);
+  --system-selection-foreground: var(--sidebar-foreground);
+  --ring: var(--primary);
+  --chrome-foreground: var(--subtle-foreground);
+}
+@media (prefers-contrast: more) {
+  :root,
+  .dark {
+    --card-edge: color-mix(in oklab, var(--ink) 40%, transparent);
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   :root,
   .light {
@@ -1317,6 +1367,10 @@
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+  html[data-window-vibrancy],
+  html[data-window-vibrancy] body {
+    background-color: transparent;
   }
   body {
     @apply bg-background text-foreground;

@@ -130,6 +130,7 @@ function createInitialDesktopInfo(): OmnyoDesktopInfo {
     latestVersion: null,
     pendingVersion: null,
     platform: resolveDesktopPlatform(process.platform),
+    windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
     updateAvailable: false,
     updateDownloaded: false,
     version: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
@@ -139,6 +140,8 @@ function createInitialDesktopInfo(): OmnyoDesktopInfo {
 function createInitialDesktopWindowState(): OmnyoDesktopWindowState {
   return {
     isFullScreen: false,
+    isFocused: true,
+    systemAccent: null,
   };
 }
 
@@ -519,6 +522,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return currentInfo.pendingVersion;
   },
   platform: resolveDesktopPlatform(process.platform),
+  windowVibrancy: process.argv.includes("--omnyo-window-vibrancy=sidebar"),
   get serverDaemonLogsAvailable() {
     return currentInfo.serverDaemonLogsAvailable;
   },

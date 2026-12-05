@@ -75,13 +75,13 @@ const SIDEBAR_MOBILE_BACKDROP_TRANSITION_CLASS =
   "[transition:opacity_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
 
 const SIDEBAR_FRAME_CLASS =
-  "bg-(--material-chrome) pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-title-bar-height)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(max(var(--omnyo-window-frame-lip),var(--omnyo-app-footer-height))_+_env(safe-area-inset-bottom))]";
+  "bg-(--window-backdrop) pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-title-bar-height)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(max(var(--omnyo-window-frame-lip),var(--omnyo-app-footer-height))_+_env(safe-area-inset-bottom))]";
 
 const SIDEBAR_FRAMED_PANEL_CLASS =
   "group-data-[framed]/sidebar-wrapper:top-(--omnyo-window-frame-top) group-data-[framed]/sidebar-wrapper:h-[calc(var(--omnyo-shell-height)_-_var(--omnyo-window-frame-top)_-_var(--omnyo-window-frame-bottom))] group-data-[framed]/sidebar-wrapper:border-r-0! group-data-[framed]/sidebar-wrapper:bg-transparent";
 
 const SIDEBAR_FRAMED_CARD_EDGE_CLASS =
-  "border-y-[0.5px] border-l-[0.5px] border-(--material-line)";
+  "border-y border-l border-(--card-edge) dark:shadow-[inset_0_1px_0_color-mix(in_oklab,var(--ink)_4%,transparent)]";
 
 type SidebarMobileWidthStyle = React.CSSProperties & {
   "--sidebar-width-mobile": string;
@@ -853,7 +853,7 @@ const SidebarCollapsibleBody = React.forwardRef<
         "group-data-[collapsible=rail]:invisible group-data-[collapsible=rail]:[transition:visibility_0s_linear_var(--motion-duration-sidebar)]",
         isFramed
           ? [
-              "rounded-tl-xl rounded-bl-xl [clip-path:inset(0_-6px_0_0_round_0.75rem_0_0_0.75rem)]",
+              "bg-background border-r border-r-(--card-edge) rounded-tl-2xl rounded-bl-2xl [clip-path:inset(0_-6px_0_0_round_1rem_0_0_1rem)]",
               SIDEBAR_FRAMED_CARD_EDGE_CLASS,
             ]
           : "[clip-path:inset(0_-6px_0_0)]",
@@ -863,7 +863,7 @@ const SidebarCollapsibleBody = React.forwardRef<
     >
       <div
         className={cn(
-          "flex translate-x-0 [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth)] motion-reduce:transition-none! group-data-[collapsible=rail]:-translate-x-full group-data-[collapsible=rail]:bg-(--material-chrome-solid)",
+          "flex translate-x-0 [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth)] motion-reduce:transition-none! group-data-[collapsible=rail]:-translate-x-full group-data-[collapsible=rail]:bg-(--omnyo-sidebar-shield)",
           contentInFlow ? "relative h-full" : "absolute inset-y-0 right-0",
         )}
         style={{
@@ -1572,12 +1572,12 @@ const SidebarInset = React.forwardRef<
         SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS,
         "data-[panel-shelf=full]:-translate-x-full data-[panel-shelf]:will-change-[translate]",
         isFramed && [
-          "overflow-clip rounded-tr-xl rounded-br-xl border-r-[0.5px]",
+          "overflow-clip rounded-tr-2xl rounded-br-2xl border-r",
           SIDEBAR_FRAMED_CARD_EDGE_CLASS,
         ],
         isFramed &&
           !open &&
-          "rounded-tl-xl rounded-bl-xl [transition:border-top-left-radius_0s_linear_var(--motion-duration-sidebar),border-bottom-left-radius_0s_linear_var(--motion-duration-sidebar)]",
+          "rounded-tl-2xl rounded-bl-2xl [transition:border-top-left-radius_0s_linear_var(--motion-duration-sidebar),border-bottom-left-radius_0s_linear_var(--motion-duration-sidebar)]",
         className,
       )}
       {...props}

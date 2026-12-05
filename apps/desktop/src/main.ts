@@ -1,3 +1,4 @@
+import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
 import {
   parseSkillPackImportLink,
   SkillPackImportQueue,
@@ -41,6 +42,7 @@ import {
   nativeImage,
   Notification,
   nativeTheme,
+  systemPreferences,
   net,
   powerMonitor,
   safeStorage,
@@ -53,6 +55,7 @@ import {
   type WebContents,
 } from "electron";
 import { autoUpdater } from "electron-updater";
+import { readSystemAccent } from "./desktop-system-accent.js";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
   PRIVATE_GATEWAY_ORIGIN,
@@ -864,11 +867,20 @@ function sendDesktopInfoChanged(): void {
   }
 }
 
+let currentSystemAccent: OmnyoDesktopWindowState["systemAccent"] = null;
+
+const publishedWindowStates = new Map<number, string>();
+
 function getDesktopWindowState(
-  browserWindow: Pick<DesktopBrowserWindow, "isFullScreen"> | null,
+  browserWindow: DesktopBrowserWindow | null,
 ): OmnyoDesktopWindowState {
   return {
     isFullScreen: browserWindow?.isFullScreen() ?? false,
+    isFocused: desktopWindowIsFocused(
+      browserWindow as BrowserWindow | null,
+      process.platform === "darwin",
+    ),
+    systemAccent: currentSystemAccent,
   };
 }
 
@@ -881,10 +893,15 @@ function getSenderDesktopWindowState(
 function sendDesktopWindowStateChanged(
   browserWindow: DesktopBrowserWindow,
 ): void {
+  const state = getDesktopWindowState(browserWindow);
+  const key = JSON.stringify(state);
+
+  if (publishedWindowStates.get(browserWindow.webContents.id) === key) return;
+  publishedWindowStates.set(browserWindow.webContents.id, key);
   sendToApplicationRenderer(
     browserWindow as BrowserWindow,
     OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
-    getDesktopWindowState(browserWindow),
+    state,
   );
 }
 
@@ -1522,6 +1539,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     desktopFindViewManager?.releaseWindow(webContentsId);
     desktopBrowserBroker?.releaseWindow(webContentsId);
     applicationWindowWebContentsIds.delete(webContentsId);
+    publishedWindowStates.delete(webContentsId);
     applicationWindowNavigationGenerations.delete(webContentsId);
     splitNavigationEnabledWebContentsIds.delete(webContentsId);
     splitNavigationCommandsByWebContentsId.delete(webContentsId);
@@ -2491,7 +2509,7 @@ async function loadLogViewerWindow(
     minHeight: 520,
     minWidth: 840,
     show: false,
-    title: "Omnyo - Server & Daemon Logs",
+    title: "Server & Daemon Logs",
     titleBarStyle: "default",
     webPreferences: {
       contextIsolation: true,
@@ -2501,6 +2519,9 @@ async function loadLogViewerWindow(
     },
     width: 1180,
   });
+
+  if (process.platform === "darwin")
+    browserWindow.setRepresentedFilename(args.logDir);
 
   const tailer = createLogTailer({
     shellPathReady,
@@ -3519,6 +3540,39 @@ async function runDesktopApp(): Promise<void> {
   });
 
   await app.whenReady();
+
+  if (process.platform === "darwin") {
+    currentSystemAccent = readSystemAccent();
+
+    const publishWindowStates = () => {
+      setImmediate(() => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (applicationWindowWebContentsIds.has(win.webContents.id))
+            sendDesktopWindowStateChanged(win);
+        }
+      });
+    };
+
+    app.on("browser-window-focus", publishWindowStates);
+    app.on("browser-window-blur", publishWindowStates);
+
+    const refreshAccent = () => {
+      currentSystemAccent = readSystemAccent();
+      publishWindowStates();
+    };
+
+    const accentSubscription = systemPreferences.subscribeNotification(
+      "AppleColorPreferencesChangedNotification",
+      refreshAccent,
+    );
+
+    nativeTheme.on("updated", refreshAccent);
+    app.once("will-quit", () => {
+      systemPreferences.unsubscribeNotification(accentSubscription);
+      nativeTheme.removeListener("updated", refreshAccent);
+    });
+  }
+
   watchDesktopPresence();
 
   const paths = createDesktopPathContext();

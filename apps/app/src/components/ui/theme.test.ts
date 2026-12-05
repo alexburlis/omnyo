@@ -51,7 +51,7 @@ type Mode = (typeof MODES)[number];
 
 const ANCHORS: Record<Mode, { canvas: string; ink: string }> = {
   light: { canvas: "oklch(0.997 0.002 268)", ink: "oklch(0.3211 0.012 268)" },
-  dark: { canvas: "oklch(0.178 0.011 268)", ink: "oklch(0.897 0.01 267)" },
+  dark: { canvas: "oklch(0.21 0.011 268)", ink: "oklch(0.897 0.01 267)" },
 };
 
 interface OklchColor {
@@ -154,7 +154,7 @@ describe("theme.css neutral ramp", () => {
       "linear-gradient(var(--state-active),var(--state-active))",
     );
     expect(rule).toContain(
-      "linear-gradient(var(--material-chrome-solid),var(--material-chrome-solid))",
+      "linear-gradient(var(--omnyo-sidebar-shield),var(--omnyo-sidebar-shield))",
     );
   });
 
@@ -169,7 +169,7 @@ describe("theme.css neutral ramp", () => {
       "linear-gradient(var(--sidebar-accent),var(--sidebar-accent))",
     );
     expect(rule).toContain(
-      "linear-gradient(var(--material-chrome-solid),var(--material-chrome-solid))",
+      "linear-gradient(var(--omnyo-sidebar-shield),var(--omnyo-sidebar-shield))",
     );
   });
 
@@ -180,7 +180,7 @@ describe("theme.css neutral ramp", () => {
 
     expect(rule).toContain("position: sticky");
     expect(rule).toContain("top: 0");
-    expect(rule).toContain("background-color: var(--material-chrome-solid)");
+    expect(rule).toContain("background-color: var(--omnyo-sidebar-shield)");
     expect(rule).toContain(
       "height: var(--omnyo-sidebar-sticky-stack-padding-top)",
     );
@@ -242,7 +242,7 @@ describe("theme.css neutral ramp", () => {
     expect(rule).toContain("color-mix(");
     expect(rule).toContain("in oklch");
     expect(rule).toContain("var(--sidebar-accent) 50%");
-    expect(rule).toContain("var(--material-chrome-solid)");
+    expect(rule).toContain("var(--omnyo-sidebar-shield)");
     expect(rule).not.toContain("transparent");
 
     const stickyRule = css.match(
@@ -317,7 +317,12 @@ describe("theme.css neutral ramp", () => {
   it("defines the same ramp tokens in light and dark", () => {
     const rampTokens = (mode: Mode) =>
       [...rampSteps(modeBlock(mode)).keys()]
-        .filter((token) => !token.startsWith("material-"))
+        .filter(
+          (token) =>
+            !token.startsWith("material-") &&
+            token !== "system-accent" &&
+            token !== "window-backdrop",
+        )
         .sort();
 
     expect(rampTokens("light")).toEqual(rampTokens("dark"));
@@ -325,8 +330,10 @@ describe("theme.css neutral ramp", () => {
 
   it("derives translucent (transparent-mixed) tokens in oklab, not oklch", () => {
     const offenders = [
-      ...css.matchAll(/color-mix\(\s*in oklch\b[^;]*?\btransparent\b/g),
-    ].map((match) => match[0].replace(/\s+/g, " "));
+      ...css.matchAll(/color-mix\(\s*in oklch\b(?:[^()]|\([^()]*\))*\)/g),
+    ]
+      .filter((match) => /\btransparent\b/.test(match[0]))
+      .map((match) => match[0].replace(/\s+/g, " "));
 
     expect(offenders).toEqual([]);
   });
@@ -1029,5 +1036,75 @@ describe("theme.css motion tokens", () => {
 
     expect(reducedBlock).toMatch(/@keyframes omnyo-motion-exit/);
     expect(reducedBlock).not.toMatch(/transform/);
+  });
+});
+
+describe("framed card contrast", () => {
+  function luminance(rgb: LinearRgb) {
+    return 0.2126 * rgb.red + 0.7152 * rgb.green + 0.0722 * rgb.blue;
+  }
+
+  function ratio(a: LinearRgb, b: LinearRgb) {
+    return (
+      (Math.max(luminance(a), luminance(b)) + 0.05) /
+      (Math.min(luminance(a), luminance(b)) + 0.05)
+    );
+  }
+
+  function encoded(v: number) {
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  }
+
+  function linear(v: number) {
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }
+
+  function composite(fg: LinearRgb, bg: LinearRgb, alpha: number): LinearRgb {
+    const channel = (a: number, b: number) =>
+      linear(encoded(a) * alpha + encoded(b) * (1 - alpha));
+
+    return {
+      red: channel(fg.red, bg.red),
+      green: channel(fg.green, bg.green),
+      blue: channel(fg.blue, bg.blue),
+    };
+  }
+
+  it.each(MODES)(
+    "keeps %s card text above AA on the neutral selection",
+    (mode) => {
+      const block = modeBlock(mode);
+      const card = oklchToLinearRgb(parseOklch(variableValue(block, "canvas")));
+      const ink = oklchToLinearRgb(parseOklch(variableValue(block, "ink")));
+      const selected = composite(ink, card, mode === "dark" ? 0.1 : 0.09);
+
+      for (const token of ["muted-foreground", "subtle-foreground"]) {
+        const text = oklchToLinearRgb(parseOklch(variableValue(block, token)));
+        expect(ratio(text, card)).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(text, selected)).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const backdrop =
+        mode === "dark"
+          ? parseOklch("oklch(0.155 0.007 268)")
+          : {
+              lightness: 0.997 * 0.95 + 0.3211 * 0.05,
+              chroma: 0.002 * 0.95 + 0.012 * 0.05,
+              hueDegrees: 268,
+            };
+
+      expect(ratio(card, oklchToLinearRgb(backdrop))).toBeGreaterThanOrEqual(
+        1.05,
+      );
+      expect(ratio(card, oklchToLinearRgb(backdrop))).toBeLessThanOrEqual(1.2);
+    },
+  );
+  it("provides transparent native layers and opaque framed sticky shields", () => {
+    expect(css).toContain("html[data-window-vibrancy] body");
+    expect(css).toContain("background-color: transparent");
+    expect(css).toContain("--omnyo-sidebar-shield: var(--background)");
+    expect(css).toContain(
+      "--card-edge: color-mix(in oklab, var(--ink) 40%, transparent)",
+    );
   });
 });

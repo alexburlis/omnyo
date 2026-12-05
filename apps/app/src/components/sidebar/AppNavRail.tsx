@@ -140,7 +140,7 @@ const RAIL_SCROLL_CLASS =
 const RAIL_MENU_SIDE_OFFSET = 12;
 
 const RAIL_BUTTON_CLASS = cn(
-  "size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-muted-foreground ring-sidebar-ring",
+  "size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-(--chrome-foreground) ring-sidebar-ring",
   "hover:bg-state-hover hover:text-sidebar-foreground focus-visible:ring-2",
   "aria-[current=page]:bg-state-active aria-[current=page]:text-sidebar-foreground",
   "data-[state=open]:bg-state-active data-[state=open]:text-sidebar-foreground",
@@ -808,7 +808,9 @@ export function AppNavRail({
       className={cn(
         "relative z-10 flex min-h-0 flex-1 flex-col",
         NAV_RAIL_WIDTH_CLASS,
-        "[--omnyo-rail-surface:var(--canvas)]",
+        isFramed
+          ? "[--omnyo-rail-surface:var(--window-backdrop)]"
+          : "[--omnyo-rail-surface:var(--canvas)]",
         !isFramed &&
           "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
       )}

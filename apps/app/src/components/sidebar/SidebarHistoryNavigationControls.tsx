@@ -9,7 +9,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { useRouteStateHistoryNavigation } from "@/lib/app-route-history";
@@ -30,8 +29,8 @@ interface SidebarHistoryNavButtonProps {
 }
 
 const SIDEBAR_HISTORY_NAV_BUTTON_CLASS = cn(
-  COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-  "text-muted-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2",
+  "h-7 w-7 rounded-lg pointer-coarse:h-8 pointer-coarse:w-9",
+  "text-(--chrome-foreground) ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2",
 );
 
 function SidebarHistoryNavButton({

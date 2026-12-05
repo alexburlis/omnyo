@@ -47,7 +47,7 @@ import {
   useCloseTerminal,
   useCreateTerminal,
 } from "@/hooks/queries/thread-terminal-queries";
-import { useDesktopWindowState } from "@/hooks/useDesktopWindowState";
+import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
 import {
@@ -1814,7 +1814,7 @@ export function OnboardingFlow({
   const showStage = useMediaQuery("(min-width: 1100px)");
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const [browserLogins] = useState(() => browserLoginApi(desktopInfo));
-  const windowState = useDesktopWindowState();
+  const windowState = { isFullScreen: useDesktopIsFullScreen() };
 
   const pluginListQuery = usePluginList({ enabled: true });
   const pluginList = pluginListQuery.data?.plugins;

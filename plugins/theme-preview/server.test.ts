@@ -77,7 +77,7 @@ describe("parseThemeSwatches", () => {
     expect(parsed.light?.canvas).toBe("#fefefe");
     expect(parsed.dark?.primary).toBe("#abcdef");
     expect(parsed.dark?.accent).toBe("#abcdef");
-    expect(parsed.dark?.canvas).toBe("oklch(0.178 0.011 268)");
+    expect(parsed.dark?.canvas).toBe("oklch(0.21 0.011 268)");
   });
 
   it("parses swatches wrapped inside @layer and @media blocks and ignores nested child rules", () => {

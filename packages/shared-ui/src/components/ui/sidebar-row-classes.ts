@@ -5,10 +5,9 @@ import {
   COARSE_POINTER_CHILD_ICON_BUTTON_CLASS,
 } from "./coarse-pointer-sizing";
 import { cn } from "../../lib/utils";
-import { CONTEXT_SELECTION_SURFACE_CLASS } from "./context-selection";
 import { SIDEBAR_HOVER_ACTIONS_GAP_CLASS } from "./sidebar-hover-actions";
 
-export const SIDEBAR_ROW_BASE_CLASS = `flex w-full items-center gap-2 rounded-md pr-0 text-sm ${LIST_HOVER_TRANSITION}`;
+export const SIDEBAR_ROW_BASE_CLASS = `flex w-full items-center gap-2 rounded-[10px] pr-0 text-sm ${LIST_HOVER_TRANSITION}`;
 
 export const SIDEBAR_ROW_GLYPH_SLOT_CLASS =
   "inline-flex shrink-0 items-center justify-center text-subtle-foreground";
@@ -71,13 +70,13 @@ export const SIDEBAR_ROW_INTERACTIVE_STATE_CLASS = `cursor-pointer ${SIDEBAR_ROW
 export const SIDEBAR_ROW_ACCENT_STATE_CLASS =
   "omnyo-sidebar-accent-row has-[[data-state=open]]:bg-sidebar-accent has-[[data-sidebar-rename-anchor]:focus-visible]:bg-sidebar-accent";
 
-export const SIDEBAR_ROW_SELECTED_STATE_CLASS = `${CONTEXT_SELECTION_SURFACE_CLASS} omnyo-sidebar-selected-row ${SIDEBAR_ROW_TEXT_CLASS}`;
+export const SIDEBAR_ROW_SELECTED_STATE_CLASS = `omnyo-sidebar-selected-row ${SIDEBAR_ROW_TEXT_CLASS}`;
 
 export const SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS =
   "omnyo-sidebar-open-in-split-row";
 
 const SIDEBAR_SECTION_DROP_TARGET_BASE_CLASS =
-  "pointer-events-none absolute -inset-x-1 -inset-y-0.5 z-[70] rounded-md ring-1 ring-inset";
+  "pointer-events-none absolute -inset-x-1 -inset-y-0.5 z-[70] rounded-[10px] ring-1 ring-inset";
 
 export const SIDEBAR_SECTION_DROP_TARGET_CLASS = `${SIDEBAR_SECTION_DROP_TARGET_BASE_CLASS} bg-sidebar-accent/45 ring-sidebar-ring/80`;
 

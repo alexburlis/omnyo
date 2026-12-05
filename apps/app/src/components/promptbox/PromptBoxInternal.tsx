@@ -4131,7 +4131,7 @@ export function PromptBoxInternal({
           });
         }}
         className={cn(
-          "group/promptbox relative w-full rounded-[20px] md:rounded-[14px]",
+          "group/promptbox relative w-full rounded-[20px]",
           surface === "raised" &&
             "bg-(--material-raised) shadow-(--material-shadow-raised)",
           showCompactLayout && "overflow-hidden",
@@ -4261,7 +4261,9 @@ export function PromptBoxInternal({
                     run={onFocusCommand}
                   />
                 ) : null}
-                {pluginComposerHost !== null ? <PluginComposerCommands /> : null}
+                {pluginComposerHost !== null ? (
+                  <PluginComposerCommands />
+                ) : null}
               </ComposerCommandOwnerProvider>
               <ComposerPopupHost
                 open={composerMenuOpen}

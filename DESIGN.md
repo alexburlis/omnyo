@@ -257,6 +257,16 @@ local variant.
 | Picking a file                      | `FileDropZone`; never a raw `<input type="file">`.                                                                                               |
 | Keyboard focus                      | `FOCUS_RING_CLASS` on controls, `INSET_FOCUS_RING_CLASS` inside tight tracks, `FIELD_FOCUS_RING_CLASS` on inputs.                                |
 
+## Window chrome
+
+- Desktop windows put the work on one card. The thread list, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius, ends 8 px short of the window's trailing edge, and sits under the title bar and above the 40 px status bar.
+- The title bar, the icon rail and the status bar sit on `--window-backdrop`, which is darker than the card in both modes (about 1.1:1). On macOS the backdrop is native vibrancy (`vibrancy: "sidebar"`, `visualEffectState: "followWindow"`) under a translucent `--window-backdrop` tint; the page root, body and ambient layer are transparent. Never set an opaque window background colour on macOS, and never imitate the material with CSS `backdrop-filter`. Web, Windows and Linux paint the backdrop opaque.
+- The macOS title bar is 52 px with the traffic lights on y = 26. The toggle, back and forward buttons start at x = 84 as 28 px buttons with an 8 px radius and no tray.
+- The owner's avatar sits in the status bar's first cell, directly under the rail, and is the Settings button: a click toggles Settings, as ⌘, does, and Settings opens with an account header (the name, the connection and a link to Team). Its dot shows this window's connection to the Omnyo server: filled green when connected, an amber arc while connecting, a grey dash when the server can't be reached. There is no away state and no avatar menu.
+- Radii: the card and raised cards 16 px, the composer 20 px, sidebar rows and rail tiles 10 px, title-bar buttons 8 px, buttons and inline controls 6 px.
+- An inactive window lets AppKit grey the backdrop, greys accent fills to ink 55% and dims title-bar glyphs to `--subtle-foreground`. It swaps tokens and never uses opacity.
+- The sidebar selection is neutral grey and turns solid `--system-selection` only while the thread list has keyboard focus in the active window.
+
 Secondary text uses `text-muted-foreground` or `text-subtle-foreground` at
 full strength. Opacity modifiers on text tokens (`text-subtle-foreground/75`)
 fall below the WCAG AA floor and are not used for text; they remain fine on

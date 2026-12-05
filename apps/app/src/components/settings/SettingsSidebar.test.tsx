@@ -42,6 +42,12 @@ afterEach(() => {
 });
 
 describe("SettingsSidebarContent phone settings", () => {
+  it("opens desktop settings with the account header", () => {
+    renderSidebar();
+    expect(
+      screen.getByTestId("settings-account-header").getAttribute("href"),
+    ).toBe("/settings/team");
+  });
   it("leads with the phone's servers and settings inside the mobile shell", () => {
     const shell = installNativeShellForTest();
     renderSidebar();

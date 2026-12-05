@@ -208,14 +208,8 @@
     background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
   }
 
-  /*
-   * Default the keyboard focus ring to the app's achromatic `--ring` instead of
-   * the browser's native outline, which `color-scheme` renders in the OS accent
-   * (blue in dark, the system accent in light) and clashes with the chroma-0
-   * design. Components that supply their own `focus-visible:outline-none` + ring
-   * override this from the utilities layer, so this only catches elements that
-   * would otherwise fall through to the UA focus ring.
-   */
+  /* The macOS bridge supplies the chosen system accent; Multicolor keeps
+   * Omnyo ink. Explicit component rings still override this default. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
@@ -261,17 +255,10 @@
     [data-sidebar-sticky-tier].omnyo-sidebar-selected-row:not(
       [data-sidebar-touch-armed="true"]
     ) {
-    --omnyo-sidebar-selected-tint: color-mix(
-      in oklab,
-      var(--timeline-accent) 22%,
-      transparent
+    background-image: linear-gradient(
+      var(--sidebar-selected),
+      var(--sidebar-selected)
     );
-    background-image:
-      linear-gradient(
-        var(--omnyo-sidebar-selected-tint),
-        var(--omnyo-sidebar-selected-tint)
-      ),
-      linear-gradient(var(--sidebar-accent), var(--sidebar-accent));
   }
 
   [data-app-ambient] {
@@ -1979,4 +1966,83 @@
 
 [data-omnyo-retention-scope][data-omnyo-retention-hidden] {
   display: none !important;
+}
+
+html[data-window-vibrancy] [data-app-ambient] {
+  display: none;
+}
+html[data-window-focused="true"]
+  [data-sidebar="content"]:focus-within
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"]) {
+  --timeline-accent: currentColor;
+  background-image: linear-gradient(
+    var(--system-selection),
+    var(--system-selection)
+  );
+  color: var(--system-selection-foreground);
+}
+html[data-window-focused="true"]
+  [data-sidebar="content"]:focus-within
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"])
+  :is(
+    [data-icon-root],
+    [data-sidebar-thread-status],
+    [data-sidebar-thread-trailing-indicator]
+  ) {
+  color: var(--system-selection-foreground);
+}
+@media (prefers-contrast: more) {
+  .omnyo-sidebar-selected-row:not([data-sidebar-touch-armed="true"]) {
+    box-shadow: inset 0 0 0 1px var(--card-edge);
+  }
+}
+.account-connection-avatar {
+  mask-image: radial-gradient(
+    circle at calc(100% - 2px) calc(100% - 2px),
+    transparent 0 6px,
+    black 6px
+  );
+}
+.account-connection-dot[data-connection="connecting"] {
+  border: 2px solid var(--warning);
+  border-right-color: transparent;
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-connection-dot[data-connection="connecting"] {
+    animation: none;
+  }
+}
+
+html[data-window-vibrancy] [data-rail-tile-badge],
+html[data-window-vibrancy] [data-rail-tile-running] {
+  --tw-ring-shadow: 0 0 #0000;
+}
+html[data-window-vibrancy] button:has([data-rail-tile-badge="failed"]) {
+  --rail-mask-failed: radial-gradient(
+    circle at 100% 0,
+    transparent 0 10px,
+    black 10px
+  );
+}
+html[data-window-vibrancy] button:has([data-rail-tile-badge="needs"]) {
+  --rail-mask-needs: radial-gradient(
+    circle at 0 0,
+    transparent 0 10px,
+    black 10px
+  );
+}
+html[data-window-vibrancy] button:has([data-rail-tile-running]) {
+  --rail-mask-running: radial-gradient(
+    ellipse 9px 5px at 50% 100%,
+    transparent 99%,
+    black
+  );
+}
+html[data-window-vibrancy] [data-rail-tile-face] {
+  mask-image:
+    var(--rail-mask-failed, linear-gradient(black, black)),
+    var(--rail-mask-needs, linear-gradient(black, black)),
+    var(--rail-mask-running, linear-gradient(black, black));
+  mask-composite: intersect;
 }

@@ -46,6 +46,8 @@ type DesktopWindowEvents = DesktopWindowNavigationEvents & {
 
 type DesktopWindowIcon = BrowserWindowConstructorOptions["icon"];
 
+export const MACOS_WINDOW_TOOLBAR_HEIGHT = 52;
+
 const MACOS_TRAFFIC_LIGHT_DIAGONAL_INSET = 18;
 
 const MACOS_TRAFFIC_LIGHT_POSITION = {
@@ -99,6 +101,7 @@ export interface DesktopBrowserWindow extends StatefulBrowserWindow {
   restore(): void;
   setFullScreen(isFullScreen: boolean): void;
   setBackgroundColor(color: string): void;
+  setSheetOffset(offsetY: number): void;
   show(): void;
   webContents: DesktopWindowWebContents;
 }
@@ -168,7 +171,7 @@ interface ResolveWindowStateKeyArgs {
 }
 
 interface CreateWindowOptionsArgs {
-  backgroundColor: string;
+  backgroundColor: string | null;
   bounds: WindowBounds;
   icon: DesktopWindowIcon;
   isLinuxTransparent: boolean;
@@ -207,14 +210,17 @@ function createWindowOptions(
   args: CreateWindowOptionsArgs,
 ): BrowserWindowConstructorOptions {
   return {
-    backgroundColor: args.backgroundColor,
+    ...(args.backgroundColor === null
+      ? {}
+      : { backgroundColor: args.backgroundColor }),
     ...(args.isLinuxFrameless ? { frame: false } : {}),
     ...(args.isLinuxTransparent
       ? { backgroundColor: "#00000000", transparent: true }
       : {}),
     ...(args.isMac
       ? {
-          frame: false,
+          vibrancy: "sidebar",
+          visualEffectState: "followWindow",
           titleBarStyle: "hiddenInset" as const,
           trafficLightPosition: MACOS_TRAFFIC_LIGHT_POSITION,
         }
@@ -226,6 +232,9 @@ function createWindowOptions(
     show: false,
     title: "Omnyo",
     webPreferences: {
+      ...(args.isMac
+        ? { additionalArguments: ["--omnyo-window-vibrancy=sidebar"] }
+        : {}),
       contextIsolation: true,
       nodeIntegration: false,
       preload: args.preloadPath,
@@ -299,7 +308,11 @@ export function createDesktopWindowFactory(
 
       const browserWindow = args.browserWindowCreator.create(
         createWindowOptions({
-          backgroundColor: args.shouldUseDarkColors() ? "#151515" : "#ffffff",
+          backgroundColor: args.isMac
+            ? null
+            : args.shouldUseDarkColors()
+              ? "#151515"
+              : "#ffffff",
           bounds: restoredState.bounds,
           icon: args.icon,
           isLinuxTransparent: args.isLinuxTransparent,
@@ -309,7 +322,9 @@ export function createDesktopWindowFactory(
         }),
       );
 
-      if (!args.isLinuxTransparent) {
+      if (args.isMac) browserWindow.setSheetOffset(MACOS_WINDOW_TOOLBAR_HEIGHT);
+
+      if (!args.isLinuxTransparent && !args.isMac) {
         browserWindow.webContents.on(
           "did-change-theme-color",
           (_event, color) => {

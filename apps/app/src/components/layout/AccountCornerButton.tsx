@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
-import { Icon } from "@omnyo/shared-ui/icon";
+import { AccountAvatar, useAccountConnection } from "./AccountAvatar";
+import { useId } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -10,7 +11,7 @@ import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider"
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 
-export function AppFooterSettingsButton({
+export function AccountCornerButton({
   isSettingsActive,
   settingsToggleRoutePath,
 }: {
@@ -18,6 +19,8 @@ export function AppFooterSettingsButton({
   settingsToggleRoutePath: string;
 }) {
   const navigate = useNavigate();
+  const { data, label } = useAccountConnection();
+  const descriptionId = useId();
   const shortcut = useAppCommandShortcut("settings.open");
 
   return (
@@ -28,6 +31,8 @@ export function AppFooterSettingsButton({
           variant="ghost"
           size="icon"
           aria-label="Settings"
+          aria-describedby={descriptionId}
+          data-testid="account-corner-button"
           {...appCommandTarget("settings.open")}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           aria-pressed={isSettingsActive}
@@ -35,15 +40,18 @@ export function AppFooterSettingsButton({
           {...getSettingsRouteIntent(settingsToggleRoutePath)}
           onClick={() => void navigate(settingsToggleRoutePath)}
         >
-          <Icon name="Settings" aria-hidden="true" />
+          <AccountAvatar />
+          <span id={descriptionId} className="sr-only">
+            {data.displayName}, {label.toLowerCase()}
+          </span>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">
         {isSettingsActive
           ? "Close Settings"
           : shortcut
-            ? `Settings (${shortcut.label})`
-            : "Settings"}
+            ? `${data.displayName} · ${label} · Settings ${shortcut.label}`
+            : `${data.displayName} · ${label} · Settings`}
       </TooltipContent>
     </Tooltip>
   );

@@ -271,6 +271,12 @@ class FakeDesktopWindow implements DesktopBrowserWindow {
     this.minimized = false;
   }
 
+  sheetOffset: number | null = null;
+
+  setSheetOffset(offsetY: number): void {
+    this.sheetOffset = offsetY;
+  }
+
   setBackgroundColor(color: string): void {
     this.backgroundColor = color;
   }
@@ -370,6 +376,7 @@ describe("desktop window factory", () => {
     async (dark) => {
       const { createdWindows, factory } = await createFactoryHarness({
         shouldUseDarkColors: () => dark,
+        isMac: false,
       });
 
       await factory.createWindow({ initialUrl: null, stateKey: null });
@@ -434,7 +441,28 @@ describe("desktop window factory", () => {
 
     expect(firstWindow).not.toBe(secondWindow);
     expect(createdWindows).toHaveLength(2);
-    expect(createdWindows[0]?.options.frame).toBe(false);
+    expect(createdWindows[0]?.options).not.toHaveProperty("frame");
+    expect(createdWindows[0]?.options).not.toHaveProperty("backgroundColor");
+    expect(createdWindows[0]?.options.vibrancy).toBe("sidebar");
+    expect(createdWindows[0]?.options.visualEffectState).toBe("followWindow");
+    expect(
+      createdWindows[0]?.options.webPreferences?.additionalArguments,
+    ).toEqual(["--omnyo-window-vibrancy=sidebar"]);
+    expect(createdWindows[0]?.sheetOffset).toBe(52);
+    expect(
+      createdWindows[0]?.webContents.listenerCount("did-change-theme-color"),
+    ).toBe(0);
+
+    const chromeCss = await readFile(
+      join(process.cwd(), "../app/src/app.css"),
+      "utf8",
+    );
+
+    const trafficLightAxis = Number(
+      chromeCss.match(/--omnyo-macos-traffic-light-axis:\s*(\d+)px/)?.[1],
+    );
+
+    expect(createdWindows[0]?.sheetOffset).toBe(2 * trafficLightAxis);
     expect(createdWindows[0]?.options.minHeight).toBe(MIN_WINDOW_HEIGHT);
     expect(createdWindows[0]?.options.minWidth).toBe(MIN_WINDOW_WIDTH);
     expect(createdWindows[0]?.options.titleBarStyle).toBe("hiddenInset");

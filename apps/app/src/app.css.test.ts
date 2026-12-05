@@ -31,12 +31,9 @@ describe("app.css selected sidebar row", () => {
     )?.[1]
     .replace(/\s+/g, "");
 
-  it("paints a blue tint over an opaque sidebar fill without edge marks", () => {
+  it("paints one neutral selection image above sticky shields", () => {
     expect(rule).toContain(
-      "--omnyo-sidebar-selected-tint:color-mix(inoklab,var(--timeline-accent)22%,transparent);",
-    );
-    expect(rule).toContain(
-      "background-image:linear-gradient(var(--omnyo-sidebar-selected-tint),var(--omnyo-sidebar-selected-tint)),linear-gradient(var(--sidebar-accent),var(--sidebar-accent));",
+      "background-image:linear-gradient(var(--sidebar-selected),var(--sidebar-selected));",
     );
     expect(rule).not.toContain("box-shadow");
   });

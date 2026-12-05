@@ -396,15 +396,15 @@ describe("framed desktop sidebar", () => {
     const body = screen.getByTestId("body");
     expect(screen.getByTestId("framed-probe").textContent).toBe("true");
     expect(screen.getByTestId("wrapper").dataset.framed).toBe("");
-    expect(body.classList.contains("rounded-tl-xl")).toBe(true);
-    expect(body.classList.contains("rounded-bl-xl")).toBe(true);
-    expect(inset.classList.contains("rounded-tl-xl")).toBe(false);
-    expect(inset.classList.contains("rounded-bl-xl")).toBe(false);
+    expect(body.classList.contains("rounded-tl-2xl")).toBe(true);
+    expect(body.classList.contains("rounded-bl-2xl")).toBe(true);
+    expect(inset.classList.contains("rounded-tl-2xl")).toBe(false);
+    expect(inset.classList.contains("rounded-bl-2xl")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
-    expect(inset.classList.contains("rounded-tl-xl")).toBe(true);
-    expect(inset.classList.contains("rounded-bl-xl")).toBe(true);
+    expect(inset.classList.contains("rounded-tl-2xl")).toBe(true);
+    expect(inset.classList.contains("rounded-bl-2xl")).toBe(true);
   });
 
   it("keeps a lip of window frame beside the card, the app footer below it and both clear of the safe area", () => {
@@ -444,10 +444,10 @@ describe("framed desktop sidebar", () => {
     );
 
     for (const edge of [
-      "rounded-tr-xl",
-      "rounded-br-xl",
-      "border-r-[0.5px]",
-      "border-(--material-line)",
+      "rounded-tr-2xl",
+      "rounded-br-2xl",
+      "border-r",
+      "border-(--card-edge)",
     ]) {
       expect(inset.classList.contains(edge)).toBe(true);
     }
@@ -553,7 +553,7 @@ describe("SidebarContent", () => {
     );
 
     expect(screen.getByTestId("wrapper").classList).toContain(
-      "bg-(--material-chrome)",
+      "bg-(--window-backdrop)",
     );
     expect(screen.getByTestId("content").classList).not.toContain("bg-sidebar");
   });

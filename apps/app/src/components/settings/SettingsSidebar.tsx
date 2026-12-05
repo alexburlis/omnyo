@@ -1,3 +1,5 @@
+import { SettingsAccountHeader } from "./SettingsAccountHeader";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { type MouseEvent as ReactMouseEvent } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
@@ -40,6 +42,7 @@ export function SettingsSidebarContent({
   testIdPrefix = "settings",
 }: SettingsSidebarContentProps) {
   const { activePluginId, activeSection, pluginEntries, sections } = navigation;
+  const isCompactViewport = useIsCompactViewport();
   const archivedSection = sections.find((section) => section.id === "archived");
 
   const renderSection = (section: SettingsNavSection) => {
@@ -67,6 +70,7 @@ export function SettingsSidebarContent({
       onResizeMouseDown={onResizeMouseDown}
       testIdPrefix={testIdPrefix}
     >
+      {!isCompactViewport && !showsPhone ? <SettingsAccountHeader /> : null}
       {showsPhone ? (
         <>
           <div className="mt-1">

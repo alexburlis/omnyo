@@ -37,6 +37,8 @@ type OmnyoDesktopInfoResult = OmnyoDesktopApi | null;
 
 export const DEFAULT_DESKTOP_WINDOW_STATE: OmnyoDesktopWindowState = {
   isFullScreen: false,
+  isFocused: true,
+  systemAccent: null,
 };
 
 export function getOmnyoDesktopInfo(): OmnyoDesktopInfoResult {
@@ -58,7 +60,7 @@ export function shouldReserveMacosTrafficLights({
   windowState,
 }: {
   desktopInfo: OmnyoDesktopInfoResult;
-  windowState: OmnyoDesktopWindowState;
+  windowState: Pick<OmnyoDesktopWindowState, "isFullScreen">;
 }): boolean {
   return shouldUseMacosDesktopChrome(desktopInfo) && !windowState.isFullScreen;
 }

@@ -31,6 +31,7 @@ export const omnyoDesktopInfoSchema = z.object({
   latestVersion: z.string().min(1).nullable(),
   pendingVersion: z.string().min(1).nullable(),
   platform: omnyoDesktopVersionFeedPlatformSchema,
+  windowVibrancy: z.boolean().optional(),
   serverDaemonLogsAvailable: z.boolean().optional(),
   updateAvailable: z.boolean(),
   updateDownloaded: z.boolean(),
@@ -42,6 +43,13 @@ export type OmnyoDesktopInfo = z.infer<typeof omnyoDesktopInfoSchema>;
 export const omnyoDesktopWindowStateSchema = z
   .object({
     isFullScreen: z.boolean(),
+    isFocused: z.boolean(),
+    systemAccent: z
+      .object({
+        accent: z.string().regex(/^#[0-9a-f]{6}$/),
+        selection: z.string().regex(/^#[0-9a-f]{6}$/),
+      })
+      .nullable(),
   })
   .strict();
 

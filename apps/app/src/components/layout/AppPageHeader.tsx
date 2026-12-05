@@ -21,7 +21,7 @@ import {
   shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import { useDesktopWindowState } from "@/hooks/useDesktopWindowState";
+import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { scrollPageToTop } from "@/lib/page-scroll-to-top";
 
@@ -62,7 +62,7 @@ export function AppPageHeader({
   };
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const desktopWindowState = useDesktopWindowState();
+  const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
   const reserveMacosTrafficLights = shouldReserveMacosTrafficLights({
