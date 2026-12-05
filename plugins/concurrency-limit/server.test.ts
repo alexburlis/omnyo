@@ -488,6 +488,84 @@ describe("configuration", () => {
 });
 
 describe("message.dispatch", () => {
+  it("reserves distinct members' shares across concurrent dispatch and read-only readiness polls", async () => {
+    const { harness, hook } = await setup({
+      configuration: {
+        globalLimit: 2,
+        hostOverrides: [{ hostId: "host-a", limit: 2 }],
+      },
+    });
+
+    harness.experimental_setTeamMembers(
+      ["one", "two"].map((userId) => ({
+        userId,
+        role: "member",
+        displayName: userId,
+        handle: userId,
+        avatarUrl: null,
+        githubLogin: null,
+      })),
+    );
+    harness.experimental_setThreadOwner("first", "one");
+    harness.experimental_setThreadOwner("next", "one");
+    harness.experimental_setThreadOwner("teammate", "two");
+    const attempt = (id: string) => dispatchContext({ thread: { id } });
+    const poll = attempt("teammate");
+    await harness.behavior.callRpc("getDispatchReadiness", {
+      thread: { id: "teammate", status: "pending" },
+      host: { id: "host-a", name: "host-a" },
+    });
+
+    const outcomes = await Promise.all([
+      hook(attempt("first")),
+      hook(attempt("next")),
+    ]);
+
+    expect(outcomes.map((result) => result.action).sort()).toEqual([
+      "proceed",
+      "wait",
+    ]);
+    await expect(hook(poll)).resolves.toEqual({ action: "proceed" });
+  });
+
+  it("gives a waiting teammate the next single slot when an owner's backlog is retried first", async () => {
+    const { harness, hook } = await setup({
+      configuration: { globalLimit: 1, hostOverrides: [] },
+    });
+
+    harness.experimental_setTeamMembers(
+      ["one", "two"].map((userId) => ({
+        userId,
+        role: "member",
+        displayName: userId,
+        handle: userId,
+        avatarUrl: null,
+        githubLogin: null,
+      })),
+    );
+
+    for (const [id, user] of [
+      ["first", "one"],
+      ["next", "one"],
+      ["peer", "two"],
+    ] as const) {
+      harness.experimental_setThreadOwner(id, user);
+    }
+
+    const attempt = (id: string) => hook(dispatchContext({ thread: { id } }));
+    await expect(attempt("first")).resolves.toMatchObject({
+      action: "proceed",
+    });
+    await expect(attempt("next")).resolves.toMatchObject({ action: "wait" });
+    await expect(attempt("peer")).resolves.toMatchObject({ action: "wait" });
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "first" }),
+      lastAssistantText: null,
+    });
+    await expect(attempt("next")).resolves.toMatchObject({ action: "wait" });
+    await expect(attempt("peer")).resolves.toMatchObject({ action: "proceed" });
+  });
+
   it("uses a conservative limit of one until a host is detected", async () => {
     const { hook } = await setup({ running: [running()] });
 

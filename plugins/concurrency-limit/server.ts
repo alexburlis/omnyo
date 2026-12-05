@@ -529,7 +529,7 @@ export default async function concurrencyLimitPlugin(
   }
 
   api.rpc.register(concurrencyLimitRpcContract, {
-    getDispatchReadiness: readDispatchReadiness,
+    getDispatchReadiness: (context) => readDispatchReadiness(context, false),
     getConfiguration: readConfiguration,
     async setConfiguration(next) {
       await saveConfiguration(next);
@@ -1010,7 +1010,35 @@ export default async function concurrencyLimitPlugin(
   const heldHome = new Map<string, string>();
   const maintenanceThreadIds = new Set<string>();
 
+  const fairWaiters = new Map<
+    string,
+    { userId: string; hostId: string | null }
+  >();
+
+  const starts = new Map<
+    string,
+    {
+      userId: string;
+      hostId: string | null;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  function releaseStart(id: string) {
+    clearTimeout(starts.get(id)?.timer);
+
+    return starts.delete(id);
+  }
+
+  api.onDispose(() => {
+    for (const id of starts.keys()) releaseStart(id);
+  });
+  const lastAdmission = new Map<string, number>();
+  let admissionOrder = 0;
+
   function forgetThread(threadId: string): void {
+    fairWaiters.delete(threadId);
+    releaseStart(threadId);
     waitingThreadIds.delete(threadId);
     reservations.delete(threadId);
     cooldownUntil.delete(threadId);
@@ -1185,11 +1213,16 @@ export default async function concurrencyLimitPlugin(
     for (const threadId of waitingThreadIds) void attemptOverflow(threadId);
   }
 
-  api.events.on("message.queued", ({ entry }) => {
+  api.events.on("message.queued", async ({ entry }) => {
     if (
       entry.waitingOn?.kind !== "plugin" ||
       entry.waitingOn.pluginId !== api.pluginId
     ) {
+      const wasWaiting = fairWaiters.delete(entry.threadId);
+
+      if (releaseStart(entry.threadId) || wasWaiting)
+        await api.experimental_hooks.recheck("message.dispatch");
+
       return;
     }
 
@@ -1216,7 +1249,12 @@ export default async function concurrencyLimitPlugin(
     void attemptOverflow(entry.threadId);
   });
 
+  api.events.on("message.cancelled", ({ entry }) =>
+    freeCapacity(entry.threadId),
+  );
+
   api.events.on("message.dispatched", ({ entry }) => {
+    fairWaiters.delete(entry.threadId);
     waitingThreadIds.delete(entry.threadId);
   });
 
@@ -1257,6 +1295,7 @@ export default async function concurrencyLimitPlugin(
 
   async function readDispatchReadiness(
     context: z.infer<typeof dispatchReadinessInputSchema>,
+    dispatch: boolean,
   ): Promise<DispatchReadiness> {
     if (
       context.thread.status === "active" ||
@@ -1272,27 +1311,132 @@ export default async function concurrencyLimitPlugin(
     }
 
     const running = await listCountedRunning();
+    const team = api.experimental_team;
+    const members = team?.listMembers() ?? [];
+    const threadId = context.thread.id;
+    const hostId = host?.id ?? null;
 
-    if (
-      configuration.globalLimit !== null &&
-      running.length >= configuration.globalLimit
-    ) {
-      return waitDecision(configuration.globalLimit, "all hosts");
+    const userId =
+      members.length > 1
+        ? (team?.getThreadOwnerUserId(threadId) ?? null)
+        : null;
+
+    if (members.length > 1 && userId === null)
+      return { action: "wait", reason: "Thread owner unavailable" };
+
+    for (const entry of running) releaseStart(entry.id);
+
+    const occupied: Array<{ hostId: string | null; userId: string | null }> =
+      running.map((thread) => ({
+        hostId: thread.hostId,
+        userId:
+          userId === null
+            ? null
+            : (team?.getThreadOwnerUserId(thread.id) ?? null),
+      }));
+
+    for (const [id, start] of starts) {
+      if (id !== threadId) occupied.push(start);
     }
 
-    if (host !== null) {
-      const resolved = resolveHostLimit(
-        configuration,
-        host.id,
-        capacities.get(host.id) ?? null,
+    function waiting(decision: DispatchReadiness): DispatchReadiness {
+      if (dispatch && userId !== null)
+        fairWaiters.set(threadId, { userId, hostId });
+
+      return decision;
+    }
+
+    const globalLimit = configuration.globalLimit;
+
+    if (globalLimit !== null && occupied.length >= globalLimit) {
+      return waiting(waitDecision(globalLimit, "all hosts"));
+    }
+
+    const onHost = occupied.filter((entry) => entry.hostId === hostId);
+    const hostLimit = host === null ? null : limitFor(host.id);
+
+    if (host !== null && hostLimit !== null && onHost.length >= hostLimit) {
+      return waiting(
+        waitDecision(hostLimit, `host ${host.name.trim() || host.id}`),
       );
+    }
 
-      const onHost = running.filter((thread) => thread.hostId === host.id);
+    if (userId !== null) {
+      const shareFull = (
+        entries: typeof occupied,
+        limit: number | null,
+        actor: string,
+      ) =>
+        limit !== null &&
+        entries.filter((entry) => entry.userId === actor).length >=
+          Math.ceil(limit / members.length);
 
-      if (onHost.length >= resolved.limit) {
-        const label = host.name.trim() === "" ? host.id : host.name;
+      if (
+        shareFull(occupied, globalLimit, userId) ||
+        shareFull(onHost, hostLimit, userId)
+      ) {
+        return waiting({
+          action: "wait",
+          reason: "Waiting for your share of concurrent runs",
+        });
+      }
 
-        return waitDecision(resolved.limit, `host ${label}`);
+      function hasAvailableShare(waiter: {
+        userId: string;
+        hostId: string | null;
+      }) {
+        if (globalLimit === null && waiter.hostId !== hostId) return false;
+
+        if (shareFull(occupied, globalLimit, waiter.userId)) return false;
+
+        if (waiter.hostId === null) return true;
+
+        const peers = occupied.filter(
+          (entry) => entry.hostId === waiter.hostId,
+        );
+
+        const peerLimit = limitFor(waiter.hostId);
+
+        return (
+          peers.length < peerLimit &&
+          !shareFull(peers, peerLimit, waiter.userId)
+        );
+      }
+
+      const previous = lastAdmission.get(userId) ?? 0;
+
+      for (const waiter of fairWaiters.values()) {
+        if (
+          (lastAdmission.get(waiter.userId) ?? 0) < previous &&
+          hasAvailableShare(waiter)
+        ) {
+          return waiting({
+            action: "wait",
+            reason: "Another team member has the next available slot",
+          });
+        }
+      }
+
+      if (dispatch) {
+        fairWaiters.delete(threadId);
+
+        if (!starts.has(threadId)) {
+          lastAdmission.set(userId, ++admissionOrder);
+
+          const timer = setTimeout(() => {
+            releaseStart(threadId);
+            void api.experimental_hooks
+              .recheck("message.dispatch")
+              .catch((error: unknown) =>
+                api.log.warn(
+                  `Unable to recheck dispatch after a start reservation expired: ${errorMessage(error)}`,
+                ),
+              );
+          }, RESERVATION_MS);
+
+          timer.unref();
+          starts.set(threadId, { userId, hostId, timer });
+        }
       }
     }
 
@@ -1302,6 +1446,6 @@ export default async function concurrencyLimitPlugin(
   api.experimental_hooks.on("message.dispatch", async (context) => {
     if (context.attempt === "join-turn") return { action: "proceed" };
 
-    return readDispatchReadiness(context);
+    return readDispatchReadiness(context, true);
   });
 }
