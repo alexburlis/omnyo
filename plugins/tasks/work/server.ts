@@ -29,6 +29,12 @@ import {
   type GhRunner,
 } from "./github";
 
+import {
+  buildWorkItemDetail,
+  buildWorkLedger,
+  buildWorkSummary,
+} from "./ledger";
+
 const AUTH_CACHE_MS = 10 * 60_000;
 
 const REFRESH_INTERVAL_MS = 30_000;
@@ -355,6 +361,40 @@ export function createWorkServer(
       }
 
       return { environments };
+    },
+    listWorkItems(filters, actor) {
+      return buildWorkLedger(
+        store.database,
+        actor,
+        api.experimental_team?.listMembers() ?? [],
+        filters,
+        deps.now(),
+        { loadedAt },
+      );
+    },
+    workSummary(filters, actor) {
+      return buildWorkSummary(
+        store.database,
+        actor,
+        api.experimental_team?.listMembers() ?? [],
+        filters,
+        deps.now(),
+        { loadedAt },
+      );
+    },
+    getWorkItem({ taskKey }, actor) {
+      const item = buildWorkItemDetail(
+        store.database,
+        actor,
+        api.experimental_team?.listMembers() ?? [],
+        taskKey,
+        deps.now(),
+        { loadedAt },
+      );
+
+      if (!item) throw new Error("Work item not found.");
+
+      return { item };
     },
   } satisfies GuardedHandlers<typeof workRpcMethods>;
 

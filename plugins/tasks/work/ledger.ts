@@ -1,0 +1,701 @@
+import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { WorkActor } from "../access";
+import { canDeleteTask } from "../access";
+import type {
+  Task,
+  TaskThread,
+  WorkPullRequestRecord,
+  WorkReviewRequestRecord,
+  WorkPrDeployRecord,
+  WorkDeploySourceRecord,
+} from "../db";
+import type {
+  WorkItem,
+  WorkItemDetail,
+  WorkLedger,
+  WorkLedgerFilters,
+  WorkMember,
+  WorkPullRequest,
+  WorkSummary,
+} from "../shared/work-contract";
+import { workStage } from "./stage";
+import { presentWorkPullRequest } from "./pull-request-view";
+
+export type { WorkLedgerFilters } from "../shared/work-contract";
+
+type Database = ReturnType<PluginApi["storage"]["database"]>;
+
+type Parameter = string | number | null;
+
+type TaskRow = Task & {
+  projectName: string;
+  projectColor: string;
+  projectPrefix: string;
+  appProjectId: string | null;
+};
+
+type PrRow = WorkPullRequestRecord & { taskId: string; approved: number };
+
+interface ProjectRow {
+  projectId: string;
+  name: string;
+  prefix: string;
+  color: string;
+  appProjectId: string | null;
+  sourceRepo: string | null;
+  environment: string | null;
+  setByUserId: string | null;
+  setAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+interface Rows {
+  tasks: TaskRow[];
+  threads: TaskThread[];
+  prs: PrRow[];
+  reviews: WorkReviewRequestRecord[];
+  deploys: WorkPrDeployRecord[];
+  projects: ProjectRow[];
+  truncated: boolean;
+}
+
+const LOADED_AT = new Date().toISOString();
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1_000;
+
+const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
+
+const taskColumns = `t.id, t.project_id AS projectId, t.number,
+p.prefix || '-' || t.number AS key, t.title, t.description, t.status, t.priority,
+t.due_date AS dueDate, t.parent_task_id AS parentTaskId, t.position,
+t.created_at AS createdAt, t.updated_at AS updatedAt, t.owner_user_id AS ownerUserId,
+t.creator_user_id AS creatorUserId, t.status_source AS statusSource,
+t.status_changed_at AS statusChangedAt, p.name AS projectName, p.color AS projectColor,
+p.prefix AS projectPrefix, p.linked_app_project_id AS appProjectId`;
+
+const prColumns = `p.id, p.repo, p.number, p.url, p.title, p.state, p.head_ref AS headRef,
+p.base_ref AS baseRef, p.merge_commit_sha AS mergeCommitSha, p.merged_at AS mergedAt,
+p.checks_state AS checksState, p.checks_failed AS checksFailed, p.checks_total AS checksTotal,
+p.review_decision AS reviewDecision, p.gh_updated_at AS ghUpdatedAt,
+p.first_seen_at AS firstSeenAt, p.fetched_at AS fetchedAt, p.fetch_error AS fetchError`;
+
+function readRows(
+  db: Database,
+  filters: Pick<WorkLedgerFilters, "projectId" | "appProjectId">,
+  now: Date,
+  taskKey?: string,
+): Rows {
+  const cutoff = new Date(now.getTime() - WEEK_MS).toISOString();
+
+  return db.transaction(() => {
+    const params: Parameter[] = [
+      filters.projectId,
+      filters.projectId,
+      filters.appProjectId,
+      filters.appProjectId,
+    ];
+
+    const keyFilter =
+      taskKey === undefined
+        ? `AND (
+      t.status IN ('backlog', 'todo', 'in_progress', 'in_review') OR t.status_changed_at >= ?
+      OR EXISTS (
+        SELECT 1 FROM task_pull_requests l JOIN work_pull_requests pr ON pr.id = l.pr_id
+        JOIN work_repositories approved ON approved.repo = pr.repo
+        WHERE l.task_id = t.id AND (
+          pr.state IN ('open', 'draft') OR (pr.state = 'merged' AND pr.merged_at >= ?)
+          OR EXISTS (SELECT 1 FROM work_pr_deploys d
+            JOIN work_deploy_sources s ON s.project_id = t.project_id
+            WHERE d.pr_id = pr.id AND d.state = 'live' AND d.live_at >= ?
+              AND d.environment = s.environment AND s.repo = pr.repo)
+        )
+      )
+    )`
+        : `AND (t.id = ? OR p.prefix || '-' || t.number = ? COLLATE NOCASE
+      OR EXISTS (SELECT 1 FROM task_key_aliases a WHERE a.task_id = t.id
+        AND a.prefix || '-' || a.number = ? COLLATE NOCASE))`;
+
+    if (taskKey === undefined) params.push(cutoff, cutoff, cutoff);
+    else params.push(taskKey.trim(), taskKey.trim(), taskKey.trim());
+
+    const rank =
+      taskKey === undefined
+        ? ""
+        : "(t.id = ? OR p.prefix || '-' || t.number = ? COLLATE NOCASE) DESC, ";
+
+    if (taskKey !== undefined) params.push(taskKey.trim(), taskKey.trim());
+
+    const candidates = db
+      .prepare<Parameter[], TaskRow>(`SELECT ${taskColumns} FROM tasks t
+      JOIN projects p ON p.id = t.project_id WHERE t.status <> 'canceled'
+      AND (? IS NULL OR t.project_id = ?) AND (? IS NULL OR p.linked_app_project_id = ?)
+      ${keyFilter} ORDER BY ${rank}t.updated_at DESC, t.id LIMIT 501`)
+      .all(...params);
+
+    const tasks = candidates.slice(0, 500);
+    const ids = JSON.stringify(tasks.map((task) => task.id));
+
+    const threads = db
+      .prepare<
+        [string],
+        TaskThread
+      >(`SELECT id, task_id AS taskId, thread_id AS threadId,
+      preset_name AS presetName, title, live_status AS liveStatus, owner_user_id AS ownerUserId,
+      provider_id AS providerId, branch_name AS branchName, branch_seen_at AS branchSeenAt,
+      status_reported_at AS statusReportedAt, attached_at AS attachedAt, updated_at AS updatedAt
+      FROM task_threads WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id`)
+      .all(ids);
+
+    const prs = db
+      .prepare<[string], PrRow>(`SELECT ${prColumns}, l.task_id AS taskId,
+      CASE WHEN approved.repo IS NULL THEN 0 ELSE 1 END AS approved
+      FROM task_pull_requests l JOIN work_pull_requests p ON p.id = l.pr_id
+      LEFT JOIN work_repositories approved ON approved.repo = p.repo
+      WHERE l.task_id IN (SELECT value FROM json_each(?))
+      ORDER BY COALESCE(p.gh_updated_at, p.first_seen_at) DESC, p.id`)
+      .all(ids);
+
+    const reviews = db
+      .prepare<
+        [string],
+        WorkReviewRequestRecord
+      >(`SELECT pr_id AS prId, kind, login,
+      requested_at AS requestedAt, first_seen_at AS firstSeenAt FROM work_pr_review_requests
+      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
+      .all(ids);
+
+    const deploys = db
+      .prepare<
+        [string],
+        WorkPrDeployRecord
+      >(`SELECT pr_id AS prId, environment, state,
+      deployment_id AS deploymentId, deploy_sha AS deploySha, environment_url AS environmentUrl,
+      live_at AS liveAt, checked_at AS checkedAt, error FROM work_pr_deploys
+      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
+      .all(ids);
+
+    const projects = db
+      .prepare<
+        [],
+        ProjectRow
+      >(`SELECT p.id AS projectId, p.name, p.prefix, p.color,
+      p.linked_app_project_id AS appProjectId, s.repo AS sourceRepo, s.environment,
+      s.set_by_user_id AS setByUserId, s.set_at AS setAt, s.last_checked_at AS lastCheckedAt,
+      s.last_error AS lastError FROM projects p LEFT JOIN work_deploy_sources s ON s.project_id = p.id
+      ORDER BY p.name COLLATE NOCASE, p.id`)
+      .all();
+
+    return {
+      tasks,
+      threads,
+      prs,
+      reviews,
+      deploys,
+      projects,
+      truncated: candidates.length > 500,
+    };
+  })();
+}
+
+function grouped<T>(rows: T[], key: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+
+  for (const row of rows) {
+    const id = key(row);
+    const group = groups.get(id);
+
+    if (group) group.push(row);
+    else groups.set(id, [row]);
+  }
+
+  return groups;
+}
+
+function latest(values: Array<string | null>): string | null {
+  return values.reduce<string | null>(
+    (value, next) =>
+      next !== null && (value === null || next > value) ? next : value,
+    null,
+  );
+}
+
+function sourceFor(
+  project: ProjectRow | undefined,
+): WorkDeploySourceRecord | null {
+  if (
+    !project ||
+    project.sourceRepo === null ||
+    project.environment === null ||
+    project.setByUserId === null ||
+    project.setAt === null
+  )
+    return null;
+
+  return {
+    projectId: project.projectId,
+    provider: "github-deployments",
+    repo: project.sourceRepo,
+    environment: project.environment,
+    setByUserId: project.setByUserId,
+    setAt: project.setAt,
+    lastCheckedAt: project.lastCheckedAt,
+    lastError: project.lastError,
+  };
+}
+
+function deployLabel(row: WorkPrDeployRecord) {
+  if (row.environmentUrl) {
+    try {
+      return new URL(row.environmentUrl).host || row.environment;
+    } catch {
+      return row.environment;
+    }
+  }
+
+  return row.environment;
+}
+
+function known(thread: TaskThread, loadedAt: string) {
+  return (
+    thread.ownerUserId === "local-owner" ||
+    (thread.statusReportedAt !== null && thread.statusReportedAt >= loadedAt)
+  );
+}
+
+function running(thread: TaskThread, loadedAt: string) {
+  return (
+    known(thread, loadedAt) &&
+    (thread.liveStatus === "starting" || thread.liveStatus === "working")
+  );
+}
+
+interface Assembled {
+  item: WorkItem;
+  task: TaskRow;
+  threads: TaskThread[];
+  prs: PrRow[];
+  pullRequests: WorkPullRequest[];
+  deploys: WorkPrDeployRecord[];
+  source: WorkDeploySourceRecord | null;
+}
+
+function assemble(
+  rows: Rows,
+  actor: WorkActor,
+  roster: readonly WorkMember[],
+  loadedAt: string,
+): Assembled[] {
+  const threadsByTask = grouped(rows.threads, (row) => row.taskId);
+  const prsByTask = grouped(rows.prs, (row) => row.taskId);
+  const reviewsByPr = grouped(rows.reviews, (row) => row.prId);
+  const deploysByPr = grouped(rows.deploys, (row) => row.prId);
+
+  const projects = new Map(
+    rows.projects.map((project) => [project.projectId, project]),
+  );
+
+  const members = new Map(roster.map((member) => [member.userId, member]));
+  const assembled: Assembled[] = [];
+
+  for (const task of rows.tasks) {
+    const threads = threadsByTask.get(task.id) ?? [];
+    const prs = prsByTask.get(task.id) ?? [];
+    const source = sourceFor(projects.get(task.projectId));
+    const approved = prs.filter((pr) => pr.approved === 1);
+
+    const deploys = approved.flatMap((pr) =>
+      source?.repo.toLowerCase() === pr.repo.toLowerCase()
+        ? (deploysByPr.get(pr.id) ?? []).filter(
+            (deploy) => deploy.environment === source.environment,
+          )
+        : [],
+    );
+
+    const deployByPr = new Map(deploys.map((deploy) => [deploy.prId, deploy]));
+
+    const stage = workStage(task, {
+      runningChat: threads.some((thread) => running(thread, loadedAt)),
+      branch: threads.some((thread) => Boolean(thread.branchName)),
+      pullRequests: approved.map((pr) => ({
+        state: pr.state,
+        live: deployByPr.get(pr.id)?.state === "live",
+      })),
+    });
+
+    if (stage === null) continue;
+
+    const pullRequests = prs.map((pr) =>
+      presentWorkPullRequest(
+        pr,
+        pr.approved === 1,
+        reviewsByPr.get(pr.id) ?? [],
+      ),
+    );
+
+    const primary = pullRequests.find((pr) => pr.state !== "closed") ?? null;
+
+    const liveAt = latest(
+      deploys
+        .filter((deploy) => deploy.state === "live")
+        .map((deploy) => deploy.liveAt),
+    );
+
+    const mergedAt = latest(
+      approved.filter((pr) => pr.state === "merged").map((pr) => pr.mergedAt),
+    );
+
+    const stageAt =
+      stage === "live"
+        ? liveAt
+        : stage === "merged"
+          ? (mergedAt ?? task.statusChangedAt)
+          : null;
+
+    let needsReview: WorkItem["needsReview"] = null;
+
+    if (actor.githubLogin !== null) {
+      for (const pr of approved) {
+        if (pr.state !== "open" && pr.state !== "draft") continue;
+
+        const request = (reviewsByPr.get(pr.id) ?? []).find(
+          (review) =>
+            review.kind === "user" &&
+            review.login.toLowerCase() === actor.githubLogin?.toLowerCase(),
+        );
+
+        if (request) {
+          needsReview = {
+            repo: pr.repo,
+            number: pr.number,
+            url: pr.url,
+            requestedAt: request.requestedAt,
+          };
+          break;
+        }
+      }
+    }
+
+    const delegate =
+      threads.find((thread) => running(thread, loadedAt)) ?? threads[0];
+
+    const branchThread = [...threads]
+      .filter((thread) => thread.branchName && thread.branchSeenAt)
+      .sort((left, right) =>
+        (right.branchSeenAt ?? "").localeCompare(left.branchSeenAt ?? ""),
+      )[0];
+
+    const owner =
+      task.ownerUserId === null ? null : members.get(task.ownerUserId);
+
+    const live = deploys
+      .filter((deploy) => deploy.state === "live")
+      .sort((a, b) => (b.liveAt ?? "").localeCompare(a.liveAt ?? ""))[0];
+
+    const deploy: WorkItem["deploy"] = {
+      state:
+        stage !== "merged" && stage !== "live"
+          ? "not_applicable"
+          : source === null
+            ? "no_source"
+            : stage === "live"
+              ? "live"
+              : source.lastError || deploys.some((deploy) => deploy.error)
+                ? "unavailable"
+                : "not_released",
+      environment: source?.environment ?? null,
+      label: live ? deployLabel(live) : null,
+      url: live?.environmentUrl ?? null,
+      liveAt,
+    };
+
+    const item: WorkItem = {
+      id: task.id,
+      key: task.key,
+      title: task.title,
+      projectId: task.projectId,
+      projectName: task.projectName,
+      projectPrefix: task.projectPrefix,
+      projectColor: task.projectColor,
+      appProjectId: task.appProjectId,
+      priority: task.priority,
+      status: task.status,
+      statusSource: task.statusSource,
+      stage,
+      stageAt,
+      updatedAt: task.updatedAt,
+      creatorUserId: task.creatorUserId,
+      owner:
+        task.ownerUserId === null
+          ? null
+          : {
+              userId: task.ownerUserId,
+              displayName:
+                owner?.displayName ??
+                (task.ownerUserId === "local-owner"
+                  ? "Owner"
+                  : task.ownerUserId),
+              avatarUrl: owner?.avatarUrl ?? null,
+            },
+      delegate: delegate
+        ? {
+            providerId: delegate.providerId,
+            threadId: delegate.threadId,
+            running: running(delegate, loadedAt),
+            statusKnown: known(delegate, loadedAt),
+          }
+        : null,
+      chats: {
+        count: threads.length,
+        running: threads.some((thread) => running(thread, loadedAt)),
+        unknown: threads.some((thread) => !known(thread, loadedAt)),
+      },
+      branch:
+        branchThread?.branchName && branchThread.branchSeenAt
+          ? { name: branchThread.branchName, seenAt: branchThread.branchSeenAt }
+          : null,
+      pullRequest: primary
+        ? {
+            repo: primary.repo,
+            number: primary.number,
+            url: primary.url,
+            state: primary.state,
+            checks: primary.checks,
+            baseRef: primary.baseRef,
+            mergedAt: primary.mergedAt,
+            fetchError: primary.fetchError,
+            access: primary.access,
+          }
+        : null,
+      pullRequestCount: prs.length,
+      deploy,
+      needsReview,
+    };
+
+    assembled.push({ item, task, threads, prs, pullRequests, deploys, source });
+  }
+
+  return assembled;
+}
+
+function recent(item: WorkItem, now: Date) {
+  return (
+    (item.stage !== "merged" && item.stage !== "live") ||
+    (item.stageAt !== null &&
+      Date.parse(item.stageAt) >= now.getTime() - WEEK_MS)
+  );
+}
+
+function sorted(items: WorkItem[]) {
+  return items.sort(
+    (left, right) =>
+      Number(right.needsReview !== null) - Number(left.needsReview !== null) ||
+      priorityOrder[left.priority] - priorityOrder[right.priority] ||
+      (right.stageAt ?? right.updatedAt).localeCompare(
+        left.stageAt ?? left.updatedAt,
+      ) ||
+      left.id.localeCompare(right.id),
+  );
+}
+
+function scopedProjects(
+  rows: Rows,
+  filters: Pick<WorkLedgerFilters, "projectId" | "appProjectId">,
+) {
+  return rows.projects.filter(
+    (project) =>
+      (filters.projectId === null || project.projectId === filters.projectId) &&
+      (filters.appProjectId === null ||
+        project.appProjectId === filters.appProjectId),
+  );
+}
+
+export function buildWorkLedger(
+  db: Database,
+  actor: WorkActor,
+  roster: readonly WorkMember[],
+  filters: WorkLedgerFilters,
+  now: Date,
+  options: { loadedAt?: string } = {},
+): WorkLedger {
+  const rows = readRows(db, filters, now);
+
+  const items = assemble(rows, actor, roster, options.loadedAt ?? LOADED_AT)
+    .map((row) => row.item)
+    .filter((item) => {
+      if (!recent(item, now)) return false;
+
+      if (filters.view === "needs_review") return item.needsReview !== null;
+
+      if (filters.who === "me" && item.owner?.userId !== actor.userId)
+        return false;
+
+      if (filters.view === "backlog")
+        return item.stage === "backlog" || item.stage === "todo";
+
+      if (filters.view !== "all") return item.stage === filters.view;
+
+      return (
+        filters.earlierStages ||
+        (item.stage !== "backlog" && item.stage !== "todo")
+      );
+    });
+
+  const projects = scopedProjects(rows, filters);
+
+  return {
+    items: sorted(items),
+    total: items.length,
+    truncated: rows.truncated,
+    generatedAt: now.toISOString(),
+    deploySources: projects.flatMap((project) =>
+      project.sourceRepo !== null && project.environment !== null
+        ? [
+            {
+              projectId: project.projectId,
+              repo: project.sourceRepo,
+              environment: project.environment,
+            },
+          ]
+        : [],
+    ),
+    projectsWithoutDeploySource: projects
+      .filter((project) => project.sourceRepo === null)
+      .map((project) => ({ projectId: project.projectId, name: project.name })),
+  };
+}
+
+export function buildWorkSummary(
+  db: Database,
+  actor: WorkActor,
+  roster: readonly WorkMember[],
+  filters: Pick<WorkLedgerFilters, "who" | "appProjectId">,
+  now: Date,
+  options: { loadedAt?: string } = {},
+): WorkSummary {
+  const rows = readRows(
+    db,
+    { projectId: null, appProjectId: filters.appProjectId },
+    now,
+  );
+
+  const all = assemble(rows, actor, roster, options.loadedAt ?? LOADED_AT)
+    .map((row) => row.item)
+    .filter((item) => recent(item, now));
+
+  const items = all.filter(
+    (item) => filters.who !== "me" || item.owner?.userId === actor.userId,
+  );
+
+  const active = items.filter(
+    (item) => item.stage !== "backlog" && item.stage !== "todo",
+  );
+
+  return {
+    counts: {
+      all: active.length,
+      needsReview: all.filter((item) => item.needsReview !== null).length,
+      inProgress: items.filter((item) => item.stage === "in_progress").length,
+      inReview: items.filter((item) => item.stage === "in_review").length,
+      merged: items.filter((item) => item.stage === "merged").length,
+      live: items.filter((item) => item.stage === "live").length,
+      backlog: items.filter(
+        (item) => item.stage === "backlog" || item.stage === "todo",
+      ).length,
+    },
+    projects: scopedProjects(rows, {
+      projectId: null,
+      appProjectId: filters.appProjectId,
+    }).map((project) => ({
+      projectId: project.projectId,
+      name: project.name,
+      prefix: project.prefix,
+      color: project.color,
+      count: active.filter((item) => item.projectId === project.projectId)
+        .length,
+    })),
+  };
+}
+
+export function buildWorkItemDetail(
+  db: Database,
+  actor: WorkActor,
+  roster: readonly WorkMember[],
+  taskKey: string,
+  now: Date,
+  options: { loadedAt?: string } = {},
+): WorkItemDetail | null {
+  const rows = readRows(
+    db,
+    { projectId: null, appProjectId: null },
+    now,
+    taskKey,
+  );
+
+  const loadedAt = options.loadedAt ?? LOADED_AT;
+  const assembled = assemble(rows, actor, roster, loadedAt)[0];
+
+  if (!assembled) return null;
+  const { item, task, threads, prs, pullRequests, deploys, source } = assembled;
+  let lifecycleIndex = threads.length ? 1 : 0;
+
+  if (item.branch) lifecycleIndex = 2;
+
+  if (prs.length) lifecycleIndex = 3;
+
+  if (pullRequests.some((pr) => pr.checks.state === "passing"))
+    lifecycleIndex = 4;
+
+  if (pullRequests.some((pr) => pr.reviewDecision === "APPROVED"))
+    lifecycleIndex = 5;
+
+  if (pullRequests.some((pr) => pr.state === "merged")) lifecycleIndex = 6;
+
+  if (item.stage === "live") lifecycleIndex = 7;
+
+  return {
+    ...item,
+    description: task.description,
+    chats: threads.map((thread) => ({
+      threadId: thread.threadId,
+      title: thread.title,
+      providerId: thread.providerId,
+      ownerUserId: thread.ownerUserId,
+      ownerName:
+        roster.find((member) => member.userId === thread.ownerUserId)
+          ?.displayName ??
+        (thread.ownerUserId === "local-owner"
+          ? "Owner"
+          : (thread.ownerUserId ?? "Unknown")),
+      liveStatus: thread.liveStatus,
+      statusKnown: known(thread, loadedAt),
+      reportedAt: thread.statusReportedAt,
+      canOpen: thread.ownerUserId === actor.userId,
+    })),
+    pullRequests,
+    deploys: deploys.flatMap((deploy) => {
+      const pr = prs.find((pr) => pr.id === deploy.prId);
+
+      return pr
+        ? [
+            {
+              repo: pr.repo,
+              number: pr.number,
+              environment: deploy.environment,
+              state: deploy.state,
+              label: deployLabel(deploy),
+              url: deploy.environmentUrl,
+              liveAt: deploy.liveAt,
+              checkedAt: deploy.checkedAt,
+              error: deploy.error,
+            },
+          ]
+        : [];
+    }),
+    deploySource: source
+      ? { repo: source.repo, environment: source.environment }
+      : null,
+    lifecycleIndex,
+    canDelete: canDeleteTask(actor, task),
+  };
+}

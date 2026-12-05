@@ -202,6 +202,15 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
       environment: "production",
     },
     listDeployEnvironments: { repo: "not-connected/work" },
+    listWorkItems: {
+      who: "everyone",
+      view: "all",
+      projectId: null,
+      appProjectId: null,
+      earlierStages: false,
+    },
+    workSummary: { who: "everyone", appProjectId: null },
+    getWorkItem: { taskKey: task.key },
     delegate: { taskId: task.id, presetId: preset.id },
     taskThreadsAttach: { taskId: task.id, threadId: "thr_priya" },
     taskThreadsDetach: { taskId: task.id, threadId: "thr_priya" },
@@ -239,6 +248,7 @@ describe("Work access through the fake plugin host", () => {
     const inputs = rpcInputs(seed);
     const contracts = { ...tasksRpcContract, ...delegationRpcContract };
 
+    expect(seed.harness.registrations.rpcMethods).toHaveLength(53);
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );

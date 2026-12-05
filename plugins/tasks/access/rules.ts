@@ -49,6 +49,9 @@ export const TASKS_RPC_ACCESS = {
   setDeploySource: "owner",
   checkDeploySource: "owner",
   listDeployEnvironments: "owner",
+  listWorkItems: "member",
+  workSummary: "member",
+  getWorkItem: "member",
 } as const satisfies { [Method in keyof typeof tasksRpcContract]: AccessRule };
 
 export const DELEGATION_RPC_ACCESS = {

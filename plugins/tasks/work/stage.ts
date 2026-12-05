@@ -1,12 +1,15 @@
 import type { Task, TaskStatus } from "../db/types";
 
-export type WorkStage =
-  | "backlog"
-  | "todo"
-  | "in_progress"
-  | "in_review"
-  | "merged"
-  | "live";
+export const WORK_STAGES = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "merged",
+  "live",
+] as const;
+
+export type WorkStage = (typeof WORK_STAGES)[number];
 
 export type EvidenceStage = Exclude<WorkStage, "backlog" | "todo">;
 

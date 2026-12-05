@@ -3,6 +3,7 @@ import type { WorkActor } from "../access";
 import type { TasksApiStore } from "../api";
 import type { WorkPullRequestRecord } from "../db";
 import type { WorkPullRequest } from "../shared/work-contract";
+import { presentWorkPullRequest } from "./pull-request-view";
 import { mapWithConcurrency } from "../shared/concurrency";
 import {
   fetchPullRequests,
@@ -100,30 +101,11 @@ export function workPullRequestView(
 ): WorkPullRequest {
   const approved = store.work.isRepositoryApproved(pr.repo);
 
-  return {
-    repo: pr.repo,
-    number: pr.number,
-    url: pr.url,
-    access: approved ? ("approved" as const) : ("not_approved" as const),
-    title: approved ? pr.title : null,
-    state: approved ? (pr.state ?? "unknown") : "unknown",
-    checks: {
-      state: approved ? (pr.checksState ?? "unknown") : "unknown",
-      failed: approved ? pr.checksFailed : null,
-      total: approved ? pr.checksTotal : null,
-    },
-    headRef: approved ? pr.headRef : null,
-    baseRef: approved ? pr.baseRef : null,
-    mergedAt: approved ? pr.mergedAt : null,
-    reviewDecision: approved ? pr.reviewDecision : null,
-    fetchedAt: approved ? pr.fetchedAt : null,
-    fetchError: approved ? pr.fetchError : null,
-    reviewRequests: approved
-      ? store.work
-          .listReviewRequestsForPullRequests([pr.id])
-          .map(({ kind, login, requestedAt }) => ({ kind, login, requestedAt }))
-      : [],
-  };
+  return presentWorkPullRequest(
+    pr,
+    approved,
+    approved ? store.work.listReviewRequestsForPullRequests([pr.id]) : [],
+  );
 }
 
 export function taskEvidence(

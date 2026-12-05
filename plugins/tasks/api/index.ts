@@ -71,6 +71,7 @@ interface SummaryRow {
 const MAX_THREAD_SEARCH_RESULTS = 10;
 
 export interface TasksApiStore {
+  readonly database: ReturnType<PluginApi["storage"]["database"]>;
   readonly tasks: TasksStore;
   readonly work: WorkStore;
   transaction<T>(operation: () => T): T;
@@ -89,6 +90,7 @@ export function createStore(
   const tasks = createTasksStore(database, options);
 
   return {
+    database,
     tasks,
     work: createWorkStore(database),
     transaction<T>(operation: () => T): T {

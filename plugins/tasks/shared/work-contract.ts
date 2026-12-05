@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { WORK_STAGES } from "../work/stage";
 
 export const workRepoSchema = z
   .string()
@@ -97,6 +98,198 @@ export const deploySourceCheckSchema = z.discriminatedUnion("ok", [
   }),
 ]);
 
+export const WORK_VIEWS = [
+  "all",
+  "needs_review",
+  "in_progress",
+  "in_review",
+  "merged",
+  "live",
+  "backlog",
+] as const;
+
+const workStageSchema = z.enum(WORK_STAGES);
+
+const workWhoSchema = z.enum(["me", "everyone"]);
+
+export const workLedgerFiltersSchema = z
+  .object({
+    who: workWhoSchema,
+    view: z.enum(WORK_VIEWS),
+    projectId: z.string().nullable(),
+    appProjectId: z.string().nullable(),
+    earlierStages: z.boolean(),
+  })
+  .strict();
+
+const workPrimaryPullRequestSchema = workPullRequestSchema.pick({
+  repo: true,
+  number: true,
+  url: true,
+  state: true,
+  checks: true,
+  baseRef: true,
+  mergedAt: true,
+  fetchError: true,
+  access: true,
+});
+
+const workItemSchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+  projectPrefix: z.string(),
+  projectColor: z.string(),
+  appProjectId: z.string().nullable(),
+  priority: z.enum(["urgent", "high", "medium", "low", "none"]),
+  status: z.enum([
+    "backlog",
+    "todo",
+    "in_progress",
+    "in_review",
+    "done",
+    "canceled",
+  ]),
+  statusSource: z.enum(["manual", "derived"]),
+  stage: workStageSchema,
+  stageAt: z.string().nullable(),
+  updatedAt: z.string(),
+  owner: workMemberSchema
+    .pick({ userId: true, displayName: true, avatarUrl: true })
+    .nullable(),
+  creatorUserId: z.string(),
+  delegate: z
+    .object({
+      providerId: z.string().nullable(),
+      threadId: z.string(),
+      running: z.boolean(),
+      statusKnown: z.boolean(),
+    })
+    .nullable(),
+  chats: z.object({
+    count: z.number(),
+    running: z.boolean(),
+    unknown: z.boolean(),
+  }),
+  branch: z.object({ name: z.string(), seenAt: z.string() }).nullable(),
+  pullRequest: workPrimaryPullRequestSchema.nullable(),
+  pullRequestCount: z.number(),
+  deploy: z.object({
+    state: z.enum([
+      "not_applicable",
+      "no_source",
+      "not_released",
+      "live",
+      "unavailable",
+    ]),
+    environment: z.string().nullable(),
+    label: z.string().nullable(),
+    url: z.string().nullable(),
+    liveAt: z.string().nullable(),
+  }),
+  needsReview: z
+    .object({
+      repo: z.string(),
+      number: z.number(),
+      url: z.string(),
+      requestedAt: z.string().nullable(),
+    })
+    .nullable(),
+});
+
+const workDeployCoordinatesSchema = z.object({
+  repo: z.string(),
+  environment: z.string(),
+});
+
+const workItemDetailSchema = workItemSchema.extend({
+  description: z.string(),
+  chats: z.array(
+    z.object({
+      threadId: z.string(),
+      title: z.string(),
+      providerId: z.string().nullable(),
+      ownerUserId: z.string().nullable(),
+      ownerName: z.string().nullable(),
+      liveStatus: z.enum([
+        "starting",
+        "working",
+        "idle",
+        "completed",
+        "failed",
+      ]),
+      statusKnown: z.boolean(),
+      reportedAt: z.string().nullable(),
+      canOpen: z.boolean(),
+    }),
+  ),
+  pullRequests: z.array(workPullRequestSchema),
+  deploys: z.array(
+    workDeployCoordinatesSchema.extend({
+      number: z.number(),
+      state: z.enum(["pending", "live"]),
+      label: z.string().nullable(),
+      url: z.string().nullable(),
+      liveAt: z.string().nullable(),
+      checkedAt: z.string(),
+      error: z.string().nullable(),
+    }),
+  ),
+  deploySource: workDeployCoordinatesSchema.nullable(),
+  lifecycleIndex: z.number().int().min(0).max(7),
+  canDelete: z.boolean(),
+});
+
+const workLedgerSchema = z.object({
+  items: z.array(workItemSchema),
+  total: z.number(),
+  truncated: z.boolean(),
+  generatedAt: z.string(),
+  deploySources: z.array(
+    workDeployCoordinatesSchema.extend({ projectId: z.string() }),
+  ),
+  projectsWithoutDeploySource: z.array(
+    z.object({ projectId: z.string(), name: z.string() }),
+  ),
+});
+
+const workSummarySchema = z.object({
+  counts: z.object({
+    all: z.number(),
+    needsReview: z.number(),
+    inProgress: z.number(),
+    inReview: z.number(),
+    merged: z.number(),
+    live: z.number(),
+    backlog: z.number(),
+  }),
+  projects: z.array(
+    z.object({
+      projectId: z.string(),
+      name: z.string(),
+      prefix: z.string(),
+      color: z.string(),
+      count: z.number(),
+    }),
+  ),
+});
+
+export type WorkStage = z.infer<typeof workStageSchema>;
+
+export type WorkView = (typeof WORK_VIEWS)[number];
+
+export type WorkLedgerFilters = z.infer<typeof workLedgerFiltersSchema>;
+
+export type WorkItem = z.infer<typeof workItemSchema>;
+
+export type WorkItemDetail = z.infer<typeof workItemDetailSchema>;
+
+export type WorkLedger = z.infer<typeof workLedgerSchema>;
+
+export type WorkSummary = z.infer<typeof workSummarySchema>;
+
 export function createWorkRpcMethods<TaskSchema extends z.ZodType>(
   idSchema: z.ZodString,
   taskSchema: TaskSchema,
@@ -151,6 +344,17 @@ export function createWorkRpcMethods<TaskSchema extends z.ZodType>(
     listDeployEnvironments: {
       input: z.object({ repo: workRepoSchema }).strict(),
       output: z.object({ environments: z.array(z.string()) }),
+    },
+    listWorkItems: { input: workLedgerFiltersSchema, output: workLedgerSchema },
+    workSummary: {
+      input: z
+        .object({ who: workWhoSchema, appProjectId: z.string().nullable() })
+        .strict(),
+      output: workSummarySchema,
+    },
+    getWorkItem: {
+      input: z.object({ taskKey: z.string().trim().min(1) }).strict(),
+      output: z.object({ item: workItemDetailSchema }),
     },
   });
 }
