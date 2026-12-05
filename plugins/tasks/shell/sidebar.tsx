@@ -1,3 +1,4 @@
+import { DEFAULT_WORK_ROUTE } from "./routes";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type {
@@ -327,6 +328,10 @@ export function TasksSidebar({
     <div className="flex h-full min-h-0 flex-col bg-sidebar">
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 pt-2">
         <div className="space-y-px">
+          <SidebarRow onClick={() => onNavigate(DEFAULT_WORK_ROUTE)}>
+            <Icon name="ListTodo" className="size-3.5 shrink-0" />
+            <span className="flex-1">Work</span>
+          </SidebarRow>
           <SidebarRow
             active={route.kind === "all"}
             onClick={() => onNavigate({ kind: "all" })}

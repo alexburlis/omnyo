@@ -1,0 +1,452 @@
+import { useState, type ReactNode } from "react";
+import { experimental_ProviderIcon as ProviderIcon } from "@omnyo/plugin-sdk/app";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { StepIndicator } from "@/components/ui/step-indicator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { WorkItemDetail, WorkSession } from "../../shared/work-contract";
+import { errorMessage } from "../../shared/errors";
+import { Hint } from "../../components/hint";
+import { TaskActivity } from "../activity/task-activity";
+import { formatRelativeTime } from "../activity/time";
+import {
+  WORK_COPY,
+  WORK_DETAIL_COPY,
+  WORK_LIFECYCLE_STEPS,
+  approveRepositoryLabel,
+  chatOpenRestriction,
+  checksFailedLabel,
+  passedChecksLabel,
+  reviewPrLabel,
+  reviewRequestedLabel,
+} from "./copy";
+import { WorkGlyph } from "./icons";
+
+export interface WorkDetailProps {
+  detail: WorkItemDetail;
+  session: WorkSession;
+  now: number;
+  onClose: () => void;
+  onOpenTaskPage: () => void;
+  onOpenChat: (threadId: string) => void;
+  onOwnerChange: (userId: string | null) => void | Promise<void>;
+  onFollowEvidence: () => void | Promise<void>;
+  onReviewPr: (url: string) => void;
+  onLinkPullRequest: (url: string) => void | Promise<void>;
+  onUnlinkPullRequest?: (repo: string, number: number) => void | Promise<void>;
+  onRefresh?: () => void | Promise<void>;
+  onApproveRepository?: (repo: string) => void | Promise<void>;
+  activity?: ReactNode;
+}
+
+export function WorkDetail({
+  detail,
+  session,
+  now,
+  onClose,
+  onOpenTaskPage,
+  onOpenChat,
+  onOwnerChange,
+  onFollowEvidence,
+  onReviewPr,
+  onLinkPullRequest,
+  onUnlinkPullRequest,
+  onRefresh,
+  onApproveRepository,
+  activity,
+}: WorkDetailProps) {
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+
+  const run = (action: () => void | Promise<void>) => {
+    setError(null);
+    void Promise.resolve()
+      .then(action)
+      .catch((cause: unknown) => setError(errorMessage(cause)));
+  };
+
+  const ownerName = detail.owner?.displayName ?? WORK_DETAIL_COPY.noOwner;
+  const review = detail.needsReview;
+
+  return (
+    <aside
+      aria-label={detail.key}
+      className="flex h-full min-h-0 flex-col border-l border-border bg-card"
+    >
+      <header className="flex items-center gap-2 border-b border-border-hairline px-4 py-3 text-xs">
+        <span
+          aria-hidden
+          className="size-2.5 shrink-0 rounded-sm"
+          style={{ backgroundColor: detail.projectColor }}
+        />
+        <span className="font-medium">{detail.key}</span>
+        {review ? (
+          <span className="text-attention-text">
+            {" "}
+            · {WORK_COPY.needsYourReview}
+          </span>
+        ) : null}
+        <div className="ml-auto flex gap-1">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={WORK_DETAIL_COPY.openTaskPage}
+            onClick={onOpenTaskPage}
+          >
+            <WorkGlyph name="external" />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={WORK_DETAIL_COPY.close}
+            onClick={onClose}
+          >
+            <WorkGlyph name="close" />
+          </Button>
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <h2 className="text-lg font-semibold leading-snug">{detail.title}</h2>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <Popover open={ownerOpen} onOpenChange={setOwnerOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={WORK_DETAIL_COPY.owner}
+                className="flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-state-hover"
+              >
+                <Avatar className="size-5">
+                  <AvatarImage src={detail.owner?.avatarUrl ?? undefined} />
+                  <AvatarFallback className="text-2xs">
+                    {detail.owner?.displayName.slice(0, 1) ?? "–"}
+                  </AvatarFallback>
+                </Avatar>
+                <span>{ownerName}</span>
+                <span className="text-muted-foreground">
+                  {WORK_DETAIL_COPY.owner}
+                </span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-52 p-1">
+              {[
+                ...session.members.map((member) => ({
+                  id: member.userId,
+                  name: member.displayName,
+                })),
+                { id: null, name: WORK_DETAIL_COPY.noOwner },
+              ].map((member) => (
+                <button
+                  key={member.id ?? "none"}
+                  type="button"
+                  className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-state-hover"
+                  onClick={() => {
+                    setOwnerOpen(false);
+                    run(() => onOwnerChange(member.id));
+                  }}
+                >
+                  {member.name}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+          {detail.delegate ? (
+            <span className="flex items-center gap-1.5">
+              {detail.delegate.providerId ? (
+                <ProviderIcon
+                  providerKind="agent"
+                  provider={{ id: detail.delegate.providerId }}
+                  className="size-4 rounded-sm"
+                />
+              ) : (
+                <WorkGlyph name="progress" className="size-4" />
+              )}
+              {detail.delegate.providerId}
+              <span className="text-muted-foreground">
+                {WORK_DETAIL_COPY.delegate}
+              </span>
+            </span>
+          ) : null}
+        </div>
+        <StepIndicator
+          steps={WORK_LIFECYCLE_STEPS.map((label) => ({
+            id: label.toLowerCase(),
+            label,
+          }))}
+          currentIndex={detail.lifecycleIndex}
+          ariaLabel={WORK_DETAIL_COPY.lifecycle}
+          className="mt-5"
+        />
+        {review ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-attention/30 bg-attention/10 p-3 text-xs">
+            <span className="text-attention-text">
+              {reviewRequestedLabel(
+                review.requestedAt === null
+                  ? null
+                  : formatRelativeTime(review.requestedAt, now),
+              )}
+            </span>
+            <Button size="xs" onClick={() => onReviewPr(review.url)}>
+              {reviewPrLabel(review.number)}
+            </Button>
+          </div>
+        ) : null}
+        {error ? (
+          <p role="alert" className="mt-3 text-xs text-destructive-text">
+            {error}
+          </p>
+        ) : null}
+        <Tabs defaultValue="activity" className="mt-5">
+          <TabsList aria-label={detail.key} className="w-full">
+            <TabsTrigger value="activity">
+              {WORK_DETAIL_COPY.activity}
+            </TabsTrigger>
+            <TabsTrigger value="chats">
+              {WORK_DETAIL_COPY.chats} {detail.chats.length}
+            </TabsTrigger>
+            <TabsTrigger value="pr">{WORK_DETAIL_COPY.pr}</TabsTrigger>
+            <TabsTrigger value="deploys">
+              {WORK_DETAIL_COPY.deploys}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="activity">
+            {activity !== undefined ? (
+              activity
+            ) : (
+              <TaskActivity taskId={detail.id} />
+            )}
+          </TabsContent>
+          <TabsContent value="chats">
+            <div className="space-y-2">
+              {detail.chats.map((chat) => {
+                const canOpen =
+                  chat.canOpen &&
+                  chat.ownerUserId === session.currentUser.userId;
+
+                const restriction = chatOpenRestriction(
+                  chat.ownerName ?? WORK_DETAIL_COPY.noOwner,
+                );
+
+                const open = (
+                  <Button
+                    size="xs"
+                    variant="soft"
+                    disabled={!canOpen}
+                    onClick={() => {
+                      if (canOpen) onOpenChat(chat.threadId);
+                    }}
+                  >
+                    {WORK_DETAIL_COPY.openChat}
+                  </Button>
+                );
+
+                return (
+                  <div
+                    key={chat.threadId}
+                    className="flex items-center gap-2 border-b border-border-hairline py-2 text-xs"
+                  >
+                    {chat.providerId ? (
+                      <ProviderIcon
+                        providerKind="agent"
+                        provider={{ id: chat.providerId }}
+                        className="size-4 rounded-sm"
+                      />
+                    ) : (
+                      <WorkGlyph name="progress" className="size-4" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{chat.title}</div>
+                      <div className="text-muted-foreground">
+                        {chat.ownerName} ·{" "}
+                        {chat.statusKnown
+                          ? chat.liveStatus
+                          : WORK_COPY.chatUnknown}
+                      </div>
+                    </div>
+                    {canOpen ? (
+                      open
+                    ) : (
+                      <Hint label={restriction}>
+                        <span
+                          tabIndex={0}
+                          aria-label={restriction}
+                          className="inline-flex"
+                        >
+                          {open}
+                        </span>
+                      </Hint>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </TabsContent>
+          <TabsContent value="pr">
+            {onRefresh ? (
+              <Button size="xs" variant="ghost" onClick={() => run(onRefresh)}>
+                {WORK_DETAIL_COPY.refresh}
+              </Button>
+            ) : null}
+            {detail.pullRequests.map((pr) => (
+              <section
+                key={`${pr.repo}#${pr.number}`}
+                className="space-y-2 border-b border-border-hairline py-3 text-xs"
+              >
+                <div className="font-medium">
+                  {pr.repo} #{pr.number}
+                  {pr.access === "approved" && pr.title ? ` · ${pr.title}` : ""}
+                </div>
+                {pr.access === "not_approved" ? (
+                  <>
+                    <p className="text-muted-foreground">
+                      {session.currentUser.role === "owner"
+                        ? WORK_COPY.repositoryNotConnectedBody
+                        : WORK_COPY.memberRepositoryNotConnectedBody}
+                    </p>
+                    {session.currentUser.role === "owner" &&
+                    onApproveRepository ? (
+                      <Button
+                        size="xs"
+                        variant="soft"
+                        onClick={() => run(() => onApproveRepository(pr.repo))}
+                      >
+                        {approveRepositoryLabel(pr.repo)}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div>{pr.state}</div>
+                    <div>
+                      {pr.fetchError ??
+                        (pr.checks.state === "failing"
+                          ? checksFailedLabel(pr.checks.failed ?? 0)
+                          : pr.checks.state === "passing"
+                            ? pr.checks.total === null
+                              ? WORK_DETAIL_COPY.checksPassing
+                              : passedChecksLabel(
+                                  pr.checks.total,
+                                  pr.checks.total,
+                                )
+                            : pr.checks.state === "pending"
+                              ? WORK_COPY.checksRunning
+                              : WORK_DETAIL_COPY.noChecks)}
+                    </div>
+                    {pr.reviewDecision ? <div>{pr.reviewDecision}</div> : null}
+                    {pr.reviewRequests.map((request) => (
+                      <div key={`${request.kind}:${request.login}`}>
+                        {reviewRequestedLabel(
+                          request.requestedAt === null
+                            ? null
+                            : formatRelativeTime(request.requestedAt, now),
+                        )}{" "}
+                        · {request.login}
+                      </div>
+                    ))}
+                  </>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="xs"
+                    variant="soft"
+                    onClick={() => onReviewPr(pr.url)}
+                  >
+                    {WORK_DETAIL_COPY.openOnGithub}
+                  </Button>
+                  {onUnlinkPullRequest ? (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() =>
+                        run(() => onUnlinkPullRequest(pr.repo, pr.number))
+                      }
+                    >
+                      {WORK_DETAIL_COPY.unlinkPullRequest}
+                    </Button>
+                  ) : null}
+                </div>
+              </section>
+            ))}
+            <form
+              className="mt-3 flex flex-wrap gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+
+                if (!url.trim() || linking) return;
+                setLinking(true);
+                setError(null);
+                void Promise.resolve()
+                  .then(() => onLinkPullRequest(url.trim()))
+                  .then(
+                    () => setUrl(""),
+                    (cause: unknown) => setError(errorMessage(cause)),
+                  )
+                  .finally(() => setLinking(false));
+              }}
+            >
+              <Input
+                aria-label={WORK_DETAIL_COPY.linkPullRequest}
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                className="min-w-0 flex-1"
+              />
+              <Button size="xs" type="submit" disabled={linking || !url.trim()}>
+                {WORK_DETAIL_COPY.linkPullRequest}
+              </Button>
+            </form>
+          </TabsContent>
+          <TabsContent value="deploys">
+            <p className="py-2 text-xs text-muted-foreground">
+              {detail.deploySource
+                ? `${detail.deploySource.environment} on ${detail.deploySource.repo}`
+                : WORK_COPY.noDeploySource}
+            </p>
+            {detail.deploys.map((deploy) => (
+              <div
+                key={`${deploy.repo}#${deploy.number}:${deploy.environment}`}
+                className="space-y-1 border-b border-border-hairline py-3 text-xs"
+              >
+                <p className="font-medium">
+                  {deploy.repo} #{deploy.number}
+                </p>
+                <p>
+                  {deploy.error ??
+                    (deploy.state === "live"
+                      ? (deploy.label ?? deploy.environment)
+                      : WORK_COPY.notReleased)}
+                </p>
+                <p className="text-muted-foreground">
+                  {WORK_DETAIL_COPY.checked} ·{" "}
+                  {formatRelativeTime(deploy.checkedAt, now)}
+                </p>
+              </div>
+            ))}
+          </TabsContent>
+        </Tabs>
+      </div>
+      <footer className="flex items-center justify-between gap-2 border-t border-border-hairline px-4 py-3 text-xs text-muted-foreground">
+        <span>
+          {detail.statusSource === "manual"
+            ? WORK_DETAIL_COPY.statusManual
+            : WORK_DETAIL_COPY.statusDerived}
+        </span>
+        {detail.statusSource === "manual" ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => run(onFollowEvidence)}
+          >
+            {WORK_DETAIL_COPY.followEvidence}
+          </Button>
+        ) : null}
+      </footer>
+    </aside>
+  );
+}

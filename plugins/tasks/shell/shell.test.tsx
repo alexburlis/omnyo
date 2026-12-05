@@ -26,7 +26,8 @@ if (!window.matchMedia) {
 
 const app = await loadPluginApp(() => import("../app"));
 
-const { parseTasksRoute, tasksRouteToSubPath } = await import("./routes.js");
+const { DEFAULT_WORK_ROUTE, parseTasksRoute, tasksRouteToSubPath } =
+  await import("./routes.js");
 
 const { pagerPosition } = await import("./topbar.js");
 
@@ -117,7 +118,19 @@ describe("tasks route grammar", () => {
       projectId: PROJECT_ID,
       view: "board",
     });
-    expect(parseTasksRoute("")).toEqual({ kind: "all" });
+    expect(parseTasksRoute("")).toEqual(DEFAULT_WORK_ROUTE);
+
+    const work = {
+      ...DEFAULT_WORK_ROUTE,
+      view: "needs_review",
+      who: "me",
+      projectId: PROJECT_ID,
+      layout: "list",
+      earlier: true,
+      itemKey: "TSK-4",
+    } as const;
+
+    expect(parseTasksRoute(tasksRouteToSubPath(work))).toEqual(work);
     expect(parseTasksRoute(`${PROJECT_ID}?view=kanban`)).toEqual({
       kind: "project",
       projectId: PROJECT_ID,
@@ -734,7 +747,7 @@ describe("tasks app shell", () => {
 
       const slot = renderSlot(
         app.navPanels[0]!,
-        { subPath: "" },
+        { subPath: "all" },
         {
           rpc: seededRpc({
             listProjects: () => projects.promise,
@@ -756,7 +769,7 @@ describe("tasks app shell", () => {
 
       const slot = renderSlot(
         app.navPanels[0]!,
-        { subPath: "" },
+        { subPath: "all" },
         {
           rpc: seededRpc({
             listProjects: () => projects.promise,
@@ -777,11 +790,11 @@ describe("tasks app shell", () => {
 
       const panel = renderSlot(
         navigationRegistration,
-        { subPath: "" },
+        { subPath: "all" },
         { rpc },
       );
 
-      const page = renderSlot(app.navPanels[0]!, { subPath: "" }, { rpc });
+      const page = renderSlot(app.navPanels[0]!, { subPath: "all" }, { rpc });
       expect(panel.getByText(project.name)).toBeTruthy();
       expect(page.queryByText("No projects yet")).toBeNull();
       projects.resolve({ projects: [project] });
@@ -798,7 +811,7 @@ describe("tasks app shell", () => {
 
       const slot = renderSlot(
         app.navPanels[0]!,
-        { subPath: "" },
+        { subPath: "all" },
         { rpc: emptyRpc },
       );
 
@@ -815,7 +828,7 @@ describe("tasks app shell", () => {
 
       const slot = renderSlot(
         navigationRegistration,
-        { subPath: "" },
+        { subPath: "all" },
         { rpc: seededRpc() },
       );
 
@@ -829,7 +842,7 @@ describe("tasks app shell", () => {
     it("records the fetched projects and counts for the next mount", async () => {
       const slot = renderSlot(
         navigationRegistration,
-        { subPath: "" },
+        { subPath: "all" },
         { rpc: seededRpc() },
       );
 
@@ -861,11 +874,11 @@ describe("tasks app shell", () => {
         },
       });
 
-      renderSlot(navigationRegistration, { subPath: "" }, { rpc });
+      renderSlot(navigationRegistration, { subPath: "all" }, { rpc });
 
       const second = renderSlot(
         navigationRegistration,
-        { subPath: "" },
+        { subPath: "all" },
         { rpc },
       );
 
@@ -988,7 +1001,7 @@ describe("tasks app shell", () => {
   it("shows the empty state and opens the New project dialog", async () => {
     const slot = renderSlot(
       app.navPanels[0]!,
-      { subPath: "" },
+      { subPath: "all" },
       {
         rpc: emptyRpc,
       },

@@ -543,6 +543,29 @@ export function buildWorkLedger(
 
   const projects = scopedProjects(rows, filters);
 
+  const projectByTask = new Map(
+    rows.tasks.map((task) => [task.id, task.projectId]),
+  );
+
+  const repoCounts = new Map<string, Map<string, number>>();
+
+  for (const pr of rows.prs) {
+    const projectId = projectByTask.get(pr.taskId);
+
+    if (projectId === undefined) continue;
+    const counts = repoCounts.get(projectId) ?? new Map<string, number>();
+
+    counts.set(pr.repo, (counts.get(pr.repo) ?? 0) + 1);
+    repoCounts.set(projectId, counts);
+  }
+
+  function suggestedRepo(projectId: string) {
+    return [...(repoCounts.get(projectId) ?? [])].sort(
+      ([leftRepo, left], [rightRepo, right]) =>
+        right - left || leftRepo.localeCompare(rightRepo),
+    )[0]?.[0];
+  }
+
   return {
     items: sorted(items),
     total: items.length,
@@ -553,6 +576,7 @@ export function buildWorkLedger(
         ? [
             {
               projectId: project.projectId,
+              projectName: project.name,
               repo: project.sourceRepo,
               environment: project.environment,
             },
@@ -561,7 +585,15 @@ export function buildWorkLedger(
     ),
     projectsWithoutDeploySource: projects
       .filter((project) => project.sourceRepo === null)
-      .map((project) => ({ projectId: project.projectId, name: project.name })),
+      .map((project) => {
+        const repo = suggestedRepo(project.projectId);
+
+        return {
+          projectId: project.projectId,
+          name: project.name,
+          ...(repo ? { suggestedRepo: repo } : {}),
+        };
+      }),
   };
 }
 

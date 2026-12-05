@@ -1,3 +1,5 @@
+import { WorkSidebar } from "../views/work/sidebar";
+import { useWorkSummary } from "../views/work/data";
 import type { PluginNavPanelProps } from "@omnyo/plugin-sdk/app";
 import {
   useActiveTasks,
@@ -8,7 +10,12 @@ import {
   useWorkSession,
 } from "./data.js";
 import { TasksRefreshProvider } from "./refresh.js";
-import { parseTasksRoute, useTasksNavigation } from "./routes.js";
+import {
+  parseTasksRoute,
+  useTasksNavigation,
+  type WorkRoute,
+  type TasksRoute,
+} from "./routes.js";
 import { TasksSidebar } from "./sidebar.js";
 import { NewProjectDialog } from "../views/manage/new-project-dialog.js";
 import { useState } from "react";
@@ -20,8 +27,11 @@ function isAwaitingFirstResult(query: {
   return query.data === undefined && query.error === null;
 }
 
-function TasksNavigationPanelContent({ subPath }: PluginNavPanelProps) {
-  const route = parseTasksRoute(subPath);
+function LegacyNavigationPanelContent({
+  route,
+}: {
+  route: Exclude<TasksRoute, WorkRoute>;
+}) {
   const navigation = useTasksNavigation();
   const folders = useFolders();
   const projects = useProjects();
@@ -59,10 +69,32 @@ function TasksNavigationPanelContent({ subPath }: PluginNavPanelProps) {
   );
 }
 
-export function TasksNavigationPanel(props: PluginNavPanelProps) {
+function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
+  const summary = useWorkSummary({ who: route.who, appProjectId: null });
+  const session = useWorkSession();
+  const navigation = useTasksNavigation();
+
+  return (
+    <WorkSidebar
+      route={route}
+      summary={summary.data}
+      session={session.data}
+      isLoading={summary.isLoading}
+      onNavigate={navigation.go}
+    />
+  );
+}
+
+export function TasksNavigationPanel({ subPath }: PluginNavPanelProps) {
+  const route = parseTasksRoute(subPath);
+
   return (
     <TasksRefreshProvider>
-      <TasksNavigationPanelContent {...props} />
+      {route.kind === "work" ? (
+        <WorkNavigationPanelContent route={route} />
+      ) : (
+        <LegacyNavigationPanelContent route={route} />
+      )}
     </TasksRefreshProvider>
   );
 }

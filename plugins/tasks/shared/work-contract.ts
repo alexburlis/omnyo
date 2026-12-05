@@ -248,10 +248,17 @@ const workLedgerSchema = z.object({
   truncated: z.boolean(),
   generatedAt: z.string(),
   deploySources: z.array(
-    workDeployCoordinatesSchema.extend({ projectId: z.string() }),
+    workDeployCoordinatesSchema.extend({
+      projectId: z.string(),
+      projectName: z.string().optional(),
+    }),
   ),
   projectsWithoutDeploySource: z.array(
-    z.object({ projectId: z.string(), name: z.string() }),
+    z.object({
+      projectId: z.string(),
+      name: z.string(),
+      suggestedRepo: z.string().optional(),
+    }),
   ),
 });
 

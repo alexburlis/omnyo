@@ -9,6 +9,11 @@ const app = await loadPluginApp(() => import("./app"));
 afterEach(cleanup);
 
 describe("Tasks nav panel sidebar accessory", () => {
+  it("opens the Work panel at the existing Tasks path", () => {
+    expect(app.navPanels[0]?.title).toBe("Work");
+    expect(app.navPanels[0]?.path).toBe("tasks");
+  });
+
   it("renders the durable open count and refreshes it on task changes", async () => {
     let openTaskCount = 12;
     const Accessory = app.navPanels[0]?.experimental_sidebarAccessory;

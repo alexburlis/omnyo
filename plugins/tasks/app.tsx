@@ -7,7 +7,7 @@ import { TaskDirectiveCard, TaskEmbedPanel } from "./views/embed/index.js";
 export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "tasks",
-    title: "Tasks",
+    title: "Work",
     icon: "ListTodo",
     path: "tasks",
     component: TasksAppShell,

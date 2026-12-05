@@ -162,7 +162,7 @@ function RefreshTasksButton() {
 }
 
 interface TasksTopbarProps {
-  route: ResolvedTasksRoute;
+  route: Exclude<ResolvedTasksRoute, { kind: "work" }>;
   projects: Project[] | undefined;
   pagerScope: { projectId: string | null } | null;
   onNavigate: (route: TasksRoute) => void;

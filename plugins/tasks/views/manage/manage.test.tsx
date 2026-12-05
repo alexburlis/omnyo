@@ -1446,7 +1446,7 @@ describe("NewProjectDialog", () => {
   function renderEmptyState(overrides: Record<string, unknown> = {}) {
     return renderSlot(
       app.navPanels[0]!,
-      { subPath: "" },
+      { subPath: "all" },
       {
         rpc: {
           listProjects: () => ({ projects: [] }),

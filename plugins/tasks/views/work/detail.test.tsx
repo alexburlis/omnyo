@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import type { WorkItemDetail } from "../../shared/work-contract";
+import { makeTask, rpcInput } from "../../test-fixtures";
+import { WorkDetail, type WorkDetailProps } from "./detail";
+import { useWorkActions } from "./data";
+import {
+  MEMBER_SESSION,
+  STORY_NOW,
+  WORK_DETAIL,
+  WORK_SESSION,
+} from "./story-fixtures";
+
+afterEach(cleanup);
+
+function props(overrides: Partial<WorkDetailProps> = {}): WorkDetailProps {
+  return {
+    detail: WORK_DETAIL,
+    session: WORK_SESSION,
+    now: STORY_NOW,
+    activity: <p>Fixture activity</p>,
+    onClose: vi.fn(),
+    onOpenTaskPage: vi.fn(),
+    onOpenChat: vi.fn(),
+    onOwnerChange: vi.fn(),
+    onFollowEvidence: vi.fn(),
+    onReviewPr: vi.fn(),
+    onLinkPullRequest: vi.fn(),
+    ...overrides,
+  };
+}
+
+function tab(name: string) {
+  fireEvent.mouseDown(screen.getByRole("tab", { name }), {
+    button: 0,
+    ctrlKey: false,
+  });
+}
+
+function ActionHarness({ detail }: { detail: WorkItemDetail }) {
+  const actions = useWorkActions();
+
+  return (
+    <WorkDetail
+      {...props({ detail })}
+      onOwnerChange={async (userId) => {
+        await actions.setOwner(detail.id, userId);
+      }}
+      onFollowEvidence={async () => {
+        await actions.followEvidence(detail.id);
+      }}
+    />
+  );
+}
+
+describe("Work detail", () => {
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])(
+    "binds lifecycle position %i from stored evidence",
+    (lifecycleIndex) => {
+      const { container } = render(
+        <WorkDetail
+          {...props({ detail: { ...WORK_DETAIL, lifecycleIndex } })}
+        />,
+      );
+
+      const list = screen.getByRole("list", { name: "Lifecycle" });
+      expect(list.children).toHaveLength(7);
+      const current = container.querySelector('[aria-current="step"]');
+
+      if (lifecycleIndex === 7) expect(current).toBeNull();
+      else expect([...list.children].indexOf(current!)).toBe(lifecycleIndex);
+    },
+  );
+
+  it("shows the dated review banner and opens the requested PR", () => {
+    const fixture = props();
+    render(<WorkDetail {...fixture} />);
+    expect(screen.getByText("Review requested · 40m ago")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review PR #2210" }));
+    expect(fixture.onReviewPr).toHaveBeenCalledWith(
+      "https://github.com/alexburlis/omnyo/pull/2210",
+    );
+  });
+
+  it("omits a guessed age when the review request time is unknown", () => {
+    const review = WORK_DETAIL.needsReview;
+
+    if (!review) throw new Error("Review fixture missing");
+    render(
+      <WorkDetail
+        {...props({
+          detail: {
+            ...WORK_DETAIL,
+            needsReview: { ...review, requestedAt: null },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("Review requested")).toBeTruthy();
+  });
+
+  it("disables another person's chat with the exact accessible restriction", async () => {
+    const fixture = props({ session: MEMBER_SESSION });
+    render(<WorkDetail {...fixture} />);
+    tab("Chats 1");
+    const open = screen.getByRole("button", { name: "Open chat" });
+    expect(open.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(open);
+    expect(fixture.onOpenChat).not.toHaveBeenCalled();
+    const restriction = screen.getByLabelText("Only Alex can open this chat");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => restriction.focus());
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Only Alex can open this chat",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("opens a caller-owned chat and never enables a foreign canOpen flag", () => {
+    const fixture = props();
+    render(<WorkDetail {...fixture} />);
+    tab("Chats 1");
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    expect(fixture.onOpenChat).toHaveBeenCalledWith(
+      WORK_DETAIL.chats[0]?.threadId,
+    );
+  });
+
+  it("changes owner through updateTask and clears the owner explicitly", async () => {
+    const updates: Record<string, unknown>[] = [];
+    renderSlot(
+      { component: ActionHarness },
+      { detail: WORK_DETAIL },
+      {
+        rpc: {
+          updateTask: (raw: unknown) => {
+            updates.push(rpcInput(raw));
+
+            return { task: makeTask({ id: WORK_DETAIL.id }) };
+          },
+        },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "owner" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Priya Shah" }));
+    await waitFor(() =>
+      expect(updates).toEqual([
+        { taskId: WORK_DETAIL.id, ownerUserId: "usr_priya" },
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "owner" }));
+    fireEvent.click(await screen.findByRole("button", { name: "No owner" }));
+    await waitFor(() =>
+      expect(updates[1]).toEqual({ taskId: WORK_DETAIL.id, ownerUserId: null }),
+    );
+  });
+
+  it("follows evidence through setWorkStatusSource", async () => {
+    const calls: Record<string, unknown>[] = [];
+    renderSlot(
+      { component: ActionHarness },
+      { detail: { ...WORK_DETAIL, statusSource: "manual" } },
+      {
+        rpc: {
+          setWorkStatusSource: (raw: unknown) => {
+            calls.push(rpcInput(raw));
+
+            return { task: makeTask({ id: WORK_DETAIL.id }) };
+          },
+        },
+      },
+    );
+    expect(screen.getByText("Status set by hand")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Follow evidence" }));
+    await waitFor(() =>
+      expect(calls).toEqual([{ taskId: WORK_DETAIL.id, source: "derived" }]),
+    );
+  });
+
+  it("renders PR checks, member-safe approval copy and link actions", async () => {
+    const basePr = WORK_DETAIL.pullRequests[0];
+
+    if (!basePr) throw new Error("PR fixture missing");
+
+    const fixture = props({
+      session: MEMBER_SESSION,
+      detail: {
+        ...WORK_DETAIL,
+        pullRequests: [
+          { ...basePr, access: "not_approved", title: null, state: "unknown" },
+        ],
+      },
+      onApproveRepository: vi.fn(),
+    });
+
+    const view = render(<WorkDetail {...fixture} />);
+    tab("PR");
+    expect(
+      screen.getByText(
+        "This repository isn't connected to Work. Ask the workspace owner to add it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Let Work read/ })).toBeNull();
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Link a pull request" }),
+      { target: { value: "https://github.com/example/work/pull/12" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Link a pull request" }),
+    );
+    await waitFor(() =>
+      expect(fixture.onLinkPullRequest).toHaveBeenCalledWith(
+        "https://github.com/example/work/pull/12",
+      ),
+    );
+    view.rerender(<WorkDetail {...props()} />);
+    expect(screen.getByText("9 of 9 checks passed")).toBeTruthy();
+  });
+
+  it("supports fixture activity without live reads and reports rejected actions", async () => {
+    render(
+      <WorkDetail
+        {...props({
+          activity: null,
+          detail: { ...WORK_DETAIL, statusSource: "manual" },
+          onFollowEvidence: async () => {
+            throw new Error("Evidence unavailable");
+          },
+        })}
+      />,
+    );
+    expect(screen.queryByText("Fixture activity")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Follow evidence" }));
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "Evidence unavailable",
+    );
+  });
+});

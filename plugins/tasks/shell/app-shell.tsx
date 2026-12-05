@@ -14,6 +14,7 @@ import {
 import { loadViewMode, storeViewMode } from "./view-preference.js";
 import { TasksTopbar } from "./topbar.js";
 import { ListView } from "../views/list/index.js";
+import { WorkView } from "../views/work/view";
 import { BoardView } from "../views/board/index.js";
 import { DetailView } from "../views/detail/index.js";
 import { NewTaskDialog } from "../views/manage/new-task-dialog.js";
@@ -52,6 +53,8 @@ function RouteOutlet({
   boardUsable: boolean;
 }) {
   switch (route.kind) {
+    case "work":
+      return <WorkView route={route} />;
     case "all":
       return <ListView projectId={null} />;
     case "active":
@@ -94,14 +97,24 @@ function TaskRouteView({ taskKey }: { taskKey: string }) {
   );
 }
 
-function resolveRoute(route: TasksRoute): ResolvedTasksRoute {
+type LegacyRoute = Exclude<TasksRoute, { kind: "work" }>;
+
+type LegacyResolvedRoute = Exclude<ResolvedTasksRoute, { kind: "work" }>;
+
+function resolveRoute(route: LegacyRoute): LegacyResolvedRoute {
   if (route.kind !== "project") return route;
 
   return { ...route, view: route.view ?? loadViewMode(route.projectId) };
 }
 
-function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
-  const route = resolveRoute(parseTasksRoute(subPath));
+function TasksAppShellContent({
+  subPath,
+  parsedRoute,
+}: {
+  subPath: string;
+  parsedRoute: LegacyRoute;
+}) {
+  const route = resolveRoute(parsedRoute);
   const tasksNavigation = useTasksNavigation();
 
   const navigation = useMemo<TasksNavigation>(
@@ -256,10 +269,16 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
   );
 }
 
-export function TasksAppShell(props: PluginNavPanelProps) {
+export function TasksAppShell({ subPath }: PluginNavPanelProps) {
+  const route = parseTasksRoute(subPath);
+
   return (
     <TasksRefreshProvider>
-      <TasksAppShellContent {...props} />
+      {route.kind === "work" ? (
+        <RouteOutlet route={route} boardUsable />
+      ) : (
+        <TasksAppShellContent subPath={subPath} parsedRoute={route} />
+      )}
     </TasksRefreshProvider>
   );
 }
