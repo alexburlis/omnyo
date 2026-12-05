@@ -9,3 +9,5 @@ export * from "./servers.js";
 export * from "./workflow-import.js";
 
 export * from "./menu.js";
+
+export * from "./context-menu.js";

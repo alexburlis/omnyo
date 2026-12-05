@@ -94,6 +94,7 @@ import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShortcutOverlay";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
 import { GlobalLinkContextMenuHost } from "./components/ui/GlobalLinkContextMenuHost";
+import { NativeDesktopContextMenuProvider } from "./components/ui/NativeDesktopContextMenuProvider";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
 import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/provider-cli-install";
 import { TerminalCloseConfirmHost } from "./components/thread/terminal/terminal-close-guard";
@@ -635,42 +636,44 @@ export function App() {
       <TooltipProvider>
         <AppCommandProvider>
           <RouteNavigationProvider>
-            <RouteNavigationIndicator />
-            <AppNavigationUrlHost>
-              <AppFileExternalNavigationHost>
-                <HashNavigationScroll />
-                <NativeShellReporter />
-                <DesktopWindowReporter />
-                <UiPreferencesSync />
-                <OwnerOnlyUsageCountNotice />
-                <Routes>
-                  <Route
-                    path={AUTH_CALLBACK_ROUTE_PATH}
-                    element={<AuthCallbackView />}
-                  />
-                  <Route
-                    path="*"
-                    element={
-                      <OnboardingGate>
-                        {getOmnyoDesktopInfo()?.windowRole === "settings" ? (
-                          <SettingsWindowShell />
-                        ) : (
-                          <AppRoutes />
-                        )}
-                      </OnboardingGate>
-                    }
-                  />
-                </Routes>
-                <WindowFindHost />
-                <GlobalLinkContextMenuHost />
-                <AppCommandShortcutOverlay />
-                <DesktopZoomIndicator />
-                <ProviderCliInstallLogDialogHost />
-                <TerminalCloseConfirmHost />
-                <DesktopUpdatePromptHost />
-                <OwnerOnlyGlobalHosts />
-              </AppFileExternalNavigationHost>
-            </AppNavigationUrlHost>
+            <NativeDesktopContextMenuProvider>
+              <RouteNavigationIndicator />
+              <AppNavigationUrlHost>
+                <AppFileExternalNavigationHost>
+                  <HashNavigationScroll />
+                  <NativeShellReporter />
+                  <DesktopWindowReporter />
+                  <UiPreferencesSync />
+                  <OwnerOnlyUsageCountNotice />
+                  <Routes>
+                    <Route
+                      path={AUTH_CALLBACK_ROUTE_PATH}
+                      element={<AuthCallbackView />}
+                    />
+                    <Route
+                      path="*"
+                      element={
+                        <OnboardingGate>
+                          {getOmnyoDesktopInfo()?.windowRole === "settings" ? (
+                            <SettingsWindowShell />
+                          ) : (
+                            <AppRoutes />
+                          )}
+                        </OnboardingGate>
+                      }
+                    />
+                  </Routes>
+                  <WindowFindHost />
+                  <GlobalLinkContextMenuHost />
+                  <AppCommandShortcutOverlay />
+                  <DesktopZoomIndicator />
+                  <ProviderCliInstallLogDialogHost />
+                  <TerminalCloseConfirmHost />
+                  <DesktopUpdatePromptHost />
+                  <OwnerOnlyGlobalHosts />
+                </AppFileExternalNavigationHost>
+              </AppNavigationUrlHost>
+            </NativeDesktopContextMenuProvider>
           </RouteNavigationProvider>
         </AppCommandProvider>
       </TooltipProvider>

@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, type ComponentProps, type ContextType } from "react";
 import { DOMParser as ProseMirrorDOMParser } from "@tiptap/pm/model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,6 +14,8 @@ import {
   renderSlot,
   type RenderSlotOptions,
 } from "@omnyo/plugin-sdk/testing/app";
+
+import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
 
 const app = await loadPluginApp(() => import("./app"));
 
@@ -231,6 +233,7 @@ function renderLinkedDocument(
   content: string,
 ) {
   const path = `articles/link-${++linkedDocumentSequence}.md`;
+
   const options = {
     openUrl: () => true,
     rpc: {
@@ -243,7 +246,9 @@ function renderLinkedDocument(
       preparePreview: () => preview,
     },
   } satisfies RenderSlotOptions;
+
   if (surface === "directive") return renderDocument(path, "Start", options);
+
   if (surface === "panel")
     return renderSlot(
       app.threadPanelActions[0]!,
@@ -253,6 +258,7 @@ function renderLinkedDocument(
       },
       options,
     );
+
   return renderSlot(docsRegistration, { subPath: `personal/${path}` }, options);
 }
 
@@ -1341,6 +1347,7 @@ describe("Docs nav panel", () => {
           surface,
           "[Run](javascript:alert(1)) [Reference](reference.md)",
         );
+
         await slot.findByRole("link", { name: "Reference" });
         expect(slot.queryByRole("link", { name: /Run/ })).toBeNull();
       });
@@ -2217,4 +2224,64 @@ describe("Docs nav panel", () => {
     expect(slot.queryByPlaceholderText("Search this vault")).toBeNull();
     slot.getByText("Roadmap");
   });
+});
+
+it("collects the actual Docs file list menu and deletes through its existing RPC", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(items).toEqual([
+      expect.objectContaining({ type: "item", label: "Delete", enabled: true }),
+    ]);
+
+    return items[0]?.id ?? null;
+  });
+
+  const Navigation = navigationRegistration.component;
+
+  const slot = renderSlot(
+    {
+      ...navigationRegistration,
+      component: (props: ComponentProps<typeof Navigation>) => (
+        <NativeMenuBridgeContext.Provider
+          value={{ show, reportError, navigate: vi.fn() }}
+        >
+          <Navigation {...props} />
+        </NativeMenuBridgeContext.Provider>
+      ),
+    },
+    { subPath: "personal/old.md" },
+    {
+      rpc: {
+        listNotes: () =>
+          listNotesResult([
+            {
+              path: "old.md",
+              title: "Native old note",
+              preview: "",
+              modifiedAtMs: 1,
+            },
+          ]),
+        readNote: () => ({ content: "# Native old note", sha256: "sha" }),
+        preparePreview: () => preview,
+        renameToTitle: () => ({ path: "old.md" }),
+        deletePath: () => ({ ok: true }),
+      },
+    },
+  );
+
+  fireEvent.contextMenu(
+    await slot.findByRole("button", { name: /Native old note/ }),
+  );
+  await waitFor(() =>
+    expect(slot.rpcCalls).toContainEqual({
+      method: "deletePath",
+      input: { vaultId: "personal", path: "old.md" },
+    }),
+  );
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(slot.queryByRole("menu")).toBeNull();
 });

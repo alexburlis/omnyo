@@ -1,4 +1,9 @@
-import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
+import type {
+  BrowserWindow,
+  ContextMenuParams,
+  MenuItemConstructorOptions,
+  WebFrameMain,
+} from "electron";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildDesktopContextMenuTemplate,
@@ -479,7 +484,9 @@ describe("desktop context menu", () => {
       on: vi.fn(),
     } satisfies DesktopContextMenuWebContents;
 
-    registerDesktopContextMenu({ webContents });
+    const window = { id: 42 } as BrowserWindow;
+    const frame = { name: "editor" } as WebFrameMain;
+    registerDesktopContextMenu({ webContents, window });
 
     expect(webContents.spellCheckerEnabledValues).toEqual([true]);
 
@@ -487,6 +494,7 @@ describe("desktop context menu", () => {
     listener?.(
       undefined as never,
       createContextMenuParams({
+        frame,
         selectionText: "selected",
         editFlags: { ...DEFAULT_EDIT_FLAGS, canCopy: true },
       }),
@@ -494,7 +502,7 @@ describe("desktop context menu", () => {
 
     await Promise.resolve();
 
-    expect(popup).toHaveBeenCalledOnce();
+    expect(popup).toHaveBeenCalledExactlyOnceWith({ window, frame });
   });
 
   it("offers Open Link in New Tab and Open Link in External Browser for http(s) links only", () => {

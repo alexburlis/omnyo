@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
+import type { ContextType } from "react";
 import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
 import {
   act,
@@ -55,6 +57,7 @@ import { writeLastKnownPluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrom
 import {
   AUTOMATIONS_PLUGIN_ID,
   getPluginPanelRoutePath,
+  getPluginDetailRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
   SETTINGS_ROUTE_PATH,
@@ -308,6 +311,7 @@ function renderRail(
     isCompactViewport?: boolean;
     isFramed?: boolean;
     useLayout?: boolean;
+    nativeBridge?: ContextType<typeof NativeMenuBridgeContext>;
   } = {},
 ) {
   const store = createStore();
@@ -318,21 +322,23 @@ function renderRail(
   }
 
   return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Provider store={store}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <CompactViewportOverrideProvider
-            isCompactViewport={options.isCompactViewport ?? false}
-          >
-            <TooltipProvider>
-              <SidebarProvider framed={options.isFramed ?? false}>
-                <RailHarness useLayout={options.useLayout} />
-              </SidebarProvider>
-            </TooltipProvider>
-          </CompactViewportOverrideProvider>
-        </MemoryRouter>
-      </Provider>
-    </QueryClientProvider>,
+    <NativeMenuBridgeContext.Provider value={options.nativeBridge ?? null}>
+      <QueryClientProvider client={new QueryClient()}>
+        <Provider store={store}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <CompactViewportOverrideProvider
+              isCompactViewport={options.isCompactViewport ?? false}
+            >
+              <TooltipProvider>
+                <SidebarProvider framed={options.isFramed ?? false}>
+                  <RailHarness useLayout={options.useLayout} />
+                </SidebarProvider>
+              </TooltipProvider>
+            </CompactViewportOverrideProvider>
+          </MemoryRouter>
+        </Provider>
+      </QueryClientProvider>
+    </NativeMenuBridgeContext.Provider>,
   );
 }
 
@@ -871,7 +877,7 @@ describe("AppNavRail", () => {
     act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
 
     fireEvent.click(
-      screen.getByRole("link", { name: "Omnyo update available" }),
+      screen.getByRole("link", { name: "Server update available" }),
     );
     expect(pathname()).toBe(`${SETTINGS_ROUTE_PATH}/updates`);
     act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
@@ -1245,5 +1251,88 @@ describe("AppNavRail", () => {
       warnSpy.mockRestore();
       spyError.mockRestore();
     }
+  });
+});
+
+describe("AppNavRail native context-menu callsites", () => {
+  it("collects the primary plugin root and runs its details callback", async () => {
+    setPluginSlotRegistrations(
+      "team-chat",
+      registrationSet({
+        navPanels: [
+          {
+            id: "chat",
+            title: "Team Chat",
+            icon: "MessageSquare",
+            path: "chat",
+            component: () => null,
+            experimental_railPlacement: "primary",
+          },
+        ],
+      }),
+    );
+
+    type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+    const reportError = vi.fn();
+
+    const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+      expect(
+        items.filter((item) => item.type === "item").map((item) => item.label),
+      ).toEqual(["Open in split", "View details"]);
+
+      return (
+        items.find(
+          (item) => item.type === "item" && item.label === "View details",
+        )?.id ?? null
+      );
+    });
+
+    renderRail(THREAD_PATH, {
+      nativeBridge: { show, navigate: vi.fn(), reportError },
+    });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Team Chat" }));
+    await waitFor(() =>
+      expect(pathname()).toBe(
+        getPluginDetailRoutePath({ pluginId: "team-chat" }),
+      ),
+    );
+    expect(show).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+  it("collects the destination root and runs its visibility callback", async () => {
+    type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+    const reportError = vi.fn();
+
+    const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+      const labels = items
+        .filter((item) => item.type === "item")
+        .map((item) => item.label);
+
+      expect(labels).toEqual(
+        expect.arrayContaining([
+          "View details",
+          "Hide from rail",
+          "Customize rail",
+        ]),
+      );
+
+      return (
+        items.find(
+          (item) => item.type === "item" && item.label === "Hide from rail",
+        )?.id ?? null
+      );
+    });
+
+    renderRail(THREAD_PATH, {
+      nativeBridge: { show, navigate: vi.fn(), reportError },
+    });
+    fireEvent.contextMenu(railButton("Docs"));
+    await waitFor(() => expect(railLabels()).not.toContain("Docs"));
+    expect(show).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

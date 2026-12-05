@@ -6,6 +6,7 @@ import type {
 import { Fragment } from "react";
 import {
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuShortcut,
   ContextMenuSub,
   ContextMenuSubContent,
@@ -130,9 +131,15 @@ function ThreadActionChoicesHint({
   return (
     <>
       <ActionMenuSeparator surface={surface} />
-      <div className="max-w-56 px-2 py-1 text-xs text-muted-foreground">
-        {hint}
-      </div>
+      {surface === "context" ? (
+        <ContextMenuLabel className="max-w-56 px-2 py-1 text-xs font-normal text-muted-foreground">
+          {hint}
+        </ContextMenuLabel>
+      ) : (
+        <div className="max-w-56 px-2 py-1 text-xs text-muted-foreground">
+          {hint}
+        </div>
+      )}
     </>
   );
 }
@@ -172,6 +179,11 @@ function ThreadActionMenuRow({
     return (
       <ActionMenuItem
         surface={surface}
+        textValue={
+          action.detail === undefined
+            ? action.label
+            : `${action.label} ${action.detail}`
+        }
         icon={action.icon}
         variant={action.variant}
         disabled={action.disabled}
@@ -217,7 +229,14 @@ function ThreadActionMenuRow({
 
   return (
     <Sub>
-      <SubTrigger disabled={action.disabled}>
+      <SubTrigger
+        disabled={action.disabled}
+        textValue={
+          action.detail === undefined
+            ? action.label
+            : `${action.label} ${action.detail}`
+        }
+      >
         <Icon name={action.icon} aria-hidden="true" />
         <ThreadActionLabel action={action} />
       </SubTrigger>

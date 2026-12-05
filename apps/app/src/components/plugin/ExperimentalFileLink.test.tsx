@@ -1,11 +1,41 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ContextType } from "react";
+import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import { MemoryRouter } from "react-router-dom";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
 import { ExperimentalFileLink } from "./ExperimentalFileLink";
+
+vi.mock("@/hooks/useResolvedLiveFileTarget", () => ({
+  useResolvedLiveFileTarget: () => ({ status: "unavailable" }),
+}));
+
+vi.mock("@/hooks/useLocalOpenTargets", () => ({
+  useLocalOpenTargets: () => ({
+    isLoading: false,
+    canOpenPreferredFileTarget: false,
+    fileOpenTargets: [],
+  }),
+}));
+
+vi.mock("@/lib/plugin-frontend-lazy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plugin-frontend-lazy")>()),
+  activatePluginDeferredSurface: vi.fn(),
+}));
+
+vi.mock("@/lib/plugin-slots", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plugin-slots")>()),
+  usePluginSlots: () => ({ fileOpeners: [] }),
+}));
 
 afterEach(cleanup);
 
@@ -114,4 +144,56 @@ describe("ExperimentalFileLink", () => {
     fireEvent.click(invalid);
     expect(openFilePreview).not.toHaveBeenCalled();
   });
+});
+
+it("collects the complete file menu on its first open without a loading placeholder", async () => {
+  type Bridge = NonNullable<ContextType<typeof NativeMenuBridgeContext>>;
+
+  const openFilePreview = vi.fn(() => true);
+  const reportError = vi.fn();
+
+  const show = vi.fn<Bridge["show"]>(async ({ items }) => {
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "item", label: "Copy file path" }),
+        expect.objectContaining({
+          type: "item",
+          label: "Open externally",
+          enabled: false,
+        }),
+      ]),
+    );
+    expect(
+      items.some(
+        (item) => item.type !== "separator" && item.label.includes("Loading"),
+      ),
+    ).toBe(false);
+
+    return (
+      items.find(
+        (item) => item.type === "item" && item.label === "Open preview",
+      )?.id ?? null
+    );
+  });
+
+  render(
+    <MemoryRouter>
+      <AppNavigationHostProvider capabilities={{ openFilePreview }}>
+        <NativeMenuBridgeContext.Provider
+          value={{ show, reportError, navigate: vi.fn() }}
+        >
+          <ExperimentalFileLink target={target}>
+            First file menu
+          </ExperimentalFileLink>
+        </NativeMenuBridgeContext.Provider>
+      </AppNavigationHostProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.contextMenu(screen.getByRole("link", { name: "First file menu" }));
+  await waitFor(() =>
+    expect(openFilePreview).toHaveBeenCalledWith({ target, location: null }),
+  );
+  expect(show).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

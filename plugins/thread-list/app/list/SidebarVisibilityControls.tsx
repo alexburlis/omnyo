@@ -145,7 +145,7 @@ export function SidebarMore({
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent aria-label={`${ariaLabel} options`}>
-            <ContextMenuItem onSelect={onCustomize}>
+            <ContextMenuItem textValue={customizeLabel} onSelect={onCustomize}>
               <SidebarCustomizeActionContent label={customizeLabel} />
             </ContextMenuItem>
           </ContextMenuContent>

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
 import { GlobalLinkContextMenuHost } from "./GlobalLinkContextMenuHost";
+import { NativeDesktopContextMenuProvider } from "./NativeDesktopContextMenuProvider";
 
 const {
   mockShellOpenExternal,
@@ -72,6 +73,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete window.omnyoDesktop;
+  delete document.documentElement.dataset.desktopPlatform;
   window.localStorage.clear();
   vi.clearAllMocks();
 });
@@ -89,10 +91,12 @@ function renderHost({
     <Provider store={store}>
       <MemoryRouter>
         <RouteNavigationProvider>
-          <GlobalLinkContextMenuHost />
-          <UrlOpenRoutingProvider openInAppBrowser={openInAppBrowser}>
-            {children}
-          </UrlOpenRoutingProvider>
+          <NativeDesktopContextMenuProvider>
+            <GlobalLinkContextMenuHost />
+            <UrlOpenRoutingProvider openInAppBrowser={openInAppBrowser}>
+              {children}
+            </UrlOpenRoutingProvider>
+          </NativeDesktopContextMenuProvider>
         </RouteNavigationProvider>
       </MemoryRouter>
     </Provider>,
@@ -100,6 +104,45 @@ function renderHost({
 }
 
 describe("GlobalLinkContextMenuHost", () => {
+  it("uses the desktop bridge for a real link in macOS chrome", async () => {
+    document.documentElement.dataset.desktopPlatform = "macos";
+    const desktop = window.omnyoDesktop;
+
+    if (!desktop) throw new Error("Missing test desktop bridge");
+
+    const show = vi.fn<NonNullable<typeof desktop.showContextMenu>>(
+      async (request) => {
+        return (
+          request.items.find(
+            (item) =>
+              item.type === "item" && item.label === "Open in external browser",
+          )?.id ?? null
+        );
+      },
+    );
+
+    desktop.showContextMenu = show;
+
+    renderHost({
+      children: <a href="https://example.com/docs">External Docs</a>,
+    });
+
+    fireEvent.contextMenu(screen.getByRole("link", { name: "External Docs" }), {
+      button: 2,
+      clientX: 120,
+      clientY: 80,
+    });
+
+    await waitFor(() =>
+      expect(mockDesktopOpenExternalUrl).toHaveBeenCalledWith(
+        "https://example.com/docs",
+      ),
+    );
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show.mock.calls[0]?.[0]).toMatchObject({ x: 120, y: 80 });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("opens web link menu everywhere with external browser, in-app browser, copy, and preference toggle", async () => {
     const openInAppBrowser = vi.fn();
 

@@ -1,6 +1,7 @@
 import {
   clipboard,
   Menu,
+  type BaseWindow,
   type ContextMenuParams,
   type Event,
   type MenuItemConstructorOptions,
@@ -53,6 +54,7 @@ interface BuildDesktopContextMenuTemplateArgs {
 }
 
 export interface ShowDesktopContextMenuArgs {
+  window?: BaseWindow;
   params: ContextMenuParams;
   webContents: DesktopContextMenuTemplateWebContents;
   openExternalUrl?: (url: string) => void;
@@ -61,6 +63,7 @@ export interface ShowDesktopContextMenuArgs {
 }
 
 interface RegisterDesktopContextMenuArgs {
+  window?: BaseWindow;
   webContents: DesktopContextMenuWebContents;
   openExternalUrl?: (url: string) => void;
   openLinkInNewTab?: (url: string) => void;
@@ -317,6 +320,7 @@ export function buildDesktopContextMenuTemplate({
 }
 
 export function showDesktopContextMenu({
+  window,
   params,
   webContents,
   openExternalUrl,
@@ -335,10 +339,14 @@ export function showDesktopContextMenu({
     return;
   }
 
-  Menu.buildFromTemplate(template).popup();
+  Menu.buildFromTemplate(template).popup({
+    window,
+    frame: params.frame ?? undefined,
+  });
 }
 
 export function registerDesktopContextMenu({
+  window,
   webContents,
   openExternalUrl,
   openLinkInNewTab,
@@ -347,6 +355,7 @@ export function registerDesktopContextMenu({
   webContents.session.setSpellCheckerEnabled(true);
   webContents.on("context-menu", (_event, params) => {
     showDesktopContextMenu({
+      window,
       params,
       webContents,
       openExternalUrl,
