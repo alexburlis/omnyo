@@ -11,6 +11,7 @@ export type NeedsYouSettings = {
   queued: boolean;
   working: boolean;
   callbacks: boolean;
+  callbackLinks: boolean;
   intensity: NeedsYouIntensity;
 };
 
@@ -21,6 +22,7 @@ export const NEEDS_YOU_DEFAULTS: NeedsYouSettings = {
   queued: true,
   working: true,
   callbacks: true,
+  callbackLinks: true,
   intensity: "subtle",
 };
 
@@ -31,6 +33,7 @@ export const NEEDS_YOU_KEYS = {
   queued: "queued",
   working: "working",
   callbacks: "callbacks",
+  callbackLinks: "callbackLinks",
   intensity: "intensity",
 } as const satisfies {
   [K in keyof NeedsYouSettings]: K;
@@ -76,6 +79,13 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       description:
         "Draw the native callback state with a dimmed title and dashed rail.",
       default: NEEDS_YOU_DEFAULTS.callbacks,
+    },
+    [NEEDS_YOU_KEYS.callbackLinks]: {
+      type: "boolean",
+      label: "Callback chains",
+      description:
+        "Show the animated callback chain when you hover over a linked chat.",
+      default: NEEDS_YOU_DEFAULTS.callbackLinks,
     },
     [NEEDS_YOU_KEYS.intensity]: {
       type: "select",

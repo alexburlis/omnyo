@@ -185,10 +185,11 @@ describe("native attention adoption", () => {
         expect.arrayContaining([
           { key: "needsInput", value: "true" },
           { key: "callbacks", value: "false" },
+          { key: "callbackLinks", value: "false" },
           { key: "intensity", value: '"bold"' },
         ]),
       );
-      expect(preferences()).toHaveLength(3);
+      expect(preferences()).toHaveLength(4);
 
       db.delete(pluginSettings)
         .where(eq(pluginSettings.pluginId, "ask-user-question"))
