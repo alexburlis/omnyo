@@ -14,9 +14,11 @@ import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 export function ThreadQuestionFormHost({
   children,
   active = true,
+  submitHint,
 }: {
   children: ReactNode;
   active?: boolean;
+  submitHint?: ReactNode;
 }) {
   const handlerRef = useRef<((index: number) => boolean) | null>(null);
   const [hasHandler, setHasHandler] = useState(false);
@@ -46,8 +48,9 @@ export function ThreadQuestionFormHost({
         }),
       ),
       registerChoiceHandler,
+      submitHint,
     }),
-    [bindings, registerChoiceHandler],
+    [bindings, registerChoiceHandler, submitHint],
   );
 
   const enabled = active && isFocusedPane && hasHandler;

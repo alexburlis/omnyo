@@ -2,8 +2,13 @@ import { ThreadInfoSections } from "@/components/plugin/ThreadInfoSections";
 import { useThreadGit } from "@/views/thread-detail/ThreadGitContext";
 import { EnvironmentProviderIcon } from "@/components/plugin/EnvironmentProviderIcon";
 import { useCallback, useMemo, type ReactNode } from "react";
-import { UncommittedChangesSection } from "./info/ChangesSection";
+import {
+  ChangedFilesTally,
+  selectChangedFilesSection,
+  UncommittedChangesSection,
+} from "./info/ChangesSection";
 import { CommitsSection } from "./info/CommitsSection";
+import { InfoCountPill } from "./info/info-list";
 import {
   ForksSection,
   ChildThreadsSection,
@@ -64,6 +69,7 @@ import {
 } from "@/components/pickers/BranchPicker";
 import { ThreadUnarchiveButton } from "@/components/thread/ThreadUnarchiveButton";
 import {
+  selectWorkspaceAheadCommits,
   selectWorkspaceChangedFilesSections,
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
@@ -996,20 +1002,47 @@ export function ThreadMetadataContent(props: ThreadMetadataContentProps) {
         ))),
   );
 
+  const uncommittedChangesSection = selectChangedFilesSection(
+    workspaceStatus,
+    "uncommitted",
+  );
+
+  const hasAheadCommits =
+    selectWorkspaceAheadCommits(workspaceStatus).length > 0 ||
+    selectChangedFilesSection(workspaceStatus, "committed") !== undefined;
+
+  const mergeChangesHeading =
+    uncommittedChangesSection !== undefined && !hasAheadCommits;
+
   return (
     <ThreadMetadataCard>
-      <div className="flex min-w-0 flex-col divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child:not(:only-child)]:pb-0 [&>*:only-child]:border-b [&>*:only-child]:border-border">
+      <div className="flex min-w-0 flex-col divide-y divide-border-hairline [&>*]:py-3.5 [&>*:first-child]:pt-0 [&>*:last-child:not(:only-child)]:pb-0 [&>*:only-child]:border-b [&>*:only-child]:border-border-hairline">
         {isHostActive && workspaceStatus !== undefined ? (
           <section
             data-testid="thread-info-changes"
-            className="flex min-w-0 flex-col gap-3"
+            className="flex min-w-0 flex-col gap-2.5"
             aria-label="Changes"
           >
-            <h3 className="m-0 text-[12px] font-medium text-subtle-foreground">
-              Changes
-            </h3>
+            {mergeChangesHeading ? (
+              <div className="flex min-h-5 min-w-0 items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center">
+                  <h3 className="m-0 text-[12px] font-medium leading-5 text-subtle-foreground">
+                    Changes
+                  </h3>
+                  <InfoCountPill
+                    count={uncommittedChangesSection.stats.fileCount}
+                  />
+                </div>
+                <ChangedFilesTally section={uncommittedChangesSection} />
+              </div>
+            ) : (
+              <h3 className="m-0 text-[12px] font-medium text-subtle-foreground">
+                Changes
+              </h3>
+            )}
             <UncommittedChangesSection
               workspaceStatus={workspaceStatus}
+              suppressHeading={mergeChangesHeading}
               onChangedFileClick={onChangedFileClick}
               onOpenChangedFile={onOpenChangedFile}
             />
@@ -1020,7 +1053,7 @@ export function ThreadMetadataContent(props: ThreadMetadataContentProps) {
               onOpenChangedFile={onOpenChangedFile}
             />
             {readyGit ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <Button
                   variant="outline"
                   size="sm"

@@ -217,7 +217,7 @@ export function ThreadCompanionToolbarSlot() {
     <div
       ref={slots.setToolbarSlot}
       data-thread-companion-toolbar=""
-      className="flex min-w-0 max-w-80 items-center gap-2 empty:hidden"
+      className="flex min-w-0 max-w-36 items-center gap-2 empty:hidden @[680px]/page-header:max-w-52 @[860px]/page-header:max-w-80"
     />
   );
 }

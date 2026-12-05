@@ -578,7 +578,9 @@ export function QuestionForm({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { shortcuts, registerChoiceHandler } = useQuestionFormHost();
+
+  const { shortcuts, registerChoiceHandler, submitHint } =
+    useQuestionFormHost();
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
@@ -871,7 +873,7 @@ export function QuestionForm({
         >
           {cancelLabel}
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {!isFirst ? (
             <Button
               type="button"
@@ -882,6 +884,15 @@ export function QuestionForm({
             >
               Back
             </Button>
+          ) : null}
+          {submitHint ? (
+            <span
+              data-question-submit-hint=""
+              aria-hidden="true"
+              className="shrink-0 text-xs text-subtle-foreground"
+            >
+              {submitHint}
+            </span>
           ) : null}
           <Button
             type="button"

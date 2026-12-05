@@ -14,6 +14,7 @@ import type {
 } from "@omnyo/shared-ui/question-form-state";
 import { ThreadQuestionFormHost } from "./ThreadQuestionFormHost";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { defaultAppSettings } from "@omnyo/domain";
 
 type InteractionPayload = { questions: Question[] };
@@ -117,22 +118,24 @@ function render(
   } = {},
 ) {
   return renderReact(
-    <AppCommandProvider>
-      <ThreadQuestionFormHost>
-        <QuestionForm
-          draftKey={handlers.draftKey}
-          questions={payload.questions}
-          disabled={false}
-          cancelDisabled={false}
-          onSubmit={(answers) => {
-            return handlers.submit?.({ answers });
-          }}
-          onCancel={() => {
-            return handlers.cancel?.();
-          }}
-        />
-      </ThreadQuestionFormHost>
-    </AppCommandProvider>,
+    <TooltipProvider>
+      <AppCommandProvider>
+        <ThreadQuestionFormHost>
+          <QuestionForm
+            draftKey={handlers.draftKey}
+            questions={payload.questions}
+            disabled={false}
+            cancelDisabled={false}
+            onSubmit={(answers) => {
+              return handlers.submit?.({ answers });
+            }}
+            onCancel={() => {
+              return handlers.cancel?.();
+            }}
+          />
+        </ThreadQuestionFormHost>
+      </AppCommandProvider>
+    </TooltipProvider>,
   );
 }
 

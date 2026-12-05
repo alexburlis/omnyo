@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import * as menu from "../../../../../packages/shared-ui/src/components/ui/menu-styles";
 import { buttonVariants } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 
 it("uses native menu pitch, padding, separators, captions and accent highlights", () => {
   expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain("p-[5px]");
@@ -56,4 +57,18 @@ it("uses the native fine-pointer ladder while retaining coarse-pointer heights",
   expect(COARSE_POINTER_INPUT_HEIGHT_CLASS).toBe(
     "h-7 pointer-coarse:h-9 max-md:pointer-coarse:h-10",
   );
+});
+
+it("keeps custom text-caption size alongside text color tokens in cn()", () => {
+  const classes = cn("truncate text-caption text-subtle-foreground").split(" ");
+  expect(classes).toContain("text-caption");
+  expect(classes).toContain("text-subtle-foreground");
+
+  const overridden = cn("text-caption text-sm text-subtle-foreground").split(
+    " ",
+  );
+
+  expect(overridden).toContain("text-sm");
+  expect(overridden).toContain("text-subtle-foreground");
+  expect(overridden).not.toContain("text-caption");
 });

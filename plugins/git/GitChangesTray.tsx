@@ -127,7 +127,7 @@ function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
   return (
     <div
       data-git-changes-tray=""
-      className="flex min-h-[38px] w-full min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-0 border-b border-hairline px-3"
+      className="flex min-h-[38px] w-full min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-0 border-b border-border-hairline pl-2 pr-2.5"
     >
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
@@ -135,7 +135,7 @@ function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
             type="button"
             variant="ghost"
             size="sm"
-            className="min-w-0 gap-1.5 px-2"
+            className="min-w-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground"
           >
             <span className="truncate">
               {pluralize(workingTree.fileCount, "file", "files")} changed
@@ -222,19 +222,31 @@ function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
           type="button"
           size="sm"
           variant="ghost"
+          className="font-normal text-muted-foreground hover:text-foreground"
           aria-keyshortcuts="Meta+D"
           onClick={openDiffPanel}
         >
           View changes
         </Button>
         {pullRequest !== null ? (
-          <Button asChild size="sm" variant="ghost">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="font-normal text-muted-foreground hover:text-foreground"
+          >
             <UrlLink href={pullRequest.url} target="_blank" rel="noreferrer">
               View PR #{pullRequest.number}
             </UrlLink>
           </Button>
         ) : commit === null ? null : (
-          <Button type="button" size="sm" variant="ghost" onClick={commit}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="font-normal text-muted-foreground hover:text-foreground"
+            onClick={commit}
+          >
             Ask chat to commit
           </Button>
         )}

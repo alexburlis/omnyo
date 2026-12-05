@@ -53,7 +53,7 @@ const INFO_LIST_QUIET_CONTROL_CLASS = cn(
   CONTROL_HOVER_TRANSITION,
 );
 
-function InfoCountPill({ count }: { count: number }) {
+export function InfoCountPill({ count }: { count: number }) {
   return (
     <span className="ml-1.5 rounded-full bg-surface-recessed px-1.5 text-2xs leading-4 font-normal text-muted-foreground tabular-nums">
       {count}

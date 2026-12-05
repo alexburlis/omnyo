@@ -91,13 +91,27 @@ export function ChangedFilesList({
 
 export function UncommittedChangesSection({
   workspaceStatus,
+  suppressHeading = false,
   onChangedFileClick,
   onOpenChangedFile,
-}: ChangedFilesHandlers & { workspaceStatus: WorkspaceStatus | undefined }) {
+}: ChangedFilesHandlers & {
+  workspaceStatus: WorkspaceStatus | undefined;
+  suppressHeading?: boolean;
+}) {
   const collapse = useInfoSectionCollapse("uncommittedChanges");
   const section = selectChangedFilesSection(workspaceStatus, "uncommitted");
 
   if (section === undefined) return null;
+
+  if (suppressHeading) {
+    return (
+      <ChangedFilesList
+        section={section}
+        onChangedFileClick={onChangedFileClick}
+        onOpenChangedFile={onOpenChangedFile}
+      />
+    );
+  }
 
   return (
     <InfoSection

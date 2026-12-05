@@ -769,7 +769,9 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
       const banner = screen.getByTestId("user-question-banner");
       expect(banner.hasAttribute("data-expanded")).toBe(true);
       expect(
-        banner.querySelector("[data-question-submit-hint]")?.textContent,
+        banner.querySelector(
+          "[data-question-form-actions] [data-question-submit-hint]",
+        )?.textContent,
       ).toBe("⌘↩");
       expect(
         banner.querySelectorAll("[data-question-form-prompt]"),
@@ -779,13 +781,21 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
       expect(
         screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),
       ).toBe("true");
-      fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+      const hideDetails = screen.getByRole("button", { name: "Hide details" });
+      hideDetails.focus();
+      fireEvent.click(hideDetails);
       expect(banner.hasAttribute("data-expanded")).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Show details" }),
+      );
       expect(
         isHidden(screen.getByRole("radio", { name: "A", hidden: true })),
       ).toBe(true);
       expect(banner.textContent).toContain("Which path should I take?");
       fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Hide details" }),
+      );
       expect(
         screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),
       ).toBe("true");

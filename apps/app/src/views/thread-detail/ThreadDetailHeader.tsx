@@ -255,6 +255,10 @@ export function ThreadDetailHeader({
         }
         className={cn(
           "relative min-w-0",
+          !isSplitPaneHeader &&
+            !isCompactViewport &&
+            !isEditing &&
+            "flex flex-1 items-baseline gap-2.5",
           isSplitPaneHeader &&
             "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
           isSplitPaneHeader && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
@@ -267,6 +271,10 @@ export function ThreadDetailHeader({
             isCompactViewport
               ? "text-sm font-normal"
               : "text-[13.5px] font-semibold",
+            !isEditing &&
+              !isSplitPaneHeader &&
+              !isCompactViewport &&
+              "shrink truncate",
             isEditing && "overflow-visible",
             isSplitPaneHeader &&
               !isFocused &&
@@ -285,6 +293,7 @@ export function ThreadDetailHeader({
           <ThreadHeaderMeta
             checkout={checkout}
             environmentLabel={environmentLabel}
+            inline={!isEditing}
             threadId={threadId}
             usesDesktopChrome={usesDesktopChrome}
           />
@@ -417,6 +426,7 @@ export function formatThreadCreatedAt(createdAt: number, now: number): string {
 interface ThreadHeaderMetaProps {
   checkout: WorkspaceCheckoutDisplay | undefined;
   environmentLabel: string | undefined;
+  inline?: boolean;
   threadId: string;
   usesDesktopChrome: boolean;
 }
@@ -424,6 +434,7 @@ interface ThreadHeaderMetaProps {
 function ThreadHeaderMeta({
   checkout,
   environmentLabel,
+  inline = false,
   threadId,
   usesDesktopChrome,
 }: ThreadHeaderMetaProps) {
@@ -463,7 +474,10 @@ function ThreadHeaderMeta({
   return (
     <p
       data-testid="thread-header-meta"
-      className="mt-0.5 truncate text-caption text-subtle-foreground"
+      className={cn(
+        inline ? "min-w-0 flex-1" : "mt-0.5",
+        "truncate text-caption text-subtle-foreground",
+      )}
     >
       {segments.map((segment, index) => (
         <Fragment key={segment.key}>

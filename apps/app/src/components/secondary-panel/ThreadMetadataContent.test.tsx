@@ -523,16 +523,18 @@ describe("ThreadMetadataContent inspector", () => {
   ) {
     const openDiffPanel = vi.fn();
 
-    const status = makeWorkspaceStatus({
-      workingTree: {
-        ...STORY_DIRTY_WORKING_TREE,
-        state: "dirty_and_committed_unmerged",
-      },
-      mergeBase: {
-        ...STORY_COMMITTED_MERGE_BASE,
-        commits: STORY_AHEAD_COMMITS,
-      },
-    });
+    const status =
+      overrides.workspaceStatus ??
+      makeWorkspaceStatus({
+        workingTree: {
+          ...STORY_DIRTY_WORKING_TREE,
+          state: "dirty_and_committed_unmerged",
+        },
+        mergeBase: {
+          ...STORY_COMMITTED_MERGE_BASE,
+          commits: STORY_AHEAD_COMMITS,
+        },
+      });
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -619,6 +621,41 @@ describe("ThreadMetadataContent inspector", () => {
     expect(
       screen.getByRole("heading", { name: "Details" }).className,
     ).toContain("text-[12px]");
+  });
+
+  it("merges Changes and Uncommitted files into a single heading when there are no ahead commits", () => {
+    const workspaceStatus = makeWorkspaceStatus({
+      workingTree: {
+        ...STORY_DIRTY_WORKING_TREE,
+        state: "dirty_uncommitted",
+      },
+      mergeBase: makeWorkspaceMergeBase({
+        aheadCount: 0,
+        behindCount: 0,
+        hasCommittedUnmergedChanges: false,
+        commits: [],
+        fileCount: 0,
+        files: [],
+        insertions: 0,
+        deletions: 0,
+      }),
+    });
+
+    renderInspector(null, { workspaceStatus });
+    const changes = screen.getByTestId("thread-info-changes");
+
+    const headings = within(changes)
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent);
+
+    expect(headings).toEqual(["Changes"]);
+    expect(
+      within(changes).getByRole("heading", { name: "Changes" }).parentElement
+        ?.textContent,
+    ).toBe(`Changes${STORY_DIRTY_WORKING_TREE.fileCount}`);
+    expect(
+      within(changes).queryByRole("heading", { name: /Uncommitted files/ }),
+    ).toBeNull();
   });
 
   it("shows the contributed Schedule after Changes and respects unavailable commit authority", () => {

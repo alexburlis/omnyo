@@ -154,9 +154,9 @@ export function AppPageHeader({
         {center ? (
           <div
             data-app-page-header-center=""
-            className="-my-1 -ml-2 flex min-w-16 flex-1 items-center overflow-hidden py-1 pl-2 pr-1"
+            className="-my-1 -ml-2 flex min-w-16 flex-1 items-center overflow-hidden py-1 pl-2 pr-1 @[480px]/page-header:min-w-44"
           >
-            <div className="pointer-events-auto flex min-w-0 max-w-full items-center gap-2">
+            <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
               {center}
             </div>
           </div>

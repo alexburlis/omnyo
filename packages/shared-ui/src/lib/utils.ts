@@ -4,7 +4,7 @@ import { extendTailwindMerge } from "tailwind-merge";
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      text: ["2xs", "prose", "lead", "display", "numeral"],
+      text: ["caption", "2xs", "prose", "lead", "display", "numeral"],
       shadow: ["control", "control-primary", "card", "card-hover", "lift"],
     },
   },

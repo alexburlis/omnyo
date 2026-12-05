@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
 export interface QuestionShortcut {
   label: string;
@@ -8,6 +8,7 @@ export interface QuestionShortcut {
 export interface QuestionFormHost {
   shortcuts: ReadonlyMap<string, QuestionShortcut>;
   registerChoiceHandler: (handler: (index: number) => boolean) => () => void;
+  submitHint?: ReactNode;
 }
 
 const QuestionFormHostContext = createContext<QuestionFormHost>({
