@@ -749,6 +749,7 @@ export function MachineTeammateAccess({
   teammates: readonly MachineTeammate[];
 }) {
   const updateSharing = useUpdateHostSharing();
+
   const [lastTarget, setLastTarget] = useState<MachineSharingTarget | null>(
     null,
   );

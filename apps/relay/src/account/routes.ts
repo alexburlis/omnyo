@@ -285,6 +285,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
   const { auth, rateLimits, log, now } = input;
   const appOrigin = new URL(input.config.appUrl).origin;
+
   const securityHeaders = apexSecurityHeaders(input.config.baseDomain, {
     googleSignIn: auth.googleEnabled === true,
   });
@@ -307,6 +308,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   const signInMethodLinkPerAccount = limiter(
     ACCOUNT_RATE_LIMITS.linkDecisionPerAccount,
   );
+
   const linkViewPerAccount = limiter(ACCOUNT_RATE_LIMITS.linkViewPerAccount);
   const linkViewPerIp = limiter(ACCOUNT_RATE_LIMITS.linkViewPerIp);
   const codeMintPerAccount = limiter(ACCOUNT_RATE_LIMITS.codeMintPerAccount);

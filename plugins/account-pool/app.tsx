@@ -1406,6 +1406,7 @@ function AccountPoolSettings() {
       if (timer !== null) clearTimeout(timer);
     };
   }, [codexStep, loginDone, refresh, rpc]);
+
   const accounts = (status?.accounts ?? []).map((account) => {
     const override = accessOverrides.get(account.id);
 

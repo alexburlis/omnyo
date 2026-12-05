@@ -17,12 +17,17 @@ import type { HostIsolationSource } from "../threads/thread-host-admission.js";
 import { setHostSharing, withHostSharing } from "./host-sharing.js";
 
 let db: ReturnType<typeof createConnection>;
+
 let dataDir: string;
+
 let sessionId: string;
 
 const hostId = "shared-host";
+
 const ownerUserId = "owner-user";
+
 const memberUserId = "member-user";
+
 const ownerPrincipal: RequestPrincipal = { userId: ownerUserId, role: "owner" };
 
 const baseHost: Host = {
