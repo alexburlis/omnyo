@@ -34,10 +34,6 @@ function isClientSubscriptionAuthorized(
   principal: RequestPrincipal,
   target: ClientSubscribeTarget,
 ): boolean {
-  if (isWorkspaceOwner(principal)) {
-    return true;
-  }
-
   switch (target.kind) {
     case "system":
     case "host-list":

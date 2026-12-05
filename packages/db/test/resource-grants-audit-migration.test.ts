@@ -13,7 +13,7 @@ describe("0180 resource grants and audit", () => {
         handle: "member",
       });
       db.$client.exec(
-        "DROP TABLE resource_grants; DROP TABLE audit_events; ALTER TABLE team_members DROP COLUMN membership_generation; ALTER TABLE team_members DROP COLUMN removal_state; ALTER TABLE team_members DROP COLUMN relay_generation_synced;",
+        "DROP TABLE thread_comments; DROP TABLE resource_grants; DROP TABLE audit_events; ALTER TABLE team_members DROP COLUMN membership_generation; ALTER TABLE team_members DROP COLUMN removal_state; ALTER TABLE team_members DROP COLUMN relay_generation_synced;",
       );
       db.$client
         .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")

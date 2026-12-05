@@ -38,3 +38,14 @@ export * from "./api/machine-environment.js";
 export * from "./api/server-maintenance.js";
 
 export * from "./api/thread-attention.js";
+
+export * from "./thread-sharing-signals.js";
+
+export * from "./sharing.js";
+
+export * from "./thread-continue.js";
+
+export {
+  threadAttachmentsResponseSchema,
+  type ThreadAttachmentsResponse,
+} from "./api/thread-attachments.js";

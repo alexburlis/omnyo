@@ -24,6 +24,7 @@ import {
   getNonDestroyedHostWithStatus,
   requirePublicThread,
 } from "../../services/lib/entity-lookup.js";
+import { sharedThreadMetadata } from "../../services/threads/thread-read-access.js";
 import { toThreadResponseFromThread } from "../../services/threads/thread-runtime-display.js";
 
 type ThreadGetDeps = Pick<AppDeps, "db" | "hub">;
@@ -44,7 +45,7 @@ function parseThreadIncludes(query: ThreadGetQuery): Set<ThreadIncludeOption> {
 
 interface BuildThreadResponseArgs {
   includes: Set<ThreadIncludeOption>;
-  thread: Thread;
+  thread: ReturnType<typeof requirePublicThread>;
   principal: RequestPrincipal;
 }
 
@@ -63,7 +64,7 @@ function resolveIncludedThreadEnvironment(
     : toEnvironmentResponse(deps.db, environment);
 }
 
-function buildThreadResponse(
+export function buildThreadResponse(
   deps: ThreadGetDeps,
   args: BuildThreadResponseArgs,
 ): ThreadWithIncludesResponse {
@@ -73,6 +74,21 @@ function buildThreadResponse(
       thread: args.thread,
     },
   );
+
+  if (args.thread.ownerUserId !== args.principal.userId) {
+    Object.assign(
+      response,
+      sharedThreadMetadata(deps.db, args.principal, response),
+      {
+        work: null,
+        canRestoreEnvironment: false,
+        canSpawnChild: false,
+        queuedMessageCount: 0,
+        activeBackgroundAgentCount: 0,
+      },
+    );
+    delete response.serviceTier;
+  }
 
   const shouldResolveEnvironment =
     args.includes.has("environment") || args.includes.has("host");

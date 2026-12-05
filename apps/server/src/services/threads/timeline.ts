@@ -1,4 +1,6 @@
+import { getLatestThreadSequence } from "@omnyo/db";
 import { createHash } from "node:crypto";
+import { redactThreadHistory } from "./thread-history-redaction.js";
 import { withTimelineProjectionDiagnostics } from "./timeline-projection-diagnostics.js";
 import {
   collectCompletedRootProjections,
@@ -2837,6 +2839,126 @@ function selectThreadConversationOutline(
       return items;
     },
   };
+}
+
+function sharedThreadConversationRows(
+  db: DbConnection,
+  thread: Thread,
+  options: BuildThreadConversationOutlineOptions,
+): TimelineConversationRow[] {
+  const visibleOptions = {
+    ...options,
+    completedTurnDisplay: "flat" as const,
+    includeClearedContextHistory: false,
+  };
+
+  const sourceEvents = new Map(
+    listStoredRootConversationOutlineEventRows(db, {
+      threadId: thread.id,
+      sequenceStart: resolveConversationHistorySequenceStart(
+        db,
+        thread,
+        visibleOptions,
+      ),
+      beforeSequence: options.maxSeq + 1,
+    }).map((row) => [row.sequence, row]),
+  );
+
+  return buildThreadConversationRows(db, thread, {
+    ...visibleOptions,
+    includeNestedRows: false,
+  }).filter((row) => {
+    const source = sourceEvents.get(row.messageSeq);
+
+    if (row.role === "user")
+      return (
+        source?.type === "client/turn/requested" &&
+        isHumanThreadInput(row) &&
+        row.turnRequest.status === "accepted"
+      );
+
+    return (
+      row.status === "completed" &&
+      source?.type === "item/completed" &&
+      source.itemKind === "agentMessage"
+    );
+  });
+}
+
+export function readSharedThreadConversationRows(
+  db: DbConnection,
+  thread: Thread,
+  options: BuildThreadConversationOutlineOptions,
+) {
+  return redactThreadHistory(
+    db,
+    thread.id,
+    sharedThreadConversationRows(db, thread, options).map((row) => ({
+      seq: row.messageSeq,
+      role: row.role,
+      text: row.text,
+      createdAt: row.createdAt,
+    })),
+  );
+}
+
+export function sharedThreadCommentAnchorExists(
+  db: DbConnection,
+  thread: Thread,
+  anchor: string,
+): boolean {
+  if (!/^seq:(0|[1-9]\d*)$/.test(anchor)) return false;
+  const seq = Number(anchor.slice(4));
+
+  if (!Number.isSafeInteger(seq)) return false;
+
+  return readSharedThreadConversationRows(db, thread, {
+    completedTurnDisplay: "flat",
+    includeClearedContextHistory: false,
+    maxSeq: getLatestThreadSequence(db, { threadId: thread.id }),
+  }).some((row) => row.seq === seq);
+}
+
+export function buildSharedThreadConversationPage(
+  db: DbConnection,
+  thread: Thread,
+  options: BuildThreadConversationOutlineOptions & {
+    afterSeq: number;
+    limit: number;
+  },
+): ThreadConversationResponse {
+  const rows = readSharedThreadConversationRows(db, thread, options)
+    .filter((row) => row.seq > options.afterSeq && row.seq <= options.maxSeq)
+    .sort((left, right) => left.seq - right.seq);
+
+  const selected = rows.slice(0, options.limit);
+  const hasMore = rows.length > selected.length;
+
+  return redactThreadHistory(db, thread.id, {
+    rows: selected.map((row) => ({
+      seq: row.seq,
+      role: row.role,
+      text: row.text,
+    })),
+    hasMore,
+    nextAfterSeq: hasMore ? (selected.at(-1)?.seq ?? null) : null,
+    maxSeq: options.maxSeq,
+  });
+}
+
+export function sharedThreadAttachmentPaths(
+  db: DbConnection,
+  thread: Thread,
+  options: BuildThreadConversationOutlineOptions,
+): Set<string> {
+  return new Set(
+    sharedThreadConversationRows(db, thread, options)
+      .filter((row) => row.role === "user")
+      .flatMap((row) => [
+        ...(row.attachments?.localImagePaths ?? []),
+        ...(row.attachments?.localFilePaths ?? []),
+      ]),
+  );
 }
 
 export function buildThreadConversationPage(

@@ -223,6 +223,7 @@ export function rewindMultiUserTeams(db: DbConnection): void {
       "thread_groups_owner_idx",
     ]);
     dropTables(db, [
+      "thread_comments",
       "resource_grants",
       "audit_events",
       "team_members",

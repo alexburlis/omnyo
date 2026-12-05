@@ -4,6 +4,8 @@ import type { PluginService } from "../../services/plugins/plugin-service.js";
 import type { AppDeps } from "../../types.js";
 import { registerThreadActionRoutes } from "./actions.js";
 import { registerThreadBaseRoutes } from "./base.js";
+import { registerThreadCommentRoutes } from "./comments.js";
+import { registerThreadContinueRoutes } from "./continue.js";
 import { registerThreadDataRoutes } from "./data.js";
 import { registerThreadInteractionRoutes } from "./interactions.js";
 import { registerThreadTabRoutes } from "./tabs.js";
@@ -17,6 +19,8 @@ export function registerThreadRoutes(
   maintenance: Pick<ServerMaintenance, "getRuntimeId">,
   plugins?: Pick<PluginService, "readThreadBootstrap">,
 ): void {
+  registerThreadCommentRoutes(app, deps);
+  registerThreadContinueRoutes(app, deps);
   registerThreadBaseRoutes(app, deps, plugins);
   registerThreadActionRoutes(app, deps);
   registerThreadDataRoutes(app, deps, maintenance);

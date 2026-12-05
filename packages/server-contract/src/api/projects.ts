@@ -224,6 +224,7 @@ export type ProjectBranchesResponse = z.infer<
 >;
 
 export const projectAttachmentContentQuerySchema = z.object({
+  threadId: z.string().min(1).optional(),
   path: z.string().min(1),
   thumbnailWidth: fileThumbnailWidthSchema.optional(),
   thumbnailMode: fileThumbnailModeSchema.optional(),

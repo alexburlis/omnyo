@@ -1,3 +1,4 @@
+import { listSharedThreadAttachments } from "../../services/threads/shared-thread-attachments.js";
 import {
   buildThreadTimelinePage,
   buildThreadConversationOutlinePage,
@@ -68,6 +69,7 @@ import {
   buildThreadConversationOutlineProjectionKey,
   resolveConversationHistorySequenceStart,
   getThreadTimelineSnapshot,
+  buildSharedThreadConversationPage,
   threadTimelineBuildIdentity,
   type BuildThreadTimelineOptions,
   THREAD_TIMELINE_DEFAULT_SEGMENT_LIMIT,
@@ -90,7 +92,7 @@ import {
   redactThreadHistory,
   redactThreadHistoryEvent,
 } from "../../services/threads/thread-history-redaction.js";
-import { listThreadPromptHistory } from "../../services/prompt-history.js";
+import { listReadableThreadPromptHistory } from "../../services/threads/shared-prompt-history.js";
 import { tryResolveExistingThreadExecutionPlan } from "../../services/threads/thread-execution-plan.js";
 import {
   parseBoundedPositiveOptionalInteger,
@@ -640,10 +642,13 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.conversation, async (context, query) => {
+    const principal = getRequestPrincipal(context);
+    const access = { principal, action: "view" as const };
+
     const thread = requirePublicThread(
       deps.db,
       context.req.param("id"),
-      getRequestPrincipal(context).userId,
+      access,
     );
 
     const options = resolveConversationRowsOptions(thread);
@@ -656,6 +661,24 @@ export function registerThreadDataRoutes(
         "invalid_request",
         "throughSeq cannot precede afterSeq",
       );
+    }
+
+    if (thread.ownerUserId !== principal.userId) {
+      const response = buildSharedThreadConversationPage(deps.db, thread, {
+        ...options,
+        maxSeq: Math.min(options.maxSeq, throughSeq ?? options.maxSeq),
+        afterSeq,
+        limit: parseBoundedPositiveOptionalInteger({
+          defaultValue: 20,
+          max: 100,
+          name: "limit",
+          value: query.limit,
+        }),
+      });
+
+      requirePublicThread(deps.db, thread.id, access);
+
+      return context.json(response);
     }
 
     const built = await loadThreadConversationBody(deps.db, {
@@ -673,6 +696,8 @@ export function registerThreadDataRoutes(
         }),
       },
     });
+
+    requirePublicThread(deps.db, thread.id, access);
 
     return context.body(built.body, 200, {
       "Content-Type": "application/json; charset=UTF-8",
@@ -725,6 +750,12 @@ export function registerThreadDataRoutes(
           "Slow outline worker SQL",
         );
 
+      requirePublicThread(
+        deps.db,
+        context.req.param("id"),
+        getRequestPrincipal(context).userId,
+      );
+
       return context.body(built.body, 200, {
         "Content-Type": "application/json; charset=UTF-8",
       });
@@ -765,6 +796,12 @@ export function registerThreadDataRoutes(
         after: parseOptionalInteger(query.after, "after") ?? 0,
       },
     });
+
+    requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.body(built.body, 200, {
       "Content-Type": "application/json; charset=UTF-8",
@@ -809,6 +846,12 @@ export function registerThreadDataRoutes(
         "Slow turn summary worker SQL",
       );
 
+    requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
     return context.body(built.body, 200, {
       "Content-Type": "application/json; charset=UTF-8",
     });
@@ -843,9 +886,9 @@ export function registerThreadDataRoutes(
   });
 
   get(routes.promptHistory, (context, query) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
     const threadId = context.req.param("id");
-    requirePublicThread(deps.db, threadId, ownerUserId);
+    requirePublicThread(deps.db, threadId, { principal, action: "view" });
 
     const limit = parseBoundedPositiveOptionalInteger({
       defaultValue: PROMPT_HISTORY_ENTRY_LIMIT,
@@ -858,10 +901,10 @@ export function registerThreadDataRoutes(
       redactThreadHistory(
         deps.db,
         threadId,
-        listThreadPromptHistory(deps, {
+        listReadableThreadPromptHistory(deps, {
           threadId,
           limit,
-          ownerUserId,
+          principal,
         }),
       ),
     );
@@ -894,6 +937,12 @@ export function registerThreadDataRoutes(
       options,
       signal: context.req.raw.signal,
     });
+
+    requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.body(built.body, 200, {
       "Content-Type": "application/json; charset=UTF-8",
@@ -938,8 +987,15 @@ export function registerThreadDataRoutes(
       }
 
       await waiter.promise;
+      requirePublicThread(
+        deps.db,
+        threadId,
+        getRequestPrincipal(context).userId,
+      );
       match = findMatch();
     }
+
+    requirePublicThread(deps.db, threadId, getRequestPrincipal(context).userId);
 
     if (!match) {
       return new Response(null, { status: 204 });
@@ -998,6 +1054,18 @@ export function registerThreadDataRoutes(
         })
       )?.resolvedExecution ?? null,
     );
+  });
+
+  get(routes.attachments, (context) => {
+    context.header("cache-control", "private, no-store");
+
+    return context.json({
+      attachments: listSharedThreadAttachments(
+        deps.db,
+        getRequestPrincipal(context),
+        context.req.param("id"),
+      ),
+    });
   });
 
   get(routes.storageFiles, async (context, query) => {

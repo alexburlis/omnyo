@@ -85,6 +85,7 @@ import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
 import { ApiError, createServerErrorHandler } from "./errors.js";
 import { registerEnvironmentRoutes } from "./routes/environments.js";
+import { registerGrantRoutes } from "./routes/grants.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { registerPrivateUpdateFeedRoutes } from "./routes/private-update-feed.js";
 import { registerShortEnrollmentRoutes } from "./routes/short-enrollment.js";
@@ -915,8 +916,10 @@ export function createApp(
 
   registerThreadWorkRevisions(deps.db, deps.hub);
 
-  deps.hub.setResourceAccessResolver((principal, kind, id) =>
-    resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" }),
+  deps.hub.setResourceAccessResolver(
+    (principal, kind, id) =>
+      resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" }),
+    (id) => getThread(deps.db, id)?.ownerUserId,
   );
 
   deps.hub.setThreadListEntryResolver((threadId) =>
@@ -2196,6 +2199,7 @@ export function createApp(
     if (
       principal !== null &&
       getRequestAuthSource(context) !== "daemon-run" &&
+      !context.req.path.startsWith("/api/v1/grants/") &&
       !isPermittedWorkspacePath(
         principal,
         context.req.method,
@@ -2246,6 +2250,7 @@ export function createApp(
   registerThreadSectionRoutes(publicApi, deps);
   registerThreadGroupRoutes(publicApi, deps);
   registerFileRoutes(publicApi, deps);
+  registerGrantRoutes(publicApi, deps);
   registerHostRoutes(publicApi, deps, pluginService);
   registerDesktopBrowserRoutes(publicApi, deps);
   registerTerminalRoutes(publicApi, deps);

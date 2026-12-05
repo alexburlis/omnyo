@@ -1,5 +1,11 @@
+import { mergeSharedThreadSearch } from "../../services/threads/shared-thread-history.js";
+import {
+  readableThreadScope,
+  projectThreadListEntryForPrincipal,
+} from "../../services/threads/thread-read-access.js";
+import { redactThreadHistory } from "../../services/threads/thread-history-redaction.js";
 import { observeRunningRead } from "../../services/system/running-read-diagnostics.js";
-import { registerThreadGetRoute } from "./get.js";
+import { buildThreadResponse, registerThreadGetRoute } from "./get.js";
 import { purgeHistoryCacheThread } from "../../services/threads/history-cache-writer.js";
 import { findThreadSearchMatchesInWorker } from "../../services/threads/timeline-page-builder.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
@@ -104,11 +110,13 @@ type ThreadSearchResultGroupResponse = ThreadSearchResponse["active"];
 
 interface BuildThreadSearchGroupResponseArgs {
   group: DbThreadSearchResultGroup;
+  principal: ReturnType<typeof getRequestPrincipal>;
 }
 
 interface BuildThreadSearchResponseArgs {
   active: DbThreadSearchResultGroup;
   archived: DbThreadSearchResultGroup;
+  principal: ReturnType<typeof getRequestPrincipal>;
 }
 
 function launchingThreadId(header: string | undefined): string | null {
@@ -238,7 +246,16 @@ function buildThreadSearchGroupResponse(
         return [];
       }
 
-      return [{ thread, matches: result.matches }];
+      return [
+        {
+          thread: projectThreadListEntryForPrincipal(
+            deps.db,
+            args.principal,
+            thread,
+          ),
+          matches: redactThreadHistory(deps.db, thread.id, result.matches),
+        },
+      ];
     }),
   };
 }
@@ -248,8 +265,14 @@ function buildThreadSearchResponse(
   args: BuildThreadSearchResponseArgs,
 ): ThreadSearchResponse {
   return {
-    active: buildThreadSearchGroupResponse(deps, { group: args.active }),
-    archived: buildThreadSearchGroupResponse(deps, { group: args.archived }),
+    active: buildThreadSearchGroupResponse(deps, {
+      group: args.active,
+      principal: args.principal,
+    }),
+    archived: buildThreadSearchGroupResponse(deps, {
+      group: args.archived,
+      principal: args.principal,
+    }),
   };
 }
 
@@ -265,10 +288,14 @@ export function registerThreadBaseRoutes(
   const routes = publicApiRoutes.threads;
 
   get(routes.count, (context, query) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
+    const ownerUserId = principal.userId;
 
     if (query.projectId) {
-      requirePublicProject(deps.db, query.projectId, ownerUserId);
+      requirePublicProject(deps.db, query.projectId, {
+        principal,
+        action: "view",
+      });
     }
 
     const result = countThreads(deps.db, {
@@ -279,6 +306,12 @@ export function registerThreadBaseRoutes(
         : {}),
       ...(query.projectId !== undefined ? { projectId: query.projectId } : {}),
       ownerUserId,
+      sharedThreadIds:
+        query.hostId === undefined &&
+        query.groupBy !== "host" &&
+        query.parentThreadId === undefined
+          ? readableThreadScope(deps.db, principal).sharedThreadIds
+          : [],
       ...(query.parentThreadId === undefined
         ? {}
         : {
@@ -362,7 +395,8 @@ export function registerThreadBaseRoutes(
   });
 
   get(routes.list, (context, query) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
+    const ownerUserId = principal.userId;
 
     const { limit, offset } = parsePaginationQuery({
       limit: query.limit,
@@ -370,7 +404,10 @@ export function registerThreadBaseRoutes(
     });
 
     if (query.projectId) {
-      requirePublicProject(deps.db, query.projectId, ownerUserId);
+      requirePublicProject(deps.db, query.projectId, {
+        principal,
+        action: "view",
+      });
     }
 
     if (query.sectionId && query.unsectioned === "true") {
@@ -392,6 +429,18 @@ export function registerThreadBaseRoutes(
     const threads = listThreadsWithPendingInteractionState(deps.db, {
       ...(query.projectId ? { projectId: query.projectId } : {}),
       ownerUserId,
+      sharedThreadIds:
+        query.hostId ||
+        query.environmentId ||
+        query.sectionId ||
+        query.groupId ||
+        query.parentThreadId ||
+        query.sourceThreadId ||
+        query.originKind ||
+        query.originPluginId ||
+        query.hasParent !== undefined
+          ? []
+          : readableThreadScope(deps.db, principal).sharedThreadIds,
       ...(query.environmentId ? { environmentId: query.environmentId } : {}),
       ...(query.hostId ? { hostId: query.hostId } : {}),
       ...(query.parentThreadId ? { parentThreadId: query.parentThreadId } : {}),
@@ -418,12 +467,15 @@ export function registerThreadBaseRoutes(
     });
 
     return context.json(
-      toThreadListEntryResponses(deps, { threads }) satisfies ThreadListEntry[],
+      toThreadListEntryResponses(deps, { threads }).map((entry) =>
+        projectThreadListEntryForPrincipal(deps.db, principal, entry),
+      ) satisfies ThreadListEntry[],
     );
   });
 
   get(routes.search, async (context, query) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
+    const scope = readableThreadScope(deps.db, principal);
     const searchQuery = query.query.trim();
 
     if (countNonWhitespaceChars(searchQuery) < 2) {
@@ -434,29 +486,62 @@ export function registerThreadBaseRoutes(
       );
     }
 
+    const limit = parseSearchLimitPerGroup(query.limitPerGroup);
+
     const matches = await findThreadSearchMatchesInWorker(deps.db, {
       query: searchQuery,
-      limitPerGroup: parseSearchLimitPerGroup(query.limitPerGroup),
-      ownerUserId,
+      limitPerGroup: limit,
+      ownerUserId: principal.userId,
       signal: context.req.raw.signal,
     });
 
+    if (
+      JSON.stringify(scope) !==
+        JSON.stringify(readableThreadScope(deps.db, principal)) ||
+      [...matches.active.threads, ...matches.archived.threads].some(
+        ({ threadId }) =>
+          getThread(deps.db, threadId)?.ownerUserId !== principal.userId,
+      )
+    ) {
+      throw new ApiError(
+        409,
+        "access_changed",
+        "Access changed while searching. Try again.",
+      );
+    }
+
     return context.json(
-      buildThreadSearchResponse(
-        deps,
-        hydrateThreadSearchMatches(deps.db, matches),
-      ) satisfies ThreadSearchResponse,
+      buildThreadSearchResponse(deps, {
+        ...mergeSharedThreadSearch(
+          deps.db,
+          principal,
+          searchQuery,
+          limit,
+          hydrateThreadSearchMatches(deps.db, matches),
+        ),
+        principal,
+      }) satisfies ThreadSearchResponse,
     );
   });
 
   post(routes.resolveMentions, (context, payload) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
+    const scope = readableThreadScope(deps.db, principal);
     const uniqueThreadIds = [...new Set(payload.threadIds)];
 
     const rowsById = new Map(
-      listThreadMentionRowsByIds(deps.db, uniqueThreadIds, ownerUserId).map(
-        (thread) => [thread.id, thread],
-      ),
+      listThreadMentionRowsByIds(deps.db, uniqueThreadIds)
+        .filter((thread) => {
+          const row = getThread(deps.db, thread.id);
+
+          return (
+            row?.ownerUserId === principal.userId ||
+            (row?.visibility === "visible" &&
+              row.pluginHome === false &&
+              scope.sharedThreadIds.includes(thread.id))
+          );
+        })
+        .map((thread) => [thread.id, thread]),
     );
 
     const resolved = uniqueThreadIds.flatMap((threadId) => {
@@ -611,13 +696,32 @@ export function registerThreadBaseRoutes(
   });
 
   patch(routes.update, async (context, payload) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
+    const ownerUserId = principal.userId;
+    const titleOnly = "title" in payload && Object.keys(payload).length === 1;
 
     const thread = requirePublicThread(
       deps.db,
       context.req.param("id"),
-      ownerUserId,
+      titleOnly ? { principal, action: "edit" } : ownerUserId,
     );
+
+    if (thread.ownerUserId !== ownerUserId) {
+      const updated = updateThread(deps.db, deps.hub, thread.id, {
+        title: payload.title,
+      });
+
+      if (!updated)
+        throw new ApiError(404, "thread_not_found", "Thread not found");
+
+      return context.json(
+        buildThreadResponse(deps, {
+          thread: updated,
+          principal,
+          includes: new Set(),
+        }),
+      );
+    }
 
     if (payload.experimental_titleIfUntitled) {
       if (context.req.raw.signal.aborted) {

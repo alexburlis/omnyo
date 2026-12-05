@@ -11,6 +11,8 @@ import {
   deleteMachineEnvironmentVariable,
 } from "../services/machines/environment-storage.js";
 import { createHash } from "node:crypto";
+import { listSharedThreadAttachments } from "../services/threads/shared-thread-attachments.js";
+import { createRawFileHeaders } from "../services/hosts/raw-file-headers.js";
 import {
   APP_SURFACE_HEADER_NAME,
   BOOT_COMPACT_HEADER_NAME,
@@ -114,7 +116,7 @@ import {
   requestProjectDeletionAdvance,
 } from "../services/projects/project-deletion.js";
 import { resolveDefaultWorktreeBaseBranch } from "../services/projects/worktree-base-branch.js";
-import { listProjectPromptHistory } from "../services/prompt-history.js";
+import { listReadableProjectPromptHistory } from "../services/threads/shared-prompt-history.js";
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
   WORKSPACE_PATH_LIST_INCLUDE_HIDDEN,
@@ -710,8 +712,8 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
 
   get(routes.promptHistory, (context, query) => {
     const projectId = context.req.param("id");
-    const ownerUserId = getRequestPrincipal(context).userId;
-    requirePublicProject(deps.db, projectId, ownerUserId);
+    const principal = getRequestPrincipal(context);
+    requirePublicProject(deps.db, projectId, { principal, action: "view" });
 
     const limit = parseBoundedPositiveOptionalInteger({
       defaultValue: PROMPT_HISTORY_ENTRY_LIMIT,
@@ -721,10 +723,10 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     });
 
     return context.json(
-      listProjectPromptHistory(deps, {
+      listReadableProjectPromptHistory(deps, {
         projectId,
         limit,
-        ownerUserId,
+        principal,
       }),
     );
   });
@@ -1362,31 +1364,67 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.attachmentContent, async (context, query) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const principal = getRequestPrincipal(context);
     const projectId = context.req.param("id");
-    requirePublicProject(deps.db, projectId, ownerUserId);
 
-    let normalizedPath: string | null = null;
+    const authorize = () => {
+      let normalizedPath: string;
 
-    try {
-      normalizedPath = canonicalProjectAttachmentPath(query.path);
-    } catch {
-      normalizedPath = null;
-    }
+      try {
+        normalizedPath = canonicalProjectAttachmentPath(query.path);
+      } catch {
+        throw new ApiError(404, "not_found", "Attachment not found");
+      }
 
-    if (normalizedPath !== null) {
       const record = getProjectAttachment(deps.db, projectId, normalizedPath);
 
-      if (record !== undefined && record.ownerUserId !== ownerUserId) {
-        throw new ApiError(404, "invalid_request", "Attachment not found");
+      if (query.threadId === undefined) {
+        const project = requirePublicProject(
+          deps.db,
+          projectId,
+          principal.userId,
+        );
+
+        if (
+          record === undefined
+            ? project.ownerUserId !== principal.userId
+            : record.ownerUserId !== principal.userId
+        )
+          throw new ApiError(404, "not_found", "Attachment not found");
+
+        return normalizedPath;
       }
-    }
+
+      const attachment = listSharedThreadAttachments(
+        deps.db,
+        principal,
+        query.threadId,
+      ).find(
+        (candidate) =>
+          candidate.projectId === projectId &&
+          candidate.path === normalizedPath,
+      );
+
+      if (attachment === undefined)
+        throw new ApiError(404, "not_found", "Attachment not found");
+
+      return attachment.path;
+    };
+
+    const storedPath = authorize();
+
+    const cacheControl =
+      query.threadId === undefined
+        ? ATTACHMENT_CONTENT_CACHE_CONTROL
+        : "private, no-store";
 
     const metadata = await readAttachmentMetadata(
       deps.config.dataDir,
       projectId,
-      query.path,
+      storedPath,
     );
+
+    authorize();
 
     const thumbnailWidth =
       query.thumbnailWidth === undefined ? null : Number(query.thumbnailWidth);
@@ -1411,7 +1449,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       return new Response(null, {
         status: 304,
         headers: {
-          "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+          "cache-control": cacheControl,
           etag: thumbnailEtag,
         },
       });
@@ -1421,7 +1459,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       return new Response(null, {
         status: 304,
         headers: {
-          "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+          "cache-control": cacheControl,
           etag: metadata.etag,
         },
       });
@@ -1440,6 +1478,8 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
             },
           );
 
+    authorize();
+
     const responseEtag =
       thumbnail !== null && thumbnailEtag !== null
         ? thumbnailEtag
@@ -1451,12 +1491,19 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
         : (metadata.mimeType ?? "application/octet-stream");
 
     const headers = new Headers({
-      "cache-control": ATTACHMENT_CONTENT_CACHE_CONTROL,
+      "cache-control": cacheControl,
       "content-type": responseMimeType,
       etag: responseEtag,
     });
 
+    if (query.threadId !== undefined) {
+      createRawFileHeaders({ mimeType: responseMimeType }).forEach(
+        (value, key) => headers.set(key, value),
+      );
+    }
+
     const content = thumbnail?.content ?? (await readAttachmentBytes(metadata));
+    authorize();
     headers.set("content-length", String(content.byteLength));
 
     return new Response(new Uint8Array(content), {

@@ -147,7 +147,11 @@ export function registerThreadInteractionRoutes(
   });
 
   post(routes.cancelInteraction, (context) => {
-    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
 
     return context.json(
       deps.pendingInteractions.cancelPluginInteraction({

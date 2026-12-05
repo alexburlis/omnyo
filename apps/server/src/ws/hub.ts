@@ -32,6 +32,8 @@ import type {
 import {
   pluginSignalSchema,
   serverMessageSchema,
+  sharingRevokedSignalSchema,
+  threadCommentsChangedSignalSchema,
   terminalServerMessageSchema,
   threadOpenSignalSchema,
   threadPaneActionSignalSchema,
@@ -307,13 +309,27 @@ export class NotificationHub implements DbNotifier {
     | ((principal: RequestPrincipal, kind: ResourceKind, id: string) => boolean)
     | null = null;
 
+  private threadOwnerResolver?: (id: string) => string | undefined;
+  private onResourceUnsubscribed?: (
+    socket: HubSocket,
+    target: RealtimeSubscriptionTarget,
+  ) => void;
+
+  setResourceUnsubscribeListener(
+    listener: (socket: HubSocket, target: RealtimeSubscriptionTarget) => void,
+  ): void {
+    this.onResourceUnsubscribed = listener;
+  }
+
   setResourceAccessResolver(
     resolver: (
       principal: RequestPrincipal,
       kind: ResourceKind,
       id: string,
     ) => boolean,
+    resolveThreadOwner?: (id: string) => string | undefined,
   ): void {
+    this.threadOwnerResolver = resolveThreadOwner;
     this.resourceAccessResolver = resolver;
   }
 
@@ -844,6 +860,80 @@ export class NotificationHub implements DbNotifier {
     }
 
     this.terminalSocketSendQueues.delete(socket);
+  }
+
+  evictResourceSubscribers(kind: ResourceKind, id: string): void {
+    const targets = {
+      thread: { kind: "thread-detail", threadId: id },
+      project: { kind: "project-detail", projectId: id },
+      host: { kind: "host-detail", hostId: id },
+      environment: { kind: "environment-detail", environmentId: id },
+    } satisfies Record<ResourceKind, RealtimeSubscriptionTarget>;
+
+    const target = targets[kind];
+    const sockets = this.clientSocketsByKey.get(subscriptionKey(target));
+
+    if (!sockets) return;
+
+    const payload = JSON.stringify(
+      sharingRevokedSignalSchema.parse({
+        type: "plugin-signal",
+        pluginId: "thread-sharing",
+        channel: "access-revoked",
+        payload: { resourceKind: kind, resourceId: id },
+      }),
+    );
+
+    for (const socket of [...sockets]) {
+      if (
+        this.socketMatchesAudience(socket, {
+          kind: "resource",
+          resourceKind: kind,
+          resourceId: id,
+        })
+      )
+        continue;
+      this.unsubscribe(socket, target);
+      this.onResourceUnsubscribed?.(socket, target);
+
+      if (
+        this.sendClientPayload(socket, payload) &&
+        this.clientKeysBySocket.get(socket)?.size === 0
+      ) {
+        this.unregisterClient(socket);
+
+        try {
+          socket.close(4003, "resource_access_revoked");
+        } catch {}
+      }
+    }
+  }
+
+  notifyThreadCommentsChanged(threadId: string): void {
+    const payload = JSON.stringify(
+      threadCommentsChangedSignalSchema.parse({
+        type: "plugin-signal",
+        pluginId: "thread-sharing",
+        channel: "comments-changed",
+        payload: { threadId },
+      }),
+    );
+
+    const sockets = this.clientSocketsByKey.get(
+      subscriptionKey({ kind: "thread-detail", threadId }),
+    );
+
+    for (const socket of sockets ?? []) {
+      if (
+        this.socketMatchesAudience(socket, {
+          kind: "resource",
+          resourceKind: "thread",
+          resourceId: threadId,
+        })
+      ) {
+        this.sendClientPayload(socket, payload);
+      }
+    }
   }
 
   subscribe(socket: HubSocket, target: RealtimeSubscriptionTarget): void {
@@ -1761,7 +1851,7 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyThreadListOnlySockets(threadId, payload, audience);
+    this.notifyThreadListOnlySockets(threadId, payload, audience, message);
 
     const timeout = setTimeout(() => {
       this.flushPendingThreadListEventsAppended(threadId);
@@ -1815,13 +1905,19 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyThreadListOnlySockets(threadId, payload, pending.audience);
+    this.notifyThreadListOnlySockets(
+      threadId,
+      payload,
+      pending.audience,
+      message,
+    );
   }
 
   private notifyThreadListOnlySockets(
     threadId: string,
     payload: string,
     audience: NotificationAudience,
+    message: ThreadChangedMessage,
   ): void {
     const listSockets = this.clientSocketsByKey.get(
       subscriptionKey({ kind: "thread-list" }),
@@ -1842,7 +1938,7 @@ export class NotificationHub implements DbNotifier {
         continue;
       }
 
-      this.sendClientPayload(socket, payload);
+      this.notifyClientsByKeySet([socket], payload, message);
     }
   }
 
@@ -1896,6 +1992,25 @@ export class NotificationHub implements DbNotifier {
         message?.entity === "thread" ? message.metadata?.listEntry : undefined;
 
       const principal = this.clientPrincipalsBySocket.get(socket);
+
+      if (
+        message?.entity === "thread" &&
+        message.metadata &&
+        principal &&
+        this.threadOwnerResolver &&
+        this.threadOwnerResolver(message.id) !== principal.userId
+      ) {
+        this.sendClientPayload(
+          socket,
+          JSON.stringify({
+            type: "changed",
+            entity: "thread",
+            id: message.id,
+            changes: message.changes,
+          }),
+        );
+        continue;
+      }
 
       if (
         message?.entity === "thread" &&

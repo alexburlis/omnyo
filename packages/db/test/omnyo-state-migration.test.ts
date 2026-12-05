@@ -339,6 +339,7 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "native_thread_imports",
         "submission_receipts",
         "team_members",
+        "thread_comments",
         "thread_groups",
         "user_preferences",
         "user_ui_preferences",
@@ -398,6 +399,11 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "team_members_role_idx",
         type: "index",
         tableName: "team_members",
+      },
+      {
+        name: "thread_comments_thread_created_idx",
+        type: "index",
+        tableName: "thread_comments",
       },
       {
         name: "thread_groups_owner_idx",

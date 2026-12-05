@@ -1,3 +1,5 @@
+import type { ThreadAttachmentsResponse } from "../api/thread-attachments.js";
+import { continueThreadInOwnChatRequestSchema } from "../thread-continue.js";
 import { z } from "zod";
 import {
   publishThreadWorkSchema,
@@ -225,6 +227,11 @@ export const threadGroupsRoutes = {
 };
 
 export const threadsRoutes = {
+  continueInOwnChat: postRoute(
+    "/threads/:id/continue-in-my-own-chat",
+    jsonRequest(continueThreadInOwnChatRequestSchema),
+    jsonResponse<ThreadResponse>({ status: 201 }),
+  ),
   list: getRoute(
     "/threads",
     optionalQueryRequest(threadListQuerySchema),
@@ -581,6 +588,10 @@ export const threadsRoutes = {
   storageLocation: getRoute(
     "/threads/:id/thread-storage/location",
     jsonResponse<ThreadStorageLocationResponse>(),
+  ),
+  attachments: getRoute(
+    "/threads/:id/attachments",
+    jsonResponse<ThreadAttachmentsResponse>(),
   ),
   storageFile: getRoute(
     "/threads/:id/thread-storage/files/:filePath{.+}",

@@ -92,6 +92,9 @@ export class WatchInterestCoordinator {
   >();
 
   constructor(private readonly deps: WatchInterestCoordinatorDeps) {
+    this.deps.hub.setResourceUnsubscribeListener((socket, target) =>
+      this.unsubscribe(socket, target),
+    );
     this.deps.hub.onChangedMessage((message) => {
       this.refreshWatchSetsForChangedMessage(message);
     });

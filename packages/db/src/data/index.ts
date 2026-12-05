@@ -145,6 +145,7 @@ export {
   listThreadAncestors,
   listThreadDescendants,
   findThreadSearchMatches,
+  findThreadSearchCandidateIds,
   hydrateThreadSearchMatches,
   searchThreadsWithPendingInteractionState,
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
@@ -689,6 +690,7 @@ export {
   getResourceGrant,
   updateResourceGrantPermission,
   listActiveResourceGrants,
+  listResourceGrants,
   listResourceGrantsForSubject,
   revokeResourceGrant,
   revokeResourceGrantsForSubject,
@@ -704,3 +706,5 @@ export { appendAuditEvent, listAuditEvents } from "./audit-events.js";
 export type { AuditEventRow, AppendAuditEventInput } from "./audit-events.js";
 
 export { getMembershipGeneration } from "./team.js";
+
+export * from "./thread-comments.js";

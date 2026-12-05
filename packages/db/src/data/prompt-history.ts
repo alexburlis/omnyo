@@ -7,7 +7,7 @@ import {
   type PromptInput,
 } from "@omnyo/domain";
 import { prepareCachedQuery, type DbQueryConnection } from "../connection.js";
-import { promptHistoryEntries, threads } from "../schema.js";
+import { promptHistoryEntries, threads, projects } from "../schema.js";
 import { createPromptHistoryEntryId } from "../ids.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 
@@ -117,11 +117,16 @@ export function listStoredProjectPromptHistoryRows(
     .select(storedPromptHistoryEntryColumns)
     .from(promptHistoryEntries)
     .innerJoin(threads, eq(threads.id, promptHistoryEntries.threadId))
+    .innerJoin(projects, eq(projects.id, threads.projectId))
     .where(
       and(
         eq(promptHistoryEntries.projectId, args.projectId),
         eq(promptHistoryEntries.scope, "project"),
         isNull(threads.deletedAt),
+        isNull(projects.deletedAt),
+        args.ownerUserId !== undefined
+          ? eq(threads.ownerUserId, args.ownerUserId)
+          : undefined,
         args.ownerUserId !== undefined
           ? eq(promptHistoryEntries.ownerUserId, args.ownerUserId)
           : undefined,
@@ -175,9 +180,13 @@ export function listPromptHistoryPage(
   return db
     .select(storedPromptHistoryEntryColumns)
     .from(promptHistoryEntries)
+    .innerJoin(threads, eq(threads.id, promptHistoryEntries.threadId))
     .where(
       and(
         promptHistoryEntryWithinSizeLimit,
+        args.ownerUserId !== undefined
+          ? eq(threads.ownerUserId, args.ownerUserId)
+          : undefined,
         args.ownerUserId !== undefined
           ? eq(promptHistoryEntries.ownerUserId, args.ownerUserId)
           : undefined,

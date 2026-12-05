@@ -12,10 +12,8 @@ import {
 import { ApiError } from "../errors.js";
 import { getRequestPrincipal } from "../request-context.js";
 import { parseBoundedPositiveOptionalInteger } from "../services/lib/validation.js";
-import {
-  decodePromptHistoryCursor,
-  listPromptHistory,
-} from "../services/prompt-history.js";
+import { decodePromptHistoryCursor } from "../services/prompt-history.js";
+import { listReadablePromptHistory } from "../services/threads/shared-prompt-history.js";
 import type { AppDeps } from "../types.js";
 
 export function registerPromptHistoryRoutes(app: Hono, deps: AppDeps): void {
@@ -47,10 +45,10 @@ export function registerPromptHistoryRoutes(app: Hono, deps: AppDeps): void {
     }
 
     return context.json(
-      listPromptHistory(deps, {
+      listReadablePromptHistory(deps, {
         before,
         limit,
-        ownerUserId: getRequestPrincipal(context).userId,
+        principal: getRequestPrincipal(context),
       }),
     );
   });

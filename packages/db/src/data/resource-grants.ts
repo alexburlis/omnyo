@@ -179,3 +179,21 @@ export function listResourceGrantsForSubject(
     .orderBy(asc(resourceGrants.createdAt), asc(resourceGrants.id))
     .all();
 }
+
+export function listResourceGrants(
+  db: GrantConnection,
+  input: { resourceKind: string; resourceId: string; includeRevoked?: boolean },
+): ResourceGrantRow[] {
+  return db
+    .select()
+    .from(resourceGrants)
+    .where(
+      and(
+        eq(resourceGrants.resourceKind, input.resourceKind),
+        eq(resourceGrants.resourceId, input.resourceId),
+        input.includeRevoked ? undefined : isNull(resourceGrants.revokedAt),
+      ),
+    )
+    .orderBy(asc(resourceGrants.createdAt), asc(resourceGrants.id))
+    .all();
+}

@@ -1764,6 +1764,40 @@ export const managedPreviews = sqliteTable(
   ],
 );
 
+export const threadComments = sqliteTable(
+  "thread_comments",
+  {
+    kind: text("kind", { enum: ["comment", "reply"] })
+      .notNull()
+      .default("comment"),
+    id: text("id").primaryKey(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    authorUserId: text("author_user_id").notNull(),
+    anchorMessageId: text("anchor_message_id"),
+    body: text("body").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    index("thread_comments_thread_created_idx").on(
+      table.threadId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      "thread_comments_kind_check",
+      sql`${table.kind} IN ('comment', 'reply')`,
+    ),
+    check(
+      "thread_comments_body_check",
+      sql`length(trim(${table.body})) > 0 AND length(${table.body}) <= 20000`,
+    ),
+  ],
+);
+
 export const teamMembers = sqliteTable(
   "team_members",
   {

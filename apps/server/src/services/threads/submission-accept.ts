@@ -74,7 +74,10 @@ export function readSubmissionContract(
   };
 }
 
-function submissionActorKey(actor: InboxActor, ownerUserId?: string): string {
+export function submissionActorKey(
+  actor: InboxActor,
+  ownerUserId?: string,
+): string {
   const userPrefix =
     ownerUserId === undefined || ownerUserId === LOCAL_OWNER_USER_ID
       ? ""

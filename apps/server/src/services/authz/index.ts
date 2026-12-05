@@ -5,6 +5,7 @@ import {
   getProject,
   getTeamMember,
   getThread,
+  LOCAL_OWNER_USER_ID,
   listActiveResourceGrants,
   listResourceGrantsForSubject,
   type DbConnection,
@@ -49,7 +50,7 @@ export type EntityAccess =
   | string
   | Pick<ResourceAccessRequest, "principal" | "action">;
 
-function resolveResource(
+export function resolveResource(
   db: DbConnection,
   input: ResourceAccessRequest,
 ): ResourceIdentity | null {
@@ -99,6 +100,19 @@ function resolveResource(
   }
 }
 
+function currentMembershipGeneration(
+  db: DbConnection,
+  principal: RequestPrincipal,
+): number | null {
+  const member = getTeamMember(db, principal.userId);
+
+  if (member) return member.membershipGeneration;
+
+  return principal.role === "owner" && principal.userId === LOCAL_OWNER_USER_ID
+    ? 0
+    : null;
+}
+
 export function resourceAccessAllowed(
   db: DbConnection,
   input: ResourceAccessRequest,
@@ -118,8 +132,7 @@ export function resourceAccessAllowed(
   )
     return true;
 
-  const member = getTeamMember(db, input.principal.userId);
-  const membershipGeneration = member?.membershipGeneration ?? null;
+  const membershipGeneration = currentMembershipGeneration(db, input.principal);
 
   const grants =
     membershipGeneration === null
@@ -154,15 +167,15 @@ export function listGrantedResourceIds(
   db: DbConnection,
   input: Pick<ResourceAccessRequest, "principal" | "kind" | "action">,
 ): string[] {
-  const member = getTeamMember(db, input.principal.userId);
+  const membershipGeneration = currentMembershipGeneration(db, input.principal);
 
-  if (!member) return [];
+  if (membershipGeneration === null) return [];
 
   const grants = [
     ...listResourceGrantsForSubject(db, {
       subjectType: "user",
-      subjectId: member.userId,
-      membershipGeneration: member.membershipGeneration,
+      subjectId: input.principal.userId,
+      membershipGeneration,
       resourceKind: input.kind,
     }),
     ...listResourceGrantsForSubject(db, {
@@ -186,7 +199,7 @@ export function listGrantedResourceIds(
               ownerUserId: null,
             },
             grants: [grant],
-            membershipGeneration: member.membershipGeneration,
+            membershipGeneration,
           }),
         )
         .map((grant) => grant.resourceId),

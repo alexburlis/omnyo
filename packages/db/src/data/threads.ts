@@ -278,10 +278,7 @@ function upsertThreadSearchSegment(
     return;
   }
 
-  const updated = prepareCachedQuery(
-    db,
-    prepareUpdateThreadSearchSegment,
-  ).run({
+  const updated = prepareCachedQuery(db, prepareUpdateThreadSearchSegment).run({
     id: args.id,
     sourceKind: args.sourceKind,
     sourceKey: args.sourceKey,
@@ -604,6 +601,7 @@ export function listThreadMentionRowsByIds(
 }
 
 export interface ListThreadsOptions {
+  sharedThreadIds?: readonly string[];
   projectId?: string;
   ownerUserId?: string;
   environmentId?: string;
@@ -908,6 +906,7 @@ interface ListThreadsShape {
   hasOriginKind: boolean;
   hasOriginPluginId: boolean;
   hasOwnerUserId: boolean;
+  hasSharedThreadIds: boolean;
   hasParent: "any" | "yes" | "no";
   hasParentThreadId: boolean;
   hasProjectId: boolean;
@@ -934,6 +933,7 @@ function listThreadsShape(
     | "originKind"
     | "originPluginId"
     | "ownerUserId"
+    | "sharedThreadIds"
     | "hasParent"
     | "parentThreadId"
     | "projectId"
@@ -959,6 +959,7 @@ function listThreadsShape(
     hasOriginKind: Boolean(options.originKind),
     hasOriginPluginId: Boolean(options.originPluginId),
     hasOwnerUserId: options.ownerUserId !== undefined,
+    hasSharedThreadIds: (options.sharedThreadIds?.length ?? 0) > 0,
     hasParent:
       options.hasParent === true
         ? "yes"
@@ -994,7 +995,15 @@ function buildListThreadsFilters(shape: ListThreadsShape) {
       ? eq(threads.projectId, placeholder("projectId"))
       : undefined,
     shape.hasOwnerUserId
-      ? eq(threads.ownerUserId, placeholder("ownerUserId"))
+      ? or(
+          eq(threads.ownerUserId, placeholder("ownerUserId")),
+          shape.hasSharedThreadIds
+            ? and(
+                listedThread(),
+                sql`${threads.id} IN (SELECT value FROM json_each(${placeholder("sharedThreadIds")}))`,
+              )
+            : undefined,
+        )
       : undefined,
     shape.hasEnvironmentId
       ? eq(threads.environmentId, placeholder("environmentId"))
@@ -1011,6 +1020,7 @@ function buildListThreadsFilters(shape: ListThreadsShape) {
     shape.unsectioned ? isNull(threads.sectionId) : undefined,
     shape.hasGroupId ? eq(threads.groupId, placeholder("groupId")) : undefined,
     nonDeletedThreads(),
+    sql`EXISTS (SELECT 1 FROM projects WHERE projects.id = ${threads.projectId} AND projects.deleted_at IS NULL)`,
     shape.includeHidden
       ? undefined
       : shape.includePluginHome
@@ -1475,6 +1485,7 @@ function listThreadSearchMatchRows(
         AND threads.visibility = 'visible'
         AND threads.plugin_home = 0
         ${args.ownerUserId !== undefined ? sql`AND threads.owner_user_id = ${args.ownerUserId}` : sql``}
+        AND EXISTS (SELECT 1 FROM projects WHERE projects.id = threads.project_id AND projects.deleted_at IS NULL)
         ${everyTokenThreadFilter}
     ),
     ordered_threads AS (
@@ -1654,6 +1665,29 @@ function hydrateThreadSearchMatchGroup(
   return { total: group.total, results };
 }
 
+export function findThreadSearchCandidateIds(
+  db: DbConnection,
+  args: { query: string; threadIds: readonly string[] },
+): string[] {
+  if (args.threadIds.length === 0) return [];
+
+  const query = buildThreadSearchAnyTokenMatchQuery(
+    listThreadSearchTokenMatchQueries(listThreadSearchQueryTokens(args.query)),
+  );
+
+  if (query === null) return [];
+
+  return db
+    .all<{ threadId: string }>(sql`
+    SELECT DISTINCT segments.thread_id AS threadId
+    FROM thread_search_segments_fts
+    JOIN thread_search_segments AS segments ON segments.rowid = thread_search_segments_fts.rowid
+    WHERE thread_search_segments_fts MATCH ${query}
+      AND segments.thread_id IN (SELECT value FROM json_each(${JSON.stringify(args.threadIds)}))
+  `)
+    .map((row) => row.threadId);
+}
+
 export function findThreadSearchMatches(
   db: DbConnection,
   args: SearchThreadsWithPendingInteractionStateArgs,
@@ -1716,6 +1750,7 @@ export function searchThreadsWithPendingInteractionState(
 export type CountThreadsGroupBy = "host" | "provider" | "project";
 
 export interface CountThreadsOptions {
+  sharedThreadIds?: readonly string[];
   status?: ThreadStatus;
   hostId?: string;
   providerId?: string;
@@ -1745,6 +1780,7 @@ interface CountThreadsShape {
   groupBy: CountThreadsGroupBy | "none";
   hasHostId: boolean;
   hasOwnerUserId: boolean;
+  hasSharedThreadIds: boolean;
   hasProjectId: boolean;
   hasProviderId: boolean;
   hasStatus: boolean;
@@ -1758,6 +1794,7 @@ function countThreadsShapeKey(shape: CountThreadsShape): string {
     shape.groupBy,
     shape.hasHostId,
     shape.hasOwnerUserId,
+    shape.hasSharedThreadIds,
     shape.hasProjectId,
     shape.hasProviderId,
     shape.hasStatus,
@@ -1770,6 +1807,7 @@ function countThreadsShapeKey(shape: CountThreadsShape): string {
 function countThreadsFilters(shape: CountThreadsShape) {
   return and(
     nonDeletedThreads(),
+    sql`EXISTS (SELECT 1 FROM projects WHERE projects.id = ${threads.projectId} AND projects.deleted_at IS NULL)`,
     shape.includeArchived ? undefined : isNull(threads.archivedAt),
     shape.includeHidden ? undefined : listedThread(),
     shape.hasStatus ? eq(threads.status, placeholder("status")) : undefined,
@@ -1780,7 +1818,15 @@ function countThreadsFilters(shape: CountThreadsShape) {
       ? eq(threads.projectId, placeholder("projectId"))
       : undefined,
     shape.hasOwnerUserId
-      ? eq(threads.ownerUserId, placeholder("ownerUserId"))
+      ? or(
+          eq(threads.ownerUserId, placeholder("ownerUserId")),
+          shape.hasSharedThreadIds
+            ? and(
+                listedThread(),
+                sql`${threads.id} IN (SELECT value FROM json_each(${placeholder("sharedThreadIds")}))`,
+              )
+            : undefined,
+        )
       : undefined,
     shape.parent === "root"
       ? isNull(threads.parentThreadId)
@@ -1842,6 +1888,7 @@ export function countThreads(
     groupBy: options.groupBy ?? "none",
     hasHostId: options.hostId !== undefined,
     hasOwnerUserId: options.ownerUserId !== undefined,
+    hasSharedThreadIds: (options.sharedThreadIds?.length ?? 0) > 0,
     hasProjectId: options.projectId !== undefined,
     hasProviderId: options.providerId !== undefined,
     hasStatus: options.status !== undefined,
@@ -1853,6 +1900,7 @@ export function countThreads(
   const values = {
     hostId: options.hostId,
     ownerUserId: options.ownerUserId,
+    sharedThreadIds: JSON.stringify(options.sharedThreadIds ?? []),
     parentThreadId:
       options.parent?.kind === "id" ? options.parent.parentThreadId : undefined,
     projectId: options.projectId,
@@ -2338,6 +2386,7 @@ export function listThreadsWithPendingInteractionState(
     originKind: options.originKind,
     originPluginId: options.originPluginId,
     ownerUserId: options.ownerUserId,
+    sharedThreadIds: JSON.stringify(options.sharedThreadIds ?? []),
     parentThreadId: options.parentThreadId,
     projectId: options.projectId,
     sectionId: options.sectionId,

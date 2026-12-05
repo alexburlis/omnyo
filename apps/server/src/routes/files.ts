@@ -12,7 +12,10 @@ import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
-import { getRequestPrincipal } from "../request-context.js";
+import {
+  getRequestPrincipal,
+  type RequestPrincipal,
+} from "../request-context.js";
 import type { AppDeps } from "../types.js";
 import type { HostDaemonRpcCommand } from "@omnyo/host-daemon-contract";
 import {
@@ -488,6 +491,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(404, "not_found", "File preview expired", false);
     }
 
+    assertUsableHostId(deps, { hostId: lease.hostId, ownerUserId });
+
     return serveRootedFile(
       deps,
       context.req.raw,
@@ -587,14 +592,14 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     projectId: string,
     hostId: string | undefined,
     filePath: string,
-    ownerUserId: string,
+    principal: RequestPrincipal,
     thumbnail: ThumbnailRequest | null,
   ): Promise<Response> => {
-    requirePublicProject(deps.db, projectId, ownerUserId);
+    requirePublicProject(deps.db, projectId, { principal, action: "view" });
 
     const target = resolveProjectWorkspaceTarget(deps, {
       projectId,
-      ownerUserId,
+      ownerUserId: principal.userId,
       ...(hostId !== undefined ? { hostId } : {}),
     });
 
@@ -613,7 +618,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.param("id"),
       undefined,
       context.req.param("filePath"),
-      getRequestPrincipal(context).userId,
+      getRequestPrincipal(context),
       parseThumbnailRequest(query),
     ),
   );
@@ -624,7 +629,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       context.req.param("id"),
       context.req.param("hostId"),
       context.req.param("filePath"),
-      getRequestPrincipal(context).userId,
+      getRequestPrincipal(context),
       parseThumbnailRequest(query),
     ),
   );

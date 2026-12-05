@@ -1,3 +1,4 @@
+import { afterEach } from "vitest";
 import { createProject } from "@omnyo/db";
 import { describe, expect, it, vi } from "vitest";
 import { initDb } from "../../src/db.js";
@@ -7,8 +8,21 @@ import {
 } from "../../src/ws/client-protocol.js";
 import { NotificationHub } from "../../src/ws/hub.js";
 import { audienceForUser, OWNER_AUDIENCE } from "../../src/ws/audience.js";
-import { seedThread, seedHost } from "../helpers/seed.js";
+import { seedThread, seedHost, seedThreadFixture } from "../helpers/seed.js";
 import { createMockHubSocket } from "../helpers/mock-hub-socket.js";
+
+function createDetailFixture(hub: NotificationHub) {
+  const db = initDb(":memory:");
+  afterEachCleanup.push(() => db.$client.close());
+
+  return { db, ...seedThreadFixture({ deps: { db, hub } }) };
+}
+
+const afterEachCleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const close of afterEachCleanup.splice(0)) close();
+});
 
 function createProtocolDeps(hub: NotificationHub) {
   return {
@@ -75,7 +89,8 @@ describe("client websocket protocol", () => {
 
   it("subscribes valid client messages parsed through the shared schema", () => {
     const hub = new NotificationHub();
-    const deps = createProtocolDeps(hub);
+    const { db, thread } = createDetailFixture(hub);
+    const deps = { ...createProtocolDeps(hub), db };
     const socket = createMockHubSocket();
 
     onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
@@ -84,17 +99,17 @@ describe("client websocket protocol", () => {
       socket,
       JSON.stringify({
         type: "subscribe",
-        target: { kind: "thread-detail", threadId: "thread-1" },
+        target: { kind: "thread-detail", threadId: thread.id },
       }),
     );
-    hub.notifyThread("thread-1", ["events-appended"], OWNER_AUDIENCE);
+    hub.notifyThread(thread.id, ["events-appended"], OWNER_AUDIENCE);
 
     expect(socket.closed).toHaveLength(0);
     expect(socket.messages).toHaveLength(1);
     expect(JSON.parse(socket.messages[0])).toMatchObject({
       type: "changed",
       entity: "thread",
-      id: "thread-1",
+      id: thread.id,
       changes: ["events-appended"],
     });
   });
@@ -197,7 +212,8 @@ describe("client websocket protocol", () => {
 
   it("updates watch interests from subscribe and unsubscribe messages", () => {
     const hub = new NotificationHub();
-    const deps = createProtocolDeps(hub);
+    const { db, environment } = createDetailFixture(hub);
+    const deps = { ...createProtocolDeps(hub), db };
     const socket = createMockHubSocket();
 
     onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
@@ -206,7 +222,7 @@ describe("client websocket protocol", () => {
       socket,
       JSON.stringify({
         type: "subscribe",
-        target: { kind: "environment-detail", environmentId: "env-1" },
+        target: { kind: "environment-detail", environmentId: environment.id },
       }),
     );
     onClientSocketMessage(
@@ -214,17 +230,17 @@ describe("client websocket protocol", () => {
       socket,
       JSON.stringify({
         type: "unsubscribe",
-        target: { kind: "environment-detail", environmentId: "env-1" },
+        target: { kind: "environment-detail", environmentId: environment.id },
       }),
     );
 
     expect(deps.watchInterests.subscribe).toHaveBeenCalledWith(socket, {
       kind: "environment-detail",
-      environmentId: "env-1",
+      environmentId: environment.id,
     });
     expect(deps.watchInterests.unsubscribe).toHaveBeenCalledWith(socket, {
       kind: "environment-detail",
-      environmentId: "env-1",
+      environmentId: environment.id,
     });
   });
 
@@ -335,6 +351,21 @@ describe("client websocket protocol", () => {
       `UPDATE threads SET owner_user_id = 'usr_bob' WHERE id = '${bobThread.id}'`,
     );
 
+    const ownerSocket = createMockHubSocket();
+    onClientSocketOpen(hub, ownerSocket, {
+      userId: "local-owner",
+      role: "owner",
+    });
+    onClientSocketMessage(
+      deps,
+      ownerSocket,
+      JSON.stringify({
+        type: "subscribe",
+        target: { kind: "thread-detail", threadId: bobThread.id },
+      }),
+    );
+    expect(deps.watchInterests.subscribe).not.toHaveBeenCalled();
+
     const aliceSocket = createMockHubSocket();
     onClientSocketOpen(hub, aliceSocket, {
       userId: "usr_alice",
@@ -397,5 +428,58 @@ describe("client websocket protocol", () => {
         changes: ["events-appended"],
       },
     ]);
+  });
+});
+
+it("evicts only subscriptions that lost read access and releases their watches", () => {
+  const hub = new NotificationHub();
+  let shared = true;
+  hub.setResourceAccessResolver(
+    (principal, kind, id) =>
+      kind === "thread" &&
+      (principal.userId === "author" || id === "other" || shared),
+  );
+  const releaseWatch = vi.fn();
+  hub.setResourceUnsubscribeListener(releaseWatch);
+  const reader = createMockHubSocket();
+  const single = createMockHubSocket();
+  const author = createMockHubSocket();
+  const target = { kind: "thread-detail", threadId: "shared" } as const;
+
+  for (const [socket, userId] of [
+    [reader, "reader"],
+    [single, "reader"],
+    [author, "author"],
+  ] as const) {
+    hub.registerClient(socket, { userId, role: "member" });
+    hub.subscribe(socket, target);
+  }
+
+  hub.subscribe(reader, { kind: "thread-detail", threadId: "other" });
+  hub.notifyThreadCommentsChanged("shared");
+  expect(JSON.parse(reader.messages[0])).toMatchObject({
+    channel: "comments-changed",
+  });
+  shared = false;
+  hub.evictResourceSubscribers("thread", "shared");
+  expect(releaseWatch.mock.calls).toEqual([
+    [reader, target],
+    [single, target],
+  ]);
+  expect(JSON.parse(reader.messages[1])).toMatchObject({
+    channel: "access-revoked",
+    payload: { resourceId: "shared" },
+  });
+  expect(single.closed).toEqual([
+    { code: 4003, reason: "resource_access_revoked" },
+  ]);
+  expect(reader.closed).toEqual([]);
+  shared = true;
+  hub.notifyThreadCommentsChanged("shared");
+  expect(reader.messages).toHaveLength(2);
+  expect(author.messages).toHaveLength(2);
+  hub.notifyThreadCommentsChanged("other");
+  expect(JSON.parse(reader.messages[2])).toMatchObject({
+    payload: { threadId: "other" },
   });
 });
