@@ -26,6 +26,46 @@ const STATUS_DISPLAY = {
   done: "Done",
 };
 
+export function linkWorkPullRequest(
+  store: TasksApiStore,
+  input: {
+    taskId: string;
+    identity: { repo: string; number: number };
+    source: "chat" | "agent" | "manual";
+    threadId: string | null;
+    userId: string;
+    allowOwnerApproval: boolean;
+    at: string;
+  },
+): { pr: WorkPullRequestRecord; created: boolean } {
+  return store.transaction(() => {
+    const { number } = input.identity;
+    const repo = input.identity.repo.toLowerCase();
+
+    const pr = store.work.upsertPullRequest({
+      repo,
+      number,
+      url: `https://github.com/${repo}/pull/${number}`,
+    });
+
+    const created = !store.work.linkedTaskIds(pr.id).includes(input.taskId);
+
+    if (input.allowOwnerApproval) {
+      store.work.approveRepository(repo, "owner_link", input.userId, input.at);
+    }
+
+    store.work.linkPullRequest({
+      taskId: input.taskId,
+      prId: pr.id,
+      source: input.source,
+      threadId: input.threadId,
+      linkedByUserId: input.userId,
+    });
+
+    return { pr, created };
+  });
+}
+
 export function persistChatPullRequest(
   store: TasksApiStore,
   input: { taskId: string; threadId: string; url: string; at: string },
@@ -41,24 +81,16 @@ export function persistChatPullRequest(
     );
 
     if (thread?.ownerUserId !== "local-owner") return null;
-    const repo = parsed.repo.toLowerCase();
 
-    const pr = store.work.upsertPullRequest({
-      repo,
-      number: parsed.number,
-      url: input.url,
-    });
-
-    store.work.approveRepository(repo, "owner_link", "local-owner", input.at);
-    store.work.linkPullRequest({
+    return linkWorkPullRequest(store, {
       taskId: input.taskId,
-      prId: pr.id,
+      identity: parsed,
       source: "chat",
       threadId: input.threadId,
-      linkedByUserId: "local-owner",
-    });
-
-    return pr;
+      userId: "local-owner",
+      allowOwnerApproval: true,
+      at: input.at,
+    }).pr;
   });
 }
 

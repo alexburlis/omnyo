@@ -109,7 +109,7 @@ function formatAttachments(
     .map(
       (attachment) =>
         `- ${attachment.id} · ${attachment.fileName}\n` +
-        `  Fetch with: omnyo tasks attachment get ${attachment.id} --out <path>`,
+        `  Owner CLI: omnyo tasks attachment get ${attachment.id} --out <path>`,
     )
     .join("\n");
 }
@@ -194,7 +194,7 @@ ${formatThreads(store.tasks.listTaskThreads(task.id))}
 
 ## Action contract
 
-You can act on this task with the omnyo tasks CLI. If you begin working on it, first run: omnyo tasks attach ${task.key} (attaches THIS thread so the task shows you as working). Comment substantive updates via omnyo tasks comment ${task.key} --body ... and set status via omnyo tasks update ${task.key} --status ...
+When you begin working on this item, call work_link_chat with taskKey ${task.key}. Call it again when you have a branch or pull request, and use work_get_item for current Work evidence. The workspace owner can comment with omnyo tasks comment ${task.key} --body ... and set status with omnyo tasks update ${task.key} --status ...
 `;
 }
 

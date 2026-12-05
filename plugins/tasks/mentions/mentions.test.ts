@@ -187,15 +187,13 @@ describe("@task mention provider", () => {
       );
       expect(context).toContain("MEN-2 · Verify mention output — Done");
       expect(context).toMatch(/- 01[0-9A-HJKMNP-TV-Z]{24} · acceptance\.md/);
-      expect(context).toContain("Fetch with: omnyo tasks attachment get ");
+      expect(context).toContain("Owner CLI: omnyo tasks attachment get ");
       expect(context).toContain("Sawyer · User");
       expect(context).toContain("thr_worker · Mention worker · Working");
       expect(context).toContain(
-        "You can act on this task with the omnyo tasks CLI.",
+        "The workspace owner can comment with omnyo tasks comment MEN-1",
       );
-      expect(context).toContain(
-        "first run: omnyo tasks attach MEN-1 (attaches THIS thread so the task shows you as working)",
-      );
+      expect(context).toContain("call work_link_chat with taskKey MEN-1");
       expect(context).toContain("omnyo tasks comment MEN-1 --body ...");
       expect(context).toContain("omnyo tasks update MEN-1 --status ...");
     } finally {

@@ -17,6 +17,7 @@ import {
 } from "./deploys";
 import {
   discoverChatPullRequests,
+  linkWorkPullRequest,
   reconcileDerivedStatus,
   refreshPullRequests,
   workPullRequestView,
@@ -256,36 +257,20 @@ export function createWorkServer(
       }
 
       const pullRequest = store.transaction(() => {
-        const canonicalUrl = `https://github.com/${identity.repo}/pull/${identity.number}`;
-
-        const pr = store.work.upsertPullRequest({
-          ...identity,
-          url: canonicalUrl,
-        });
-
-        const alreadyLinked = store.work.linkedTaskIds(pr.id).includes(taskId);
-
-        store.work.linkPullRequest({
+        const { pr, created } = linkWorkPullRequest(store, {
           taskId,
-          prId: pr.id,
+          identity,
           source: "manual",
           threadId: null,
-          linkedByUserId: actor.userId,
+          userId: actor.userId,
+          allowOwnerApproval: actor.role === "owner",
+          at: deps.now().toISOString(),
         });
 
-        if (!alreadyLinked) {
+        if (created) {
           writeSystemComments(store, taskId, actor, [
             `${actor.displayName} linked PR #${pr.number}`,
           ]);
-        }
-
-        if (actor.role === "owner") {
-          store.work.approveRepository(
-            pr.repo,
-            "owner_link",
-            actor.userId,
-            deps.now().toISOString(),
-          );
         }
 
         return workPullRequestView(store, pr);
