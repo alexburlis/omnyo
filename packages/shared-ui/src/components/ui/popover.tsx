@@ -117,7 +117,7 @@ const PopoverContent = React.forwardRef<
             if (!isPointerCoarse) onOpenAutoFocus?.(event);
           }}
           className={cn(
-            "z-50 w-96 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none origin-(--radix-popover-content-transform-origin)",
+            "z-50 w-96 rounded-xl bg-(--material-raised) p-4 text-popover-foreground shadow-(--material-shadow-raised) outline-none origin-(--radix-popover-content-transform-origin)",
             FLOATING_POPOVER_MOTION,
             className,
           )}
