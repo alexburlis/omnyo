@@ -1,4 +1,4 @@
-import { asOwner } from "./caller.ts";
+import { asOwner, ownerAudience } from "./caller.ts";
 import { describeBoard } from "../lib/agent-presentation.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -197,7 +197,7 @@ describe("canvas mode", () => {
     });
   });
 
-  it("resolves conversation context only for an existing conversation node", async () => {
+  it("resolves identical fixed context for a conversation on an existing or missing board", async () => {
     const test = fixture();
     await test.dispatch("thread-1", "pending", true);
     await test.host.harness.callRpc(
@@ -217,8 +217,8 @@ describe("canvas mode", () => {
     expect(await provider?.resolve("thread-1.prompt-one")).toMatchObject({
       context: expect.stringContaining("#canvas-node-MODULE_ID"),
     });
-    await expect(async () => provider?.resolve("thread-1.missing")).rejects.toThrow(
-      "no longer exists",
+    expect(await provider?.resolve("missing-board.prompt-one")).toEqual(
+      await provider?.resolve("thread-1.prompt-one"),
     );
   });
 
@@ -404,7 +404,11 @@ describe("canvas mode", () => {
     await settle();
 
     expect(test.host.harness.realtimeSignals.slice(before)).toEqual([
-      { channel: "canvas.changed", payload: { threadId: "thread-1", revision: 1 } },
+      {
+        channel: "canvas.changed",
+        userIds: ["local-owner"],
+        payload: { threadId: "thread-1", revision: 1 },
+      },
     ]);
 
     await test.host.harness.callRpc(
@@ -470,7 +474,13 @@ describe("canvas mode", () => {
 
   it("publishes a change when Canvas turns on or off", async () => {
     const test = fixture();
-    const signal = { channel: "canvas.changed", payload: { threadId: "thread-1", revision: 0 } };
+
+    const signal = {
+      channel: "canvas.changed",
+      userIds: ["local-owner"],
+      payload: { threadId: "thread-1", revision: 0 },
+    };
+
     const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
     await test.dispatch("thread-1", "idle", true);
@@ -576,13 +586,20 @@ describe("board", () => {
     expect(node?.kind).toBe("image");
     expect(node?.assetId).toMatch(/^[a-f0-9]{64}$/u);
 
-    const response = await test.host.harness.fetchHttp("GET", `/asset?id=${node?.assetId}`);
+    const response = await test.host.harness.fetchHttp(
+      "GET",
+      `/asset?id=${node?.assetId}`,
+      undefined,
+      asOwner,
+    );
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(response.headers.get("content-security-policy")).toContain("sandbox");
     expect(Buffer.from(await response.arrayBuffer()).equals(png)).toBe(true);
-    expect((await test.host.harness.fetchHttp("GET", "/asset?id=../x")).status).toBe(400);
+    expect(
+      (await test.host.harness.fetchHttp("GET", "/asset?id=../x", undefined, asOwner)).status,
+    ).toBe(400);
   });
 
   it("stores wide videos and serves byte ranges for playback", async () => {
@@ -597,26 +614,41 @@ describe("board", () => {
     expect(node).toMatchObject({ kind: "video", wide: true });
 
     const path = `/asset?id=${node?.assetId}`;
-    const whole = await test.host.harness.fetchHttp("GET", path);
+    const whole = await test.host.harness.fetchHttp("GET", path, undefined, asOwner);
 
     expect(whole.headers.get("content-type")).toBe("video/mp4");
     expect(whole.headers.get("accept-ranges")).toBe("bytes");
 
-    const part = await test.host.harness.fetchHttp("GET", path, {
-      headers: { Range: "bytes=4-11" },
-    });
+    const part = await test.host.harness.fetchHttp(
+      "GET",
+      path,
+      {
+        headers: { Range: "bytes=4-11" },
+      },
+      asOwner,
+    );
 
     expect(part.status).toBe(206);
     expect(part.headers.get("content-range")).toBe(`bytes 4-11/${mp4.length}`);
     expect(Buffer.from(await part.arrayBuffer()).toString("ascii")).toBe("ftypisom");
 
-    const tail = await test.host.harness.fetchHttp("GET", path, { headers: { Range: "bytes=-8" } });
+    const tail = await test.host.harness.fetchHttp(
+      "GET",
+      path,
+      { headers: { Range: "bytes=-8" } },
+      asOwner,
+    );
 
     expect(Buffer.from(await tail.arrayBuffer()).equals(mp4.subarray(-8))).toBe(true);
 
-    const beyond = await test.host.harness.fetchHttp("GET", path, {
-      headers: { Range: `bytes=${mp4.length}-` },
-    });
+    const beyond = await test.host.harness.fetchHttp(
+      "GET",
+      path,
+      {
+        headers: { Range: `bytes=${mp4.length}-` },
+      },
+      asOwner,
+    );
 
     expect(beyond.status).toBe(416);
     await expect(test.tool(toolNames.image, { path: "notes.txt" })).rejects.toThrow(/Unsupported/u);
@@ -704,6 +736,7 @@ describe("board", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(test.host.harness.realtimeSignals.at(-1)).toEqual({
       channel: "canvas.changed",
+      userIds: ["local-owner"],
       payload: { threadId: "thread-1", revision: 1 },
     });
     expect(describeBoard(await test.board())).toContain("- s (status, running, 50%) Tests");
@@ -761,7 +794,7 @@ describe("flow composition", () => {
     const saved = await test.board();
     expect(saved?.composition).toEqual(composition);
     expect(saved?.nodes.find((node) => node.id === "chart")?.position).toEqual({ x: 91, y: 43 });
-    const recreated = new CanvasService(test.host.api);
+    const recreated = new CanvasService(test.host.api, ownerAudience);
     expect(recreated.board("thread-1")?.composition).toEqual(composition);
     await test.host.harness.callRpc(
       "board.compose",

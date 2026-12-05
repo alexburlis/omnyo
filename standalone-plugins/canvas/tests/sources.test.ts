@@ -1,3 +1,4 @@
+import { ownerAudience } from "./caller";
 import { sourceMigrations } from "../lib/storage.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
@@ -35,7 +36,7 @@ function fixture(loader?: SourceLoader) {
       "CREATE TABLE canvas_threads(thread_id TEXT PRIMARY KEY,enabled INTEGER); INSERT INTO canvas_threads VALUES('thread',1); CREATE TABLE authored_state(value TEXT); INSERT INTO authored_state VALUES('manual title and layout');",
     );
 
-  return { host, sources: new SourceService(host.api, loader) };
+  return { host, sources: new SourceService(host.api, ownerAudience, loader) };
 }
 
 function source(id = "search"): Extract<SourceInput, { provider: "json" }> {

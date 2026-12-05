@@ -2,6 +2,8 @@
 
 - Keep `contract.ts` the shared tool/RPC boundary. Validate external data once,
   then use typed values internally. Keep the app and server contract aligned.
+- Every RPC, HTTP route, mention provider, agent tool and CLI command decides access in `lib/access.ts`. Add a rule to `rpcAccess` for every new RPC.
+- Every realtime signal names its audience with `userIds`.
 - Chat boards are chat plus board: keep core's chat pane unmodified and show the board
   in the thread side panel, with the header button able to reopen it at any time.
 - The project canvas is a main-view page without a chat transcript pane.

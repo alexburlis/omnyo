@@ -1,3 +1,4 @@
+import { ownerAudience } from "./caller";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { Composition, IslandGroup } from "../contract.ts";
@@ -35,7 +36,7 @@ const map: Composition = {
 function fixture() {
   const host = createFakePluginHost({ pluginId: "canvas-islands" });
   hosts.push(host);
-  const service = new CanvasService(host.api);
+  const service = new CanvasService(host.api, ownerAudience);
   service.enable("board", "user");
   service.add(
     "board",
@@ -215,6 +216,6 @@ describe("island-scoped history", () => {
       .get("board");
 
     expect(row).toEqual({ composition_json: JSON.stringify(legacy) });
-    expect(new CanvasService(host.api).board("board")?.composition).toEqual(map);
+    expect(new CanvasService(host.api, ownerAudience).board("board")?.composition).toEqual(map);
   });
 });

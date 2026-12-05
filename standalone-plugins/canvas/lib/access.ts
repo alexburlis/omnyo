@@ -82,7 +82,9 @@ export class CanvasAccess {
 
     return (scope.roster ??= this.team.listMembers());
   }
-  resolveActor(source: Source): Actor {
+  resolveActor(source: Extract<Source, { kind: "http" }>): Actor | null;
+  resolveActor(source: Exclude<Source, { kind: "http" }>): Actor;
+  resolveActor(source: Source): Actor | null {
     if (source.kind === "rpc") {
       if (source.context.experimental_caller?.kind === "plugin")
         throw new CanvasError("Canvas is not available to other plugins.");
@@ -96,15 +98,13 @@ export class CanvasAccess {
     if (source.kind === "http") {
       const user = experimental_getHttpCallerUser(source.context);
 
-      if (!user) throw new CanvasError("Authentication required");
-
-      return { ...user, via: "http" };
+      return user ? { ...user, via: "http" } : null;
     }
 
     if (source.kind === "cli" && !source.context.threadId)
       return { userId: LOCAL_OWNER, role: "owner", via: "cli" };
     const threadId = source.context.threadId;
-    const userId = threadId ? this.team.getThreadOwnerUserId(threadId) : null;
+    const userId = threadId ? this.threadOwner(threadId) : null;
 
     if (userId === null) throw new CanvasError("Canvas could not identify this chat's owner");
     const member = this.roster().find((member) => member.userId === userId);
@@ -117,6 +117,14 @@ export class CanvasAccess {
       role: userId === LOCAL_OWNER ? "owner" : (member?.role ?? "member"),
       via: source.kind,
     };
+  }
+
+  threadOwner(threadId: string): string | null {
+    return this.team.getThreadOwnerUserId(threadId);
+  }
+
+  isWorkspaceOwnerChat(threadId: string): boolean {
+    return this.threadOwner(threadId) === LOCAL_OWNER;
   }
   private row(projectId: string) {
     const row = this.db
@@ -180,14 +188,25 @@ export class CanvasAccess {
     const board = this.projectForBoard(key);
 
     if (board.projectId) return this.level(actor, board.projectId);
-    const owner = this.team.getThreadOwnerUserId(board.resolved);
+    const owner = this.threadOwner(board.resolved);
 
     return actor.userId === LOCAL_OWNER && (owner === null || owner === LOCAL_OWNER)
       ? "owner"
       : null;
   }
   ownerChat(actor: Actor, threadId: string) {
-    return actor.userId === LOCAL_OWNER && this.team.getThreadOwnerUserId(threadId) === LOCAL_OWNER;
+    return actor.userId === LOCAL_OWNER && this.isWorkspaceOwnerChat(threadId);
+  }
+
+  canReadAsset(actor: Actor, assetId: string): boolean {
+    return this.withCall(() =>
+      this.db
+        .prepare<[string], { thread_id: string }>(
+          "SELECT DISTINCT thread_id FROM nodes WHERE asset_id = ?",
+        )
+        .all(assetId)
+        .some(({ thread_id }) => this.boardLevel(actor, thread_id) !== null),
+    );
   }
   private targetLevel(actor: Actor, target: AccessTarget) {
     return "projectId" in target

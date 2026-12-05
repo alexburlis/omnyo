@@ -1,6 +1,12 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { publishTo } from "./access.ts";
 import { z } from "zod";
 import { projectRealtimeChannel } from "../project-contract.ts";
+
+export interface Audience {
+  board(key: string): string[];
+  project(projectId: string): string[];
+}
 
 type Database = ReturnType<PluginApi["storage"]["database"]>;
 
@@ -18,7 +24,7 @@ export function linkedBoardKeys(database: Database, board: string): Set<string> 
   return keys;
 }
 
-export function publishProjectChange(api: PluginApi, board: string): void {
+export function publishProjectChange(api: PluginApi, board: string, audience: Audience): void {
   const project = api.storage
     .database()
     .prepare(
@@ -28,8 +34,13 @@ export function publishProjectChange(api: PluginApi, board: string): void {
 
   if (project === undefined) return;
   const row = z.object({ project_id: z.string(), revision: z.number() }).parse(project);
-  api.realtime.publish(projectRealtimeChannel, {
-    projectId: row.project_id,
-    revision: row.revision,
-  });
+  publishTo(
+    api,
+    projectRealtimeChannel,
+    {
+      projectId: row.project_id,
+      revision: row.revision,
+    },
+    audience.project(row.project_id),
+  );
 }

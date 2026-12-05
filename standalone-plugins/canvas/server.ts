@@ -3,7 +3,6 @@ import { layoutBoard, moduleOverlaps } from "./lib/layout.ts";
 import { interactiveAuthoring } from "./lib/interactive-authoring.ts";
 import {
   describeBoard,
-  describeNode,
   historyRequestSchema,
   sourcePreview,
   historyPreview,
@@ -15,6 +14,7 @@ import {
   defineCli,
   PluginCliError,
   type ExperimentalPluginRpcHandlersWithContext,
+  type PluginAgentToolContext,
   type PluginApi,
   type MessageDispatchHookContext,
   type PluginCliContext,
@@ -48,6 +48,7 @@ import { boardAddressKey, boardReferenceSchema } from "./board-contract";
 import { projectIntegration } from "./project-server";
 import { LOCAL_OWNER } from "./access-contract";
 import { CanvasAccess, guardRpc } from "./lib/access";
+import type { Audience } from "./lib/board-notifications";
 import { RenderRegistry } from "./lib/inspection.ts";
 import {
   sourceIdSchema,
@@ -180,20 +181,44 @@ async function guarded<Result>(run: () => Result | Promise<Result>): Promise<Res
 }
 
 export default function plugin(api: PluginApi): void {
-  const service = new CanvasService(api);
+  let initializedAccess: CanvasAccess | undefined;
+
+  function requireAccess(): CanvasAccess {
+    if (!initializedAccess) throw new CanvasError("Canvas access is not ready");
+
+    return initializedAccess;
+  }
+
+  const audience: Audience = {
+    board: (key) => requireAccess().boardAudience(key),
+    project: (projectId) => requireAccess().projectAudience(projectId),
+  };
+
+  const service = new CanvasService(api, audience);
   const access = new CanvasAccess(api, service);
+  initializedAccess = access;
   const media = new MediaService(api);
 
   api.background.service("canvas-media-preparation", {
     start: (signal) => media.prewarm(signal),
     experimental_stopTimeoutMs: 20_000,
   });
-  const sources = new SourceService(api);
+  const sources = new SourceService(api, audience);
   const renders = new RenderRegistry();
-  const project = projectIntegration(api, service, sources);
+  const project = projectIntegration(api, service, sources, audience, access);
   const { projects, rpcBoard, agentBoard } = project;
 
   const boardSelector = { board: boardReferenceSchema.optional() };
+
+  function agentSourceBoard(
+    context: PluginAgentToolContext,
+    board?: z.infer<typeof boardReferenceSchema>,
+  ) {
+    const key = agentBoard(context, board, true);
+    access.requireWorkspaceOwner(access.resolveActor({ kind: "agent", context }));
+
+    return key;
+  }
 
   const sourceToolSchema = z.union(
     sourceInputSchema.options.map((schema) => schema.extend(boardSelector)),
@@ -437,7 +462,11 @@ export default function plugin(api: PluginApi): void {
 
   async function reconcileProjects() {
     const current = await api.sdk.projects.list({ includePersonal: true });
-    projects.reconcile(current.map((item) => item.id));
+    projects.reconcile(
+      current.map((item) => item.id),
+      Date.now(),
+      (id) => access.threadOwner(id),
+    );
   }
 
   api.background.service("canvas-project-reconciliation", {
@@ -810,13 +839,7 @@ export default function plugin(api: PluginApi): void {
     label: "Canvas conversation",
     search: () => [],
     resolve: (itemId) => {
-      const { threadId, nodeId: id } = parseNodeMentionItem(itemId);
-
-      const node = service
-        .board(projects.resolveBoard(threadId))
-        ?.nodes.find((entry) => entry.conversation?.id === id);
-
-      if (!node) throw new CanvasError("That Canvas conversation no longer exists");
+      const { nodeId: id } = parseNodeMentionItem(itemId);
 
       return {
         context: `This prompt belongs to Canvas conversation ${id}. Your answer appears connected to this prompt in its fenced board region. Continue using this chat's context and tools. When referring to another board module, use a Markdown link [module title](#canvas-node-MODULE_ID), replacing MODULE_ID with its exact existing node id. Link each module you edit so the user can move to it. Keep the conversation node in place.`,
@@ -828,7 +851,10 @@ export default function plugin(api: PluginApi): void {
     id: nodeMentionProvider,
     label: "Board",
     search: (context) => {
-      if (context.threadId === null) return [];
+      if (context.threadId === null || !access.isWorkspaceOwnerChat(context.threadId)) return [];
+      const actor = access.resolveActor({ kind: "agent", context: { threadId: context.threadId } });
+
+      if (!access.canRead(actor, { board: context.threadId })) return [];
 
       const board = service.board(projects.resolveBoard(context.threadId));
 
@@ -847,22 +873,19 @@ export default function plugin(api: PluginApi): void {
         }));
     },
     resolve: (itemId) => {
-      const reference = parseNodeMentionItem(itemId);
+      const { threadId: key, nodeId } = parseNodeMentionItem(itemId);
+      const board = key.startsWith("sec_") ? `, board ${JSON.stringify({ sectionId: key })}` : "";
 
-      const node = service
-        .board(projects.resolveBoard(reference.threadId))
-        ?.nodes.find((entry) => entry.id === reference.nodeId);
-
-      if (node === undefined) throw new CanvasError("That board node no longer exists");
-
-      return { context: describeNode(node) };
+      return {
+        context: `The user mentioned Canvas node ${JSON.stringify(nodeId)} on board ${key}. Read it with canvas_inspect (id ${JSON.stringify(nodeId)}${board}) before you answer or edit; that tool checks that this chat may open the canvas.`,
+      };
     },
   });
 
   function carryBoard(context: MessageDispatchHookContext) {
     const from = continuedChat(context);
 
-    if (from === null) return;
+    if (from === null || !access.isWorkspaceOwnerChat(from)) return;
     const to = context.thread.id;
 
     try {
@@ -893,6 +916,7 @@ export default function plugin(api: PluginApi): void {
   }
 
   api.experimental_hooks.on("message.dispatch", async (context) => {
+    if (!access.isWorkspaceOwnerChat(context.thread.id)) return { action: "proceed" };
     await project.ensureCanvasChat(context.thread);
     carryBoard(context);
 
@@ -901,30 +925,35 @@ export default function plugin(api: PluginApi): void {
     return { action: "proceed" };
   });
 
-  api.agents.configure((context) =>
-    project.brief(context.thread.id) !== null
-      ? {
-          tools: [
-            ...Object.values(toolNames),
-            "canvas_project",
-            "canvas_section",
-            "canvas_view",
-            "canvas_project_add",
-          ],
-          skills: ["canvas", "canvas-style"],
-          instructions: project.brief(context.thread.id) ?? instructions,
-        }
-      : service.isCanvas(context.thread.id)
-        ? { tools: Object.values(toolNames), skills: ["canvas", "canvas-style"], instructions }
-        : {
-            tools: [],
-            skills: [],
-            instructions:
-              projects.get(context.project.id).revision > 0
-                ? `${offer} This project has a canvas. Read it with omnyo canvas project show; join before writing with omnyo canvas project join.`
-                : offer,
-          },
-  );
+  api.agents.configure((context) => {
+    if (!access.isWorkspaceOwnerChat(context.thread.id)) return { tools: [], skills: [] };
+    const brief = project.brief(context.thread.id);
+
+    if (brief !== null)
+      return {
+        tools: [
+          ...Object.values(toolNames),
+          "canvas_project",
+          "canvas_section",
+          "canvas_view",
+          "canvas_project_add",
+        ],
+        skills: ["canvas", "canvas-style"],
+        instructions: brief,
+      };
+
+    if (service.isCanvas(context.thread.id))
+      return { tools: Object.values(toolNames), skills: ["canvas", "canvas-style"], instructions };
+
+    return {
+      tools: [],
+      skills: [],
+      instructions:
+        projects.get(context.project.id).revision > 0
+          ? `${offer} This project has a canvas. Read it with omnyo canvas project show; join before writing with omnyo canvas project join.`
+          : offer,
+    };
+  });
 
   api.agents.registerTool({
     name: toolNames.inspect,
@@ -995,7 +1024,7 @@ export default function plugin(api: PluginApi): void {
     parameters: sourceToolSchema,
     execute: (input, context) =>
       JSON.stringify(
-        withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+        withRequiredSourceBoard(agentSourceBoard(context, input.board), (board) =>
           sourcePreview(sources.upsert(board, sourceInputSchema.parse(toolBody(input)))),
         ),
       ),
@@ -1010,7 +1039,7 @@ export default function plugin(api: PluginApi): void {
       .extend(boardSelector),
     execute: async (input, context) =>
       JSON.stringify(
-        await withRequiredSourceBoard(agentBoard(context, input.board, true), async (board) =>
+        await withRequiredSourceBoard(agentSourceBoard(context, input.board), async (board) =>
           sourcePreview(await sources.refresh(board, input.id, context.signal)),
         ),
       ),
@@ -1030,7 +1059,7 @@ export default function plugin(api: PluginApi): void {
     parameters: datasetPushInputSchema.safeExtend(boardSelector),
     execute: (input, context) =>
       JSON.stringify(
-        withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+        withRequiredSourceBoard(agentSourceBoard(context, input.board), (board) =>
           sourcePreview(sources.push(board, toolBody(input))),
         ),
       ),
@@ -1042,7 +1071,7 @@ export default function plugin(api: PluginApi): void {
     parameters: sourceCredentialInputSchema.safeExtend(boardSelector),
     execute: async (input, context) =>
       JSON.stringify(
-        await withRequiredSourceBoard(agentBoard(context, input.board, true), (board) =>
+        await withRequiredSourceBoard(agentSourceBoard(context, input.board), (board) =>
           sources.importCredential(board, toolBody(input)),
         ),
       ),
@@ -1130,15 +1159,15 @@ export default function plugin(api: PluginApi): void {
     },
     async execute(input, context) {
       const { path, ...node } = toolBody(input);
+      agentBoard(context, input.board, true);
       const bytes = await readMedia(api, context.threadId, path, context.signal);
+      const board = agentBoard(context, input.board, true);
 
-      const result = mutateBoard(context, agentBoard(context, input.board, true), (resolvedBoard) =>
+      const result = mutateBoard(context, board, (resolvedBoard) =>
         service.addMedia(resolvedBoard, bytes, node),
       );
 
-      const assetId = service
-        .board(agentBoard(context, input.board, true))
-        ?.nodes.find((entry) => entry.id === result.id)?.assetId;
+      const assetId = service.board(board)?.nodes.find((entry) => entry.id === result.id)?.assetId;
 
       if (assetId && media.isImage(assetId)) await media.prepare(assetId);
 
@@ -1147,11 +1176,15 @@ export default function plugin(api: PluginApi): void {
   });
 
   api.http.route("GET", "/asset-info", async (c) => {
+    const actor = access.resolveActor({ kind: "http", context: c });
+
+    if (!actor) return c.json({ error: "Authentication required" }, 401);
     const id = c.req.query("id") ?? "";
 
     if (!/^[a-f0-9]{64}$/u.test(id)) return c.json({ error: "Invalid asset ID" }, 400);
 
-    if (!media.exists(id)) return c.json({ error: "Asset not found" }, 404);
+    if (!access.canReadAsset(actor, id) || !media.exists(id))
+      return c.json({ error: "Asset not found" }, 404);
 
     try {
       return c.json(await media.prepare(id), 200, {
@@ -1171,9 +1204,14 @@ export default function plugin(api: PluginApi): void {
   });
 
   api.http.route("GET", "/asset", (c) => {
+    const actor = access.resolveActor({ kind: "http", context: c });
+
+    if (!actor) return c.text("Authentication required", 401);
     const id = c.req.query("id") ?? "";
 
     if (!/^[a-f0-9]{64}$/u.test(id)) return c.text("Invalid asset ID", 400);
+
+    if (!access.canReadAsset(actor, id)) return c.text("Asset not found", 404);
 
     const width = c.req.query("width");
 
@@ -1248,6 +1286,14 @@ export default function plugin(api: PluginApi): void {
     write = false,
     selection?: { section?: string; project?: string },
   ): string {
+    const actor = access.resolveActor({ kind: "cli", context });
+
+    const key = projects.resolveBoard(
+      selection?.section ? { sectionId: selection.section } : cliThread(chat, context),
+    );
+
+    access.requireBoard(actor, key, write ? "edit" : "view");
+
     if (
       write &&
       selection?.section === undefined &&
@@ -1255,10 +1301,6 @@ export default function plugin(api: PluginApi): void {
       projects.link(context.threadId)?.regionId === null
     )
       throw new CanvasError("Create a project section first, then add modules to it");
-
-    const key = projects.resolveBoard(
-      selection?.section ? { sectionId: selection.section } : cliThread(chat, context),
-    );
 
     const id = projects.boardProject(key);
 
@@ -1319,7 +1361,20 @@ export default function plugin(api: PluginApi): void {
     input: { options: { project?: string; section?: string; chat?: string } },
     context: Parameters<typeof cliSelectedBoard>[1],
     fn: (board: string) => Result,
-  ) => cliJson(() => withRequiredSourceBoard(cliSelectedBoard(input.options, context, true), fn));
+  ) =>
+    cliJson(() => {
+      const key = cliSelectedBoard(input.options, context, true);
+      access.requireWorkspaceOwner(access.resolveActor({ kind: "cli", context }));
+
+      return withRequiredSourceBoard(key, fn);
+    });
+
+  function requireCliChat(context: PluginCliContext, ...threadIds: string[]): void {
+    const actor = access.resolveActor({ kind: "cli", context });
+
+    if (!threadIds.every((threadId) => access.ownerChat(actor, threadId)))
+      throw new CanvasError("Canvas not found");
+  }
 
   const parseInputJson = <S extends z.ZodType>(schema: S, raw: string): z.infer<S> =>
     schema.parse(JSON.parse(raw));
@@ -1335,15 +1390,18 @@ export default function plugin(api: PluginApi): void {
           positionals: chat,
           options: json,
           run(input, context) {
-            const threadId = invokingThread(input.positionals.chat, context);
-            const changed = service.enable(threadId, "agent");
+            return guarded(() => {
+              const threadId = invokingThread(input.positionals.chat, context);
+              requireCliChat(context, threadId);
+              const changed = service.enable(threadId, "agent");
 
-            return {
-              exitCode: 0,
-              stdout: input.options.json
-                ? JSON.stringify({ ...service.status(threadId), changed, introduction })
-                : introduction,
-            };
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? JSON.stringify({ ...service.status(threadId), changed, introduction })
+                  : introduction,
+              };
+            });
           },
         }),
         "move-from": cliCommand({
@@ -1357,6 +1415,7 @@ export default function plugin(api: PluginApi): void {
             return guarded(() => {
               const threadId = invokingThread(undefined, context);
               const from = z.string().min(1).parse(input.positionals.chat);
+              requireCliChat(context, threadId, from);
               const moved = service.moveBoard(from, threadId, () => sources.move(from, threadId));
 
               return {
@@ -1373,14 +1432,18 @@ export default function plugin(api: PluginApi): void {
           positionals: chat,
           options: json,
           run(input, context) {
-            const mode = service.disable(cliThread(input.positionals.chat, context));
+            return guarded(() => {
+              const threadId = cliThread(input.positionals.chat, context);
+              requireCliChat(context, threadId);
+              const mode = service.disable(threadId);
 
-            return {
-              exitCode: 0,
-              stdout: input.options.json
-                ? JSON.stringify(mode)
-                : "Canvas is off for this chat. Its board comes back when Canvas is on again.",
-            };
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? JSON.stringify(mode)
+                  : "Canvas is off for this chat. Its board comes back when Canvas is on again.",
+              };
+            });
           },
         }),
         show: cliCommand({
@@ -1388,17 +1451,19 @@ export default function plugin(api: PluginApi): void {
           positionals: chat,
           options: { ...json, ...selectionOptions },
           run(input, context) {
-            const board = service.board(
-              cliBoard(input.positionals.chat, context, false, {
-                section: input.options.section,
-                project: input.options.project,
-              }),
-            );
+            return guarded(() => {
+              const board = service.board(
+                cliBoard(input.positionals.chat, context, false, {
+                  section: input.options.section,
+                  project: input.options.project,
+                }),
+              );
 
-            return {
-              exitCode: 0,
-              stdout: input.options.json ? JSON.stringify({ board }) : describeBoard(board),
-            };
+              return {
+                exitCode: 0,
+                stdout: input.options.json ? JSON.stringify({ board }) : describeBoard(board),
+              };
+            });
           },
         }),
         inspect: cliCommand({

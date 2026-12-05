@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import ipaddr from "ipaddr.js";
 import { z } from "zod";
-import { linkedBoardKeys, publishProjectChange } from "./board-notifications.ts";
+import { publishTo } from "./access.ts";
+import { linkedBoardKeys, publishProjectChange, type Audience } from "./board-notifications.ts";
 import {
   cloudflareGraphqlUrl,
   graphqlVariableNames,
@@ -1096,6 +1097,7 @@ export class SourceService {
   private lastPollAt: number | undefined;
   constructor(
     private readonly api: PluginApi,
+    private readonly audience: Audience,
     private readonly loader: SourceLoader = loadSource,
   ) {
     api.onDispose(async () => {
@@ -1251,15 +1253,20 @@ export class SourceService {
 
     if (projects !== undefined) {
       keys = linkedBoardKeys(this.database(), threadId);
-      publishProjectChange(this.api, threadId);
+      publishProjectChange(this.api, threadId, this.audience);
     }
 
     for (const key of keys)
-      this.api.realtime.publish(sourceRealtimeChannel, {
-        threadId: key,
-        sourceId: definition.id,
-        revision: state.dataset?.revision ?? 0,
-      });
+      publishTo(
+        this.api,
+        sourceRealtimeChannel,
+        {
+          threadId: key,
+          sourceId: definition.id,
+          revision: state.dataset?.revision ?? 0,
+        },
+        this.audience.board(key),
+      );
 
     return state;
   }

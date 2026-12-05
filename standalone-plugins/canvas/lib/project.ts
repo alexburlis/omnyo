@@ -1,3 +1,5 @@
+import { publishTo } from "./access.ts";
+import type { Audience } from "./board-notifications.ts";
 import { CanvasError } from "./errors.ts";
 import { ownedBoardTables } from "./storage.ts";
 import { prepareCached, readDataVersion } from "./stmt-cache.ts";
@@ -136,6 +138,7 @@ export class ProjectService {
     private readonly api: PluginApi,
     private readonly service: CanvasService,
     private readonly sources: SourceService,
+    private readonly audience: Audience,
   ) {}
 
   private database() {
@@ -553,10 +556,15 @@ export class ProjectService {
 
       this.mutationDepth -= 1;
       this.invalidateProject(input.projectId);
-      this.api.realtime.publish(projectRealtimeChannel, {
-        projectId: input.projectId,
-        revision: this.get(input.projectId).revision,
-      });
+      publishTo(
+        this.api,
+        projectRealtimeChannel,
+        {
+          projectId: input.projectId,
+          revision: this.get(input.projectId).revision,
+        },
+        this.audience.project(input.projectId),
+      );
 
       return result;
     } catch (error) {
@@ -983,7 +991,7 @@ export class ProjectService {
       const revision =
         row === undefined ? 0 : z.object({ revision: z.number() }).parse(row).revision;
 
-      this.api.realtime.publish(realtimeChannel, { threadId, revision });
+      publishTo(this.api, realtimeChannel, { threadId, revision }, this.audience.board(threadId));
     }
   }
 
@@ -1301,10 +1309,15 @@ export class ProjectService {
     })();
 
     for (const { project_id } of projects)
-      this.api.realtime.publish(projectRealtimeChannel, {
-        projectId: project_id,
-        revision: this.get(project_id).revision,
-      });
+      publishTo(
+        this.api,
+        projectRealtimeChannel,
+        {
+          projectId: project_id,
+          revision: this.get(project_id).revision,
+        },
+        this.audience.project(project_id),
+      );
 
     return linked;
   }
@@ -1679,7 +1692,11 @@ export class ProjectService {
     return this.get(input.projectId);
   }
 
-  reconcile(projectIds: readonly string[], now = Date.now()): string[] {
+  reconcile(
+    projectIds: readonly string[],
+    now: number,
+    threadOwner: (id: string) => string | null,
+  ): string[] {
     const present = new Set(z.array(z.string().min(1)).parse(projectIds));
     z.number().int().nonnegative().safe().parse(now);
 
@@ -1687,13 +1704,14 @@ export class ProjectService {
       .array(
         z.object({
           project_id: z.string(),
+          owner_user_id: z.string(),
           archived_at: z.number().nullable(),
           revision: z.number(),
         }),
       )
       .parse(
         this.database()
-          .prepare("SELECT project_id,archived_at,revision FROM canvas_projects")
+          .prepare("SELECT project_id,owner_user_id,archived_at,revision FROM canvas_projects")
           .all(),
       );
 
@@ -1701,16 +1719,33 @@ export class ProjectService {
     const retention = 30 * 24 * 60 * 60 * 1000;
 
     for (const row of rows) {
-      if (present.has(row.project_id) && row.archived_at === null) continue;
+      if (row.owner_user_id !== "local-owner") continue;
+      let active = present.has(row.project_id);
 
-      if (
-        !present.has(row.project_id) &&
-        row.archived_at !== null &&
-        now - row.archived_at < retention
-      )
-        continue;
+      if (!active) {
+        const threads = z.array(z.object({ thread_id: z.string() })).parse(
+          this.database()
+            .prepare(`
+          SELECT thread_id FROM canvas_chats WHERE project_id=?
+          UNION SELECT origin_thread_id AS thread_id FROM canvas_regions WHERE project_id=? AND origin_thread_id IS NOT NULL
+          UNION SELECT actor_thread_id AS thread_id FROM canvas_change_actors WHERE thread_id IN (SELECT id FROM canvas_regions WHERE project_id=?)
+        `)
+            .all(row.project_id, row.project_id, row.project_id),
+        );
+
+        active = threads.some(({ thread_id }) => {
+          const owner = threadOwner(thread_id);
+
+          return owner !== null && owner !== "local-owner";
+        });
+      }
+
+      if (active && row.archived_at === null) continue;
+
+      if (!active && row.archived_at !== null && now - row.archived_at < retention) continue;
+      const userIds = this.audience.project(row.project_id);
       this.database().transaction(() => {
-        if (present.has(row.project_id)) {
+        if (active) {
           this.database()
             .prepare(
               "UPDATE canvas_projects SET archived_at=NULL,revision=revision+1 WHERE project_id=?",
@@ -1749,10 +1784,15 @@ export class ProjectService {
       })();
       this.invalidateProject(row.project_id);
       changed.push(row.project_id);
-      this.api.realtime.publish(projectRealtimeChannel, {
-        projectId: row.project_id,
-        revision: row.revision + 1,
-      });
+      publishTo(
+        this.api,
+        projectRealtimeChannel,
+        {
+          projectId: row.project_id,
+          revision: row.revision + 1,
+        },
+        userIds,
+      );
     }
 
     return changed;

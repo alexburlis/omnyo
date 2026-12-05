@@ -1,3 +1,4 @@
+import { ownerAudience, asOwner } from "./caller";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
@@ -15,14 +16,14 @@ function fixture(bytes: Buffer) {
   const host = createFakePluginHost({ pluginId: "canvas" });
   hosts.push(host);
   plugin(host.api);
-  const service = new CanvasService(host.api);
+  const service = new CanvasService(host.api, ownerAudience);
   service.enable("media-test", "agent");
   const result = service.addMedia("media-test", bytes, { id: "image" });
   const node = service.board("media-test")?.nodes.find((entry) => entry.id === result.id);
 
   if (!node?.assetId) throw new Error("No image asset was stored");
   const id = node.assetId;
-  const fetch = (path: string) => host.harness.behavior.fetchHttp("GET", path);
+  const fetch = (path: string) => host.harness.behavior.fetchHttp("GET", path, undefined, asOwner);
 
   return { id, fetch };
 }
@@ -104,15 +105,29 @@ describe("prepared image transport", () => {
     const host = createFakePluginHost({ pluginId: "canvas" });
     hosts.push(host);
     plugin(host.api);
-    const service = new CanvasService(host.api);
+    const service = new CanvasService(host.api, ownerAudience);
     service.enable("media-test", "agent");
     service.addMedia("media-test", bytes, { id: "image" });
     const id = service.board("media-test")?.nodes[0]?.assetId;
-    const before = await host.harness.behavior.fetchHttp("GET", `/asset?id=${id}&width=640`);
+
+    const before = await host.harness.behavior.fetchHttp(
+      "GET",
+      `/asset?id=${id}&width=640`,
+      undefined,
+      asOwner,
+    );
+
     expect(before.status).toBe(404);
     const preparation = host.harness.behavior.runService("canvas-media-preparation");
     await preparation.done;
-    const prepared = await host.harness.behavior.fetchHttp("GET", `/asset?id=${id}&width=640`);
+
+    const prepared = await host.harness.behavior.fetchHttp(
+      "GET",
+      `/asset?id=${id}&width=640`,
+      undefined,
+      asOwner,
+    );
+
     expect(prepared.status).toBe(200);
   });
 

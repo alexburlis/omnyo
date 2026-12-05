@@ -1,3 +1,5 @@
+import { CanvasAccess, type Actor } from "./lib/access";
+import type { Audience } from "./lib/board-notifications";
 import { CanvasError } from "./lib/errors.ts";
 import { interactiveAuthoring } from "./lib/interactive-authoring.ts";
 import {
@@ -42,8 +44,14 @@ const mutationOptions = {
   input: { type: "string", required: true, stdin: true, description: "Operation JSON" },
 } as const;
 
-export function projectIntegration(api: PluginApi, service: CanvasService, sources: SourceService) {
-  const projects = new ProjectService(api, service, sources);
+export function projectIntegration(
+  api: PluginApi,
+  service: CanvasService,
+  sources: SourceService,
+  audience: Audience,
+  access: CanvasAccess,
+) {
+  const projects = new ProjectService(api, service, sources, audience);
 
   function rpcBoard(input: BoardAddress): string {
     return projects.resolveBoard(
@@ -56,6 +64,10 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     board?: z.infer<typeof boardReferenceSchema>,
     write = false,
   ): string {
+    const actor = access.resolveActor({ kind: "agent", context });
+    const guardedKey = projects.resolveBoard(board ?? { threadId: context.threadId });
+    access.requireBoard(actor, guardedKey, write ? "edit" : "view");
+
     if (write && board === undefined && projects.link(context.threadId)?.regionId === null)
       throw new CanvasError("Create a project section first, then add modules to that section");
     const key = projects.resolveBoard(board ?? { threadId: context.threadId });
@@ -236,18 +248,52 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     "project.redo": (input) => replay(human(input), "redo"),
   };
 
+  function requireProject(actor: Actor, id: string, needed: "view" | "edit" | "owner") {
+    const target = { projectId: id };
+
+    if (needed === "owner") access.requireAdmin(actor, target);
+    else if (needed === "edit") access.requireWrite(actor, target);
+    else access.requireRead(actor, target);
+  }
+
+  function readProject(actor: Actor, id: string) {
+    access.requireRead(actor, { projectId: id });
+    const canvas = projects.get(id);
+
+    return access.canAdmin(actor, { projectId: id })
+      ? canvas
+      : {
+          ...canvas,
+          chats: [],
+          sections: canvas.sections.map((section) => ({ ...section, originThreadId: null })),
+          views: canvas.views.map((view) =>
+            view.anchorKind === "chat" ? { ...view, anchorId: null } : view,
+          ),
+        };
+  }
+
   async function projectId(
     explicit: string | undefined,
     context: PluginCliContext,
+    needed: "view" | "edit" | "owner" = "view",
   ): Promise<string> {
+    const actor = access.resolveActor({ kind: "cli", context });
+    const knownId = explicit ?? context.projectId;
+
+    if (knownId) requireProject(actor, knownId, needed);
+
     if (context.threadId) {
       const thread = await api.sdk.threads.get({ threadId: context.threadId });
 
       if (explicit !== undefined) {
+        requireProject(actor, explicit, needed);
         await api.sdk.projects.get({ projectId: explicit });
+        requireProject(actor, explicit, needed);
 
         return explicit;
       }
+
+      requireProject(actor, thread.projectId, needed);
 
       return thread.projectId;
     }
@@ -255,7 +301,9 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     const value = explicit ?? context.projectId;
 
     if (!value) throw new CanvasError("Supply --project outside a project chat");
+    requireProject(actor, value, needed);
     await api.sdk.projects.get({ projectId: value });
+    requireProject(actor, value, needed);
 
     return value;
   }
@@ -368,7 +416,14 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       },
       run: (input, context) =>
         result(async () => {
-          const id = await projectId(input.options.project, context);
+          const id = await projectId(input.options.project, context, "edit");
+          const actor = access.resolveActor({ kind: "cli", context });
+
+          if (
+            !access.canAdmin(actor, { projectId: id }) &&
+            projects.replayTouchesOwnerState(id, verb, input.options["change-id"])
+          )
+            throw new CanvasError("Only the canvas owner can do that.");
           requireJoined(context, id);
 
           return replay(
@@ -388,7 +443,7 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     input: { options: { project?: string; input: string } },
     context: { threadId?: string; projectId?: string },
   ) {
-    const id = await projectId(input.options.project, context);
+    const id = await projectId(input.options.project, context, "edit");
     requireJoined(context, id);
     const raw: unknown = JSON.parse(input.options.input);
     const fields = z.record(z.string(), z.unknown()).parse(raw);
@@ -425,7 +480,7 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       },
       run: (input, context) =>
         result(async () => {
-          const id = await projectId(input.options.project, context);
+          const id = await projectId(input.options.project, context, "owner");
 
           const section =
             input.options.at === "free" ? null : projects.getSection(input.options.at);
@@ -461,25 +516,48 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       summary: "Read a project's canvas, sections, views and chat anchors",
       options: projectOptions,
       run: (input, context) =>
-        result(async () => projects.get(await projectId(input.options.project, context))),
+        result(async () =>
+          readProject(
+            access.resolveActor({ kind: "cli", context }),
+            await projectId(input.options.project, context),
+          ),
+        ),
     }),
     "project sections": cliCommand({
       summary: "List project canvas sections",
       options: projectOptions,
       run: (input, context) =>
-        result(async () => projects.get(await projectId(input.options.project, context)).sections),
+        result(
+          async () =>
+            readProject(
+              access.resolveActor({ kind: "cli", context }),
+              await projectId(input.options.project, context),
+            ).sections,
+        ),
     }),
     "project views": cliCommand({
       summary: "List saved project canvas views",
       options: projectOptions,
       run: (input, context) =>
-        result(async () => projects.get(await projectId(input.options.project, context)).views),
+        result(
+          async () =>
+            readProject(
+              access.resolveActor({ kind: "cli", context }),
+              await projectId(input.options.project, context),
+            ).views,
+        ),
     }),
     "project chats": cliCommand({
       summary: "List project canvas chats",
       options: projectOptions,
       run: (input, context) =>
-        result(async () => projects.get(await projectId(input.options.project, context)).chats),
+        result(
+          async () =>
+            readProject(
+              access.resolveActor({ kind: "cli", context }),
+              await projectId(input.options.project, context, "owner"),
+            ).chats,
+        ),
     }),
     "project add": cliCommand({
       summary: "Move a chat board into its project canvas with a live link",
@@ -492,8 +570,14 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       ],
       run: (input, context) =>
         result(async () => {
+          const actor = access.resolveActor({ kind: "cli", context });
+          const targetId = input.options.project ?? context.projectId;
+
+          if (targetId) access.requireAdmin(actor, { projectId: targetId });
+          else if (actor.userId !== "local-owner") throw new CanvasError("Canvas not found");
           const thread = await api.sdk.threads.get({ threadId: input.positionals.chat });
           const id = input.options.project ?? thread.projectId;
+          access.requireAdmin(actor, { projectId: id });
           await checkThread(id, thread.id);
 
           return projects.adopt({
@@ -519,9 +603,17 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       positionals: [{ name: "section", required: true, description: "Adopted section ID" }],
       run: (input, context) =>
         result(async () => {
+          const actor = access.resolveActor({ kind: "cli", context });
+
+          const knownProject = input.options.project ?? context.projectId;
+
+          if (knownProject) access.requireAdmin(actor, { projectId: knownProject });
           const section = projects.getSection(input.positionals.section);
 
-          if (!section?.originThreadId) throw new CanvasError("The original chat no longer exists");
+          if (!section) throw new CanvasError("Canvas not found");
+          access.requireAdmin(actor, { projectId: section.projectId });
+
+          if (!section.originThreadId) throw new CanvasError("The original chat no longer exists");
 
           if (input.options.project && input.options.project !== section.projectId)
             throw new CanvasError("That section belongs to another project");
@@ -555,7 +647,7 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       options: { ...projectOptions, section: sectionOption },
       run: (input, context) =>
         result(async () => {
-          const id = await projectId(input.options.project, context);
+          const id = await projectId(input.options.project, context, "owner");
 
           if (!context.threadId) throw new CanvasError("Run join inside a visible chat");
           const thread = await checkThread(id, context.threadId);
@@ -639,7 +731,10 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
     description:
       "Read this project's canvas, sections, views and chat anchors. Join through the CLI before writing.",
     parameters: z.object({}).strict(),
-    execute: (_input, context) => JSON.stringify(projects.get(context.projectId)),
+    execute: (_input, context) =>
+      JSON.stringify(
+        readProject(access.resolveActor({ kind: "agent", context }), context.projectId),
+      ),
   });
   api.agents.registerTool({
     name: "canvas_section",
@@ -652,7 +747,11 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       })
       .strict(),
     execute: (input, context) => {
-      if (input.action === "list") return JSON.stringify(projects.get(context.projectId).sections);
+      const actor = access.resolveActor({ kind: "agent", context });
+      requireProject(actor, context.projectId, input.action === "list" ? "view" : "edit");
+
+      if (input.action === "list")
+        return JSON.stringify(readProject(actor, context.projectId).sections);
       requireJoined(context, context.projectId);
 
       const data = {
@@ -685,7 +784,11 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       })
       .strict(),
     execute: (input, context) => {
-      if (input.action === "list") return JSON.stringify(projects.get(context.projectId).views);
+      const actor = access.resolveActor({ kind: "agent", context });
+      requireProject(actor, context.projectId, input.action === "list" ? "view" : "edit");
+
+      if (input.action === "list")
+        return JSON.stringify(readProject(actor, context.projectId).views);
       requireJoined(context, context.projectId);
 
       const data = {
@@ -708,6 +811,8 @@ export function projectIntegration(api: PluginApi, service: CanvasService, sourc
       "Add a chat board from this project as a section, preserving content, sources and history.",
     parameters: z.object({ threadId: z.string().min(1), title: z.string().min(1) }).strict(),
     execute: async (input, context) => {
+      const actor = access.resolveActor({ kind: "agent", context });
+      access.requireAdmin(actor, { projectId: context.projectId });
       await checkThread(context.projectId, input.threadId);
 
       return JSON.stringify(

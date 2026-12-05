@@ -1,3 +1,4 @@
+import { ownerAudience } from "./caller";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { CanvasService } from "../lib/service.ts";
@@ -9,7 +10,7 @@ const hosts: FakePluginHost[] = [];
 function fixture() {
   const host = createFakePluginHost({ pluginId: "canvas-history" });
   hosts.push(host);
-  const service = new CanvasService(host.api);
+  const service = new CanvasService(host.api, ownerAudience);
   service.enable("board", "user");
   service.add("board", [{ id: "chart", kind: "html", title: "Reach", html: "<p>529</p>" }]);
 
@@ -31,7 +32,7 @@ describe("authored Canvas history", () => {
     );
 
     const moved = service.move("board", "prompt-one", { x: 900, y: 400 }, "human");
-    const reloaded = new CanvasService(host.api);
+    const reloaded = new CanvasService(host.api, ownerAudience);
     expect(reloaded.inspect("board", "prompt-one").node).toMatchObject({
       conversation: { id: "prompt-one" },
       position: { x: 900, y: 400 },
@@ -55,7 +56,7 @@ describe("authored Canvas history", () => {
     expect(inspected.node.width).toBe(720);
     expect(inspected.node.views?.overview).toBe("<b>Growth</b>");
     expect(inspected.fieldVersions.width).toBe(inspected.boardRevision);
-    const reloaded = new CanvasService(host.api);
+    const reloaded = new CanvasService(host.api, ownerAudience);
     expect(reloaded.inspect("board", "chart")).toEqual(inspected);
     expect(reloaded.history("board").entries).toEqual(service.history("board").entries);
   });
@@ -265,7 +266,7 @@ describe("authored Canvas history", () => {
 
   it("keeps independently refreshed source datasets when undoing authored changes", () => {
     const { host, service } = fixture();
-    const sources = new SourceService(host.api);
+    const sources = new SourceService(host.api, ownerAudience);
     sources.upsert(
       "board",
       sourceInputSchema.parse({ id: "traffic", title: "Traffic", provider: "manual" }),

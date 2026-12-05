@@ -1,4 +1,5 @@
-import { linkedBoardKeys, publishProjectChange } from "./board-notifications.ts";
+import { publishTo } from "./access.ts";
+import { linkedBoardKeys, publishProjectChange, type Audience } from "./board-notifications.ts";
 import { CanvasError } from "./errors.ts";
 import { isDeepStrictEqual } from "node:util";
 import { canvasMigrations, boardTables } from "./storage.ts";
@@ -315,7 +316,10 @@ export class CanvasService {
   private signalTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly journal: CanvasJournal;
 
-  constructor(private readonly api: PluginApi) {
+  constructor(
+    private readonly api: PluginApi,
+    private readonly audience: Audience,
+  ) {
     api.storage.migrate(api.storage.database(), canvasMigrations);
     this.journal = new CanvasJournal(
       this.database(),
@@ -438,9 +442,14 @@ export class CanvasService {
 
       for (const [id, value] of this.pending) {
         for (const key of linkedBoardKeys(this.database(), id))
-          this.api.realtime.publish(realtimeChannel, { threadId: key, revision: value });
+          publishTo(
+            this.api,
+            realtimeChannel,
+            { threadId: key, revision: value },
+            this.audience.board(key),
+          );
 
-        publishProjectChange(this.api, id);
+        publishProjectChange(this.api, id, this.audience);
       }
 
       this.pending.clear();

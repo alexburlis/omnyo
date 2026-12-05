@@ -1,4 +1,4 @@
-import { asOwner } from "./caller.ts";
+import { asOwner, ownerAudience } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { boardBatchOutputSchema } from "../contract";
@@ -22,9 +22,9 @@ function createServices() {
   const host = createFakePluginHost({ pluginId: "canvas" });
   hosts.push(host);
   host.api.storage.migrate(host.api.storage.database(), canvasMigrations);
-  const service = new CanvasService(host.api);
-  const sources = new SourceService(host.api);
-  const projects = new ProjectService(host.api, service, sources);
+  const service = new CanvasService(host.api, ownerAudience);
+  const sources = new SourceService(host.api, ownerAudience);
+  const projects = new ProjectService(host.api, service, sources, ownerAudience);
 
   return { host, db: host.api.storage.database(), service, projects };
 }

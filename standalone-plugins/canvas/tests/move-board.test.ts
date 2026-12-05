@@ -1,4 +1,4 @@
-import { asOwner } from "./caller.ts";
+import { asOwner, ownerAudience } from "./caller.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { modeSchema, type Composition } from "../contract.ts";
@@ -29,8 +29,8 @@ const map: Composition = {
 function fixture() {
   const host = createFakePluginHost({ pluginId: "canvas-move" });
   hosts.push(host);
-  const service = new CanvasService(host.api);
-  const sources = new SourceService(host.api);
+  const service = new CanvasService(host.api, ownerAudience);
+  const sources = new SourceService(host.api, ownerAudience);
   service.enable("old", "user");
   service.add(
     "old",

@@ -1,3 +1,7 @@
+import { ownerAudience } from "./caller";
+
+const threadOwner = (_id: string) => "local-owner";
+
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
@@ -25,9 +29,9 @@ const data: LoadedSource = {
 function fixture(loader?: SourceLoader) {
   const host = createFakePluginHost({ pluginId: "canvas-project" });
   hosts.push(host);
-  const service = new CanvasService(host.api);
-  const sources = new SourceService(host.api, loader);
-  const projects = new ProjectService(host.api, service, sources);
+  const service = new CanvasService(host.api, ownerAudience);
+  const sources = new SourceService(host.api, ownerAudience, loader);
+  const projects = new ProjectService(host.api, service, sources, ownerAudience);
 
   return { host, service, sources, projects, db: host.api.storage.database() };
 }
@@ -342,6 +346,7 @@ describe("project canvas storage", () => {
 
       expect(signals).toContainEqual({
         channel: "canvas.changed",
+        userIds: ["local-owner"],
         payload: { threadId, revision },
       });
     }
@@ -378,10 +383,12 @@ describe("project canvas storage", () => {
     for (const threadId of [section.id, "origin", "continued"]) {
       expect(host.harness.realtimeSignals).toContainEqual({
         channel: "canvas.changed",
+        userIds: ["local-owner"],
         payload: { threadId, revision: service.board(section.id)?.revision },
       });
       expect(host.harness.realtimeSignals).toContainEqual({
         channel: "canvas.sources.changed",
+        userIds: ["local-owner"],
         payload: { threadId, sourceId: "manual", revision: 2 },
       });
     }
@@ -389,6 +396,7 @@ describe("project canvas storage", () => {
     expect(projects.get(projectId).revision).toBe(revision);
     expect(host.harness.realtimeSignals).toContainEqual({
       channel: "canvas.project.changed",
+      userIds: ["local-owner"],
       payload: { projectId, revision },
     });
   });
@@ -1277,7 +1285,7 @@ describe("project canvas storage", () => {
       .get(projectId)
       .sections.map((section) => [section.id, section.archivedAt]);
 
-    expect(projects.reconcile([], 1000)).toEqual([projectId]);
+    expect(projects.reconcile([], 1000, threadOwner)).toEqual([projectId]);
     expect(projects.get(projectId).archivedAt).toBe(1000);
     expect(
       projects.get(projectId).sections.map((section) => [section.id, section.archivedAt]),
@@ -1285,7 +1293,7 @@ describe("project canvas storage", () => {
     expect(() =>
       service.update(active.id, { id: "lead", title: "Archived project write" }, "human"),
     ).toThrow(/project canvas is archived/);
-    expect(projects.reconcile([projectId], 2000)).toEqual([projectId]);
+    expect(projects.reconcile([projectId], 2000, threadOwner)).toEqual([projectId]);
     expect(projects.get(projectId).archivedAt).toBeNull();
     expect(
       projects.get(projectId).sections.map((section) => [section.id, section.archivedAt]),
@@ -1295,9 +1303,9 @@ describe("project canvas storage", () => {
     expect(() => service.add(archived.id, [{ id: "hidden", kind: "note" }], "human")).toThrow(
       /section is archived/,
     );
-    expect(projects.reconcile([projectId], 3000)).toEqual([]);
-    expect(() => projects.reconcile([""], 4000)).toThrow();
-    expect(() => projects.reconcile([], NaN)).toThrow();
+    expect(projects.reconcile([projectId], 3000, threadOwner)).toEqual([]);
+    expect(() => projects.reconcile([""], 4000, threadOwner)).toThrow();
+    expect(() => projects.reconcile([], NaN, threadOwner)).toThrow();
     expect(projects.get(projectId).archivedAt).toBeNull();
   });
 
@@ -1370,11 +1378,11 @@ describe("project canvas storage", () => {
     const before = service.board(retiring.id);
     const archivedAt = 10000;
     const deadline = archivedAt + 30 * 24 * 60 * 60 * 1000;
-    expect(projects.reconcile([keptProject], archivedAt)).toEqual([projectId]);
-    expect(projects.reconcile([keptProject], deadline - 1)).toEqual([]);
+    expect(projects.reconcile([keptProject], archivedAt, threadOwner)).toEqual([projectId]);
+    expect(projects.reconcile([keptProject], deadline - 1, threadOwner)).toEqual([]);
     expect(service.board(retiring.id)).toEqual(before);
     expect(projects.get(projectId).archivedAt).toBe(archivedAt);
-    expect(projects.reconcile([keptProject], deadline)).toEqual([projectId]);
+    expect(projects.reconcile([keptProject], deadline, threadOwner)).toEqual([projectId]);
 
     for (const table of [
       "canvas_threads",
@@ -1422,13 +1430,13 @@ describe("project canvas storage", () => {
       ).toEqual([{ asset_id: "pending-foreign" }, { asset_id: "shared" }]);
     }
 
-    expect(projects.reconcile([keptProject], deadline + 1)).toEqual([]);
+    expect(projects.reconcile([keptProject], deadline + 1, threadOwner)).toEqual([]);
   });
 
   it("archives deleted projects without deleting board content", () => {
     const { projects, service } = board();
     const section = projects.adopt({ ...human, threadId: "origin", title: "Dashboard" });
-    expect(projects.reconcile([])).toEqual([projectId]);
+    expect(projects.reconcile([], Date.now(), threadOwner)).toEqual([projectId]);
     expect(projects.get(projectId).archivedAt).not.toBeNull();
     expect(projects.getSection(section.id)?.archivedAt).toBeNull();
     expect(service.board(section.id)?.nodes).toHaveLength(2);
@@ -1551,7 +1559,7 @@ it("pauses a missing project's source polling, rejects late refresh data, and re
   db.prepare("UPDATE canvas_sources SET next_refresh_at=0 WHERE thread_id=?").run(section.id);
   const polling = sources.poll();
   await load.ready;
-  projects.reconcile([], 1000);
+  projects.reconcile([], 1000, threadOwner);
   expect(projects.getSection(section.id)?.archivedAt).toBeNull();
   load.release();
   await polling;
@@ -1560,7 +1568,7 @@ it("pauses a missing project's source polling, rejects late refresh data, and re
   await sources.poll();
   expect(loads).toBe(1);
   await expect(sources.refresh(section.id, "remote")).rejects.toThrow(/archived/);
-  projects.reconcile([projectId], 2000);
+  projects.reconcile([projectId], 2000, threadOwner);
   await sources.poll();
   expect(loads).toBe(2);
   expect(sources.get(section.id, "remote")?.dataset?.rows).toEqual([{ value: 20 }]);
@@ -1588,8 +1596,8 @@ it("never recreates a retired source when an earlier refresh completes late", as
   );
   const refreshing = expect(sources.refresh(section.id, "remote")).rejects.toThrow(/removed/u);
   await load.ready;
-  projects.reconcile([], 1000);
-  projects.reconcile([], 1000 + 30 * 24 * 60 * 60 * 1000);
+  projects.reconcile([], 1000, threadOwner);
+  projects.reconcile([], 1000 + 30 * 24 * 60 * 60 * 1000, threadOwner);
   load.release();
   await refreshing;
   expect(db.prepare("SELECT * FROM canvas_sources WHERE thread_id=?").all(section.id)).toEqual([]);

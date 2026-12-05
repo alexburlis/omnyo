@@ -1,3 +1,4 @@
+import { ownerAudience } from "./caller";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost, type FakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { CanvasService } from "../lib/service.ts";
@@ -12,7 +13,7 @@ describe("bounded history summaries", () => {
   it("pages metadata without authored values and reads one complete change for inspection", () => {
     const host = createFakePluginHost({ pluginId: "canvas-history-summary" });
     hosts.push(host);
-    const service = new CanvasService(host.api);
+    const service = new CanvasService(host.api, ownerAudience);
     service.enable("board", "user");
     service.add("board", [{ id: "chart", kind: "html", html: "original" }]);
     const content = "detail".repeat(10000);
