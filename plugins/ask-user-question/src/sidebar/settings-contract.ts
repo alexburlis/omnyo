@@ -10,6 +10,7 @@ export type NeedsYouSettings = {
   unreadSuccess: boolean;
   queued: boolean;
   callbacks: boolean;
+  callbackLinks: boolean;
   intensity: NeedsYouIntensity;
 };
 
@@ -19,6 +20,7 @@ export const NEEDS_YOU_DEFAULTS: NeedsYouSettings = {
   unreadSuccess: true,
   queued: true,
   callbacks: true,
+  callbackLinks: true,
   intensity: "subtle",
 };
 
@@ -28,6 +30,7 @@ export const NEEDS_YOU_KEYS = {
   unreadSuccess: "unreadSuccess",
   queued: "queued",
   callbacks: "callbacks",
+  callbackLinks: "callbackLinks",
   intensity: "intensity",
 } as const satisfies {
   [K in keyof NeedsYouSettings]: K;
@@ -65,6 +68,13 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       label: "Waiting for a callback",
       description: "Track chats waiting for a callback.",
       default: NEEDS_YOU_DEFAULTS.callbacks,
+    },
+    [NEEDS_YOU_KEYS.callbackLinks]: {
+      type: "boolean",
+      label: "Callback chains",
+      description:
+        "Show the animated callback chain when you hover over a linked chat.",
+      default: NEEDS_YOU_DEFAULTS.callbackLinks,
     },
     [NEEDS_YOU_KEYS.intensity]: {
       type: "select",

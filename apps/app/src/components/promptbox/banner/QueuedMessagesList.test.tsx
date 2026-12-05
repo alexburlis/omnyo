@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useContext, useLayoutEffect, useState } from "react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { useLocation } from "react-router-dom";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { QueryClient } from "@tanstack/react-query";
@@ -83,25 +84,27 @@ function QueuedMessagesList({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <QueuedMessagesListComponent
-      {...props}
-      attachedToComposer={attachedToComposer}
-      sendAction={sendAction}
-      sendDisabled={sendDisabled}
-      actionDisabled={actionDisabled}
-      processingMessageId={processingMessageId}
-      processingAction={processingAction}
-      onSend={onSend}
-      onReorder={onReorder}
-      onSetGroupBoundary={onSetGroupBoundary}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      expanded={expanded}
-      onExpandedChange={(nextExpanded) => {
-        setExpanded(nextExpanded);
-        onExpandedChange?.(nextExpanded);
-      }}
-    />
+    <TooltipProvider>
+      <QueuedMessagesListComponent
+        {...props}
+        attachedToComposer={attachedToComposer}
+        sendAction={sendAction}
+        sendDisabled={sendDisabled}
+        actionDisabled={actionDisabled}
+        processingMessageId={processingMessageId}
+        processingAction={processingAction}
+        onSend={onSend}
+        onReorder={onReorder}
+        onSetGroupBoundary={onSetGroupBoundary}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        expanded={expanded}
+        onExpandedChange={(nextExpanded) => {
+          setExpanded(nextExpanded);
+          onExpandedChange?.(nextExpanded);
+        }}
+      />
+    </TooltipProvider>
   );
 }
 

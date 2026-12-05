@@ -5,11 +5,6 @@ import { Icon } from "@/components/ui/icon";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
 import {
-  ActionMenuItem,
-  ActionMenuSeparator,
-  type ActionMenuSurface,
-} from "@/components/ui/action-menu-items";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,

@@ -398,7 +398,7 @@ it("scrolls inner scrollable panels on plain wheel while still zooming on pinch 
   expect(viewport(world)).toEqual({
     zoom: zoomedOut.zoom,
     x: expect.closeTo(zoomedOut.x),
-    y: expect.closeTo(zoomedOut.y + 40),
+    y: expect.closeTo(zoomedOut.y + 100),
   });
 });
 

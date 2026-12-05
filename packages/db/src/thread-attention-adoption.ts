@@ -188,6 +188,7 @@ export function adoptLegacyThreadAttention(
               "queued",
               "working",
               "callbacks",
+              "callbackLinks",
             ]);
 
             const legacySettings = tx

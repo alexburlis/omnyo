@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 
 const app = await loadPluginApp(() => import("../../app.js"));
+
+const emptyCallbackSdk = {
+  experimental_attention: {
+    snapshot: async () => ({ questions: [], callbacks: [] }),
+  },
+  subscribe: () => () => {},
+};
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -88,6 +95,7 @@ it("decorates native attention, respects settings, remounts with the sidebar and
     },
     {
       settings: { unreadSuccess: false, intensity: "bold" },
+      sdk: emptyCallbackSdk,
       sidebarThreads: {
         threads: [
           thread("input", "waiting-for-input"),
@@ -174,6 +182,7 @@ it("highlights live unread finished threads and live queued work when settings a
     },
     {
       settings: { unreadSuccess: true, queued: true, working: true },
+      sdk: emptyCallbackSdk,
       sidebarThreads: {
         threads: [
           { ...thread("unread-done", "ready-to-archive"), isUnread: true },
@@ -223,15 +232,60 @@ it("highlights live unread finished threads and live queued work when settings a
   }
 });
 
-it("never mounts callback connecting lines, dots, or link attributes", async () => {
+it("shows the animated callback chain only while hovering a linked sidebar row", async () => {
   const root = document.createElement("aside");
   root.dataset.sidebar = "content";
-  root.innerHTML =
-    '<div class="omnyo-sidebar-hover-actions-row"><a data-sidebar-thread-id="waiting"></a></div><div class="omnyo-sidebar-hover-actions-row"><a data-sidebar-thread-id="target"></a></div>';
+  root.innerHTML = ["waiting", "target", "other", "other-target", "unlinked"]
+    .map(
+      (id) =>
+        `<div class="omnyo-sidebar-hover-actions-row"><a href="#${id}" data-sidebar-thread-id="${id}">${id}</a></div>`,
+    )
+    .join("");
   document.body.append(root);
   const overlay = app.appOverlays[0];
+  const [waiting, target, , , unlinked] = root.querySelectorAll("a");
 
-  if (overlay === undefined) throw new Error("Missing sidebar overlay");
+  if (!overlay || !waiting || !target || !unlinked)
+    throw new Error("Incomplete callback sidebar fixture");
+
+  Object.defineProperty(root, "clientHeight", { value: 300 });
+
+  for (const [index, row] of [...root.children].entries()) {
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, index * 40, 200, 40),
+    );
+  }
+
+  vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 300),
+  );
+  let hit: Element | null = null;
+
+  const originalHitTest = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint",
+  );
+
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => hit,
+  });
+
+  const snapshot = vi.fn(async () => ({
+    questions: [],
+    callbacks: [
+      { id: "first", threadId: "waiting", sourceThreadId: "target" },
+      { id: "second", threadId: "other", sourceThreadId: "other-target" },
+    ].map((wait) => ({
+      ...wait,
+      sourceTitle: wait.sourceThreadId,
+      reason: "Resume after this chat",
+      matchText: "Done",
+      sourceState: "working" as const,
+      createdAt: 1,
+      afterSeq: 0,
+    })),
+  }));
 
   const slot = renderSlot(
     overlay,
@@ -246,23 +300,57 @@ it("never mounts callback connecting lines, dots, or link attributes", async () 
         threads: [
           { ...thread("waiting", "callback-waiting"), isUnread: false },
           { ...thread("target", "runtime"), isUnread: false },
+          { ...thread("other", "callback-waiting"), isUnread: false },
+          { ...thread("other-target", "runtime"), isUnread: false },
         ],
+      },
+      sdk: {
+        experimental_attention: { snapshot },
+        subscribe: () => () => {},
       },
     },
   );
 
   try {
     await waitFor(() =>
-      expect(
-        root
-          .querySelector('[data-sidebar-thread-id="waiting"]')
-          ?.getAttribute("data-needs-you"),
-      ).toBe("callback"),
+      expect(waiting.getAttribute("data-needs-you")).toBe("callback"),
     );
+    target.focus();
     expect(document.querySelector(".needs-you-links-layer")).toBeNull();
-    expect(document.getElementById("needs-you-callback-links")).toBeNull();
     expect(root.querySelector("[data-needs-you-link]")).toBeNull();
+
+    hit = target;
+    fireEvent.pointerOver(target, { pointerType: "mouse" });
+    await waitFor(() =>
+      expect(
+        document.querySelector(".needs-you-links-layer .arc.live"),
+      ).not.toBeNull(),
+    );
+    expect(
+      document.querySelectorAll(".needs-you-links-layer .dot"),
+    ).toHaveLength(2);
+    expect(
+      document.querySelector(".needs-you-link-card")?.textContent,
+    ).toContain("Calls back to");
+    expect(
+      document.querySelector(".needs-you-link-card")?.textContent,
+    ).toContain("waiting");
+
+    hit = unlinked;
+    fireEvent.pointerOut(target, {
+      relatedTarget: unlinked,
+      pointerType: "mouse",
+    });
+    await waitFor(() =>
+      expect(document.querySelector(".needs-you-links-layer")).toBeNull(),
+    );
+    expect(document.querySelector(".needs-you-link-card")).toBeNull();
+    expect(root.querySelector("[data-needs-you-link]")).toBeNull();
+    expect(waiting.getAttribute("data-needs-you")).toBe("callback");
   } finally {
+    if (originalHitTest)
+      Object.defineProperty(document, "elementFromPoint", originalHitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
     slot.unmount();
     root.remove();
   }

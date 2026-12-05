@@ -12,6 +12,7 @@ import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { WorkItemDetail } from "../../shared/work-contract";
 import { makeTask, rpcInput } from "../../test-fixtures";
 import { WorkDetail, type WorkDetailProps } from "./detail";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useWorkActions } from "./data";
 import {
   MEMBER_SESSION,
@@ -110,7 +111,7 @@ describe("Work detail", () => {
 
   it("disables another person's chat with the exact accessible restriction", async () => {
     const fixture = props({ session: MEMBER_SESSION });
-    render(<WorkDetail {...fixture} />);
+    render(<WorkDetail {...fixture} />, { wrapper: TooltipProvider });
     tab("Chats 1");
     const open = screen.getByRole("button", { name: "Open chat" });
     expect(open.hasAttribute("disabled")).toBe(true);

@@ -1163,85 +1163,9 @@ function InlineDocument({
             role="status"
             className="inline-flex size-5 shrink-0 items-center justify-center"
           >
-            {pending && (
-              <>
-                <DocumentAction
-                  label="Accept"
-                  icon="Check"
-                  disabled={state.busy || state.saving || stale}
-                  onClick={() => void session.resolve("accept")}
-                />
-                <DocumentAction
-                  label="Reject"
-                  icon="X"
-                  disabled={state.busy}
-                  onClick={() => void session.resolve("reject")}
-                />
-              </>
-            )}
-            {undo && !state.dirty && (
-              <DocumentAction
-                label="Undo"
-                icon="ArrowTurnBackward"
-                disabled={state.busy}
-                onClick={() => void session.resolve("undo")}
-              />
-            )}
-            {redo && !state.dirty && (
-              <DocumentAction
-                label="Redo"
-                icon="ArrowTurnForward"
-                disabled={state.busy}
-                onClick={() => void session.resolve("redo")}
-              />
-            )}
-            <DocumentAction
-              label="Ask for changes"
-              icon="MessageSquare"
-              disabled={!state.loaded || state.busy || asking}
-              onClick={() => void ask()}
-            />
-            <DocumentAction
-              label="Copy"
-              icon="Copy"
-              disabled={!state.loaded}
-              onClick={() => void copy()}
-            />
-            {openInTab && (
-              <>
-                <span className="mx-1 h-4 border-l border-border" />
-                <DocumentAction
-                  label="Open in tab"
-                  icon="ExternalLink"
-                  onClick={openInTab}
-                />
-              </>
-            )}
-          </div>
-        </header>
-        {(state.error || askError) && (
-          <div
-            className="flex items-center gap-2 px-4 py-2 text-xs text-destructive-text"
-            role="alert"
-          >
-            <span>{state.error || askError}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                void (state.dirty ? session.flush() : session.refresh()).catch(
-                  () => undefined,
-                )
-              }
-            >
-              Retry
-            </Button>
-          </div>
-        )}
-        {stale && (
-          <p className="px-4 py-2 text-xs text-muted-foreground">
-            This document changed. Ask for an updated proposal before accepting.
-          </p>
+            <Icon name="Loading" className="size-3 animate-spin" />
+            <span className="sr-only">Updating document…</span>
+          </span>
         )}
         <div
           className="flex shrink-0 items-center gap-0.5"
@@ -2464,7 +2388,9 @@ function NotesWorkspace({
     if (error)
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm">
-          <p className="text-destructive-text">Could not load vaults: {error}</p>
+          <p className="text-destructive-text">
+            Could not load vaults: {error}
+          </p>
           <Button size="sm" variant="outline" onClick={refresh}>
             Retry
           </Button>

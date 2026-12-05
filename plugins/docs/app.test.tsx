@@ -2259,10 +2259,15 @@ it("collects the actual Docs file list menu and deletes through its existing RPC
 
   const show = vi.fn<Bridge["show"]>(async ({ items }) => {
     expect(items).toEqual([
+      expect.objectContaining({ type: "item", label: "Copy path" }),
+      expect.objectContaining({ type: "separator" }),
       expect.objectContaining({ type: "item", label: "Delete", enabled: true }),
     ]);
 
-    return items[0]?.id ?? null;
+    return (
+      items.find((item) => item.type === "item" && item.label === "Delete")
+        ?.id ?? null
+    );
   });
 
   const Navigation = navigationRegistration.component;

@@ -70,7 +70,7 @@ export function ExperimentalFileLink({
     <ContextMenu onOpenChange={setMenuOpen}>
       <ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
       <ContextMenuContent aria-label="File link actions" className="min-w-52">
-        {isMenuOpen ? <LazyExperimentalFileLinkMenu intent={intent} /> : null}
+        {isMenuOpen ? <ExperimentalFileLinkMenu intent={intent} /> : null}
       </ContextMenuContent>
     </ContextMenu>
   );

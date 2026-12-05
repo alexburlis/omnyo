@@ -216,9 +216,7 @@ describe("Tasks optimistic actions", () => {
 
     await screen.findByText("Agent run");
     fireEvent.click(screen.getByRole("button", { name: "Detach Agent run" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Detach", exact: true }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Detach$/u }));
 
     expect(screen.queryByText("Agent run")).toBeNull();
 

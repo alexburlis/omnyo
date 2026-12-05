@@ -211,7 +211,7 @@ describe("task detail pull request pills", () => {
     expect(
       slot.rpcCalls.some(({ method }) => method === "taskThreadsDetach"),
     ).toBe(false);
-    fireEvent.click(slot.getByRole("button", { name: "Detach", exact: true }));
+    fireEvent.click(slot.getByRole("button", { name: /^Detach$/u }));
 
     await waitFor(() => {
       expect(slot.rpcCalls).toContainEqual({

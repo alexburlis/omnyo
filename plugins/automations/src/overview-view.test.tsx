@@ -8,7 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   installTestPluginRuntime,
@@ -25,6 +25,16 @@ installTestPluginRuntime();
 
 function render(ui: ReactNode) {
   return renderInDom(ui, { wrapper: TooltipProvider });
+}
+
+function AutomationOverviewSlot(
+  props: ComponentProps<typeof AutomationOverviewView>,
+) {
+  return (
+    <TooltipProvider>
+      <AutomationOverviewView {...props} />
+    </TooltipProvider>
+  );
 }
 
 function focusWithKeyboard(element: HTMLElement): void {
@@ -677,7 +687,7 @@ describe("AutomationOverviewView", () => {
     const onCreateViaChat = vi.fn();
 
     const { container } = renderSlot(
-      { component: AutomationOverviewView },
+      { component: AutomationOverviewSlot },
       {
         entries: [],
         error: null,
@@ -716,7 +726,7 @@ describe("AutomationOverviewView", () => {
 
   it("opens local imports and links to the developer-curated Marketplace", () => {
     const { navigateCalls } = renderSlot(
-      { component: AutomationOverviewView },
+      { component: AutomationOverviewSlot },
       {
         entries: [],
         error: null,
@@ -767,7 +777,7 @@ describe("AutomationOverviewView", () => {
 
   it("lists installed graphs with their run status and opens the actual editor owner", async () => {
     renderSlot(
-      { component: AutomationOverviewView },
+      { component: AutomationOverviewSlot },
       {
         entries: [],
         error: null,

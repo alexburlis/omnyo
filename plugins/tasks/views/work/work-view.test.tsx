@@ -34,6 +34,7 @@ import {
   EARLIER_ITEMS,
 } from "./story-fixtures";
 import { WORK_DRAG_TYPE } from "./card";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
@@ -75,10 +76,12 @@ afterEach(() => {
 
 function RouteHarness({ subPath }: { subPath: string }) {
   return (
-    <div>
-      <TasksNavigationPanel subPath={subPath} />
-      <Main subPath={subPath} />
-    </div>
+    <TooltipProvider>
+      <div>
+        <TasksNavigationPanel subPath={subPath} />
+        <Main subPath={subPath} />
+      </div>
+    </TooltipProvider>
   );
 }
 

@@ -22,6 +22,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { appToast } from "@/components/ui/app-toast";
 import { createStore, Provider } from "jotai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { TeamMeResponse } from "@omnyo/server-contract";
+import { teamMeQueryKey } from "@/hooks/cache-owners/team-cache-owner";
 import {
   MemoryRouter,
   useLocation,
@@ -339,6 +341,7 @@ function renderRail(
     useLayout?: boolean;
     splitLayout?: SplitLayout;
     nativeBridge?: ContextType<typeof NativeMenuBridgeContext>;
+    teamRole?: TeamMeResponse["role"];
   } = {},
 ) {
   const store = createStore();
@@ -359,9 +362,28 @@ function renderRail(
     store.set(pluginNavVisiblePanelKeysAtom, options.visibleKeys);
   }
 
+  const queryClient = new QueryClient();
+
+  if (options.teamRole !== undefined) {
+    queryClient.setQueryData<TeamMeResponse>(teamMeQueryKey(), {
+      userId: "user_rail",
+      relayUserId: "user_rail",
+      role: options.teamRole,
+      displayName: "Rail tester",
+      handle: "rail-tester",
+      avatarUrl: null,
+      githubLogin: null,
+      onboardingCompletedAt: null,
+      workspaceName: "Rail test",
+      hasExecutionHost: true,
+      hasTeam: true,
+      connectPaired: false,
+    });
+  }
+
   const view = render(
     <NativeMenuBridgeContext.Provider value={options.nativeBridge ?? null}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <Provider store={store}>
           <MemoryRouter initialEntries={[initialPath]}>
             <CompactViewportOverrideProvider
@@ -1156,6 +1178,7 @@ describe("Spaces rail native context menu", () => {
     });
 
     renderRail(THREAD_PATH, {
+      teamRole: "owner",
       nativeBridge: { show, navigate: vi.fn(), reportError },
     });
     fireEvent.contextMenu(railButton("Team"));
