@@ -63,6 +63,7 @@ import {
   hostPickFolderRequestSchema,
   hostProviderCliInstallRequestSchema,
   updateHostAvailabilityRequestSchema,
+  updateHostSharingRequestSchema,
   updateHostPermissionCeilingRequestSchema,
   updateHostRequestSchema,
   type CreateHostJoinCodeResponse,
@@ -206,6 +207,11 @@ export const hostsRoutes = {
   updateAvailability: patchRoute(
     "/hosts/:id/availability",
     jsonRequest(updateHostAvailabilityRequestSchema),
+    jsonResponse<Host>(),
+  ),
+  updateSharing: patchRoute(
+    "/hosts/:id/sharing",
+    jsonRequest(updateHostSharingRequestSchema),
     jsonResponse<Host>(),
   ),
   retryUpdate: postRoute(

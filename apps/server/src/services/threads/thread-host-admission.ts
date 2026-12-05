@@ -29,7 +29,7 @@ export interface HostIsolationSource {
   getVerifiedDaemonIsolation(sessionId: string): IsolationMode | null;
 }
 
-function verifiedHostSession(
+export function verifiedHostSession(
   db: DbQueryConnection,
   hostId: string,
   hub?: HostIsolationSource,

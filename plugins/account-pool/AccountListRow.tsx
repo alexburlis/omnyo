@@ -86,6 +86,8 @@ export function AccountListRow({
   style,
   dragging = false,
   reorderHandle,
+  error,
+  errorAction,
 }: {
   name: string;
   secondaryName?: string | null;
@@ -96,13 +98,15 @@ export function AccountListRow({
   threshold: number;
   refreshing?: boolean;
   disabled?: boolean;
-  actions: ReactNode;
+  actions?: ReactNode;
   missingUsage?: ReactNode;
   onOpen?: () => void;
   rowRef?: Ref<HTMLDivElement>;
   style?: CSSProperties;
   dragging?: boolean;
   reorderHandle?: ReactNode;
+  error?: string | null;
+  errorAction?: ReactNode;
 }) {
   const identityClass = "min-w-0 flex-1 space-y-1 text-left";
 
@@ -179,22 +183,40 @@ export function AccountListRow({
             </div>
           )}
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="relative h-7 w-7 shrink-0 data-[state=open]:bg-state-active"
-              aria-label={`${name} actions`}
-            >
-              <Icon name="MoreHorizontal" className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            {actions}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {actions === undefined ? null : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="relative h-7 w-7 shrink-0 data-[state=open]:bg-state-active"
+                aria-label={`${name} actions`}
+              >
+                <Icon name="MoreHorizontal" className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {actions}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
+      {error == null ? null : (
+        <div
+          role="alert"
+          className="flex flex-wrap items-start gap-x-2 gap-y-1 pb-2.5 text-xs leading-5 text-destructive-text"
+        >
+          <span className="flex min-w-0 items-start gap-1.5">
+            <Icon
+              name="AlertCircle"
+              aria-hidden="true"
+              className="mt-0.5 size-3.5 shrink-0"
+            />
+            <span className="min-w-0 break-words">{error}</span>
+          </span>
+          {errorAction}
+        </div>
+      )}
     </div>
   );
 }

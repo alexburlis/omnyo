@@ -21,6 +21,7 @@ const client = vi.hoisted(() => ({
       list: vi.fn(),
       add: vi.fn(),
       remove: vi.fn(),
+      disable: vi.fn(),
       status: vi.fn(),
       usage: vi.fn(),
       loginStart: vi.fn(),
@@ -341,12 +342,19 @@ describe("Native Claude accounts", () => {
       "Refresh usage",
       "Sign in again…",
       "Check sign-in status",
-      "Remove",
+      "Retire from new chats…",
+      "Disable & revoke now…",
     ]);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
-    await screen.findByRole("dialog", { name: "Remove Personal Claude?" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Retire from new chats…" }),
+    );
+    await screen.findByRole("dialog", {
+      name: "Retire Personal Claude from new chats?",
+    });
     expect(client.providers.claudeProfiles.remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retire from new chats" }),
+    );
 
     await waitFor(() =>
       expect(screen.queryByText("Personal Claude")).toBeNull(),
@@ -358,5 +366,37 @@ describe("Native Claude accounts", () => {
       hostId: "host-mac",
       profileId: profile.id,
     });
+  });
+
+  it("disables and revokes a native Claude profile immediately when confirmed", async () => {
+    client.providers.claudeProfiles.disable.mockResolvedValue({
+      action: "disable",
+      profileId: profile.id,
+      disabledAt: 1_796_500_000_000,
+    });
+    renderProfiles();
+
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "Personal Claude actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Disable & revoke now…" }),
+    );
+    await screen.findByRole("dialog", {
+      name: "Disable Personal Claude and revoke it now?",
+    });
+    expect(client.providers.claudeProfiles.disable).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Disable & revoke now" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        client.providers.claudeProfiles.disable,
+      ).toHaveBeenCalledExactlyOnceWith({
+        hostId: "host-mac",
+        profileId: profile.id,
+      }),
+    );
   });
 });

@@ -1,20 +1,36 @@
+import type { Host, HostSharingAudience } from "@omnyo/domain";
 import type { ServerAccessStatus } from "@omnyo/server-contract";
 import { isLocalOnlyUrl } from "@/lib/loopback-hostname";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import { Checkbox } from "@omnyo/shared-ui/checkbox";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
+import {
+  getPluginConfigurationRoutePath,
+  getSettingsRoutePath,
+} from "@/lib/route-paths";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
+import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
+import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { OptionPicker } from "@/components/pickers/OptionPicker";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import {
+  useUpdateHostSharing,
+  type HostSharingSavePhase,
+} from "@/hooks/mutations/host-mutations";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
-import { SettingsWithControl } from "@/components/ui/settings-section";
+import {
+  SettingsSection,
+  SettingsWithControl,
+} from "@/components/ui/settings-section";
 import { machineServerAccessBlockedReason } from "@/components/machines/machine-server-access";
 
 function parseUrl(value: string): URL | null {
@@ -603,5 +619,375 @@ function MachineAccessStatus({
         </div>
       )}
     </div>
+  );
+}
+
+export interface MachineTeammate {
+  userId: string;
+  name: string;
+}
+
+export interface MachineSharingTarget {
+  audience: HostSharingAudience;
+  allowedUserIds: string[];
+}
+
+export interface MachineSharingSummary {
+  label: string;
+  tone: StatusTone;
+  detail: string;
+  audienceLabel: string;
+  shared: boolean;
+}
+
+function sharedWithLabel(
+  host: Host,
+  teammates: readonly MachineTeammate[],
+): string {
+  const sharing = host.sharing;
+
+  if (sharing === undefined || sharing.audience === "personal")
+    return "Only you";
+
+  if (sharing.audience === "workspace") return "Everyone on the team";
+
+  const names = sharing.allowedUserIds.flatMap((userId) => {
+    const teammate = teammates.find((candidate) => candidate.userId === userId);
+
+    return teammate === undefined ? [] : [teammate.name];
+  });
+
+  const count = sharing.allowedUserIds.length;
+
+  if (names.length !== count || count > 2)
+    return `${count} ${count === 1 ? "teammate" : "teammates"}`;
+
+  return names.join(" and ");
+}
+
+export function machineSharingSummary(
+  host: Host,
+  teammates: readonly MachineTeammate[] = [],
+): MachineSharingSummary | null {
+  const sharing = host.sharing;
+
+  if (sharing === undefined) return null;
+
+  const connected = host.status === "connected";
+  const audienceLabel = sharedWithLabel(host, teammates);
+
+  if (sharing.audience === "personal") {
+    return {
+      label: "Only you",
+      tone: "neutral",
+      audienceLabel,
+      shared: false,
+      detail: !connected
+        ? `Only you run chats on ${host.name}.`
+        : sharing.sandboxed
+          ? `Only you run chats on ${host.name}. Its sandbox is ready, so teammates you add stay apart from your files and sign-ins.`
+          : `Only you run chats on ${host.name}. Teammates can be added once this machine turns on its teammate sandbox.`,
+    };
+  }
+
+  if (!connected) {
+    return {
+      label: "Shared with teammates",
+      tone: "neutral",
+      audienceLabel,
+      shared: true,
+      detail: `${audienceLabel} can run chats here once ${host.name} is back online and its sandbox is confirmed.`,
+    };
+  }
+
+  if (!sharing.sandboxed) {
+    return {
+      label: "Teammate access paused",
+      tone: "warning",
+      audienceLabel,
+      shared: true,
+      detail: `The teammate sandbox on ${host.name} is off, so teammates can't run chats here until it is back on. Your own chats are not affected.`,
+    };
+  }
+
+  return {
+    label: "Sandboxed for teammates",
+    tone: "success",
+    audienceLabel,
+    shared: true,
+    detail: `${audienceLabel} can run chats on ${host.name}. Their chats run in a sandbox, apart from your files, sign-ins and other chats, and show as "Runs on ${host.name} (Sandboxed)". Your own chats keep full access.`,
+  };
+}
+
+const SHARING_OPTIONS: ReadonlyArray<{
+  value: HostSharingAudience;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "personal",
+    label: "Only you",
+    description: "Private to you. Nobody else can run chats here.",
+  },
+  {
+    value: "restricted",
+    label: "Chosen teammates",
+    description: "Pick who may run sandboxed chats here.",
+  },
+  {
+    value: "workspace",
+    label: "Everyone on the team",
+    description: "Includes teammates who join later.",
+  },
+];
+
+export function MachineTeammateAccess({
+  host,
+  teammates,
+}: {
+  host: Host;
+  teammates: readonly MachineTeammate[];
+}) {
+  const updateSharing = useUpdateHostSharing();
+  const [lastTarget, setLastTarget] = useState<MachineSharingTarget | null>(
+    null,
+  );
+
+  const save = (target: MachineSharingTarget) => {
+    setLastTarget(target);
+    updateSharing.mutate({
+      hostId: host.id,
+      sandboxed: host.sharing?.sandboxed ?? false,
+      ...target,
+    });
+  };
+
+  return (
+    <MachineTeammateAccessContent
+      host={host}
+      teammates={teammates}
+      phase={updateSharing.phase}
+      error={
+        updateSharing.isError
+          ? getMutationErrorMessage({
+              error: updateSharing.error,
+              fallbackMessage: `Couldn't change who can use ${host.name}.`,
+            })
+          : null
+      }
+      onChange={save}
+      onRetry={lastTarget === null ? undefined : () => save(lastTarget)}
+    />
+  );
+}
+
+export function MachineTeammateAccessContent({
+  host,
+  teammates,
+  phase,
+  error,
+  onChange,
+  onRetry,
+}: {
+  host: Host;
+  teammates: readonly MachineTeammate[];
+  phase: HostSharingSavePhase;
+  error: string | null;
+  onChange: (target: MachineSharingTarget) => void;
+  onRetry?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const sharing = host.sharing;
+  const summary = machineSharingSummary(host, teammates);
+
+  if (sharing === undefined || summary === null) return null;
+
+  const checking = phase === "checking";
+  const canStartSharing = host.status === "connected" && sharing.sandboxed;
+  const sharingLocked = sharing.audience === "personal" && !canStartSharing;
+
+  const selected: HostSharingAudience =
+    sharing.audience === "personal" && picking && !sharingLocked
+      ? "restricted"
+      : sharing.audience;
+
+  const allowed = new Set(sharing.allowedUserIds);
+
+  const selectAudience = (audience: HostSharingAudience) => {
+    if (audience === "restricted") {
+      setPicking(true);
+
+      if (sharing.audience === "workspace" && teammates.length > 0)
+        onChange({
+          audience: "restricted",
+          allowedUserIds: teammates.map((teammate) => teammate.userId),
+        });
+
+      return;
+    }
+
+    setPicking(false);
+
+    if (audience !== sharing.audience)
+      onChange({ audience, allowedUserIds: [] });
+  };
+
+  const toggleTeammate = (userId: string, checked: boolean) => {
+    const next = teammates
+      .map((teammate) => teammate.userId)
+      .filter((candidate) =>
+        candidate === userId ? checked : allowed.has(candidate),
+      );
+
+    setPicking(true);
+    onChange(
+      next.length === 0
+        ? { audience: "personal", allowedUserIds: [] }
+        : { audience: "restricted", allowedUserIds: next },
+    );
+  };
+
+  return (
+    <SettingsSection
+      title="Teammate access"
+      description="Choose who else may run chats on this machine. Your own chats always keep full access."
+    >
+      <div className="space-y-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <StatusBadge tone={summary.tone}>{summary.label}</StatusBadge>
+          {checking ? (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1.5 text-xs text-subtle-foreground"
+            >
+              <Icon name="Spinner" className="size-3.5 animate-spin" />
+              Checking status…
+            </span>
+          ) : null}
+        </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {summary.detail}
+        </p>
+        {error === null ? null : (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive-text"
+          >
+            <span className="min-w-0 break-words">{error}</span>
+            {onRetry === undefined ? null : (
+              <Button type="button" size="xs" variant="soft" onClick={onRetry}>
+                Try again
+              </Button>
+            )}
+          </div>
+        )}
+        <CollapsibleSection
+          title="Manage access"
+          description={summary.audienceLabel}
+          open={open}
+          onOpenChange={setOpen}
+          className="-mx-1.5 border-t border-border pt-2"
+          contentClassName="space-y-3 px-1.5 pt-2 pb-1"
+        >
+          <RadioGroup
+            aria-label={`Who can run chats on ${host.name}`}
+            value={selected}
+            disabled={checking}
+            onValueChange={(value) =>
+              selectAudience(value as HostSharingAudience)
+            }
+            className="gap-2.5"
+          >
+            {SHARING_OPTIONS.map((option) => {
+              const id = `machine-sharing-${host.id}-${option.value}`;
+              const locked = sharingLocked && option.value !== "personal";
+
+              return (
+                <div key={option.value} className="flex items-start gap-2.5">
+                  <RadioGroupItem
+                    id={id}
+                    value={option.value}
+                    disabled={locked}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <label
+                    htmlFor={id}
+                    className={cn("min-w-0 flex-1", locked && "opacity-50")}
+                  >
+                    <span className="block text-sm text-foreground">
+                      {option.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-snug text-subtle-foreground">
+                      {option.description}
+                    </span>
+                  </label>
+                </div>
+              );
+            })}
+          </RadioGroup>
+          {sharingLocked ? (
+            <p className="text-xs leading-5 text-subtle-foreground">
+              {host.status === "connected"
+                ? `Sharing needs the teammate sandbox, which is off on ${host.name}. It is turned on from that machine's own Omnyo setup.`
+                : `Connect ${host.name} to confirm its sandbox before sharing it.`}
+            </p>
+          ) : null}
+          {selected === "restricted" ? (
+            teammates.length === 0 ? (
+              <p className="text-xs leading-5 text-subtle-foreground">
+                Nobody else is on the team yet.{" "}
+                <Link
+                  to={getSettingsRoutePath("team")}
+                  className={cn(
+                    "rounded-sm text-foreground underline underline-offset-2",
+                    FOCUS_RING_CLASS,
+                  )}
+                >
+                  Invite a teammate
+                </Link>
+              </p>
+            ) : (
+              <div
+                role="group"
+                aria-label="Teammates who can run chats here"
+                className="ml-6.5 space-y-2 border-l border-border pl-3"
+              >
+                {teammates.map((teammate) => {
+                  const id = `machine-sharing-${host.id}-user-${teammate.userId}`;
+
+                  return (
+                    <div
+                      key={teammate.userId}
+                      className="flex items-center gap-2.5"
+                    >
+                      <Checkbox
+                        id={id}
+                        checked={allowed.has(teammate.userId)}
+                        disabled={checking}
+                        onCheckedChange={(checked) =>
+                          toggleTeammate(teammate.userId, checked === true)
+                        }
+                      />
+                      <label
+                        htmlFor={id}
+                        className="min-w-0 truncate text-sm text-foreground"
+                      >
+                        {teammate.name}
+                      </label>
+                    </div>
+                  );
+                })}
+                {allowed.size === 0 ? (
+                  <p className="text-xs leading-5 text-subtle-foreground">
+                    Nobody is chosen yet, so this machine stays private.
+                  </p>
+                ) : null}
+              </div>
+            )
+          ) : null}
+        </CollapsibleSection>
+      </div>
+    </SettingsSection>
   );
 }

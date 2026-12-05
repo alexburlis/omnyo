@@ -63,7 +63,10 @@ import {
 } from "@/components/machines/machine-status";
 import { canMoveServerHere } from "@/components/machines/server-move";
 import { OptionPicker } from "@/components/pickers/OptionPicker";
-import { MachineAccessInline } from "@/components/settings/MachineAccessSettings";
+import {
+  MachineAccessInline,
+  machineSharingSummary,
+} from "@/components/settings/MachineAccessSettings";
 import { MachineRenameDialog } from "@/components/settings/MachineRenameDialog";
 import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
 import { ShowMoreToggle } from "@/components/settings/ShowMoreToggle";
@@ -139,6 +142,7 @@ export interface MachineDisplaySharedProps {
   isPrimary: boolean;
   isThisMachine: boolean;
   isDefaultTarget?: boolean;
+  showTeammateAccess?: boolean;
   platformLabel: string | null;
   projectCount: number;
   runningThreadCount?: number;
@@ -409,6 +413,14 @@ function MachineAgentClis({
   );
 }
 
+function MachineSharingBadge({ host }: { host: Host }) {
+  const summary = machineSharingSummary(host);
+
+  if (summary === null || !summary.shared) return null;
+
+  return <SettingsBadge>{summary.label.toLowerCase()}</SettingsBadge>;
+}
+
 function MachineSecondaryLine({
   host,
   detailPath,
@@ -535,6 +547,7 @@ export function MachineServerCard({
   isPrimary,
   isThisMachine,
   isDefaultTarget = false,
+  showTeammateAccess = false,
   platformLabel,
   projectCount,
   runningThreadCount = 0,
@@ -631,6 +644,7 @@ export function MachineServerCard({
             </Link>
             {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
             {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
+            {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
             <MachineStatusDot
               tone={machineStatusTone(host)}
               label={machineStatusSummary(host)}
@@ -725,6 +739,7 @@ export function MachineRowContent({
   isPrimary,
   isThisMachine,
   isDefaultTarget = false,
+  showTeammateAccess = false,
   platformLabel,
   projectCount,
   runningThreadCount = 0,
@@ -847,6 +862,7 @@ export function MachineRowContent({
           {host.type === "persistent" && host.availability === "away" ? (
             <SettingsBadge>away</SettingsBadge>
           ) : null}
+          {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
           <MachineStatusDot
             tone={machineStatusTone(host)}
             label={machineStatusSummary(host)}
@@ -1172,6 +1188,8 @@ export function MachinesSettingsSection() {
       isPrimary,
       isThisMachine: showThisMachineBadge && host.id === localDaemonHostId,
       isDefaultTarget: defaultThreadMachineId === host.id,
+      showTeammateAccess:
+        teamMe !== undefined && (teamMe.hasTeam || teamMe.connectPaired),
       platformLabel:
         host.id === localDaemonHostId && localDaemonPlatform !== null
           ? PLATFORM_LABELS[localDaemonPlatform]

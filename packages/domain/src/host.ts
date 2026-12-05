@@ -36,6 +36,22 @@ export const hostAvailabilitySchema = z.enum(["available", "away"]);
 
 export type HostAvailability = z.infer<typeof hostAvailabilitySchema>;
 
+export const hostSharingAudienceSchema = z.enum([
+  "personal",
+  "restricted",
+  "workspace",
+]);
+
+export type HostSharingAudience = z.infer<typeof hostSharingAudienceSchema>;
+
+export const hostSharingSchema = z.object({
+  sandboxed: z.boolean(),
+  audience: hostSharingAudienceSchema,
+  allowedUserIds: z.array(z.string().min(1)),
+});
+
+export type HostSharing = z.infer<typeof hostSharingSchema>;
+
 export const hostSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -48,6 +64,7 @@ export const hostSchema = z.object({
   lastSeenAt: z.number().nullable(),
   lastRejectedProtocolVersion: z.number().int().positive().nullable(),
   runtimeVersion: z.string().min(1).nullable().optional(),
+  sharing: hostSharingSchema.optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

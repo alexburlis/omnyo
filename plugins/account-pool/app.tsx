@@ -31,7 +31,9 @@ import {
   useRealtime,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useCopyFeedback } from "@/components/ui/copy-button";
 import {
   Collapsible,
@@ -55,6 +57,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { CollapsibleSection } from "@/components/ui/section-header";
 import {
   DISCLOSURE_CHEVRON_TRANSITION,
   getSortableTransition,
@@ -96,6 +100,169 @@ import {
   ACCOUNT_POOL_ACCOUNTS_CHANGED,
   ACCOUNT_POOL_CONFIG_CHANGED,
 } from "./src/realtime.js";
+
+type AccountAudience = NonNullable<AccountSummary["audience"]>;
+
+interface AccountAccess {
+  audience: AccountAudience;
+  allowedUserIds: string[];
+}
+
+interface PoolTeammate {
+  userId: string;
+  name: string;
+}
+
+/**
+ * The signed-in person and their teammates. It is null for someone working
+ * alone, who sees no ownership or sharing controls at all.
+ */
+interface PoolTeam {
+  viewerUserId: string;
+  poolOwner: boolean;
+  teammates: PoolTeammate[];
+}
+
+type AccessNotice =
+  | { accountId: string; kind: "checking" }
+  | {
+      accountId: string;
+      kind: "error";
+      message: string;
+      target: AccountAccess;
+    };
+
+const AUDIENCE_OPTIONS: ReadonlyArray<{
+  value: AccountAudience;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "personal",
+    label: "Personal",
+    description: "Only your chats use this account.",
+  },
+  {
+    value: "restricted",
+    label: "Restricted",
+    description: "Chats from the teammates you pick can use it too.",
+  },
+  {
+    value: "workspace",
+    label: "Workspace",
+    description: "Every teammate's chats can use it, including new joiners.",
+  },
+];
+
+const AUDIENCE_LABELS: Record<AccountAudience, string> = {
+  personal: "Personal",
+  restricted: "Restricted",
+  workspace: "Workspace",
+};
+
+const teamMeSchema = z.object({
+  userId: z.string().min(1),
+  role: z.string(),
+  hasTeam: z.boolean().optional(),
+  connectPaired: z.boolean().optional(),
+});
+
+const teamMembersSchema = z.object({
+  members: z.array(
+    z.object({
+      userId: z.string().min(1),
+      displayName: z.string(),
+      removalState: z.string().optional(),
+    }),
+  ),
+});
+
+async function loadPoolTeam(): Promise<PoolTeam | null> {
+  try {
+    const meResponse = await fetch("/api/v1/team/me");
+
+    if (!meResponse.ok) return null;
+    const me = teamMeSchema.safeParse(await meResponse.json());
+
+    if (!me.success || !(me.data.hasTeam || me.data.connectPaired)) return null;
+
+    const membersResponse = await fetch("/api/v1/team/members");
+
+    const members = membersResponse.ok
+      ? teamMembersSchema.safeParse(await membersResponse.json())
+      : null;
+
+    return {
+      viewerUserId: me.data.userId,
+      poolOwner: me.data.userId === "local-owner" && me.data.role === "owner",
+      teammates: (members?.success ? members.data.members : [])
+        .filter(
+          (member) =>
+            member.userId !== me.data.userId &&
+            member.removalState !== "removal_pending",
+        )
+        .map((member) => ({
+          userId: member.userId,
+          name: member.displayName,
+        })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function accountOwnerId(account: AccountSummary): string {
+  return account.ownerUserId ?? "local-owner";
+}
+
+function accountAccess(account: AccountSummary): AccountAccess {
+  return {
+    audience: account.audience ?? "personal",
+    allowedUserIds: account.allowedUserIds ?? [],
+  };
+}
+
+function ownsAccount(account: AccountSummary, team: PoolTeam | null): boolean {
+  return team === null || accountOwnerId(account) === team.viewerUserId;
+}
+
+function accessMatches(current: AccountAccess, target: AccountAccess): boolean {
+  if (current.audience !== target.audience) return false;
+
+  if (target.audience !== "restricted") return true;
+  const allowed = new Set(current.allowedUserIds);
+
+  return (
+    allowed.size === new Set(target.allowedUserIds).size &&
+    target.allowedUserIds.every((userId) => allowed.has(userId))
+  );
+}
+
+function ownerName(account: AccountSummary, team: PoolTeam): string | null {
+  return (
+    team.teammates.find(
+      (teammate) => teammate.userId === accountOwnerId(account),
+    )?.name ?? null
+  );
+}
+
+/**
+ * Name shown for an account. A teammate's account never shows its email
+ * address or the label its owner typed, only whose account it is.
+ */
+function accountDisplayName(
+  account: AccountSummary,
+  team: PoolTeam | null,
+): string {
+  if (team === null || ownsAccount(account, team)) return account.label;
+
+  const provider = account.provider === "claude" ? "Claude" : "Codex";
+  const owner = ownerName(account, team);
+
+  return owner === null
+    ? `A teammate's ${provider} account`
+    : `${owner}'s ${provider} account`;
+}
 
 type DialogState =
   | { kind: "account" | "priority" | "remove"; accountId: string }
@@ -398,6 +565,7 @@ const accountDragModifiers: Modifier[] = [restrictAccountDragToVerticalAxis];
 
 function AccountRow({
   account,
+  team,
   threshold,
   pending,
   refreshing,
@@ -407,6 +575,7 @@ function AccountRow({
   reorderPending,
 }: {
   account: AccountSummary;
+  team: PoolTeam | null;
   threshold: number;
   pending: boolean;
   refreshing: boolean;
@@ -417,7 +586,9 @@ function AccountRow({
 }) {
   const status = statusPresentation(account, threshold);
   const slots = quotaSlots(account);
-  const email = secondaryEmail(account);
+  const owned = ownsAccount(account, team);
+  const name = accountDisplayName(account, team);
+  const email = owned ? secondaryEmail(account) : null;
   const reducedMotion = usePrefersReducedMotion();
   const reorderDisabled = pending || !canReorder || reorderPending;
 
@@ -437,11 +608,16 @@ function AccountRow({
 
   return (
     <AccountListRow
-      name={account.label}
+      name={name}
       secondaryName={email}
       badges={
         <>
           <SettingsBadge>{tier(account)}</SettingsBadge>
+          {team === null ? null : (
+            <SettingsBadge>
+              {AUDIENCE_LABELS[accountAccess(account).audience]}
+            </SettingsBadge>
+          )}
           {account.extraUsage?.status === "allowed" ? (
             <SettingsBadge>Extra usage available</SettingsBadge>
           ) : null}
@@ -450,6 +626,13 @@ function AccountRow({
       status={status}
       statusDetail={
         <>
+          {team === null ? null : (
+            <span>
+              {owned
+                ? "Uses your account"
+                : `Owned by ${ownerName(account, team) ?? "a teammate"}`}
+            </span>
+          )}
           {account.lastUsedAt === null ? null : (
             <span>used {relative(account.lastUsedAt)}</span>
           )}
@@ -460,7 +643,7 @@ function AccountRow({
       threshold={threshold}
       refreshing={refreshing}
       disabled={!account.enabled}
-      onOpen={onOpen}
+      onOpen={owned ? onOpen : undefined}
       rowRef={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       dragging={isDragging}
@@ -473,7 +656,7 @@ function AccountRow({
             size="icon"
             className="relative size-8 shrink-0 touch-none text-muted-foreground enabled:cursor-grab enabled:active:cursor-grabbing"
             disabled={reorderDisabled}
-            aria-label={`Reorder ${account.label}`}
+            aria-label={`Reorder ${name}`}
             {...attributes}
             {...listeners}
           >
@@ -482,49 +665,225 @@ function AccountRow({
         ) : null
       }
       actions={
-        <>
-          <DropdownMenuItem
-            disabled={pending || isLegacyClaudeAccount(account)}
-            onSelect={() => onAction("toggle")}
-          >
-            <Icon name={account.enabled ? "Circle" : "CircleCheck"} />
-            {account.enabled ? "Disable" : "Enable"}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={pending}
-            onSelect={() => onAction("priority")}
-          >
-            <Icon name="ListView" />
-            Set priority…
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={pending || isLegacyClaudeAccount(account)}
-            onSelect={() => onAction("refresh")}
-          >
-            <Icon name="RotateCcw" />
-            Refresh usage
-          </DropdownMenuItem>
-          {account.provider === "codex" && account.kind === "oauth" ? (
+        !owned ? undefined : (
+          <>
+            <DropdownMenuItem
+              disabled={pending || isLegacyClaudeAccount(account)}
+              onSelect={() => onAction("toggle")}
+            >
+              <Icon name={account.enabled ? "Circle" : "CircleCheck"} />
+              {account.enabled ? "Disable" : "Enable"}
+            </DropdownMenuItem>
+            {team === null ? null : (
+              <DropdownMenuItem disabled={pending} onSelect={onOpen}>
+                <Icon name="Users" />
+                Who can use this…
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               disabled={pending}
-              onSelect={() => onAction("relogin")}
+              onSelect={() => onAction("priority")}
             >
-              <Icon name="UserRound" />
-              Sign in again…
+              <Icon name="ListView" />
+              Set priority…
             </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={pending}
-            onSelect={() => onAction("remove")}
-          >
-            <Icon name="Trash2" />
-            Remove
-          </DropdownMenuItem>
-        </>
+            <DropdownMenuItem
+              disabled={pending || isLegacyClaudeAccount(account)}
+              onSelect={() => onAction("refresh")}
+            >
+              <Icon name="RotateCcw" />
+              Refresh usage
+            </DropdownMenuItem>
+            {account.provider === "codex" && account.kind === "oauth" ? (
+              <DropdownMenuItem
+                disabled={pending}
+                onSelect={() => onAction("relogin")}
+              >
+                <Icon name="UserRound" />
+                Sign in again…
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={pending}
+              onSelect={() => onAction("remove")}
+            >
+              <Icon name="Trash2" />
+              Remove
+            </DropdownMenuItem>
+          </>
+        )
       }
     />
+  );
+}
+
+function AccountAccessSection({
+  account,
+  team,
+  notice,
+  onChange,
+}: {
+  account: AccountSummary;
+  team: PoolTeam;
+  notice: AccessNotice | null;
+  onChange: (target: AccountAccess) => void;
+}) {
+  const access = accountAccess(account);
+  const [open, setOpen] = useState(access.audience !== "personal");
+  const [picking, setPicking] = useState(false);
+  const checking = notice?.kind === "checking";
+  const allowed = new Set(access.allowedUserIds);
+
+  const selected: AccountAudience =
+    access.audience === "personal" && picking ? "restricted" : access.audience;
+
+  const selectAudience = (audience: AccountAudience) => {
+    if (audience === "restricted") {
+      setPicking(true);
+
+      if (access.audience === "workspace" && team.teammates.length > 0)
+        onChange({
+          audience: "restricted",
+          allowedUserIds: team.teammates.map((teammate) => teammate.userId),
+        });
+
+      return;
+    }
+
+    setPicking(false);
+
+    if (audience !== access.audience)
+      onChange({ audience, allowedUserIds: [] });
+  };
+
+  const toggleTeammate = (userId: string, checked: boolean) => {
+    const next = team.teammates
+      .map((teammate) => teammate.userId)
+      .filter((candidate) =>
+        candidate === userId ? checked : allowed.has(candidate),
+      );
+
+    setPicking(true);
+    onChange(
+      next.length === 0
+        ? { audience: "personal", allowedUserIds: [] }
+        : { audience: "restricted", allowedUserIds: next },
+    );
+  };
+
+  return (
+    <CollapsibleSection
+      title="Who can use this account"
+      description={AUDIENCE_LABELS[access.audience]}
+      open={open}
+      onOpenChange={setOpen}
+      className="-mx-1.5 border-t border-border pt-3"
+      contentClassName="space-y-3 px-1.5 pt-2 pb-1"
+    >
+      <RadioGroup
+        aria-label="Who can use this account"
+        value={selected}
+        disabled={checking}
+        onValueChange={(value) => selectAudience(value as AccountAudience)}
+        className="gap-2.5"
+      >
+        {AUDIENCE_OPTIONS.map((option) => {
+          const id = `account-audience-${account.id}-${option.value}`;
+
+          return (
+            <div key={option.value} className="flex items-start gap-2.5">
+              <RadioGroupItem
+                id={id}
+                value={option.value}
+                className="mt-0.5 shrink-0"
+              />
+              <label htmlFor={id} className="min-w-0 flex-1">
+                <span className="block text-sm text-foreground">
+                  {option.label}
+                </span>
+                <span className="mt-0.5 block text-xs leading-snug text-subtle-foreground">
+                  {option.description}
+                </span>
+              </label>
+            </div>
+          );
+        })}
+      </RadioGroup>
+      {selected !== "restricted" ? null : team.teammates.length === 0 ? (
+        <p className="text-xs leading-5 text-subtle-foreground">
+          Nobody else is on the team yet.
+        </p>
+      ) : (
+        <div
+          role="group"
+          aria-label="Teammates who can use this account"
+          className="ml-6.5 space-y-2 border-l border-border pl-3"
+        >
+          {team.teammates.map((teammate) => {
+            const id = `account-audience-${account.id}-user-${teammate.userId}`;
+
+            return (
+              <div key={teammate.userId} className="flex items-center gap-2.5">
+                <Checkbox
+                  id={id}
+                  checked={allowed.has(teammate.userId)}
+                  disabled={checking}
+                  onCheckedChange={(checked) =>
+                    toggleTeammate(teammate.userId, checked === true)
+                  }
+                />
+                <label
+                  htmlFor={id}
+                  className="min-w-0 truncate text-sm text-foreground"
+                >
+                  {teammate.name}
+                </label>
+              </div>
+            );
+          })}
+          {allowed.size === 0 ? (
+            <p className="text-xs leading-5 text-subtle-foreground">
+              Nobody is chosen yet, so this account stays personal.
+            </p>
+          ) : null}
+        </div>
+      )}
+      {access.audience === "personal" ? null : (
+        <p className="text-xs leading-5 text-subtle-foreground">
+          Teammates&apos; chats count against this account&apos;s limits. They
+          never see its sign-in or key.
+        </p>
+      )}
+      {checking ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-xs text-subtle-foreground"
+        >
+          <Icon name="Spinner" className="size-3.5 animate-spin" />
+          Checking status…
+        </p>
+      ) : null}
+      {notice?.kind === "error" ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive-text"
+        >
+          <span className="min-w-0 break-words">
+            Couldn&apos;t change who can use this account. {notice.message}
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="soft"
+            onClick={() => onChange(notice.target)}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : null}
+    </CollapsibleSection>
   );
 }
 
@@ -871,6 +1230,12 @@ function AccountPoolSettings() {
     ids: string[];
   } | null>(null);
 
+  const [accessOverrides, setAccessOverrides] = useState<
+    ReadonlyMap<string, AccountAccess>
+  >(() => new Map());
+
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, {
@@ -908,9 +1273,21 @@ function AccountPoolSettings() {
     },
   });
 
+  const teamResource = usePluginResource({
+    key: ["account-pool-team"],
+    staleTime: 60_000,
+    load: loadPoolTeam,
+  });
+
+  const team = teamResource.data ?? null;
+  const poolOwner = team === null || team.poolOwner;
+
   const configResource = usePluginResource({
     key: ["account-pool-config"],
     staleTime: 60_000,
+    enabled:
+      (teamResource.status === "success" || teamResource.status === "error") &&
+      poolOwner,
     load: () => rpc.call("config.get", null),
   });
 
@@ -1029,7 +1406,11 @@ function AccountPoolSettings() {
       if (timer !== null) clearTimeout(timer);
     };
   }, [codexStep, loginDone, refresh, rpc]);
-  const accounts = status?.accounts ?? [];
+  const accounts = (status?.accounts ?? []).map((account) => {
+    const override = accessOverrides.get(account.id);
+
+    return override === undefined ? account : { ...account, ...override };
+  });
 
   const loginTarget = dialog?.kind === "codex-login" ? dialog.target : null;
 
@@ -1198,6 +1579,69 @@ function AccountPoolSettings() {
     });
   }
 
+  /**
+   * Changes who can use an account. The new audience shows at once. When the
+   * call fails, the saved state is read back ("Checking status") because the
+   * server may have applied it; the choice is rolled back only when it did not.
+   */
+  async function setAccountAccess(
+    account: AccountSummary,
+    target: AccountAccess,
+  ): Promise<void> {
+    setAccessNotice(null);
+    setAccessOverrides((current) => new Map(current).set(account.id, target));
+
+    try {
+      await rpc.call("account.setAccess", {
+        accountId: account.id,
+        ...target,
+      });
+      await refresh();
+    } catch (cause) {
+      if (mounted.current)
+        setAccessNotice({ accountId: account.id, kind: "checking" });
+
+      let saved: AccountSummary | null = null;
+
+      try {
+        invalidateStatus();
+        const next = await refreshStatusResource();
+
+        if (next !== undefined) {
+          saved = next.accounts.find((item) => item.id === account.id) ?? null;
+
+          if (mounted.current) {
+            setStatus(next);
+            setStatusIsCached(false);
+          }
+        }
+      } catch {
+        saved = null;
+      }
+
+      if (mounted.current)
+        setAccessNotice(
+          saved !== null && accessMatches(accountAccess(saved), target)
+            ? null
+            : {
+                accountId: account.id,
+                kind: "error",
+                message: errorText(cause),
+                target,
+              },
+        );
+    } finally {
+      if (mounted.current)
+        setAccessOverrides((current) => {
+          if (current.get(account.id) !== target) return current;
+          const next = new Map(current);
+          next.delete(account.id);
+
+          return next;
+        });
+    }
+  }
+
   async function reorderAccounts(
     provider: PoolProvider,
     event: DragEndEvent,
@@ -1205,7 +1649,10 @@ function AccountPoolSettings() {
     if (pending.has(`order-${provider}`) || event.over === null) return;
 
     const ids = accounts
-      .filter((account) => account.provider === provider)
+      .filter(
+        (account) =>
+          account.provider === provider && ownsAccount(account, team),
+      )
       .map((account) => account.id);
 
     const from = ids.findIndex((id) => id === event.active.id);
@@ -1234,6 +1681,7 @@ function AccountPoolSettings() {
     setLoginDone(null);
     setApiKey("");
     setError(null);
+    setAccessNotice(null);
   }
 
   const hubHosts =
@@ -1282,11 +1730,13 @@ function AccountPoolSettings() {
         </div>
       )}
       <div className="space-y-6">
-        <p className="text-xs text-subtle-foreground">
-          Hub {status?.accepting ? "accepting" : "not accepting"} ·{" "}
-          {status?.inFlight ?? 0} in flight · used by {hubHosts}
-          {statusIsCached ? " · refreshing…" : null}
-        </p>
+        {poolOwner ? (
+          <p className="text-xs text-subtle-foreground">
+            Hub {status?.accepting ? "accepting" : "not accepting"} ·{" "}
+            {status?.inFlight ?? 0} in flight · used by {hubHosts}
+            {statusIsCached ? " · refreshing…" : null}
+          </p>
+        ) : null}
         {error === null || dialog?.kind === "api-key" ? null : (
           <div
             role="alert"
@@ -1305,13 +1755,22 @@ function AccountPoolSettings() {
               ? optimisticOrder.ids
               : null;
 
+          const ownedAccounts = serverAccounts.filter((account) =>
+            ownsAccount(account, team),
+          );
+
           const providerAccounts =
             order !== null &&
-            order.length === serverAccounts.length &&
-            serverAccounts.every((account) => order.includes(account.id))
-              ? order.flatMap((id) =>
-                  serverAccounts.filter((account) => account.id === id),
-                )
+            order.length === ownedAccounts.length &&
+            ownedAccounts.every((account) => order.includes(account.id))
+              ? [
+                  ...order.flatMap((id) =>
+                    ownedAccounts.filter((account) => account.id === id),
+                  ),
+                  ...serverAccounts.filter(
+                    (account) => !ownsAccount(account, team),
+                  ),
+                ]
               : serverAccounts;
 
           return (
@@ -1321,26 +1780,28 @@ function AccountPoolSettings() {
               description={provider.description}
               action={
                 <div className="flex items-center gap-2">
-                  <Switch
-                    disabled={proxying}
-                    checked={switchValue(
-                      `routing-${provider.id}`,
-                      status?.routing[provider.id] ?? true,
-                    )}
-                    aria-label={`Route ${provider.title} threads`}
-                    onCheckedChange={(enabled) =>
-                      void run(
+                  {poolOwner ? (
+                    <Switch
+                      disabled={proxying}
+                      checked={switchValue(
                         `routing-${provider.id}`,
-                        async () => {
-                          await rpc.call("routing.set", {
-                            provider: provider.id,
-                            enabled,
-                          });
-                        },
-                        enabled,
-                      )
-                    }
-                  />
+                        status?.routing[provider.id] ?? true,
+                      )}
+                      aria-label={`Route ${provider.title} threads`}
+                      onCheckedChange={(enabled) =>
+                        void run(
+                          `routing-${provider.id}`,
+                          async () => {
+                            await rpc.call("routing.set", {
+                              provider: provider.id,
+                              enabled,
+                            });
+                          },
+                          enabled,
+                        )
+                      }
+                    />
+                  ) : null}
                   <AddAccountMenu
                     provider={provider.id}
                     proxying={proxying}
@@ -1357,7 +1818,7 @@ function AccountPoolSettings() {
                 </div>
               }
             >
-              {provider.id === "claude" ? (
+              {provider.id === "claude" && poolOwner ? (
                 <NativeClaudeProfiles
                   setup={claudeSetup}
                   onCloseSetup={() => setClaudeSetup(null)}
@@ -1374,7 +1835,7 @@ function AccountPoolSettings() {
                     Loading…
                   </p>
                 ) : providerAccounts.length === 0 ? (
-                  provider.id === "claude" ? null : (
+                  provider.id === "claude" && poolOwner ? null : (
                     <p className="py-2.5 text-sm text-subtle-foreground">
                       No accounts yet.
                     </p>
@@ -1397,13 +1858,17 @@ function AccountPoolSettings() {
                           <AccountRow
                             key={account.id}
                             account={account}
+                            team={team}
                             threshold={threshold}
                             pending={accountPending(account.id)}
                             refreshing={
                               statusIsCached ||
                               pending.has(`refresh-${account.id}`)
                             }
-                            canReorder={providerAccounts.length > 1}
+                            canReorder={
+                              ownsAccount(account, team) &&
+                              ownedAccounts.length > 1
+                            }
                             reorderPending={pending.has(`order-${provider.id}`)}
                             onAction={(action) =>
                               void accountAction(account, action)
@@ -1424,133 +1889,137 @@ function AccountPoolSettings() {
             </SettingsSection>
           );
         })}
-        <Collapsible
-          inert={proxying}
-          className={cn(
-            "rounded-lg border border-border px-4",
-            proxying && "opacity-50",
-          )}
-        >
-          <CollapsibleTrigger className="flex w-full items-center gap-2 py-2.5 text-sm font-medium text-foreground">
-            <Icon
-              name="ChevronRight"
-              className={cn(
-                "size-4 [[data-state=open]>&]:rotate-90",
-                DISCLOSURE_CHEVRON_TRANSITION,
-              )}
-            />
-            Advanced
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="divide-y divide-border border-t border-border">
-              <ConfigFieldRow
-                label="Anthropic upstream base URL"
-                description="QA override for Anthropic traffic."
-                error={configErrors.anthropicUpstreamBaseUrl}
-              >
-                <Input
-                  aria-label="Anthropic upstream base URL"
-                  aria-invalid={
-                    configErrors.anthropicUpstreamBaseUrl === null
-                      ? undefined
-                      : true
-                  }
-                  disabled={config === null || configSaving}
-                  value={drafts.anthropicUpstreamBaseUrl}
-                  onChange={(event) =>
-                    updateConfigDraft(
-                      "anthropicUpstreamBaseUrl",
-                      event.target.value,
-                    )
-                  }
-                  onBlur={() =>
-                    void saveConfigField("anthropicUpstreamBaseUrl")
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                  }}
-                />
-              </ConfigFieldRow>
-              <ConfigFieldRow
-                label="Codex upstream base URL"
-                description="QA override for ChatGPT Codex traffic."
-                error={configErrors.codexUpstreamBaseUrl}
-              >
-                <Input
-                  aria-label="Codex upstream base URL"
-                  aria-invalid={
-                    configErrors.codexUpstreamBaseUrl === null
-                      ? undefined
-                      : true
-                  }
-                  disabled={config === null || configSaving}
-                  value={drafts.codexUpstreamBaseUrl}
-                  onChange={(event) =>
-                    updateConfigDraft(
-                      "codexUpstreamBaseUrl",
-                      event.target.value,
-                    )
-                  }
-                  onBlur={() => void saveConfigField("codexUpstreamBaseUrl")}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                  }}
-                />
-              </ConfigFieldRow>
-              <ConfigFieldRow
-                label="Quota switch threshold"
-                description="Prefer another account for new conversations at this quota fraction."
-                error={configErrors.switchThreshold}
-              >
-                <Input
-                  type="number"
-                  min="0.01"
-                  max="1"
-                  step="0.01"
-                  aria-label="Quota switch threshold"
-                  aria-invalid={
-                    configErrors.switchThreshold === null ? undefined : true
-                  }
-                  disabled={config === null || configSaving}
-                  value={drafts.switchThreshold}
-                  onChange={(event) =>
-                    updateConfigDraft("switchThreshold", event.target.value)
-                  }
-                  onBlur={() => void saveConfigField("switchThreshold")}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                  }}
-                />
-              </ConfigFieldRow>
-              <div className="flex items-start justify-between gap-4">
-                <div className="py-2.5">
-                  <div className="text-sm text-foreground">Machine tokens</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    {hubHosts}
+        {poolOwner ? (
+          <Collapsible
+            inert={proxying}
+            className={cn(
+              "rounded-lg border border-border px-4",
+              proxying && "opacity-50",
+            )}
+          >
+            <CollapsibleTrigger className="flex w-full items-center gap-2 py-2.5 text-sm font-medium text-foreground">
+              <Icon
+                name="ChevronRight"
+                className={cn(
+                  "size-4 [[data-state=open]>&]:rotate-90",
+                  DISCLOSURE_CHEVRON_TRANSITION,
+                )}
+              />
+              Advanced
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <div className="divide-y divide-border border-t border-border">
+                <ConfigFieldRow
+                  label="Anthropic upstream base URL"
+                  description="QA override for Anthropic traffic."
+                  error={configErrors.anthropicUpstreamBaseUrl}
+                >
+                  <Input
+                    aria-label="Anthropic upstream base URL"
+                    aria-invalid={
+                      configErrors.anthropicUpstreamBaseUrl === null
+                        ? undefined
+                        : true
+                    }
+                    disabled={config === null || configSaving}
+                    value={drafts.anthropicUpstreamBaseUrl}
+                    onChange={(event) =>
+                      updateConfigDraft(
+                        "anthropicUpstreamBaseUrl",
+                        event.target.value,
+                      )
+                    }
+                    onBlur={() =>
+                      void saveConfigField("anthropicUpstreamBaseUrl")
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                  />
+                </ConfigFieldRow>
+                <ConfigFieldRow
+                  label="Codex upstream base URL"
+                  description="QA override for ChatGPT Codex traffic."
+                  error={configErrors.codexUpstreamBaseUrl}
+                >
+                  <Input
+                    aria-label="Codex upstream base URL"
+                    aria-invalid={
+                      configErrors.codexUpstreamBaseUrl === null
+                        ? undefined
+                        : true
+                    }
+                    disabled={config === null || configSaving}
+                    value={drafts.codexUpstreamBaseUrl}
+                    onChange={(event) =>
+                      updateConfigDraft(
+                        "codexUpstreamBaseUrl",
+                        event.target.value,
+                      )
+                    }
+                    onBlur={() => void saveConfigField("codexUpstreamBaseUrl")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                  />
+                </ConfigFieldRow>
+                <ConfigFieldRow
+                  label="Quota switch threshold"
+                  description="Prefer another account for new conversations at this quota fraction."
+                  error={configErrors.switchThreshold}
+                >
+                  <Input
+                    type="number"
+                    min="0.01"
+                    max="1"
+                    step="0.01"
+                    aria-label="Quota switch threshold"
+                    aria-invalid={
+                      configErrors.switchThreshold === null ? undefined : true
+                    }
+                    disabled={config === null || configSaving}
+                    value={drafts.switchThreshold}
+                    onChange={(event) =>
+                      updateConfigDraft("switchThreshold", event.target.value)
+                    }
+                    onBlur={() => void saveConfigField("switchThreshold")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                  />
+                </ConfigFieldRow>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="py-2.5">
+                    <div className="text-sm text-foreground">
+                      Machine tokens
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {hubHosts}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2 py-2.5">
+                    {status?.hosts.map((host) => (
+                      <Button
+                        key={host.hostId}
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void run(`rotate-${host.hostId}`, async () => {
+                            await rpc.call("token.rotate", {
+                              machine: host.hostId,
+                            });
+                          })
+                        }
+                      >
+                        Rotate {host.hostName ?? host.hostId}
+                      </Button>
+                    ))}
                   </div>
                 </div>
-                <div className="flex flex-wrap justify-end gap-2 py-2.5">
-                  {status?.hosts.map((host) => (
-                    <Button
-                      key={host.hostId}
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        void run(`rotate-${host.hostId}`, async () => {
-                          await rpc.call("token.rotate", {
-                            machine: host.hostId,
-                          });
-                        })
-                      }
-                    >
-                      Rotate {host.hostName ?? host.hostId}
-                    </Button>
-                  ))}
-                </div>
               </div>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
       </div>
       <Dialog
         open={dialog !== null}
@@ -1563,6 +2032,22 @@ function AccountPoolSettings() {
             account={selectedAccount}
             threshold={threshold}
             act={(action) => void accountAction(selectedAccount, action)}
+            access={
+              team === null || !ownsAccount(selectedAccount, team) ? null : (
+                <AccountAccessSection
+                  account={selectedAccount}
+                  team={team}
+                  notice={
+                    accessNotice?.accountId === selectedAccount.id
+                      ? accessNotice
+                      : null
+                  }
+                  onChange={(target) =>
+                    void setAccountAccess(selectedAccount, target)
+                  }
+                />
+              )
+            }
           />
         ) : null}
         {dialog?.kind === "priority" && selectedAccount !== null ? (
@@ -1708,10 +2193,12 @@ function AccountDialog({
   account,
   threshold,
   act,
+  access,
 }: {
   account: AccountSummary;
   threshold: number;
   act: (action: "toggle" | "refresh" | "relogin" | "remove") => void;
+  access: ReactNode;
 }) {
   const shared = (
     utilization: number | null,
@@ -1863,6 +2350,7 @@ function AccountDialog({
           </>
         )}
       </dl>
+      {access}
     </DialogFrame>
   );
 }

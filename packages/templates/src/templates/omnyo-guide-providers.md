@@ -32,9 +32,11 @@ deleting profiles or chat bindings.
 A provider limit stops the chat on its pinned account. Omnyo never switches
 accounts or resends the prompt automatically.
 
-SDK: `providers.claudeProfiles.list`, `add`, `status`, `loginStart`, `loginGet`,
-`loginCancel`, `defaultsSet`, and `pilotSet`. Pass `hostId` to profile operations
-and `projectId` to list or defaultsSet when selecting a project default.
+SDK: `providers.claudeProfiles.list`, `add`, `status`, `remove`, `disable`,
+`loginStart`, `loginGet`, `loginCancel`, `defaultsSet`, and `pilotSet`. Pass
+`hostId` to profile operations and `projectId` to list or defaultsSet when
+selecting a project default. `remove` retires an account from new chats and
+keeps existing chats signed in; `disable` revokes it at once for every chat.
 
 Manage agents in Settings → Providers. Enabled providers can be reordered, made
 default or disabled through the row menu; disabled providers stay listed under

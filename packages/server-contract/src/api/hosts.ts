@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   hostAvailabilitySchema,
+  hostSharingAudienceSchema,
   hostTypeSchema,
   jsonValueSchema,
   permissionModeSchema,
@@ -158,6 +159,17 @@ export const updateHostAvailabilityRequestSchema = z
 
 export type UpdateHostAvailabilityRequest = z.infer<
   typeof updateHostAvailabilityRequestSchema
+>;
+
+export const updateHostSharingRequestSchema = z
+  .object({
+    audience: hostSharingAudienceSchema,
+    allowedUserIds: z.array(z.string().min(1)).max(200),
+  })
+  .strict();
+
+export type UpdateHostSharingRequest = z.infer<
+  typeof updateHostSharingRequestSchema
 >;
 
 export const hostActionResponseSchema = z

@@ -61,6 +61,11 @@ import {
 import { issueHostEnrollKey } from "../services/hosts/host-enrollment.js";
 import { setHostAvailability } from "../services/hosts/availability.js";
 import {
+  setHostSharing,
+  withHostSharing,
+  withHostsSharing,
+} from "../services/hosts/host-sharing.js";
+import {
   callHostOnlineRpcForWork,
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
@@ -234,11 +239,14 @@ export function registerHostRoutes(
     const ownerUserId = getRequestPrincipal(context).userId;
 
     return context.json(
-      listPublicHostsWithStatus(deps, {
-        includeCreating: query.includeCreating === "true",
-        ownerUserId,
-        type: query.type,
-      }),
+      withHostsSharing(
+        deps,
+        listPublicHostsWithStatus(deps, {
+          includeCreating: query.includeCreating === "true",
+          ownerUserId,
+          type: query.type,
+        }),
+      ),
     );
   });
 
@@ -249,7 +257,7 @@ export function registerHostRoutes(
     const session = getLatestSessionForHost(deps.db, { hostId });
 
     return context.json({
-      ...host,
+      ...withHostSharing(deps, host),
       connectMachineId: requireMutableHost(deps, hostId, ownerUserId)
         .connectMachineId,
       directAccess: isMachineCredentialRequest(context, {
@@ -326,7 +334,10 @@ export function registerHostRoutes(
     );
 
     return context.json(
-      requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+      withHostSharing(
+        deps,
+        requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+      ),
     );
   });
 
@@ -351,7 +362,10 @@ export function registerHostRoutes(
     );
 
     return context.json(
-      requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+      withHostSharing(
+        deps,
+        requireNonDestroyedHostWithStatus(deps, updated.id, ownerUserId),
+      ),
     );
   });
 
@@ -363,7 +377,47 @@ export function registerHostRoutes(
     setHostAvailability(deps, { availability: payload.availability, hostId });
 
     return context.json(
-      requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      withHostSharing(
+        deps,
+        requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      ),
+    );
+  });
+
+  patch(routes.updateSharing, (context, payload) => {
+    assertHostManagementAllowed(context);
+    const principal = getRequestPrincipal(context);
+    const ownerUserId = machineManagementScope(principal);
+    const hostId = context.req.param("id");
+    const host = requireMutableHost(deps, hostId, ownerUserId);
+
+    if (host.type !== "persistent") {
+      throw new ApiError(
+        409,
+        "host_sharing_unavailable",
+        "Only your own machines can be shared with teammates",
+      );
+    }
+
+    setHostSharing(deps, {
+      hostId,
+      hostOwnerUserId: host.ownerUserId,
+      audience: payload.audience,
+      allowedUserIds: payload.allowedUserIds,
+      principal,
+    });
+
+    deps.hub.notifyHost(
+      hostId,
+      ["host-connected"],
+      audienceForHost(deps.db, hostId),
+    );
+
+    return context.json(
+      withHostSharing(
+        deps,
+        requireNonDestroyedHostWithStatus(deps, hostId, ownerUserId),
+      ),
     );
   });
 

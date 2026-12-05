@@ -1,9 +1,18 @@
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Host, HostAvailability, PermissionMode } from "@omnyo/domain";
+import type {
+  Host,
+  HostAvailability,
+  HostSharing,
+  HostSharingAudience,
+  PermissionMode,
+} from "@omnyo/domain";
 import { apiClient } from "@/lib/api-server";
 import { request } from "@/lib/api";
+import { asHttpError } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 import {
+  applyHostSharingResult,
   applyHostUpdateResult,
   beginHostRemoveTransaction,
   beginHostRenameTransaction,
@@ -126,6 +135,108 @@ export function useSetHostAvailability() {
       invalidateHostListQueries({ queryClient });
     },
   });
+}
+
+export interface UpdateHostSharingRequest {
+  hostId: string;
+  audience: HostSharingAudience;
+  allowedUserIds: string[];
+  sandboxed: boolean;
+}
+
+export type HostSharingSavePhase = "idle" | "saving" | "checking";
+
+export function hostSharingMatches(
+  sharing: HostSharing | undefined,
+  target: Pick<HostSharing, "audience" | "allowedUserIds">,
+): boolean {
+  if (sharing === undefined || sharing.audience !== target.audience)
+    return false;
+
+  if (target.audience !== "restricted") return true;
+
+  const current = new Set(sharing.allowedUserIds);
+
+  return (
+    current.size === new Set(target.allowedUserIds).size &&
+    target.allowedUserIds.every((userId) => current.has(userId))
+  );
+}
+
+/**
+ * Saves who may run chats on a machine. The change shows at once and rolls
+ * back when the server refuses it. A request that ends without an answer may
+ * still have been applied, so the hook reads the machine back ("checking")
+ * and only reports a failure when the saved state differs from the request.
+ */
+export function useUpdateHostSharing() {
+  const queryClient = useQueryClient();
+  const [checking, setChecking] = useState(0);
+
+  const mutation = useMutation({
+    meta: {
+      showErrorToast: false,
+    },
+    mutationFn: async ({
+      hostId,
+      audience,
+      allowedUserIds,
+    }: UpdateHostSharingRequest): Promise<HostSharing | undefined> => {
+      try {
+        const host = await request<Host>(
+          apiClient.hosts[":id"].sharing.$patch({
+            param: { id: hostId },
+            json: { audience, allowedUserIds },
+          }),
+        );
+
+        return host.sharing;
+      } catch (error) {
+        if (asHttpError(error) !== null) throw error;
+        setChecking((count) => count + 1);
+
+        try {
+          const saved = await sdk.hosts.get({ hostId }).catch(() => null);
+
+          if (
+            saved === null ||
+            !hostSharingMatches(saved.sharing, { audience, allowedUserIds })
+          )
+            throw error;
+
+          return saved.sharing;
+        } finally {
+          setChecking((count) => count - 1);
+        }
+      }
+    },
+    onMutate: ({ hostId, audience, allowedUserIds, sandboxed }) =>
+      beginHostUpdateTransaction({
+        queryClient,
+        hostId,
+        patch: {
+          sharing: {
+            sandboxed,
+            audience,
+            allowedUserIds: audience === "restricted" ? allowedUserIds : [],
+          },
+        },
+      }),
+    onError: (_error, _variables, transaction) => {
+      rollbackHostUpdateTransaction({ queryClient, transaction });
+      invalidateHostListQueries({ queryClient });
+    },
+    onSuccess: (sharing, { hostId }) => {
+      if (sharing !== undefined)
+        applyHostSharingResult({ hostId, sharing, queryClient });
+      invalidateHostListQueries({ queryClient });
+    },
+  });
+
+  const phase: HostSharingSavePhase =
+    checking > 0 ? "checking" : mutation.isPending ? "saving" : "idle";
+
+  return { ...mutation, phase };
 }
 
 export function useRetryHostUpdate() {

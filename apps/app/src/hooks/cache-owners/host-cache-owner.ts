@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { Host } from "@omnyo/domain";
+import type { Host, HostSharing } from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   hostQueryKey,
@@ -403,4 +403,29 @@ export function applyHostUpdateResult({
   if (queryClient.getQueryData<Host>(detailKey) !== undefined) {
     queryClient.setQueryData(detailKey, host);
   }
+}
+
+export function applyHostSharingResult({
+  hostId,
+  sharing,
+  queryClient,
+}: {
+  hostId: string;
+  sharing: HostSharing;
+  queryClient: QueryClient;
+}): void {
+  const withSharing = (host: Host): Host =>
+    host.id === hostId ? { ...host, sharing } : host;
+
+  for (const [queryKey] of queryClient.getQueriesData<Host[]>({
+    queryKey: hostsQueryKey(),
+  })) {
+    queryClient.setQueryData<Host[]>(queryKey, (current) =>
+      current?.map(withSharing),
+    );
+  }
+
+  queryClient.setQueryData<Host>(hostQueryKey(hostId), (current) =>
+    current ? withSharing(current) : current,
+  );
 }

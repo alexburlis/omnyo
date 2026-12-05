@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/settings-section";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { appToast } from "@/components/ui/app-toast";
+import { MachineTeammateAccess } from "@/components/settings/MachineAccessSettings";
 import { MachineRenameDialog } from "@/components/settings/MachineRenameDialog";
 import {
   useRenameHost,
@@ -56,7 +57,7 @@ import {
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
-import { useTeamMe } from "@/lib/team";
+import { useTeamMe, useTeamMembers } from "@/lib/team";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
   useHostProviderCliStatus,
@@ -304,6 +305,28 @@ export function MachineSettingsView() {
   const setHostAvailability = useSetHostAvailability();
   const teamMeQuery = useTeamMe();
   const isOwner = teamMeQuery.data?.role === "owner" && !teamMeQuery.isLoading;
+  const teamMe = teamMeQuery.data;
+
+  const showTeammateAccess =
+    teamMe !== undefined && (teamMe.hasTeam || teamMe.connectPaired);
+
+  const teamMembersQuery = useTeamMembers({ enabled: showTeammateAccess });
+
+  const teammates = useMemo(
+    () =>
+      (teamMembersQuery.data?.members ?? [])
+        .filter(
+          (member) =>
+            member.userId !== teamMe?.userId &&
+            member.removalState !== "removal_pending",
+        )
+        .map((member) => ({
+          userId: member.userId,
+          name: member.displayName,
+        })),
+    [teamMe?.userId, teamMembersQuery.data],
+  );
+
   const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
   const [renameOpen, setRenameOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -499,6 +522,10 @@ export function MachineSettingsView() {
             />
           </SettingsWithControl>
         </SettingsSection>
+
+        {showTeammateAccess && host.type === "persistent" ? (
+          <MachineTeammateAccess host={host} teammates={teammates} />
+        ) : null}
 
         <SettingsSection
           title="Permission limit"

@@ -69,6 +69,9 @@ export interface ClaudeProfilesArea {
   remove(
     args: ClaudeProfilesArgs<"remove">,
   ): Promise<ClaudeProfilesResult<"remove">>;
+  disable(
+    args: ClaudeProfilesArgs<"disable">,
+  ): Promise<ClaudeProfilesResult<"disable">>;
   status(
     args: ClaudeProfilesArgs<"status">,
   ): Promise<ClaudeProfilesResult<"status">>;
@@ -122,6 +125,7 @@ export function createProvidersArea(args: CreateSdkAreaArgs): ProvidersArea {
       list: (input) => resultFor("list", { action: "list", ...input }),
       add: (input) => resultFor("add", { action: "add", ...input }),
       remove: (input) => resultFor("remove", { action: "remove", ...input }),
+      disable: (input) => resultFor("disable", { action: "disable", ...input }),
       status: (input) => resultFor("status", { action: "status", ...input }),
       usage: (input) => resultFor("usage", { action: "usage", ...input }),
       loginStart: async (input) => {

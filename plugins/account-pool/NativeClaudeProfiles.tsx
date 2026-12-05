@@ -31,7 +31,11 @@ type ProfileList = Awaited<ReturnType<ProfilesClient["list"]>>;
 
 type Profile = ProfileList["profiles"][number];
 
-type AccountToRemove = { id: string; name: string };
+type RevocationKind = "retire" | "disable";
+
+type AccountToRevoke = { id: string; name: string; kind: RevocationKind };
+
+type RevocationFailure = { kind: RevocationKind; message: string };
 
 type Machine = Awaited<
   ReturnType<ReturnType<typeof useSdk>["hosts"]["list"]>
@@ -106,7 +110,11 @@ function NativeClaudeAccountRow({
   pending,
   threshold,
   signIn,
-  onRemove,
+  onRevoke,
+  revoking,
+  checking,
+  failure,
+  onRetry,
   run,
 }: {
   profile: Profile;
@@ -117,12 +125,17 @@ function NativeClaudeAccountRow({
   pending: boolean;
   threshold: number;
   signIn: () => Promise<void>;
-  onRemove: (account: AccountToRemove) => void;
+  onRevoke: (account: AccountToRevoke) => void;
+  revoking: boolean;
+  checking: boolean;
+  failure: RevocationFailure | null;
+  onRetry: () => void;
   run: (action: () => Promise<void>) => Promise<void>;
 }) {
   const [usage, setUsage] = useState<ProviderUsage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const ready = profile.status === "ready";
+  const disabled = profile.disabledAt !== undefined;
+  const ready = profile.status === "ready" && !disabled;
   const usageAvailable = typeof profiles.usage === "function";
   const profileId = profile.id;
 
@@ -182,18 +195,45 @@ function NativeClaudeAccountRow({
           : null
       }
       badges={
-        <SettingsBadge>{account?.planLabel ?? "Subscription"}</SettingsBadge>
+        <>
+          <SettingsBadge>{account?.planLabel ?? "Subscription"}</SettingsBadge>
+          {disabled ? <SettingsBadge>Disabled</SettingsBadge> : null}
+        </>
       }
       status={
-        atLimit
-          ? { label: "At subscription limit", dot: "bg-destructive" }
-          : STATUS_LABELS[profile.status]
+        disabled
+          ? { label: "Revoked for every chat", dot: "bg-muted-foreground" }
+          : atLimit
+            ? { label: "At subscription limit", dot: "bg-destructive" }
+            : STATUS_LABELS[profile.status]
       }
       statusDetail={
         <>
           <span>{machineName}</span>
-          {isDefault ? <span>Default for new chats</span> : null}
+          {isDefault && !disabled ? <span>Default for new chats</span> : null}
+          {checking ? <span role="status">Checking status…</span> : null}
         </>
+      }
+      disabled={disabled}
+      error={
+        failure === null
+          ? null
+          : failure.kind === "disable"
+            ? `Couldn’t disable this account, so it is still active. ${failure.message}`
+            : `Couldn’t retire this account, so new chats can still use it. ${failure.message}`
+      }
+      errorAction={
+        failure === null ? null : (
+          <Button
+            type="button"
+            size="xs"
+            variant="soft"
+            disabled={revoking || checking}
+            onClick={onRetry}
+          >
+            Try again
+          </Button>
+        )
       }
       slots={slots}
       threshold={threshold}
@@ -244,35 +284,50 @@ function NativeClaudeAccountRow({
               Refresh usage
             </DropdownMenuItem>
           ) : null}
+          {disabled ? null : (
+            <>
+              <DropdownMenuItem
+                disabled={pending || profile.status === "unavailable"}
+                onSelect={() => void run(signIn)}
+              >
+                <Icon name="UserRound" />
+                {profile.status === "duplicate-account"
+                  ? "Sign in with a different account…"
+                  : "Sign in again…"}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={pending}
+                onSelect={() =>
+                  void run(async () => {
+                    await profiles.status({ hostId, profileId });
+                  })
+                }
+              >
+                <Icon name="RotateCcw" />
+                Check sign-in status
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem
-            disabled={pending || profile.status === "unavailable"}
-            onSelect={() => void run(signIn)}
+            disabled={pending || revoking || checking}
+            onSelect={() => onRevoke({ id: profileId, name, kind: "retire" })}
           >
-            <Icon name="UserRound" />
-            {profile.status === "duplicate-account"
-              ? "Sign in with a different account…"
-              : "Sign in again…"}
+            <Icon name={disabled ? "Trash2" : "EyeOff"} />
+            {disabled ? "Remove from list…" : "Retire from new chats…"}
           </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={pending}
-            onSelect={() =>
-              void run(async () => {
-                await profiles.status({ hostId, profileId });
-              })
-            }
-          >
-            <Icon name="RotateCcw" />
-            Check sign-in status
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={pending}
-            onSelect={() => onRemove({ id: profileId, name })}
-          >
-            <Icon name="Trash2" />
-            Remove
-          </DropdownMenuItem>
+          {disabled ? null : (
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={pending || revoking || checking}
+              onSelect={() =>
+                onRevoke({ id: profileId, name, kind: "disable" })
+              }
+            >
+              <Icon name="ShieldOff" />
+              Disable &amp; revoke now…
+            </DropdownMenuItem>
+          )}
         </>
       }
     />
@@ -310,8 +365,20 @@ export function NativeClaudeProfiles({
   const [pending, setPending] = useState(false);
   const [loginProfileId, setLoginProfileId] = useState<string | null>(null);
 
-  const [accountToRemove, setAccountToRemove] =
-    useState<AccountToRemove | null>(null);
+  const [accountToRevoke, setAccountToRevoke] =
+    useState<AccountToRevoke | null>(null);
+
+  const [revoking, setRevoking] = useState<ReadonlyMap<string, RevocationKind>>(
+    () => new Map(),
+  );
+
+  const [checking, setChecking] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const [failures, setFailures] = useState<
+    ReadonlyMap<string, RevocationFailure>
+  >(() => new Map());
 
   const [label, setLabel] = useState("");
 
@@ -368,7 +435,10 @@ export function NativeClaudeProfiles({
 
   useEffect(() => {
     setLoginProfileId(null);
-    setAccountToRemove(null);
+    setAccountToRevoke(null);
+    setRevoking(new Map());
+    setChecking(new Set());
+    setFailures(new Map());
     setError(null);
 
     if (!hostId || profiles === undefined) {
@@ -499,8 +569,141 @@ export function NativeClaudeProfiles({
       throw new Error("Claude sign-in did not finish. Try signing in again.");
   };
 
+  const storeProfiles = (
+    update: (current: ProfileList) => ProfileList,
+  ): void => {
+    setData((current) => {
+      if (current === null) return null;
+
+      const updated = update(current);
+
+      sdkCacheFor(sdk).profilesByHost.set(hostId, {
+        value: updated,
+        fetchedAt: Date.now(),
+      });
+
+      return updated;
+    });
+  };
+
+  /**
+   * Retires or disables an account. The row changes at once; a refusal puts
+   * it back with the reason under its name. When the request ends without an
+   * answer the machine may still have applied it, so the list is read back
+   * ("Checking status") before anything is reported as failed.
+   */
+  const revoke = async ({ id, kind }: AccountToRevoke): Promise<void> => {
+    if (revoking.has(id) || profiles === undefined) return;
+
+    setAccountToRevoke(null);
+    setError(null);
+    setFailures((current) => {
+      const next = new Map(current);
+      next.delete(id);
+
+      return next;
+    });
+    setRevoking((current) => new Map(current).set(id, kind));
+
+    const applied = (list: ProfileList): boolean => {
+      const listed = list.profiles.find((profile) => profile.id === id);
+
+      return kind === "retire"
+        ? listed === undefined
+        : listed?.disabledAt !== undefined;
+    };
+
+    try {
+      if (kind === "disable") {
+        const { disabledAt } = await profiles.disable({
+          hostId,
+          profileId: id,
+        });
+
+        storeProfiles((current) => ({
+          ...current,
+          profiles: current.profiles.map((profile) =>
+            profile.id === id
+              ? { ...profile, status: "unavailable", disabledAt }
+              : profile,
+          ),
+          defaultSelection:
+            current.defaultSelection.kind === "profile" &&
+            current.defaultSelection.profileId === id
+              ? { kind: "unprofiled" }
+              : current.defaultSelection,
+        }));
+      } else {
+        await profiles.remove({ hostId, profileId: id });
+        storeProfiles((current) => ({
+          ...current,
+          profiles: current.profiles.filter((profile) => profile.id !== id),
+          defaultSelection:
+            current.defaultSelection.kind === "profile" &&
+            current.defaultSelection.profileId === id
+              ? { kind: "unprofiled" }
+              : current.defaultSelection,
+        }));
+      }
+
+      setLoginProfileId((current) => (current === id ? null : current));
+    } catch (cause) {
+      setChecking((current) => new Set(current).add(id));
+
+      const listed = await profiles.list({ hostId }).catch(() => null);
+
+      if (listed !== null) storeProfiles(() => listed);
+
+      if (listed === null || !applied(listed))
+        setFailures((current) =>
+          new Map(current).set(id, {
+            kind,
+            message:
+              cause instanceof Error && cause.message.trim().length > 0
+                ? cause.message
+                : "Try again.",
+          }),
+        );
+
+      setChecking((current) => {
+        const next = new Set(current);
+        next.delete(id);
+
+        return next;
+      });
+    } finally {
+      setRevoking((current) => {
+        const next = new Map(current);
+        next.delete(id);
+
+        return next;
+      });
+    }
+  };
+
+  const visibleProfiles = (data?.profiles ?? []).flatMap((profile) => {
+    const optimistic = revoking.get(profile.id);
+
+    if (optimistic === "retire") return [];
+
+    return [
+      optimistic === "disable" && profile.disabledAt === undefined
+        ? {
+            ...profile,
+            status: "unavailable" as const,
+            disabledAt: new Date(0).toISOString(),
+          }
+        : profile,
+    ];
+  });
+
+  const revokeTargetDisabled =
+    accountToRevoke !== null &&
+    visibleProfiles.find((profile) => profile.id === accountToRevoke.id)
+      ?.disabledAt !== undefined;
+
   const supported = data?.supported === true;
-  const hasProfiles = (data?.profiles.length ?? 0) > 0;
+  const hasProfiles = visibleProfiles.length > 0;
   const unavailable = data?.supported === false || profiles === undefined;
 
   function closeSetup() {
@@ -511,7 +714,7 @@ export function NativeClaudeProfiles({
 
   return (
     <>
-      {setup === null && accountToRemove === null && error !== null ? (
+      {setup === null && error !== null ? (
         <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
@@ -522,7 +725,7 @@ export function NativeClaudeProfiles({
         </p>
       ) : null}
       <div className="divide-y divide-border">
-        {data?.profiles.map((profile) => (
+        {visibleProfiles.map((profile) => (
           <NativeClaudeAccountRow
             key={profile.id}
             profile={profile}
@@ -530,15 +733,28 @@ export function NativeClaudeProfiles({
             hostId={hostId}
             machineName={machineName}
             isDefault={
-              data.defaultSelection.kind === "profile" &&
+              data?.defaultSelection.kind === "profile" &&
               data.defaultSelection.profileId === profile.id
             }
             pending={pending}
             threshold={threshold}
             signIn={() => signIn(profile.id)}
-            onRemove={(target) => {
+            onRevoke={(target) => {
               setError(null);
-              setAccountToRemove(target);
+              setAccountToRevoke(target);
+            }}
+            revoking={revoking.has(profile.id)}
+            checking={checking.has(profile.id)}
+            failure={failures.get(profile.id) ?? null}
+            onRetry={() => {
+              const failure = failures.get(profile.id);
+
+              if (failure !== undefined)
+                void revoke({
+                  id: profile.id,
+                  name: profile.label,
+                  kind: failure.kind,
+                });
             }}
             run={run}
           />
@@ -550,55 +766,47 @@ export function NativeClaudeProfiles({
         </p>
       )}
       <Dialog
-        open={accountToRemove !== null}
+        open={accountToRevoke !== null}
         onOpenChange={(open) => {
-          if (!open && !pending) {
-            setAccountToRemove(null);
-            setError(null);
-          }
+          if (!open) setAccountToRevoke(null);
         }}
       >
-        {accountToRemove === null ? null : (
+        {accountToRevoke === null ? null : (
           <DialogContent hideCloseButton>
             <DialogHeader>
-              <DialogTitle>Remove {accountToRemove.name}?</DialogTitle>
+              <DialogTitle>
+                {accountToRevoke.kind === "disable"
+                  ? `Disable ${accountToRevoke.name} and revoke it now?`
+                  : revokeTargetDisabled
+                    ? `Remove ${accountToRevoke.name} from the list?`
+                    : `Retire ${accountToRevoke.name} from new chats?`}
+              </DialogTitle>
               <DialogDescription>
-                Existing chats keep their Claude sign-in.
+                {accountToRevoke.kind === "disable"
+                  ? `Chats using this account on ${machineName} stop right away, and no chat can use it again. This can’t be undone. To use the account later, remove it from the list and sign in again.`
+                  : revokeTargetDisabled
+                    ? "This account is already disabled. Removing it only clears it from this list."
+                    : "New chats can’t pick this account. Existing chats keep their Claude sign-in and carry on. To stop those too, use Disable & revoke now."}
               </DialogDescription>
             </DialogHeader>
-            {error === null ? null : (
-              <p role="alert" className="text-sm text-destructive-text">
-                {error}
-              </p>
-            )}
             <DialogFooter>
               <Button
                 variant="outline"
-                disabled={pending}
-                onClick={() => {
-                  setAccountToRemove(null);
-                  setError(null);
-                }}
+                onClick={() => setAccountToRevoke(null)}
               >
                 Cancel
               </Button>
               <Button
-                variant="destructive"
-                disabled={pending}
-                onClick={() =>
-                  void run(async () => {
-                    await profiles.remove({
-                      hostId,
-                      profileId: accountToRemove.id,
-                    });
-                    setLoginProfileId((current) =>
-                      current === accountToRemove.id ? null : current,
-                    );
-                    setAccountToRemove(null);
-                  })
+                variant={
+                  accountToRevoke.kind === "disable" ? "destructive" : "default"
                 }
+                onClick={() => void revoke(accountToRevoke)}
               >
-                Remove
+                {accountToRevoke.kind === "disable"
+                  ? "Disable & revoke now"
+                  : revokeTargetDisabled
+                    ? "Remove from list"
+                    : "Retire from new chats"}
               </Button>
             </DialogFooter>
           </DialogContent>
