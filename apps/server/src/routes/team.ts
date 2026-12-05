@@ -35,7 +35,6 @@ import {
   assertNotThreadCaller,
   assertNotMachineGate,
   getRequestPrincipal,
-  getOptionalRequestPrincipal,
   requireOwnerRole,
   requireWorkspaceManager,
   canManageMembers,
@@ -45,6 +44,7 @@ import {
 } from "../request-context.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import type { ServerAppDeps } from "../types.js";
+import { disconnectTeamMemberSockets } from "../services/team/member-sockets.js";
 
 const CONNECT_PLUGIN_SOURCE = "builtin:connect";
 
@@ -464,7 +464,7 @@ async function syncSnapshotFromRelay(
 
           if (
             removal &&
-            (await revokeLocalMemberAccess(deps, plugins, removal))
+            (await revokeLocalMemberAccess(deps, plugins, removal, true))
           ) {
             completeTeamMemberRemoval(
               deps.db,
@@ -476,7 +476,7 @@ async function syncSnapshotFromRelay(
           remoteGeneration === member.membershipGeneration &&
           remote.role !== member.role
         ) {
-          deps.hub.disconnectUser(member.userId, 4003, "membership_changed");
+          disconnectMemberClients(deps, member.userId, "membership_changed");
         }
       }),
   );
@@ -798,10 +798,20 @@ const localRemovalCleanup = new WeakMap<
   Map<string, Promise<boolean>>
 >();
 
+function disconnectMemberClients(
+  deps: ServerAppDeps,
+  userId: string,
+  reason: string,
+): void {
+  deps.hub.disconnectUser(userId, 4003, reason);
+  disconnectTeamMemberSockets(deps.db, userId, reason);
+}
+
 function revokeLocalMemberAccess(
   deps: ServerAppDeps,
   plugins: PluginService,
   member: TeamMemberRow,
+  prunePluginAccess: boolean,
 ): Promise<boolean> {
   let pending = localRemovalCleanup.get(deps.db);
 
@@ -810,7 +820,7 @@ function revokeLocalMemberAccess(
     localRemovalCleanup.set(deps.db, pending);
   }
 
-  const key = `${member.userId}:${member.membershipGeneration}`;
+  const key = `${member.userId}:${member.membershipGeneration}:${prunePluginAccess}`;
   const existing = pending.get(key);
 
   if (existing) return existing;
@@ -819,7 +829,7 @@ function revokeLocalMemberAccess(
   if (!current || current.membershipGeneration !== member.membershipGeneration)
     return Promise.resolve(false);
 
-  deps.hub.disconnectUser(member.userId, 4003, "membership_revoked");
+  disconnectMemberClients(deps, member.userId, "membership_revoked");
 
   const memberHosts = listHosts(deps.db).filter(
     (host) => host.ownerUserId === member.userId,
@@ -841,16 +851,18 @@ function revokeLocalMemberAccess(
       { pluginId: "canvas", method: "members.prune" },
       { pluginId: "push-notifications", method: "pushSubscriptions.clearUser" },
     ]
-      .filter(({ pluginId }) =>
-        plugins
-          .list()
-          .some(
-            (plugin) =>
-              plugin.id === pluginId &&
-              (plugin.enabled ||
-                pluginId === "canvas" ||
-                pluginId === "team-chat"),
-          ),
+      .filter(
+        ({ pluginId }) =>
+          prunePluginAccess &&
+          plugins
+            .list()
+            .some(
+              (plugin) =>
+                plugin.id === pluginId &&
+                (plugin.enabled ||
+                  pluginId === "canvas" ||
+                  pluginId === "team-chat"),
+            ),
       )
       .map(async ({ pluginId, method }) => {
         const result = await invokeInternalTeamPluginRpc(
@@ -872,41 +884,37 @@ function revokeLocalMemberAccess(
   return cleanup;
 }
 
+export async function assertTeamMembershipAccess(
+  deps: ServerAppDeps,
+  plugins: PluginService,
+  principal: RequestPrincipal,
+): Promise<void> {
+  const removal = getTeamMemberRemoval(deps.db, principal.userId);
+
+  if (!removal) return;
+
+  if (removal.removalState === "removed") {
+    try {
+      await withTeamRelayTimeout(() =>
+        trySyncTeamRoster(deps, plugins, principal, true),
+      );
+
+      if (!getTeamMemberRemoval(deps.db, principal.userId)) return;
+    } catch {}
+  }
+
+  throw new ApiError(
+    403,
+    "membership_revoked",
+    "This team membership has been removed.",
+  );
+}
+
 export function registerTeamRoutes(
   app: Hono,
   deps: ServerAppDeps,
   plugins: PluginService,
 ): void {
-  app.use("/team/*", async (context, next) => {
-    const principal = getOptionalRequestPrincipal(context);
-
-    if (principal && !isWorkspaceOwner(principal)) {
-      const removal = getTeamMemberRemoval(deps.db, principal.userId);
-
-      if (removal?.removalState === "removed") {
-        try {
-          await trySyncTeamRoster(deps, plugins, principal, true);
-        } catch {
-          throw new ApiError(
-            403,
-            "membership_revoked",
-            "This team membership has been removed.",
-          );
-        }
-      }
-
-      if (getTeamMemberRemoval(deps.db, principal.userId)) {
-        throw new ApiError(
-          403,
-          "membership_revoked",
-          "This team membership has been removed.",
-        );
-      }
-    }
-
-    await next();
-  });
-
   const { get, post, put } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (message) =>
       new ApiError(400, "invalid_request", message),
@@ -1288,7 +1296,7 @@ export function registerTeamRoutes(
     }
 
     upsertTeamMember(deps.db, { ...current, role: payload.role });
-    deps.hub.disconnectUser(member.userId, 4003, "membership_changed");
+    disconnectMemberClients(deps, member.userId, "membership_changed");
     deps.hub.notifySystem(["team-changed"], { kind: "all" });
 
     return context.json({ ok: true as const });
@@ -1464,20 +1472,11 @@ export function registerTeamRoutes(
 
     markTeamMembershipMutation(deps);
     beginTeamMemberRemoval(deps.db, member.userId);
-    deps.hub.disconnectUser(member.userId, 4003, "membership_revoked");
-    deps.hub.disconnectHostIds(
-      listHosts(deps.db)
-        .filter((host) => host.ownerUserId === member.userId)
-        .map((host) => host.id),
-      4003,
-      "membership_revoked",
-    );
+    const confirmed = relay.kind === "confirmed";
+    const cleanup = revokeLocalMemberAccess(deps, plugins, member, confirmed);
     deps.hub.notifySystem(["team-changed"], { kind: "all" });
 
-    if (
-      relay.kind === "confirmed" &&
-      (await revokeLocalMemberAccess(deps, plugins, member))
-    ) {
+    if ((await cleanup) && confirmed) {
       completeTeamMemberRemoval(
         deps.db,
         member.userId,

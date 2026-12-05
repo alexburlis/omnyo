@@ -58,20 +58,27 @@ import {
   INSTALL_MACHINE_WINDOWS_SCRIPT_PATH,
 } from "./install-machine-asset.js";
 import { createNodeWebSocket } from "@hono/node-ws";
+import { IncomingMessage } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { extname, join, resolve, sep } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import {
   ensureLocalOwnerTeamMember,
   getEnvironment,
   getHost,
+  getMembershipGeneration,
+  getTeamMemberRemoval,
   getThread,
 } from "@omnyo/db";
 import { terminalWebSocketQuerySchema } from "@omnyo/server-contract";
-import { registerTeamRoutes } from "./routes/team.js";
+import {
+  assertTeamMembershipAccess,
+  registerTeamRoutes,
+} from "./routes/team.js";
+import { trackTeamMemberSocket } from "./services/team/member-sockets.js";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
@@ -919,6 +926,56 @@ export function createApp(
     app,
   });
 
+  const memberUpgrades = new WeakMap<
+    IncomingMessage,
+    { userId: string; generation: number | undefined }
+  >();
+
+  const bindMemberUpgrade = (context: Context, userId: string) => {
+    if (context.req.header("upgrade")?.toLowerCase() !== "websocket") return;
+    const request: unknown = context.env?.incoming;
+
+    if (request instanceof IncomingMessage) {
+      memberUpgrades.set(request, {
+        userId,
+        generation: getMembershipGeneration(deps.db, userId),
+      });
+    }
+  };
+
+  wss.on("connection", (socket, request) => {
+    const member = memberUpgrades.get(request);
+
+    if (member) trackTeamMemberSocket(deps.db, member, socket);
+  });
+
+  const requireDaemonHostAccess = (context: Context, hostId: string) => {
+    const owner = getHost(deps.db, hostId)?.ownerUserId;
+
+    if (
+      getGateAuthKind(context) !== null &&
+      owner !== getRequestPrincipal(context).userId
+    ) {
+      throw new ApiError(
+        403,
+        "host_ownership_mismatch",
+        "Daemon host belongs to a different user",
+      );
+    }
+
+    if (owner && owner !== LOCAL_OWNER_USER_ID) {
+      if (getTeamMemberRemoval(deps.db, owner)) {
+        throw new ApiError(
+          403,
+          "membership_revoked",
+          "This team membership has been removed.",
+        );
+      }
+
+      bindMemberUpgrade(context, owner);
+    }
+  };
+
   const slowApiRequestLogThresholdMs =
     options?.slowApiRequestLogThresholdMs ?? SLOW_API_REQUEST_LOG_THRESHOLD_MS;
 
@@ -1155,6 +1212,13 @@ export function createApp(
           }
         }
       }
+    }
+
+    const principal = getOptionalRequestPrincipal(context);
+
+    if (principal && !isWorkspaceOwner(principal)) {
+      await assertTeamMembershipAccess(deps, pluginService, principal);
+      bindMemberUpgrade(context, principal.userId);
     }
 
     const pluginCallerToken = context.req.header(PLUGIN_RPC_CALLER_HEADER);
@@ -1886,17 +1950,7 @@ export function createApp(
       return unauthorizedResponse();
     }
 
-    if (
-      getGateAuthKind(context) !== null &&
-      getHost(deps.db, daemon.hostId)?.ownerUserId !==
-        getRequestPrincipal(context).userId
-    ) {
-      throw new ApiError(
-        403,
-        "host_ownership_mismatch",
-        "Daemon host belongs to a different user",
-      );
-    }
+    requireDaemonHostAccess(context, daemon.hostId);
 
     setAuthenticatedDaemon(context, daemon);
 
@@ -2488,17 +2542,7 @@ export function createApp(
         sessionId: context.req.query("sessionId") ?? null,
       });
 
-      if (
-        getGateAuthKind(context) !== null &&
-        getHost(deps.db, websocketContext.hostId)?.ownerUserId !==
-          getRequestPrincipal(context).userId
-      ) {
-        throw new ApiError(
-          403,
-          "host_ownership_mismatch",
-          "Daemon host belongs to a different user",
-        );
-      }
+      requireDaemonHostAccess(context, websocketContext.hostId);
 
       return {
         onOpen: (_event, socket) => {

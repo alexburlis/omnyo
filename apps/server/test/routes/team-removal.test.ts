@@ -1,4 +1,8 @@
+import { once } from "node:events";
+import { buildHostDaemonWebSocketProtocols } from "@omnyo/host-daemon-contract";
 import {
+  createTerminalSession,
+  upsertHost,
   getTeamMember,
   getTeamMemberRemoval,
   ensureLocalOwnerTeamMember,
@@ -6,7 +10,13 @@ import {
 } from "@omnyo/db";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { describe, expect, it, vi } from "vitest";
-import { withTestHarness } from "../helpers/test-app.js";
+import WebSocket from "ws";
+import { seedSession } from "../helpers/seed.js";
+import {
+  createTestDaemonHostKey,
+  startTestServer,
+  withTestHarness,
+} from "../helpers/test-app.js";
 
 const generation = 700;
 
@@ -47,6 +57,112 @@ const removalRequest = (expectedMembershipGeneration?: number) => ({
 });
 
 describe("team membership removal", () => {
+  it("denies HTTP requests and WebSocket upgrades while removal is pending", async () => {
+    const server = await startTestServer();
+
+    try {
+      upsertTeamMember(server.db, {
+        userId: memberId,
+        role: "member",
+        displayName: "Test Member",
+        handle: "test-member",
+        membershipGeneration: generation,
+      });
+
+      const headers = {
+        [TUNNEL_PROOF_HEADER]: server.tunnelProofToken,
+        "x-omnyo-gate-auth": "session",
+        "x-omnyo-gate-user-id": memberId,
+        "x-omnyo-gate-user-role": "member",
+      };
+
+      const projects = () =>
+        server.rawApp.request("/api/v1/projects", { headers });
+
+      expect((await projects()).status).toBe(200);
+
+      const host = upsertHost(server.db, server.hub, {
+        name: "Member host",
+        ownerUserId: memberId,
+      });
+
+      const daemon = seedSession(server, host.id);
+
+      const daemonHeaders = {
+        authorization: `Bearer ${createTestDaemonHostKey({ hostId: host.id })}`,
+      };
+
+      const terminal = createTerminalSession(server.db, {
+        hostId: host.id,
+        daemonSessionId: null,
+        environmentId: null,
+        threadId: null,
+        initialCwd: "/",
+        title: "Member terminal",
+        status: "starting",
+        cols: 80,
+        rows: 24,
+      });
+
+      const wsOrigin = server.baseUrl.replace(/^http/u, "ws");
+
+      const active = new WebSocket(`${wsOrigin}/ws/terminals/${terminal.id}`, {
+        headers,
+      });
+
+      await once(active, "open");
+      const closed = once(active, "close");
+
+      const revoked = await server.app.request(
+        "/api/v1/team/members/revoke",
+        removalRequest(),
+      );
+
+      expect(await revoked.json()).toMatchObject({
+        removalState: "removal_pending",
+      });
+      expect((await closed)[0]).toBe(4003);
+      expect((await projects()).status).toBe(403);
+      expect(
+        (
+          await server.rawApp.request("/internal/server-access/direct-proof", {
+            method: "POST",
+            headers: daemonHeaders,
+          })
+        ).status,
+      ).toBe(403);
+
+      const attempts = [
+        new WebSocket(`${wsOrigin}/ws`, { headers }),
+        new WebSocket(
+          `${wsOrigin}/internal/ws?sessionId=${daemon.id}`,
+          buildHostDaemonWebSocketProtocols(),
+          { headers: daemonHeaders },
+        ),
+      ];
+
+      await Promise.all(
+        attempts.map(async (socket) => {
+          const status = await new Promise<number>((resolve, reject) => {
+            socket.once("unexpected-response", (_request, response) => {
+              response.resume();
+              resolve(response.statusCode ?? 0);
+            });
+            socket.once("error", reject);
+            socket.once("open", () => {
+              socket.terminate();
+              reject(new Error("A pending member opened a WebSocket"));
+            });
+          });
+
+          expect(status).toBe(403);
+        }),
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
   it("denies locally after a failing relay call, exposes pending removal, and retries the original generation", async () => {
     await withTestHarness(async (harness) => {
       ensureLocalOwnerTeamMember(harness.db, { relayUserId: "usr_owner_test" });
