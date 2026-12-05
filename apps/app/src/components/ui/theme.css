@@ -136,6 +136,8 @@
   --text-base--line-height: 1.375rem;
   /* Cadence chrome size (unread divider, count chips, ids) — 10px. Chrome only;
    * never paired with a tier below --subtle-foreground or it fails AA at 10px. */
+  --text-caption: 0.6875rem;
+  --text-caption--line-height: 0.875rem;
   --text-2xs: 0.625rem;
   --text-2xs--line-height: 0.875rem;
   --text-prose: 0.9375rem;
@@ -744,7 +746,7 @@
   /* Anchors. The neutral ramp below is derived from these two by mixing ink
    * into the canvas, so changing the canvas moves every surface coherently. */
   --canvas: oklch(0.997 0.002 268);
-  --ink: oklch(0.3211 0.012 268);
+  --ink: oklch(0.25 0.012 268);
   --background: var(--canvas);
   --foreground: var(--ink);
   /* Card and popover are flush with the canvas — elevation is conveyed by
@@ -767,8 +769,7 @@
   --accent: color-mix(in oklch, var(--ink) 8%, var(--canvas));
   --accent-foreground: var(--ink);
   --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas));
-  /* Secondary text tiers. Sit at ~7.4:1 and ~5.9:1 on the white background
-   * while keeping muted darker than subtle so the hierarchy survives. */
+  /* Widened card tiers; tinted surfaces use the derived on-fill values. */
   --window-backdrop: color-mix(in oklch, var(--ink) 5%, var(--canvas));
   --card-edge: color-mix(in oklab, var(--ink) 10%, transparent);
   --sidebar-selected: color-mix(in oklab, var(--ink) 9%, transparent);
@@ -778,9 +779,21 @@
   --system-selection: var(--system-accent);
   --system-selection-foreground: var(--system-accent-foreground);
   --chrome-foreground: var(--muted-foreground);
-  --muted-foreground: oklch(0.44 0.01 268);
-  --subtle-foreground: oklch(0.5 0.01 268);
-  /* Recede tier between muted (7.77:1) and subtle (6.00:1); ~6.83:1 on white. */
+  --muted-foreground: oklch(0.518 0.01 268);
+  --subtle-foreground: oklch(0.56 0.01 268);
+  --muted-foreground-on-fill: color-mix(
+    in oklch,
+    var(--muted-foreground) 71%,
+    var(--ink)
+  );
+  --subtle-foreground-on-fill: color-mix(
+    in oklch,
+    var(--subtle-foreground) 81%,
+    var(--ink)
+  );
+  --hairline: 1px;
+  --material-raised-filter: blur(30px) saturate(180%);
+  /* Settled machinery keeps its existing readback contrast. */
   --readback-foreground: oklch(0.47 0.01 268);
   /* The version an update would move you to. Its own role rather than plain
    * body text so the "this is the one you'd get" emphasis can be tuned without
@@ -816,7 +829,7 @@
   --brand-discord: oklch(0.5774 0.2091 273.85);
   --diff-removed: oklch(0.4 0.17 28);
   --border: color-mix(in oklch, var(--ink) 14%, var(--canvas));
-  --border-hairline: color-mix(in oklch, var(--ink) 14.7%, var(--canvas));
+  --border-hairline: color-mix(in oklab, var(--ink) 12%, transparent);
   /* One app-shell seam for top nav, sidebar, split, and panel boundaries. */
   --border-seam: color-mix(in oklch, var(--ink) 9.5%, var(--canvas));
   /* Compatibility alias for plugin CSS authored before shell seams unified. */
@@ -929,7 +942,7 @@
   --material-line: var(--border);
   --material-highlight: transparent;
   --material-shadow: var(--shadow-color);
-  --material-raised: var(--popover);
+  --material-raised: color-mix(in oklab, var(--popover) 92%, transparent);
   --material-chrome-solid: var(--sidebar);
   --material-drawer-surface: color-mix(
     in oklab,
@@ -1086,9 +1099,21 @@
   --system-selection: var(--system-accent);
   --system-selection-foreground: var(--system-accent-foreground);
   --chrome-foreground: var(--muted-foreground);
-  --muted-foreground: oklch(0.78 0.008 267);
-  --subtle-foreground: oklch(0.68 0.008 267);
-  /* Recede tier between muted (9.43:1) and subtle (6.55:1); ~7.47:1 on canvas. */
+  --muted-foreground: oklch(0.657 0.008 267);
+  --subtle-foreground: oklch(0.605 0.008 267);
+  --muted-foreground-on-fill: color-mix(
+    in oklch,
+    var(--muted-foreground) 49%,
+    var(--ink)
+  );
+  --subtle-foreground-on-fill: color-mix(
+    in oklch,
+    var(--subtle-foreground) 71%,
+    var(--ink)
+  );
+  --hairline: 1px;
+  --material-raised-filter: blur(30px) saturate(180%);
+  /* Settled machinery keeps its existing readback contrast. */
   --readback-foreground: oklch(0.715 0.008 267);
   /* See the light block: the version an update would move you to. */
   --version-upgrade: color-mix(in oklch, var(--ink) 96%, var(--canvas));
@@ -1115,7 +1140,7 @@
   --pr-merged: oklch(0.68 0.18 295);
   --brand-discord: var(--foreground);
   --border: color-mix(in oklch, var(--ink) 19.4%, var(--canvas));
-  --border-hairline: color-mix(in oklch, var(--ink) 21%, var(--canvas));
+  --border-hairline: color-mix(in oklab, var(--ink) 20%, transparent);
   /* One app-shell seam for top nav, sidebar, split, and panel boundaries. */
   --border-seam: color-mix(in oklch, var(--ink) 11%, var(--canvas));
   /* Compatibility alias for plugin CSS authored before shell seams unified. */
@@ -1321,6 +1346,251 @@
   --diffs-dark-deletion-color: var(--diff-removed);
 }
 
+/* Filled surfaces inherit the stronger text tiers. :where keeps theme and
+ * component colour overrides authoritative, including emphasized selections. */
+:where(
+  [class~="bg-(--material-raised)"],
+  [class~="bg-(--state-hover)"],
+  [class~="bg-accent"],
+  [class~="bg-accent/20"],
+  [class~="bg-accent/50"],
+  [class~="bg-attention/17"],
+  [class~="bg-background/15"],
+  [class~="bg-background/30"],
+  [class~="bg-background/50"],
+  [class~="bg-background/60"],
+  [class~="bg-background/70"],
+  [class~="bg-background/80"],
+  [class~="bg-background/85"],
+  [class~="bg-background/90"],
+  [class~="bg-black/25"],
+  [class~="bg-black/35"],
+  [class~="bg-black/40"],
+  [class~="bg-black/45"],
+  [class~="bg-black/55"],
+  [class~="bg-black/60"],
+  [class~="bg-black/70"],
+  [class~="bg-border/60"],
+  [class~="bg-card/60"],
+  [class~="bg-card/70"],
+  [class~="bg-card/90"],
+  [class~="bg-card/95"],
+  [class~="bg-destructive/10"],
+  [class~="bg-destructive/15"],
+  [class~="bg-destructive/17"],
+  [class~="bg-destructive/20"],
+  [class~="bg-destructive/40"],
+  [class~="bg-destructive/5"],
+  [class~="bg-destructive/90"],
+  [class~="bg-diff-added/10"],
+  [class~="bg-diff-removed/10"],
+  [class~="bg-file-accent/25"],
+  [class~="bg-foreground/10"],
+  [class~="bg-foreground/15"],
+  [class~="bg-foreground/18"],
+  [class~="bg-foreground/2"],
+  [class~="bg-foreground/20"],
+  [class~="bg-foreground/24"],
+  [class~="bg-foreground/3"],
+  [class~="bg-foreground/30"],
+  [class~="bg-foreground/4"],
+  [class~="bg-foreground/40"],
+  [class~="bg-foreground/5"],
+  [class~="bg-foreground/50"],
+  [class~="bg-foreground/6"],
+  [class~="bg-foreground/60"],
+  [class~="bg-foreground/70"],
+  [class~="bg-foreground/8"],
+  [class~="bg-foreground/86"],
+  [class~="bg-foreground/90"],
+  [class~="bg-muted"],
+  [class~="bg-muted/10"],
+  [class~="bg-muted/20"],
+  [class~="bg-muted/25"],
+  [class~="bg-muted/30"],
+  [class~="bg-muted/40"],
+  [class~="bg-muted/50"],
+  [class~="bg-muted/60"],
+  [class~="bg-muted/70"],
+  [class~="bg-popover/90"],
+  [class~="bg-popover/92"],
+  [class~="bg-popover/95"],
+  [class~="bg-pr-merged/15"],
+  [class~="bg-primary/15"],
+  [class~="bg-primary/20"],
+  [class~="bg-primary/25"],
+  [class~="bg-primary/90"],
+  [class~="bg-ring/40"],
+  [class~="bg-ring/50"],
+  [class~="bg-ring/70"],
+  [class~="bg-secondary"],
+  [class~="bg-sidebar"],
+  [class~="bg-sidebar-accent"],
+  [class~="bg-sidebar-accent/25"],
+  [class~="bg-sidebar-accent/40"],
+  [class~="bg-sidebar-accent/45"],
+  [class~="bg-sidebar-accent/50"],
+  [class~="bg-sidebar-accent/60"],
+  [class~="bg-sidebar-border/50"],
+  [class~="bg-sidebar-border/60"],
+  [class~="bg-state-hover"],
+  [class~="bg-state-hover/40"],
+  [class~="bg-state-hover/50"],
+  [class~="bg-success/10"],
+  [class~="bg-success/12"],
+  [class~="bg-success/15"],
+  [class~="bg-surface-attention"],
+  [class~="bg-surface-destructive"],
+  [class~="bg-surface-elevated"],
+  [class~="bg-surface-raised"],
+  [class~="bg-surface-raised-solid"],
+  [class~="bg-surface-raised/50"],
+  [class~="bg-surface-recessed"],
+  [class~="bg-surface-recessed-soft-solid"],
+  [class~="bg-surface-recessed-solid"],
+  [class~="bg-surface-recessed/40"],
+  [class~="bg-surface-recessed/50"],
+  [class~="bg-surface-recessed/55"],
+  [class~="bg-surface-recessed/70"],
+  [class~="bg-surface-scrim"],
+  [class~="bg-surface-scrim/95"],
+  [class~="bg-surface-selected/30"],
+  [class~="bg-surface-thumb"],
+  [class~="bg-timeline-accent/10"],
+  [class~="bg-warning/10"],
+  [class~="bg-warning/15"],
+  [class~="bg-warning/25"],
+  [class~="bg-warning/30"],
+  [class~="bg-warning/35"],
+  [class~="bg-warning/5"],
+  [class~="[&\_tbody>tr:hover]:bg-state-hover"] tbody > tr:hover,
+  [class~="[&\_tbody>tr:nth-child(even)]:bg-surface-recessed/50"]
+    tbody
+    > tr:nth-child(even),
+  [class~="[&>button]:bg-surface-scrim/95"] > button,
+  [class~="group"]:hover [class~="group-hover:bg-state-active"],
+  [class~="group/attachment-remove-image"]:hover
+    [class~="group-hover/attachment-remove-image:bg-black/70"],
+  :is(.dark, .dark *)[class~="dark:bg-black/45"],
+  [class~="group/attachment-remove-file"]:hover
+    [class~="group-hover/attachment-remove-file:bg-state-hover"],
+  [class~="group/marker"]:focus-visible
+    [class~="group-focus-visible/marker:bg-foreground/60"],
+  [class~="group/marker"]:hover [class~="group-hover/marker:bg-foreground/60"],
+  [class~="has-[:focus-visible]:bg-state-hover"]:has(:focus-visible),
+  [class~="has-[[data-sidebar-rename-anchor]:focus-visible]:bg-sidebar-accent"]:has(
+    [data-sidebar-rename-anchor]:focus-visible
+  ),
+  [class~="has-[[data-state=open]]:bg-sidebar-accent"]:has([data-state="open"]),
+  [data-on-fill],
+  .omnyo-sidebar-selected-row,
+  [data-highlighted],
+  [data-selected="true"],
+  [aria-selected="true"],
+  [data-last-hovered],
+  [class*="data-[last-hovered]:bg-"][data-last-hovered],
+  [class*="hover:bg-"]:hover,
+  [class*="focus:bg-"]:focus,
+  [class*="focus-visible:bg-"]:focus-visible,
+  [class*="focus-within:bg-"]:focus-within,
+  [class*="active:bg-"]:active,
+  [class*="aria-pressed:bg-"][aria-pressed="true"],
+  [class*="aria-expanded:bg-"][aria-expanded="true"],
+  [class*="aria-[current=page]:bg-"][aria-current="page"],
+  [class*="data-[state=open]:bg-"][data-state="open"],
+  [class*="data-[state=on]:bg-"][data-state="on"],
+  [class*="data-[state=active]:bg-"][data-state="active"],
+  [class*="data-[state=selected]:bg-"][data-state="selected"],
+  [class*="data-[state=unchecked]:bg-"][data-state="unchecked"],
+  [class*="data-[editing=true]:bg-"][data-editing="true"],
+  [class*="data-[dragging=true]:bg-"][data-dragging="true"],
+  [class*="data-[range-middle=true]:bg-"][data-range-middle="true"],
+  [class*="disabled:bg-"]:disabled,
+  [class*="open:bg-"][open],
+  [class*="data-dragging:bg-"][data-dragging],
+  [class*="data-[dragging]:bg-"][data-dragging]
+) {
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
+}
+:where(
+  [class~="group"]:hover [class~="group-hover:bg-state-active"],
+  [class~="bg-state-active"],
+  [class~="hover:bg-state-active"]:hover,
+  [class~="focus:bg-state-active"]:focus,
+  [class~="focus-visible:bg-state-active"]:focus-visible,
+  [class~="focus-within:bg-state-active"]:focus-within,
+  [class~="active:bg-state-active"]:active,
+  [class~="aria-pressed:bg-state-active"][aria-pressed="true"],
+  [class~="aria-pressed:hover:bg-state-active"][aria-pressed="true"]:hover,
+  [class~="aria-expanded:bg-state-active"][aria-expanded="true"],
+  [class~="aria-expanded:hover:bg-state-active"][aria-expanded="true"]:hover,
+  [class~="data-[state=open]:bg-state-active"][data-state="open"],
+  [class~="data-[state=open]:hover:bg-state-active"][data-state="open"]:hover,
+  [class~="data-[state=on]:bg-state-active"][data-state="on"],
+  [class~="data-[state=on]:hover:bg-state-active"][data-state="on"]:hover,
+  [class~="data-[state=selected]:bg-state-active"][data-state="selected"],
+  [class~="data-[state=selected]:hover:bg-state-active"][data-state="selected"]:hover,
+  [class~="data-[state=active]:bg-state-active"][data-state="active"],
+  [class~="data-[state=active]:hover:bg-state-active"][data-state="active"]:hover,
+  [class~="data-[dragging=true]:bg-state-active"][data-dragging="true"],
+  [class~="bg-(--state-active)"],
+  [class~="hover:bg-(--state-active)"]:hover,
+  [class~="focus:bg-(--state-active)"]:focus,
+  [class~="focus-visible:bg-(--state-active)"]:focus-visible,
+  [class~="focus-within:bg-(--state-active)"]:focus-within,
+  [class~="active:bg-(--state-active)"]:active,
+  [class~="aria-pressed:bg-(--state-active)"][aria-pressed="true"],
+  [class~="aria-pressed:hover:bg-(--state-active)"][aria-pressed="true"]:hover,
+  [class~="aria-expanded:bg-(--state-active)"][aria-expanded="true"],
+  [class~="aria-expanded:hover:bg-(--state-active)"][aria-expanded="true"]:hover,
+  [class~="data-[state=open]:bg-(--state-active)"][data-state="open"],
+  [class~="data-[state=open]:hover:bg-(--state-active)"][data-state="open"]:hover,
+  [class~="data-[state=on]:bg-(--state-active)"][data-state="on"],
+  [class~="data-[state=on]:hover:bg-(--state-active)"][data-state="on"]:hover,
+  [class~="data-[state=selected]:bg-(--state-active)"][data-state="selected"],
+  [class~="data-[state=selected]:hover:bg-(--state-active)"][data-state="selected"]:hover,
+  [class~="data-[state=active]:bg-(--state-active)"][data-state="active"],
+  [class~="data-[state=active]:hover:bg-(--state-active)"][data-state="active"]:hover,
+  [class~="data-[dragging=true]:bg-(--state-active)"][data-dragging="true"],
+  [class~="bg-surface-selected"],
+  [class~="hover:bg-surface-selected"]:hover,
+  [class~="focus:bg-surface-selected"]:focus,
+  [class~="focus-visible:bg-surface-selected"]:focus-visible,
+  [class~="focus-within:bg-surface-selected"]:focus-within,
+  [class~="active:bg-surface-selected"]:active,
+  [class~="aria-pressed:bg-surface-selected"][aria-pressed="true"],
+  [class~="aria-pressed:hover:bg-surface-selected"][aria-pressed="true"]:hover,
+  [class~="aria-expanded:bg-surface-selected"][aria-expanded="true"],
+  [class~="aria-expanded:hover:bg-surface-selected"][aria-expanded="true"]:hover,
+  [class~="data-[state=open]:bg-surface-selected"][data-state="open"],
+  [class~="data-[state=open]:hover:bg-surface-selected"][data-state="open"]:hover,
+  [class~="data-[state=on]:bg-surface-selected"][data-state="on"],
+  [class~="data-[state=on]:hover:bg-surface-selected"][data-state="on"]:hover,
+  [class~="data-[state=selected]:bg-surface-selected"][data-state="selected"],
+  [class~="data-[state=selected]:hover:bg-surface-selected"][data-state="selected"]:hover,
+  [class~="data-[state=active]:bg-surface-selected"][data-state="active"],
+  [class~="data-[state=active]:hover:bg-surface-selected"][data-state="active"]:hover,
+  [class~="data-[dragging=true]:bg-surface-selected"][data-dragging="true"],
+  [class~="aria-[current=page]:bg-state-active"][aria-current="page"],
+  [class~="group"]:hover [class~="group-hover:bg-state-active"],
+  [class~="data-dragging:bg-state-active"][data-dragging],
+  [data-on-fill="strong"]
+) {
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--muted-foreground-on-fill);
+}
+
+@media (pointer: fine) {
+  :where(
+    [class*="pointer-fine:active:not-data-[state=open]:bg-"][class*="--state-active"]:active:not(
+        [data-state="open"]
+      )
+  ) {
+    --muted-foreground: var(--muted-foreground-on-fill);
+    --subtle-foreground: var(--muted-foreground-on-fill);
+  }
+}
 [data-framed] {
   --omnyo-sidebar-shield: var(--background);
 }
@@ -1359,9 +1629,16 @@ html[data-window-focused="false"] {
     --card-edge: color-mix(in oklab, var(--ink) 40%, transparent);
   }
 }
+@media (min-resolution: 2dppx) {
+  :root {
+    --hairline: 0.5px;
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   :root,
   .light {
+    --material-raised: var(--popover);
+    --material-raised-filter: none;
     --material-drawer-surface: var(--sidebar);
   }
 
@@ -1371,13 +1648,18 @@ html[data-window-focused="false"] {
     --ambient-3: transparent;
     --material-chrome: var(--sidebar);
     --material-smoke: var(--popover);
-    --material-raised: var(--popover);
     --material-chrome-solid: var(--sidebar);
+    --material-raised: var(--popover);
+    --material-raised-filter: none;
     --material-drawer-surface: var(--sidebar);
   }
 }
 
 @media (prefers-contrast: more) {
+  :root,
+  .dark {
+    --hairline: 1px;
+  }
   :root,
   .light {
     --border: color-mix(in oklch, var(--ink) 32%, var(--canvas));
@@ -1389,8 +1671,9 @@ html[data-window-focused="false"] {
     --state-hover: color-mix(in oklab, var(--ink) 10%, transparent);
     --state-active: color-mix(in oklab, var(--ink) 18%, transparent);
     --material-line: color-mix(in oklab, var(--ink) 40%, transparent);
-    --material-raised: var(--popover);
     --material-chrome: var(--material-chrome-solid);
+    --material-raised: var(--popover);
+    --material-raised-filter: none;
     --material-drawer-surface: var(--sidebar);
   }
 
@@ -1405,8 +1688,9 @@ html[data-window-focused="false"] {
     --state-hover: color-mix(in oklab, var(--ink) 18%, transparent);
     --state-active: color-mix(in oklab, var(--ink) 28%, transparent);
     --material-line: color-mix(in oklab, var(--ink) 40%, transparent);
-    --material-raised: var(--popover);
     --material-chrome: var(--material-chrome-solid);
+    --material-raised: var(--popover);
+    --material-raised-filter: none;
     --material-drawer-surface: var(--sidebar);
   }
 }

@@ -33,7 +33,7 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       disabled={disabled}
       data-state={checked ? "checked" : "unchecked"}
       className={cn(
-        "peer inline-flex shrink-0 items-center rounded-full border-0 p-[2px] transition-colors duration-(--motion-duration-base) disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-foreground/18 dark:data-[state=unchecked]:bg-foreground/24",
+        "peer inline-flex shrink-0 items-center rounded-full border-0 p-[2px] transition-colors duration-(--motion-duration-base) disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-(--system-accent) data-[state=unchecked]:bg-foreground/18 dark:data-[state=unchecked]:bg-foreground/24",
         FOCUS_RING_CLASS,
         size === "default" && "h-[22px] w-[38px]",
         size === "sm" && "h-4 w-7",

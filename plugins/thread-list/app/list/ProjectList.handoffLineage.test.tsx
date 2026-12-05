@@ -136,9 +136,9 @@ describe("handoff lineage in the sidebar", () => {
       "Open Importer on Opus",
       "Open Release notes",
     ]);
-    expect(row("Importer on Fable").style.paddingLeft).toBe("8px");
-    expect(row("Importer on Opus").style.paddingLeft).toBe("32px");
-    expect(row("Release notes").style.paddingLeft).toBe("8px");
+    expect(row("Importer on Fable").style.paddingLeft).toBe("4px");
+    expect(row("Importer on Opus").style.paddingLeft).toBe("28px");
+    expect(row("Release notes").style.paddingLeft).toBe("4px");
 
     fireEvent.pointerEnter(row("Importer on Fable"), { pointerType: "mouse" });
 

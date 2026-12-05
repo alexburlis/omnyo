@@ -7,6 +7,7 @@ import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
+  MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
   MENU_ITEM_NEUTRAL_STATE_CLASS,
@@ -204,7 +205,7 @@ const HtmlContextMenuSubTrigger = React.forwardRef<
     return (
       <ContextMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-8", className)}
+        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
         {...props}
         {...hoverProps}
       >
@@ -310,7 +311,7 @@ const HtmlContextMenuItem = React.forwardRef<
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
-          inset && "pl-8",
+          inset && "pl-7",
           className,
         )}
         {...props}
@@ -350,12 +351,7 @@ const HtmlContextMenuCheckboxItem = React.forwardRef<
         {...props}
         {...hoverProps}
       >
-        <span
-          className={cn(
-            "absolute right-2 flex items-center justify-center",
-            COARSE_POINTER_CHECK_SLOT_CLASS,
-          )}
-        >
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <ContextMenuPrimitive.ItemIndicator>
             <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
           </ContextMenuPrimitive.ItemIndicator>
@@ -395,9 +391,9 @@ const HtmlContextMenuRadioItem = React.forwardRef<
         {...props}
         {...hoverProps}
       >
-        <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <ContextMenuPrimitive.ItemIndicator>
-            <Icon name="Circle" className="h-2 w-2 fill-current" />
+            <Icon name="Check" className="size-3.5" />
           </ContextMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -415,7 +411,7 @@ const HtmlContextMenuLabel = React.forwardRef<
 >(({ className, inset, ...props }, ref) => (
   <ContextMenuPrimitive.Label
     ref={ref}
-    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-8", className)}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
     {...props}
   />
 ));

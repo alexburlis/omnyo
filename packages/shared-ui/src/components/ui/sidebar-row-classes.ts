@@ -9,6 +9,9 @@ import { SIDEBAR_HOVER_ACTIONS_GAP_CLASS } from "./sidebar-hover-actions";
 
 export const SIDEBAR_ROW_BASE_CLASS = `flex w-full items-center gap-2 rounded-[10px] pr-0 text-sm ${LIST_HOVER_TRANSITION}`;
 
+export const SIDEBAR_ROW_LEAD_SLOT_CLASS =
+  "pointer-events-none relative inline-flex size-4 shrink-0 items-center justify-center";
+
 export const SIDEBAR_ROW_GLYPH_SLOT_CLASS =
   "inline-flex shrink-0 items-center justify-center text-subtle-foreground";
 
@@ -16,18 +19,21 @@ export const SIDEBAR_STATUS_ICON_CLASS = "size-4";
 
 export const SIDEBAR_STATUS_GLYPH_BOX_CLASS = "h-4 w-4";
 
-export const SIDEBAR_WORKING_STATUS_COLOR_CLASS = "text-muted-foreground/70";
+export const SIDEBAR_WORKING_STATUS_COLOR_CLASS = "text-muted-foreground";
 
 export const SIDEBAR_SUCCESS_STATUS_COLOR_CLASS = "text-success-foreground";
 
 export const SIDEBAR_SUCCESS_STATUS_DOT_CLASS =
   "size-2 rounded-full bg-success max-md:pointer-coarse:size-2.5";
 
-const SIDEBAR_THREAD_ROW_BASE_PADDING_PX = 8;
+const SIDEBAR_THREAD_ROW_BASE_PADDING_PX = 4;
 
 const SIDEBAR_THREAD_ROW_DEPTH_STEP_PX = 24;
 
-const SIDEBAR_THREAD_ROW_GLYPH_CENTER_OFFSET_PX = 8;
+const SIDEBAR_THREAD_ROW_LEAD_WIDTH_PX = 16;
+
+const SIDEBAR_THREAD_ROW_GLYPH_CENTER_OFFSET_PX =
+  SIDEBAR_THREAD_ROW_LEAD_WIDTH_PX / 2;
 
 export const SIDEBAR_STANDARD_ROW_PADDING_CLASS = "pl-2";
 
@@ -65,7 +71,7 @@ export function getSidebarThreadGroupLineLeft(depth: number): number {
   );
 }
 
-export const SIDEBAR_ROW_INTERACTIVE_STATE_CLASS = `${SIDEBAR_ROW_TEXT_CLASS} hover:bg-sidebar-accent hover:text-sidebar-accent-foreground`;
+export const SIDEBAR_ROW_INTERACTIVE_STATE_CLASS = `omnyo-sidebar-interactive-row ${SIDEBAR_ROW_TEXT_CLASS} hover:bg-sidebar-accent hover:text-sidebar-accent-foreground`;
 
 export const SIDEBAR_ROW_ACCENT_STATE_CLASS =
   "omnyo-sidebar-accent-row has-[[data-state=open]]:bg-sidebar-accent has-[[data-sidebar-rename-anchor]:focus-visible]:bg-sidebar-accent";

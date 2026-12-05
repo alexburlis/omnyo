@@ -71,6 +71,9 @@
 :is(.wd-refresh, .wd-select-quiet select, .wd-toggle):hover {
   background: var(--state-hover);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 /* ---------- filters ---------- */
@@ -108,6 +111,9 @@
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1)),
     background var(--motion-duration-fast, 150ms)
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-page input:focus,
 .wd-drawer input:focus {
@@ -144,6 +150,9 @@
   line-height: 1.2;
   padding: 8px 27px 8px 10px;
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-filters .wd-select select {
   min-width: 168px;
@@ -181,12 +190,15 @@
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   background: var(--surface-recessed);
   padding: 2px 6px;
   border-radius: 999px;
   min-width: 20px;
   text-align: center;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-count {
   font-variant-numeric: tabular-nums;
@@ -196,6 +208,9 @@
 .wd-sidebar-count.wd-urgent-count {
   color: var(--destructive-text);
   background: var(--surface-destructive);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 /* ---------- segmented control (periods, important) ---------- */
 
@@ -205,6 +220,9 @@
   padding: 2px;
   border-radius: 999px;
   background: var(--surface-recessed);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-segmented button {
   font-size: 11px;
@@ -226,6 +244,9 @@
   background: var(--surface-raised-solid, var(--background));
   color: var(--foreground);
   box-shadow: var(--pill-shadow, 0 1px 1px rgb(0 0 0 / 0.06));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-toggle {
   display: inline-flex;
@@ -242,6 +263,9 @@
   color: var(--warning-text);
   background: var(--surface-attention);
   border-color: color-mix(in oklab, var(--attention) 30%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-toggle .wd-count {
   background: transparent;
@@ -266,6 +290,9 @@
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1)),
     background var(--motion-duration-fast, 150ms)
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-card::before {
   content: "";
@@ -300,6 +327,9 @@
 }
 .wd-card[data-priority="2"]::before {
   background: color-mix(in oklab, var(--foreground) 22%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-card[data-priority="3"]::before {
   background: var(--border-seam);
@@ -359,6 +389,9 @@
 }
 .wd-entry[data-outcome="implemented"] .wd-dot {
   background: color-mix(in oklab, var(--foreground) 35%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-entry[data-outcome="verified"] .wd-dot {
   background: var(--timeline-accent);
@@ -424,9 +457,12 @@
   line-height: 1;
   padding: 3.5px 7px;
   border-radius: 999px;
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   background: var(--surface-recessed);
   white-space: nowrap;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-chip svg {
   opacity: 0.75;
@@ -434,6 +470,9 @@
 .wd-chip[data-tone="warn"] {
   color: var(--warning-text);
   background: var(--surface-attention);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-chip[data-tone="plain"] {
   background: transparent;
@@ -449,6 +488,9 @@
   height: 3px;
   border-radius: 1px;
   background: color-mix(in oklab, var(--foreground) 15%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-ladder span[data-on="true"] {
   background: var(--wd-stage, currentColor);
@@ -556,6 +598,9 @@
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1)),
     border-color var(--motion-duration-fast, 150ms)
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-sources span {
   color: var(--subtle-foreground);
@@ -563,6 +608,9 @@
 .wd-sources button:hover {
   background: var(--state-hover);
   border-color: var(--border);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-sources em {
   font-style: normal;
@@ -611,6 +659,9 @@
   background: var(--state-hover);
   border-color: var(--border);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-snooze {
   display: flex;
@@ -621,6 +672,9 @@
   padding: 10px;
   border-radius: var(--radius-md, 6px);
   background: var(--surface-recessed);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-snooze label {
   display: inline-flex;
@@ -739,9 +793,12 @@ section:first-child > .wd-group {
   min-width: 18px;
   text-align: center;
   background: var(--surface-recessed);
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   padding: 2px 5px;
   border-radius: 999px;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-drawer {
   display: flex !important;
@@ -829,10 +886,16 @@ section:first-child > .wd-group {
 .wd-decision:hover {
   background: var(--surface-success, var(--surface-raised-solid));
   border-color: var(--success);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-decline:hover {
   background: var(--surface-destructive);
   border-color: var(--destructive-text);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wd-decision:disabled {
   opacity: 0.5;

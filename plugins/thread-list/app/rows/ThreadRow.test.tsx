@@ -1399,8 +1399,10 @@ describe("ThreadRow", () => {
     expect(
       tier?.style.getPropertyValue("--omnyo-sidebar-sticky-parent-level"),
     ).toBe("1");
-    expect(tier?.style.paddingLeft).toBe("56px");
-    expect(tier?.querySelector('[aria-hidden="true"].w-px')).not.toBeNull();
+    expect(tier?.style.paddingLeft).toBe("52px");
+    const guide = tier?.querySelector<HTMLElement>('[aria-hidden="true"].w-px');
+    expect(guide).not.toBeNull();
+    expect(guide?.style.left).toBe("36px");
   });
 
   it("shows its Command shortcut in place of an active indicator", () => {
@@ -1615,8 +1617,8 @@ describe("ThreadRow", () => {
     ["open", false],
     ["ready-to-archive", false],
   ] as const)(
-    "marks a %s row as working: %s, without fading it",
-    (label, working) => {
+    "keeps a %s row free of working decoration (%s) and fading",
+    (label, _working) => {
       renderThreadRow({
         thread: createThread({ experimental_work: makeSidebarWork(label) }),
       });
@@ -1626,9 +1628,7 @@ describe("ThreadRow", () => {
         .closest("[data-sidebar-rename-row]");
 
       expect(row).not.toBeNull();
-      expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(
-        working,
-      );
+      expect(row?.classList.contains("omnyo-sidebar-working-row")).toBe(false);
       expect(
         Array.from(row?.classList ?? []).filter((c) =>
           c.startsWith("opacity-"),
@@ -1830,3 +1830,53 @@ describe("ThreadRow", () => {
     ).toHaveProperty("value", "Thread");
   });
 });
+
+it.each([0, 2])(
+  "reserves the same lead and title geometry for read and unread rows at depth %s",
+  (depth) => {
+    const rowThread = createThread({ isUnread: false });
+
+    const slot = renderThreadRow({
+      thread: rowThread,
+      options: { kind: "default", depth, isChild: depth > 0, isCompact: false },
+    });
+
+    const geometry = () => {
+      const row = slot.container.querySelector<HTMLElement>(
+        "[data-sidebar-rename-row]",
+      );
+
+      const lead = row?.querySelector<HTMLElement>("[data-sidebar-row-lead]");
+      const title = row?.querySelector<HTMLElement>(".omnyo-thread-title");
+
+      if (!row || !lead || !title) throw new Error("missing row lead or title");
+
+      expect(lead.classList.contains("size-4")).toBe(true);
+      expect(lead.classList.contains("shrink-0")).toBe(true);
+      expect(row.style.paddingLeft).toBe(`${4 + depth * 24}px`);
+      expect(row.classList.contains("text-xs")).toBe(false);
+      expect(title.classList.contains("font-medium")).toBe(false);
+      expect(
+        [...row.classList].filter((token) => token.startsWith("opacity-")),
+      ).toEqual([]);
+
+      return {
+        padding: row.style.paddingLeft,
+        lead: lead.className,
+        titleColumn: [...row.children].indexOf(title.parentElement!),
+      };
+    };
+
+    const readGeometry = geometry();
+    expect(
+      slot.container.querySelector("[data-sidebar-thread-unread]"),
+    ).toBeNull();
+    slot.rerenderThreadRow({ ...rowThread, isUnread: true });
+    expect(geometry()).toEqual(readGeometry);
+    expect(
+      slot.container
+        .querySelector("[data-sidebar-thread-unread]")
+        ?.parentElement?.hasAttribute("data-sidebar-row-lead"),
+    ).toBe(true);
+  },
+);

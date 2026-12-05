@@ -27,7 +27,7 @@ const RadioGroupItem = React.forwardRef<
     <RadioGroupPrimitive.Item
       ref={ref}
       className={cn(
-        "aspect-square h-4 w-4 rounded-full border border-input shadow-xs transition-colors duration-(--motion-duration-base) disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary",
+        "aspect-square h-4 w-4 rounded-full border border-input shadow-xs transition-colors duration-(--motion-duration-base) disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-(--system-accent) data-[state=checked]:bg-(--system-accent)",
         FOCUS_RING_CLASS,
         className,
       )}
@@ -37,7 +37,7 @@ const RadioGroupItem = React.forwardRef<
         forceMount
         className="flex items-center justify-center transition-[opacity,scale] duration-(--motion-duration-base) ease-(--motion-ease-snappy) motion-reduce:transition-opacity data-[state=unchecked]:scale-95 data-[state=unchecked]:opacity-0"
       >
-        <span className="size-1.5 rounded-full bg-primary-foreground" />
+        <span className="size-1.5 rounded-full bg-(--system-accent-foreground)" />
       </RadioGroupPrimitive.Indicator>
     </RadioGroupPrimitive.Item>
   );

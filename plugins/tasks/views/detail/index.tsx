@@ -3,7 +3,11 @@ import { toast } from "sonner";
 import type { Task } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import type { DelegationRpcContract } from "../../delegate/contract.js";
-import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_useActionHistory,
+  experimental_useAppNavigate,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import {
   listAllTasks,
   useMentionItems,
@@ -163,6 +167,7 @@ function TaskDetail({
   currentTaskMutationGen: () => number;
 }) {
   const rpc = useTasksRpc();
+  const history = experimental_useActionHistory();
   const delegationRpc = useRpc<DelegationRpcContract>();
   const navigation = useTasksNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -696,6 +701,8 @@ function TaskDetail({
                   pullRequests.data?.unavailableThreadIds ?? []
                 }
                 onDetach={async (thread) => {
+                  const input = { taskId: task.id, threadId: thread.threadId };
+
                   const previous = threads.data ?? [];
 
                   const index = previous.findIndex(
@@ -708,10 +715,7 @@ function TaskDetail({
                   );
 
                   try {
-                    await delegationRpc.call("taskThreadsDetach", {
-                      taskId: task.id,
-                      threadId: thread.threadId,
-                    });
+                    await delegationRpc.call("taskThreadsDetach", input);
                     threads.refresh();
                     pullRequests.refresh();
                   } catch (error) {
@@ -733,6 +737,20 @@ function TaskDetail({
                   } finally {
                     threads.endMutation();
                   }
+
+                  history.record({
+                    label: "Detach Chat",
+                    undo: async () => {
+                      await delegationRpc.call("taskThreadsAttach", input);
+                      threads.refresh();
+                      pullRequests.refresh();
+                    },
+                    redo: async () => {
+                      await delegationRpc.call("taskThreadsDetach", input);
+                      threads.refresh();
+                      pullRequests.refresh();
+                    },
+                  });
                 }}
                 onError={(message) => toast.error(message)}
               />

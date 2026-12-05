@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask } from "../test-fixtures.js";
+import { makeTask, withTasksTooltipProvider } from "../test-fixtures.js";
 
 const toastSpies = vi.hoisted(() => ({
   success: vi.fn(),
@@ -149,7 +149,7 @@ describe("Tasks optimistic actions", () => {
     };
 
     renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-1" },
       {
         rpc: baseDetailRpc({
@@ -211,7 +211,6 @@ describe("Tasks optimistic actions", () => {
 
     await screen.findByText("Agent run");
     fireEvent.click(screen.getByRole("button", { name: "Detach Agent run" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
 
     expect(screen.queryByText("Agent run")).toBeNull();
 
@@ -243,7 +242,7 @@ describe("Tasks optimistic actions", () => {
     let rejectUpdate: ((reason?: unknown) => void) | undefined;
 
     renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-1" },
       {
         rpc: baseDetailRpc({
@@ -313,7 +312,7 @@ describe("Tasks optimistic actions", () => {
     };
 
     renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "manage" },
       {
         rpc: baseDetailRpc({

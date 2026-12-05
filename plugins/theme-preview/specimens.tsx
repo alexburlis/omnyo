@@ -969,7 +969,7 @@ export function OverlaySpecimens() {
         size="sm"
         className={OVERLAY_TRIGGER_CLASS}
         onClick={() =>
-          toast.success("Reference sheet updated", {
+          toast("Reference sheet updated in the background", {
             description: "themes/endless-color.css",
           })
         }

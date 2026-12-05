@@ -980,8 +980,7 @@ function RowMenu({
           <DropdownMenuItem
             onSelect={() => {
               void experimental_copyToClipboard({ text: item.url }).then((copied) => {
-                if (copied) toast.success("Link copied");
-                else toast.error("Could not copy the link");
+                if (!copied) toast.error("Could not copy the link");
               });
             }}
           >
@@ -1021,13 +1020,9 @@ function ViewerAssignItem({
           ? item.assignees.filter((login) => login !== viewer)
           : [...item.assignees, viewer];
 
-        setAssignees(item.repo, item.number, next)
-          .then(() =>
-            toast.success(
-              assigned ? `Unassigned from #${item.number}` : `Assigned to #${item.number}`,
-            ),
-          )
-          .catch((error) => toast.error(errorText(error)));
+        void setAssignees(item.repo, item.number, next).catch((error) => {
+          toast.error(errorText(error));
+        });
       }}
     >
       {assigned ? "Unassign me" : "Assign to me"}

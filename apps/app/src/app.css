@@ -1051,16 +1051,6 @@
   inset: 2px;
 }
 
-.omnyo-sidebar-working-row {
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--timeline-accent) 11%, transparent),
-    transparent 60%
-  );
-  box-shadow: inset 2px 0 0
-    color-mix(in oklab, var(--timeline-accent) 60%, transparent);
-}
-
 .omnyo-working-tab[data-activity="thinking"] .omnyo-working-orb-ring {
   animation-duration: 1.8s;
 }

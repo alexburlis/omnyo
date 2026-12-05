@@ -5,7 +5,10 @@ import { COARSE_POINTER_TEXT_BASE_CLASS } from "./coarse-pointer-sizing";
 import { cn } from "../../lib/utils";
 import { Icon } from "./icon";
 import { Dialog, DialogContent } from "../../components/ui/dialog";
-import { MENU_SHORTCUT_BASE_CLASS } from "./menu-styles.js";
+import {
+  MENU_SHORTCUT_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+} from "./menu-styles.js";
 
 const Command = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive>,
@@ -91,7 +94,7 @@ const CommandGroup = React.forwardRef<
   <CommandPrimitive.Group
     ref={ref}
     className={cn(
-      "overflow-hidden p-1 text-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground",
+      "overflow-hidden p-1 text-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-1 [&_[cmdk-group-heading]]:pb-0.5 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:leading-[14px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground",
       className,
     )}
     {...props}
@@ -106,7 +109,7 @@ const CommandSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Separator
     ref={ref}
-    className={cn("mx-2 my-1 h-px bg-border-hairline", className)}
+    className={cn(MENU_SEPARATOR_BASE_CLASS, className)}
     {...props}
   />
 ));
@@ -120,7 +123,7 @@ const CommandItem = React.forwardRef<
   <CommandPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-default gap-2 select-none items-center rounded-lg px-2 py-1.5 text-sm outline-none data-[disabled=true]:pointer-events-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground data-[disabled=true]:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0",
+      "group/menu-item relative flex cursor-default gap-2 select-none items-center rounded-lg px-2 py-1.5 text-sm leading-4 outline-none data-[disabled=true]:pointer-events-none data-[selected=true]:bg-(--system-accent) data-[selected=true]:text-(--system-accent-foreground) data-[selected=true]:[&_[data-icon-root]]:text-current data-[disabled=true]:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0",
       className,
     )}
     {...props}

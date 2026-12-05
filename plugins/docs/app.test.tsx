@@ -6,18 +6,44 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { StrictMode, type ComponentProps, type ContextType } from "react";
+import {
+  StrictMode,
+  type ComponentProps,
+  type ComponentType,
+  type ContextType,
+  type ReactNode,
+} from "react";
 import { DOMParser as ProseMirrorDOMParser } from "@tiptap/pm/model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadPluginApp,
-  renderSlot,
+  renderSlot as renderSlotInDom,
   type RenderSlotOptions,
 } from "@omnyo/plugin-sdk/testing/app";
 
 import { NativeMenuBridgeContext } from "@/components/ui/context-menu";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 const app = await loadPluginApp(() => import("./app"));
+
+function renderSlot<Props extends object>(
+  registration: { component: ComponentType<Props> },
+  props: Props,
+  options?: RenderSlotOptions,
+) {
+  const Component = registration.component;
+
+  const slot = renderSlotInDom(
+    { component: TooltipProvider },
+    { children: <Component {...props} /> },
+    options,
+  );
+
+  const rerender = (ui: ReactNode) =>
+    slot.rerender(<TooltipProvider>{ui}</TooltipProvider>);
+
+  return { ...slot, rerender, lifecycle: { ...slot.lifecycle, rerender } };
+}
 
 const docsRegistration = app.navPanels[0]!;
 

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ComponentProps } from "react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderInDom,
+  screen,
+} from "@testing-library/react";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExperimentalPermissionModePickerProps,
@@ -18,6 +24,10 @@ import {
   AgentAutomationDefinition,
   ScriptAutomationDefinition,
 } from "../detail-view.js";
+
+function render(ui: ReactNode) {
+  return renderInDom(ui, { wrapper: TooltipProvider });
+}
 
 vi.mock("@omnyo/plugin-sdk/app", async (importOriginal) => ({
   ...(await importOriginal()),

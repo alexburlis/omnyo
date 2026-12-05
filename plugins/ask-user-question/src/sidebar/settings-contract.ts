@@ -9,7 +9,6 @@ export type NeedsYouSettings = {
   unreadFailed: boolean;
   unreadSuccess: boolean;
   queued: boolean;
-  working: boolean;
   callbacks: boolean;
   callbackLinks: boolean;
   intensity: NeedsYouIntensity;
@@ -20,7 +19,6 @@ export const NEEDS_YOU_DEFAULTS: NeedsYouSettings = {
   unreadFailed: true,
   unreadSuccess: true,
   queued: true,
-  working: true,
   callbacks: true,
   callbackLinks: true,
   intensity: "subtle",
@@ -31,7 +29,6 @@ export const NEEDS_YOU_KEYS = {
   unreadFailed: "unreadFailed",
   unreadSuccess: "unreadSuccess",
   queued: "queued",
-  working: "working",
   callbacks: "callbacks",
   callbackLinks: "callbackLinks",
   intensity: "intensity",
@@ -63,21 +60,13 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       type: "boolean",
       label: "Queued messages",
       description:
-        "Messages waiting to send, or that failed to send. Uses Omnyo’s native queued indicator.",
+        "Mark messages that failed to send. Waiting messages keep Omnyo’s native queued indicator.",
       default: NEEDS_YOU_DEFAULTS.queued,
-    },
-    [NEEDS_YOU_KEYS.working]: {
-      type: "boolean",
-      label: "Working right now",
-      description:
-        "Dim the threads the agent is still working in, so the rows that want you stand out against them.",
-      default: NEEDS_YOU_DEFAULTS.working,
     },
     [NEEDS_YOU_KEYS.callbacks]: {
       type: "boolean",
       label: "Waiting for a callback",
-      description:
-        "Draw the native callback state with a dimmed title and dashed rail.",
+      description: "Track chats waiting for a callback.",
       default: NEEDS_YOU_DEFAULTS.callbacks,
     },
     [NEEDS_YOU_KEYS.callbackLinks]: {
@@ -91,7 +80,7 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       type: "select",
       label: "Intensity",
       description:
-        "Subtle draws a colour rail, recolours Omnyo's own indicator and dims working rows a little. Bold adds a tint across the row and dims working rows further.",
+        "Subtle marks chats that need you with a dot and semibold title. Bold also colours Omnyo’s own indicator.",
       options: [...NEEDS_YOU_INTENSITIES],
       default: NEEDS_YOU_DEFAULTS.intensity,
     },

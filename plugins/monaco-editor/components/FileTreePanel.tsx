@@ -108,16 +108,15 @@ export function FileTreePanel({
                 : root.includes("\\")
                   ? `${root}\\${node.path.replace(/\//g, "\\")}`
                   : `${root}/${node.path}`,
-              "Absolute path copied",
             ),
         },
         {
           label: "Copy relative path",
-          onSelect: () => void copy(node.path, "Relative path copied"),
+          onSelect: () => void copy(node.path),
         },
         {
           label: "Copy filename",
-          onSelect: () => void copy(node.name, "Filename copied"),
+          onSelect: () => void copy(node.name),
         },
       ],
     });

@@ -97,3 +97,32 @@ describe("desktop platform behavior", () => {
     expect(styleOf("button").userSelect).not.toBe("none");
   });
 });
+
+it("removes only macOS sidebar hover fill while preserving menu-open feedback", () => {
+  const hoverRule = behavior.match(
+    /html\[data-desktop-platform="macos"\]\s*\.omnyo-sidebar-interactive-row:hover:not\(:has\(\[data-state="open"\]\)\)\s*\{([^}]+)\}/,
+  );
+
+  expect(hoverRule?.[1]).toContain("background-color: transparent");
+  expect(hoverRule?.[1]).toContain("color: inherit");
+  expect(hoverRule?.[1]).not.toContain("background-image");
+  expect(behavior).not.toMatch(
+    /html\[data-desktop-platform="(?:windows|linux)"\][^{]+omnyo-sidebar-interactive-row/,
+  );
+});
+
+it("preserves neutral and emphasized selection while removing working paint", () => {
+  const appCss = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "app.css"),
+    "utf8",
+  );
+
+  expect(appCss).not.toContain(".omnyo-sidebar-working-row {");
+  expect(appCss).not.toMatch(/timeline-accent\) 22%/);
+  expect(appCss).toContain("var(--sidebar-selected)");
+  expect(appCss).toMatch(
+    /html\[data-window-focused="true"\]\s*\[data-sidebar="content"\]:focus-within\s*\.omnyo-sidebar-selected-row/,
+  );
+  expect(appCss).toContain("--timeline-accent: currentColor");
+  expect(appCss).toContain("var(--system-selection-foreground)");
+});

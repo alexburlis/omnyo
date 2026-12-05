@@ -583,7 +583,7 @@ describe("ProjectRow interactions", () => {
     expect(
       threadLink?.closest<HTMLElement>(".omnyo-sidebar-hover-actions-row")
         ?.style.paddingLeft,
-    ).toBe("8px");
+    ).toBe("4px");
     expect(projectGroup?.getAttribute("data-sidebar-project-id")).toBe(
       "proj_test",
     );
@@ -634,12 +634,12 @@ describe("ProjectRow interactions", () => {
     expect(
       container.querySelector('[data-sidebar-thread-id="thr_parent"]'),
     ).not.toBeNull();
-    expect(header?.style.paddingLeft).toBe("32px");
-    expect(guide?.style.left).toBe("40px");
+    expect(header?.style.paddingLeft).toBe("28px");
+    expect(guide?.style.left).toBe("36px");
     expect(
       child?.closest<HTMLElement>(".omnyo-sidebar-hover-actions-row")?.style
         .paddingLeft,
-    ).toBe("56px");
+    ).toBe("52px");
   });
 
   it("shows server Working for a collapsed environment with workflow activity", () => {

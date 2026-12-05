@@ -29,10 +29,7 @@ import {
 } from "@/lib/code-overflow-mode";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { GitDiffStats } from "../git-diff/git-diff-parsing";
-import {
-  PANEL_SEGMENTED_SEGMENT_CLASS,
-  panelSegmentedIndicatorClass,
-} from "./panelSegmentedControl";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 
 const GIT_DIFF_SELECTOR_MENU_MIN_WIDTH = "20rem";
 
@@ -393,51 +390,26 @@ export function GitDiffToolbar({
             >
               <Icon name="TextWrap" />
             </Button>
-            <div
-              className="relative inline-grid grid-cols-2 items-center gap-1 rounded-lg border border-border p-0.5"
-              role="tablist"
-              aria-label="Diff view mode"
-            >
-              <span
-                aria-hidden
-                className={panelSegmentedIndicatorClass({
-                  geometry:
-                    "inset-y-0.5 left-0.5 w-[calc(50%-0.25rem)] rounded-md",
-                  secondSelected: displayMode === "split",
-                  secondOffset: "translate-x-[calc(100%+0.25rem)]",
-                })}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
-                  "text-muted-foreground",
-                  PANEL_SEGMENTED_SEGMENT_CLASS,
-                )}
-                onClick={() => onDisplayModeChange("unified")}
-                aria-label="Stacked diff view"
-                aria-pressed={displayMode === "unified"}
-              >
-                <Icon name="Rows2" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
-                  "text-muted-foreground",
-                  PANEL_SEGMENTED_SEGMENT_CLASS,
-                )}
-                onClick={() => onDisplayModeChange("split")}
-                aria-label="Split diff view"
-                aria-pressed={displayMode === "split"}
-              >
-                <Icon name="Columns2" />
-              </Button>
-            </div>
+            <SegmentedControl
+              value={displayMode}
+              onValueChange={onDisplayModeChange}
+              size="sm"
+              ariaLabel="Diff view mode"
+              options={[
+                {
+                  value: "unified",
+                  label: null,
+                  icon: "Rows2",
+                  ariaLabel: "Stacked diff view",
+                },
+                {
+                  value: "split",
+                  label: null,
+                  icon: "Columns2",
+                  ariaLabel: "Split diff view",
+                },
+              ]}
+            />
           </div>
         </div>
       </div>

@@ -81,6 +81,7 @@ import { SidebarRowControls } from "./SidebarRowControls.js";
 import {
   SIDEBAR_CONTROL_BUTTON_CLASS,
   SIDEBAR_ROW_BASE_CLASS,
+  SIDEBAR_ROW_LEAD_SLOT_CLASS,
   SIDEBAR_ROW_GLYPH_SLOT_CLASS,
   SIDEBAR_ROW_ACCENT_STATE_CLASS,
   SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
@@ -719,9 +720,8 @@ function ThreadRowComponent({
   const rowClassName = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
     "group/thread-row",
-    rowIsWorking && "omnyo-sidebar-working-row",
     SIDEBAR_ROW_BASE_CLASS,
-    options.isChild && "text-xs",
+    SIDEBAR_ROW_LEAD_SLOT_CLASS,
     LIST_HOVER_TRANSITION,
     parentOptions?.stickyLevel === undefined && "relative",
     subtitle && "flex-wrap gap-y-0",
@@ -925,6 +925,16 @@ function ThreadRowComponent({
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           className="absolute inset-0 rounded-md outline-none"
         />
+        <span data-sidebar-row-lead="" className={SIDEBAR_ROW_LEAD_SLOT_CLASS}>
+          {thread.isUnread ? (
+            <span
+              data-sidebar-thread-unread=""
+              role="img"
+              aria-label="Unread"
+              className="size-2 rounded-full bg-timeline-accent"
+            />
+          ) : null}
+        </span>
         {lifecycle === "active" && !shortcut && !miniMap ? (
           <ThreadTrailingIndicator
             state={trailingIndicatorState}
@@ -984,7 +994,6 @@ function ThreadRowComponent({
               className={cn(
                 "omnyo-thread-title",
                 crossProjectLabel !== null && "min-w-0 truncate",
-                hasChildren && "font-medium",
                 lifecycle !== "shelved" && thread.isUnread && "font-semibold",
               )}
               title={labelTitle}
@@ -1002,14 +1011,7 @@ function ThreadRowComponent({
             </span>
           ) : null}
         </span>
-        {thread.isUnread ? (
-          <span
-            data-sidebar-thread-unread=""
-            role="img"
-            aria-label="Unread"
-            className="pointer-events-none size-2 shrink-0 rounded-full bg-timeline-accent"
-          />
-        ) : null}
+
         {crossProjectLabel !== null ? (
           <Tooltip>
             <TooltipTrigger asChild>

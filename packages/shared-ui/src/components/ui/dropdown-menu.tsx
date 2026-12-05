@@ -16,6 +16,7 @@ import {
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
+  MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
   MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
@@ -191,9 +192,9 @@ const DropdownMenuItem = React.forwardRef<
           aria-disabled={disabled || undefined}
           aria-checked={ariaChecked}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-[0.3125rem] max-md:pointer-coarse:py-2 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 max-md:pointer-coarse:py-2 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
             LIST_HOVER_TRANSITION,
-            inset && "pl-8",
+            inset && "pl-7",
             variant === "destructive" && MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
             className,
           )}
@@ -223,7 +224,7 @@ const DropdownMenuItem = React.forwardRef<
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
-          inset && "pl-8",
+          inset && "pl-7",
           className,
         )}
         disabled={disabled}
@@ -284,7 +285,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           disabled={disabled}
           aria-disabled={disabled || undefined}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-lg py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            "relative flex w-full cursor-default select-none items-center rounded-lg py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
             LIST_HOVER_TRANSITION,
             className,
           )}
@@ -330,12 +331,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
         {...domProps}
         {...hoverProps}
       >
-        <span
-          className={cn(
-            "absolute right-2 flex items-center justify-center",
-            COARSE_POINTER_CHECK_SLOT_CLASS,
-          )}
-        >
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <DropdownMenuPrimitive.ItemIndicator>
             <Icon
               name={checked === "indeterminate" ? "Minus" : "Check"}
@@ -430,7 +426,7 @@ const DropdownMenuRadioItem = React.forwardRef<
           data-disabled={disabled ? "" : undefined}
           data-state={checked ? "checked" : "unchecked"}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-sm py-[0.3125rem] max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-xs outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+            "relative flex w-full cursor-default select-none items-center rounded-sm py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
             LIST_HOVER_TRANSITION,
             className,
           )}
@@ -471,9 +467,9 @@ const DropdownMenuRadioItem = React.forwardRef<
         {...props}
         {...hoverProps}
       >
-        <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+        <span className={MENU_INDICATOR_SLOT_CLASS}>
           <DropdownMenuPrimitive.ItemIndicator>
-            <Icon name="Circle" className="h-2 w-2 fill-current" />
+            <Icon name="Check" className="size-3.5" />
           </DropdownMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -497,8 +493,8 @@ const DropdownMenuLabel = React.forwardRef<
       <div
         ref={ref}
         className={cn(
-          "px-2 py-[0.3125rem] max-md:pointer-coarse:py-1.5 text-xs font-medium text-muted-foreground",
-          inset && "pl-8",
+          "px-2 pt-1 pb-0.5 max-md:pointer-coarse:py-1.5 text-caption leading-[14px] font-semibold text-muted-foreground",
+          inset && "pl-7",
           className,
         )}
       >
@@ -510,7 +506,7 @@ const DropdownMenuLabel = React.forwardRef<
   return (
     <DropdownMenuPrimitive.Label
       ref={ref}
-      className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-8", className)}
+      className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
       {...props}
     >
       {children}
@@ -598,7 +594,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
     return (
       <DropdownMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-8", className)}
+        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
         {...props}
         {...hoverProps}
       >

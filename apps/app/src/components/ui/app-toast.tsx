@@ -277,7 +277,7 @@ export function AppToastContent({
   return (
     <div
       data-app-toast-surface=""
-      className="w-[var(--width,320px)] max-w-[calc(100vw-32px)] shrink-0 rounded-xl bg-popover py-2.5 pr-2.5 pl-3 text-popover-foreground shadow-(--material-shadow-float) max-[600px]:w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+      className="w-[var(--width,320px)] max-w-[calc(100vw-32px)] shrink-0 rounded-2xl bg-(--material-raised) backdrop-filter-(--material-raised-filter) py-2.5 pr-2.5 pl-3 text-popover-foreground shadow-(--material-shadow-float) max-[600px]:w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <div

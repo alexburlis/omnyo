@@ -1,3 +1,10 @@
+import {
+  MENU_CONTENT_BASE_CLASS,
+  MENU_CHECKBOX_ITEM_BASE_CLASS,
+  MENU_INDICATOR_SLOT_CLASS,
+  MENU_LABEL_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+} from "./menu-styles.js";
 import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 
@@ -180,10 +187,20 @@ const SelectValue = SelectPrimitive.Value;
 
 const SelectTrigger = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & {
+    size?: "default" | "sm";
+  }
 >(
   (
-    { className, children, onClick, onKeyDown, onPointerDown, ...props },
+    {
+      className,
+      children,
+      onClick,
+      onKeyDown,
+      onPointerDown,
+      size = "default",
+      ...props
+    },
     ref,
   ) => {
     const compact = React.useContext(CompactSelectContext);
@@ -225,7 +242,8 @@ const SelectTrigger = React.forwardRef<
       <SelectPrimitive.Trigger
         ref={ref}
         className={cn(
-          `flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground ${FIELD_FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1`,
+          `flex w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-2 py-0 pointer-coarse:px-3 pointer-coarse:py-2 text-sm ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground ${FIELD_FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1`,
+          size === "sm" ? "h-6 pointer-coarse:h-9" : "h-7 pointer-coarse:h-9",
           className,
         )}
         {...props}
@@ -434,7 +452,8 @@ const SelectContent = React.forwardRef<
         ref={compact === null ? ref : undefined}
         {...scopeProps}
         className={cn(
-          "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-xl bg-(--material-raised) text-popover-foreground shadow-(--material-shadow-raised)",
+          MENU_CONTENT_BASE_CLASS,
+          "relative z-50 max-h-96 min-w-[8rem]",
           FLOATING_MENU_MOTION,
           position === "popper" &&
             "origin-(--radix-select-content-transform-origin) data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
@@ -446,7 +465,6 @@ const SelectContent = React.forwardRef<
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
           className={cn(
-            "p-1",
             position === "popper" &&
               "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]",
           )}
@@ -496,7 +514,7 @@ const SelectLabel = React.forwardRef<
 >(({ className, ...props }, ref) => {
   const compact = useCompactSelectList();
   const groupLabelId = React.useContext(CompactSelectGroupLabelContext);
-  const labelClassName = cn("px-2 py-1.5 text-sm font-semibold", className);
+  const labelClassName = cn(MENU_LABEL_BASE_CLASS, className);
 
   if (compact === null) {
     return (
@@ -539,15 +557,12 @@ const SelectItem = React.forwardRef<
           textValue={textValue}
           onClick={onClick}
           onKeyDown={onKeyDown}
-          className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-lg py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-            className,
-          )}
+          className={cn(MENU_CHECKBOX_ITEM_BASE_CLASS, "w-full", className)}
           {...props}
         >
-          <span className="absolute right-2 flex size-3.5 items-center justify-center">
+          <span className={MENU_INDICATOR_SLOT_CLASS}>
             <SelectPrimitive.ItemIndicator>
-              <Icon name="Check" className="size-4" />
+              <Icon name="Check" className="size-3.5" />
             </SelectPrimitive.ItemIndicator>
           </span>
           <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -617,7 +632,7 @@ const SelectSeparator = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Separator>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
 >(({ className, ...props }, ref) => {
-  const separatorClassName = cn("mx-2 my-1 h-px bg-border-hairline", className);
+  const separatorClassName = cn(MENU_SEPARATOR_BASE_CLASS, className);
 
   if (useCompactSelectList() === null) {
     return (

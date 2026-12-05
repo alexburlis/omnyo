@@ -64,13 +64,8 @@ function monacoAction(
   };
 }
 
-export async function copy(
-  text: string,
-  successMessage: string,
-): Promise<void> {
-  if (await experimental_copyToClipboard({ text })) {
-    toast.success(successMessage);
-  } else {
+export async function copy(text: string): Promise<void> {
+  if (!(await experimental_copyToClipboard({ text }))) {
     toast.error("Failed to copy");
   }
 }
@@ -110,12 +105,12 @@ export const EDITOR_COMMANDS: readonly EditorCommand[] = [
   {
     id: "copy-path",
     title: "Monaco: copy path of current file",
-    run: ({ absolutePath }) => copy(absolutePath, "Absolute path copied"),
+    run: ({ absolutePath }) => copy(absolutePath),
   },
   {
     id: "copy-relative-path",
     title: "Monaco: copy relative path of current file",
-    run: ({ relativePath }) => copy(relativePath, "Relative path copied"),
+    run: ({ relativePath }) => copy(relativePath),
   },
 ];
 

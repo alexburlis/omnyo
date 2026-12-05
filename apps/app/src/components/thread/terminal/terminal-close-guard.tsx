@@ -106,6 +106,7 @@ export function TerminalCloseConfirmHost() {
     >
       {pending ? (
         <ConfirmDeleteDialogContent
+          intent="consequence"
           title="Close terminal?"
           description={terminalCloseConfirmDescription(pending.foreground)}
           confirmLabel="Close terminal"

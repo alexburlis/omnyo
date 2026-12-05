@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import {
+  makeTask,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../../test-fixtures.js";
 
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
@@ -93,7 +97,7 @@ function detailRpc(overrides: Record<string, unknown> = {}) {
 describe("task detail pull request pills", () => {
   it("links a thread's pull request as a keyboard-reachable anchor", async () => {
     const slot = renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-5" },
       {
         openUrl: () => true,
@@ -138,7 +142,7 @@ describe("task detail pull request pills", () => {
 
   it("marks threads whose PR lookup failed and stays quiet otherwise", async () => {
     const slot = renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-5" },
       {
         rpc: detailRpc({
@@ -161,11 +165,11 @@ describe("task detail pull request pills", () => {
     expect(slot.queryByRole("link")).toBeNull();
   });
 
-  it("detaches a thread from its card after confirmation and refetches the list", async () => {
+  it("detaches a thread immediately and supports undo and redo", async () => {
     let detached = false;
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-5" },
       {
         rpc: detailRpc({
@@ -179,12 +183,17 @@ describe("task detail pull request pills", () => {
 
             return { threadId: rpcInput(input).threadId };
           },
+          taskThreadsAttach: (input: unknown) => {
+            detached = false;
+
+            return { threadId: rpcInput(input).threadId };
+          },
         }),
       },
     );
 
     fireEvent.click(await slot.findByRole("button", { name: "Detach Worker" }));
-    fireEvent.click(await slot.findByRole("button", { name: "Detach" }));
+    expect(slot.queryByRole("dialog")).toBeNull();
 
     await waitFor(() => {
       expect(slot.rpcCalls).toContainEqual({
@@ -193,6 +202,24 @@ describe("task detail pull request pills", () => {
       });
     });
     await waitFor(() => expect(slot.queryByText("Worker")).toBeNull());
+
+    await waitFor(() =>
+      expect(slot.experimental_actionHistory.undoLabels).toEqual([
+        "Detach Chat",
+      ]),
+    );
+    await act(async () => slot.experimental_actionHistory.undo());
+    expect(await slot.findByText("Worker")).toBeTruthy();
+    expect(slot.rpcCalls).toContainEqual({
+      method: "taskThreadsAttach",
+      input: { taskId: TASK_ID, threadId: "thr_worker000" },
+    });
+
+    await act(async () => slot.experimental_actionHistory.redo());
+    await waitFor(() => expect(slot.queryByText("Worker")).toBeNull());
+    expect(
+      slot.rpcCalls.filter(({ method }) => method === "taskThreadsDetach"),
+    ).toHaveLength(2);
   });
 
   it("revalidates PR state on window focus without a task-thread mutation", async () => {
@@ -207,7 +234,7 @@ describe("task detail pull request pills", () => {
     let lookupCount = 0;
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      withTasksTooltipProvider(app.navPanels[0]!),
       { subPath: "task/TSK-5" },
       {
         rpc: detailRpc({

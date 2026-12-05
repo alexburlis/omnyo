@@ -686,25 +686,20 @@ function OverviewView({
 
       void mutations
         .run(route)
-        .then(
-          () => {
-            toast.success("Run started");
-          },
-          (rpcError: unknown) => {
-            if (
-              previous !== undefined &&
-              latestGenByIdRef.current.get(key) === gen
-            ) {
-              updateEntries((current) =>
-                current.map((entry) =>
-                  sameRoute(entry, route) ? previous : entry,
-                ),
-              );
-            }
+        .catch((rpcError: unknown) => {
+          if (
+            previous !== undefined &&
+            latestGenByIdRef.current.get(key) === gen
+          ) {
+            updateEntries((current) =>
+              current.map((entry) =>
+                sameRoute(entry, route) ? previous : entry,
+              ),
+            );
+          }
 
-            toast.error(`Failed to run automation: ${errorText(rpcError)}`);
-          },
-        )
+          toast.error(`Failed to run automation: ${errorText(rpcError)}`);
+        })
         .finally(() => {
           endMutation();
         });
@@ -739,8 +734,6 @@ function OverviewView({
       .delete(target.route)
       .then(
         () => {
-          toast.success("Automation deleted");
-
           if (currentGen() === gen) {
             refetch();
           }
@@ -949,9 +942,7 @@ function DetailView({
       void mutations[method](route)
         .then(
           (result) => {
-            if (method === "run") {
-              toast.success("Run started");
-            } else if (currentGen() === gen) {
+            if (method !== "run" && currentGen() === gen) {
               const updated = result as AutomationResponse;
               setOptimistic((current) =>
                 current && !("problem" in current)
@@ -1057,7 +1048,6 @@ function DetailView({
 
       try {
         const updated = await mutations.update(route, agent);
-        toast.success("Automation updated");
 
         if (currentGen() === gen) {
           setOptimistic(() => updated);
@@ -1091,15 +1081,10 @@ function DetailView({
     );
     onBack();
 
-    void mutations.delete(route).then(
-      () => {
-        toast.success("Automation deleted");
-      },
-      (rpcError: unknown) => {
-        lastOverviewEntries = previousOverview;
-        toast.error(`Failed to delete automation: ${errorText(rpcError)}`);
-      },
-    );
+    void mutations.delete(route).catch((rpcError: unknown) => {
+      lastOverviewEntries = previousOverview;
+      toast.error(`Failed to delete automation: ${errorText(rpcError)}`);
+    });
   }, [mutations, route, onBack]);
 
   if (error !== null) {

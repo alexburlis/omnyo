@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Button, type ButtonProps } from "./button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -15,6 +16,7 @@ interface ConfirmDeleteDialogContentProps {
   confirmLabel: string;
   pending: boolean;
   confirmDisabled?: boolean;
+  intent?: "deliberate" | "consequence";
   size?: ButtonProps["size"];
   onConfirm: () => void;
   onCancel?: () => void;
@@ -26,6 +28,7 @@ export function ConfirmDeleteDialogContent({
   confirmLabel,
   pending,
   confirmDisabled = false,
+  intent = "deliberate",
   size,
   onConfirm,
   onCancel,
@@ -37,7 +40,7 @@ export function ConfirmDeleteDialogContent({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogFooter>
-        {onCancel ? (
+        <DialogClose asChild>
           <Button
             type="button"
             variant="outline"
@@ -47,11 +50,13 @@ export function ConfirmDeleteDialogContent({
           >
             Cancel
           </Button>
-        ) : null}
+        </DialogClose>
         <Button
           type="button"
-          variant="destructive"
+          variant={intent === "consequence" ? "destructive" : "default"}
           size={size}
+          data-confirm-default={intent === "deliberate" ? "" : undefined}
+          autoFocus={intent === "deliberate"}
           disabled={pending || confirmDisabled}
           onClick={onConfirm}
         >
@@ -77,9 +82,29 @@ export function ConfirmDeleteDialog({
   onOpenChange,
   children,
 }: ConfirmDeleteDialogProps) {
+  const contentRef = useRef<HTMLDivElement>(null);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange} modal={modal}>
-      <DialogContent className={className}>
+      <DialogContent
+        ref={contentRef}
+        className={className}
+        hideCloseButton
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          const content = contentRef.current;
+
+          if (!content) return;
+
+          event.preventDefault();
+
+          const confirm = content.querySelector<HTMLButtonElement>(
+            "button[data-confirm-default]:not(:disabled)",
+          );
+
+          (confirm ?? content).focus();
+        }}
+      >
         {open ? children : null}
       </DialogContent>
     </Dialog>

@@ -99,6 +99,9 @@
   border-color: var(--foreground);
   background: var(--secondary);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-filters strong {
   font-weight: 600;
@@ -283,6 +286,9 @@
 .wt-row:hover,
 .wt-selected {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-open {
   display: grid;
@@ -336,15 +342,24 @@
   padding: 2px 7px;
   font-size: var(--text-xs);
   background: var(--secondary);
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-dirty {
   color: var(--wt-amber);
   background: color-mix(in oklab, var(--wt-amber) 10%, var(--canvas));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-unmerged {
   color: var(--wt-purple);
   background: color-mix(in oklab, var(--wt-purple) 9%, var(--canvas));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-unavailable {
   color: var(--destructive);
@@ -358,6 +373,9 @@
 }
 .wt-purge:hover {
   background: var(--secondary);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-pending,
 .wt-empty,
@@ -580,6 +598,9 @@ details[open]
 .wt-base-list button[aria-pressed="true"] {
   background: var(--accent);
   font-weight: 600;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-patch {
   min-width: 0;
@@ -598,6 +619,9 @@ details[open]
   margin-bottom: 8px;
   background: var(--muted);
   border-radius: var(--radius-md);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 @container wt-panel (max-width: 760px) {
   .wt-header {
@@ -691,6 +715,9 @@ details[open]
 .wt-sidebar-project-status button:hover,
 .wt-sidebar-project-status button[aria-expanded="true"] {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-sidebar-project-status button:focus-visible {
   outline: 2px solid var(--ring);
@@ -817,6 +844,9 @@ details[open]
   background: var(--accent);
   border-radius: 4px;
   padding: 4px 8px;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .wt-side-item-group {
@@ -837,6 +867,9 @@ details[open]
 }
 .wt-side-item:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-side-item:focus-visible,
 .wt-side-back:focus-visible {
@@ -898,6 +931,9 @@ details[open]
 .wt-side-back:hover {
   background: var(--accent);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .wt-side-file-heading {
   display: flex;

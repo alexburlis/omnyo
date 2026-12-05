@@ -74,6 +74,9 @@
   background: color-mix(in oklab, var(--background) 94%, transparent);
   box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 10%, transparent);
   pointer-events: auto;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-toolbar[data-floating="true"] > .cnv-toolbar-changes {
@@ -112,6 +115,9 @@
 .cnv-tool[aria-pressed="true"] {
   background: var(--surface-selected, var(--secondary));
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--muted-foreground-on-fill);
 }
 
 .cnv-tool:disabled,
@@ -192,18 +198,27 @@
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--muted);
-  color: var(--muted-foreground);
+  color: var(--muted-foreground-on-fill);
   font-size: var(--text-xs);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-chip[data-tone="new"] {
   background: color-mix(in oklab, var(--success) 18%, transparent);
   color: var(--success-foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-chip[data-tone="attention"] {
   background: var(--surface-attention);
   color: var(--warning-text);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-button {
@@ -222,11 +237,17 @@
 
 .cnv-button:hover {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-button[aria-pressed="true"] {
   background: var(--secondary);
   border-color: var(--ring);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-button[data-variant="primary"] {
@@ -237,6 +258,9 @@
 
 .cnv-button[data-variant="primary"]:hover:not(:disabled) {
   background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-button:disabled {
@@ -261,6 +285,9 @@
   user-select: none;
   touch-action: none;
   background-color: var(--surface-recessed);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-board .cnv-node[data-selected="true"] :where(.cnv-node-title, .cnv-node-content) {
@@ -503,6 +530,9 @@
   overflow: hidden;
   border-radius: 3px;
   background: var(--muted);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-progress > span {
@@ -575,10 +605,16 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-option:hover:not(:disabled) {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-option:disabled {
@@ -601,6 +637,9 @@
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
   white-space: pre;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-frame {
@@ -660,6 +699,9 @@
 :is(.cnv-tool:not(:disabled, [aria-disabled="true"]), .cnv-hud-button, .cnv-header-button):hover {
   background: var(--accent);
   color: var(--foreground);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-hud-button:focus-visible {
@@ -693,6 +735,9 @@
   position: absolute;
   border-radius: 2px;
   background: color-mix(in oklab, var(--foreground) 25%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-minimap-node[data-change="new"],
@@ -752,6 +797,9 @@
 
 .cnv-switch:hover:not(:disabled) {
   background: var(--accent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-switch:focus-visible {
@@ -782,6 +830,9 @@
   border-radius: 999px;
   background: var(--muted);
   transition: background 120ms;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-switch-thumb {
@@ -806,6 +857,9 @@
 
 .cnv-switch[data-state="pending"] .cnv-switch-track {
   background: color-mix(in oklab, var(--primary) 55%, var(--muted));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-notice {
@@ -944,7 +998,10 @@
   height: 9px;
   flex: none;
   border-radius: 3px;
-  background: var(--cnv-accent, var(--muted-foreground));
+  background: var(--cnv-accent, var(--muted-foreground-on-fill));
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-island-title {
@@ -1002,6 +1059,9 @@
   color: var(--foreground);
   text-align: center;
   container-type: size;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-node-tile span {
@@ -1084,6 +1144,9 @@
     background-color var(--motion-duration-fast, 120ms);
   pointer-events: none;
   will-change: transform, opacity;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-island-labels[data-visible="true"] .cnv-island-label {
@@ -1103,6 +1166,9 @@
     var(--cnv-accent, var(--foreground)) 17%,
     var(--popover, var(--card))
   );
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-island-label:focus-visible {
@@ -1150,6 +1216,9 @@
   position: absolute;
   border-radius: 3px;
   background: color-mix(in oklab, var(--cnv-accent, var(--foreground)) 14%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-minimap-island[data-surface="none"] {
@@ -1166,6 +1235,9 @@
     var(--canvas, var(--background))
   );
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-outline-island[data-surface="none"] {
@@ -1209,6 +1281,9 @@
   padding: 16px;
   background: color-mix(in oklab, var(--card) 94%, transparent);
   min-width: 0;
+
+  --muted-foreground: var(--muted-foreground-on-fill);
+  --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 
 .cnv-conversation :where(a[href^="#canvas-node-"]) {

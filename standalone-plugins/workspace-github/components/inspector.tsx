@@ -416,8 +416,7 @@ function InspectorHeader({
               <DropdownMenuItem
                 onSelect={() => {
                   void experimental_copyToClipboard({ text: url }).then((copied) => {
-                    if (copied) toast.success("Link copied");
-                    else toast.error("Could not copy the link");
+                    if (!copied) toast.error("Could not copy the link");
                   });
                 }}
               >

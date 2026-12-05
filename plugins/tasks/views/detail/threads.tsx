@@ -15,10 +15,6 @@ import {
   isActiveThread,
 } from "./meta.js";
 import { PresetDialog, savePresetDraft } from "../manage/preset-dialog.js";
-import {
-  ConfirmDeleteDialog,
-  ConfirmDeleteDialogContent,
-} from "@/components/ui/confirm-delete-dialog";
 import { useTasksRpc } from "../../shell/data.js";
 import { Button } from "@/components/ui/button";
 import {
@@ -332,8 +328,6 @@ export function ThreadsSection({
   onOpenThread,
   onError,
 }: ThreadsSectionProps) {
-  const [confirm, setConfirm] = useState<TaskThread | null>(null);
-
   const performDetach = (thread: TaskThread) => {
     void Promise.resolve(onDetach(thread)).catch((error: unknown) => {
       onError(errorMessage(error));
@@ -372,32 +366,10 @@ export function ThreadsSection({
             pullRequestUnavailable={unavailable.has(thread.threadId)}
             busy={false}
             onOpen={() => onOpenThread(thread.threadId)}
-            onDetach={() => setConfirm(thread)}
+            onDetach={() => performDetach(thread)}
           />
         ))}
       </StatusList>
-      <ConfirmDeleteDialog
-        className="max-w-sm"
-        open={confirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirm(null);
-        }}
-      >
-        {confirm ? (
-          <ConfirmDeleteDialogContent
-            title="Detach this chat?"
-            description={`"${confirm.title}" will no longer be listed on this task. The chat itself is kept; re-attach it with omnyo tasks attach.`}
-            confirmLabel="Detach"
-            pending={false}
-            size="sm"
-            onCancel={() => setConfirm(null)}
-            onConfirm={() => {
-              setConfirm(null);
-              void performDetach(confirm);
-            }}
-          />
-        ) : null}
-      </ConfirmDeleteDialog>
     </section>
   );
 }

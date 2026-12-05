@@ -12,6 +12,12 @@ import {
   SEGMENTED_INDICATOR_TRANSITION,
 } from "./motion";
 
+export const SEGMENTED_TRACK_CLASS =
+  "relative isolate grid auto-cols-fr grid-flow-col items-stretch rounded-lg bg-surface-recessed p-0.5";
+
+export const SEGMENTED_SEGMENT_BASE_CLASS =
+  "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-normal pointer-coarse:font-medium disabled:opacity-50 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0";
+
 export const SEGMENTED_INDICATOR_BASE_CLASS = cn(
   "pointer-events-none absolute bg-state-active",
   SEGMENTED_INDICATOR_TRANSITION,
@@ -50,8 +56,8 @@ interface SegmentedTrackStyle extends CSSProperties {
 }
 
 const SEGMENTED_SIZE = {
-  sm: { track: "h-7", segment: "px-2.5 text-xs" },
-  default: { track: "h-8", segment: "px-3 text-sm" },
+  sm: { track: "h-6 pointer-coarse:h-7", segment: "px-2.5 text-xs" },
+  default: { track: "h-7 pointer-coarse:h-8", segment: "px-3 text-sm" },
 } as const;
 
 export function SegmentedControl<Value extends string>({
@@ -130,10 +136,11 @@ export function SegmentedControl<Value extends string>({
   return (
     <div
       role="radiogroup"
+      data-on-fill=""
       aria-label={ariaLabel}
       style={style}
       className={cn(
-        "relative isolate grid auto-cols-fr grid-flow-col items-stretch rounded-lg bg-surface-recessed p-0.5",
+        SEGMENTED_TRACK_CLASS,
         fullWidth ? "w-full" : "w-fit",
         dimensions.track,
         className,
@@ -164,7 +171,7 @@ export function SegmentedControl<Value extends string>({
             onClick={() => onValueChange(option.value)}
             onKeyDown={onKeyDown}
             className={cn(
-              "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium disabled:opacity-50 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",
+              SEGMENTED_SEGMENT_BASE_CLASS,
               CONTROL_HOVER_TRANSITION,
               INSET_FOCUS_RING_CLASS,
               dimensions.segment,

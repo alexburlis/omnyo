@@ -57,6 +57,23 @@ function contrastFromCanvas(
 }
 
 describe("generate-native-theme", () => {
+  it("keeps on-fill tokens web-only while native tiers use the regenerated palette", () => {
+    const source = generateNativeThemeSource();
+    expect(source).not.toContain("mutedForegroundOnFill:");
+    expect(source).not.toContain("subtleForegroundOnFill:");
+    expect(buildNativeThemeModel().skipped).toEqual(
+      expect.arrayContaining([
+        {
+          name: "muted-foreground-on-fill",
+          reason: "web text tiers inside tinted surfaces",
+        },
+        {
+          name: "subtle-foreground-on-fill",
+          reason: "web text tiers inside tinted surfaces",
+        },
+      ]),
+    );
+  });
   it("matches the committed theme.native.ts (run theme:generate)", () => {
     expect(generateNativeThemeSource()).toBe(
       readFileSync(NATIVE_THEME_OUTPUT_PATH, "utf8"),
@@ -138,9 +155,14 @@ describe("generate-native-theme", () => {
       describe(`${id} ${mode}`, () => {
         const tokens = nativeThemes[id][mode];
 
-        it("keeps card and popover flush with the canvas", () => {
+        it("keeps the card flush while dark floating surfaces lift", () => {
           expect(tokens.card).toBe(tokens.canvas);
-          expect(tokens.popover).toBe(tokens.canvas);
+
+          if (mode === "dark")
+            expect(lightness(tokens.popover)).toBeGreaterThan(
+              lightness(tokens.canvas),
+            );
+          else expect(tokens.popover).toBe(tokens.canvas);
           expect(tokens.background).toBe(tokens.canvas);
         });
 
@@ -400,6 +422,7 @@ describe("generate-native-theme", () => {
 
   it("exposes the Apple text-style ramp and the web radii plus 2xl/full", () => {
     expect(nativeTypography).toEqual({
+      caption: { fontSize: 11, lineHeight: 14 },
       "2xs": { fontSize: 11, lineHeight: 13 },
       xs: { fontSize: 13, lineHeight: 18 },
       sm: { fontSize: 15, lineHeight: 20 },

@@ -95,3 +95,9 @@ html[data-desktop-platform]
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+
+html[data-desktop-platform="macos"]
+  .omnyo-sidebar-interactive-row:hover:not(:has([data-state="open"])) {
+  background-color: transparent;
+  color: inherit;
+}

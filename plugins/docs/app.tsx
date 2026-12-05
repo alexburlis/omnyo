@@ -1065,6 +1065,15 @@ function InlineDocument({
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const contentRef = useRef<HTMLDivElement>(null);
   const [truncated, setTruncated] = useState(false);
   useEffect(() => {
@@ -1097,7 +1106,7 @@ function InlineDocument({
 
   const copy = async () => {
     if (await experimental_copyToClipboard({ text: state.draft })) {
-      toast.success("Document copied");
+      setCopied(true);
     } else {
       toast.error("Could not copy the document");
     }
@@ -1200,8 +1209,8 @@ function InlineDocument({
             onClick={() => void ask()}
           />
           <DocumentAction
-            label="Copy"
-            icon="Copy"
+            label={copied ? "Copied" : "Copy"}
+            icon={copied ? "Check" : "Copy"}
             disabled={!state.loaded}
             onClick={() => void copy()}
           />
@@ -2449,8 +2458,6 @@ function NotesWorkspace({
       if (filePath === path) {
         navigateTo(activeVaultId, true);
       }
-
-      toast.success(`Deleted ${path}`);
     } catch (error) {
       toast.error(`Could not delete ${path}: ${errorMessage(error)}`);
     }
@@ -2483,7 +2490,6 @@ function NotesWorkspace({
       : fileName;
 
     try {
-      let orderPreserved = true;
       await rpc.call("movePath", {
         vaultId: activeVaultId,
         from: sourcePath,
@@ -2498,7 +2504,6 @@ function NotesWorkspace({
             paths: targetOrder,
           });
         } catch (error) {
-          orderPreserved = false;
           toast.error(
             `Moved ${fileName}, but could not preserve its drop position: ${errorMessage(error)}`,
           );
@@ -2509,14 +2514,6 @@ function NotesWorkspace({
       refresh();
 
       if (filePath === sourcePath) open(destinationPath, true);
-
-      if (orderPreserved) {
-        toast.success(
-          targetFolder
-            ? `Moved ${fileName} to ${targetFolder}`
-            : `Moved ${fileName} to the top level`,
-        );
-      }
     } catch (error) {
       toast.error(`Could not move ${fileName}: ${errorMessage(error)}`);
     }
