@@ -1,5 +1,6 @@
 import * as React from "react";
 import { cn } from "../../lib/utils";
+import { FOCUS_RING_CLASS } from "./focus-ring.js";
 
 type SwitchProps = Omit<
   React.ComponentPropsWithoutRef<"button">,
@@ -32,8 +33,9 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       disabled={disabled}
       data-state={checked ? "checked" : "unchecked"}
       className={cn(
-        "peer inline-flex shrink-0 items-center rounded-full border border-transparent bg-input shadow-xs transition-colors duration-(--motion-duration-base) outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-foreground data-[state=unchecked]:border-input data-[state=unchecked]:bg-muted",
-        size === "default" && "h-5 w-9",
+        "peer inline-flex shrink-0 items-center rounded-full border-0 p-[2px] transition-colors duration-(--motion-duration-base) disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-foreground/18 dark:data-[state=unchecked]:bg-foreground/24",
+        FOCUS_RING_CLASS,
+        size === "default" && "h-[22px] w-[38px]",
         size === "sm" && "h-4 w-7",
         className,
       )}
@@ -49,8 +51,9 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         aria-hidden
         data-state={checked ? "checked" : "unchecked"}
         className={cn(
-          "pointer-events-none block rounded-full bg-background ring-0 transition-[translate,background-color] duration-(--motion-duration-base) ease-(--motion-ease-snappy) data-[state=unchecked]:bg-foreground data-[state=unchecked]:translate-x-0",
-          size === "default" && "size-4 data-[state=checked]:translate-x-4",
+          "pointer-events-none block rounded-full bg-white shadow-[0_1px_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.06)] ring-0 transition-transform duration-(--motion-duration-base) ease-(--motion-ease-snappy) data-[state=unchecked]:translate-x-0",
+          size === "default" &&
+            "size-[18px] data-[state=checked]:translate-x-4",
           size === "sm" && "size-3 data-[state=checked]:translate-x-3",
         )}
       />

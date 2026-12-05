@@ -4,6 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "../../lib/utils";
 import { Icon } from "./icon";
+import { FOCUS_RING_CLASS } from "./focus-ring.js";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 
 const Sheet = SheetPrimitive.Root;
@@ -32,7 +33,7 @@ const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-background p-6 shadow-lg ease-sheet duration-(--motion-duration-sheet) data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:fade-in-0 motion-reduce:fade-out-0 motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
+  "fixed z-50 gap-4 bg-surface-elevated p-6 shadow-(--material-shadow-float) ease-sheet duration-(--motion-duration-sheet) data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:fade-in-0 motion-reduce:fade-out-0 motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
   {
     variants: {
       side: {
@@ -67,7 +68,12 @@ const SheetContent = React.forwardRef<
       className={cn(sheetVariants({ side }), className)}
       {...props}
     >
-      <SheetPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">
+      <SheetPrimitive.Close
+        className={cn(
+          "absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-secondary",
+          FOCUS_RING_CLASS,
+        )}
+      >
         <Icon name="X" className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>

@@ -58,7 +58,7 @@ const TooltipContent = React.forwardRef<
     className,
     collisionPadding = 8,
     hideWhenDetached = true,
-    sideOffset = 4,
+    sideOffset = 6,
     ...props
   },
   ref,
@@ -73,7 +73,7 @@ const TooltipContent = React.forwardRef<
         hideWhenDetached={hideWhenDetached}
         sideOffset={sideOffset}
         className={cn(
-          "z-50 max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-hidden rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground break-words origin-(--radix-tooltip-content-transform-origin)",
+          "z-50 max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-hidden rounded-md bg-(--material-raised) px-2.5 py-1 text-xs text-popover-foreground shadow-(--material-shadow-raised) break-words origin-(--radix-tooltip-content-transform-origin)",
           TOOLTIP_MOTION,
           className,
         )}

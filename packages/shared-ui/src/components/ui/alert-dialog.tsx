@@ -18,7 +18,7 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     className={cn(
-      "fixed inset-0 z-50 bg-black/80",
+      "fixed inset-0 z-50 bg-black/40",
       MODAL_OVERLAY_MOTION,
       className,
     )}
@@ -40,7 +40,7 @@ const AlertDialogContent = React.forwardRef<
       ref={ref}
       {...usePortalScopeProps()}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg sm:rounded-lg",
+        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float)",
         MODAL_CONTENT_MOTION,
         className,
       )}
