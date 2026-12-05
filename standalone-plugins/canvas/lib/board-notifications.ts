@@ -6,6 +6,8 @@ import { projectRealtimeChannel } from "../project-contract.ts";
 export interface Audience {
   board(key: string): string[];
   project(projectId: string): string[];
+  items?(board: string): void;
+  retired?(): void;
 }
 
 type Database = ReturnType<PluginApi["storage"]["database"]>;

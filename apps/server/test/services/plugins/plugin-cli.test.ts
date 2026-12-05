@@ -158,6 +158,8 @@ describe("plugin CLI commands (api.cli.register + endpoints + skill + logs)", ()
     expect(JSON.parse(result.stdout)).toEqual({
       argv: ["issues", "--team", "ENG"],
       ctx: {
+        callerSurface: "cli",
+        experimental_callerUser: { userId: "local-owner", role: "owner" },
         cwd: "/tmp/somewhere",
         threadId: "thr_123",
         projectId: "proj_456",

@@ -21,10 +21,11 @@ export const ownerAudience = {
   project: (_projectId: string) => ["local-owner"],
 };
 
-export const team: ExperimentalPluginTeamMember[] = [
+export const team: (ExperimentalPluginTeamMember & { membershipGeneration: number })[] = [
   {
     userId: "local-owner",
     role: "owner",
+    membershipGeneration: 0,
     displayName: "Riley Chen",
     handle: "riley",
     avatarUrl: null,
@@ -33,6 +34,7 @@ export const team: ExperimentalPluginTeamMember[] = [
   {
     userId: "u_priya",
     role: "member",
+    membershipGeneration: 0,
     displayName: "Priya Shah",
     handle: "priya",
     avatarUrl: null,
@@ -41,6 +43,7 @@ export const team: ExperimentalPluginTeamMember[] = [
   {
     userId: "u_sam",
     role: "member",
+    membershipGeneration: 0,
     displayName: "Sam Ortiz",
     handle: "sam",
     avatarUrl: null,

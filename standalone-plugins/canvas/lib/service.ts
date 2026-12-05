@@ -450,6 +450,7 @@ export class CanvasService {
           );
 
         publishProjectChange(this.api, id, this.audience);
+        this.audience.items?.(id);
       }
 
       this.pending.clear();
@@ -1809,6 +1810,7 @@ export class CanvasService {
       }
     })();
     this.invalidateBoard(threadId);
+    this.audience.retired?.();
   }
 }
 

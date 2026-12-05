@@ -2334,6 +2334,7 @@ export interface PluginHosts {
 
 export interface ExperimentalPluginTeamMember {
   readonly userId: string;
+  readonly membershipGeneration?: number;
   readonly role: "owner" | "admin" | "member";
   readonly displayName: string;
   readonly handle: string;
@@ -2368,6 +2369,9 @@ export interface PluginStatusApi {
  * leaves the namespace unchanged.
  */
 export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
+  /** Bind SDK calls to the authenticated user of the current handler. The returned
+   * SDK keeps that identity across async work and cannot claim app UI authority. */
+  forCaller(callerUser: ExperimentalPluginRpcCallerUser): PluginSdk;
   threads: Omit<
     OmnyoSdk["threads"],
     | "getPluginMetadata"

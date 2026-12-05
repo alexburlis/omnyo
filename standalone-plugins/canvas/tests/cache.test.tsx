@@ -3,6 +3,13 @@ import { afterEach, expect, it } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { realtimeChannel, type Board, type CanvasMode } from "../contract";
 import { useBoard, useCanvasMode } from "../components/thread-data";
+import { useEffect, useState } from "react";
+import { useRpc } from "@omnyo/plugin-sdk/app";
+import type { CanvasRpcContract } from "../contract";
+import { accessRealtimeChannel, type CanvasAccessResult } from "../access-contract";
+import { CanvasAccessProvider, useCanvasAccessState } from "../components/access-data";
+import { fetchBoardsBatch, useCanvasCache } from "../components/canvas-cache";
+import { ownerProjectAccess } from "./caller";
 import { ModelCache } from "../components/model-cache";
 
 const on: CanvasMode = { canvas: true, unseen: false, startedBy: "user", movedTo: null };
@@ -288,4 +295,76 @@ it("keeps a failed cache entry retryable for subsequent non-forced loads while s
   await waitFor(() => expect(cache.read("retry-after-fail")).toEqual({ value: 42, error: null }));
   unsubscribe();
   expect(reads).toBe(2);
+});
+
+it("isolates pending board batches after a viewer or permission change", async () => {
+  const sectionId = "sec_scope";
+  const initial = pending<{ entries: { key: string; board: Board }[]; media: [] }>();
+  let reads = 0;
+
+  let access: CanvasAccessResult = {
+    ...ownerProjectAccess("project"),
+    viewer: { userId: "local-owner", role: "owner" as const, membershipGeneration: 0 },
+  };
+
+  function CachedBatch() {
+    const context = useCanvasAccessState();
+    const cache = useCanvasCache();
+    const rpc = useRpc<CanvasRpcContract>();
+    const [title, setTitle] = useState("");
+    useEffect(() => {
+      if (!context?.access) return;
+      void fetchBoardsBatch(cache, rpc, [sectionId, sectionId], "canvas").then(() =>
+        setTitle(cache.boards.get(sectionId)?.sections[0] ?? "No board"),
+      );
+    }, [cache, rpc, context?.access]);
+
+    return <span>{title}</span>;
+  }
+
+  function Page() {
+    return (
+      <CanvasAccessProvider projectId="project">
+        <CachedBatch />
+      </CanvasAccessProvider>
+    );
+  }
+
+  const view = renderSlot(
+    { component: Page },
+    {},
+    {
+      pluginId: "canvas",
+      rpc: {
+        "access.get": () => access,
+        "board.batch": () =>
+          ++reads === 1
+            ? initial.promise
+            : { entries: [{ key: sectionId, board: null }], media: [] },
+      },
+    },
+  );
+
+  await waitFor(() => expect(reads).toBe(1));
+  access = {
+    ...access,
+    level: "view",
+    viewer: { userId: "rejoined-member", role: "member", membershipGeneration: 2 },
+  };
+  await view.emitRealtime(accessRealtimeChannel, { projectId: "project" });
+  expect(await screen.findByText("No board")).toBeTruthy();
+  await act(async () =>
+    initial.resolve({
+      entries: [{ key: sectionId, board: { ...board(sectionId), sections: ["Prior viewer"] } }],
+      media: [],
+    }),
+  );
+  expect(screen.queryByText("Prior viewer")).toBeNull();
+  const batches = view.rpcCalls.filter((call) => call.method === "board.batch");
+  expect(batches).toHaveLength(2);
+  expect(batches[0]?.input).toMatchObject({
+    boards: [{ sectionId }],
+    includeMedia: true,
+    includeSources: true,
+  });
 });

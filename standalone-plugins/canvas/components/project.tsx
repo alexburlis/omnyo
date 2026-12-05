@@ -75,14 +75,7 @@ import { NO_CULL_NODE_THRESHOLD } from "./board-layer";
 import { useInteractionPause } from "./render-reporting";
 import { useWorkspaceEditor } from "./workspace-data";
 import { useProjectRenderReport } from "./project-render-report";
-import {
-  fetchBoardsBatch,
-  getCachedBoard,
-  getCachedProject,
-  setCachedBoard,
-  setCachedProject,
-  useCanvasCacheAnchor,
-} from "./canvas-cache";
+import { fetchBoardsBatch, useCanvasCache } from "./canvas-cache";
 
 type NodeWorkspace = import("./node").NodeWorkspace;
 
@@ -400,39 +393,18 @@ function ProjectCanvasBody({
   routeKind?: string;
   routeId?: string;
 }) {
-  useCanvasCacheAnchor();
   const rpc = useCanvasRpc();
   const accessState = useCanvasAccessState();
   const { edit: canEdit, owner: canOwn, level } = useCanvasCapabilities();
   const pluginId = experimental_usePluginId();
   const navigate = experimental_useAppNavigate();
 
-  const [project, setProject] = useState<ProjectCanvas | null>(
-    () => getCachedProject(projectId) ?? null,
-  );
-
+  const cache = useCanvasCache();
+  const [project, setProject] = useState<ProjectCanvas | null>(null);
   const remember = useProjectHistory(setProject);
   const [error, setError] = useState<string | null>(null);
   const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
-
-  const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(() => {
-    const initial = new Map<string, Board>();
-    const cachedProject = getCachedProject(projectId);
-
-    if (cachedProject !== undefined) {
-      for (const section of cachedProject.sections) {
-        const cached = getCachedBoard(section.id);
-
-        if (cached !== undefined) initial.set(section.id, cached);
-      }
-    }
-
-    return initial;
-  });
-
-  useEffect(() => {
-    if (project !== null) setCachedProject(projectId, project);
-  }, [projectId, project]);
+  const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(new Map());
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
 
@@ -806,7 +778,7 @@ function ProjectCanvasBody({
             if (!mountedRef.current) return;
 
             if (board) {
-              setCachedBoard(sectionId, board);
+              cache.boards.set(sectionId, board);
               setBoards((current) => new Map(current).set(sectionId, board));
             } else {
               setPendingNavigation((current) =>
@@ -830,7 +802,7 @@ function ProjectCanvasBody({
           if (status === "reloading" && mountedRef.current) refreshBoard(sectionId);
         });
     },
-    [rpc],
+    [cache, rpc],
   );
 
   const refreshBoardsBatch = useCallback(
@@ -845,7 +817,7 @@ function ProjectCanvasBody({
 
       if (pendingIds.length === 0) return;
 
-      void fetchBoardsBatch(rpc, pendingIds, pluginId)
+      void fetchBoardsBatch(cache, rpc, pendingIds, pluginId)
         .then(
           (results) => {
             if (!mountedRef.current) return;
@@ -865,7 +837,7 @@ function ProjectCanvasBody({
                   continue;
                 }
 
-                setCachedBoard(id, board);
+                cache.boards.set(id, board);
                 next ??= new Map(current);
                 next.set(id, board);
               }
@@ -897,7 +869,7 @@ function ProjectCanvasBody({
           }
         });
     },
-    [rpc, pluginId, refreshBoard],
+    [cache, rpc, pluginId, refreshBoard],
   );
 
   useRealtime("canvas.changed", (payload) => {

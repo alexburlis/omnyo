@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import { experimental_errorMessage } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { LOCAL_OWNER, accessRealtimeChannel, rpcAccess, type AccessRule } from "../access-contract";
 import type { CanvasRpcContract } from "../contract";
+import { CanvasCacheBoundary } from "./canvas-cache";
 import { readCachedCanvasViewer } from "./shared-rpc";
 
 const accessSignal = z.object({ projectId: z.string() });
@@ -93,7 +95,29 @@ export function CanvasAccessProvider({
 }) {
   const value = useCanvasAccess(projectId);
 
-  return createElement(accessContext.Provider, { value }, children);
+  const access = value.access;
+
+  if (access === null && value.error === null) {
+    return createElement(
+      "div",
+      { className: "cnv-notice", "aria-busy": true },
+      "Loading project canvas…",
+    );
+  }
+
+  const key = JSON.stringify([
+    projectId,
+    access?.viewer?.userId,
+    access?.viewer?.role,
+    access?.viewer?.membershipGeneration,
+    access?.level,
+  ]);
+
+  return createElement(
+    accessContext.Provider,
+    { value },
+    createElement(CanvasCacheBoundary, { key, children }),
+  );
 }
 
 export function useCanvasAccessState() {
@@ -111,7 +135,13 @@ export function useCanvasRpc() {
   const scope = useCanvasAccessState();
   const scoped = scope !== null;
   const access = useRef(scope?.access);
-  access.current = scope?.access;
+  useLayoutEffect(() => {
+    access.current = scope?.access;
+
+    return () => {
+      access.current = null;
+    };
+  }, [scope?.access]);
 
   return useMemo(() => {
     if (!scoped) return rpc;

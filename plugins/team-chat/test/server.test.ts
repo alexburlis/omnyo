@@ -908,6 +908,12 @@ describe("plugins/team-chat server", () => {
       bigId,
     );
 
+    const expiredBlobPath = db
+      .prepare<[string], { blob_path: string }>(
+        "SELECT blob_path FROM attachments WHERE id = ?",
+      )
+      .get(bigId)!.blob_path;
+
     const swept = await sweepExpiredUploads({ db, dataDir });
     expect(swept).toBe(1);
 
@@ -918,9 +924,8 @@ describe("plugins/team-chat server", () => {
       .get(bigId);
 
     expect(rowAfterSweep?.status).toBe("deleted");
-    await expect(
-      stat(join(dataDir, rowAfterSweep!.blob_path)),
-    ).rejects.toThrow();
+    expect(rowAfterSweep?.blob_path).toBe("");
+    await expect(stat(join(dataDir, expiredBlobPath))).rejects.toThrow();
   });
 
   it("tracks WS /presence and delivers push-notifications respecting muted members and relative routePath", async () => {

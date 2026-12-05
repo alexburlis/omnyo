@@ -51,6 +51,20 @@ const statementHashes = [
   "899fe53745074c3e1d8ed1c8ab609c448a52de89cd5d3e7890f83bc33e98e9b6",
   "a03c7474f1d8bdd21aebccf21039515b1e13812a14fe8414c9aa66614643710f",
   "ffaeb3226d38a3d6821eded979352e05fd8ae0fefb851ff7fffb3dae1092958b",
+  "76bf394a19ac6de1b09f9efb7bdd7efb92620e9e3bf440c1e0fc43e3a5ca2fd2",
+  "14bdc098a90b868ea10599a7ab68065d4919efa8c35bd14377ed4c06e729b709",
+  "b56a64b47617b0a003b00051e0e18108b17154f1b8a21d44d10d894a2474069f",
+  "1508bc0e7e58ade4f636b1f3e14f9c5927521f3767db602af78457c6c1c460fd",
+  "1b3290a476401d006ae46fd275c2190e7449f34d75fdd593ea32585f5db9c97e",
+  "7af7fa4ffb45d85d104b13b4d1febe252b6d249fa97646557f1c8112b12d7ef9",
+  "32d706e3e3876eb64583283ebc83150394a52dd812093cb9619b28f8bee09957",
+  "98a8fbe19b6f2f6c54312d4bbab3f7d94f78ff54d1a064c48c78fbd153c17bd3",
+  "a7da92d34fb7053f46ee5e672eef1704e88db81c16d1533a277e447ad98999cb",
+  "474c55eb7d2d389dc123f5b58bb444c4c4542fd44d748ee14cb040ee882ef71f",
+  "a12fab139cd8ab722a19901e3a2e7fb3825608ceed87b4b57c8c7891919cfe93",
+  "df79d89a4ca1490a654bdd37d91d93509406034df3966cacab8e39af818769e0",
+  "0d45683c989494827f1b586fd35f18985ba60f84d1acff65594b3a108da7dd67",
+  "04453fb77a00ffc45df8bc7173cb5fb8ab086ca7fdfbcb967503051c6d4af8d5",
 ];
 
 const hosts: FakePluginHost[] = [];
@@ -80,8 +94,8 @@ const accessSelect =
 const defaults = { owner_user_id: "local-owner", visibility: "private", team_level: "edit" };
 
 describe("Canvas access migrations", () => {
-  it("pins forty legacy statements and seven exact appended statements", () => {
-    expect(canvasMigrations).toHaveLength(47);
+  it("pins the original statements and exact appended sharing migrations", () => {
+    expect(canvasMigrations).toHaveLength(61);
 
     const hashes = canvasMigrations.map((statement) =>
       createHash("sha256").update(statement).digest("hex"),
@@ -104,7 +118,7 @@ describe("Canvas access migrations", () => {
         .prepare<[], { name: string }>("PRAGMA table_info(canvas_members)")
         .all()
         .map((row) => row.name),
-    ).toEqual(["project_id", "user_id", "level", "created_at"]);
+    ).toEqual(["project_id", "user_id", "level", "created_at", "membership_generation"]);
     expect(
       db
         .prepare(
@@ -148,7 +162,7 @@ describe("Canvas access migrations", () => {
       "INSERT INTO canvas_members(project_id,user_id,level,created_at) VALUES(?,?,?,?)",
     ).run("before", "u_priya", "edit", 200);
     expect(() => api.storage.migrate(db, canvasMigrations.slice(0, 40))).not.toThrow();
-    expect(db.prepare("SELECT id FROM _plugin_migrations").all()).toHaveLength(47);
+    expect(db.prepare("SELECT id FROM _plugin_migrations").all()).toHaveLength(61);
     expect(
       db
         .prepare("SELECT revision,home_view_id,archived_at FROM canvas_projects WHERE project_id=?")

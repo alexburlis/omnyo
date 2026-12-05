@@ -4,23 +4,20 @@ import type { NodeWorkspace } from "./node";
 
 type Rpc = ReturnType<typeof useRpc<CanvasRpcContract>>;
 
-const ttlMs = 10_000;
+const workspaceCaches = new WeakMap<object, Map<string, Promise<NodeWorkspace>>>();
 
-interface CachedEntry<Value> {
-  promise: Promise<Value>;
-  expiresAt: number;
-}
+const projectInfoCaches = new WeakMap<object, Map<string, Promise<{ name: string | null }>>>();
 
-const workspaceCaches = new WeakMap<object, Map<string, CachedEntry<NodeWorkspace>>>();
-
-const projectInfoCaches = new WeakMap<object, Map<string, CachedEntry<{ name: string | null }>>>();
-
-export type CanvasViewer = { userId: string; role: "owner" | "admin" | "member" };
+export type CanvasViewer = {
+  userId: string;
+  role: "owner" | "admin" | "member";
+  membershipGeneration?: number;
+};
 
 const viewerCache = new WeakMap<object, Promise<CanvasViewer>>();
 
 function readFromCache<Value>(
-  store: WeakMap<object, Map<string, CachedEntry<Value>>>,
+  store: WeakMap<object, Map<string, Promise<Value>>>,
   rpc: Rpc,
   key: string,
   fetcher: () => Promise<Value>,
@@ -32,28 +29,14 @@ function readFromCache<Value>(
     store.set(rpc, cache);
   }
 
-  const now = Date.now();
   const existing = cache.get(key);
 
-  if (existing !== undefined && existing.expiresAt > now) return existing.promise;
+  if (existing !== undefined) return existing;
 
-  const entry: CachedEntry<Value> = {
-    promise: fetcher()
-      .then((value) => {
-        entry.expiresAt = Date.now() + ttlMs;
-
-        return value;
-      })
-      .catch((reason) => {
-        if (cache?.get(key) === entry) cache.delete(key);
-        throw reason;
-      }),
-    expiresAt: now + ttlMs,
-  };
-
+  const entry = fetcher().finally(() => cache.delete(key));
   cache.set(key, entry);
 
-  return entry.promise;
+  return entry;
 }
 
 export function readCachedWorkspace(rpc: Rpc, threadId: string): Promise<NodeWorkspace> {
@@ -76,9 +59,8 @@ export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
 
   if (existing) return existing;
 
-  const viewer = rpc.call("access.viewer", {}).catch((error) => {
+  const viewer = rpc.call("access.viewer", {}).finally(() => {
     viewerCache.delete(rpc);
-    throw error;
   });
 
   viewerCache.set(rpc, viewer);

@@ -1,3 +1,4 @@
+import { CanvasCacheBoundary } from "./canvas-cache";
 import { LOCAL_OWNER } from "../access-contract";
 import { CanvasSidebarView, useCanvasGroups } from "./canvas-sidebar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,7 +49,12 @@ const sectionKeys = z.array(z.string());
 export function CanvasOverview() {
   const state = useCanvasGroups();
 
-  if (state.viewer?.userId === LOCAL_OWNER) return <OwnerCanvasOverview />;
+  if (state.viewer?.userId === LOCAL_OWNER)
+    return (
+      <CanvasCacheBoundary key={JSON.stringify(state.viewer)}>
+        <OwnerCanvasOverview />
+      </CanvasCacheBoundary>
+    );
 
   return (
     <CanvasSidebarView

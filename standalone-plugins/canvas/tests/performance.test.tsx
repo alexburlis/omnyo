@@ -5,7 +5,12 @@ import type { Board, CanvasNode } from "../contract";
 import type { MediaManifest } from "../media-contract";
 import { BoardCanvas, type BoardCommands } from "../components/board";
 import { HtmlFrame } from "../components/html-frame";
-import { ResponsiveMedia, seedMediaManifest } from "../components/media";
+import { ResponsiveMedia } from "../components/media";
+import {
+  CanvasCacheContext,
+  createCanvasCache,
+  seedMediaManifest,
+} from "../components/canvas-cache";
 import { NodeCard } from "../components/node";
 import { offscreenHeavyLimit } from "../components/node-measurement";
 import { observeResize } from "../components/observer-pool";
@@ -351,11 +356,18 @@ it("renders seeded ResponsiveMedia synchronously and keeps passive images mounte
     ],
   };
 
-  seedMediaManifest(`${root}/asset-info?id=${assetId}`, seeded);
+  const cache = createCanvasCache();
+  seedMediaManifest(cache, `${root}/asset-info?id=${assetId}`, seeded);
 
   const mediaView = renderSlot(
-    { component: ResponsiveMedia },
-    { assetId, title: "Seeded photo", zoom: 1 },
+    {
+      component: () => (
+        <CanvasCacheContext.Provider value={cache}>
+          <ResponsiveMedia assetId={assetId} title="Seeded photo" zoom={1} />
+        </CanvasCacheContext.Provider>
+      ),
+    },
+    {},
     { pluginId: "canvas" },
   );
 
@@ -371,16 +383,18 @@ it("renders seeded ResponsiveMedia synchronously and keeps passive images mounte
 
   function ImageHarness({ inViewport }: { inViewport: boolean }) {
     return (
-      <NodeCard
-        node={imageNode}
-        change={null}
-        selected={false}
-        workspace={{ hostId: null, environmentId: null }}
-        actions={{ choose: async () => {} }}
-        estimatedHeight={220}
-        inViewport={inViewport}
-        onSelect={() => {}}
-      />
+      <CanvasCacheContext.Provider value={cache}>
+        <NodeCard
+          node={imageNode}
+          change={null}
+          selected={false}
+          workspace={{ hostId: null, environmentId: null }}
+          actions={{ choose: async () => {} }}
+          estimatedHeight={220}
+          inViewport={inViewport}
+          onSelect={() => {}}
+        />
+      </CanvasCacheContext.Provider>
     );
   }
 

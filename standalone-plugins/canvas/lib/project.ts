@@ -1,3 +1,4 @@
+import { accessRealtimeChannel } from "../access-contract.ts";
 import { publishTo } from "./access.ts";
 import type { Audience } from "./board-notifications.ts";
 import { CanvasError } from "./errors.ts";
@@ -556,6 +557,7 @@ export class ProjectService {
 
       this.mutationDepth -= 1;
       this.invalidateProject(input.projectId);
+      this.audience.retired?.();
       publishTo(
         this.api,
         projectRealtimeChannel,
@@ -1743,7 +1745,7 @@ export class ProjectService {
       if (active && row.archived_at === null) continue;
 
       if (!active && row.archived_at !== null && now - row.archived_at < retention) continue;
-      const userIds = this.audience.project(row.project_id);
+      const previousReaders = this.audience.project(row.project_id);
       this.database().transaction(() => {
         if (active) {
           this.database()
@@ -1784,6 +1786,11 @@ export class ProjectService {
       })();
       this.invalidateProject(row.project_id);
       changed.push(row.project_id);
+      const currentReaders = this.audience.project(row.project_id);
+      const removedReaders = previousReaders.filter((id) => !currentReaders.includes(id));
+
+      if (removedReaders.length > 0)
+        publishTo(this.api, accessRealtimeChannel, { projectId: row.project_id }, removedReaders);
       publishTo(
         this.api,
         projectRealtimeChannel,
@@ -1791,7 +1798,7 @@ export class ProjectService {
           projectId: row.project_id,
           revision: row.revision + 1,
         },
-        userIds,
+        currentReaders,
       );
     }
 

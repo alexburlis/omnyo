@@ -322,6 +322,14 @@ export const teamAttentionItemSchema = z.object({
 });
 
 export const teamChatRpcContract = defineRpcContract({
+  "canvas.itemLink": {
+    input: z.object({ itemId: z.string().regex(/^ci_[a-f0-9-]{36}$/u) }),
+    output: z.object({
+      itemId: z.string(),
+      title: z.string().nullable(),
+      url: z.string(),
+    }),
+  },
   "attention.list": {
     input: z.object({}).optional(),
     output: z.object({ items: z.array(teamAttentionItemSchema) }),
@@ -581,7 +589,10 @@ export const teamChatRpcContract = defineRpcContract({
     output: z.object({ ok: z.literal(true) }),
   },
   "members.prune": {
-    input: z.object({ userId: z.string().min(1) }),
+    input: z.object({
+      userId: z.string().min(1),
+      membershipGeneration: z.number().int().nonnegative().optional(),
+    }),
     output: z.object({ ok: z.literal(true) }),
   },
   "slackImport.getState": {

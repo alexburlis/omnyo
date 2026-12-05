@@ -24,7 +24,7 @@ import {
   upsertPluginMarketplace,
   type DbConnection,
 } from "@omnyo/db";
-import { PLUGIN_SDK_VERSION, type SystemChangeKind } from "@omnyo/domain";
+import { PLUGIN_SDK_VERSION } from "@omnyo/domain";
 import type { Logger } from "@omnyo/logger";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { createDeferredPromise } from "@omnyo/test-helpers";
@@ -1690,9 +1690,11 @@ describe("plugins-changed broadcast", () => {
   let db: DbConnection;
   let workDir: string;
 
-  let notifySystem: ReturnType<
-    typeof vi.fn<(changes: SystemChangeKind[]) => void>
-  >;
+  type NotifySystem = Parameters<
+    typeof createPluginService
+  >[0]["hub"]["notifySystem"];
+
+  let notifySystem: ReturnType<typeof vi.fn<NotifySystem>>;
 
   let providerRegistry: ReturnType<typeof createProviderRegistryService>;
   let service: PluginService;
@@ -1701,7 +1703,7 @@ describe("plugins-changed broadcast", () => {
     db = createConnection(":memory:");
     migrate(db);
     workDir = await mkdtemp(join(tmpdir(), "omnyo-plugin-notify-test-"));
-    notifySystem = vi.fn<(changes: SystemChangeKind[]) => void>();
+    notifySystem = vi.fn<NotifySystem>();
     providerRegistry = createProviderRegistryService();
     service = createPluginService({
       aiServices: createAiServiceRegistry(),
@@ -1733,19 +1735,27 @@ describe("plugins-changed broadcast", () => {
     });
 
     await service.installPath(rootDir);
-    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+      kind: "all",
+    });
 
     notifySystem.mockClear();
     await service.reload("notifier");
-    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+      kind: "all",
+    });
 
     notifySystem.mockClear();
     await service.setEnabled("notifier", false);
-    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+      kind: "all",
+    });
 
     notifySystem.mockClear();
     await service.setEnabled("notifier", true);
-    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+    expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+      kind: "all",
+    });
   });
 });
 

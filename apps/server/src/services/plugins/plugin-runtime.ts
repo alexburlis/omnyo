@@ -59,6 +59,7 @@ import {
   type PluginArtifactRow,
   getPluginHostGeneration,
   getPluginSafeMode,
+  getTeamMember,
   listInstalledPlugins,
   listPluginHostGenerationIds,
   listPluginSchedules,
@@ -95,6 +96,8 @@ import {
 import type {
   PluginHookName,
   PluginSettingDescriptors,
+  ExperimentalPluginRpcCaller,
+  ExperimentalPluginRpcCallerUser,
 } from "@omnyo/plugin-sdk";
 import type {
   PluginHookInvocation,
@@ -129,7 +132,10 @@ import { createKeyedLock } from "../lib/async-deduper.js";
 import { runEventLoopWork } from "../system/event-loop-work.js";
 import { abortPluginToolCallsForPlugin } from "./plugin-tool-calls.js";
 import { buildCachedPluginServer } from "./plugin-server-cache.js";
-import { createPluginRpcCallerRegistry } from "./plugin-rpc-caller.js";
+import {
+  createPluginRpcCallerRegistry,
+  type PluginRpcCallerResolution,
+} from "./plugin-rpc-caller.js";
 
 const serverRuntimeDir = dirname(fileURLToPath(import.meta.url));
 
@@ -654,6 +660,67 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   let boundLoopbackBaseUrl: string | undefined;
   let boundLocalAuthToken: string | undefined;
   const rpcCallers = createPluginRpcCallerRegistry();
+
+  const delegatedCallers = new Map<
+    string,
+    {
+      user: ExperimentalPluginRpcCallerUser;
+      membershipGeneration: number | null;
+    }
+  >();
+
+  const resolvedDelegations = new WeakMap<
+    ExperimentalPluginRpcCaller,
+    ExperimentalPluginRpcCallerUser
+  >();
+
+  function resolveRpcCaller(
+    token: string | undefined,
+  ): PluginRpcCallerResolution {
+    const result = rpcCallers.resolve(token);
+
+    const delegation =
+      token === undefined ? undefined : delegatedCallers.get(token);
+
+    const user = delegation?.user;
+
+    if (delegation && user && user.role !== "owner") {
+      const member = getTeamMember(deps.db, user.userId);
+
+      if (
+        !member ||
+        member.role !== user.role ||
+        member.membershipGeneration !== delegation.membershipGeneration
+      )
+        return { ok: false };
+    }
+
+    if (result.ok && user) resolvedDelegations.set(result.caller, user);
+
+    return result;
+  }
+
+  function resolveRpcCallerUser(
+    caller: ExperimentalPluginRpcCaller,
+    authenticated: ExperimentalPluginRpcCallerUser | null,
+  ): ExperimentalPluginRpcCallerUser | null {
+    if (caller.kind === "client") return authenticated;
+    const delegated = resolvedDelegations.get(caller);
+
+    if (!delegated) return null;
+
+    if (
+      delegated.userId !== authenticated?.userId ||
+      delegated.role !== authenticated.role
+    ) {
+      throw new Error(
+        "Delegated SDK caller does not match the authenticated principal",
+      );
+    }
+
+    return delegated;
+  }
+
   let loadHold: PluginLoadHold | null = null;
   let pendingLoads = 0;
   const disposalFailures = new Set<string>();
@@ -2806,6 +2873,18 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
       getLocalAuthToken: () => boundLocalAuthToken,
       rpcCaller: rpcCallers.issue(row.id),
+      issueSdkCaller: (user, membershipGeneration) => {
+        const credential = rpcCallers.issue(row.id);
+        delegatedCallers.set(credential.token, { user, membershipGeneration });
+
+        return {
+          token: credential.token,
+          revoke() {
+            delegatedCallers.delete(credential.token);
+            credential.revoke();
+          },
+        };
+      },
       publishSignal: (channel, payload, options) => {
         deps.hub.notifyPluginSignal(
           row.id,
@@ -3430,7 +3509,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     appBundles,
     hostArtifacts,
     bindSdk,
-    resolveRpcCaller: rpcCallers.resolve,
+    resolveRpcCaller,
+    resolveRpcCallerUser,
     buildThreadDto,
     builtinSourceWatchers,
     checkEngineRange,

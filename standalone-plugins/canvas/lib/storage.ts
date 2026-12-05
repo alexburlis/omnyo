@@ -66,6 +66,20 @@ export const canvasMigrations = [
   "CREATE INDEX IF NOT EXISTS canvas_sources_refresh ON canvas_sources(next_refresh_at)",
   "CREATE INDEX IF NOT EXISTS canvas_board_aliases_board ON canvas_board_aliases(board_key)",
   ...accessMigrations,
+  "ALTER TABLE canvas_members ADD COLUMN membership_generation INTEGER",
+  "CREATE TABLE canvas_items(item_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,node_id TEXT NOT NULL,retired INTEGER NOT NULL DEFAULT 0,last_published TEXT)",
+  "CREATE UNIQUE INDEX canvas_items_active_node ON canvas_items(thread_id,node_id) WHERE retired=0",
+  "CREATE TABLE canvas_item_grants(item_id TEXT NOT NULL,user_id TEXT NOT NULL,permission TEXT NOT NULL CHECK(permission IN ('view','comment','edit')),membership_generation INTEGER NOT NULL,PRIMARY KEY(item_id,user_id))",
+  "CREATE INDEX canvas_item_grants_user ON canvas_item_grants(user_id)",
+  "CREATE TABLE canvas_item_comments(id TEXT PRIMARY KEY,item_id TEXT NOT NULL,user_id TEXT NOT NULL,body TEXT NOT NULL,created_at INTEGER NOT NULL)",
+  "CREATE TRIGGER canvas_item_node_archive AFTER UPDATE OF archived ON nodes WHEN NEW.archived=1 BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.thread_id AND node_id=OLD.id; END",
+  "CREATE TRIGGER canvas_item_node_delete AFTER DELETE ON nodes BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.thread_id AND node_id=OLD.id; END",
+  "CREATE TRIGGER canvas_item_node_move AFTER UPDATE OF thread_id ON nodes BEGIN UPDATE canvas_items SET thread_id=NEW.thread_id WHERE thread_id=OLD.thread_id AND node_id=OLD.id; END",
+  "CREATE TRIGGER canvas_item_board_delete AFTER DELETE ON canvas_threads BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.thread_id; END",
+  "CREATE TRIGGER canvas_item_board_archive AFTER UPDATE OF enabled ON canvas_threads WHEN NEW.enabled=0 BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.thread_id; END",
+  "CREATE TRIGGER canvas_item_section_archive AFTER UPDATE OF archived_at ON canvas_regions WHEN NEW.archived_at IS NOT NULL BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.id; END",
+  "CREATE TRIGGER canvas_item_section_delete AFTER DELETE ON canvas_regions BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id=OLD.id; END",
+  "CREATE TRIGGER canvas_item_project_archive AFTER UPDATE OF archived_at ON canvas_projects WHEN NEW.archived_at IS NOT NULL BEGIN UPDATE canvas_items SET retired=1 WHERE thread_id IN (SELECT id FROM canvas_regions WHERE project_id=OLD.project_id); END",
 ];
 
 const boardContentTables = [

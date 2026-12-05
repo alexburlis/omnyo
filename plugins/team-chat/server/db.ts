@@ -281,6 +281,7 @@ export const TEAM_CHAT_MIGRATIONS: string[] = [
     token TEXT NOT NULL,
     PRIMARY KEY (message_id, user_id)
   )`,
+  `ALTER TABLE team_profiles ADD COLUMN membership_generation INTEGER`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

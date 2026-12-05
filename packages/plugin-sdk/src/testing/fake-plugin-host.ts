@@ -547,7 +547,10 @@ export interface FakePluginBehaviorDrivers {
     context: ExperimentalPluginProviderModelNoticeContext,
   ): Promise<ExperimentalPluginProviderModelNotice | null>;
   experimental_setTeamMembers(
-    members: readonly ExperimentalPluginTeamMember[],
+    members: readonly (Omit<
+      ExperimentalPluginTeamMember,
+      "membershipGeneration"
+    > & { membershipGeneration?: number })[],
   ): void;
   experimental_setThreadOwner(
     threadId: string,
@@ -2602,7 +2605,10 @@ function createFakePluginHostInternal(
     },
 
     experimental_setTeamMembers(members) {
-      persistentState.teamMembers = members.map((member) => ({ ...member }));
+      persistentState.teamMembers = members.map((member) => ({
+        ...member,
+        membershipGeneration: member.membershipGeneration ?? 0,
+      }));
     },
 
     experimental_setThreadOwner(threadId, ownerUserId) {

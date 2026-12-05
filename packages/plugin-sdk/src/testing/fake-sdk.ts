@@ -189,6 +189,8 @@ export function createFakeSdk(options: {
 
   const nodes = new Map<string, unknown>();
 
+  if (!stubs.has("forCaller")) stubs.set("forCaller", () => node(""));
+
   /** Callable-and-traversable proxy: `sdk.threads.spawn(...)` and `sdk.subscribe(...)` both work. */
   function node(path: string): unknown {
     const cached = nodes.get(path);

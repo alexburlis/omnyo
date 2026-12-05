@@ -175,6 +175,12 @@ const outsideChatFixture = () => {
 
 function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
   return {
+    "item.get": outsideChatFixture,
+    "item.list": () => [],
+    "item.edit": outsideChatFixture,
+    "item.comment": outsideChatFixture,
+    "item.access.get": outsideChatFixture,
+    "item.access.set": outsideChatFixture,
     "access.viewer": () => ({ userId: LOCAL_OWNER, role: "owner" }),
     "members.prune": outsideChatFixture,
     "access.list": () => [],

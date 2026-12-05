@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import {
   experimental_getHttpCallerUser,
   experimental_getHttpCallerSurface,
@@ -37,7 +36,7 @@ export type Actor = {
 export type AccessTarget = { projectId: string } | { board: string };
 
 type Source =
-  | { kind: "rpc"; context: ExperimentalPluginRpcHandlerContext }
+  | { kind: "rpc"; context: ExperimentalPluginRpcHandlerContext; allowPluginRead?: boolean }
   | { kind: "http"; context: Parameters<typeof experimental_getHttpCallerUser>[0] }
   | { kind: "agent"; context: { threadId: string } }
   | {
@@ -56,16 +55,20 @@ interface CanvasRow {
 export const readableCanvasSql = `SELECT p.project_id, p.owner_user_id, p.visibility, p.team_level,
   CASE WHEN p.owner_user_id = :uid THEN 'owner'
        WHEN p.visibility = 'team' THEN p.team_level ELSE m.level END AS level
-  FROM canvas_projects p LEFT JOIN canvas_members m ON m.project_id = p.project_id AND m.user_id = :uid
+  FROM canvas_projects p LEFT JOIN canvas_members m ON m.project_id = p.project_id AND m.user_id = :uid AND COALESCE(m.membership_generation, 0) = :generation
   WHERE p.owner_user_id = :uid
   OR (p.archived_at IS NULL AND :onTeam = 1 AND p.visibility = 'team')
   OR (p.archived_at IS NULL AND :onTeam = 1 AND p.visibility = 'people' AND m.user_id IS NOT NULL)`;
 
 export class CanvasAccess {
-  private scope = new AsyncLocalStorage<{
+  private scope?: {
     roster?: ReturnType<NonNullable<PluginApi["experimental_team"]>["listMembers"]>;
     levels: Map<string, AccessLevel | null>;
-  }>();
+  };
+  private itemAccess?: {
+    canReadAsset(actor: Actor, assetId: string): boolean;
+    pruneMember(userId: string): void;
+  };
   private team;
   private db;
   constructor(
@@ -75,12 +78,58 @@ export class CanvasAccess {
     if (!api.experimental_team) throw new CanvasError("Canvas sharing needs Omnyo's team API");
     this.team = api.experimental_team;
     this.db = api.storage.database();
+
+    for (const member of this.members()) {
+      this.db
+        .prepare(
+          "UPDATE canvas_members SET membership_generation=? WHERE user_id=? AND membership_generation IS NULL AND (?=0 OR (?>=946684800000 AND created_at*1000>=?))",
+        )
+        .run(
+          member.membershipGeneration,
+          member.userId,
+          member.membershipGeneration,
+          member.membershipGeneration,
+          member.membershipGeneration,
+        );
+    }
   }
   withCall<T>(work: () => T): T {
-    return this.scope.run({ levels: new Map() }, work);
+    const previous = this.scope;
+    this.scope = { levels: new Map() };
+
+    try {
+      return work();
+    } finally {
+      this.scope = previous;
+    }
+  }
+  attachItems(items: NonNullable<CanvasAccess["itemAccess"]>) {
+    this.itemAccess = items;
+  }
+  members() {
+    return this.roster().flatMap((member) => {
+      const generation = z
+        .object({ membershipGeneration: z.number().int().nonnegative() })
+        .safeParse(member);
+
+      if (!generation.success && member.userId !== LOCAL_OWNER) return [];
+
+      return [
+        {
+          ...member,
+          membershipGeneration: generation.success ? generation.data.membershipGeneration : 0,
+        },
+      ];
+    });
+  }
+  generation(userId: string): number | null {
+    return (
+      this.members().find((member) => member.userId === userId)?.membershipGeneration ??
+      (userId === LOCAL_OWNER ? 0 : null)
+    );
   }
   private roster() {
-    const scope = this.scope.getStore();
+    const scope = this.scope;
 
     if (!scope) return this.team.listMembers();
 
@@ -97,8 +146,9 @@ export class CanvasAccess {
   resolveActor(source: Source): Actor | null {
     if (source.kind === "rpc") {
       if (
-        source.context.experimental_caller?.kind === "plugin" ||
-        source.context.callerSurface === "plugin"
+        !source.allowPluginRead &&
+        (source.context.experimental_caller?.kind === "plugin" ||
+          source.context.callerSurface === "plugin")
       )
         throw new CanvasError("Canvas is not available to other plugins.");
       const user = source.context.experimental_callerUser;
@@ -169,7 +219,7 @@ export class CanvasAccess {
     return row;
   }
   level(actor: Actor, projectId: string): AccessLevel | null {
-    const scope = this.scope.getStore();
+    const scope = this.scope;
     const key = actor.userId + "\0" + projectId;
 
     if (scope?.levels.has(key)) return scope.levels.get(key) ?? null;
@@ -181,6 +231,8 @@ export class CanvasAccess {
   private computeLevel(actor: Actor, projectId: string): AccessLevel | null {
     const row = this.row(projectId);
 
+    if (this.generation(actor.userId) === null) return null;
+
     if (!row) return actor.userId === LOCAL_OWNER ? "owner" : null;
 
     if (row.owner_user_id === actor.userId) return "owner";
@@ -189,11 +241,13 @@ export class CanvasAccess {
 
     return (
       this.db
-        .prepare<[{ uid: string; onTeam: number; projectId: string }], { level: AccessLevel }>(
-          `SELECT level FROM (${readableCanvasSql}) WHERE project_id = :projectId`,
-        )
+        .prepare<
+          [{ uid: string; onTeam: number; projectId: string; generation: number }],
+          { level: AccessLevel }
+        >(`SELECT level FROM (${readableCanvasSql}) WHERE project_id = :projectId`)
         .get({
           uid: actor.userId,
+          generation: this.generation(actor.userId) ?? -1,
           onTeam: Number(this.roster().some((member) => member.userId === actor.userId)),
           projectId,
         })?.level ?? null
@@ -214,6 +268,19 @@ export class CanvasAccess {
   boardLevel(actor: Actor, key: string): AccessLevel | null {
     const board = this.projectForBoard(key);
 
+    const section = this.db
+      .prepare<[string], { archived_at: number | null }>(
+        "SELECT archived_at FROM canvas_regions WHERE id=?",
+      )
+      .get(board.resolved);
+
+    if (
+      section?.archived_at !== null &&
+      section?.archived_at !== undefined &&
+      this.level(actor, board.projectId ?? "") !== "owner"
+    )
+      return null;
+
     if (board.projectId) return this.level(actor, board.projectId);
     const owner = this.threadOwner(board.resolved);
 
@@ -226,13 +293,15 @@ export class CanvasAccess {
   }
 
   canReadAsset(actor: Actor, assetId: string): boolean {
-    return this.withCall(() =>
-      this.db
-        .prepare<[string], { thread_id: string }>(
-          "SELECT DISTINCT thread_id FROM nodes WHERE asset_id = ?",
-        )
-        .all(assetId)
-        .some(({ thread_id }) => this.boardLevel(actor, thread_id) !== null),
+    return this.withCall(
+      () =>
+        this.db
+          .prepare<[string], { thread_id: string }>(
+            "SELECT DISTINCT thread_id FROM nodes n JOIN canvas_threads t USING(thread_id) WHERE asset_id = ? AND n.archived=0 AND t.enabled=1",
+          )
+          .all(assetId)
+          .some(({ thread_id }) => this.boardLevel(actor, thread_id) !== null) ||
+        (this.itemAccess?.canReadAsset(actor, assetId) ?? false),
     );
   }
   private targetLevel(actor: Actor, target: AccessTarget) {
@@ -274,38 +343,51 @@ export class CanvasAccess {
     else this.requireRead(actor, { board: key });
   }
   private clean(projectId: string) {
-    const ids = [...new Set([LOCAL_OWNER, ...this.roster().map((member) => member.userId)])];
     this.db
       .prepare<[string, string]>(
-        "DELETE FROM canvas_members WHERE project_id = ? AND user_id NOT IN (SELECT value FROM json_each(?))",
+        "DELETE FROM canvas_members WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM json_each(?) j WHERE json_extract(j.value,'$.userId')=canvas_members.user_id AND json_extract(j.value,'$.membershipGeneration')=canvas_members.membership_generation)",
       )
-      .run(projectId, JSON.stringify(ids));
+      .run(projectId, JSON.stringify(this.members()));
   }
   projectAudience(projectId: string): string[] {
     const row = this.row(projectId);
 
     if (!row) return [LOCAL_OWNER];
-    const roster = this.roster();
+    const roster = this.members();
 
     const ids =
-      row.visibility === "team"
-        ? roster.map((member) => member.userId)
-        : row.visibility === "people"
-          ? this.db
-              .prepare<[string], { user_id: string }>(
-                "SELECT user_id FROM canvas_members WHERE project_id = ?",
-              )
-              .all(projectId)
-              .filter((person) => roster.some((member) => member.userId === person.user_id))
-              .map((person) => person.user_id)
-          : [];
+      row.archived_at !== null
+        ? []
+        : row.visibility === "team"
+          ? roster.map((member) => member.userId)
+          : row.visibility === "people"
+            ? this.db
+                .prepare<[string], { user_id: string; membership_generation: number | null }>(
+                  "SELECT user_id,membership_generation FROM canvas_members WHERE project_id = ?",
+                )
+                .all(projectId)
+                .filter((person) =>
+                  roster.some(
+                    (member) =>
+                      member.userId === person.user_id &&
+                      member.membershipGeneration === (person.membership_generation ?? 0),
+                  ),
+                )
+                .map((person) => person.user_id)
+            : [];
 
-    return [...new Set([row.owner_user_id, ...ids])];
+    return [...new Set([row.owner_user_id, ...ids])].filter((id) => this.generation(id) !== null);
   }
   boardAudience(key: string) {
     const board = this.projectForBoard(key);
 
-    return board.projectId ? this.projectAudience(board.projectId) : [LOCAL_OWNER];
+    return (board.projectId ? this.projectAudience(board.projectId) : [LOCAL_OWNER]).filter(
+      (userId) => {
+        const member = this.members().find((entry) => entry.userId === userId);
+
+        return this.boardLevel({ userId, role: member?.role ?? "owner", via: "rpc" }, key) !== null;
+      },
+    );
   }
   get(actor: Actor, projectId: string): CanvasAccessResult {
     this.requireRead(actor, { projectId });
@@ -316,18 +398,25 @@ export class CanvasAccess {
     if (!level) throw new CanvasError("Canvas not found");
 
     if (level === "owner") this.clean(projectId);
-    const roster = this.roster();
+    const roster = this.members();
     const visibility = visibilitySchema.parse(row?.visibility ?? "private");
 
     const people =
       visibility === "people"
         ? this.db
-            .prepare<[string], { user_id: string; level: "view" | "edit" }>(
-              "SELECT user_id, level FROM canvas_members WHERE project_id = ?",
+            .prepare<
+              [string],
+              { user_id: string; level: "view" | "edit"; membership_generation: number | null }
+            >(
+              "SELECT user_id, level, membership_generation FROM canvas_members WHERE project_id = ?",
             )
             .all(projectId)
             .flatMap((person) => {
-              const member = roster.find((member) => member.userId === person.user_id);
+              const member = roster.find(
+                (member) =>
+                  member.userId === person.user_id &&
+                  member.membershipGeneration === (person.membership_generation ?? 0),
+              );
 
               return member && member.userId !== ownerUserId
                 ? [
@@ -345,6 +434,11 @@ export class CanvasAccess {
 
     return {
       projectId,
+      viewer: {
+        userId: actor.userId,
+        role: actor.role,
+        membershipGeneration: this.generation(actor.userId) ?? 0,
+      },
       ownerUserId,
       ownerName: roster.find((member) => member.userId === ownerUserId)?.displayName ?? null,
       visibility,
@@ -366,9 +460,12 @@ export class CanvasAccess {
   }
   async list(actor: Actor): Promise<AccessListEntry[]> {
     const ids = this.db
-      .prepare<[{ uid: string; onTeam: number }], { project_id: string }>(readableCanvasSql)
+      .prepare<[{ uid: string; onTeam: number; generation: number }], { project_id: string }>(
+        readableCanvasSql,
+      )
       .all({
         uid: actor.userId,
+        generation: this.generation(actor.userId) ?? -1,
         onTeam: Number(this.roster().some((member) => member.userId === actor.userId)),
       });
 
@@ -376,7 +473,13 @@ export class CanvasAccess {
 
     return ids.flatMap(({ project_id }) => {
       if (!this.level(actor, project_id)) return [];
-      const { people: _people, roster: _roster, ...access } = this.get(actor, project_id);
+
+      const {
+        people: _people,
+        roster: _roster,
+        viewer: _viewer,
+        ...access
+      } = this.get(actor, project_id);
 
       return [
         {
@@ -387,11 +490,13 @@ export class CanvasAccess {
     });
   }
   pruneMember(userId: string) {
+    this.itemAccess?.pruneMember(userId);
+
     const projects = this.db
-      .prepare<[string], { project_id: string }>(
-        "DELETE FROM canvas_members WHERE user_id = ? RETURNING project_id",
+      .prepare<[string, number | null], { project_id: string }>(
+        "DELETE FROM canvas_members WHERE user_id = ? AND membership_generation IS NOT ? RETURNING project_id",
       )
-      .all(userId);
+      .all(userId, this.generation(userId));
 
     for (const { project_id: projectId } of projects) {
       const audience = this.projectAudience(projectId);
@@ -401,7 +506,7 @@ export class CanvasAccess {
     return { ok: true } as const;
   }
   set(actor: Actor, raw: AccessSet): CanvasAccessResult {
-    const scope = this.scope.getStore();
+    const scope = this.scope;
 
     if (scope) {
       scope.roster = undefined;
@@ -412,9 +517,9 @@ export class CanvasAccess {
 
     if (!this.canAdmin(actor, { projectId: raw.projectId }))
       throw new CanvasError("Only the canvas owner can change sharing.");
-    this.scope.getStore()?.levels.clear();
+    this.scope?.levels.clear();
     const input = accessSetSchema.parse(raw);
-    const roster = this.roster();
+    const roster = this.members();
     const ownerId = this.row(input.projectId)?.owner_user_id ?? LOCAL_OWNER;
     const members = input.visibility === "people" ? (input.members ?? []) : [];
 
@@ -446,17 +551,22 @@ export class CanvasAccess {
 
       for (const member of members)
         this.db
-          .prepare<[string, string, string]>(
-            "INSERT INTO canvas_members(project_id, user_id, level, created_at) VALUES (?, ?, ?, unixepoch())",
+          .prepare<[string, string, string, number]>(
+            "INSERT INTO canvas_members(project_id, user_id, level, membership_generation, created_at) VALUES (?, ?, ?, ?, unixepoch())",
           )
-          .run(input.projectId, member.userId, member.level);
+          .run(input.projectId, member.userId, member.level, this.generation(member.userId) ?? -1);
 
       return this.get(actor, input.projectId);
     })();
 
     const audience = [...new Set([...before, ...this.projectAudience(input.projectId)])];
     publishTo(this.api, accessRealtimeChannel, { projectId: input.projectId }, audience);
-    publishTo(this.api, "canvas.project.changed", { projectId: input.projectId }, audience);
+    publishTo(
+      this.api,
+      "canvas.project.changed",
+      { projectId: input.projectId },
+      this.projectAudience(input.projectId),
+    );
 
     return result;
   }
@@ -496,10 +606,18 @@ export function guardRpc(
           );
         }
 
-        const actor = access.resolveActor({ kind: "rpc", context });
+        const actor = access.resolveActor({
+          kind: "rpc",
+          context,
+          allowPluginRead: method === "item.get",
+        });
+
         // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- Object.entries enumerates only the typed handler keys.
         const methodKey = method as keyof typeof rpcAccess;
         const rule: AccessRule = rpcAccess[methodKey];
+
+        if (rule.kind === "itemSharing" && context.callerSurface !== "app")
+          throw new CanvasError("Change canvas sharing in the Omnyo app.");
 
         if (rule.kind === "coreTeam") throw new CanvasError("Canvas not found");
         let target: AccessTarget | undefined;

@@ -2,79 +2,24 @@ import { memo, useEffect, useRef, useState } from "react";
 import { observeResize } from "./observer-pool";
 import { experimental_usePluginId } from "@omnyo/plugin-sdk/app";
 import { mediaManifestSchema, type MediaManifest } from "../media-contract";
-import { supportsCanvas2d } from "./grid-canvas";
-
-const manifests = new Map<string, Promise<MediaManifest>>();
-
-const resolvedManifests = new Map<string, MediaManifest>();
-
-const warmedImages = new Set<string>();
-
-function rememberResolvedManifest(url: string, manifest: MediaManifest) {
-  if (resolvedManifests.has(url)) resolvedManifests.delete(url);
-  resolvedManifests.set(url, manifest);
-
-  while (resolvedManifests.size > 256) {
-    const oldest = resolvedManifests.keys().next().value;
-
-    if (oldest === undefined) break;
-    resolvedManifests.delete(oldest);
-  }
-}
-
-export function warmDecodeImage(url: string): void {
-  if (!supportsCanvas2d() || typeof Image === "undefined" || warmedImages.has(url)) return;
-  warmedImages.add(url);
-
-  if (warmedImages.size > 256) {
-    const oldest = warmedImages.values().next().value;
-
-    if (oldest !== undefined) warmedImages.delete(oldest);
-  }
-
-  const img = new Image();
-  img.decoding = "async";
-  img.src = url;
-}
-
-export function seedMediaManifest(url: string, manifest: MediaManifest): void {
-  rememberResolvedManifest(url, manifest);
-
-  if (!manifests.has(url)) {
-    manifests.set(url, Promise.resolve(manifest));
-
-    while (manifests.size > 128) {
-      const oldest = manifests.keys().next().value;
-
-      if (oldest === undefined) break;
-      manifests.delete(oldest);
-    }
-  }
-
-  const preview =
-    manifest.variants.find((variant) => variant.width >= 1280) ?? manifest.variants[0];
-
-  warmDecodeImage(preview?.url ?? manifest.originalUrl);
-}
-
-export function getCachedMediaManifest(url: string): MediaManifest | undefined {
-  return resolvedManifests.get(url);
-}
+import { rememberResolvedManifest, useCanvasCache, type CanvasCache } from "./canvas-cache";
 
 type MediaState =
   | { kind: "loading"; assetId: string; attempt: number }
   | { kind: "ready"; assetId: string; manifest: MediaManifest }
   | { kind: "failed"; assetId: string; attempt: number };
 
-function initialMediaState(infoUrl: string, assetId: string): MediaState {
-  const cached = resolvedManifests.get(infoUrl);
+function initialMediaState(cache: CanvasCache, infoUrl: string, assetId: string): MediaState {
+  const cached = cache.resolvedManifests.get(infoUrl);
 
   return cached !== undefined
     ? { kind: "ready", assetId, manifest: cached }
     : { kind: "loading", assetId, attempt: 0 };
 }
 
-function readManifest(url: string, retry: boolean): Promise<MediaManifest> {
+function readManifest(cache: CanvasCache, url: string, retry: boolean): Promise<MediaManifest> {
+  const { manifests, resolvedManifests } = cache;
+
   if (retry) {
     manifests.delete(url);
     resolvedManifests.delete(url);
@@ -92,7 +37,7 @@ function readManifest(url: string, retry: boolean): Promise<MediaManifest> {
     if (!response.ok) throw new Error("The image preview could not load.");
 
     const parsed = mediaManifestSchema.parse(await response.json());
-    rememberResolvedManifest(url, parsed);
+    rememberResolvedManifest(cache, url, parsed);
 
     return parsed;
   });
@@ -124,15 +69,18 @@ export const ResponsiveMedia = memo(function ResponsiveMedia({
   zoom: number;
   onReady?(assetId: string): void;
 }) {
+  const cache = useCanvasCache();
   const pluginId = experimental_usePluginId();
   const base = `/api/v1/plugins/${pluginId}/http`;
   const infoUrl = `${base}/asset-info?id=${assetId}`;
   const anchor = useRef<HTMLAnchorElement>(null);
 
-  const [rawState, setRawState] = useState<MediaState>(() => initialMediaState(infoUrl, assetId));
+  const [rawState, setRawState] = useState<MediaState>(() =>
+    initialMediaState(cache, infoUrl, assetId),
+  );
 
   const state: MediaState =
-    rawState.assetId === assetId ? rawState : initialMediaState(infoUrl, assetId);
+    rawState.assetId === assetId ? rawState : initialMediaState(cache, infoUrl, assetId);
 
   if (state !== rawState) setRawState(state);
 
@@ -151,7 +99,7 @@ export const ResponsiveMedia = memo(function ResponsiveMedia({
     if (attempt < 0) return;
     let current = true;
 
-    void readManifest(infoUrl, attempt > 0).then(
+    void readManifest(cache, infoUrl, attempt > 0).then(
       (value) => {
         if (!current) return;
         setRawState({ kind: "ready", assetId, manifest: value });
@@ -167,7 +115,7 @@ export const ResponsiveMedia = memo(function ResponsiveMedia({
     return () => {
       current = false;
     };
-  }, [assetId, infoUrl, attempt, state.kind]);
+  }, [cache, assetId, infoUrl, attempt, state.kind]);
 
   const readyManifest = state.kind === "ready" ? state.manifest : null;
 

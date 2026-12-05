@@ -30,6 +30,12 @@ import { isChannelAudienceLocked } from "./slack/helpers";
 import { createSlackImportModule } from "./slack/routes";
 import { prepareCached } from "./stmt-cache";
 import {
+  clearMemberAccess,
+  currentTeamMembers,
+  reconcileMembershipAccess,
+} from "./membership";
+import { resolveCanvasItemLink } from "./canvas-links";
+import {
   dismissTeamAttention,
   individuallyReadMessages,
   listTeamAttention,
@@ -207,14 +213,14 @@ export function registerTeamChatService(args: {
     return teamMembers
       .map(
         (member) =>
-          `${member.userId}\u0000${member.handle}\u0000${member.displayName}\u0000${member.avatarUrl ?? ""}\u0000${member.role}`,
+          `${member.userId}\u0000${member.handle}\u0000${member.displayName}\u0000${member.avatarUrl ?? ""}\u0000${member.role}\u0000${member.membershipGeneration}`,
       )
       .sort()
       .join("\u0001");
   }
 
   function syncAuthoritativeProfiles(): boolean {
-    const teamMembers = api.experimental_team?.listMembers();
+    const teamMembers = currentTeamMembers(api);
 
     if (!teamMembers || teamMembers.length === 0) {
       return false;
@@ -226,13 +232,13 @@ export function registerTeamChatService(args: {
       return true;
     }
 
+    reconcileMembershipAccess(db, teamMembers);
     const now = Date.now();
-    const activeIds = new Set(teamMembers.map((member) => member.userId));
 
     const upsertStmt = prepareCached(
       db,
-      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
+      `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source, membership_generation)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo', ?)
        ON CONFLICT(user_id) DO UPDATE SET
          handle = excluded.handle,
          display_name = excluded.display_name,
@@ -240,7 +246,8 @@ export function registerTeamChatService(args: {
          role = excluded.role,
          updated_at = excluded.updated_at,
          revoked_at = NULL,
-         source = 'omnyo'`,
+         source = 'omnyo',
+         membership_generation = excluded.membership_generation`,
     );
 
     const joinGeneralStmt = prepareCached(
@@ -259,38 +266,9 @@ export function registerTeamChatService(args: {
           member.avatarUrl ?? null,
           member.role,
           now,
+          member.membershipGeneration,
         );
         joinGeneralStmt.run(GENERAL_CHANNEL_ID, member.userId, now);
-      }
-
-      const existingRows = prepareCached<
-        [],
-        { user_id: string; revoked_at: number | null }
-      >(
-        db,
-        `SELECT user_id, revoked_at FROM team_profiles WHERE source = 'omnyo'`,
-      ).all();
-
-      const revokeStmt = prepareCached(
-        db,
-        `UPDATE team_profiles SET revoked_at = ?, updated_at = ? WHERE user_id = ?`,
-      );
-
-      const deleteMemberStmt = prepareCached(
-        db,
-        `DELETE FROM channel_members
-         WHERE user_id = ?
-           AND channel_id IN (SELECT id FROM channels WHERE kind != 'dm')`,
-      );
-
-      for (const row of existingRows) {
-        if (row.user_id !== "local-owner" && !activeIds.has(row.user_id)) {
-          if (row.revoked_at === null) {
-            revokeStmt.run(now, now, row.user_id);
-          }
-
-          deleteMemberStmt.run(row.user_id);
-        }
       }
     });
 
@@ -311,6 +289,14 @@ export function registerTeamChatService(args: {
     override?: { displayName?: string; handle?: string },
   ): void {
     const authoritative = syncAuthoritativeProfiles();
+
+    if (
+      authoritative &&
+      caller.userId !== "local-owner" &&
+      !ensuredUserIds.has(caller.userId)
+    ) {
+      throw new Error("You are not an active team member");
+    }
 
     if (
       authoritative &&
@@ -1209,6 +1195,12 @@ export function registerTeamChatService(args: {
   });
 
   api.rpc.register(teamChatRpcContract, {
+    "canvas.itemLink": async (input, context) => {
+      const caller = requireCaller(context.experimental_callerUser);
+      ensureProfile(caller);
+
+      return resolveCanvasItemLink(api, caller, input.itemId);
+    },
     bootstrap: async (input, context): Promise<TeamChatBootstrap> => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller, {
@@ -1589,7 +1581,7 @@ export function registerTeamChatService(args: {
     "channels.unarchive": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
-      const channel = requireChannel(input.channelId);
+      const channel = requireChannelMember(input.channelId, caller.userId);
 
       if (channel.kind === "dm") {
         throw new Error("Direct messages cannot be unarchived");
@@ -3250,6 +3242,8 @@ export function registerTeamChatService(args: {
         throw new Error("Attachment not found");
       }
 
+      requireChannelMember(att.channel_id, caller.userId);
+
       if (att.uploader_user_id !== caller.userId && caller.role !== "owner") {
         throw new Error("Forbidden");
       }
@@ -3275,6 +3269,30 @@ export function registerTeamChatService(args: {
         throw new Error("Forbidden");
       }
 
+      const currentMember = api.experimental_team
+        ?.listMembers()
+        .find((member) => member.userId === input.userId);
+
+      if (currentMember) return { ok: true as const };
+
+      if (input.membershipGeneration !== undefined) {
+        const profile = prepareCached<
+          [string],
+          { membership_generation: number | null }
+        >(
+          db,
+          "SELECT membership_generation FROM team_profiles WHERE user_id = ?",
+        ).get(input.userId);
+
+        if (
+          profile?.membership_generation !== null &&
+          profile?.membership_generation !== undefined &&
+          profile.membership_generation > input.membershipGeneration
+        ) {
+          return { ok: true as const };
+        }
+      }
+
       const now = Date.now();
 
       const tx = db.transaction(() => {
@@ -3283,12 +3301,7 @@ export function registerTeamChatService(args: {
           `UPDATE team_profiles SET revoked_at = COALESCE(revoked_at, ?), updated_at = ? WHERE user_id = ?`,
         ).run(now, now, input.userId);
 
-        prepareCached(
-          db,
-          `DELETE FROM channel_members
-           WHERE user_id = ?
-             AND channel_id IN (SELECT id FROM channels WHERE kind != 'dm')`,
-        ).run(input.userId);
+        clearMemberAccess(db, input.userId);
       });
 
       tx();

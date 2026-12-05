@@ -10,7 +10,7 @@ import manifest from "../package.json";
 import { rpcAccess, type AccessRule } from "../access-contract.ts";
 import { projectCanvasSchema } from "../project-contract.ts";
 import plugin from "../server.ts";
-import { asMember, asOwner, withTeam } from "./caller.ts";
+import { asMember, asOwner, team, withTeam } from "./caller.ts";
 
 const hosts: FakePluginHost[] = [];
 
@@ -197,6 +197,16 @@ async function fixture(ownerState = true) {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 const deniedInputs = {
+  "item.get": () => ({ itemId: "ci_00000000-0000-0000-0000-000000000000" }),
+  "item.list": () => ({}),
+  "item.edit": () => ({
+    itemId: "ci_00000000-0000-0000-0000-000000000000",
+    expectedVersion: "0".repeat(64),
+    fields: { body: "Changed" },
+  }),
+  "item.comment": () => ({ itemId: "ci_00000000-0000-0000-0000-000000000000", body: "Comment" }),
+  "item.access.get": (test) => ({ board: test.board, nodeId: "n1" }),
+  "item.access.set": () => ({ itemId: "ci_00000000-0000-0000-0000-000000000000", members: [] }),
   "members.prune": () => ({ userId: "u_priya" }),
   "access.viewer": () => ({}),
   "access.list": () => ({}),
@@ -319,7 +329,7 @@ function inputFor(method: string, test: Fixture) {
   return input(test);
 }
 
-function viewerError(rule: AccessRule) {
+function viewerError(rule: AccessRule, method?: string) {
   switch (rule.kind) {
     case "write":
     case "replay":
@@ -333,6 +343,12 @@ function viewerError(rule: AccessRule) {
     case "coreTeam":
     case "ownerChat":
       return "Canvas not found";
+    case "item":
+      return method === "item.list" ? null : "Canvas item not found";
+    case "itemSharing":
+      return method === "item.access.get"
+        ? "Only the canvas owner can do that."
+        : "Canvas item not found";
     case "read":
     case "signedIn":
     case "filter":
@@ -343,7 +359,8 @@ function viewerError(rule: AccessRule) {
 function privateResult(method: string, test: Fixture) {
   switch (method) {
     case "access.viewer":
-      return { userId: "u_priya", role: "member" };
+      return { userId: "u_priya", role: "member", membershipGeneration: 0 };
+    case "item.list":
     case "access.list":
     case "project.actions":
       return [];
@@ -383,6 +400,10 @@ describe("Canvas RPC access boundary", () => {
       ],
     });
 
+    test.host.harness.experimental_setTeamMembers(
+      team.filter((member) => member.userId !== "u_priya"),
+    );
+
     const core = {
       experimental_caller: { kind: "plugin", pluginId: "__omnyo_core_team__" },
     } as const;
@@ -403,7 +424,7 @@ describe("Canvas RPC access boundary", () => {
     const test = await fixture();
     const registered = test.host.harness.registrations.rpcMethods;
     expect(registered.sort()).toEqual(Object.keys(rpcAccess).sort());
-    expect(registered).toHaveLength(60);
+    expect(registered).toHaveLength(66);
     expect([...inputsByMethod.keys()].sort()).toEqual(Object.keys(rpcContract).sort());
 
     for (const [method, definition] of Object.entries(rpcContract))
@@ -435,12 +456,17 @@ describe("Canvas RPC access boundary", () => {
     for (const [method, rule] of methods) {
       const pending = test.call(method, inputFor(method, test), priya);
 
-      if (rule.kind === "filter" || rule.kind === "signedIn") {
+      if (rule.kind === "filter" || rule.kind === "signedIn" || method === "item.list") {
         const result = await pending;
         expect(result, method).toEqual(privateResult(method, test));
         expect(JSON.stringify(result), method).not.toContain(marker);
       } else {
-        await expect(pending, method).rejects.toMatchObject({ message: "Canvas not found" });
+        await expect(pending, method).rejects.toMatchObject({
+          message:
+            method.startsWith("item.") && method !== "item.access.get"
+              ? "Canvas item not found"
+              : "Canvas not found",
+        });
       }
     }
 
@@ -466,7 +492,7 @@ describe("Canvas RPC access boundary", () => {
     const test = await fixture();
     const before = test.state();
 
-    for (const [method] of methods)
+    for (const [method] of methods.filter(([method]) => method !== "item.get"))
       await expect(
         test.call(method, inputFor(method, test), {
           experimental_caller: { kind: "plugin", pluginId: "x" },
@@ -484,7 +510,7 @@ describe("Canvas RPC access boundary", () => {
 
     for (const [method, rule] of methods) {
       const pending = test.call(method, inputFor(method, test), priya);
-      const error = viewerError(rule);
+      const error = viewerError(rule, method);
 
       if (error !== null) await expect(pending, method).rejects.toMatchObject({ message: error });
       else await pending;

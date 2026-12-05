@@ -27,6 +27,8 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import {
+  experimental_getHttpCallerUser,
+  experimental_getHttpCallerSurface,
   type ExperimentalPluginWebSocketContext,
   type ExperimentalPluginWebSocketHandlers,
   type PluginCliExecutionResult,
@@ -86,6 +88,7 @@ import {
   getInstalledPlugin,
   getPluginSafeMode,
   getThread,
+  getTeamMember,
   getLatestThreadSequence,
   installedPlugins,
   listDuePluginSchedules,
@@ -142,6 +145,7 @@ import {
   listBundledPluginRegistrations,
 } from "./builtin-registry.js";
 import {
+  runWithPluginSdkCaller,
   type PluginApi,
   type PluginAgentConfigurationContext,
   type PluginAgentToolContext,
@@ -635,6 +639,39 @@ function normalizeMentionSearchItems(
 
 export function createPluginService(deps: PluginServiceDeps): PluginService {
   const logger = deps.logger;
+
+  function callerContext(
+    user: ExperimentalPluginRpcCallerUser | null,
+    surface: ExperimentalPluginCallerSurface,
+    signal?: AbortSignal,
+  ) {
+    return {
+      user: user === null ? null : { userId: user.userId, role: user.role },
+      surface,
+      signal,
+      membershipGeneration:
+        user === null
+          ? null
+          : (getTeamMember(deps.db, user.userId)?.membershipGeneration ?? null),
+    };
+  }
+
+  function threadCallerContext(threadId: string) {
+    const thread = getThread(deps.db, threadId);
+
+    const member = thread
+      ? getTeamMember(deps.db, thread.ownerUserId)
+      : undefined;
+
+    return callerContext(
+      member ??
+        (thread?.ownerUserId === "local-owner"
+          ? { userId: "local-owner", role: "owner" }
+          : null),
+      "agent",
+    );
+  }
+
   const installHandlerTimeoutMs = deps.installHandlerTimeoutMs ?? 30_000;
 
   async function runInstallHandlers(id: string): Promise<void> {
@@ -751,6 +788,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     appBundles,
     bindSdk: bindRuntimeSdk,
     resolveRpcCaller,
+    resolveRpcCallerUser,
     buildThreadDto,
     builtinSourceWatchers,
     checkEngineRange,
@@ -2517,7 +2555,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         owner,
         `http ${route.method} ${route.path}`,
         async () => {
-          const response = await route.handler(context);
+          const response = await runWithPluginSdkCaller(
+            callerContext(
+              experimental_getHttpCallerUser(context),
+              experimental_getHttpCallerSurface(context),
+              context.req.raw.signal,
+            ),
+            () => route.handler(context),
+          );
 
           return adoptHttpRouteResponse(response);
         },
@@ -2533,11 +2578,18 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async invokeWebSocketRoute(owner, route, context) {
+      const sdkCaller = callerContext(
+        context.experimental_callerUser,
+        context.callerSurface,
+      );
+
       const outcome = await invokeWrapped(
         owner,
         `websocket ${route.path} connect`,
         () => {
-          const handlers = route.handler(context);
+          const handlers = runWithPluginSdkCaller(sdkCaller, () =>
+            route.handler(context),
+          );
 
           if (
             typeof handlers !== "object" ||
@@ -2562,7 +2614,27 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             }
           }
 
-          return handlers;
+          function bindCallback<Args extends unknown[], Result>(
+            callback: (...args: Args) => Result,
+          ) {
+            return (...args: Args): Result =>
+              runWithPluginSdkCaller(sdkCaller, () =>
+                callback.apply(handlers, args),
+              );
+          }
+
+          const bound: ExperimentalPluginWebSocketHandlers = {};
+
+          if (handlers.onOpen) bound.onOpen = bindCallback(handlers.onOpen);
+
+          if (handlers.onMessage)
+            bound.onMessage = bindCallback(handlers.onMessage);
+
+          if (handlers.onClose) bound.onClose = bindCallback(handlers.onClose);
+
+          if (handlers.onError) bound.onError = bindCallback(handlers.onError);
+
+          return bound;
         },
       );
 
@@ -2587,33 +2659,50 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       callerUser = null,
       callerSurface = "cli",
     ) {
+      const resolvedUser = resolveRpcCallerUser(caller, callerUser);
+
+      const user =
+        resolvedUser === null
+          ? null
+          : { userId: resolvedUser.userId, role: resolvedUser.role };
+
+      const surface = caller.kind === "plugin" ? "plugin" : callerSurface;
+      const sdkCaller = callerContext(user, surface);
+
       const outcome = await invokeWrapped(
         owner,
         `rpc ${method}`,
-        async (invocationSignal) => {
-          const parsedInput = await validateRpcValue(
-            handler.inputSchema,
-            input,
-            "input",
-            throwRpcBoundaryError,
-          );
+        async (invocationSignal) =>
+          runWithPluginSdkCaller(
+            { ...sdkCaller, signal: invocationSignal },
+            async () => {
+              const parsedInput = await validateRpcValue(
+                handler.inputSchema,
+                input,
+                "input",
+                throwRpcBoundaryError,
+              );
 
-          const result = await handler.handler(parsedInput, {
-            experimental_caller: caller,
-            callerSurface: caller.kind === "plugin" ? "plugin" : callerSurface,
-            experimental_callerUser: callerUser,
-            experimental_signal: invocationSignal,
-          });
+              const result = await handler.handler(parsedInput, {
+                experimental_caller: caller,
+                callerSurface: surface,
+                experimental_callerUser: user,
+                experimental_signal: invocationSignal,
+              });
 
-          const parsedOutput = await validateRpcValue(
-            handler.outputSchema,
-            result,
-            "output",
-            throwRpcBoundaryError,
-          );
+              const parsedOutput = await validateRpcValue(
+                handler.outputSchema,
+                result,
+                "output",
+                throwRpcBoundaryError,
+              );
 
-          return normalizeRpcJsonResult(parsedOutput, throwRpcBoundaryError);
-        },
+              return normalizeRpcJsonResult(
+                parsedOutput,
+                throwRpcBoundaryError,
+              );
+            },
+          ),
         signal ?? undefined,
       );
 
@@ -2671,7 +2760,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         plugin,
         `cli ${registration.name}`,
         async (signal) => {
-          const result = await registration.run(argv, { ...ctx, signal });
+          const result = await runWithPluginSdkCaller(
+            callerContext(
+              ctx.experimental_callerUser ?? null,
+              ctx.callerSurface ?? "cli",
+              signal,
+            ),
+            () => registration.run(argv, { ...ctx, signal }),
+          );
 
           if (typeof result?.exitCode !== "number") {
             throw new Error(
@@ -2766,17 +2862,19 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         );
 
         const outcome = await invokeWrapped(plugin, "agent configure", () =>
-          normalizePluginAgentConfiguration({
-            knownSkillIds,
-            knownToolIds,
-            pluginId,
-            value: provider({
-              ...context,
-              pluginMetadata: deepFreezePluginMetadata(
-                metadataByPluginId.get(pluginId) ?? {},
-              ),
+          runWithPluginSdkCaller(threadCallerContext(context.thread.id), () =>
+            normalizePluginAgentConfiguration({
+              knownSkillIds,
+              knownToolIds,
+              pluginId,
+              value: provider({
+                ...context,
+                pluginMetadata: deepFreezePluginMetadata(
+                  metadataByPluginId.get(pluginId) ?? {},
+                ),
+              }),
             }),
-          }),
+          ),
         );
 
         if (!outcome.ok) {
@@ -2993,7 +3091,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         owner,
         `tool ${record.name}`,
         async () => {
-          const result = await record.execute(parsed.value, ctx);
+          const result = await runWithPluginSdkCaller(
+            { ...threadCallerContext(ctx.threadId), signal: ctx.signal },
+            () => record.execute(parsed.value, ctx),
+          );
 
           return normalizeAgentToolResult(record.name, result);
         },

@@ -48,6 +48,7 @@ import { boardAddressKey, boardReferenceSchema } from "./board-contract";
 import { projectIntegration } from "./project-server";
 import { LOCAL_OWNER } from "./access-contract";
 import { CanvasAccess, guardRpc } from "./lib/access";
+import { CanvasItems } from "./lib/items";
 import type { Audience } from "./lib/board-notifications";
 import { RenderRegistry } from "./lib/inspection.ts";
 import {
@@ -182,6 +183,7 @@ async function guarded<Result>(run: () => Result | Promise<Result>): Promise<Res
 
 export default function plugin(api: PluginApi): void {
   let initializedAccess: CanvasAccess | undefined;
+  let initializedItems: CanvasItems | undefined;
 
   function requireAccess(): CanvasAccess {
     if (!initializedAccess) throw new CanvasError("Canvas access is not ready");
@@ -192,11 +194,15 @@ export default function plugin(api: PluginApi): void {
   const audience: Audience = {
     board: (key) => requireAccess().boardAudience(key),
     project: (projectId) => requireAccess().projectAudience(projectId),
+    items: (board) => initializedItems?.publishBoard(board),
+    retired: () => initializedItems?.publishRetired(),
   };
 
   const service = new CanvasService(api, audience);
   const access = new CanvasAccess(api, service);
   initializedAccess = access;
+  const items = new CanvasItems(api, access, service);
+  initializedItems = items;
   const media = new MediaService(api);
 
   api.background.service("canvas-media-preparation", {
@@ -485,11 +491,26 @@ export default function plugin(api: PluginApi): void {
 
   const rpcHandlers: ExperimentalPluginRpcHandlersWithContext<typeof rpcContract> = {
     ...project.rpc,
+    "item.get": (input, context) =>
+      items.get(access.resolveActor({ kind: "rpc", context, allowPluginRead: true }), input.itemId),
+    "item.list": (_input, context) => items.list(access.resolveActor({ kind: "rpc", context })),
+    "item.edit": (input, context) =>
+      items.edit(access.resolveActor({ kind: "rpc", context }), input),
+    "item.comment": (input, context) =>
+      items.comment(access.resolveActor({ kind: "rpc", context }), input),
+    "item.access.get": (input, context) =>
+      items.accessGet(
+        access.resolveActor({ kind: "rpc", context }),
+        boardAddressKey(input),
+        input.nodeId,
+      ),
+    "item.access.set": (input, context) =>
+      items.accessSet(access.resolveActor({ kind: "rpc", context }), input),
     "members.prune": ({ userId }) => access.pruneMember(userId),
     "access.viewer": (_input, context) => {
       const { userId, role } = access.resolveActor({ kind: "rpc", context });
 
-      return { userId, role };
+      return { userId, role, membershipGeneration: access.generation(userId) ?? 0 };
     },
     "access.list": (_input, context) => access.list(access.resolveActor({ kind: "rpc", context })),
     "access.get": (input, context) =>
@@ -1177,6 +1198,7 @@ export default function plugin(api: PluginApi): void {
   });
 
   api.http.route("GET", "/asset-info", async (c) => {
+    c.header("Cache-Control", "private, no-store");
     const actor = access.resolveActor({ kind: "http", context: c });
 
     if (!actor) return c.json({ error: "Authentication required" }, 401);
@@ -1188,8 +1210,12 @@ export default function plugin(api: PluginApi): void {
       return c.json({ error: "Asset not found" }, 404);
 
     try {
-      return c.json(await media.prepare(id), 200, {
-        "Cache-Control": "private, max-age=31536000, immutable",
+      const manifest = await media.prepare(id);
+
+      if (!access.canReadAsset(actor, id)) return c.json({ error: "Asset not found" }, 404);
+
+      return c.json(manifest, 200, {
+        "Cache-Control": "private, no-store",
       });
     } catch (error) {
       api.log.warn(
@@ -1205,6 +1231,7 @@ export default function plugin(api: PluginApi): void {
   });
 
   api.http.route("GET", "/asset", (c) => {
+    c.header("Cache-Control", "private, no-store");
     const actor = access.resolveActor({ kind: "http", context: c });
 
     if (!actor) return c.text("Authentication required", 401);
@@ -1227,7 +1254,7 @@ export default function plugin(api: PluginApi): void {
       "Content-Type": metadata.mime,
       "Accept-Ranges": "bytes",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, max-age=31536000, immutable",
+      "Cache-Control": "private, no-store",
       "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
       "Content-Disposition": "inline",
     };

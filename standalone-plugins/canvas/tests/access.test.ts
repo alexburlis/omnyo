@@ -63,9 +63,12 @@ describe("Canvas access", () => {
         expect(access.level(actor, "p")).toBe(expected);
 
         const row = db
-          .prepare<[{ uid: string; onTeam: number }], { level: string }>(readableCanvasSql)
+          .prepare<[{ uid: string; onTeam: number; generation: number }], { level: string }>(
+            readableCanvasSql,
+          )
           .get({
             uid: actor.userId,
+            generation: 0,
             onTeam: Number(team.some((member) => member.userId === actor.userId)),
           });
 
@@ -155,6 +158,34 @@ describe("Canvas access", () => {
     expect(access.get(owner, "p")).toMatchObject({ people: [], peopleCount: 1 });
     expect(db.prepare("SELECT user_id FROM canvas_members").all()).toEqual([]);
   });
+  it.each([
+    [1700000000000, 1700000001, "edit"],
+    [1700000005000, 1700000001, null],
+    [1700000000500, 1700000000, null],
+  ] as const)(
+    "migrates legacy sharing only when its timestamp proves the current membership",
+    (generation, createdAt, expected) => {
+      const { host, db } = setup();
+      host.harness.experimental_setTeamMembers(
+        team.map((member) => ({
+          ...member,
+          membershipGeneration: member.userId === priya.userId ? generation : 0,
+        })),
+      );
+      db.prepare("UPDATE canvas_projects SET visibility='people'").run();
+      db.prepare(
+        "INSERT INTO canvas_members(project_id,user_id,level,created_at) VALUES('p','u_priya','edit',?)",
+      ).run(createdAt);
+      const access = new CanvasAccess(host.api, { resolveBoard: (key) => z.string().parse(key) });
+      expect(access.level(priya, "p")).toBe(expected);
+
+      if (expected)
+        expect(db.prepare("SELECT membership_generation FROM canvas_members").get()).toEqual({
+          membership_generation: generation,
+        });
+    },
+  );
+
   it("keeps private defaults, owner orphan boards and owner-only chat identity", () => {
     const { host, access } = setup();
     expect(access.level(owner, "missing")).toBe("owner");
@@ -191,8 +222,14 @@ describe("Canvas access", () => {
     expect(access.set(owner, { projectId: "p", visibility: "private" }).teamLevel).toBe("view");
     expect(host.harness.realtimeSignals).toHaveLength(2);
 
-    for (const signal of host.harness.realtimeSignals)
-      expect(signal.userIds).toEqual(team.map((member) => member.userId));
+    expect(
+      host.harness.realtimeSignals.find((signal) => signal.channel === "canvas.access.changed")
+        ?.userIds,
+    ).toEqual(team.map((member) => member.userId));
+    expect(
+      host.harness.realtimeSignals.find((signal) => signal.channel === "canvas.project.changed")
+        ?.userIds,
+    ).toEqual(["local-owner"]);
     expect(access.projectAudience("p")).toEqual(["local-owner"]);
   });
   it("refuses plugin and anonymous RPC callers and unidentified agent owners", () => {

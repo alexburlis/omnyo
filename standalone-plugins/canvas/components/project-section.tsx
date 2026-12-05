@@ -8,7 +8,7 @@ import { boundSourceSignature } from "../lib/node-rendering";
 import { BoardLayer, useBoardLayer } from "./board-layer";
 import type { NodeWorkspace } from "./node";
 import { readCachedWorkspace } from "./shared-rpc";
-import { getCachedSources, setCachedSources } from "./canvas-cache";
+import { useCanvasCache } from "./canvas-cache";
 import { sourceRealtimeChannel, type SourceState } from "../source-contract";
 import { z } from "zod";
 import { useCanvasAccessState, useCanvasRpc } from "./access-data";
@@ -69,6 +69,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
   onMoveIsland?(sectionId: string, id: string, position: { x: number; y: number }): void;
 }) {
   const rpc = useCanvasRpc();
+  const cache = useCanvasCache();
   const access = useCanvasAccessState();
   const canMarkSeen = access === null || access.access?.level === "owner";
   const [sectionWorkspace, setSectionWorkspace] = useState(workspace);
@@ -76,7 +77,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
 
   const [sourcesState, setSourcesState] = useState<SectionSourcesState>(() => {
     if (bound !== "") {
-      const cached = getCachedSources(section.id);
+      const cached = cache.sources.get(section.id);
 
       if (cached !== undefined) return { kind: "ready", bound, sources: cached };
     }
@@ -114,7 +115,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     let active = true;
 
     if (!canMarkSeen || !section.originThreadId) {
-      setSectionWorkspace(workspace);
+      setSectionWorkspace({ environmentId: workspace.environmentId, hostId: workspace.hostId });
 
       return;
     }
@@ -134,12 +135,12 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     return () => {
       active = false;
     };
-  }, [rpc, section.originThreadId, workspace, canMarkSeen]);
+  }, [rpc, section.originThreadId, workspace.environmentId, workspace.hostId, canMarkSeen]);
 
   const cachedSourcesHit =
     bound !== "" &&
     sourceRevision === 0 &&
-    getCachedSources(section.id) !== undefined &&
+    cache.sources.get(section.id) !== undefined &&
     sourcesState.kind === "ready" &&
     sourcesState.bound === bound;
 
@@ -162,7 +163,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     void rpc.call("source.list", { board: { sectionId: section.id } }).then(
       (value) => {
         if (active) {
-          setCachedSources(section.id, value.sources);
+          cache.sources.set(section.id, value.sources);
           setSourcesState({ kind: "ready", bound, sources: value.sources });
           setActionError(null);
         }
@@ -185,7 +186,7 @@ export const ProjectSectionLayer = memo(function ProjectSectionLayer({
     return () => {
       active = false;
     };
-  }, [rpc, section.id, board.revision, sourceRevision, bound, cachedSourcesHit]);
+  }, [cache, rpc, section.id, board.revision, sourceRevision, bound, cachedSourcesHit]);
 
   const tilesOnly = detail === "map";
 

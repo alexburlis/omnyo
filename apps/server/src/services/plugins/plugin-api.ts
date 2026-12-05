@@ -23,6 +23,8 @@ import { listServerAccessProviders } from "./plugin-server-access-registry.js";
 import { detachActivePluginToolCallForUserInput } from "./plugin-tool-calls.js";
 import { fillPluginPresentation } from "./plugin-presentation.js";
 import { mkdirSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getTunnelProof, TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { CronExpressionParser } from "cron-parser";
@@ -31,6 +33,7 @@ import {
   getPluginKvValue,
   getHost,
   getThread,
+  getTeamMember,
   listPluginKvKeys,
   listTeamMembers,
   setPluginKvValue,
@@ -94,6 +97,8 @@ import type {
   StandardSchemaV1,
   PluginRpcContract,
   ExperimentalPluginRpcHandlerContext,
+  ExperimentalPluginRpcCallerUser,
+  ExperimentalPluginCallerSurface,
 } from "@omnyo/plugin-sdk";
 import {
   KV_VALUE_MAX_BYTES,
@@ -142,7 +147,6 @@ import type {
 import { requestEnvironmentProviderRecheck } from "./plugin-environment-provider-registry.js";
 import { requestServerAccessRecheck } from "./plugin-server-access-registry.js";
 import {
-  createPluginRpcCallerSdk,
   PLUGIN_RPC_CALLER_HEADER,
   type PluginRpcCallerCredential,
 } from "./plugin-rpc-caller.js";
@@ -156,6 +160,56 @@ import {
   writePluginSettingsUpdate,
 } from "./plugin-settings.js";
 import type { PluginSecretStore } from "./plugin-secrets.js";
+
+export interface PluginSdkCallerContext {
+  readonly user: ExperimentalPluginRpcCallerUser | null;
+  readonly surface: ExperimentalPluginCallerSurface;
+  readonly membershipGeneration: number | null;
+  readonly signal?: AbortSignal;
+}
+
+const sdkCallerContext = new AsyncLocalStorage<PluginSdkCallerContext>();
+
+const activeSdkCallers = new WeakSet<PluginSdkCallerContext>();
+
+export function runWithPluginSdkCaller<T>(
+  context: PluginSdkCallerContext,
+  run: () => T,
+): T;
+export function runWithPluginSdkCaller(
+  context: PluginSdkCallerContext,
+  run: () => unknown,
+): unknown {
+  const caller = Object.freeze({
+    user:
+      context.user === null
+        ? null
+        : Object.freeze({
+            userId: context.user.userId,
+            role: context.user.role,
+          }),
+    surface: context.surface,
+    membershipGeneration: context.membershipGeneration,
+    signal: context.signal,
+  });
+
+  activeSdkCallers.add(caller);
+
+  return sdkCallerContext.run(caller, () => {
+    try {
+      const result = run();
+
+      if (result instanceof Promise)
+        return result.finally(() => activeSdkCallers.delete(caller));
+      activeSdkCallers.delete(caller);
+
+      return result;
+    } catch (error) {
+      activeSdkCallers.delete(caller);
+      throw error;
+    }
+  });
+}
 
 export type {
   PluginApi,
@@ -388,6 +442,11 @@ function createPluginIdentifiedSdk(args: {
   localAuthToken?: string;
   callerToken: string;
   pluginId: string;
+  getCaller(): PluginSdkCallerContext | undefined;
+  issueSdkCaller(
+    user: ExperimentalPluginRpcCallerUser,
+    membershipGeneration: number | null,
+  ): PluginRpcCallerCredential;
 }): OmnyoSdk {
   const timeoutFetch = diagnosticRunningReadFetch(
     createRequestTimeoutFetch({
@@ -397,16 +456,103 @@ function createPluginIdentifiedSdk(args: {
     args.logger,
   );
 
+  const rpcFetch = createRequestTimeoutFetch({ timeoutMs: 5 * 60_000 });
+
   const identified = createNodeOmnyoSdk({
     baseUrl: args.baseUrl,
     ...(args.localAuthToken === undefined
       ? {}
       : { localAuthToken: args.localAuthToken }),
-    fetch: (input, init) => {
+    fetch: async (input, init) => {
       args.assertLive();
+      const caller = args.getCaller();
+
+      const target = new URL(
+        input instanceof Request ? input.url : String(input),
+      );
+
+      const requestFetch = /^\/api\/v1\/plugins\/[^/]+\/rpc\//u.test(
+        target.pathname,
+      )
+        ? rpcFetch
+        : timeoutFetch;
+
       const headers = new Headers(init?.headers);
       headers.set(INBOX_CALLER_PLUGIN_HEADER, args.pluginId);
       headers.set(PLUGIN_RPC_CALLER_HEADER, args.callerToken);
+
+      if (caller !== undefined) {
+        if (caller.user === null) {
+          throw new Error("Plugin SDK requires an authenticated caller");
+        }
+
+        const origin = new URL(args.baseUrl);
+
+        if (
+          target.origin !== origin.origin ||
+          !["http:", "https:"].includes(origin.protocol) ||
+          !["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname) ||
+          target.username !== "" ||
+          target.password !== ""
+        ) {
+          throw new Error(
+            "Caller-scoped SDK requires the server loopback origin",
+          );
+        }
+
+        const proof = getTunnelProof(args.baseUrl);
+
+        if (!proof)
+          throw new Error("Caller-scoped SDK authentication is unavailable");
+
+        for (const name of [...headers.keys()]) {
+          if (
+            name.startsWith("x-omnyo-gate-") ||
+            name === LOCAL_AUTH_TOKEN_HEADER ||
+            name === "authorization" ||
+            name === "cookie"
+          ) {
+            headers.delete(name);
+          }
+        }
+
+        headers.set(TUNNEL_PROOF_HEADER, proof);
+        headers.set("x-omnyo-gate-auth", "session");
+
+        if (caller.user.role !== "owner")
+          headers.set("x-omnyo-gate-user-id", caller.user.userId);
+        headers.set("x-omnyo-gate-user-role", caller.user.role);
+
+        const credential = args.issueSdkCaller(
+          caller.user,
+          caller.membershipGeneration,
+        );
+
+        headers.set(PLUGIN_RPC_CALLER_HEADER, credential.token);
+
+        try {
+          const response = await requestFetch(input, {
+            ...init,
+            headers,
+            redirect: "manual",
+            signal:
+              caller.signal === undefined
+                ? init?.signal
+                : init?.signal
+                  ? AbortSignal.any([caller.signal, init.signal])
+                  : caller.signal,
+          });
+
+          if (response.status >= 300 && response.status < 400) {
+            await response.body?.cancel();
+            throw new Error("Caller-scoped SDK does not follow redirects");
+          }
+
+          return response;
+        } finally {
+          credential.revoke();
+        }
+      }
 
       if (
         args.localAuthToken !== undefined &&
@@ -415,7 +561,10 @@ function createPluginIdentifiedSdk(args: {
         headers.set(LOCAL_AUTH_TOKEN_HEADER, args.localAuthToken);
       }
 
-      return timeoutFetch(input, { ...init, headers });
+      return requestFetch(input, { ...init, headers });
+    },
+    websocket: () => {
+      throw new Error("Plugin SDK WebSocket transport is unavailable");
     },
   });
 
@@ -424,12 +573,20 @@ function createPluginIdentifiedSdk(args: {
     subscribe(input) {
       args.assertLive();
 
+      if (args.getCaller() !== undefined) {
+        throw new Error("Caller-scoped SDK subscriptions are unavailable");
+      }
+
       return args.sdk.subscribe(input);
     },
     experimental_desktopBrowsers: {
       ...identified.experimental_desktopBrowsers,
       subscribe(input) {
         args.assertLive();
+
+        if (args.getCaller() !== undefined) {
+          throw new Error("Caller-scoped SDK subscriptions are unavailable");
+        }
 
         return identified.experimental_desktopBrowsers.subscribe(input);
       },
@@ -440,17 +597,18 @@ function createPluginIdentifiedSdk(args: {
 function wrapSdkForPlugin(
   sdk: OmnyoSdk,
   pluginId: string,
-  rpcCallerSdk: OmnyoSdk,
   assertLive: () => void,
+  forCaller: PluginSdk["forCaller"],
 ): PluginSdk {
   return {
     ...sdk,
+    forCaller,
     plugins: {
       ...sdk.plugins,
       callRpc(args) {
         assertLive();
 
-        return rpcCallerSdk.plugins.callRpc(args);
+        return sdk.plugins.callRpc(args);
       },
     },
     threads: {
@@ -630,6 +788,10 @@ export function createPluginApi(options: {
   getLocalAuthToken?: () => string | undefined;
 
   rpcCaller: PluginRpcCallerCredential;
+  issueSdkCaller(
+    user: ExperimentalPluginRpcCallerUser,
+    membershipGeneration: number | null,
+  ): PluginRpcCallerCredential;
   publishSignal: (
     channel: string,
     payload: unknown,
@@ -715,6 +877,106 @@ export function createPluginApi(options: {
 
   let lifecyclePhase: "pending" | "active" | "invalidated" = "pending";
   let wrappedSdk: PluginSdk | undefined;
+  const sdkDelegations = new Set<PluginRpcCallerCredential>();
+
+  function issueSdkCaller(
+    user: ExperimentalPluginRpcCallerUser,
+    membershipGeneration: number | null,
+  ): PluginRpcCallerCredential {
+    const credential = options.issueSdkCaller(user, membershipGeneration);
+
+    const tracked = {
+      token: credential.token,
+      revoke() {
+        sdkDelegations.delete(tracked);
+        credential.revoke();
+      },
+    };
+
+    sdkDelegations.add(tracked);
+
+    return tracked;
+  }
+
+  function checkedCaller(
+    bound?: PluginSdkCallerContext,
+  ): PluginSdkCallerContext | undefined {
+    const active = sdkCallerContext.getStore();
+
+    if (bound && active !== bound)
+      throw new Error("Caller-scoped SDK requires its active invocation");
+    const caller = bound ?? active;
+
+    if (caller && !activeSdkCallers.has(caller))
+      throw new Error("Caller-scoped SDK invocation has ended");
+    caller?.signal?.throwIfAborted();
+
+    if (!caller || caller.user === null) return caller;
+
+    if (caller.user.role === "owner") {
+      if (caller.user.userId !== "local-owner")
+        throw new Error("Invalid SDK owner identity");
+
+      return caller;
+    }
+
+    const member = getTeamMember(db, caller.user.userId);
+
+    if (
+      !member ||
+      member.role !== caller.user.role ||
+      caller.membershipGeneration !== member.membershipGeneration
+    ) {
+      throw new Error("Caller-scoped SDK membership is no longer active");
+    }
+
+    return caller;
+  }
+
+  function makeSdk(bound?: PluginSdkCallerContext): PluginSdk {
+    const sdk = getSdk();
+    const baseUrl = getLoopbackBaseUrl();
+    const localAuthToken = getLocalAuthToken?.();
+
+    if (!sdk || baseUrl === undefined) {
+      throw new Error(
+        "api.sdk is not available until the server is listening — " +
+          "use it inside handlers, services, or timers, not at factory load time",
+      );
+    }
+
+    return wrapSdkForPlugin(
+      createPluginIdentifiedSdk({
+        assertLive,
+        sdk,
+        baseUrl,
+        ...(localAuthToken === undefined ? {} : { localAuthToken }),
+        pluginId,
+        callerToken: rpcCaller.token,
+        db,
+        logger,
+        getCaller: () => checkedCaller(bound),
+        issueSdkCaller,
+      }),
+      pluginId,
+      assertLive,
+      (user) => {
+        assertLive();
+        const caller = checkedCaller(bound);
+
+        if (
+          !caller?.user ||
+          caller.user.userId !== user.userId ||
+          caller.user.role !== user.role
+        ) {
+          throw new Error("forCaller requires the active authenticated caller");
+        }
+
+        return makeSdk(caller);
+      },
+    );
+  }
+
   let pendingNeedsConfiguration: string | null = null;
   const pendingAgentToolProblems: string[] = [];
   const pendingSharedPorts = new Map<string, readonly number[]>();
@@ -1327,6 +1589,19 @@ export function createPluginApi(options: {
             throw new Error(`host rpc method "${method}" requires a host id`);
           }
 
+          const caller = checkedCaller();
+
+          if (
+            caller !== undefined &&
+            (caller.user === null ||
+              getHost(db, callOptions.hostId)?.ownerUserId !==
+                caller.user.userId)
+          ) {
+            throw new Error(
+              "Plugin host RPC requires the authenticated host owner",
+            );
+          }
+
           return callPluginHost({
             contract,
             method,
@@ -1728,6 +2003,7 @@ export function createPluginApi(options: {
 
         return listTeamMembers(options.db).map((row) => ({
           userId: row.userId,
+          membershipGeneration: row.membershipGeneration,
           role: row.role,
           displayName: row.displayName,
           handle: row.handle,
@@ -1744,36 +2020,10 @@ export function createPluginApi(options: {
     experimental_aiServices,
     get sdk(): PluginSdk {
       assertLive();
-      const sdk = getSdk();
-      const loopbackBaseUrl = getLoopbackBaseUrl();
-      const localAuthToken = getLocalAuthToken?.();
+      const caller = sdkCallerContext.getStore();
 
-      if (!sdk || loopbackBaseUrl === undefined) {
-        throw new Error(
-          "api.sdk is not available until the server is listening — " +
-            "use it inside handlers, services, or timers, not at factory load time",
-        );
-      }
-
-      wrappedSdk ??= wrapSdkForPlugin(
-        createPluginIdentifiedSdk({
-          assertLive,
-          sdk,
-          baseUrl: loopbackBaseUrl,
-          ...(localAuthToken === undefined ? {} : { localAuthToken }),
-          pluginId,
-          callerToken: rpcCaller.token,
-          db: options.db,
-          logger: options.logger,
-        }),
-        pluginId,
-        createPluginRpcCallerSdk({
-          baseUrl: loopbackBaseUrl,
-          token: rpcCaller.token,
-          ...(localAuthToken === undefined ? {} : { localAuthToken }),
-        }),
-        assertLive,
-      );
+      if (caller !== undefined) return makeSdk(checkedCaller(caller));
+      wrappedSdk ??= makeSdk();
 
       return wrappedSdk;
     },
@@ -1877,6 +2127,8 @@ export function createPluginApi(options: {
       pendingAgentToolProblems.length = 0;
       pendingSharedPorts.clear();
       rpcCaller.revoke();
+
+      for (const delegation of sdkDelegations) delegation.revoke();
     },
   };
 }

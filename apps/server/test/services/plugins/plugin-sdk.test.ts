@@ -10,6 +10,7 @@ import {
   getThread,
   insertThreadPluginMetadata,
   migrate,
+  upsertTeamMember,
   type DbConnection,
 } from "@omnyo/db";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
@@ -22,6 +23,7 @@ import {
 } from "../../../src/services/plugins/plugin-service.js";
 import {
   PluginContextStaleError,
+  runWithPluginSdkCaller,
   type PluginApi,
 } from "../../../src/services/plugins/plugin-api.js";
 import {
@@ -53,12 +55,19 @@ import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 import { LOCAL_OWNER_USER_ID } from "../../../src/request-context.js";
+import { registerTunnelProof } from "@omnyo/tunnel-client";
+import { PLUGIN_RPC_CALLER_HEADER } from "../../../src/services/plugins/plugin-rpc-caller.js";
 
 const logger = testLogger as unknown as Logger;
 
 async function writePlugin(
   dir: string,
-  options: { name: string; serverSource: string; hostSource?: string },
+  options: {
+    name: string;
+    serverSource: string;
+    hostSource?: string;
+    multiUser?: boolean;
+  },
 ): Promise<string> {
   const rootDir = join(dir, options.name);
   await mkdir(rootDir, { recursive: true });
@@ -72,6 +81,7 @@ async function writePlugin(
         description: "Plugin SDK fixture.",
         branding: { icon: "Zap" },
         server: "./server.ts",
+        ...(options.multiUser ? { multiUser: true } : {}),
         ...(options.hostSource === undefined ? {} : { host: "./host.ts" }),
       },
     }),
@@ -279,6 +289,235 @@ describe("plugin api.sdk bind gate", () => {
     service.bindSdk({ baseUrl: "http://127.0.0.1:9" });
     expect(typeof api.sdk.threads.fork).toBe("function");
     expect(typeof api.sdk.threads.spawn).toBe("function");
+  });
+
+  async function scopedApi() {
+    const rootDir = await writePlugin(workDir, {
+      name: "omnyo-plugin-caller-scope",
+      serverSource: `export default function plugin() {}`,
+      multiUser: true,
+    });
+
+    await service.installPath(rootDir);
+    service.bindSdk({ baseUrl: "http://127.0.0.1:9" });
+
+    return requireApi(service, "caller-scope");
+  }
+
+  const memberCaller = { userId: "sdk-member", role: "member" } as const;
+
+  function memberScope() {
+    upsertTeamMember(db, {
+      ...memberCaller,
+      membershipGeneration: 7,
+      displayName: "SDK member",
+      handle: "sdk-member",
+    });
+
+    return {
+      user: memberCaller,
+      surface: "app" as const,
+      membershipGeneration: 7,
+    };
+  }
+
+  it("binds implicit and explicit SDK calls across concurrent async handlers without retaining credentials", async () => {
+    const api = await scopedApi();
+    const member = memberScope();
+    const admin = { userId: "sdk-admin", role: "admin" } as const;
+    upsertTeamMember(db, {
+      ...admin,
+      membershipGeneration: 3,
+      displayName: "SDK admin",
+      handle: "sdk-admin",
+    });
+    const headers: Headers[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const requestHeaders = new Headers(init?.headers);
+      headers.push(requestHeaders);
+      expect(init?.redirect).toBe("manual");
+      expect(requestHeaders.has("x-omnyo-local-auth")).toBe(false);
+      expect(requestHeaders.has("x-omnyo-gate-caller-surface")).toBe(false);
+      expect(
+        service.resolveRpcCaller(
+          requestHeaders.get(PLUGIN_RPC_CALLER_HEADER) ?? undefined,
+        ).ok,
+      ).toBe(true);
+
+      return Response.json({ ok: true });
+    });
+
+    const unregister = registerTunnelProof(
+      "http://127.0.0.1:9",
+      "sdk-test-proof",
+    );
+
+    try {
+      await Promise.all([
+        runWithPluginSdkCaller(member, async () => {
+          const scoped = api.sdk.forCaller(memberCaller);
+          await Promise.resolve();
+          await scoped.projects.list();
+          await api.sdk.projects.list();
+        }),
+        runWithPluginSdkCaller(
+          { user: admin, surface: "cli", membershipGeneration: 3 },
+          async () => {
+            await Promise.resolve();
+            await api.sdk.forCaller(admin).projects.list();
+          },
+        ),
+      ]);
+      expect(
+        headers
+          .map((h) => [
+            h.get("x-omnyo-gate-user-id"),
+            h.get("x-omnyo-gate-user-role"),
+          ])
+          .sort(),
+      ).toEqual([
+        ["sdk-admin", "admin"],
+        ["sdk-member", "member"],
+        ["sdk-member", "member"],
+      ]);
+
+      for (const h of headers)
+        expect(
+          service.resolveRpcCaller(h.get(PLUGIN_RPC_CALLER_HEADER) ?? undefined)
+            .ok,
+        ).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("rejects forged callers, missing callers and retained handles outside their original invocation", async () => {
+    const api = await scopedApi();
+    const scope = memberScope();
+    expect(() => api.sdk.forCaller(memberCaller)).toThrow(
+      /active authenticated caller/,
+    );
+
+    const scoped = runWithPluginSdkCaller(scope, () => {
+      expect(() =>
+        api.sdk.forCaller({ userId: "local-owner", role: "owner" }),
+      ).toThrow(/active authenticated caller/);
+
+      return api.sdk.forCaller(memberCaller);
+    });
+
+    await expect(scoped.projects.list()).rejects.toThrow(/active invocation/);
+    await runWithPluginSdkCaller(scope, async () => {
+      await expect(scoped.projects.list()).rejects.toThrow(/active invocation/);
+    });
+    await runWithPluginSdkCaller(
+      { user: null, surface: "plugin", membershipGeneration: null },
+      async () => {
+        await expect(api.sdk.projects.list()).rejects.toThrow(
+          /authenticated caller/,
+        );
+      },
+    );
+  });
+
+  it("rejects a membership generation changed before the first delegated request", async () => {
+    const api = await scopedApi();
+    const scope = memberScope();
+    await runWithPluginSdkCaller(scope, async () => {
+      const sdk = api.sdk;
+      upsertTeamMember(db, {
+        ...memberCaller,
+        membershipGeneration: 8,
+        displayName: "Rejoined",
+        handle: "sdk-member",
+      });
+      await expect(sdk.projects.list()).rejects.toThrow(
+        /membership is no longer active/,
+      );
+    });
+  });
+
+  it("invalidates a delegated credential if membership changes before server admission", async () => {
+    const api = await scopedApi();
+    const scope = memberScope();
+
+    const unregister = registerTunnelProof(
+      "http://127.0.0.1:9",
+      "sdk-test-proof",
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const token =
+        new Headers(init?.headers).get(PLUGIN_RPC_CALLER_HEADER) ?? undefined;
+
+      expect(service.resolveRpcCaller(token).ok).toBe(true);
+      upsertTeamMember(db, {
+        ...memberCaller,
+        membershipGeneration: 8,
+        displayName: "Rejoined",
+        handle: "sdk-member",
+      });
+      expect(service.resolveRpcCaller(token).ok).toBe(false);
+
+      return Response.json({ ok: true });
+    });
+
+    try {
+      await runWithPluginSdkCaller(scope, () => api.sdk.projects.list());
+    } finally {
+      unregister();
+    }
+  });
+
+  it("refuses direct host RPC outside the caller's host ownership", async () => {
+    const api = await scopedApi();
+    await runWithPluginSdkCaller(memberScope(), async () => {
+      const client = api.hosts.experimental_client({
+        contract: { ping: { input: z.null(), output: z.unknown() } },
+      });
+
+      await expect(
+        client.call("ping", null, { hostId: "other-owner-host" }),
+      ).rejects.toThrow(/authenticated host owner/);
+      expect(callPluginHost).not.toHaveBeenCalled();
+    });
+  });
+
+  it("fails closed without proof, on redirects, and for scoped subscriptions", async () => {
+    const api = await scopedApi();
+    const scope = memberScope();
+
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://example.test/" },
+      }),
+    );
+
+    await runWithPluginSdkCaller(scope, async () => {
+      await expect(api.sdk.projects.list()).rejects.toThrow(
+        /authentication is unavailable/,
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      expect(() => api.sdk.subscribe({ onMessage() {} } as never)).toThrow(
+        /subscriptions are unavailable/,
+      );
+
+      const unregister = registerTunnelProof(
+        "http://127.0.0.1:9",
+        "sdk-test-proof",
+      );
+
+      try {
+        await expect(api.sdk.projects.list()).rejects.toThrow(
+          /does not follow redirects/,
+        );
+      } finally {
+        unregister();
+      }
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("rejects unsafe plugin metadata before transport serialization", async () => {
@@ -809,6 +1048,106 @@ import { deriveLocalSessionCookieValue, deriveLocalCliAuthToken, LOCAL_AUTH_COOK
 });
 
 describe("plugin api.sdk against a running server", () => {
+  it("keeps the authenticated member on nested plugin RPC and private core reads", async () => {
+    const server = await startTestServer();
+    const workDir = await mkdtemp(join(tmpdir(), "omnyo-plugin-scoped-live-"));
+
+    try {
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+      const { host } = seedHostSession(server.deps, { id: "sdk-private-host" });
+
+      const { project } = seedProjectWithSource(server.deps, {
+        hostId: host.id,
+      });
+
+      const member = { userId: "sdk-live-member", role: "member" } as const;
+      upsertTeamMember(server.db, {
+        ...member,
+        membershipGeneration: 4,
+        displayName: "SDK member",
+        handle: "sdk-live-member",
+      });
+      await server.pluginService.installPath(
+        await writePlugin(workDir, {
+          name: "omnyo-plugin-scoped-live",
+          serverSource: `export default function plugin() {}`,
+          multiUser: true,
+        }),
+      );
+      const api = requireApi(server.pluginService, "scoped-live");
+      api.rpc.register(
+        {
+          identity: { input: z.null(), output: z.unknown() },
+          nested: { input: z.null(), output: z.unknown() },
+          private: { input: z.null(), output: z.unknown() },
+        },
+        {
+          identity: (_input, context) => ({
+            user: context.experimental_callerUser,
+            surface: context.callerSurface,
+          }),
+          nested: (_input, context) => {
+            if (!context.experimental_callerUser) throw new Error("No caller");
+
+            return api.sdk
+              .forCaller(context.experimental_callerUser)
+              .plugins.callRpc({
+                pluginId: "scoped-live",
+                method: "identity",
+                input: null,
+                outputSchema: z.unknown(),
+              });
+          },
+          private: () => api.sdk.projects.get({ projectId: project.id }),
+        },
+      );
+
+      async function invoke(method: string) {
+        const route = server.pluginService.getRpcHandler("scoped-live", method);
+
+        if (route.outcome !== "found") throw new Error("Missing handler");
+
+        return server.pluginService.invokeRpcHandler(
+          route.owner,
+          method,
+          route.value,
+          null,
+          { kind: "client" },
+          null,
+          member,
+          "app",
+        );
+      }
+
+      expect(await invoke("nested")).toEqual({
+        ok: true,
+        result: { user: member, surface: "plugin" },
+      });
+      expect(await invoke("private")).toEqual({
+        ok: false,
+        error: {
+          code: "handler_error",
+          message: "HTTP 404: Project not found",
+        },
+      });
+      await expect(
+        api.sdk.projects.get({ projectId: project.id }),
+      ).resolves.toMatchObject({ id: project.id });
+      await expect(
+        api.sdk.plugins.callRpc({
+          pluginId: "scoped-live",
+          method: "identity",
+          input: null,
+          outputSchema: z.unknown(),
+        }),
+      ).resolves.toEqual({ user: null, surface: "plugin" });
+    } finally {
+      await server.pluginService.stop();
+      await rm(workDir, { recursive: true, force: true });
+      await server.close();
+    }
+  });
+
   it("returns the server-side Standard Schema output after the host JSON wire", async () => {
     const server = await startTestServer();
 

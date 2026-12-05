@@ -1,3 +1,4 @@
+import { itemRpc } from "./lib/item-contract";
 import type { rpcContract } from "./contract";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -36,6 +37,13 @@ const fields = {
 
 export const canvasAccessSchema = z.object({
   ...fields,
+  viewer: z
+    .object({
+      userId: z.string(),
+      role: z.enum(["owner", "admin", "member"]),
+      membershipGeneration: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   people: z.array(accessPersonSchema),
   roster: z.array(rosterPersonSchema).nullable(),
 });
@@ -55,13 +63,18 @@ export const accessSetSchema = z
   .strict();
 
 export const accessRpc = defineRpcContract({
+  ...itemRpc,
   "members.prune": {
     input: z.object({ userId: z.string().min(1) }),
     output: z.object({ ok: z.literal(true) }),
   },
   "access.viewer": {
     input: z.object({}),
-    output: z.object({ userId: z.string(), role: z.enum(["owner", "admin", "member"]) }),
+    output: z.object({
+      userId: z.string(),
+      role: z.enum(["owner", "admin", "member"]),
+      membershipGeneration: z.number().int().nonnegative().optional(),
+    }),
   },
   "access.list": { input: z.object({}), output: z.array(accessListEntrySchema) },
   "access.get": { input: z.object({ projectId: z.string().min(1) }), output: canvasAccessSchema },
@@ -82,9 +95,15 @@ export type AccessRule =
   | { kind: "read" | "write" | "canvasOwner"; target: "project" | "board" }
   | { kind: "replay"; target: "project" }
   | { kind: "workspaceOwner"; target: "board" }
-  | { kind: "ownerChat" | "filter" | "signedIn" | "sharing" | "coreTeam" };
+  | { kind: "ownerChat" | "filter" | "signedIn" | "sharing" | "coreTeam" | "item" | "itemSharing" };
 
 export const rpcAccess = {
+  "item.get": { kind: "item" },
+  "item.list": { kind: "item" },
+  "item.edit": { kind: "item" },
+  "item.comment": { kind: "item" },
+  "item.access.get": { kind: "itemSharing" },
+  "item.access.set": { kind: "itemSharing" },
   "members.prune": { kind: "coreTeam" },
   "project.get": { kind: "read", target: "project" },
   "project.journal": { kind: "read", target: "project" },

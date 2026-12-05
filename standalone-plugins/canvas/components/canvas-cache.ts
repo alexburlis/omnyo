@@ -1,65 +1,97 @@
-import { useEffect } from "react";
+import { createContext, createElement, useContext, useState, type ReactNode } from "react";
 import type { useRpc } from "@omnyo/plugin-sdk/app";
 import type { Board, CanvasRpcContract } from "../contract";
-import type { ProjectCanvas } from "../project-contract";
+import type { MediaManifest } from "../media-contract";
 import type { SourceState } from "../source-contract";
-import { seedMediaManifest } from "./media";
+import { supportsCanvas2d } from "./grid-canvas";
 
 export type CanvasRpcClient = ReturnType<typeof useRpc<CanvasRpcContract>>;
 
-const projectCache = new Map<string, ProjectCanvas>();
+export function createCanvasCache() {
+  return {
+    boards: new Map<string, Board>(),
+    sources: new Map<string, readonly SourceState[]>(),
+    manifests: new Map<string, Promise<MediaManifest>>(),
+    resolvedManifests: new Map<string, MediaManifest>(),
+    warmedImages: new Set<string>(),
+  };
+}
 
-const boardCache = new Map<string, Board>();
+export type CanvasCache = ReturnType<typeof createCanvasCache>;
 
-const sourcesCache = new Map<string, readonly SourceState[]>();
+export const CanvasCacheContext = createContext<CanvasCache | null>(null);
+
+export function CanvasCacheBoundary({ children }: { children: ReactNode }) {
+  const [cache] = useState(createCanvasCache);
+
+  return createElement(CanvasCacheContext.Provider, { value: cache }, children);
+}
+
+export function useCanvasCache() {
+  const shared = useContext(CanvasCacheContext);
+  const [local] = useState(() => shared ?? createCanvasCache());
+
+  return shared ?? local;
+}
 
 const batchUnsupported = new WeakSet<CanvasRpcClient>();
 
-let anchorCount = 0;
+export function rememberResolvedManifest(
+  { resolvedManifests }: CanvasCache,
+  url: string,
+  manifest: MediaManifest,
+) {
+  if (resolvedManifests.has(url)) resolvedManifests.delete(url);
+  resolvedManifests.set(url, manifest);
 
-export function useCanvasCacheAnchor(): void {
-  useEffect(() => {
-    anchorCount += 1;
+  while (resolvedManifests.size > 256) {
+    const oldest = resolvedManifests.keys().next().value;
 
-    return () => {
-      anchorCount = Math.max(0, anchorCount - 1);
-
-      if (anchorCount === 0) {
-        projectCache.clear();
-        boardCache.clear();
-        sourcesCache.clear();
-      }
-    };
-  }, []);
+    if (oldest === undefined) break;
+    resolvedManifests.delete(oldest);
+  }
 }
 
-export function getCachedProject(projectId: string): ProjectCanvas | undefined {
-  return projectCache.get(projectId);
+function warmDecodeImage({ warmedImages }: CanvasCache, url: string): void {
+  if (!supportsCanvas2d() || typeof Image === "undefined" || warmedImages.has(url)) return;
+  warmedImages.add(url);
+
+  if (warmedImages.size > 256) {
+    const oldest = warmedImages.values().next().value;
+
+    if (oldest !== undefined) warmedImages.delete(oldest);
+  }
+
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
 }
 
-export function setCachedProject(projectId: string, project: ProjectCanvas): void {
-  projectCache.set(projectId, project);
-}
+export function seedMediaManifest(cache: CanvasCache, url: string, manifest: MediaManifest): void {
+  const { manifests } = cache;
+  rememberResolvedManifest(cache, url, manifest);
 
-export function getCachedBoard(sectionId: string): Board | undefined {
-  return boardCache.get(sectionId);
-}
+  if (!manifests.has(url)) {
+    manifests.set(url, Promise.resolve(manifest));
 
-export function setCachedBoard(sectionId: string, board: Board): void {
-  boardCache.set(sectionId, board);
-}
+    while (manifests.size > 128) {
+      const oldest = manifests.keys().next().value;
 
-export function getCachedSources(sectionId: string): readonly SourceState[] | undefined {
-  return sourcesCache.get(sectionId);
-}
+      if (oldest === undefined) break;
+      manifests.delete(oldest);
+    }
+  }
 
-export function setCachedSources(sectionId: string, sources: readonly SourceState[]): void {
-  sourcesCache.set(sectionId, sources);
+  const preview =
+    manifest.variants.find((variant) => variant.width >= 1280) ?? manifest.variants[0];
+
+  warmDecodeImage(cache, preview?.url ?? manifest.originalUrl);
 }
 
 const BATCH_CHUNK_SIZE = 32;
 
 export async function fetchBoardsBatch(
+  cache: CanvasCache,
   rpc: CanvasRpcClient,
   sectionIds: readonly string[],
   pluginId: string,
@@ -82,6 +114,7 @@ export async function fetchBoardsBatch(
 
         for (const item of response.media) {
           seedMediaManifest(
+            cache,
             `/api/v1/plugins/${pluginId}/http/asset-info?id=${item.assetId}`,
             item.manifest,
           );
@@ -89,12 +122,13 @@ export async function fetchBoardsBatch(
 
         for (const entry of response.entries) {
           if (entry.board !== null) {
-            boardCache.set(entry.key, entry.board);
+            cache.boards.set(entry.key, entry.board);
 
-            if (entry.sources !== undefined) sourcesCache.set(entry.key, entry.sources);
+            if (entry.sources !== undefined) cache.sources.set(entry.key, entry.sources);
+            else cache.sources.delete(entry.key);
           } else {
-            boardCache.delete(entry.key);
-            sourcesCache.delete(entry.key);
+            cache.boards.delete(entry.key);
+            cache.sources.delete(entry.key);
           }
 
           results.set(entry.key, entry.board);
@@ -120,8 +154,8 @@ export async function fetchBoardsBatch(
     );
 
     for (const entry of fallback) {
-      if (entry.board !== null) boardCache.set(entry.sectionId, entry.board);
-      else boardCache.delete(entry.sectionId);
+      if (entry.board !== null) cache.boards.set(entry.sectionId, entry.board);
+      else cache.boards.delete(entry.sectionId);
 
       results.set(entry.sectionId, entry.board);
     }

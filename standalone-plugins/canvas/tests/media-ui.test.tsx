@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { CanvasCacheContext, createCanvasCache } from "../components/canvas-cache";
 import { ResponsiveMedia } from "../components/media";
 import type { MediaManifest } from "../media-contract";
 
@@ -57,23 +58,39 @@ function pending<Value>() {
   return { promise, resolve };
 }
 
-it("shares pending and completed image metadata across panel reopenings", async () => {
+it("shares pending and completed image metadata across panel reopenings within the same access scope", async () => {
   const assetId = "a".repeat(64);
   const result = pending<Response>();
   const fetch = vi.fn(() => result.promise);
   vi.stubGlobal("fetch", fetch);
   const props = { assetId, title: "Combat capture", zoom: 1 };
-  const first = renderSlot({ component: ResponsiveMedia }, props, { pluginId: "canvas" });
+  const cache = createCanvasCache();
+
+  const ScopedImage = () => (
+    <CanvasCacheContext.Provider value={cache}>
+      <ResponsiveMedia {...props} />
+    </CanvasCacheContext.Provider>
+  );
+
+  const first = renderSlot({ component: ScopedImage }, props, { pluginId: "canvas" });
   expect(screen.getByLabelText("Loading image")).toBeTruthy();
   first.unmount();
-  const second = renderSlot({ component: ResponsiveMedia }, props, { pluginId: "canvas" });
+  const second = renderSlot({ component: ScopedImage }, props, { pluginId: "canvas" });
   expect(fetch).toHaveBeenCalledTimes(1);
   await act(async () => result.resolve(response(assetId)));
   expect(await screen.findByRole("img", { name: props.title })).toBeTruthy();
   second.unmount();
-  renderSlot({ component: ResponsiveMedia }, props, { pluginId: "canvas" });
+  const reopened = renderSlot({ component: ScopedImage }, props, { pluginId: "canvas" });
   expect(await screen.findByRole("img", { name: props.title })).toBeTruthy();
   expect(fetch).toHaveBeenCalledTimes(1);
+  reopened.unmount();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 404 })),
+  );
+  renderSlot({ component: ResponsiveMedia }, props, { pluginId: "canvas" });
+  expect(screen.queryByRole("img", { name: props.title })).toBeNull();
+  expect(await screen.findByRole("alert")).toBeTruthy();
 });
 
 it("offers responsive lossless sizes while keeping the exact original as the open target", async () => {

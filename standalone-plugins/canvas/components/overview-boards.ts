@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { experimental_usePluginId, useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import { realtimeChannel, realtimePayloadSchema, type CanvasRpcContract } from "../contract";
-import { fetchBoardsBatch, getCachedBoard, setCachedBoard } from "./canvas-cache";
+import { fetchBoardsBatch, useCanvasCache } from "./canvas-cache";
 import type { OverviewBoard } from "./overview-layout";
 
 type SectionRequestState =
@@ -10,13 +10,14 @@ type SectionRequestState =
 
 export function useOverviewBoards(sectionIds: readonly string[]) {
   const rpc = useRpc<CanvasRpcContract>();
+  const cache = useCanvasCache();
   const pluginId = experimental_usePluginId();
 
   const [boards, setBoards] = useState<ReadonlyMap<string, OverviewBoard>>(() => {
     const initial = new Map<string, OverviewBoard>();
 
     for (const id of sectionIds) {
-      const cached = getCachedBoard(id);
+      const cached = cache.boards.get(id);
 
       if (cached !== undefined) initial.set(id, { kind: "ready", board: cached });
     }
@@ -54,7 +55,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
         .call("board.get", { board: { sectionId } })
         .then(({ board }) => {
           if (board === null) throw new Error("Section board is unavailable");
-          setCachedBoard(sectionId, board);
+          cache.boards.set(sectionId, board);
 
           return { kind: "ready", board } satisfies OverviewBoard;
         })
@@ -92,7 +93,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
 
       return promise;
     },
-    [rpc],
+    [cache, rpc],
   );
 
   const load = useCallback((sectionId: string) => loadSection(sectionId, false), [loadSection]);
@@ -111,7 +112,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
           continue;
         }
 
-        const cached = getCachedBoard(id);
+        const cached = cache.boards.get(id);
 
         if (cached !== undefined) active.set(id, { kind: "ready", board: cached });
       }
@@ -127,7 +128,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
     for (const id of sectionIds) {
       const existing = boardsRef.current.get(id);
 
-      if (existing === undefined && !requests.current.has(id) && getCachedBoard(id) === undefined)
+      if (existing === undefined && !requests.current.has(id) && cache.boards.get(id) === undefined)
         missingIds.push(id);
     }
 
@@ -140,7 +141,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
 
         if (activeChunk.length === 0) continue;
 
-        const chunkPromise = fetchBoardsBatch(rpc, activeChunk, pluginId)
+        const chunkPromise = fetchBoardsBatch(cache, rpc, activeChunk, pluginId)
           .then((batchResult) => {
             if (!mountedRef.current) return;
 
@@ -209,7 +210,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
     return () => {
       stopped = true;
     };
-  }, [sectionIds, rpc, pluginId]);
+  }, [cache, sectionIds, rpc, pluginId]);
 
   useRealtime(realtimeChannel, (payload) => {
     const event = realtimePayloadSchema.safeParse(payload);

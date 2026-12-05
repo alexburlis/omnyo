@@ -24,6 +24,7 @@ import {
   MAX_UPLOAD_CHUNK_BYTES,
 } from "../contract";
 import { prepareCached } from "./stmt-cache";
+import { currentTeamMembers, reconcileMembershipAccess } from "./membership";
 
 const DOWNLOAD_PATH = "/attachments/download";
 
@@ -652,27 +653,26 @@ export async function sweepExpiredUploads(args: {
 
   const expired = args.db
     .prepare<[number], AttachmentRow>(
-      `SELECT * FROM attachments WHERE status IN ('uploading', 'staged') AND created_at < ?`,
+      `SELECT * FROM attachments WHERE created_at < ?
+       AND (status IN ('uploading', 'staged') OR (status = 'deleted' AND blob_path != ''))`,
     )
     .all(cutoff);
 
   for (const row of expired) {
     const tmpPath = pathInside(args.dataDir, join("tmp", row.id));
-    await rm(tmpPath, { force: true }).catch(() => undefined);
+    await rm(tmpPath, { force: true });
 
     if (row.blob_path.length > 0) {
       const blobFull = pathInside(args.dataDir, row.blob_path);
-      await rm(dirname(blobFull), { recursive: true, force: true }).catch(
-        () => undefined,
-      );
+      await rm(dirname(blobFull), { recursive: true, force: true });
     }
 
     const thumbDir = pathInside(args.dataDir, join("thumbnails", row.id));
-    await rm(thumbDir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(thumbDir, { recursive: true, force: true });
 
     prepareCached<[string], unknown>(
       args.db,
-      `UPDATE attachments SET status = 'deleted' WHERE id = ?`,
+      `UPDATE attachments SET status = 'deleted', blob_path = '' WHERE id = ?`,
     ).run(row.id);
   }
 
@@ -823,6 +823,8 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Authentication required" }, 401);
       }
 
+      reconcileMembershipAccess(db, currentTeamMembers(api));
+
       const channelId =
         context.req.header("x-channel-id")?.trim() ??
         context.req.query("channelId")?.trim() ??
@@ -882,8 +884,7 @@ export function registerTeamChatAttachments(
           reader.releaseLock();
         }
 
-        bytes =
-          chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+        bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
       } else {
         bytes = new Uint8Array(await context.req.raw.arrayBuffer());
 
@@ -974,6 +975,8 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Authentication required" }, 401);
       }
 
+      reconcileMembershipAccess(db, currentTeamMembers(api));
+
       const parsed = uploadInitSchema.safeParse(
         await context.req.json().catch(() => null),
       );
@@ -1040,6 +1043,8 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Authentication required" }, 401);
       }
 
+      reconcileMembershipAccess(db, currentTeamMembers(api));
+
       const attachmentId =
         context.req.header("x-attachment-id")?.trim() ??
         context.req.query("attachmentId")?.trim() ??
@@ -1054,7 +1059,11 @@ export function registerTeamChatAttachments(
         `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
       ).get(attachmentId);
 
-      if (!row || row.uploader_user_id !== caller.userId) {
+      if (
+        !row ||
+        row.uploader_user_id !== caller.userId ||
+        !isChannelMember(db, row.channel_id, caller.userId)
+      ) {
         return context.json({ error: "Attachment not found" }, 404);
       }
 
@@ -1159,6 +1168,8 @@ export function registerTeamChatAttachments(
         return context.json({ error: "Authentication required" }, 401);
       }
 
+      reconcileMembershipAccess(db, currentTeamMembers(api));
+
       const parsed = uploadCompleteSchema.safeParse(
         await context.req.json().catch(() => null),
       );
@@ -1172,7 +1183,11 @@ export function registerTeamChatAttachments(
         `SELECT * FROM attachments WHERE id = ? LIMIT 1`,
       ).get(parsed.data.attachmentId);
 
-      if (!row || row.uploader_user_id !== caller.userId) {
+      if (
+        !row ||
+        row.uploader_user_id !== caller.userId ||
+        !isChannelMember(db, row.channel_id, caller.userId)
+      ) {
         return context.json({ error: "Attachment not found" }, 404);
       }
 
@@ -1266,6 +1281,8 @@ export function registerTeamChatAttachments(
       if (!caller) {
         return context.json({ error: "Authentication required" }, 401);
       }
+
+      reconcileMembershipAccess(db, currentTeamMembers(api));
 
       const attachmentId = context.req.query("id")?.trim() ?? "";
 

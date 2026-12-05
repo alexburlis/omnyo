@@ -85,6 +85,7 @@ describe("Canvas realtime audiences", () => {
       const threadOwner = (id: string) =>
         f.host.api.experimental_team?.getThreadOwnerUserId(id) ?? null;
 
+      const beforeArchive = f.host.harness.realtimeSignals.length;
       f.projects.reconcile([], 1000, threadOwner);
       f.projects.reconcile([], 1000 + 30 * 24 * 60 * 60 * 1000, threadOwner);
       expect(f.host.harness.realtimeSignals.length).toBeGreaterThan(5);
@@ -97,8 +98,19 @@ describe("Canvas realtime audiences", () => {
         ]),
       );
 
-      for (const signal of f.host.harness.realtimeSignals)
+      for (const signal of f.host.harness.realtimeSignals.slice(0, beforeArchive))
         expect(signal.userIds).toEqual([...expected]);
+      const removalSignals = f.host.harness.realtimeSignals.slice(beforeArchive);
+
+      for (const signal of removalSignals) {
+        if (signal.channel === "canvas.access.changed") {
+          expect(signal.userIds).toEqual(expected.filter((id) => id !== "local-owner"));
+          expect(signal.payload).toEqual({ projectId: "p" });
+        } else {
+          expect(signal.userIds).toEqual(["local-owner"]);
+        }
+      }
+
       expect(
         f.host.api.storage
           .database()
@@ -132,8 +144,17 @@ describe("Canvas realtime audiences", () => {
     const narrowed = f.host.harness.realtimeSignals.slice(before);
     expect(narrowed).toHaveLength(2);
 
-    for (const signal of narrowed)
-      expect(signal.userIds).toEqual(["local-owner", "u_priya", "u_sam"]);
+    expect(narrowed).toEqual([
+      expect.objectContaining({
+        channel: "canvas.access.changed",
+        payload: { projectId: "p" },
+        userIds: ["local-owner", "u_priya", "u_sam"],
+      }),
+      expect.objectContaining({
+        channel: "canvas.project.changed",
+        userIds: ["local-owner"],
+      }),
+    ]);
     expect(f.access.projectAudience("p")).toEqual(["local-owner"]);
   });
   it("uses the resolved audience for adopted and returned board notifications", async () => {

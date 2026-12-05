@@ -180,6 +180,34 @@ describe("Work actor resolution", () => {
     }
   });
 
+  it("rejects a removed chat owner and applies only current ownership after rejoining", () => {
+    const { api, harness } = setup();
+    harness.experimental_setThreadOwner("thr_priya", PRIYA.userId);
+    harness.experimental_setTeamMembers(
+      TEAM.filter((member) => member.userId !== PRIYA.userId),
+    );
+
+    expect(() => resolveToolActor(api, "thr_priya")).toThrow(
+      "This chat has no known owner, so it cannot change Work items.",
+    );
+
+    harness.experimental_setTeamMembers(
+      TEAM.map((member) =>
+        member.userId === PRIYA.userId
+          ? { ...member, role: "admin" as const, membershipGeneration: 2 }
+          : member,
+      ),
+    );
+    const rejoined = resolveToolActor(api, "thr_priya");
+
+    expect(rejoined).toMatchObject({ userId: PRIYA.userId, role: "admin" });
+    expect(canAdmin(rejoined)).toBe(false);
+    expect(canDeleteTask(rejoined, { creatorUserId: PRIYA.userId })).toBe(true);
+    expect(canDeleteTask(rejoined, { creatorUserId: SAM.userId })).toBe(false);
+    expect(canUnlinkChat(rejoined, { ownerUserId: PRIYA.userId })).toBe(true);
+    expect(canUnlinkChat(rejoined, { ownerUserId: SAM.userId })).toBe(false);
+  });
+
   it("fails closed for tool ownership when the host has no team API", () => {
     const { api } = setup();
     const olderHost = { ...api, experimental_team: undefined };
