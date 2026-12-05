@@ -597,9 +597,30 @@ export interface ShellStoryNavPanel {
   id: string;
   title: string;
   icon: string;
+  path?: string;
 }
 
 export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
+  {
+    pluginId: "team-chat",
+    id: "chat",
+    title: "Team Chat",
+    icon: "MessageSquare",
+  },
+  {
+    pluginId: "canvas",
+    id: "project-canvas",
+    path: "p",
+    title: "Canvas",
+    icon: "GridView",
+  },
+  {
+    pluginId: "workspace-github",
+    id: "github",
+    title: "GitHub",
+    icon: "GitPullRequest",
+  },
+  { pluginId: "sentry", id: "sentry", title: "Sentry", icon: "AlertCircle" },
   {
     pluginId: "resources",
     id: "resources",

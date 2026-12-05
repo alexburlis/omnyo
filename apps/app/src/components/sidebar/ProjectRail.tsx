@@ -75,7 +75,6 @@ import {
 } from "./projectRailPreferences";
 import {
   EMPTY_RAIL_ATTENTION,
-  inboxTriageLabel,
   isRailAttentionQuiet,
   railAttentionLabel,
   sumRailAttention,
@@ -87,7 +86,8 @@ import type { SidebarScope } from "./sidebarScope";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { monogramStyle, ProjectFace, useConnectedHostIds } from "./ProjectFace";
 import { projectMonogram } from "./useProjectIcon";
-import { SidebarChatListPopover } from "./SidebarChatListPopover";
+import { RailBadge } from "./RailBadge";
+import { railAttentionBadge } from "./rail-badge-data";
 import type { ProjectRailEntry } from "./project-rail-catalog";
 
 const RAIL_TILE_CLASS = cn(
@@ -110,9 +110,6 @@ const NEEDS_BADGE_CLASS = cn(
   "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))]",
   "dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",
 );
-
-const RAIL_BADGE_CLASS =
-  "absolute -top-px h-4 min-w-4 rounded-full px-1 text-center text-2xs leading-4 font-bold tabular-nums ring-2 ring-(--omnyo-rail-surface)";
 
 const RAIL_BADGES = [
   {
@@ -137,9 +134,7 @@ interface RailTileProps extends Omit<
   label?: string;
   counts: RailAttentionCounts;
   isSelected: boolean;
-  isCurrent?: boolean;
   isToggle?: boolean;
-  showsFresh: boolean;
   isQuiet: boolean;
   face: ReactNode;
   faceStyle?: "raised" | "flat";
@@ -155,9 +150,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
       label,
       counts,
       isSelected,
-      isCurrent = false,
       isToggle = true,
-      showsFresh,
       isQuiet,
       face,
       faceStyle = "raised",
@@ -170,14 +163,6 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
     },
     ref,
   ) => {
-    const pill = isSelected
-      ? "selected"
-      : isCurrent
-        ? "current"
-        : showsFresh && !counts.hasRunningWork && counts.fresh > 0
-          ? "fresh"
-          : "none";
-
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -186,7 +171,6 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
             type="button"
             aria-label={label ?? railAttentionLabel(name, counts)}
             aria-pressed={isToggle ? isSelected : undefined}
-            aria-current={isCurrent ? "location" : undefined}
             aria-keyshortcuts={
               [shortcut?.ariaKeyshortcuts, keyShortcuts]
                 .filter(Boolean)
@@ -195,25 +179,16 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
             data-rail-tile=""
             data-selected={isSelected || undefined}
             data-quiet={isQuiet || undefined}
-            className={cn(RAIL_TILE_CLASS, className)}
+            className={cn(
+              RAIL_TILE_CLASS,
+              isSelected && "ring-2 ring-sidebar-ring",
+              className,
+            )}
             {...props}
           >
             <span
-              aria-hidden="true"
-              data-rail-tile-pill={pill}
-              className={cn(
-                "pointer-events-none absolute top-1/2 left-[calc((2.5rem_-_var(--omnyo-nav-rail-width))/2)] h-8 w-1 -translate-y-1/2 bg-sidebar-foreground",
-                pill === "selected"
-                  ? "[clip-path:inset(0_0_0_0_round_0_3px_3px_0)]"
-                  : pill === "current"
-                    ? "[clip-path:inset(8px_0_8px_0_round_0_3px_3px_0)]"
-                    : pill === "fresh"
-                      ? "[clip-path:inset(12px_0_12px_0_round_0_3px_3px_0)]"
-                      : "[clip-path:inset(16px_0_16px_0_round_0_3px_3px_0)]",
-              )}
-            />
-            <span
               data-rail-tile-face={faceStyle}
+              data-rail-badge-face=""
               className={
                 faceStyle === "raised"
                   ? RAIL_RAISED_FACE_CLASS
@@ -222,36 +197,13 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
             >
               {face}
             </span>
-            {showAttentionBadge
-              ? RAIL_BADGES.map(({ kind, position, color }) =>
-                  counts[kind] > 0 ? (
-                    <span
-                      key={kind}
-                      aria-hidden="true"
-                      data-rail-tile-badge={kind}
-                      className={cn(
-                        "pointer-events-none",
-                        RAIL_BADGE_CLASS,
-                        position,
-                        color,
-                      )}
-                    >
-                      {badgeLabel(counts[kind])}
-                    </span>
-                  ) : null,
-                )
-              : null}
+            {showAttentionBadge ? (
+              <RailBadge kind="project" badge={railAttentionBadge(counts)} />
+            ) : null}
             <AppCommandShortcutHint
               shortcut={shortcut}
               className="absolute -bottom-1 left-1/2 z-10 -translate-x-1/2 bg-canvas px-1 py-0.5 text-2xs text-sidebar-foreground opacity-100 shadow-sm"
             />
-            {counts.running > 0 ? (
-              <span
-                aria-hidden="true"
-                data-rail-tile-running=""
-                className="pointer-events-none absolute -bottom-0.5 left-1/2 h-0.75 w-3.5 -translate-x-1/2 rounded-full bg-success ring-2 ring-(--omnyo-rail-surface)"
-              />
-            ) : null}
           </button>
         </TooltipTrigger>
         <TooltipContent side="right">
@@ -275,36 +227,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
 
 RailTile.displayName = "RailTile";
 
-function RailAttentionBadge({
-  counts,
-  roots,
-  title,
-  onNavigate,
-}: {
-  counts: RailAttentionCounts;
-  roots: readonly RailRoot[];
-  title: string;
-  onNavigate?: () => void;
-}) {
-  return RAIL_BADGES.map(({ kind, position, color }) =>
-    counts[kind] > 0 ? (
-      <SidebarChatListPopover
-        key={kind}
-        label={`Show ${title}: ${kind === "failed" ? `${counts.failed} failed` : `${counts.needs} ${counts.needs === 1 ? "needs" : "need"} you`}`}
-        title={title}
-        roots={roots.filter((root) => root.state === kind)}
-        side="right"
-        onNavigate={onNavigate}
-        badgeKind={kind}
-        className={cn("z-10", RAIL_BADGE_CLASS, position, color)}
-      >
-        {badgeLabel(counts[kind])}
-      </SidebarChatListPopover>
-    ) : null,
-  );
-}
-
-interface InboxRailTileProps extends Omit<
+interface AllProjectsRailTileProps extends Omit<
   ComponentProps<"button">,
   "aria-label" | "aria-pressed" | "children" | "onClick"
 > {
@@ -315,152 +238,50 @@ interface InboxRailTileProps extends Omit<
   attentionRoots: readonly RailRoot[];
 }
 
-const INBOX_HOME_OUTLINE =
-  "M3.25 10.6v7.15A3.25 3.25 0 0 0 6.5 21h11a3.25 3.25 0 0 0 3.25-3.25V10.6a2 2 0 0 0-.74-1.55l-6.74-5.53a2 2 0 0 0-2.54 0L3.99 9.05a2 2 0 0 0-.74 1.55Z";
-
-const INBOX_HOME_TRAY = "M3.25 13.75h5.6l1.25 2.5h3.8l1.25-2.5h5.6";
-
-const INBOX_FACE_CLASS =
-  "grid size-full place-items-center rounded-[inherit] text-muted-foreground hover:bg-state-hover";
-
-const INBOX_FACE_SELECTED_CLASS =
-  "bg-surface-selected text-sidebar-foreground shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)] hover:bg-surface-selected";
-
-function InboxHomeGlyph({ isSelected }: { isSelected: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      data-inbox-home-glyph=""
-      data-icon-root=""
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-5"
-    >
-      <path
-        d={INBOX_HOME_OUTLINE}
-        fill="currentColor"
-        fillOpacity={isSelected ? 0.2 : 0.12}
-        stroke="none"
-      />
-      <path
-        d={`${INBOX_HOME_TRAY}v4A3.25 3.25 0 0 1 17.5 21h-11a3.25 3.25 0 0 1-3.25-3.25Z`}
-        fill="currentColor"
-        fillOpacity={isSelected ? 0.5 : 0.34}
-        stroke="none"
-      />
-      <path d={INBOX_HOME_OUTLINE} />
-      <path d={INBOX_HOME_TRAY} />
-    </svg>
-  );
-}
-
-type InboxTriageKind = "needs" | "failed" | "unread" | "ready";
-
-interface InboxTriageRow {
-  kind: InboxTriageKind;
-  count: number;
-  label: string;
-}
-
-function inboxTriageRows(triage: InboxTriageCounts): InboxTriageRow[] {
-  const rows: InboxTriageRow[] = [
+export const AllProjectsRailTile = forwardRef<
+  HTMLButtonElement,
+  AllProjectsRailTileProps
+>(
+  (
     {
-      kind: "needs",
-      count: triage.needs,
-      label: triage.needs === 1 ? "needs you" : "need you",
+      counts: _counts,
+      triage: _triage,
+      attentionRoots: _attentionRoots,
+      scope,
+      onSelectScope,
+      ...props
     },
-    { kind: "failed", count: triage.failed, label: "failed" },
-    { kind: "unread", count: triage.unread, label: "unread" },
-    { kind: "ready", count: triage.ready, label: "ready to archive" },
-  ];
-
-  return rows.filter((row) => row.count > 0);
-}
-
-function InboxTriageGlyph({ kind }: { kind: InboxTriageKind }) {
-  if (kind === "ready") {
-    return <Icon name="Check" className="size-3 text-success" />;
-  }
-
-  return (
-    <span
-      className={cn(
-        "size-2 rounded-full",
-        kind === "failed" && "bg-destructive",
-        kind === "needs" && "bg-attention",
-        kind === "unread" && "bg-success",
-      )}
-    />
-  );
-}
-
-export const InboxRailTile = forwardRef<HTMLButtonElement, InboxRailTileProps>(
-  ({ counts, triage, scope, onSelectScope, attentionRoots, ...props }, ref) => {
+    ref,
+  ) => {
     const isSelected = scope.kind === "inbox";
     const shortcut = useAppCommandShortcut("rail.jump.1");
-    const rows = inboxTriageRows(triage);
-    const closeOnMobile = useCloseMobileSidebar();
 
     return (
-      <span className="relative flex">
-        <RailTile
-          ref={ref}
-          shortcut={shortcut}
-          {...appCommandTarget("rail.jump.1")}
-          data-rail-scope-target="inbox"
-          name="Inbox"
-          label={inboxTriageLabel(triage, counts.running)}
-          counts={counts}
-          showAttentionBadge={false}
-          isSelected={isSelected}
-          showsFresh={false}
-          isQuiet={false}
-          faceStyle="flat"
-          tooltipDetail={
-            rows.length === 0
-              ? null
-              : rows.map((row) => (
-                  <span
-                    key={row.kind}
-                    data-inbox-triage-row={row.kind}
-                    className="flex items-center gap-1.5 tabular-nums"
-                  >
-                    <span className="grid w-3 place-items-center">
-                      <InboxTriageGlyph kind={row.kind} />
-                    </span>
-                    {row.count} {row.label}
-                  </span>
-                ))
-          }
-          face={
-            <span
-              className={cn(
-                INBOX_FACE_CLASS,
-                isSelected && INBOX_FACE_SELECTED_CLASS,
-              )}
-            >
-              <InboxHomeGlyph isSelected={isSelected} />
-            </span>
-          }
-          onClick={() => onSelectScope({ kind: "inbox" })}
-          {...props}
-        />
-        <RailAttentionBadge
-          counts={counts}
-          roots={attentionRoots}
-          title="Inbox attention"
-          onNavigate={closeOnMobile}
-        />
-      </span>
+      <RailTile
+        ref={ref}
+        shortcut={shortcut}
+        {...appCommandTarget("rail.jump.1")}
+        data-rail-scope-target="inbox"
+        name="All projects"
+        label="All projects"
+        counts={EMPTY_RAIL_ATTENTION}
+        showAttentionBadge={false}
+        isSelected={isSelected}
+        isQuiet={false}
+        faceStyle="flat"
+        face={
+          <span className="grid size-full place-items-center rounded-[inherit] text-(--chrome-foreground) hover:bg-state-hover">
+            <Icon name="Layers" className="size-5" />
+          </span>
+        }
+        onClick={() => onSelectScope({ kind: "inbox" })}
+        {...props}
+      />
     );
   },
 );
 
-InboxRailTile.displayName = "InboxRailTile";
+AllProjectsRailTile.displayName = "AllProjectsRailTile";
 
 interface RailTileArrangement {
   canMoveUp: boolean;
@@ -474,7 +295,6 @@ interface RailTileArrangement {
 function ProjectRailTile({
   entry,
   isSelected,
-  isCurrent,
   connectedHostIds,
   arrangement,
   shortcut,
@@ -483,14 +303,13 @@ function ProjectRailTile({
 }: {
   entry: ProjectRailEntry;
   isSelected: boolean;
-  isCurrent: boolean;
   connectedHostIds: ReadonlySet<string>;
   arrangement: RailTileArrangement;
   shortcut: AppShortcutPresentation | null;
   command: KeyboardCommandId | undefined;
   onSelectScope: (scope: SidebarScope) => void;
 }) {
-  const { project, counts, roots } = entry;
+  const { project, counts } = entry;
   const navigate = useNavigate();
   const closeOnMobile = useCloseMobileSidebar();
   const setRootComposeProjectId = useSetRootComposeProjectId();
@@ -541,10 +360,7 @@ function ProjectRailTile({
               ) || null
             }
             counts={counts}
-            showAttentionBadge={false}
             isSelected={isSelected}
-            isCurrent={isCurrent}
-            showsFresh
             isQuiet={isRailAttentionQuiet(counts)}
             face={
               <ProjectFace
@@ -562,14 +378,6 @@ function ProjectRailTile({
             onClick={() =>
               onSelectScope({ kind: "project", projectId: project.id })
             }
-          />
-          <RailAttentionBadge
-            counts={counts}
-            roots={roots.filter(
-              (root) => root.state === "failed" || root.state === "needs",
-            )}
-            title={`Attention in ${project.name}`}
-            onNavigate={closeOnMobile}
           />
         </span>
       </ContextMenuTrigger>
@@ -684,7 +492,6 @@ function HiddenProjectsMenu({
           counts={counts}
           isSelected={false}
           isToggle={false}
-          showsFresh={false}
           isQuiet={false}
           data-rail-hidden-projects=""
           face={
@@ -804,7 +611,6 @@ function AddProjectRailTile() {
       counts={EMPTY_RAIL_ATTENTION}
       isSelected={false}
       isToggle={false}
-      showsFresh={false}
       isQuiet={false}
       disabled={!quickCreateProject.isAvailable}
       data-rail-add-project=""
@@ -864,7 +670,7 @@ export const ProjectRailTiles = forwardRef<
     currentProjectId: string | null;
     onSelectScope: (scope: SidebarScope) => void;
   }
->(({ entries, scope, currentProjectId, onSelectScope }, ref) => {
+>(({ entries, scope, onSelectScope }, ref) => {
   const connectedHostIds = useConnectedHostIds();
   const shortcuts = useAppCommandShortcuts(RAIL_JUMP_APP_COMMAND_IDS);
   const { hiddenIds, hide, show } = useHiddenRailProjects();
@@ -966,7 +772,6 @@ export const ProjectRailTiles = forwardRef<
         isSelected={
           scope.kind === "project" && scope.projectId === entry.project.id
         }
-        isCurrent={currentProjectId === entry.project.id}
         connectedHostIds={connectedHostIds}
         arrangement={arrangementOf(entry)}
         onSelectScope={onSelectScope}

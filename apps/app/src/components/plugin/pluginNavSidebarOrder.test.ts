@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   arrangePluginNavPanelPreferences,
+  defaultPinnedToolKeys,
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS,
   getPluginNavPanelKey,
   seedSkillsNavigationPreference,
@@ -236,4 +237,33 @@ describe("togglePluginNavPanelVisibility", () => {
       ),
     ).toEqual(["github/pulls"]);
   });
+});
+
+it("defaults to GitHub, Sentry and Workflows in order", () => {
+  expect(defaultPinnedToolKeys(null, [])).toEqual([
+    "workspace-github/github",
+    "sentry/sentry",
+    "__core__/automations",
+  ]);
+});
+
+it("seeds the first three tools from an existing visible rail preference", () => {
+  const legacy = [
+    "__core__/extensions",
+    "team-chat/chat",
+    "sentry/sentry",
+    "tasks/tasks",
+    "docs/docs",
+    "canvas/project-canvas",
+    "workspace-github/github",
+    "__core__/automations",
+  ];
+
+  const original = [...legacy];
+  expect(defaultPinnedToolKeys(legacy, [])).toEqual([
+    "sentry/sentry",
+    "docs/docs",
+    "workspace-github/github",
+  ]);
+  expect(legacy).toEqual(original);
 });

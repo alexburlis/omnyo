@@ -2,7 +2,6 @@ import { LoadingFixture } from "./ui-loading-fixture";
 import { installTestPluginResourceRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { SentryRailBadge } from "../src/ui/badge";
 import { SentryView } from "../src/ui/view";
 import { route, incident } from "./fixtures";
 import { inboxViewProps } from "./inbox-view-fixture";
@@ -117,12 +116,6 @@ function BrowserFixture() {
 
   return (
     <>
-      <aside>
-        <span data-nav-rail-item="sentry/sentry">
-          <button aria-label="Sentry">◉</button>
-        </span>
-      </aside>
-      <SentryRailBadge count={status.badge.count} freshness={status.badge.freshness} />
       <SentryView
         {...inboxViewProps(status, {
           snapshot: {

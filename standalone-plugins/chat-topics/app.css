@@ -1041,38 +1041,12 @@
   margin-inline: auto 6px;
 }
 .ctf-heading-count {
-  display: inline-flex;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 9999px;
-  background: var(--state-hover, var(--ctf-fill));
+  margin-inline-start: auto;
   font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground-on-fill);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
-.ctf-section[data-feed-section="inbox"] .ctf-heading-count {
-  background: var(--surface-attention, color-mix(in oklab, var(--attention) 14%, transparent));
-  color: var(--foreground);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
-.ctf-section[data-feed-section="failed"] .ctf-heading-count {
-  background: color-mix(in oklab, var(--destructive, var(--foreground)) 12%, transparent);
-  color: var(--destructive-text, var(--destructive, var(--foreground)));
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
+  color: var(--subtle-foreground);
 }
 .ctf-section-empty {
   margin: 0;
@@ -1080,9 +1054,6 @@
   font-size: 12px;
   line-height: 16px;
   color: var(--ctf-label3);
-}
-.ctf-heading-count[data-running] {
-  padding-inline-start: 4px;
 }
 .ctf-heading-note {
   flex-shrink: 1000;
@@ -2448,4 +2419,17 @@
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
+}
+
+.ctf-card-summary {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--subtle-foreground);
+}
+.ctf-more-running {
+  margin: 2px 10px 4px 34px;
+  padding-block: 4px;
+  color: var(--subtle-foreground);
 }

@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   INBOX_SECTION_KEYS,
   applySyncedInboxSections,
+  defaultInboxSectionFolded,
+  inboxSectionFolded,
   isDefaultSections,
   moveInboxSection,
   moveSection,
@@ -19,7 +21,15 @@ import {
 
 describe("inbox section order", () => {
   it("starts from the default order", () => {
-    assert.deepEqual(normalizeOrder([]), [...INBOX_SECTION_KEYS]);
+    assert.deepEqual(normalizeOrder([]), [
+      "need",
+      "failed",
+      "run",
+      "finished",
+      "ready",
+      "waiting",
+      "shelf",
+    ]);
   });
 
   it("keeps a saved order, drops unknown and duplicate keys, and appends new sections", () => {
@@ -38,9 +48,9 @@ describe("inbox section order", () => {
     assert.deepEqual(moveSection(INBOX_SECTION_KEYS, "ready", "run", "after"), [
       "need",
       "failed",
-      "finished",
       "run",
       "ready",
+      "finished",
       "waiting",
       "shelf",
     ]);
@@ -51,9 +61,9 @@ describe("inbox section order", () => {
       "shelf",
       "need",
       "failed",
+      "run",
       "finished",
       "ready",
-      "run",
       "waiting",
     ]);
   });
@@ -67,9 +77,9 @@ describe("inbox section order", () => {
   it("steps a section one place and stops at either end", () => {
     assert.deepEqual(stepSection(INBOX_SECTION_KEYS, "run", -1), [
       "need",
+      "run",
       "failed",
       "finished",
-      "run",
       "ready",
       "waiting",
       "shelf",
@@ -179,5 +189,41 @@ describe("inbox section storage", () => {
       setInboxSectionsPersister(null);
       Reflect.deleteProperty(globalThis, "window");
     }
+  });
+});
+
+describe("inbox section folds", () => {
+  it("opens only attention and running sections by default", () => {
+    assert.deepEqual(
+      INBOX_SECTION_KEYS.map((key) => [key, defaultInboxSectionFolded(key)]),
+      [
+        ["need", false],
+        ["failed", false],
+        ["run", false],
+        ["finished", true],
+        ["ready", true],
+        ["waiting", true],
+        ["shelf", true],
+      ],
+    );
+  });
+
+  it("keeps stored open and closed choices, including the existing Shelf key", () => {
+    const stored = {
+      "section:inbox:need": true,
+      "section:inbox:finished": false,
+      "section:inbox:shelved": false,
+    };
+
+    assert.equal(inboxSectionFolded(stored, "need"), true);
+    assert.equal(inboxSectionFolded(stored, "finished"), false);
+    assert.equal(inboxSectionFolded(stored, "shelf"), false);
+    assert.equal(inboxSectionFolded(stored, "waiting"), true);
+    assert.equal(inboxSectionFolded(stored, "run"), false);
+  });
+
+  it("preserves an owner's full stored order even when it differs from the new default", () => {
+    const stored = ["shelf", "waiting", "ready", "finished", "run", "failed", "need"];
+    assert.deepEqual(normalizeOrder(stored), stored);
   });
 });

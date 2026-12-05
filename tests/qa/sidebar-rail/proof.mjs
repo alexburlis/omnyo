@@ -372,19 +372,15 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
     await showSidebar();
 
     const control = rail.getByRole("button", {
-      name: new RegExp(`^${name}(?:$| \\()`, "u"),
+      name: new RegExp(`^${name}(?:$|[ ·(])`, "u"),
     });
 
     if (await control.isVisible()) await control.click();
     else {
-      await rail.getByRole("button", { name: "More", exact: true }).click();
-      const menuItem = page.getByRole("menuitem", { name, exact: true });
-      await control.or(menuItem).first().waitFor({ timeout: 10_000 });
-
-      if (await control.isVisible()) {
-        await page.keyboard.press("Escape");
-        await control.click();
-      } else await menuItem.click();
+      await rail.getByRole("button", { name: /^Tools(?:$| ·)/u }).click();
+      const row = page.locator("[data-tool-row]").filter({ hasText: name });
+      await row.waitFor({ state: "visible", timeout: 10_000 });
+      await row.click();
     }
   }
 

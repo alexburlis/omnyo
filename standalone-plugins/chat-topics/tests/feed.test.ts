@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { age, createdLabel, rowLine, rowSummary, upcomingDay, upcomingLabel } from "../lib/feed.ts";
+import {
+  age,
+  createdLabel,
+  rowLine,
+  rowSummary,
+  runningRows,
+  upcomingDay,
+  upcomingLabel,
+} from "../lib/feed.ts";
 import { buildTree, hasFamilyActivity, type ChatNode } from "../lib/grouping.ts";
 import { chat, work } from "./work-fixtures.ts";
 
@@ -316,3 +324,33 @@ for (const label of ["working", "waiting", "open"] as const) {
     assert.match(rowLine(child).reason ?? "", /Child provider failed/u);
   });
 }
+
+describe("calm Running list", () => {
+  it("keeps the five most recently active roots and reports the remaining count", () => {
+    const items = [2, 7, 1, 5, 3, 6, 4].map((sortAt) => ({
+      id: String(sortAt),
+      entry: { sortAt },
+    }));
+
+    const result = runningRows(items, 5);
+    assert.deepEqual(
+      result.rows.map((item) => item.id),
+      ["7", "6", "5", "4", "3"],
+    );
+    assert.equal(result.remaining, 2);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      ["2", "7", "1", "5", "3", "6", "4"],
+    );
+  });
+
+  it("shows all rows after the session reveal and handles short and empty lists", () => {
+    const items = [1, 3, 2].map((sortAt) => ({ entry: { sortAt } }));
+    assert.deepEqual(runningRows(items, 5), { rows: [items[1], items[2], items[0]], remaining: 0 });
+    assert.deepEqual(runningRows(items, Infinity), {
+      rows: [items[1], items[2], items[0]],
+      remaining: 0,
+    });
+    assert.deepEqual(runningRows([], 5), { rows: [], remaining: 0 });
+  });
+});

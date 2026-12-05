@@ -102,6 +102,15 @@ Slot props contracts (versioned, additive-only):
   routing).
   Registration:
   `{ id, title, icon, path, component, experimental_railPlacement?, experimental_useBadge?, experimental_sidebar?, fixedTabs?, experimental_sidebarAccessory?, headerContent? }`.
+  `experimental_useBadge` returns `{ count?, dot?, tone?, running?, stale?, label? }` or
+  `null`. `tone` is `"info"` (the default), `"attention"` or `"failed"`. The host
+  reads every enabled panel's hook, including tools. Informational counts stay in
+  tooltips and muted launcher rows; only attention and failed counts mark the rail.
+  An attention count includes only items assigned to or requested of the owner,
+  with failures included. Put other totals, running work and freshness in `label`;
+  `stale` never makes a count amber. Supply a full accessible description in
+  `label`. Legacy `dot` is unread information and does not create a rail mark.
+  Keep icons plain and let the host draw marks; never target rail DOM nodes.
   Omnyo automatically wraps every plugin page in the same host-owned App panel
   used by New thread and thread pages. The page component supplies only its
   main body; it must not mount a second panel layout or register Browser and

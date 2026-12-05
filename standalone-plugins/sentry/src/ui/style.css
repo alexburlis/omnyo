@@ -700,33 +700,6 @@
   place-items: center;
   font-size: var(--text-xs, 0.75rem);
 }
-.sentry-rail-anchor {
-  position: relative;
-}
-.sentry-rail-badge {
-  position: absolute;
-  inset-block-start: 1px;
-  inset-inline-end: 0;
-  min-width: 15px;
-  height: 14px;
-  padding-inline: 3px;
-  display: grid;
-  place-items: center;
-  border-radius: 5px;
-  background: #a698f5;
-  color: #201b3a;
-  box-shadow: 0 0 0 2px var(--canvas);
-  font:
-    600 9px/1 ui-sans-serif,
-    system-ui,
-    sans-serif;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-.sentry-rail-badge[data-freshness="stale"],
-.sentry-rail-badge[data-freshness="partial"] {
-  background: #ccac70;
-}
 @media (max-width: 760px) {
   :where(.sentry-panel) {
     padding: 20px 16px;

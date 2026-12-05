@@ -1,3 +1,4 @@
+import { triage } from "./launchpad.js";
 import { assertNever } from "./assert-never.js";
 import { discoveryContract } from "./host-contract.js";
 import {
@@ -252,6 +253,7 @@ export const githubRpcContract = defineRpcContract({
       .object({
         issues: z.number().int().nonnegative(),
         prs: z.number().int().nonnegative(),
+        needsReview: z.number().int().nonnegative().nullable(),
         lastSyncedAt: z.string().nullable(),
         stale: z.boolean(),
       })
@@ -1650,6 +1652,7 @@ export default async function plugin(api: PluginApi) {
       const excludedCanonical = new Set(
         exclusions.map((excluded) => canonicalRepo(excluded).toLowerCase()),
       );
+
       const excludedNames = new Set<string>([
         ...exclusions.map((excluded) => excluded.toLowerCase()),
         ...excludedCanonical,
@@ -2641,15 +2644,26 @@ export default async function plugin(api: PluginApi) {
         else prs += row.count;
       }
 
+      const viewer = viewerCache?.login ?? null;
+
+      const needsReview =
+        viewer === null
+          ? null
+          : listCachedItems({ kind: "pr", state: "open", includeBody: false }).filter(
+              (item) => triage(item, viewer).group === "needs-review",
+            ).length;
+
       const cursor = await api.storage.kv.get<{ lastSyncedAt: string }>("sync-cursor");
       const lastSyncedAt = cursor?.lastSyncedAt ?? null;
 
       return {
         issues,
         prs,
+        needsReview,
         lastSyncedAt,
         stale:
           lastSyncedAt === null ||
+          viewer === null ||
           ghAuthState.kind !== "ready" ||
           currentCatalogSnapshot().warnings.length > 0 ||
           syncWarnings.length > 0,

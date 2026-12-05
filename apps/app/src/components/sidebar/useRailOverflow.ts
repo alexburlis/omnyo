@@ -10,7 +10,7 @@ export const RAIL_SEPARATOR_CLASS =
 
 const RAIL_FADE_TOP_PX = 28;
 
-const RAIL_FADE_BOTTOM_PX = 40;
+const RAIL_FADE_BOTTOM_PX = 44;
 
 const RAIL_SCROLL_EDGE_PX = 2;
 

@@ -9,7 +9,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { rpcContract } from "./contract";
 import { ModelDefaultsBar } from "./src/ui/models";
-import { SentryRailBadge } from "./src/ui/badge";
+import { sentryNavBadge } from "./src/ui/badge";
 import { InboxClient } from "./src/ui/client";
 import {
   mountSentryCallbackRows,
@@ -111,16 +111,11 @@ function SentrySettings() {
   );
 }
 
-function IconCount() {
+function useSentryNavBadge() {
   const { snapshot } = useInbox(true);
   const { badge, badgeRefreshing, badgeError } = snapshot;
 
-  return badge ? (
-    <SentryRailBadge
-      count={badge.count}
-      freshness={badgeRefreshing || badgeError ? "stale" : badge.freshness}
-    />
-  ) : null;
+  return badge ? sentryNavBadge(badge, badgeRefreshing || badgeError !== null) : null;
 }
 
 export default definePluginApp((app) => {
@@ -143,7 +138,7 @@ export default definePluginApp((app) => {
     icon: "Bug",
     path: "sentry",
     component: SentryPage,
+    experimental_useBadge: useSentryNavBadge,
   });
-  app.slots.experimental_appOverlay({ id: "sentry-icon-count", component: IconCount });
   app.slots.settingsSection({ id: "sentry-routes", title: "Status", component: SentrySettings });
 });

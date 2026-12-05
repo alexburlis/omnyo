@@ -12,6 +12,13 @@ export const RAIL_JUMP_APP_COMMAND_IDS = [
   "rail.jump.9",
 ] as const;
 
+export const SPACE_OPEN_APP_COMMAND_IDS = [
+  "space.open.agents",
+  "space.open.team",
+  "space.open.work",
+  "space.open.canvas",
+] as const;
+
 export const THREAD_JUMP_APP_COMMAND_IDS = [
   "thread.jump.1",
   "thread.jump.2",
@@ -72,6 +79,8 @@ export const APP_COMMAND_IDS = [
   "edit.undo",
   "edit.redo",
   ...RAIL_JUMP_APP_COMMAND_IDS,
+  ...SPACE_OPEN_APP_COMMAND_IDS,
+  "tools.open",
   ...THREAD_JUMP_APP_COMMAND_IDS,
   ...PANE_DIRECTION_APP_COMMAND_IDS,
   "pane.focus.previous",

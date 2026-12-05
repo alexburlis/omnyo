@@ -20,7 +20,7 @@ const styles = installed ? null : await readFile(resolve("dist/app.css"), "utf8"
 
 const READ_POSTS = new Set(["/api/v1/threads/plugin-metadata", "/api/v1/files/list"]);
 
-const SECTION_ORDER = ["inbox", "failed", "finished", "ready", "run", "waiting", "shelf"];
+const SECTION_ORDER = ["inbox", "failed", "run", "finished", "ready", "waiting", "shelf"];
 
 const result = { origin, installed, at: new Date().toISOString(), checks: [], blocked: {} };
 
@@ -72,7 +72,12 @@ try {
 
   const entries = {
     [need.id]: of(need, {
-      card: { ...needCard.card, kind: "question", questionMode: "required" },
+      card: {
+        ...needCard.card,
+        kind: "question",
+        questionMode: "required",
+        causes: [{ ...needCard.card.causes[0], summary: "Pick the release scope." }],
+      },
       reason: { kind: "recap", text: "Pick the release scope.", threadId: need.id },
     }),
     [ready.id]: of(ready, {
@@ -196,7 +201,7 @@ try {
   await list.waitFor({ state: "visible", timeout: 60_000 });
 
   if ((await list.getAttribute("data-chat-scope")) !== "inbox")
-    await page.locator('button[data-rail-tile][aria-label^="Inbox"]').first().click();
+    await page.locator('button[data-rail-space="agents"]').first().click();
   await page.waitForFunction(
     () => document.querySelector("[data-chat-topics]")?.getAttribute("data-chat-scope") === "inbox",
   );
@@ -237,7 +242,7 @@ try {
   assert.deepEqual(
     await shownSections(),
     filledSections,
-    "The Inbox shows Needs you, Finished, Ready to archive, Running and Waiting in order and leaves the empty Shelf out",
+    "The Agents list shows Needs you, Running, Finished, Ready to archive and Waiting in order and leaves the empty Shelf out",
   );
   result.checks.push("Sections with chats show in the default order; empty sections stay out");
 
@@ -246,6 +251,14 @@ try {
   assert.equal(await running$.getAttribute("aria-expanded"), "true", "Running starts open");
   await card(running).waitFor();
   result.checks.push("Running starts open");
+
+  for (const key of ["finished", "ready", "waiting"]) {
+    const toggle = feed.locator(`[data-feed-section="${key}"] .ctf-shelf-toggle`);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false", `${key} starts folded`);
+    await toggle.click();
+  }
+
+  result.checks.push("Finished, Ready to archive and Waiting start folded and expand on demand");
   assert.deepEqual(
     {
       need: await sectionOf(need),
@@ -266,14 +279,21 @@ try {
   assert.equal(
     await card(need).locator("[data-inbox-reason]").count(),
     0,
-    "A chat that needs you shows only its title",
+    "The visible ask summary is distinct from a finished-chat reason",
   );
   assert.equal(
     await card(finished).locator('[data-inbox-reason="finished"]').count(),
     1,
     "A finished chat states its reason under the title",
   );
-  result.checks.push("Server state places each chat once; only finished chats show a reason");
+  await card(need).locator("[data-inbox-summary]").waitFor({ state: "visible" });
+  assert.ok(
+    (await card(need).locator("[data-inbox-summary]").textContent()).includes(
+      "Pick the release scope.",
+    ),
+    "A Needs-you card shows its ask summary without hovering",
+  );
+  result.checks.push("Server state places each chat once; Needs-you cards show the ask summary");
   const handoff = card(finished).getByRole("link", { name: `Continued in ${title(running)}` });
   await handoff.click();
   await page.waitForURL((url) => threadIdOf(url.href) === running.id);

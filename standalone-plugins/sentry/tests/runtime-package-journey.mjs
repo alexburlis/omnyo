@@ -39,8 +39,8 @@ try {
     "A path installation rebuild must retain the authored inbox styles",
   );
   assert(
-    css.includes(".sentry-rail-badge"),
-    "A path installation rebuild must retain the global icon badge styles",
+    !css.includes(".sentry-rail-badge"),
+    "The host owns rail badge styles; plugin builds must not restore the DOM overlay",
   );
   await writeFile(
     join(root, "docs/evidence/runtime-package-journey.json"),
@@ -49,7 +49,7 @@ try {
         build: pointer.build,
         pathInstallRebuild: true,
         inboxStylesRetained: true,
-        badgeStylesRetained: true,
+        hostOwnedRailBadge: true,
         bundledSolverSkills: ["sentry", "solve-sentry-issues"],
         solverPolicySha256: provenance.bundledSha256,
         surface:

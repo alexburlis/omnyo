@@ -7,3 +7,11 @@ export const pluginNavPanelOrderAtom = createSyncedPreferenceAtom(
 export const pluginNavVisiblePanelKeysAtom = createSyncedPreferenceAtom(
   "sidebar.visiblePluginPanels",
 );
+
+export const railPinnedToolsAtom = createSyncedPreferenceAtom(
+  "sidebar.pinnedTools",
+);
+
+export const railHiddenSpacesAtom = createSyncedPreferenceAtom(
+  "sidebar.hiddenSpaces",
+);

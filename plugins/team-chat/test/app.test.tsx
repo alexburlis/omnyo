@@ -15,7 +15,7 @@ import { MessageComposer } from "../app/MessageComposer.js";
 import { SearchModal } from "../app/SearchModal.js";
 import { ThreadPane } from "../app/ThreadPane.js";
 import { TeamChatPanel } from "../app.js";
-import { TeamChatRealtimeOverlay } from "../app/state.js";
+import { TeamChatRealtimeOverlay, teamChatBadge } from "../app/state.js";
 import { SlackImportView } from "../app/SlackImportView.js";
 
 function makeBootstrap(
@@ -1119,5 +1119,26 @@ describe("plugins/team-chat app", () => {
     expect(leaveBtn.className).toContain("pointer-coarse:opacity-100");
 
     sidebarSlot.unmount();
+  });
+});
+
+it("marks only mentions and DMs as waiting while keeping thread replies informational", () => {
+  expect(
+    teamChatBadge({
+      mentionOrDmUnreadCount: 2,
+      totalThreadUnreadCount: 7,
+      totalUnreadCount: 12,
+    }),
+  ).toMatchObject({ count: 2, tone: "attention" });
+  expect(
+    teamChatBadge({
+      mentionOrDmUnreadCount: 0,
+      totalThreadUnreadCount: 7,
+      totalUnreadCount: 12,
+    }),
+  ).toMatchObject({
+    count: 12,
+    tone: "info",
+    label: expect.stringContaining("7 unread thread replies"),
   });
 });

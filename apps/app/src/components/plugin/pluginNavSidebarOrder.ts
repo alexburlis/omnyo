@@ -25,6 +25,41 @@ export const DEFAULT_BUILT_IN_SIDEBAR_NAVIGATION_ORDER = [
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
 ] as const;
 
+export const DEFAULT_PINNED_TOOL_KEYS = [
+  "workspace-github/github",
+  "sentry/sentry",
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
+] as const;
+
+const NON_TOOL_KEYS = new Set([
+  "team-chat/chat",
+  "tasks/tasks",
+  "canvas/project-canvas",
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.newThread,
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.searchThreads,
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.extensions,
+]);
+
+export function isRailToolKey(key: string): boolean {
+  return !NON_TOOL_KEYS.has(key);
+}
+
+export function defaultPinnedToolKeys(
+  storedVisible: readonly string[] | null,
+  primaryToolKeys: readonly string[],
+): string[] {
+  if (storedVisible !== null) {
+    return [...new Set(storedVisible.filter(isRailToolKey))].slice(0, 3);
+  }
+
+  return [
+    ...new Set([
+      ...DEFAULT_PINNED_TOOL_KEYS,
+      ...primaryToolKeys.filter(isRailToolKey),
+    ]),
+  ];
+}
+
 export function seedSkillsNavigationPreference(
   order: readonly string[],
   visibleKeys: readonly string[] | null,

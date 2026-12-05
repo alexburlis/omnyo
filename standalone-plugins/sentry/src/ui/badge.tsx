@@ -1,49 +1,20 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import type { z } from "zod";
 import type { badgeSchema } from "../../contract";
-import "./style.css";
 
-type Freshness = z.infer<typeof badgeSchema>["freshness"];
+type SentryBadge = z.infer<typeof badgeSchema>;
 
-export function SentryRailBadge({ count, freshness }: { count: number; freshness: Freshness }) {
-  const [target, setTarget] = useState<Element | null>(null);
-  useEffect(() => {
-    let current: Element | null = null;
+export function sentryNavBadge(
+  badge: SentryBadge,
+  stale = false,
+): ExperimentalPluginNavPanelBadge | null {
+  if (badge.freshness === "unconfigured") return null;
+  const outdated = stale || badge.freshness !== "live";
 
-    const attach = () => {
-      const next = document.querySelector('[data-nav-rail-item="sentry/sentry"]');
-
-      if (next === current) return;
-      current?.classList.remove("sentry-rail-anchor");
-      current = next;
-      current?.classList.add("sentry-rail-anchor");
-      setTarget(current);
-    };
-
-    attach();
-    const observer = new MutationObserver(attach);
-    observer.observe(document.body, { childList: true, subtree: true });
-
-    return () => {
-      observer.disconnect();
-      current?.classList.remove("sentry-rail-anchor");
-    };
-  }, []);
-
-  if (!target || freshness === "unconfigured") return null;
-  const label = (freshness === "live" ? "" : "Last known: ") + count + " open Sentry issues";
-
-  return createPortal(
-    <span
-      className="sentry-rail-badge"
-      data-freshness={freshness}
-      title={label}
-      role="status"
-      aria-label={label}
-    >
-      {count > 99 ? "99+" : count}
-    </span>,
-    target,
-  );
+  return {
+    count: badge.count,
+    tone: "info",
+    stale: outdated,
+    label: `${outdated ? "Last known: " : ""}${badge.count} open Sentry issues${badge.freshness === "partial" ? " · partial data" : ""}`,
+  };
 }

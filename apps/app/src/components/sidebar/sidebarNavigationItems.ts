@@ -161,7 +161,6 @@ export function createSidebarNavigationRows(
     ...panelEntries
       .filter(
         ({ chrome }) =>
-          chrome.railPlacement !== "primary" &&
           chrome.sidebarEntry !== true &&
           !(hasWorkflows && isStateMachinesPanel(chrome)) &&
           !(

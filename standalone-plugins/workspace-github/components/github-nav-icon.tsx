@@ -1,3 +1,4 @@
+import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   useRealtime,
@@ -5,9 +6,6 @@ import {
   useRpc,
   type PluginRpcResult,
 } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@omnyo/shared-ui/icon";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
 import { assertNever } from "../assert-never.js";
 import type { githubRpcContract } from "../server.js";
 
@@ -94,7 +92,7 @@ function countLabel(state: NavCountsState): string {
     case "failed":
       return "GitHub counts unavailable; open GitHub to check sync status";
     case "ready":
-      return `${state.counts.prs} open pull requests · ${state.counts.issues} open issues${state.counts.stale ? " · may be out of date" : ""}`;
+      return `${state.counts.prs} open pull requests · ${state.counts.issues} open issues${state.counts.needsReview === null ? " · review requests unavailable" : ` · ${state.counts.needsReview} need your review`}${state.counts.stale ? " · may be out of date" : ""}`;
     default:
       return assertNever(state);
   }
@@ -151,63 +149,17 @@ export function GithubNavCounts() {
   );
 }
 
-export function GithubNavIcon({ className }: { className?: string }) {
+export function useGithubNavBadge(): ExperimentalPluginNavPanelBadge {
   const state = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
   const label = countLabel(state);
 
-  let count = "—";
-  let stale = false;
+  if (state.kind !== "ready") return { tone: "info", stale: true, label };
+  const waiting = state.counts.needsReview ?? 0;
 
-  switch (state.kind) {
-    case "loading":
-    case "awaiting_sync":
-    case "failed":
-      break;
-    case "ready": {
-      const total = state.counts.prs + state.counts.issues;
-      count = total > 99 ? "99+" : `${total}`;
-      stale = state.counts.stale;
-      break;
-    }
-
-    default:
-      return assertNever(state);
-  }
-
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            data-omnyo-plugin-root=""
-            data-omnyo-plugin="workspace-github"
-            className={cn("pointer-events-auto relative inline-flex shrink-0", className)}
-            title={label}
-            aria-label={label}
-            onPointerMove={(event) => event.stopPropagation()}
-          >
-            <Icon name="Github" className="size-full" />
-            <span
-              data-stale={stale ? "true" : undefined}
-              className={cn(
-                "absolute -right-1.5 -bottom-1.5 min-w-3 rounded-sm border bg-background px-0.5 text-center text-2xs leading-3 font-medium tabular-nums",
-                stale
-                  ? "border-dashed border-muted-foreground/60 text-subtle-foreground"
-                  : "border-border text-muted-foreground",
-              )}
-            >
-              {count}
-            </span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent
-          side="right"
-          sideOffset={12}
-          className="rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-        >
-          {label}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
+  return {
+    count: waiting > 0 ? waiting : state.counts.prs + state.counts.issues,
+    tone: waiting > 0 ? "attention" : "info",
+    stale: state.counts.stale,
+    label,
+  };
 }

@@ -17,18 +17,13 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Host } from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
-import {
-  makeHost,
-  makeThreadListEntry,
-  makeThreadWorkSummary,
-} from "@omnyo/test-helpers/domain-fixtures";
+import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { buildProjectFileContentUrl } from "@/lib/file-content-urls";
 import { useRootComposeProjectId } from "@/lib/root-compose-selection";
-import { focusWithKeyboard } from "@/test/keyboard-focus";
-import { InboxRailTile, ProjectRailTiles } from "./ProjectRail";
+import { AllProjectsRailTile, ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { sidebarHiddenGroupsAtom } from "./projectRailPreferences";
 import { railAttentionFixtureCatalog } from "./rail-attention.fixture";
@@ -77,7 +72,7 @@ function Harness({ currentProjectId }: { currentProjectId: string | null }) {
 
   return (
     <>
-      <InboxRailTile
+      <AllProjectsRailTile
         counts={catalog.inbox}
         attentionRoots={catalog.attentionRoots}
         triage={catalog.triage}
@@ -145,38 +140,18 @@ function tile(projectId: string): HTMLButtonElement {
 }
 
 function inbox(): HTMLElement {
-  return screen.getByRole("button", { name: /^Inbox/u });
+  return screen.getByRole("button", { name: /^All projects/u });
 }
 
 function badges(button: HTMLElement) {
-  const scope = button.parentElement ?? button;
-
-  return [...scope.querySelectorAll<HTMLElement>("[data-rail-tile-badge]")].map(
+  return [...button.querySelectorAll<HTMLElement>("[data-rail-badge]")].map(
     (element) => ({
+      kind: element.dataset.tone,
+      size: element.classList.contains("size-[9px]"),
       count: element.textContent,
-      kind: element.dataset.railTileBadge,
-      side: element.classList.contains("-left-0.5") ? "left" : "right",
-      failedColor: element.classList.contains("bg-destructive"),
-      needsColor: element.classList.contains("bg-attention"),
     }),
   );
 }
-
-const failedBadge = (count: string) => ({
-  count,
-  kind: "failed",
-  side: "right",
-  failedColor: true,
-  needsColor: false,
-});
-
-const needsBadge = (count: string) => ({
-  count,
-  kind: "needs",
-  side: "left",
-  failedColor: false,
-  needsColor: true,
-});
 
 beforeEach(() => {
   navigation = railAttentionFixtureCatalog();
@@ -208,258 +183,54 @@ describe("ProjectRail", () => {
       "Personal, 1 needs you, 1 running",
       "Add project",
     ]);
-    expect(inbox().getAttribute("aria-label")).toBe(
-      "Inbox, 2 need you, 3 failed, 2 unread, 7 running",
-    );
+    expect(inbox().getAttribute("aria-label")).toBe("All projects");
   });
 
-  it("opens only the chats each project badge counts", async () => {
+  it("shows one project dot, failed before attention, and no mark for running or unread", () => {
     renderRail();
-
-    expect(
-      screen.getByRole("button", {
-        name: "Show Attention in omnyo: 1 needs you",
-      }),
-    ).toBeTruthy();
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Show Attention in omnyo: 1 failed",
-      }),
-    );
-
-    const list = await screen.findByRole("dialog", {
-      name: "Attention in omnyo",
-    });
-
-    expect(
-      within(list)
-        .getAllByRole("link")
-        .map((link) => link.getAttribute("href")),
-    ).toEqual(["/projects/proj_omnyo/threads/thr_omnyo_failed_read"]);
-  });
-
-  it("badges failed roots in red on the right and needs-you roots in yellow on the left", () => {
-    renderRail();
-
     expect(badges(tile("proj_omnyo"))).toEqual([
-      failedBadge("1"),
-      needsBadge("1"),
+      { kind: "failed", size: true, count: "" },
     ]);
-    expect(badges(tile("proj_web"))).toEqual([failedBadge("2")]);
+    expect(badges(tile("proj_web"))).toEqual([
+      { kind: "failed", size: true, count: "" },
+    ]);
+    expect(badges(tile("proj_personal"))).toEqual([
+      { kind: "attention", size: true, count: "" },
+    ]);
     expect(badges(tile("proj_ops"))).toEqual([]);
     expect(badges(tile("proj_empty"))).toEqual([]);
-    expect(badges(tile("proj_personal"))).toEqual([needsBadge("1")]);
-    expect(badges(inbox())).toEqual([failedBadge("3"), needsBadge("2")]);
+    expect(badges(inbox())).toEqual([]);
+    expect(screen.queryByRole("button", { name: /Show Attention/ })).toBeNull();
+    expect(document.querySelector("[data-rail-tile-running]")).toBeNull();
+    expect(document.querySelector("[data-rail-tile-pill]")).toBeNull();
   });
 
-  it("keeps optional input out of the Inbox badge and retains ready-to-archive counts in its tooltip", async () => {
-    const ready = (id: string, lastReadAt: number) =>
-      makeThreadListEntry({
-        id,
-        projectId: "proj_omnyo",
-        lastReadAt,
-        latestAttentionAt: 200,
-        work: makeThreadWorkSummary({
-          primary: {
-            label: "ready-to-archive",
-            reason: { code: "test", text: "Done" },
-          },
-          optionalInput: [
-            {
-              id: `${id}_optional`,
-              kind: "question",
-              label: "Any preference?",
-            },
-          ],
-        }),
-      });
-
-    navigation = {
-      ...navigation,
-      projects: navigation.projects.map((project) =>
-        project.id === "proj_omnyo"
-          ? {
-              ...project,
-              threads: [
-                ...project.threads,
-                ready("ready_a", 200),
-                ready("ready_b", 200),
-              ],
-            }
-          : project,
-      ),
-    };
+  it("selects scopes with a ring and keeps attention click-through", () => {
     renderRail();
-
-    expect(badges(inbox())).toEqual([failedBadge("3"), needsBadge("2")]);
-    expect(document.querySelector("[data-inbox-triage]")).toBeNull();
-    expect(inbox().getAttribute("aria-label")).toBe(
-      "Inbox, 2 need you, 3 failed, 2 unread, 2 ready to archive, 7 running",
-    );
-
-    focusWithKeyboard(inbox());
-
-    const tooltip = await screen.findByRole("tooltip");
-
-    const rows = [
-      ...tooltip.querySelectorAll<HTMLElement>("[data-inbox-triage-row]"),
-    ].map((row) => [row.dataset.inboxTriageRow, row.textContent]);
-
-    expect(rows).toEqual([
-      ["needs", "2 need you"],
-      ["failed", "3 failed"],
-      ["unread", "2 unread"],
-      ["ready", "2 ready to archive"],
-    ]);
-  });
-
-  it("marks running work, new results and quiet projects", () => {
-    renderRail();
-
-    const running = (projectId: string) =>
-      tile(projectId).querySelector("[data-rail-tile-running]") !== null;
-
-    const pill = (button: HTMLElement) =>
-      button.querySelector<HTMLElement>("[data-rail-tile-pill]")?.dataset
-        .railTilePill;
-
-    expect(
-      ["proj_omnyo", "proj_web", "proj_ops", "proj_empty", "proj_personal"].map(
-        (projectId) => [
-          running(projectId),
-          pill(tile(projectId)),
-          tile(projectId).hasAttribute("data-quiet"),
-        ],
-      ),
-    ).toEqual([
-      [true, "none", false],
-      [true, "none", false],
-      [true, "none", false],
-      [false, "none", true],
-      [true, "none", false],
-    ]);
-    expect(inbox().querySelector("[data-rail-tile-running]")).not.toBeNull();
-  });
-
-  it("keeps status in fixed markers: the running bar replaces the corner spinner and no unread dot sits beside the tile", () => {
-    renderRail();
-
-    const runningBar = tile("proj_omnyo").querySelector<HTMLElement>(
-      "[data-rail-tile-running]",
-    );
-
-    expect(runningBar?.querySelector("svg")).toBeNull();
-    expect(runningBar?.classList.contains("bg-success")).toBe(true);
-    expect(document.querySelector("[data-rail-tile-unread]")).toBeNull();
-    expect(badges(tile("proj_web"))[0]?.kind).toBe("failed");
-
-    fireEvent.click(tile("proj_web"));
-
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
-    expect(pillOf(tile("proj_web"))).toBe("selected");
-  });
-
-  it.each(["working", "needs-you"] as const)(
-    "hides the project unread pill during %s activity, keeps the Inbox unread count, and restores the pill after completion",
-    (label) => {
-      const active = makeThreadListEntry({
-        id: "active",
-        projectId: "proj_omnyo",
-        work: makeThreadWorkSummary({
-          primary: { label, reason: { code: "test", text: "Work is running" } },
-          activity: [
-            {
-              id: "job",
-              kind: "command",
-              phase: "running",
-              label: "Command",
-              actor: { kind: "agent", id: null, label: "Agent" },
-            },
-          ],
-        }),
-      });
-
-      const unread = makeThreadListEntry({
-        id: "unread",
-        projectId: "proj_omnyo",
-        lastReadAt: 100,
-        latestAttentionAt: 200,
-      });
-
-      navigation = {
-        ...navigation,
-        projects: navigation.projects.map((project) => ({
-          ...project,
-          threads: project.id === "proj_omnyo" ? [active, unread] : [],
-        })),
-        personalProject: { ...navigation.personalProject, threads: [] },
-      };
-      renderRail();
-
-      expect(pillOf(tile("proj_omnyo"))).toBe("none");
-      expect(tile("proj_omnyo").getAttribute("aria-label")).not.toContain(
-        "unread",
-      );
-      expect(inbox().getAttribute("aria-label")).toContain("1 unread");
-
-      navigation = {
-        ...navigation,
-        projects: navigation.projects.map((project) => ({
-          ...project,
-          threads: project.id === "proj_omnyo" ? [unread] : [],
-        })),
-      };
-      cleanup();
-      renderRail();
-      expect(pillOf(tile("proj_omnyo"))).toBe("fresh");
-    },
-  );
-
-  it("selects a scope on click and marks the selected tile", () => {
-    renderRail();
-
     expect(inbox().getAttribute("aria-pressed")).toBe("true");
-    expect(pillOf(inbox())).toBe("selected");
+    expect(inbox().classList.contains("ring-2")).toBe(true);
+    const dot = tile("proj_web").querySelector("[data-rail-badge]");
 
-    fireEvent.click(tile("proj_empty"));
-
-    expect(tile("proj_empty").getAttribute("aria-pressed")).toBe("true");
-    expect(pillOf(tile("proj_empty"))).toBe("selected");
-    expect(inbox().getAttribute("aria-pressed")).toBe("false");
+    if (!dot) throw new Error("Missing failed project dot");
+    fireEvent.click(dot);
+    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
+    expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
+    expect(inbox().classList.contains("ring-2")).toBe(false);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
-    ).toEqual({ kind: "project", projectId: "proj_empty" });
-
+    ).toEqual({ kind: "project", projectId: "proj_web" });
     fireEvent.click(inbox());
-    expect(inbox().getAttribute("aria-pressed")).toBe("true");
-    expect(tile("proj_empty").getAttribute("aria-pressed")).toBe("false");
+    expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
   });
 
-  it("marks the project the page shows while the Inbox stays selected", () => {
+  it("keeps page location on the space while project tiles expose only scope selection", () => {
     renderRail(createStore(), false, "proj_web");
-
-    expect(inbox().getAttribute("aria-pressed")).toBe("true");
-    expect(pillOf(inbox())).toBe("selected");
-    expect(inbox().hasAttribute("aria-current")).toBe(false);
-    expect(tile("proj_web").getAttribute("aria-current")).toBe("location");
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("false");
-    expect(pillOf(tile("proj_web"))).toBe("current");
-    expect(
-      ["proj_omnyo", "proj_ops", "proj_empty", "proj_personal"].map(
-        (projectId) => tile(projectId).hasAttribute("aria-current"),
-      ),
-    ).toEqual([false, false, false, false]);
-  });
-
-  it("draws the selected pill when the scope is the current project", () => {
-    renderRail(createStore(), false, "proj_empty");
-
-    fireEvent.click(tile("proj_empty"));
-
-    expect(tile("proj_empty").getAttribute("aria-pressed")).toBe("true");
-    expect(tile("proj_empty").getAttribute("aria-current")).toBe("location");
-    expect(pillOf(tile("proj_empty"))).toBe("selected");
+    expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
+    expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
+    expect(inbox().classList.contains("ring-2")).toBe(true);
+    fireEvent.click(tile("proj_web"));
+    expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
+    expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
   });
 
   it("opens the add-project dialog from the last rail tile", () => {
@@ -643,11 +414,6 @@ describe("ProjectRail", () => {
     );
   });
 });
-
-function pillOf(button: HTMLElement): string | undefined {
-  return button.querySelector<HTMLElement>("[data-rail-tile-pill]")?.dataset
-    .railTilePill;
-}
 
 function tileOrder(): (string | undefined)[] {
   return Array.from(

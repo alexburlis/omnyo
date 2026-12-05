@@ -305,3 +305,13 @@ Secondary text uses `text-muted-foreground` or `text-subtle-foreground` at
 full strength. Opacity modifiers on text tokens (`text-subtle-foreground/75`)
 fall below the WCAG AA floor and are not used for text; they remain fine on
 icons, which need 3:1.
+
+## Navigation
+
+- The rail has three zones in order. Spaces lead, projects fill the well, and tools sit at the foot. The account avatar opens Settings from the first cell of the desktop status bar.
+- The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill and filled tile.
+- All projects leads the well, followed by visible projects in saved order and Add. The selected scope has a 2 px ring. Fades appear at an edge while tiles sit beyond it. The "+N" tile lists projects hidden by the owner.
+- GitHub, Sentry and Workflows are the default pinned tools when available. Search and pin the remaining tools in Tools. If there is room for fewer than six project tiles, pinned tools fold into the launcher from the end.
+- A mark signals work waiting on the owner. A space or tool has one amber count, or red when an item failed. A project has one amber or red dot. Other counts appear in tooltips and the launcher.
+- The Agents list leads with Needs you, Failed and Running. Section headings have plain counts. Five running chats show before the option to reveal the rest. Needs-you rows show the ask on a second line.
+- On macOS, ⌘1 shows All projects, ⌘2 to ⌘9 select the first eight projects, ⌥⌘1 to ⌥⌘4 open spaces, and ⇧⌘L opens Tools.

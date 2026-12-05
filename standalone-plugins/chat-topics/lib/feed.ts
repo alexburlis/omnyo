@@ -236,3 +236,14 @@ export function age(now: number, at: number): string {
 
   return `${Math.floor(minutes / (24 * 60))}d`;
 }
+
+export function runningRows<T extends { entry: { sortAt: number } }>(
+  items: readonly T[],
+  limit: number,
+) {
+  const rows = [...items]
+    .sort((left, right) => right.entry.sortAt - left.entry.sortAt)
+    .slice(0, limit);
+
+  return { rows, remaining: items.length - rows.length };
+}

@@ -42,7 +42,7 @@ import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { ReadModels } from "./read-models.js";
 import { EmptyState } from "./components/empty-state.js";
-import { GithubNavCounts, GithubNavIcon } from "./components/github-nav-icon.js";
+import { GithubNavCounts, useGithubNavBadge } from "./components/github-nav-icon.js";
 import { IssueInspector, PullInspector, type InspectorNavigation } from "./components/inspector.js";
 import { RepositorySettings } from "./components/repository-settings.js";
 import { SyncNotice, failedRepo } from "./components/sync-notice.js";
@@ -1102,23 +1102,30 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 }
 
 const ALL_REPOS = "all";
+
 const PROJECT_REPOS = "project";
 
 function defaultPullScope(projectRepos: string[]): string {
   if (projectRepos.length === 0) return ALL_REPOS;
+
   if (projectRepos.length === 1) return projectRepos[0]!;
+
   return PROJECT_REPOS;
 }
 
 function scopeIncludes(scope: string, projectRepos: string[], repo: string): boolean {
   if (scope === ALL_REPOS) return true;
+
   if (scope === PROJECT_REPOS) return projectRepos.includes(repo);
+
   return scope === repo;
 }
 
 function scopeLabel(scope: string): string {
   if (scope === ALL_REPOS) return "the tracked repositories";
+
   if (scope === PROJECT_REPOS) return "this project's repositories";
+
   return scope;
 }
 
@@ -1132,8 +1139,10 @@ function PullScopeSelect({
   onScopeChange: (scope: string) => void;
 }) {
   const { status } = useStatus();
+
   const repos = useMemo(() => {
     const tracked = status?.repos.map((entry) => entry.repo) ?? [];
+
     return [...projectRepos, ...tracked.filter((repo) => !projectRepos.includes(repo))];
   }, [status, projectRepos]);
 
@@ -1146,9 +1155,7 @@ function PullScopeSelect({
       </SelectTrigger>
       <SelectContent>
         {projectRepos.length > 1 ? (
-          <SelectItem value={PROJECT_REPOS}>
-            This project ({projectRepos.length} repos)
-          </SelectItem>
+          <SelectItem value={PROJECT_REPOS}>This project ({projectRepos.length} repos)</SelectItem>
         ) : null}
         {repos.map((repo) => (
           <SelectItem key={repo} value={repo}>
@@ -1179,9 +1186,7 @@ function PullPicker({
 
   const open = items.filter(
     (item) =>
-      item.kind === "pr" &&
-      item.state === "OPEN" &&
-      scopeIncludes(scope, projectRepos, item.repo),
+      item.kind === "pr" && item.state === "OPEN" && scopeIncludes(scope, projectRepos, item.repo),
   );
 
   if (open.length === 0) {
@@ -1275,6 +1280,7 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
       );
     case "unlinked": {
       const scope = chosenScope ?? defaultPullScope(activeTab.projectRepos);
+
       return (
         <div className="flex flex-col gap-3 p-1">
           <div className="sticky -top-4 z-10 -mt-4 flex flex-col gap-3 bg-sidebar pt-4 pb-1">
@@ -1302,6 +1308,7 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
         </div>
       );
     }
+
     case "selected":
       return (
         <PullInspector
@@ -1335,10 +1342,6 @@ function NavigationCounts() {
 }
 
 export default definePluginApp((app) => {
-  app.experimental_icons.register({
-    name: "workspace-github/counts",
-    component: GithubNavIcon,
-  });
   app.slots.experimental_appOverlay({
     id: "navigation-counts",
     component: NavigationCounts,
@@ -1352,7 +1355,8 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "github",
     title: "GitHub",
-    icon: "workspace-github/counts",
+    icon: "Github",
+    experimental_useBadge: useGithubNavBadge,
     path: PANEL_PATH,
     component: GithubPanel,
     headerContent: PanelHeader,

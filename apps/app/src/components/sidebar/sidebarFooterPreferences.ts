@@ -107,7 +107,7 @@ export function useSidebarFooterPreferences(
       id: "report-bug",
       key: "builtin:report-bug",
       label: "Report a bug",
-      icon: "Bug",
+      icon: "MessageQuestion",
     },
   ];
 

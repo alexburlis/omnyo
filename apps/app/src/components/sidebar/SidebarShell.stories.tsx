@@ -113,7 +113,7 @@ function shellPluginRegistrations(): ReadonlyMap<
           id: panel.id,
           title: panel.title,
           icon: panel.icon,
-          path: panel.id,
+          path: panel.path ?? panel.id,
           component: StoryPluginPage,
         },
       ],
@@ -248,7 +248,7 @@ function useScopeLabel(): string {
   const scope = useSidebarScope();
   const { data } = useSidebarCatalog();
 
-  if (scope.kind === "inbox") return "Inbox";
+  if (scope.kind === "inbox") return "All projects";
 
   const project = [
     ...(data?.projects ?? []),
@@ -382,12 +382,12 @@ const PROJECT_SCOPE: SidebarScope = {
   projectId: SHELL_STORY_SCOPED_PROJECT_ID,
 };
 
-export function Inbox() {
+export function Spaces() {
   return (
     <SidebarShellStory
       scope={INBOX_SIDEBAR_SCOPE}
       routePath={getRootComposeRoutePath()}
-      note="Inbox scope: the list shows every project. Click a project tile to scope the list to it, or the Inbox tile to return. At 390 wide, open the sidebar to see the drawer."
+      note="Agents shows all projects. Use a project tile to scope the list or All projects to clear it. Team, Work and Canvas open their pages; the Tools launcher holds unpinned pages. At 390 wide, open the sidebar to see the drawer."
     />
   );
 }
@@ -410,7 +410,7 @@ export function Overflow() {
     <SidebarShellStory
       scope={INBOX_SIDEBAR_SCOPE}
       routePath={getRootComposeRoutePath()}
-      note="View at 1440x700. The project list starts mid-scroll, so it fades at both edges above the separator; the projects and destinations scroll independently when their lists overflow."
+      note="View at 1440x700. The projects well starts mid-scroll and fades at both edges. Pinned tools fold into the Tools launcher when the well needs room."
     >
       <ScrollProjectRailToMiddle />
     </SidebarShellStory>

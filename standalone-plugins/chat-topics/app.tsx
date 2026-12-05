@@ -27,7 +27,12 @@ import { RowAgeSlot, RowRail, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
-import type { InboxSectionKey } from "./lib/inbox-order.ts";
+import {
+  defaultInboxSectionFolded,
+  inboxSectionFoldKey,
+  inboxSectionFolded,
+  type InboxSectionKey,
+} from "./lib/inbox-order.ts";
 import { InboxViewMenu } from "./components/inbox-view-menu.tsx";
 import { TagSettings } from "./components/tag-settings.tsx";
 import { TaskManagerCard, TaskManagerToggle } from "./components/task-manager.tsx";
@@ -79,12 +84,6 @@ import "./task-manager.css";
 const VIEW_KEY = "chat-topics:view";
 
 const FOLDS_KEY = "chat-topics:folds";
-
-const INBOX_SHELF_KEY = "section:inbox:shelved";
-
-function inboxSectionFoldKey(key: InboxSectionKey): string {
-  return `section:inbox:${key}`;
-}
 
 const scopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("inbox") }),
@@ -641,16 +640,12 @@ function ChatList(props: PluginThreadListProps) {
   }, []);
 
   const isInboxSectionFolded = useCallback(
-    (key: InboxSectionKey) =>
-      key === "shelf" ? isFolded(INBOX_SHELF_KEY, true) : isFolded(inboxSectionFoldKey(key), false),
-    [isFolded],
+    (key: InboxSectionKey) => inboxSectionFolded(folds, key),
+    [folds],
   );
 
   const toggleInboxSection = useCallback(
-    (key: InboxSectionKey) =>
-      key === "shelf"
-        ? toggleFold(INBOX_SHELF_KEY, true)
-        : toggleFold(inboxSectionFoldKey(key), false),
+    (key: InboxSectionKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
     [toggleFold],
   );
 

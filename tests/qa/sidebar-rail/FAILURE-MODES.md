@@ -10,7 +10,7 @@ Before implementation, these failures must be observable in Chrome:
 - A taller footer card must not increase the distance between Settings and the
   bottom of the footer. The original centered Settings cell fails this check.
 - Usage and Resources must be reachable through the existing left rail or its
-  More menu at desktop and narrow widths.
+  Tools launcher at desktop and narrow widths.
 - Neither plugin may insert its old card into the chat footer.
 - Usage must retain weekly bars and its account detail control.
 - Resources must retain its dashboard and the exact running/queued fixture counts.

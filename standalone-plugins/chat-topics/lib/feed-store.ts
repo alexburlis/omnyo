@@ -4,6 +4,7 @@ import { readStored, writeStored } from "./storage.ts";
 
 interface FeedStore {
   runningExpanded: boolean;
+  runningShowAll: boolean;
   runningReveal: number;
   inboxMounted: number;
 }
@@ -17,6 +18,7 @@ const listeners = new Set<() => void>();
 function current(): FeedStore {
   store ??= {
     runningExpanded: readStored(RUNNING_KEY, z.boolean(), true),
+    runningShowAll: false,
     runningReveal: 0,
     inboxMounted: 0,
   };
@@ -68,4 +70,18 @@ export function markInboxMounted(): () => void {
   emit({ ...current(), inboxMounted: current().inboxMounted + 1 });
 
   return () => emit({ ...current(), inboxMounted: current().inboxMounted - 1 });
+}
+
+export function setRunningShowAll(runningShowAll: boolean) {
+  const state = current();
+
+  if (state.runningShowAll !== runningShowAll) emit({ ...state, runningShowAll });
+}
+
+export function readRunningRowsLimit(): number {
+  return current().runningShowAll ? Infinity : 5;
+}
+
+export function useRunningRowsLimit(): number {
+  return useSyncExternalStore(subscribe, readRunningRowsLimit);
 }

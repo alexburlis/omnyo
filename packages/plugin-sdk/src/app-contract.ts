@@ -884,8 +884,18 @@ export type PluginFixedTabDeclaration =
 
 /** Badge returned by `PluginNavPanelRegistration.experimental_useBadge`. */
 export interface ExperimentalPluginNavPanelBadge {
+  /** Legacy unread information; never creates a rail mark by itself. */
   dot?: boolean;
+  /** Total for this badge. Attention counts contain only items waiting on the owner. */
   count?: number;
+  /** Omitted means information: shown in tooltips and launcher rows only. */
+  tone?: "info" | "attention" | "failed";
+  /** Running work is informational and does not create a rail mark. */
+  running?: number;
+  /** The last known data may be out of date; never changes the badge tone. */
+  stale?: boolean;
+  /** Full accessible and tooltip description, including totals and freshness. */
+  label?: string;
 }
 
 /** Props passed to `PluginNavPanelRegistration.experimental_sidebar`. */
@@ -904,15 +914,17 @@ export interface PluginNavPanelRegistration {
   path: string;
   component: ComponentType<PluginNavPanelProps>;
   /**
-   * Place this panel in Omnyo's top rail cluster (`"primary"`, above the
-   * project rail) instead of `"destinations"`. Defaults to `"destinations"`.
+   * Request primary placement. The host maps Team, Work and Canvas to its
+   * fixed spaces; any other primary panel becomes a pinned tool. Defaults
+   * to `"destinations"`, available through the Tools launcher and pinning.
    *
    * Experimental: see docs/api_to_audit.md.
    */
   experimental_railPlacement?: "primary" | "destinations";
   /**
-   * Optional hook returning the live unread dot or numeric badge for this
-   * panel's rail tile. Rendered inside its own error boundary by the host.
+   * Optional hook returning this panel's counts and attention state. The host
+   * reads it for spaces, tool tiles and launcher rows under a plugin boundary.
+   * Only explicit attention or failed counts mark the rail.
    *
    * Experimental: see docs/api_to_audit.md.
    */
