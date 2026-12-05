@@ -550,16 +550,18 @@ it("keeps a replacement generation's marks when the previous script disposes", a
   if (secondMount.dispose) await secondMount.dispose();
 });
 
-it("reports a missing row-status capability visibly instead of omitting the mark", async () => {
+it("reports a missing row-status capability visibly and lets Dismiss hide it", async () => {
   const controller = new AbortController();
   expect(() =>
     projectRowMarksScript.mount({ pluginId: "canvas", generation: 4, signal: controller.signal }),
   ).toThrow("require thread row status support");
   const view = renderSlot({ component: ProjectEntryPoints }, {}, { pluginId: "canvas" });
-  expect(await view.findByRole("alert")).toHaveProperty(
-    "textContent",
-    expect.stringContaining("row marks require"),
-  );
+  const alert = await view.findByRole("alert");
+  expect(alert).toHaveProperty("textContent", expect.stringContaining("row marks require"));
+  expect(alert.className).toContain("cnv-overlay-toast");
+  expect(alert.getAttribute("data-state")).toBe("failed");
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(view.queryByRole("alert")).toBeNull();
   view.unmount();
 
   const reset = await projectRowMarksScript.mount({
@@ -570,4 +572,252 @@ it("reports a missing row-status capability visibly instead of omitting the mark
   });
 
   if (reset) await reset();
+});
+
+it("keeps background project.actions errors out of the global overlay and retries on reconnect", async () => {
+  const controller = new AbortController();
+  const setStatus = vi.fn();
+
+  const dispose = await projectRowMarksScript.mount({
+    pluginId: "canvas",
+    generation: 6,
+    signal: controller.signal,
+    experimental_setThreadRowStatus: setStatus,
+  });
+
+  let attempts = 0;
+
+  const view = renderSlot(
+    { component: ProjectEntryPoints },
+    {},
+    {
+      pluginId: "canvas",
+      sidebarThreads: { threads: [sidebarThread("thr_bg_reconnect")] },
+      rpc: {
+        "project.actions": () => {
+          attempts += 1;
+
+          if (attempts === 1) throw new Error("Network flaky");
+
+          return [
+            {
+              threadId: "thr_bg_reconnect",
+              projectId: "proj_marks",
+              boardTitle: null,
+              link: { sectionId: "sec_reconnected", chat: false },
+            },
+          ];
+        },
+      },
+    },
+  );
+
+  await waitFor(() => expect(attempts).toBe(1));
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(setStatus).not.toHaveBeenCalled();
+
+  await view.setRealtimeConnectionState("reconnecting");
+  await view.setRealtimeConnectionState("connected");
+
+  await waitFor(() =>
+    expect(setStatus).toHaveBeenCalledWith("thr_bg_reconnect", {
+      icon: "GridView",
+      label: "In project canvas",
+    }),
+  );
+  expect(view.queryByRole("alert")).toBeNull();
+  view.unmount();
+
+  if (dispose) await dispose();
+});
+
+it("retries failed background project.actions when the browser comes back online", async () => {
+  const controller = new AbortController();
+  const setStatus = vi.fn();
+
+  const dispose = await projectRowMarksScript.mount({
+    pluginId: "canvas",
+    generation: 7,
+    signal: controller.signal,
+    experimental_setThreadRowStatus: setStatus,
+  });
+
+  let attempts = 0;
+
+  const view = renderSlot(
+    { component: ProjectEntryPoints },
+    {},
+    {
+      pluginId: "canvas",
+      sidebarThreads: { threads: [sidebarThread("thr_bg_online")] },
+      rpc: {
+        "project.actions": () => {
+          attempts += 1;
+
+          if (attempts === 1) throw new Error("Offline");
+
+          return [
+            {
+              threadId: "thr_bg_online",
+              projectId: "proj_marks",
+              boardTitle: null,
+              link: { sectionId: "sec_online", chat: false },
+            },
+          ];
+        },
+      },
+    },
+  );
+
+  await waitFor(() => expect(attempts).toBe(1));
+  expect(view.queryByRole("alert")).toBeNull();
+
+  act(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+
+  await waitFor(() =>
+    expect(setStatus).toHaveBeenCalledWith("thr_bg_online", {
+      icon: "GridView",
+      label: "In project canvas",
+    }),
+  );
+  view.unmount();
+
+  if (dispose) await dispose();
+});
+
+it("refreshes sidebar row marks on project change even when initial project.actions returned no rows", async () => {
+  const controller = new AbortController();
+  const setStatus = vi.fn();
+
+  const dispose = await projectRowMarksScript.mount({
+    pluginId: "canvas",
+    generation: 8,
+    signal: controller.signal,
+    experimental_setThreadRowStatus: setStatus,
+  });
+
+  let rows: PluginRpcResult<CanvasRpcContract["project.actions"]> = [];
+
+  const view = renderSlot(
+    { component: ProjectEntryPoints },
+    {},
+    {
+      pluginId: "canvas",
+      sidebarThreads: { threads: [sidebarThread("thr_zero_to_one")] },
+      rpc: { "project.actions": () => rows },
+    },
+  );
+
+  await waitFor(() => expect(view.rpcCalls.length).toBe(1));
+  expect(setStatus).not.toHaveBeenCalled();
+
+  rows = [
+    {
+      threadId: "thr_zero_to_one",
+      projectId: "proj_marks",
+      boardTitle: null,
+      link: { sectionId: "sec_first", chat: false },
+    },
+  ];
+  await view.emitRealtime("canvas.project.changed", { projectId: "proj_marks", revision: 1 });
+  await waitFor(() =>
+    expect(setStatus).toHaveBeenCalledWith("thr_zero_to_one", {
+      icon: "GridView",
+      label: "In project canvas",
+    }),
+  );
+  view.unmount();
+
+  if (dispose) await dispose();
+});
+
+it("offers Retry Canvas actions in the thread menu after failure and recovers on click", async () => {
+  let attempts = 0;
+
+  const view = renderSlot(
+    { component: Menu },
+    { threadId: "thr_menu_retry" },
+    {
+      pluginId: "canvas",
+      rpc: {
+        "project.actions": () => {
+          attempts += 1;
+
+          if (attempts === 1) throw new Error("Temporary failure");
+
+          return [
+            {
+              threadId: "thr_menu_retry",
+              projectId: "proj_entries",
+              boardTitle: null,
+              link: { sectionId: "sec_recovered", chat: false },
+            },
+          ];
+        },
+      },
+    },
+  );
+
+  const retry = await view.findByRole("button", { name: "Retry Canvas actions" });
+  expect(view.getByText("Canvas actions could not load. Retry.")).toBeTruthy();
+
+  fireEvent.click(retry);
+  expect(await view.findByRole("button", { name: "Open in project canvas" })).toBeTruthy();
+  expect(attempts).toBe(2);
+});
+
+it("supports Retry and Dismiss in the overlay when opening a canvas view fails", async () => {
+  function Host() {
+    return (
+      <>
+        <ProjectEntryPoints />
+        <a href="#canvas-view-view_flaky">Flaky view</a>
+      </>
+    );
+  }
+
+  let attempts = 0;
+
+  const view = renderSlot(
+    { component: Host },
+    {},
+    {
+      pluginId: "canvas",
+      context: { projectId: "proj_entries", threadId: "thr_view_retry" },
+      rpc: {
+        "project.view.resolve": () => {
+          attempts += 1;
+
+          if (attempts === 1) throw new Error("Temporary network error");
+
+          return { projectId: "proj_entries", viewId: "view_flaky" };
+        },
+      },
+    },
+  );
+
+  fireEvent.click(view.getByRole("link", { name: "Flaky view" }));
+  const alert = await view.findByRole("alert");
+  expect(alert.className).toContain("cnv-overlay-toast");
+  expect(alert.getAttribute("data-state")).toBe("failed");
+  expect(alert.textContent).toContain("Temporary network error");
+
+  fireEvent.click(view.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(view.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "p",
+      options: { subPath: "proj_entries/v/view_flaky" },
+    }),
+  );
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(attempts).toBe(2);
+
+  attempts = 0;
+  fireEvent.click(view.getByRole("link", { name: "Flaky view" }));
+  await view.findByRole("alert");
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(view.queryByRole("alert")).toBeNull();
 });

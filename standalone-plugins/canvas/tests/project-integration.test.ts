@@ -47,6 +47,39 @@ function fixture(beforeGet?: (threadId: string) => Promise<string | void>) {
             archivedAt: null,
           });
         },
+        list: async (input) => {
+          const ids = input?.threadIds ?? [];
+          const listed = [];
+
+          for (const threadId of ids) {
+            try {
+              const currentProject = await beforeGet?.(threadId);
+              listed.push(
+                makeThreadResponse({
+                  id: threadId,
+                  projectId:
+                    currentProject ?? (threadId === "foreign" ? otherProjectId : projectId),
+                  title: `Chat ${threadId}`,
+                  visibility: "visible",
+                  archivedAt: null,
+                }),
+              );
+            } catch (error) {
+              if (
+                error instanceof Error &&
+                "status" in error &&
+                error.status === 404 &&
+                "code" in error &&
+                error.code === "thread_not_found"
+              )
+                continue;
+
+              throw error;
+            }
+          }
+
+          return listed;
+        },
       },
     },
   });
@@ -96,7 +129,7 @@ afterEach(async () => {
 });
 
 describe("project canvas plugin integration", () => {
-  it("keeps actions for live chats when a listed chat has been deleted", async () => {
+  it("keeps actions for live boards when another listed board's chat has been deleted", async () => {
     const test = fixture(async (threadId) => {
       if (threadId === "deleted")
         throw Object.assign(new Error("HTTP 404: Thread not found"), {
@@ -105,17 +138,32 @@ describe("project canvas plugin integration", () => {
         });
     });
 
+    await test.createBoard("live");
+    await test.createBoard("deleted");
+    const getCallsBefore = test.host.harness.sdk.callsTo("threads.get").length;
+
     expect(
       await test.host.harness.callRpc("project.actions", {
-        threadIds: ["live", "deleted", "live"],
+        threadIds: ["live", "deleted", "plain", "live"],
       }),
     ).toEqual([
       {
         threadId: "live",
         projectId,
-        boardTitle: null,
+        boardTitle: "Chat live",
         link: null,
       },
+    ]);
+    expect(test.host.harness.sdk.callsTo("threads.get").length).toBe(getCallsBefore);
+    expect(test.host.harness.sdk.callsTo("threads.list")).toEqual([
+      [
+        {
+          threadIds: ["live", "deleted"],
+          includeHidden: true,
+          experimental_includePluginHome: true,
+          limit: 2,
+        },
+      ],
     ]);
   });
 
@@ -125,8 +173,9 @@ describe("project canvas plugin integration", () => {
     { status: 502, code: "host_unavailable" },
   ])("keeps real project action failures visible: $code", async (details) => {
     const failure = Object.assign(new Error("Thread metadata unavailable"), details);
-
-    const test = fixture(async () => {
+    const test = fixture();
+    await test.createBoard("unavailable");
+    test.host.harness.sdk.stub("threads.list", () => {
       throw failure;
     });
 
@@ -296,10 +345,11 @@ describe("project canvas plugin integration", () => {
     expect((await test.read())?.nodes[0]?.title).toBe("Initial");
   });
 
-  it("returns batched project actions for real boards, empty chats, spawned cards and adopted links", async () => {
+  it("returns batched project actions without N+1 thread lookups", async () => {
     const test = fixture();
     await test.createBoard("loose");
     await test.cli(["off"], "loose");
+    await test.createBoard("loose-two");
     await test.cli(["on"], "empty");
     await test.createBoard("archived-only");
     await test.host.harness.callRpc("node.archive", { threadId: "archived-only", id: "lead" });
@@ -331,10 +381,12 @@ describe("project canvas plugin integration", () => {
       role: "spawned",
     });
     const before = await test.project();
+    const getCallsBefore = test.host.harness.sdk.callsTo("threads.get").length;
+    const listCallsBefore = test.host.harness.sdk.callsTo("threads.list").length;
+
     expect(
       await test.host.harness.callRpc("project.actions", {
         threadIds: [
-          "loose",
           "no-board",
           "empty",
           "archived-only",
@@ -343,14 +395,9 @@ describe("project canvas plugin integration", () => {
           "joined",
           "spawned",
           "free-spawned",
-          "origin",
         ],
       }),
     ).toEqual([
-      { threadId: "loose", projectId, boardTitle: "Chat loose", link: null },
-      { threadId: "no-board", projectId, boardTitle: null, link: null },
-      { threadId: "empty", projectId, boardTitle: null, link: null },
-      { threadId: "archived-only", projectId, boardTitle: null, link: null },
       {
         threadId: "origin",
         projectId,
@@ -382,14 +429,72 @@ describe("project canvas plugin integration", () => {
         link: { sectionId: null, chat: true },
       },
     ]);
+    expect(test.host.harness.sdk.callsTo("threads.get").length).toBe(getCallsBefore);
+    expect(test.host.harness.sdk.callsTo("threads.list").length).toBe(listCallsBefore);
+
+    expect(
+      await test.host.harness.callRpc("project.actions", {
+        threadIds: [
+          "loose",
+          "no-board",
+          "empty",
+          "archived-only",
+          "origin",
+          "loose-two",
+          "historical",
+          "joined",
+          "spawned",
+          "free-spawned",
+          "origin",
+        ],
+      }),
+    ).toEqual([
+      { threadId: "loose", projectId, boardTitle: "Chat loose", link: null },
+      {
+        threadId: "origin",
+        projectId,
+        boardTitle: null,
+        link: { sectionId: section.id, chat: false },
+      },
+      { threadId: "loose-two", projectId, boardTitle: "Chat loose-two", link: null },
+      {
+        threadId: "historical",
+        projectId,
+        boardTitle: null,
+        link: { sectionId: section.id, chat: false },
+      },
+      {
+        threadId: "joined",
+        projectId,
+        boardTitle: null,
+        link: { sectionId: section.id, chat: false },
+      },
+      {
+        threadId: "spawned",
+        projectId,
+        boardTitle: null,
+        link: { sectionId: section.id, chat: true },
+      },
+      {
+        threadId: "free-spawned",
+        projectId,
+        boardTitle: null,
+        link: { sectionId: null, chat: true },
+      },
+    ]);
+    expect(test.host.harness.sdk.callsTo("threads.get").length).toBe(getCallsBefore);
+    expect(test.host.harness.sdk.callsTo("threads.list").slice(listCallsBefore)).toEqual([
+      [
+        {
+          threadIds: ["loose", "loose-two"],
+          includeHidden: true,
+          experimental_includePluginHome: true,
+          limit: 2,
+        },
+      ],
+    ]);
     expect(await test.project()).toEqual(before);
-    test.host.harness.sdk.stub("threads.get", () => {
-      throw new Error("Thread metadata unavailable");
-    });
     expect(await test.host.harness.callRpc("project.actions", { threadIds: [] })).toEqual([]);
-    await expect(
-      test.host.harness.callRpc("project.actions", { threadIds: ["unavailable"] }),
-    ).rejects.toThrow(/Thread metadata unavailable/u);
   });
 
   it("resolves saved project views while missing, removed and wrong-project links stay unavailable", async () => {

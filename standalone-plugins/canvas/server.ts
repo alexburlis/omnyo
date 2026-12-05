@@ -471,25 +471,6 @@ export default function plugin(api: PluginApi): void {
 
       if (ids.length === 0) return [];
 
-      const threads = await Promise.all(
-        ids.map(async (threadId) => {
-          try {
-            return await api.sdk.threads.get({ threadId });
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              "status" in error &&
-              error.status === 404 &&
-              "code" in error &&
-              error.code === "thread_not_found"
-            )
-              return null;
-
-            throw error;
-          }
-        }),
-      );
-
       const boards = z.array(z.object({ threadId: z.string() })).parse(
         api.storage
           .database()
@@ -500,27 +481,77 @@ export default function plugin(api: PluginApi): void {
       );
 
       const available = new Set(boards.map((board) => board.threadId));
-      const validThreads = threads.filter((thread) => thread !== null);
-      const resolved = projects.linksAndSections(validThreads.map((thread) => thread.id));
+      const resolved = projects.linksAndSections(ids);
 
-      return validThreads.map((thread) => {
-        const entry = resolved.get(thread.id);
+      const boardIds = ids.filter((threadId) => {
+        const section = resolved.get(threadId)?.section ?? null;
+
+        return section === null && available.has(threadId);
+      });
+
+      const metadataById = new Map<
+        string,
+        { projectId: string; title: string | null; titleFallback: string | null }
+      >();
+
+      if (boardIds.length > 0) {
+        const listed = await api.sdk.threads.list({
+          threadIds: boardIds,
+          includeHidden: true,
+          experimental_includePluginHome: true,
+          limit: boardIds.length,
+        });
+
+        for (const thread of listed) metadataById.set(thread.id, thread);
+      }
+
+      const rows: Array<{
+        threadId: string;
+        projectId: string;
+        boardTitle: string | null;
+        link: { sectionId: string | null; chat: boolean } | null;
+      }> = [];
+
+      for (const threadId of ids) {
+        const entry = resolved.get(threadId);
         const link = entry?.link ?? null;
         const section = entry?.section ?? null;
 
-        return {
-          threadId: thread.id,
-          projectId: thread.projectId,
-          boardTitle:
-            section === null && available.has(thread.id)
-              ? (thread.title ?? thread.titleFallback ?? "Chat board")
-              : null,
-          link:
-            link === null && section === null
-              ? null
-              : { sectionId: section?.id ?? null, chat: link?.role === "spawned" },
-        };
-      });
+        if (section !== null) {
+          rows.push({
+            threadId,
+            projectId: section.projectId,
+            boardTitle: null,
+            link: { sectionId: section.id, chat: link?.role === "spawned" },
+          });
+          continue;
+        }
+
+        if (available.has(threadId)) {
+          const thread = metadataById.get(threadId);
+
+          if (thread === undefined) continue;
+
+          rows.push({
+            threadId,
+            projectId: thread.projectId,
+            boardTitle: thread.title ?? thread.titleFallback ?? "Chat board",
+            link: link === null ? null : { sectionId: null, chat: link.role === "spawned" },
+          });
+          continue;
+        }
+
+        if (link !== null) {
+          rows.push({
+            threadId,
+            projectId: link.projectId,
+            boardTitle: null,
+            link: { sectionId: null, chat: link.role === "spawned" },
+          });
+        }
+      }
+
+      return rows;
     },
     "project.view.resolve": (input) => {
       const row = api.storage
