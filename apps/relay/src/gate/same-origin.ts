@@ -91,9 +91,12 @@ export function accountSameOriginViolation(
 
 export function apexSecurityHeaders(
   baseDomain: string,
+  options: { googleSignIn?: boolean } = {},
 ): Readonly<Record<string, string>> {
+  const google = options.googleSignIn ? " https://accounts.google.com" : "";
+
   return {
-    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' https://github.com https://*.${baseDomain}; frame-ancestors 'self'; base-uri 'none'`,
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' https://github.com${google} https://*.${baseDomain}; frame-ancestors 'self'; base-uri 'none'`,
     "x-frame-options": "SAMEORIGIN",
     "referrer-policy": "strict-origin-when-cross-origin",
     "x-content-type-options": "nosniff",

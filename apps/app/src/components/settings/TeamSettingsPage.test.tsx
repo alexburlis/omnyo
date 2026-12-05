@@ -27,8 +27,11 @@ const mocks = vi.hoisted(() => ({
   createInvite: vi.fn(async () => ({
     invite: {
       id: "inv_1",
+      expectedEmail: null,
       expectedGithubLogin: "alice",
+      role: "member" as const,
       note: "Design",
+      deliveryStatus: "none" as const,
       createdAt: 1,
       expiresAt: 9999999999999,
       acceptedAt: null,
@@ -40,8 +43,22 @@ const mocks = vi.hoisted(() => ({
     joinUrl: "https://omnyo.link/join/code123",
   })),
   revokeInvite: vi.fn(async () => ({ ok: true as const })),
-  updateRole: vi.fn(),
-  revokeMember: vi.fn(async () => ({ ok: true as const })),
+  updateRole: vi.fn(async (_input: { userId: string; role: string }) => ({
+    ok: true as const,
+  })),
+  revokeMember: vi.fn(async () => ({
+    ok: true as const,
+    removalState: "removed" as const,
+  })),
+  retryRemoval: vi.fn(async () => ({
+    ok: true as const,
+    removalState: "removed" as const,
+  })),
+  operations: {
+    members: {} as Record<string, { phase: string }>,
+    invites: {} as Record<string, { phase: string }>,
+    inviteLinks: {} as Record<string, string>,
+  },
   createMobileCode: vi.fn(async () => ({
     code: "1234-5678",
     expiresAt: Date.now() + 60_000,
@@ -59,6 +76,7 @@ vi.mock("@/lib/team", async (importOriginal) => {
       data: mocks.roster,
       isLoading: false,
     }),
+    useTeamOperations: () => mocks.operations,
     useUpdateTeamMe: () => ({ mutateAsync: mocks.updateMe, isPending: false }),
     useUpdateWorkspaceName: () => ({
       mutateAsync: mocks.updateWorkspace,
@@ -74,10 +92,15 @@ vi.mock("@/lib/team", async (importOriginal) => {
     }),
     useUpdateTeamMemberRole: () => ({
       mutate: mocks.updateRole,
+      mutateAsync: mocks.updateRole,
       isPending: false,
     }),
     useRevokeTeamMember: () => ({
       mutateAsync: mocks.revokeMember,
+      isPending: false,
+    }),
+    useRetryTeamMemberRemoval: () => ({
+      mutateAsync: mocks.retryRemoval,
       isPending: false,
     }),
     useCreateTeamMobileCode: () => ({
@@ -188,6 +211,7 @@ beforeEach(() => {
       },
     ],
   };
+  mocks.operations = { members: {}, invites: {}, inviteLinks: {} };
   mocks.plugins = [{ id: "team-chat", enabled: true }];
 });
 
@@ -285,13 +309,17 @@ describe("Settings navigation & TeamSettingsPage", () => {
       </>,
     );
     expect(screen.getByTestId("sections").textContent).toContain("providers");
-    expect(screen.getByRole("button", { name: "Create Invite" })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Invite teammate" }),
+    ).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "Remove Alice" }),
+    ).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Make admin" })).toBeNull();
     expect(screen.queryByLabelText("Workspace name")).toBeNull();
   });
 
-  it("shows owner profile and disables Create Invite when Connect is unpaired", () => {
+  it("shows owner profile and disables Invite teammate when Connect is unpaired", () => {
     mocks.teamMe = {
       ...mocks.teamMe!,
       connectPaired: false,
@@ -308,7 +336,7 @@ describe("Settings navigation & TeamSettingsPage", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Create Invite",
+          name: "Invite teammate",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -322,34 +350,85 @@ describe("Settings navigation & TeamSettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(mocks.updateWorkspace).toHaveBeenCalledWith({ name: "Acme Ops" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Create Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite teammate" }));
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     fireEvent.change(screen.getByPlaceholderText("octocat"), {
       target: { value: "alice" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
     await waitFor(() =>
       expect(mocks.createInvite).toHaveBeenCalledWith({
+        expectedEmail: null,
         expectedGithubLogin: "alice",
+        role: "member",
         note: null,
       }),
     );
-    await screen.findByText("https://omnyo.link/join/code123");
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revoke invite for GitHub @bob" }),
+    );
     expect(mocks.revokeInvite).toHaveBeenCalledWith({
       inviteId: "inv_pending",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Alice" }));
     expect(
-      screen.getByText(
-        /immediately revokes all of their active browser sessions/i,
-      ),
+      screen.getByText(/loses access to this workspace right away/i),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove member" }));
     await waitFor(() =>
       expect(mocks.revokeMember).toHaveBeenCalledWith({ userId: "usr_alice" }),
     );
+  });
+
+  it("supports email-first invites with role choice, removal retry, and Checking status", async () => {
+    mocks.roster = {
+      ...mocks.roster!,
+      members: [
+        mocks.roster!.members[0]!,
+        {
+          ...mocks.roster!.members[1]!,
+          removalState: "removal_pending",
+          membershipGeneration: 4,
+        },
+      ],
+    };
+
+    const firstRender = renderWithRouter(<TeamSettingsPage />);
+    expect(screen.getByText("Removal pending")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry removal" }));
+    await waitFor(() =>
+      expect(mocks.retryRemoval).toHaveBeenCalledWith({
+        userId: "usr_alice",
+        expectedMembershipGeneration: 4,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite teammate" }));
+    fireEvent.change(screen.getByPlaceholderText("teammate@example.com"), {
+      target: { value: "dana@example.com" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
+    await waitFor(() =>
+      expect(mocks.createInvite).toHaveBeenCalledWith({
+        expectedEmail: "dana@example.com",
+        expectedGithubLogin: null,
+        role: "admin",
+        note: null,
+      }),
+    );
+    firstRender.unmount();
+
+    mocks.operations = {
+      members: { usr_alice: { phase: "checking" } },
+      invites: { inv_pending: { phase: "checking" } },
+      inviteLinks: {},
+    };
+    renderWithRouter(<TeamSettingsPage />);
+    expect(screen.getAllByText("Checking status")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Retry removal" })).toBeNull();
   });
 
   it("lets members edit their profile and generate a member mobile pairing QR", async () => {
@@ -371,7 +450,9 @@ describe("Settings navigation & TeamSettingsPage", () => {
       displayName: "Alice B.",
       handle: "alice",
     });
-    expect(screen.queryByRole("button", { name: "Create Invite" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Invite teammate" }),
+    ).toBeNull();
     view.unmount();
 
     renderWithRouter(<MobileAppSection />);

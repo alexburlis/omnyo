@@ -3,8 +3,14 @@ import { Link } from "react-router-dom";
 import type {
   TeamMemberSummary,
   TeamInviteSummary,
+  TeamRole,
 } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ConfirmDeleteDialog,
+  ConfirmDeleteDialogContent,
+} from "@omnyo/shared-ui/confirm-delete-dialog";
+import { CopyActionButton } from "@omnyo/shared-ui/copy-button";
 import {
   Dialog,
   DialogContent,
@@ -13,26 +19,72 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
+import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
+import {
+  StatusBadge,
+  StatusList,
+  StatusRow,
+  type StatusTone,
+} from "@omnyo/shared-ui/status-row";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { SettingsSection } from "@/components/ui/settings-section";
 import { appToast } from "@/components/ui/app-toast";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSetPluginEnabled } from "@/components/plugin/useSetPluginEnabled";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  isOptimisticTeamInvite,
+  type TeamInviteOperation,
+  type TeamMemberAssignableRole,
+  type TeamMemberOperation,
+} from "@/hooks/cache-owners/team-cache-owner";
+import { copyToClipboard } from "@/lib/clipboard";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import {
   TEAM_CHAT_PLUGIN_ID,
   useCreateTeamInvite,
+  useRetryTeamMemberRemoval,
   useRevokeTeamInvite,
   useRevokeTeamMember,
   useTeamMe,
   useTeamMembers,
+  useTeamOperations,
   useUpdateTeamMe,
   useUpdateTeamMemberRole,
   useUpdateWorkspaceName,
 } from "@/lib/team";
+
+const INLINE_LINK_CLASS = cn(
+  "rounded-sm font-medium text-foreground underline underline-offset-2",
+  FOCUS_RING_CLASS,
+);
+
+const ROLE_LABEL: Readonly<Record<TeamRole, string>> = {
+  owner: "Owner",
+  admin: "Admin",
+  member: "Member",
+};
+
+const ROLE_BADGE_CLASS: Readonly<Record<TeamRole, string>> = {
+  owner: "bg-foreground text-background",
+  admin: "border border-foreground bg-transparent text-foreground",
+  member: "",
+};
+
+const INVITE_ROLE_OPTIONS = [
+  { value: "member", label: "Member" },
+  { value: "admin", label: "Admin" },
+] as const;
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim().length > 0
+    ? error.message
+    : fallback;
+}
 
 function formatShortDate(ms: number): string {
   try {
@@ -46,28 +98,12 @@ function formatShortDate(ms: number): string {
   }
 }
 
-function inviteStatusLabel(invite: TeamInviteSummary): {
-  label: string;
-  tone: "pending" | "accepted" | "revoked" | "expired";
-} {
-  if (invite.revokedAt !== null) {
-    return { label: "Revoked", tone: "revoked" };
-  }
-
-  if (invite.acceptedAt !== null) {
-    return {
-      label: invite.acceptedByHandle
-        ? `Accepted by @${invite.acceptedByHandle}`
-        : "Accepted",
-      tone: "accepted",
-    };
-  }
-
-  if (invite.expiresAt <= Date.now()) {
-    return { label: "Expired", tone: "expired" };
-  }
-
-  return { label: "Pending", tone: "pending" };
+function RoleBadge({ role }: { role: TeamRole }) {
+  return (
+    <StatusBadge tone="neutral" className={ROLE_BADGE_CLASS[role]}>
+      {ROLE_LABEL[role]}
+    </StatusBadge>
+  );
 }
 
 function MemberAvatar({ member }: { member: TeamMemberSummary }) {
@@ -75,8 +111,8 @@ function MemberAvatar({ member }: { member: TeamMemberSummary }) {
     return (
       <img
         src={member.avatarUrl}
-        alt={member.displayName}
-        className="size-8 shrink-0 rounded-full border border-border object-cover"
+        alt=""
+        className="size-6 shrink-0 rounded-full border border-border object-cover"
       />
     );
   }
@@ -89,16 +125,193 @@ function MemberAvatar({ member }: { member: TeamMemberSummary }) {
   return (
     <span
       aria-hidden="true"
-      className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface-recessed text-xs font-medium text-foreground"
+      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-surface-recessed text-xs font-medium text-foreground"
     >
       {initial}
     </span>
   );
 }
 
+interface InviteStatus {
+  label: string;
+  tone: StatusTone;
+  open: boolean;
+  error?: string;
+}
+
+function inviteStatus(
+  invite: TeamInviteSummary,
+  operation: TeamInviteOperation | undefined,
+): InviteStatus {
+  if (operation?.phase === "checking") {
+    return { label: "Checking status", tone: "pending", open: false };
+  }
+
+  if (operation !== undefined || isOptimisticTeamInvite(invite)) {
+    return {
+      label: invite.expectedEmail ? "Sending" : "Creating",
+      tone: "pending",
+      open: false,
+    };
+  }
+
+  if (invite.revokedAt !== null) {
+    return { label: "Revoked", tone: "neutral", open: false };
+  }
+
+  if (invite.acceptedAt !== null) {
+    return {
+      label: invite.acceptedByHandle
+        ? `Joined as @${invite.acceptedByHandle}`
+        : "Joined",
+      tone: "success",
+      open: false,
+    };
+  }
+
+  if (invite.expiresAt <= Date.now()) {
+    return { label: "Expired", tone: "neutral", open: false };
+  }
+
+  if (invite.deliveryStatus === "failed") {
+    return {
+      label: "Email not delivered",
+      tone: "error",
+      open: true,
+      error:
+        "The invitation email couldn't be delivered. Revoke this invite and send a new one, or check the address.",
+    };
+  }
+
+  if (invite.deliveryStatus === "sent") {
+    return { label: "Email sent", tone: "pending", open: true };
+  }
+
+  if (invite.deliveryStatus === "pending") {
+    return { label: "Sending email", tone: "pending", open: true };
+  }
+
+  return { label: "Waiting to join", tone: "pending", open: true };
+}
+
+function inviteTitle(invite: TeamInviteSummary): string {
+  if (invite.expectedEmail) return invite.expectedEmail;
+
+  if (invite.expectedGithubLogin) return `GitHub @${invite.expectedGithubLogin}`;
+
+  return "Anyone with the link";
+}
+
+function MemberRow({
+  member,
+  operation,
+  isSelf,
+  canChangeRole,
+  canRemove,
+  onChangeRole,
+  onRemove,
+  onRetryRemoval,
+}: {
+  member: TeamMemberSummary;
+  operation: TeamMemberOperation | undefined;
+  isSelf: boolean;
+  canChangeRole: boolean;
+  canRemove: boolean;
+  onChangeRole: (role: TeamMemberAssignableRole) => void;
+  onRemove: () => void;
+  onRetryRemoval: () => void;
+}) {
+  const checking = operation?.phase === "checking";
+  const removalPending = member.removalState === "removal_pending";
+  const busy = operation !== undefined;
+
+  const tone: StatusTone = checking
+    ? "pending"
+    : removalPending
+      ? "warning"
+      : "neutral";
+
+  const status = checking
+    ? "Checking status"
+    : removalPending
+      ? "Removal pending"
+      : undefined;
+
+  const detail = checking
+    ? "Confirming the last change with the server."
+    : removalPending
+      ? `${member.displayName} can no longer open this workspace. Their sign-in is removed once Connect is reachable.`
+      : [
+          member.githubLogin ? `GitHub ${member.githubLogin}` : null,
+          `Joined ${formatShortDate(member.joinedAt)}`,
+        ]
+          .filter((part) => part !== null)
+          .join(" · ");
+
+  const actions = checking ? undefined : removalPending ? (
+    canRemove ? (
+      <Button
+        type="button"
+        size="xs"
+        variant="soft"
+        disabled={busy}
+        onClick={onRetryRemoval}
+      >
+        {busy ? "Retrying…" : "Retry removal"}
+      </Button>
+    ) : undefined
+  ) : canChangeRole || canRemove ? (
+    <>
+      {canChangeRole ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="soft"
+          disabled={busy}
+          onClick={() =>
+            onChangeRole(member.role === "admin" ? "member" : "admin")
+          }
+        >
+          {member.role === "admin" ? "Make member" : "Make admin"}
+        </Button>
+      ) : null}
+      {canRemove ? (
+        <Button
+          type="button"
+          size="xs"
+          variant={canChangeRole ? "ghost" : "soft"}
+          disabled={busy}
+          aria-label={`Remove ${member.displayName}`}
+          onClick={onRemove}
+        >
+          Remove
+        </Button>
+      ) : null}
+    </>
+  ) : undefined;
+
+  return (
+    <StatusRow
+      tone={tone}
+      className="[&>span:first-child]:w-6"
+      leading={<MemberAvatar member={member} />}
+      title={member.displayName}
+      status={status}
+      meta={[
+        <RoleBadge key="role" role={member.role} />,
+        `@${member.handle}`,
+        isSelf ? "You" : null,
+      ]}
+      detail={detail}
+      actions={actions}
+    />
+  );
+}
+
 export function TeamSettingsPage() {
   const teamMeQuery = useTeamMe();
   const teamMembersQuery = useTeamMembers();
+  const operations = useTeamOperations();
   const pluginsQuery = usePluginList({ enabled: true, full: true });
   const setPluginEnabled = useSetPluginEnabled();
   const updateTeamMe = useUpdateTeamMe();
@@ -106,6 +319,7 @@ export function TeamSettingsPage() {
   const createInvite = useCreateTeamInvite();
   const revokeInvite = useRevokeTeamInvite();
   const revokeMember = useRevokeTeamMember();
+  const retryRemoval = useRetryTeamMemberRemoval();
   const updateRole = useUpdateTeamMemberRole();
 
   const teamMe = teamMeQuery.data;
@@ -113,6 +327,15 @@ export function TeamSettingsPage() {
   const canManageMembers = isOwner || teamMe?.role === "admin";
   const connectPaired = teamMe?.connectPaired === true;
   const roster = teamMembersQuery.data;
+  const members = roster?.members ?? [];
+  const invites = roster?.invites ?? [];
+
+  const isSolo =
+    teamMe !== undefined &&
+    !teamMe.hasTeam &&
+    !connectPaired &&
+    members.length <= 1 &&
+    invites.length === 0;
 
   const teamChatPlugin = (pluginsQuery.data?.plugins ?? []).find(
     (plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID,
@@ -125,10 +348,16 @@ export function TeamSettingsPage() {
   const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null);
   const [handleDraft, setHandleDraft] = useState<string | null>(null);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+
+  const [inviteRole, setInviteRole] =
+    useState<TeamMemberAssignableRole>("member");
+
   const [expectedGithubLogin, setExpectedGithubLogin] = useState("");
   const [inviteNote, setInviteNote] = useState("");
+  const [inviteMoreOpen, setInviteMoreOpen] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const [latestJoinUrl, setLatestJoinUrl] = useState<string | null>(null);
+  const [latestInviteId, setLatestInviteId] = useState<string | null>(null);
 
   const [teamChatOptimistic, setTeamChatOptimistic] = useState<boolean | null>(
     null,
@@ -157,6 +386,9 @@ export function TeamSettingsPage() {
     );
   }
 
+  const workspaceLabel =
+    roster?.workspaceName ?? teamMe?.workspaceName ?? "this workspace";
+
   const effectiveWorkspaceName =
     workspaceNameDraft ??
     roster?.workspaceName ??
@@ -165,6 +397,11 @@ export function TeamSettingsPage() {
 
   const effectiveDisplayName = displayNameDraft ?? teamMe?.displayName ?? "";
   const effectiveHandle = handleDraft ?? teamMe?.handle ?? "";
+
+  const latestJoinUrl =
+    latestInviteId === null
+      ? undefined
+      : operations.inviteLinks[latestInviteId];
 
   const handleSaveWorkspaceName = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -180,11 +417,7 @@ export function TeamSettingsPage() {
       appToast.success("Workspace name updated");
     } catch (error) {
       setWorkspaceNameDraft(previousDraft);
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Couldn't update workspace name.",
-      );
+      setErrorMessage(errorText(error, "Couldn't update workspace name."));
     }
   };
 
@@ -209,33 +442,65 @@ export function TeamSettingsPage() {
     } catch (error) {
       setDisplayNameDraft(previousDisplayNameDraft);
       setHandleDraft(previousHandleDraft);
-      setErrorMessage(
-        error instanceof Error ? error.message : "Couldn't update profile.",
-      );
+      setErrorMessage(errorText(error, "Couldn't update profile."));
     }
   };
 
   const handleCreateInvite = async (event: React.FormEvent) => {
     event.preventDefault();
+
+    const draft = {
+      email: inviteEmail,
+      role: inviteRole,
+      githubLogin: expectedGithubLogin,
+      note: inviteNote,
+    };
+
+    const email = draft.email.trim().toLowerCase();
+    const githubLogin = draft.githubLogin.trim().replace(/^@+/u, "");
+    const note = draft.note.trim();
+
     setInviteError(null);
     setErrorMessage(null);
+    setInviteDialogOpen(false);
+    setInviteEmail("");
+    setInviteRole("member");
+    setExpectedGithubLogin("");
+    setInviteNote("");
 
     try {
       const created = await createInvite.mutateAsync({
-        expectedGithubLogin: expectedGithubLogin.trim() || null,
-        note: inviteNote.trim() || null,
+        expectedEmail: email || null,
+        expectedGithubLogin: githubLogin || null,
+        role: isOwner ? draft.role : "member",
+        note: note || null,
       });
 
-      setLatestJoinUrl(created.joinUrl);
-      setExpectedGithubLogin("");
-      setInviteNote("");
-      setInviteDialogOpen(false);
-      await pluginsQuery.refetch();
-      appToast.success("Invite link created");
+      setLatestInviteId(created.joinUrl === null ? null : created.invite.id);
+      void pluginsQuery.refetch();
+
+      if (created.joinUrl === null) {
+        appToast.message(
+          email
+            ? `Invite created for ${email}. The link is in their email.`
+            : "Invite created. Its link can't be shown again, so revoke it and create a new one if you need the link.",
+        );
+      } else if (email && created.invite.deliveryStatus === "failed") {
+        appToast.warning(
+          `The email to ${email} couldn't be delivered. Copy the link and share it yourself.`,
+        );
+      } else {
+        appToast.success(
+          email ? `Invite sent to ${email}` : "Invite link ready to copy",
+        );
+      }
     } catch (error) {
-      setInviteError(
-        error instanceof Error ? error.message : "Couldn't create invite.",
-      );
+      setInviteEmail(draft.email);
+      setInviteRole(draft.role);
+      setExpectedGithubLogin(draft.githubLogin);
+      setInviteNote(draft.note);
+      setInviteError(errorText(error, "Couldn't create the invite."));
+      setInviteDialogOpen(true);
     }
   };
 
@@ -255,11 +520,7 @@ export function TeamSettingsPage() {
       appToast.success(enabled ? "Team Chat enabled" : "Team Chat disabled");
     } catch (error) {
       setTeamChatOptimistic(previousOptimistic);
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Couldn't update Team Chat state.",
-      );
+      setErrorMessage(errorText(error, "Couldn't update Team Chat state."));
     }
   };
 
@@ -268,10 +529,40 @@ export function TeamSettingsPage() {
 
     try {
       await revokeInvite.mutateAsync({ inviteId });
-      appToast.success("Invite revoked");
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Couldn't revoke invite.",
+      setErrorMessage(errorText(error, "Couldn't revoke the invite."));
+    }
+  };
+
+  const handleChangeRole = async (
+    member: TeamMemberSummary,
+    role: TeamMemberAssignableRole,
+  ) => {
+    if (operations.members[member.userId] !== undefined) return;
+    setErrorMessage(null);
+
+    try {
+      await updateRole.mutateAsync({
+        userId: member.userId,
+        role,
+        ...(member.membershipGeneration === undefined
+          ? {}
+          : { expectedMembershipGeneration: member.membershipGeneration }),
+      });
+    } catch (error) {
+      setErrorMessage(errorText(error, "Couldn't change the role."));
+    }
+  };
+
+  const reportRemoval = (
+    member: TeamMemberSummary,
+    removalState: "removal_pending" | "removed",
+  ) => {
+    if (removalState === "removed") {
+      appToast.success(`${member.displayName} removed`);
+    } else {
+      appToast.warning(
+        `${member.displayName} can no longer open this workspace. Removal finishes when Connect is reachable.`,
       );
     }
   };
@@ -280,26 +571,57 @@ export function TeamSettingsPage() {
     if (!memberToRemove) return;
     const target = memberToRemove;
     setMemberToRemove(null);
+
+    if (operations.members[target.userId] !== undefined) return;
     setErrorMessage(null);
 
     try {
-      await revokeMember.mutateAsync({ userId: target.userId });
-      appToast.success("Member removed and devices revoked");
+      const result = await revokeMember.mutateAsync({ userId: target.userId });
+      reportRemoval(target, result.removalState);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Couldn't remove member.",
-      );
+      setErrorMessage(errorText(error, "Couldn't remove the member."));
     }
   };
+
+  const handleRetryRemoval = async (member: TeamMemberSummary) => {
+    if (operations.members[member.userId] !== undefined) return;
+    setErrorMessage(null);
+
+    try {
+      const result = await retryRemoval.mutateAsync({
+        userId: member.userId,
+        ...(member.membershipGeneration === undefined
+          ? {}
+          : { expectedMembershipGeneration: member.membershipGeneration }),
+      });
+
+      reportRemoval(member, result.removalState);
+    } catch (error) {
+      setErrorMessage(errorText(error, "Couldn't finish the removal."));
+    }
+  };
+
+  const connectLink = (
+    <Link
+      to={getPluginConfigurationRoutePath({ pluginId: "connect" })}
+      className={INLINE_LINK_CLASS}
+    >
+      Set up Connect
+    </Link>
+  );
 
   return (
     <section aria-label="Team" className="space-y-6">
       <div>
         <h2 className="text-base font-semibold">Team</h2>
         <p className="mt-1 text-sm text-subtle-foreground">
-          {isOwner
-            ? "Manage your workspace, teammates, and GitHub invites."
-            : `Signed in to ${roster?.workspaceName ?? teamMe?.workspaceName ?? "this workspace"}`}
+          {isSolo
+            ? "Your profile and workspace."
+            : isOwner
+              ? "Manage your workspace, teammates and invites."
+              : canManageMembers
+                ? `Invite and remove members of ${workspaceLabel}.`
+                : `Signed in to ${workspaceLabel}`}
         </p>
       </div>
 
@@ -435,183 +757,177 @@ export function TeamSettingsPage() {
         </form>
       </SettingsSection>
 
-      <SettingsSection title="Members">
-        {teamMembersQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading members…</p>
-        ) : (roster?.members.length ?? 0) === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Only you are in this workspace so far.
-          </p>
-        ) : (
-          <ul className="divide-y divide-border-hairline rounded-lg border border-border">
-            {roster?.members.map((member) => (
-              <li
-                key={member.userId}
-                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <MemberAvatar member={member} />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium">
-                        {member.displayName}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        @{member.handle}
-                      </span>
-                      <span className="rounded bg-surface-recessed px-1.5 py-0.5 text-xs font-medium capitalize text-subtle-foreground">
-                        {member.role}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {member.githubLogin
-                        ? `GitHub: ${member.githubLogin} · `
-                        : ""}
-                      Joined {formatShortDate(member.joinedAt)}
-                    </p>
-                  </div>
-                </div>
-                {isOwner && connectPaired && member.role !== "owner" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={updateRole.isPending}
-                    onClick={() =>
-                      updateRole.mutate(
-                        {
-                          userId: member.userId,
-                          role: member.role === "admin" ? "member" : "admin",
-                        },
-                        {
-                          onError: (error) => setErrorMessage(error.message),
-                          onSuccess: () => setErrorMessage(null),
-                        },
-                      )
-                    }
-                  >
-                    {member.role === "admin" ? "Make member" : "Make admin"}
-                  </Button>
-                ) : null}
-                {(isOwner && member.role !== "owner") ||
-                (canManageMembers && member.role === "member") ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setMemberToRemove(member)}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </SettingsSection>
-
-      {canManageMembers ? (
-        <SettingsSection title="Invites">
-          <div className="space-y-3">
-            {!connectPaired ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-recessed px-3 py-2 text-xs">
-                <span className="text-muted-foreground">
-                  Turn on Omnyo connect before creating GitHub invite links.
-                </span>
-                <Link
-                  to={getPluginConfigurationRoutePath({ pluginId: "connect" })}
-                  className="font-medium text-foreground underline underline-offset-2"
-                >
-                  Set up Connect
-                </Link>
-              </div>
-            ) : null}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
-                Invite links are single-use and sign teammates in with GitHub.
+      {isSolo ? (
+        isOwner ? (
+          <SettingsSection title="Teammates">
+            <p className="text-sm text-muted-foreground">
+              You're working on your own. To invite teammates, {connectLink}.
+            </p>
+          </SettingsSection>
+        ) : null
+      ) : (
+        <>
+          <SettingsSection title="Members" bodyClassName="overflow-hidden p-0">
+            {teamMembersQuery.isLoading ? (
+              <p className="px-4 py-3.5 text-sm text-muted-foreground">
+                Loading members…
               </p>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!connectPaired}
-                onClick={() => {
-                  setInviteError(null);
-                  setInviteDialogOpen(true);
-                }}
-              >
-                <Icon name="Plus" aria-hidden />
-                Create Invite
-              </Button>
-            </div>
+            ) : members.length === 0 ? (
+              <p className="px-4 py-3.5 text-sm text-muted-foreground">
+                Only you are in this workspace so far.
+              </p>
+            ) : (
+              <StatusList label="Members" variant="plain">
+                {members.map((member) => {
+                  const removable =
+                    member.role !== "owner" &&
+                    (isOwner ||
+                      (canManageMembers && member.role === "member"));
 
-            {latestJoinUrl ? (
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-recessed py-1.5 pl-3 pr-1.5">
-                <code className="min-w-0 flex-1 truncate font-mono text-xs">
-                  {latestJoinUrl}
-                </code>
+                  return (
+                    <MemberRow
+                      key={member.userId}
+                      member={member}
+                      operation={operations.members[member.userId]}
+                      isSelf={member.userId === teamMe?.userId}
+                      canChangeRole={
+                        isOwner && connectPaired && member.role !== "owner"
+                      }
+                      canRemove={removable}
+                      onChangeRole={(role) => {
+                        void handleChangeRole(member, role);
+                      }}
+                      onRemove={() => setMemberToRemove(member)}
+                      onRetryRemoval={() => {
+                        void handleRetryRemoval(member);
+                      }}
+                    />
+                  );
+                })}
+              </StatusList>
+            )}
+          </SettingsSection>
+
+          {canManageMembers ? (
+            <SettingsSection
+              title="Invites"
+              description={
+                isOwner
+                  ? "Invite by email or share a single-use link."
+                  : "Invite members by email or share a single-use link."
+              }
+              actionPlacement="inline"
+              action={
                 <Button
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  onClick={() => void copyToClipboardWithToast(latestJoinUrl)}
+                  disabled={!connectPaired}
+                  onClick={() => {
+                    setInviteError(null);
+                    setInviteDialogOpen(true);
+                  }}
                 >
-                  Copy Link
+                  <Icon name="Plus" aria-hidden />
+                  Invite teammate
                 </Button>
-              </div>
-            ) : null}
+              }
+              bodyClassName="overflow-hidden p-0"
+            >
+              {!connectPaired ? (
+                <p className="border-b border-border-hairline px-4 py-2.5 text-xs text-muted-foreground">
+                  Connect is off, so new invites are paused. {connectLink}
+                </p>
+              ) : null}
 
-            {(roster?.invites.length ?? 0) === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No invites created yet.
-              </p>
-            ) : (
-              <ul className="divide-y divide-border-hairline rounded-lg border border-border">
-                {roster?.invites.map((invite) => {
-                  const status = inviteStatusLabel(invite);
+              {latestJoinUrl ? (
+                <div className="flex items-center gap-2 border-b border-border-hairline bg-surface-recessed py-1.5 pl-4 pr-2">
+                  <code className="min-w-0 flex-1 truncate font-mono text-xs">
+                    {latestJoinUrl}
+                  </code>
+                  <CopyActionButton
+                    text={latestJoinUrl}
+                    label="Copy invite link"
+                    idleLabel="Copy link"
+                    variant="soft"
+                    size="xs"
+                    className="text-foreground"
+                    onCopyText={(text) => copyToClipboard({ text })}
+                  />
+                </div>
+              ) : null}
 
-                  return (
-                    <li
-                      key={invite.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium">
-                            {invite.expectedGithubLogin
-                              ? `GitHub: @${invite.expectedGithubLogin}`
-                              : "Anyone with invite link"}
-                          </span>
-                          <span className="rounded bg-surface-recessed px-1.5 py-0.5 text-xs font-medium text-subtle-foreground">
-                            {status.label}
-                          </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {invite.note ? `${invite.note} · ` : ""}
-                          Created {formatShortDate(invite.createdAt)} · Expires{" "}
-                          {formatShortDate(invite.expiresAt)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {status.tone === "pending" ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void handleRevokeInvite(invite.id)}
-                          >
-                            Revoke
-                          </Button>
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </SettingsSection>
-      ) : null}
+              {invites.length === 0 ? (
+                <p className="px-4 py-3.5 text-sm text-muted-foreground">
+                  No invites yet.
+                </p>
+              ) : (
+                <StatusList label="Invites" variant="plain">
+                  {invites.map((invite) => {
+                    const status = inviteStatus(
+                      invite,
+                      operations.invites[invite.id],
+                    );
+
+                    const joinUrl = operations.inviteLinks[invite.id];
+                    const showCopy = status.open && joinUrl !== undefined;
+
+                    return (
+                      <StatusRow
+                        key={invite.id}
+                        tone={status.tone}
+                        title={inviteTitle(invite)}
+                        status={status.label}
+                        meta={[
+                          invite.role === "admin" ? (
+                            <RoleBadge key="role" role="admin" />
+                          ) : null,
+                          invite.note,
+                        ]}
+                        detail={
+                          isOptimisticTeamInvite(invite)
+                            ? undefined
+                            : `Created ${formatShortDate(invite.createdAt)} · Expires ${formatShortDate(invite.expiresAt)}`
+                        }
+                        error={status.error}
+                        actions={
+                          status.open ? (
+                            <>
+                              {showCopy ? (
+                                <CopyActionButton
+                                  text={joinUrl}
+                                  label={`Copy invite link for ${inviteTitle(invite)}`}
+                                  idleLabel="Copy link"
+                                  variant="soft"
+                                  size="xs"
+                                  className="text-foreground"
+                                  onCopyText={(text) =>
+                                    copyToClipboard({ text })
+                                  }
+                                />
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={showCopy ? "ghost" : "soft"}
+                                aria-label={`Revoke invite for ${inviteTitle(invite)}`}
+                                onClick={() =>
+                                  void handleRevokeInvite(invite.id)
+                                }
+                              >
+                                Revoke
+                              </Button>
+                            </>
+                          ) : undefined
+                        }
+                      />
+                    );
+                  })}
+                </StatusList>
+              )}
+            </SettingsSection>
+          ) : null}
+        </>
+      )}
 
       <Dialog
         open={inviteDialogOpen}
@@ -623,9 +939,10 @@ export function TeamSettingsPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create team invite</DialogTitle>
+            <DialogTitle>Invite a teammate</DialogTitle>
             <DialogDescription>
-              Generate a tracked GitHub invite link for one teammate.
+              Enter an email to send the invitation, or leave it empty to get a
+              single-use link you can share yourself.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -642,24 +959,73 @@ export function TeamSettingsPage() {
             ) : null}
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-subtle-foreground">
-                Expected GitHub username (optional)
+                Email address
               </span>
               <Input
-                value={expectedGithubLogin}
-                onChange={(event) => setExpectedGithubLogin(event.target.value)}
-                placeholder="octocat"
+                type="email"
+                autoComplete="off"
+                value={inviteEmail}
+                onChange={(event) => setInviteEmail(event.target.value)}
+                placeholder="teammate@example.com"
               />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-subtle-foreground">
-                Note (optional)
+              <span className="block text-xs text-muted-foreground">
+                Only this address can accept the invitation.
               </span>
-              <Input
-                value={inviteNote}
-                onChange={(event) => setInviteNote(event.target.value)}
-                placeholder="Designer / Product lead"
-              />
             </label>
+            {isOwner ? (
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-subtle-foreground">
+                  Role
+                </span>
+                <SegmentedControl
+                  ariaLabel="Role"
+                  size="sm"
+                  value={inviteRole}
+                  onValueChange={setInviteRole}
+                  options={INVITE_ROLE_OPTIONS}
+                />
+                <span className="block text-xs text-muted-foreground">
+                  {inviteRole === "admin"
+                    ? "Admins can invite and remove members."
+                    : "Members can use the workspace but not manage people."}
+                </span>
+              </div>
+            ) : null}
+            <CollapsibleSection
+              title="More options"
+              open={inviteMoreOpen}
+              onOpenChange={setInviteMoreOpen}
+              headerClassName="-mx-1.5"
+              contentClassName="space-y-3 px-px pb-px pt-1"
+            >
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-subtle-foreground">
+                  GitHub username
+                </span>
+                <Input
+                  value={expectedGithubLogin}
+                  onChange={(event) =>
+                    setExpectedGithubLogin(event.target.value)
+                  }
+                  placeholder="octocat"
+                  tabIndex={inviteMoreOpen ? undefined : -1}
+                />
+                <span className="block text-xs text-muted-foreground">
+                  Restricts the invite to this GitHub account.
+                </span>
+              </label>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-subtle-foreground">
+                  Note
+                </span>
+                <Input
+                  value={inviteNote}
+                  onChange={(event) => setInviteNote(event.target.value)}
+                  placeholder="Designer, product lead"
+                  tabIndex={inviteMoreOpen ? undefined : -1}
+                />
+              </label>
+            </CollapsibleSection>
           </form>
           <DialogFooter>
             <Button
@@ -669,55 +1035,31 @@ export function TeamSettingsPage() {
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              form="create-team-invite-form"
-              disabled={createInvite.isPending}
-            >
-              {createInvite.isPending ? "Creating…" : "Create invite"}
+            <Button type="submit" form="create-team-invite-form">
+              {inviteEmail.trim() ? "Send invite" : "Create invite link"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog
+      <ConfirmDeleteDialog
         open={memberToRemove !== null}
         onOpenChange={(open) => {
           if (!open) setMemberToRemove(null);
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              Remove {memberToRemove?.displayName ?? "member"}?
-            </DialogTitle>
-            <DialogDescription>
-              Removing {memberToRemove?.displayName ?? "this member"} (@
-              {memberToRemove?.handle}) immediately revokes all of their active
-              browser sessions and mobile devices. Their existing Team Chat
-              messages remain intact under their attribution.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setMemberToRemove(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                void handleConfirmRemoveMember();
-              }}
-            >
-              Remove member
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <ConfirmDeleteDialogContent
+          intent="consequence"
+          title={`Remove ${memberToRemove?.displayName ?? "member"}?`}
+          description={`${memberToRemove?.displayName ?? "This member"} (@${memberToRemove?.handle ?? ""}) loses access to this workspace right away, in every browser and on every device. Their Team Chat messages stay under their name.`}
+          confirmLabel="Remove member"
+          pending={false}
+          onConfirm={() => {
+            void handleConfirmRemoveMember();
+          }}
+          onCancel={() => setMemberToRemove(null)}
+        />
+      </ConfirmDeleteDialog>
     </section>
   );
 }

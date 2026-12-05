@@ -361,6 +361,12 @@ export interface MemberServerSummary {
   serverUrl: string;
 }
 
+export interface SignInMethods {
+  emails: string[];
+  google: boolean;
+  github: boolean;
+}
+
 export interface AccountState {
   handle: string | null;
   suggestedHandle: string | null;
@@ -371,6 +377,7 @@ export interface AccountState {
   githubLogin: string | null;
   maxServers: number;
   machines: MachineSummary[];
+  signInMethods?: SignInMethods;
 }
 
 export interface MachineSummary {
@@ -498,11 +505,25 @@ export async function getAccountState(
 
   const now = Date.now();
 
+  const [linkedProviders, verifiedEmails] = await Promise.all([
+    db.all<{ providerId: string }>(
+      sql`SELECT provider_id AS providerId FROM account WHERE user_id = ${userId}`,
+    ),
+    db.all<{ email: string }>(
+      sql`SELECT email FROM verified_email WHERE user_id = ${userId} ORDER BY verified_at, email`,
+    ),
+  ]);
+
   const base = {
     appUrl: deps.appUrl,
     serverUrlTemplate,
     githubLogin: userRow?.githubLogin ?? null,
     maxServers: MAX_SERVERS_PER_USER,
+    signInMethods: {
+      emails: verifiedEmails.map((row) => row.email),
+      google: linkedProviders.some((row) => row.providerId === "google"),
+      github: linkedProviders.some((row) => row.providerId === "github"),
+    },
   };
 
   const machineRows = await db

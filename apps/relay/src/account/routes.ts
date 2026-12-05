@@ -284,7 +284,9 @@ export function createAccountApp(input: AccountAppDeps): Hono {
 
   const { auth, rateLimits, log, now } = input;
   const appOrigin = new URL(input.config.appUrl).origin;
-  const securityHeaders = apexSecurityHeaders(input.config.baseDomain);
+  const securityHeaders = apexSecurityHeaders(input.config.baseDomain, {
+    googleSignIn: auth.googleEnabled === true,
+  });
 
   const securityTxtBody = securityTxt({
     appUrl: appOrigin,
@@ -300,6 +302,10 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   );
 
   const linkDecisionPerIp = limiter(ACCOUNT_RATE_LIMITS.linkDecisionPerIp);
+
+  const signInMethodLinkPerAccount = limiter(
+    ACCOUNT_RATE_LIMITS.linkDecisionPerAccount,
+  );
   const linkViewPerAccount = limiter(ACCOUNT_RATE_LIMITS.linkViewPerAccount);
   const linkViewPerIp = limiter(ACCOUNT_RATE_LIMITS.linkViewPerIp);
   const codeMintPerAccount = limiter(ACCOUNT_RATE_LIMITS.codeMintPerAccount);
@@ -512,7 +518,11 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     const state = await getAccountState(deps, session.user.id);
 
     return htmlResponse(
-      dashboardPage(state, { message, issued }),
+      dashboardPage(state, {
+        message,
+        issued,
+        googleEnabled: auth.googleEnabled === true,
+      }),
       200,
       session.setCookies,
     );
@@ -1136,6 +1146,69 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     "/machines/:machineId/revoke",
     "machine-revoked",
     (c, s) => revokeMachine(deps, s.user.id, c.req.param("machineId") ?? ""),
+  );
+
+  app.post(`${DASHBOARD_PATH}/sign-in-methods/link`, (c) =>
+    signedInForm(c, async (session, fields) => {
+      const refused = await refuseSignedInForm(
+        c,
+        [signInMethodLinkPerAccount, session.user.id],
+        null,
+      );
+
+      if (refused !== null) return refused;
+
+      const provider = fields.get("provider");
+
+      if (
+        provider !== "github" &&
+        (provider !== "google" || auth.googleEnabled !== true)
+      ) {
+        return seeOther(
+          withQuery(DASHBOARD_PATH, "error", "sign-in-method-unavailable"),
+        );
+      }
+
+      const headers = new Headers(c.req.raw.headers);
+      headers.delete("content-length");
+      headers.set("content-type", "application/json");
+      headers.set("origin", appOrigin);
+
+      const response = await auth.handler(
+        new Request(`${appOrigin}${AUTH_BASE_PATH}/link-social`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            provider,
+            callbackURL: withQuery(
+              DASHBOARD_PATH,
+              "notice",
+              "sign-in-method-linked",
+            ),
+            errorCallbackURL: withQuery(
+              DASHBOARD_PATH,
+              "notice",
+              "sign-in-method-link-failed",
+            ),
+          }),
+        }),
+      );
+
+      const started = z
+        .object({ url: z.url() })
+        .safeParse(response.ok ? await response.json() : null);
+
+      if (!started.success) {
+        return seeOther(
+          withQuery(DASHBOARD_PATH, "error", "sign-in-method-link-failed"),
+        );
+      }
+
+      return seeOther(started.data.url, [
+        ...session.setCookies,
+        ...response.headers.getSetCookie(),
+      ]);
+    }),
   );
 
   async function renderLink(

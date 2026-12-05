@@ -11,7 +11,9 @@ import type {
   CreateTeamMobileCodeResponse,
   RevokeTeamInviteRequest,
   RevokeTeamMemberRequest,
+  TeamInviteSummary,
   TeamMeResponse,
+  TeamMemberRemovalResponse,
   TeamMembersResponse,
   TeamWorkspaceResponse,
   UpdateTeamMeRequest,
@@ -24,22 +26,39 @@ import {
   useSystemRealtimeSubscription,
 } from "@/hooks/useRealtimeSubscription";
 import {
+  EMPTY_TEAM_OPERATIONS,
+  applyCreateTeamInviteResult,
+  applyRevokeTeamMemberResult,
   applyUpdateTeamMeResult,
+  applyUpdateTeamMemberRoleResult,
+  beginCreateTeamInviteTransaction,
   beginRevokeTeamInviteTransaction,
   beginRevokeTeamMemberTransaction,
   beginUpdateTeamMeTransaction,
+  beginUpdateTeamMemberRoleTransaction,
   beginUpdateWorkspaceNameTransaction,
   invalidateTeamMe,
   invalidateTeamQueries,
+  markCreateTeamInviteChecking,
+  markRevokeTeamMemberChecking,
+  markUpdateTeamMemberRoleChecking,
+  reconcileCreateTeamInvite,
+  reconcileRevokeTeamMember,
+  reconcileUpdateTeamMemberRole,
+  rollbackCreateTeamInviteTransaction,
   rollbackRevokeTeamInviteTransaction,
   rollbackRevokeTeamMemberTransaction,
   rollbackUpdateTeamMeTransaction,
+  rollbackUpdateTeamMemberRoleTransaction,
   rollbackUpdateWorkspaceNameTransaction,
+  runReconciledTeamMutation,
   teamMeQueryKey,
   teamMembersQueryKey,
+  teamOperationsQueryKey,
   teamQueryPrefix,
   type RevokeTeamInviteCacheTransaction,
-  type RevokeTeamMemberCacheTransaction,
+  type TeamMemberAssignableRole,
+  type TeamOperationsState,
   type UpdateTeamMeCacheTransaction,
   type UpdateWorkspaceNameCacheTransaction,
 } from "@/hooks/cache-owners/team-cache-owner";
@@ -84,26 +103,87 @@ export const DEFAULT_SOLO_TEAM_ME: TeamMeResponse = {
 
 export { teamMeQueryKey, teamMembersQueryKey, teamQueryPrefix };
 
-async function parseErrorMessage(
+const TEAM_ERROR_COPY: Readonly<Record<string, string>> = {
+  "email-unavailable":
+    "Email invitations aren't set up for this workspace yet. Create an invite link instead.",
+  membership_changed:
+    "The team changed while you were working. Check the list and try again.",
+  forbidden: "You don't have permission to do that.",
+  "rate-limited": "Too many requests. Wait a minute and try again.",
+};
+
+const TEAM_AMBIGUOUS_STATUSES: ReadonlySet<number> = new Set([
+  408, 502, 503, 504,
+]);
+
+const TEAM_DEFINITE_FAILURES: ReadonlySet<string> = new Set([
+  "email-unavailable",
+]);
+
+const MACHINE_CODE_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u;
+
+export class TeamRequestError extends Error {
+  readonly status: number | null;
+
+  readonly code: string | null;
+
+  readonly ambiguous: boolean;
+
+  constructor(
+    message: string,
+    options: { status: number | null; code: string | null; ambiguous: boolean },
+  ) {
+    super(message);
+    this.name = "TeamRequestError";
+    this.status = options.status;
+    this.code = options.code;
+    this.ambiguous = options.ambiguous;
+  }
+}
+
+export function isAmbiguousTeamError(error: unknown): boolean {
+  return error instanceof TeamRequestError && error.ambiguous;
+}
+
+function stringField(body: object, key: string): string | null {
+  const value: unknown = Reflect.get(body, key);
+
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+async function teamRequestError(
   response: Response,
   fallback: string,
-): Promise<string> {
+): Promise<TeamRequestError> {
+  let code: string | null = null;
+  let detail: string | null = null;
+
   try {
-    const body = (await response.json()) as {
-      error?: unknown;
-      message?: unknown;
-    };
+    const body: unknown = await response.json();
 
-    if (typeof body.error === "string" && body.error.trim().length > 0) {
-      return body.error;
-    }
-
-    if (typeof body.message === "string" && body.message.trim().length > 0) {
-      return body.message;
+    if (body !== null && typeof body === "object") {
+      code = stringField(body, "code");
+      detail = stringField(body, "error") ?? stringField(body, "message");
     }
   } catch {}
 
-  return `${fallback} (HTTP ${response.status})`;
+  const known =
+    (detail === null ? undefined : TEAM_ERROR_COPY[detail]) ??
+    (code === null ? undefined : TEAM_ERROR_COPY[code]);
+
+  const message =
+    known ??
+    (detail !== null && !MACHINE_CODE_PATTERN.test(detail)
+      ? detail
+      : `${fallback}. Try again.`);
+
+  return new TeamRequestError(message, {
+    status: response.status,
+    code,
+    ambiguous:
+      TEAM_AMBIGUOUS_STATUSES.has(response.status) &&
+      !(detail !== null && TEAM_DEFINITE_FAILURES.has(detail)),
+  });
 }
 
 async function fetchTeamMe(): Promise<TeamMeResponse> {
@@ -115,9 +195,7 @@ async function fetchTeamMe(): Promise<TeamMeResponse> {
     }
 
     if (!response.ok) {
-      throw new Error(
-        await parseErrorMessage(response, "Failed to load team profile"),
-      );
+      throw await teamRequestError(response, "Couldn't load your team profile");
     }
 
     return (await response.json()) as TeamMeResponse;
@@ -141,16 +219,37 @@ async function requestTeamJson<T>(
     headers.set("content-type", "application/json");
   }
 
-  const response = await fetchWithAppSurface(path, {
-    ...init,
-    headers,
-  });
+  let response: Response;
+
+  try {
+    response = await fetchWithAppSurface(path, {
+      ...init,
+      headers,
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new TeamRequestError(
+        `${fallbackError}. Check your connection and try again.`,
+        { status: null, code: null, ambiguous: true },
+      );
+    }
+
+    throw error;
+  }
 
   if (!response.ok) {
-    throw new Error(await parseErrorMessage(response, fallbackError));
+    throw await teamRequestError(response, fallbackError);
   }
 
   return (await response.json()) as T;
+}
+
+function fetchTeamRoster(): Promise<TeamMembersResponse> {
+  return requestTeamJson<TeamMembersResponse>(
+    "/api/v1/team/members",
+    undefined,
+    "Couldn't load team members",
+  );
 }
 
 function useOptionalQueryClient(): {
@@ -196,12 +295,7 @@ export function useTeamMembers(options?: { enabled?: boolean }) {
   return useQuery<TeamMembersResponse>(
     {
       queryKey: teamMembersQueryKey(),
-      queryFn: () =>
-        requestTeamJson<TeamMembersResponse>(
-          "/api/v1/team/members",
-          undefined,
-          "Failed to load team members",
-        ),
+      queryFn: fetchTeamRoster,
       enabled,
       staleTime: 60_000,
     },
@@ -224,7 +318,7 @@ export function useUpdateTeamMe() {
         requestTeamJson<TeamMeResponse>(
           "/api/v1/team/me",
           { method: "PUT", body: JSON.stringify(input) },
-          "Failed to update profile",
+          "Couldn't update your profile",
         ),
       onMutate: (input) =>
         beginUpdateTeamMeTransaction({ queryClient: client, input }),
@@ -254,7 +348,7 @@ export function useUpdateWorkspaceName() {
         requestTeamJson<TeamWorkspaceResponse>(
           "/api/v1/team/workspace",
           { method: "PUT", body: JSON.stringify(input) },
-          "Failed to update workspace name",
+          "Couldn't update the workspace name",
         ),
       onMutate: (input) =>
         beginUpdateWorkspaceNameTransaction({
@@ -275,21 +369,85 @@ export function useUpdateWorkspaceName() {
   );
 }
 
+export function useTeamOperations(): TeamOperationsState {
+  const { client } = useOptionalQueryClient();
+
+  return (
+    useQuery<TeamOperationsState>(
+      {
+        queryKey: teamOperationsQueryKey(),
+        queryFn: () => EMPTY_TEAM_OPERATIONS,
+        initialData: EMPTY_TEAM_OPERATIONS,
+        enabled: false,
+        staleTime: Number.POSITIVE_INFINITY,
+        gcTime: Number.POSITIVE_INFINITY,
+      },
+      client,
+    ).data ?? EMPTY_TEAM_OPERATIONS
+  );
+}
+
+export interface CreateTeamInviteOutcome {
+  invite: TeamInviteSummary;
+  joinUrl: string | null;
+}
+
 export function useCreateTeamInvite() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation<CreateTeamInviteResponse, Error, CreateTeamInviteRequest>(
+  return useMutation<CreateTeamInviteOutcome, Error, CreateTeamInviteRequest>(
     {
       meta: { showErrorToast: false },
       mutationFn: (input) =>
-        requestTeamJson<CreateTeamInviteResponse>(
-          "/api/v1/team/invites",
-          { method: "POST", body: JSON.stringify(input) },
-          "Failed to create invite",
-        ),
-      onSuccess: () => {
-        invalidateTeamQueries(client);
-      },
+        runReconciledTeamMutation<
+          ReturnType<typeof beginCreateTeamInviteTransaction>,
+          CreateTeamInviteOutcome
+        >({
+          begin: () =>
+            beginCreateTeamInviteTransaction({ queryClient: client, input }),
+          request: () =>
+            requestTeamJson<CreateTeamInviteResponse>(
+              "/api/v1/team/invites",
+              { method: "POST", body: JSON.stringify(input) },
+              "Couldn't create the invite",
+            ),
+          apply: (transaction, result) => {
+            if (result.joinUrl === null) return;
+
+            applyCreateTeamInviteResult({
+              queryClient: client,
+              transaction,
+              result: { invite: result.invite, joinUrl: result.joinUrl },
+            });
+          },
+          rollback: (transaction) =>
+            rollbackCreateTeamInviteTransaction({
+              queryClient: client,
+              transaction,
+            }),
+          isAmbiguous: isAmbiguousTeamError,
+          markChecking: (transaction) =>
+            markCreateTeamInviteChecking({ queryClient: client, transaction }),
+          fetchRoster: fetchTeamRoster,
+          reconcile: (transaction, roster) => {
+            const invite = reconcileCreateTeamInvite({
+              queryClient: client,
+              transaction,
+              roster,
+            });
+
+            if (invite === null) {
+              throw new Error("The invite wasn't created. Try again.");
+            }
+
+            return { invite, joinUrl: null };
+          },
+          unconfirmed: () =>
+            new Error(
+              "Couldn't confirm whether the invite was created. Check your connection, then look at the invite list before trying again.",
+            ),
+          onUnconfirmed: () => invalidateTeamQueries(client),
+        }),
     },
     client,
   );
@@ -310,7 +468,7 @@ export function useRevokeTeamInvite() {
         requestTeamJson<{ ok: true }>(
           "/api/v1/team/invites/revoke",
           { method: "POST", body: JSON.stringify(input) },
-          "Failed to revoke invite",
+          "Couldn't revoke the invite",
         ),
       onMutate: ({ inviteId }) =>
         beginRevokeTeamInviteTransaction({ queryClient: client, inviteId }),
@@ -328,54 +486,158 @@ export function useRevokeTeamInvite() {
   );
 }
 
+export interface UpdateTeamMemberRoleInput {
+  userId: string;
+  role: TeamMemberAssignableRole;
+  expectedMembershipGeneration?: number;
+}
+
 export function useUpdateTeamMemberRole() {
   const { client } = useOptionalQueryClient();
 
-  return useMutation(
+  return useMutation<{ ok: true }, Error, UpdateTeamMemberRoleInput>(
     {
-      mutationFn: (input: { userId: string; role: "admin" | "member" }) =>
-        requestTeamJson<{ ok: true }>(
-          "/api/v1/team/members/role",
-          { method: "POST", body: JSON.stringify(input) },
-          "Could not change member role",
-        ),
-      onSuccess: () => invalidateTeamQueries(client),
+      meta: { showErrorToast: false },
+      mutationFn: (input) =>
+        runReconciledTeamMutation<
+          ReturnType<typeof beginUpdateTeamMemberRoleTransaction>,
+          { ok: true }
+        >({
+          begin: () =>
+            beginUpdateTeamMemberRoleTransaction({
+              queryClient: client,
+              userId: input.userId,
+              role: input.role,
+            }),
+          request: () =>
+            requestTeamJson<{ ok: true }>(
+              "/api/v1/team/members/role",
+              { method: "POST", body: JSON.stringify(input) },
+              "Couldn't change the role",
+            ),
+          apply: (transaction) =>
+            applyUpdateTeamMemberRoleResult({
+              queryClient: client,
+              transaction,
+            }),
+          rollback: (transaction) => {
+            rollbackUpdateTeamMemberRoleTransaction({
+              queryClient: client,
+              transaction,
+            });
+            invalidateTeamQueries(client);
+          },
+          isAmbiguous: isAmbiguousTeamError,
+          markChecking: (transaction) =>
+            markUpdateTeamMemberRoleChecking({
+              queryClient: client,
+              transaction,
+            }),
+          fetchRoster: fetchTeamRoster,
+          reconcile: (transaction, roster) => {
+            if (
+              reconcileUpdateTeamMemberRole({
+                queryClient: client,
+                transaction,
+                roster,
+              }) === "not-applied"
+            ) {
+              throw new Error("The role wasn't changed. Try again.");
+            }
+
+            return { ok: true };
+          },
+          unconfirmed: () =>
+            new Error(
+              "Couldn't confirm the role change. Check your connection, then look at the member list before trying again.",
+            ),
+          onUnconfirmed: () => invalidateTeamQueries(client),
+        }),
+    },
+    client,
+  );
+}
+
+function useTeamMemberRemoval(retry: boolean) {
+  const { client } = useOptionalQueryClient();
+
+  return useMutation<TeamMemberRemovalResponse, Error, RevokeTeamMemberRequest>(
+    {
+      meta: { showErrorToast: false },
+      mutationFn: (input) =>
+        runReconciledTeamMutation<
+          ReturnType<typeof beginRevokeTeamMemberTransaction>,
+          TeamMemberRemovalResponse
+        >({
+          begin: () =>
+            beginRevokeTeamMemberTransaction({
+              queryClient: client,
+              userId: input.userId,
+              retry,
+            }),
+          request: () =>
+            requestTeamJson<TeamMemberRemovalResponse>(
+              "/api/v1/team/members/revoke",
+              { method: "POST", body: JSON.stringify(input) },
+              "Couldn't remove the member",
+            ),
+          apply: (transaction, result) =>
+            applyRevokeTeamMemberResult({
+              queryClient: client,
+              transaction,
+              result,
+            }),
+          rollback: (transaction) => {
+            rollbackRevokeTeamMemberTransaction({
+              queryClient: client,
+              transaction,
+            });
+            invalidateTeamQueries(client);
+          },
+          isAmbiguous: isAmbiguousTeamError,
+          markChecking: (transaction) =>
+            markRevokeTeamMemberChecking({ queryClient: client, transaction }),
+          fetchRoster: fetchTeamRoster,
+          reconcile: (transaction, roster) => {
+            const outcome = reconcileRevokeTeamMember({
+              queryClient: client,
+              transaction,
+              roster,
+            });
+
+            if (outcome === "not-applied") {
+              throw new Error("The member wasn't removed. Try again.");
+            }
+
+            const generation =
+              roster.members.find((member) => member.userId === input.userId)
+                ?.membershipGeneration ??
+              transaction.previousMember?.membershipGeneration ??
+              0;
+
+            return {
+              ok: true,
+              removalState: outcome,
+              membershipGeneration: generation,
+            };
+          },
+          unconfirmed: () =>
+            new Error(
+              "Couldn't confirm the removal. Check your connection, then look at the member list before trying again.",
+            ),
+          onUnconfirmed: () => invalidateTeamQueries(client),
+        }),
     },
     client,
   );
 }
 
 export function useRevokeTeamMember() {
-  const { client } = useOptionalQueryClient();
+  return useTeamMemberRemoval(false);
+}
 
-  return useMutation<
-    { ok: true },
-    Error,
-    RevokeTeamMemberRequest,
-    RevokeTeamMemberCacheTransaction
-  >(
-    {
-      meta: { showErrorToast: false },
-      mutationFn: (input) =>
-        requestTeamJson<{ ok: true }>(
-          "/api/v1/team/members/revoke",
-          { method: "POST", body: JSON.stringify(input) },
-          "Failed to remove member",
-        ),
-      onMutate: ({ userId }) =>
-        beginRevokeTeamMemberTransaction({ queryClient: client, userId }),
-      onError: (_error, _input, transaction) => {
-        rollbackRevokeTeamMemberTransaction({
-          queryClient: client,
-          transaction,
-        });
-      },
-      onSuccess: () => {
-        invalidateTeamQueries(client);
-      },
-    },
-    client,
-  );
+export function useRetryTeamMemberRemoval() {
+  return useTeamMemberRemoval(true);
 }
 
 export function useCreateTeamMobileCode() {
@@ -388,7 +650,7 @@ export function useCreateTeamMobileCode() {
         requestTeamJson<CreateTeamMobileCodeResponse>(
           "/api/v1/team/mobile-code",
           { method: "POST" },
-          "Failed to generate mobile pairing code",
+          "Couldn't create a mobile pairing code",
         ),
       onSuccess: () => {
         invalidateTeamMe(client);

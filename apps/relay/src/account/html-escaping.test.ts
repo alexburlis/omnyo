@@ -11,12 +11,17 @@ import {
   dashboardPage,
   errorPage,
   GITHUB_MARK,
+  GOOGLE_MARK,
   linkPage,
   messageFor,
   OMNYO_MARK,
   signInPage,
   emailCodePage,
+  joinConfirmProfilePage,
   joinEmailChallengePage,
+  joinInviteLandingPage,
+  joinMismatchAccountPage,
+  joinUnavailablePage,
 } from "./html.js";
 
 const HOSTILE = `"'><script>alert(1)</script><img src=x onerror=alert(2)><svg/onload=alert(3)>&amp;‮`;
@@ -46,10 +51,15 @@ const ALLOWED_TAGS = new Set([
   "br",
   "div",
   "code",
+  "details",
+  "summary",
 ]);
 
 function expectInert(rendered: string): void {
-  const html = rendered.replaceAll(OMNYO_MARK, "").replaceAll(GITHUB_MARK, "");
+  const html = rendered
+    .replaceAll(OMNYO_MARK, "")
+    .replaceAll(GITHUB_MARK, "")
+    .replaceAll(GOOGLE_MARK, "");
 
   const tags = [...html.matchAll(/<\s*([a-zA-Z][a-zA-Z0-9-]*)/gu)].map(
     (match) => (match[1] ?? "").toLowerCase(),
@@ -101,6 +111,7 @@ function hostileState(handle: string | null): AccountState {
     serverUrlTemplate: "https://{label}.relay.test",
     githubLogin: HOSTILE,
     maxServers: 5,
+    signInMethods: { emails: [HOSTILE], google: false, github: true },
     machines: [
       {
         id: HOSTILE,
@@ -136,6 +147,7 @@ describe("account site output escaping with hostile values", () => {
       expectInert(
         dashboardPage(hostileState(handle), {
           message: HOSTILE,
+          googleEnabled: true,
           issued: {
             code: HOSTILE,
             expiresInMs: 600_000,
@@ -179,20 +191,164 @@ describe("account site output escaping with hostile values", () => {
 
   it("renders the sign-in and error pages inert", () => {
     expectInert(signInPage(HOSTILE, HOSTILE, true));
+    expectInert(signInPage(HOSTILE, HOSTILE, false, false));
     expectInert(emailCodePage(HOSTILE, HOSTILE, HOSTILE));
-    expectInert(
-      joinEmailChallengePage({
-        code: HOSTILE,
-        email: HOSTILE,
-        serverName: HOSTILE,
-        errorMessage: HOSTILE,
-        codeSent: true,
-      }),
-    );
+
+    for (const codeSent of [true, false]) {
+      expectInert(
+        joinEmailChallengePage({
+          code: HOSTILE,
+          email: HOSTILE,
+          serverName: HOSTILE,
+          errorMessage: HOSTILE,
+          codeSent,
+        }),
+      );
+    }
 
     for (const status of [400, 403, 404, 429, 500]) {
       expectInert(errorPage(status));
     }
+  });
+
+  it("renders every invitation page inert for hostile workspace, inviter, email and note values", () => {
+    for (const expectedGithubLogin of [null, HOSTILE]) {
+      expectInert(
+        joinInviteLandingPage({
+          code: HOSTILE,
+          serverName: HOSTILE,
+          ownerName: HOSTILE,
+          ownerGithubLogin: expectedGithubLogin,
+          expectedEmail: HOSTILE,
+          expectedGithubLogin,
+          note: HOSTILE,
+          isMobile: true,
+        }),
+      );
+    }
+
+    expectInert(
+      joinConfirmProfilePage({
+        code: HOSTILE,
+        serverName: HOSTILE,
+        subdomain: HOSTILE,
+        githubLogin: HOSTILE,
+        suggestedDisplayName: HOSTILE,
+        suggestedHandle: HOSTILE,
+        errorMessage: HOSTILE,
+      }),
+    );
+
+    for (const currentGithubLogin of [null, HOSTILE]) {
+      expectInert(
+        joinMismatchAccountPage({
+          code: HOSTILE,
+          serverName: HOSTILE,
+          expectedGithubLogin: HOSTILE,
+          currentGithubLogin,
+        }),
+      );
+    }
+
+    for (const reason of [
+      "invalid",
+      "expired",
+      "used",
+      "revoked",
+      "already-owner",
+      "already-member",
+    ] as const) {
+      expectInert(
+        joinUnavailablePage({ reason, serverUrl: "https://team.relay.test" }),
+      );
+    }
+  });
+
+  it("keeps GitHub and identity switching behind native disclosures once email or Google is offered", () => {
+    const disclosed = (html: string, summary: string): string => {
+      const start = html.indexOf(`<summary>${summary}</summary>`);
+
+      expect(start, summary).toBeGreaterThan(-1);
+
+      return html.slice(start, html.indexOf("</details>", start));
+    };
+
+    const signIn = signInPage("/dashboard", null, true, true);
+    const primary = signIn.slice(0, signIn.indexOf("<details"));
+
+    expect(primary).toContain("Email me a code");
+    expect(primary).toContain("Continue with Google");
+    expect(primary).not.toContain("Continue with GitHub");
+    expect(disclosed(signIn, "More sign-in options")).toContain(
+      "Continue with GitHub",
+    );
+
+    const gitHubOnly = signInPage("/dashboard", null, false, false);
+
+    expect(gitHubOnly).toContain("Continue with GitHub");
+    expect(gitHubOnly).not.toContain("<details");
+
+    const landing = joinInviteLandingPage({
+      code: "invite-code",
+      serverName: "Acme",
+      ownerName: "Ada",
+      ownerGithubLogin: null,
+      expectedEmail: "teammate@example.com",
+      expectedGithubLogin: null,
+      note: null,
+      isMobile: false,
+    });
+
+    expect(landing.slice(0, landing.indexOf("<details"))).toContain(
+      'name="method" value="choose"',
+    );
+    expect(disclosed(landing, "More sign-in options")).toContain(
+      "Continue with GitHub",
+    );
+
+    const dashboard = dashboardPage(
+      {
+        ...hostileState(null),
+        githubLogin: null,
+        signInMethods: {
+          emails: ["teammate@example.com"],
+          google: false,
+          github: false,
+        },
+      },
+      { message: null, issued: null, googleEnabled: true },
+    );
+
+    const methods = disclosed(dashboard, "Connected sign-in methods");
+
+    expect(methods).toContain("teammate@example.com");
+    expect(methods).toContain('name="provider" value="google"');
+    expect(methods).toContain('name="provider" value="github"');
+    expect(methods).toContain('action="/dashboard/sign-in-methods/link"');
+  });
+
+  it("asks for the 6-digit code in one field and offers a new code without scripts", () => {
+    const pages = [
+      emailCodePage("/dashboard", "teammate@example.com", "Wrong code."),
+      joinEmailChallengePage({
+        code: "invite-code",
+        email: "teammate@example.com",
+        serverName: "Acme",
+        errorMessage: "Wrong code.",
+        codeSent: true,
+      }),
+    ];
+
+    for (const html of pages) {
+      expect(html.match(/name="otp"/gu)).toHaveLength(1);
+      expect(html).toContain('autocomplete="one-time-code"');
+      expect(html).toContain('pattern="[0-9]{6}"');
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("Send a new code");
+    }
+
+    expect(pages[0]).toContain('name="method" value="email"');
+    expect(pages[1]).toContain('action="/join/invite-code/email/start"');
   });
 
   it("only turns known message keys into text", () => {
