@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import type { IndexHtmlTransformContext, Plugin } from "vite";
+import { readGitHeadRevisionSync } from "../../scripts/lib/build-cache.mjs";
 
 type OutputBundle = NonNullable<IndexHtmlTransformContext["bundle"]>;
 
@@ -31,6 +32,7 @@ export async function webSourceRevision(
 ): Promise<string> {
   const sourceRevision =
     env.OMNYO_WEB_SOURCE_REVISION ??
+    readGitHeadRevisionSync(sourceDirectory) ??
     (
       await promisify(execFile)("git", ["rev-parse", "HEAD"], {
         cwd: sourceDirectory,

@@ -10,17 +10,22 @@ export function sharedUiEnvSeam(): Plugin {
   return {
     name: "omnyo:shared-ui-env-seam",
     enforce: "pre",
-    resolveId(source, importer) {
-      if (
-        !importer ||
-        !importer.replace(/\\/g, "/").includes("/packages/shared-ui/")
-      ) {
+    resolveId: {
+      filter: {
+        id: /portal-scope/,
+      },
+      handler(source, importer) {
+        if (
+          !importer ||
+          !importer.replace(/\\/g, "/").includes("/packages/shared-ui/")
+        ) {
+          return null;
+        }
+
+        if (/(^|\/)lib\/portal-scope(\.js)?$/.test(source)) return portalScope;
+
         return null;
-      }
-
-      if (/(^|\/)lib\/portal-scope(\.js)?$/.test(source)) return portalScope;
-
-      return null;
+      },
     },
   };
 }

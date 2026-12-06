@@ -1,4 +1,5 @@
 import { publicBetaCollectionPlugins } from "./public-beta-collection.mjs";
+import { constants as fsConstants } from "node:fs";
 import { chmod, cp, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
@@ -59,6 +60,8 @@ async function removeFileAndMap(outfile) {
 export async function copyDirectory({ from, to, excludeSuffixes = [] }) {
   await rm(to, { force: true, recursive: true });
   await cp(from, to, {
+    force: false,
+    mode: fsConstants.COPYFILE_FICLONE,
     recursive: true,
     filter:
       excludeSuffixes.length === 0

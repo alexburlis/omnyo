@@ -93,8 +93,10 @@ if (entries.length === 0) {
 
 await rm(path.join(packageRoot, "dist"), { force: true, recursive: true });
 
-for (const entry of entries) {
-  await buildNodeEsmEntry({ ...entry, cleanDist: false, packageRoot });
-}
+await Promise.all(
+  entries.map((entry) =>
+    buildNodeEsmEntry({ ...entry, cleanDist: false, packageRoot }),
+  ),
+);
 
 process.stdout.write(`${packageJson.name}: built ${entries.length} entries\n`);
