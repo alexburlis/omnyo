@@ -15,7 +15,7 @@ import {
   QUESTIONS,
   SHARE_IMAGE,
 } from "../home/content";
-import LandingPage, { type StoryOrder } from "../home/page";
+import LandingPage from "../home/page";
 
 const structuredData = (macDownload?: PublicMacDownload | null) =>
   JSON.stringify([
@@ -55,8 +55,6 @@ const structuredData = (macDownload?: PublicMacDownload | null) =>
   ]).replace(/</g, "\\u003c");
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): { order?: StoryOrder } =>
-    search.order === "story" ? { order: "story" } : {},
   loader: async () => {
     const [macDownload, recentCommits] = await Promise.all([
       getPublicMacDownload(),
@@ -82,7 +80,5 @@ export const Route = createFileRoute("/")({
 });
 
 function LandingRoute() {
-  const { order } = Route.useSearch();
-
-  return <LandingPage {...Route.useLoaderData()} order={order} />;
+  return <LandingPage {...Route.useLoaderData()} />;
 }

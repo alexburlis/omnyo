@@ -243,12 +243,6 @@ export function startStory(
   const corners = mac ? [...mac.querySelectorAll<HTMLElement>(".mac-q")] : [];
   const quad: ParticleFrame["quad"] = [0, 0, 0, 0, 0, 0, 0, 0];
 
-  const storyFirst = Boolean(
-    scenes.story &&
-    scenes.app &&
-    scenes.story.compareDocumentPosition(scenes.app) & FOLLOWS,
-  );
-
   const veil = root.querySelector<HTMLElement>("[data-veil]");
 
   const disc = (name: string) =>
@@ -714,21 +708,13 @@ export function startStory(
     const s4 = ramp(yours.e, 0.25, 0.6);
     const s5 = ramp(cta.e, 0.2, 0.7);
 
-    const legs: [Kind, Kind, number][] = storyFirst
-      ? [
-          [KIND.markA, KIND.windows, s1],
-          [KIND.windows, KIND.markB, s2],
-          [KIND.markB, KIND.frame, arrive],
-          [KIND.field, KIND.stream, s4],
-          [KIND.stream, KIND.markC, s5],
-        ]
-      : [
-          [KIND.markA, KIND.frame, arrive],
-          [KIND.field, KIND.windows, s1],
-          [KIND.windows, KIND.markB, s2],
-          [KIND.markB, KIND.stream, s4],
-          [KIND.stream, KIND.markC, s5],
-        ];
+    const legs: [Kind, Kind, number][] = [
+      [KIND.markA, KIND.frame, arrive],
+      [KIND.field, KIND.windows, s1],
+      [KIND.windows, KIND.markB, s2],
+      [KIND.markB, KIND.stream, s4],
+      [KIND.stream, KIND.markC, s5],
+    ];
 
     let leg = 0;
     legs.forEach(([, , progress], index) => {

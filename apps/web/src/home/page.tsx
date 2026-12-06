@@ -369,18 +369,11 @@ function Cta({ macDownload }: LandingPageProps) {
   );
 }
 
-export type StoryOrder = "mac" | "story";
-
-export default function Page({
-  macDownload,
-  recentCommits,
-  order = "mac",
-}: LandingPageProps & { order?: StoryOrder }) {
+export default function Page({ macDownload, recentCommits }: LandingPageProps) {
   const resolved = usePublicMacDownload(macDownload);
 
   return (
     <KineticShell
-      key={order}
       className="lab-combined-kinetic lab-combined-a-v2 lab-launch"
       header={<SiteNav path="/" macDownload={resolved} />}
       productStage
@@ -388,9 +381,8 @@ export default function Page({
       themed
     >
       <Hero macDownload={resolved} recentCommits={recentCommits} />
-      {order === "story" ? <Story /> : null}
       <Product />
-      {order === "story" ? null : <Story />}
+      <Story />
       <Promises />
       <Chapters />
       <Devices />
