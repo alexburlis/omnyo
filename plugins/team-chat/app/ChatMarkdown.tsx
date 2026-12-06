@@ -1,5 +1,6 @@
 import { Fragment, memo, type ReactNode } from "react";
 import type { CustomEmojiSummary } from "../contract-shared";
+import { WELL_INSET_CLASS, WELL_INSET_SUBTLE_CLASS } from "./depth";
 
 type InlineNode =
   | { kind: "text"; text: string }
@@ -332,7 +333,7 @@ function renderInlines(
         return (
           <code
             key={index}
-            className="rounded bg-surface-recessed px-1 py-0.5 font-mono text-[12px] text-foreground"
+            className={`rounded-md bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-foreground ${WELL_INSET_SUBTLE_CLASS}`}
           >
             {node.text}
           </code>
@@ -351,7 +352,7 @@ function renderInlines(
         );
       case "strike":
         return (
-          <del key={index} className="line-through opacity-80">
+          <del key={index} className="line-through text-muted-foreground">
             {renderInlines(node.children, mentionHandles, customEmojisByName)}
           </del>
         );
@@ -366,7 +367,7 @@ function renderInlines(
             {...(external
               ? { target: "_blank", rel: "noopener noreferrer" }
               : {})}
-            className="font-medium text-primary underline underline-offset-2 hover:opacity-80"
+            className="font-medium text-timeline-accent underline underline-offset-2 hover:opacity-80"
           >
             {renderInlines(node.children, mentionHandles, customEmojisByName)}
           </a>
@@ -381,7 +382,7 @@ function renderInlines(
             alt={node.alt}
             loading="lazy"
             decoding="async"
-            className="inline-block max-h-60 max-w-xs rounded object-contain align-middle"
+            className="inline-block max-h-60 max-w-xs rounded-lg object-contain align-middle"
           />
         );
 
@@ -405,7 +406,7 @@ function renderInlines(
         return (
           <Fragment key={index}>
             {node.prefix}
-            <span className="rounded bg-primary/15 px-1 py-0.5 font-semibold text-foreground">
+            <span className="rounded-md bg-surface-selected px-1 py-0.5 font-semibold text-foreground">
               @{node.token}
             </span>
           </Fragment>
@@ -449,7 +450,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   const blocks = parseMarkdownBlocks(content);
 
   return (
-    <div className="space-y-1.5 break-words text-sm leading-relaxed text-foreground">
+    <div className="space-y-2 break-words text-sm leading-relaxed text-foreground">
       {blocks.map((block, idx) => {
         switch (block.kind) {
           case "paragraph":
@@ -482,17 +483,26 @@ export const ChatMarkdown = memo(function ChatMarkdown({
           }
 
           case "codeblock":
-            return (
+            return block.lang ? (
+              <div
+                key={idx}
+                className={`rounded-lg bg-surface-recessed p-3 ${WELL_INSET_CLASS}`}
+              >
+                <div className="mb-1.5 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+                  {block.lang}
+                </div>
+                <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-foreground">
+                  <code data-lang={block.lang} className="whitespace-pre">
+                    {block.code}
+                  </code>
+                </pre>
+              </div>
+            ) : (
               <pre
                 key={idx}
-                className="overflow-x-auto rounded-md border border-border bg-surface-recessed p-2.5 font-mono text-xs text-foreground"
+                className={`overflow-x-auto rounded-lg bg-surface-recessed p-3 font-mono text-xs leading-relaxed text-foreground ${WELL_INSET_CLASS}`}
               >
-                <code
-                  data-lang={block.lang || undefined}
-                  className="whitespace-pre"
-                >
-                  {block.code}
-                </code>
+                <code className="whitespace-pre">{block.code}</code>
               </pre>
             );
 
@@ -500,7 +510,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
             return (
               <blockquote
                 key={idx}
-                className="border-l-2 border-border pl-3 text-muted-foreground"
+                className="border-l-2 border-border pl-3 text-foreground"
               >
                 {block.lines.map((lineInlines, li) => (
                   <p key={li} className="m-0">

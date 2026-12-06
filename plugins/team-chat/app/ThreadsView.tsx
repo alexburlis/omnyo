@@ -2,8 +2,13 @@ import { memo, useEffect, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import type { teamChatRpcContract } from "../contract";
-import type { ChannelSummary, TeamProfile } from "../contract-shared";
+import type {
+  ChannelSummary,
+  CustomEmojiSummary,
+  TeamProfile,
+} from "../contract-shared";
 import { ProfileAvatar } from "./ChannelTimeline";
+import { ChatMarkdown } from "./ChatMarkdown";
 import {
   getChatStore,
   subscribeChatRealtimeEvent,
@@ -14,10 +19,14 @@ import { channelDisplayName, formatRelativeReply } from "./types";
 export const ThreadsView = memo(function ThreadsView({
   profilesById,
   channelsById,
+  mentionHandles,
+  customEmojisByName,
   onOpenThread,
 }: {
   profilesById: ReadonlyMap<string, TeamProfile>;
   channelsById?: ReadonlyMap<string, ChannelSummary>;
+  mentionHandles?: ReadonlySet<string>;
+  customEmojisByName?: ReadonlyMap<string, CustomEmojiSummary>;
   onOpenThread: (channelId: string, rootMessageId: string) => void;
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
@@ -111,22 +120,22 @@ export const ThreadsView = memo(function ThreadsView({
                       onOpenThread(entry.channelId, entry.rootMessage.id);
                     }
                   }}
-                  className="cursor-pointer rounded-xl border border-border bg-card p-3.5 shadow-xs transition-colors hover:border-foreground/30 hover:bg-state-hover/40"
+                  className="cursor-pointer rounded-xl border border-border bg-card p-4 shadow-card transition-[box-shadow,border-color] duration-(--motion-duration-fast) hover:border-foreground/25 hover:shadow-card-hover"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="rounded border border-border bg-surface-recessed px-1.5 py-0.5 font-medium text-foreground">
+                      <span className="rounded-md bg-surface-recessed px-2 py-0.5 font-medium text-foreground">
                         {channel
                           ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
                           : entry.channelKind === "dm"
                             ? "Direct message"
                             : `#${entry.channelName}`}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {replyCount} {replyCount === 1 ? "reply" : "replies"}
+                      <span className="text-caption text-muted-foreground">
+                        {`${replyCount} ${replyCount === 1 ? "reply" : "replies"}`}
                       </span>
                       {entry.unreadCount > 0 ? (
-                        <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold text-destructive-foreground">
+                        <span className="rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold text-destructive-foreground">
                           {entry.unreadCount} new
                         </span>
                       ) : null}
@@ -153,13 +162,21 @@ export const ThreadsView = memo(function ThreadsView({
                         {rootAuthor?.displayName ??
                           entry.rootMessage.authorUserId}
                       </p>
-                      <p className="line-clamp-2 text-sm text-foreground">
-                        {entry.rootMessage.deletedAt
-                          ? "This message was deleted."
-                          : entry.rootMessage.body}
-                      </p>
+                      {entry.rootMessage.deletedAt ? (
+                        <p className="text-sm italic text-muted-foreground">
+                          This message was deleted.
+                        </p>
+                      ) : (
+                        <div className="line-clamp-3">
+                          <ChatMarkdown
+                            content={entry.rootMessage.body}
+                            mentionHandles={mentionHandles}
+                            customEmojisByName={customEmojisByName}
+                          />
+                        </div>
+                      )}
                       {latestReply ? (
-                        <p className="text-xs text-muted-foreground">
+                        <p className="mt-2 rounded-lg bg-surface-recessed px-2.5 py-1.5 text-xs text-muted-foreground">
                           Latest reply (
                           {formatRelativeReply(latestReply.createdAt)}):{" "}
                           {latestReply.deletedAt
