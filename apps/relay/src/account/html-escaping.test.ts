@@ -8,11 +8,13 @@ import {
 import type { LinkRequestView } from "./account.js";
 import type { AccountState, ServerSummary } from "./api.js";
 import {
+  ALERT_MARK,
   dashboardPage,
   errorPage,
   GITHUB_MARK,
   GOOGLE_MARK,
   linkPage,
+  MAIL_MARK,
   messageFor,
   OMNYO_MARK,
   signInPage,
@@ -59,7 +61,9 @@ function expectInert(rendered: string): void {
   const html = rendered
     .replaceAll(OMNYO_MARK, "")
     .replaceAll(GITHUB_MARK, "")
-    .replaceAll(GOOGLE_MARK, "");
+    .replaceAll(GOOGLE_MARK, "")
+    .replaceAll(MAIL_MARK, "")
+    .replaceAll(ALERT_MARK, "");
 
   const tags = [...html.matchAll(/<\s*([a-zA-Z][a-zA-Z0-9-]*)/gu)].map(
     (match) => (match[1] ?? "").toLowerCase(),
@@ -191,6 +195,7 @@ describe("account site output escaping with hostile values", () => {
 
   it("renders the sign-in and error pages inert", () => {
     expectInert(signInPage(HOSTILE, HOSTILE, true));
+    expectInert(signInPage(HOSTILE, HOSTILE, false, true));
     expectInert(signInPage(HOSTILE, HOSTILE, false, false));
     expectInert(emailCodePage(HOSTILE, HOSTILE, HOSTILE));
 
@@ -264,7 +269,7 @@ describe("account site output escaping with hostile values", () => {
     }
   });
 
-  it("keeps GitHub and identity switching behind native disclosures once email or Google is offered", () => {
+  it("shows GitHub directly on sign-in and invite flows without disclosures while keeping account disclosures", () => {
     const disclosed = (html: string, summary: string): string => {
       const start = html.indexOf(`<summary>${summary}</summary>`);
 
@@ -274,19 +279,51 @@ describe("account site output escaping with hostile values", () => {
     };
 
     const signIn = signInPage("/dashboard", null, true, true);
-    const primary = signIn.slice(0, signIn.indexOf("<details"));
 
-    expect(primary).toContain("Email me a code");
-    expect(primary).toContain("Continue with Google");
-    expect(primary).not.toContain("Continue with GitHub");
-    expect(disclosed(signIn, "More sign-in options")).toContain(
-      "Continue with GitHub",
+    expect(signIn).not.toContain("<details");
+    expect(signIn).not.toContain("More sign-in options");
+    expect(signIn).not.toContain(
+      "Signing in never gives Omnyo access to your repositories.",
     );
+    expect(signIn).toContain('class="wide github"');
+
+    const emailIndex = signIn.indexOf("Email me a code");
+    const orIndex = signIn.indexOf('<div class="or">or</div>');
+    const googleIndex = signIn.indexOf("Continue with Google");
+    const gitHubIndex = signIn.indexOf("Continue with GitHub");
+
+    expect(emailIndex).toBeGreaterThan(-1);
+    expect(orIndex).toBeGreaterThan(emailIndex);
+    expect(googleIndex).toBeGreaterThan(orIndex);
+    expect(gitHubIndex).toBeGreaterThan(googleIndex);
+
+    const emailAndGitHub = signInPage("/dashboard", null, false, true);
+
+    expect(emailAndGitHub).not.toContain("Continue with Google");
+    expect(emailAndGitHub).not.toContain("<details");
+    expect(emailAndGitHub).not.toContain("More sign-in options");
+    expect(emailAndGitHub).not.toContain(
+      "Signing in never gives Omnyo access to your repositories.",
+    );
+    expect(emailAndGitHub).toContain('class="wide github"');
+    const emailOnlyIndex = emailAndGitHub.indexOf("Email me a code");
+    const emailOnlyOrIndex = emailAndGitHub.indexOf('<div class="or">or</div>');
+    const emailOnlyGitHubIndex = emailAndGitHub.indexOf("Continue with GitHub");
+
+    expect(emailOnlyIndex).toBeGreaterThan(-1);
+    expect(emailOnlyOrIndex).toBeGreaterThan(emailOnlyIndex);
+    expect(emailOnlyGitHubIndex).toBeGreaterThan(emailOnlyOrIndex);
 
     const gitHubOnly = signInPage("/dashboard", null, false, false);
 
     expect(gitHubOnly).toContain("Continue with GitHub");
+    expect(gitHubOnly).toContain('class="wide github primary"');
+    expect(gitHubOnly).not.toContain('<div class="or">or</div>');
     expect(gitHubOnly).not.toContain("<details");
+    expect(gitHubOnly).not.toContain("More sign-in options");
+    expect(gitHubOnly).not.toContain(
+      "Signing in never gives Omnyo access to your repositories.",
+    );
 
     const landing = joinInviteLandingPage({
       code: "invite-code",
@@ -299,12 +336,53 @@ describe("account site output escaping with hostile values", () => {
       isMobile: false,
     });
 
-    expect(landing.slice(0, landing.indexOf("<details"))).toContain(
-      'name="method" value="choose"',
-    );
-    expect(disclosed(landing, "More sign-in options")).toContain(
-      "Continue with GitHub",
-    );
+    expect(landing).not.toContain("<details");
+    expect(landing).not.toContain("More sign-in options");
+    expect(landing).toContain('name="method" value="choose"');
+    expect(landing).toContain("Accept invitation");
+    expect(landing).toContain("Continue with GitHub");
+
+    const targetedLanding = joinInviteLandingPage({
+      code: "invite-code",
+      serverName: "Acme",
+      ownerName: "Ada",
+      ownerGithubLogin: "ada",
+      expectedEmail: null,
+      expectedGithubLogin: "teammate",
+      note: null,
+      isMobile: false,
+    });
+
+    expect(targetedLanding).not.toContain("<details");
+    expect(targetedLanding).not.toContain("More sign-in options");
+    expect(targetedLanding).toContain("Continue with GitHub");
+    expect(targetedLanding).toContain("Sign in another way");
+
+    for (const codeSent of [false, true]) {
+      const challenge = joinEmailChallengePage({
+        code: "invite-code",
+        email: "teammate@example.com",
+        serverName: "Acme",
+        errorMessage: null,
+        codeSent,
+      });
+
+      expect(challenge).not.toContain("<details");
+      expect(challenge).toContain("/sign-out");
+    }
+
+    const profile = joinConfirmProfilePage({
+      code: "invite-code",
+      serverName: "Acme",
+      subdomain: "acme.omnyo.link",
+      githubLogin: "teammate",
+      suggestedDisplayName: "Teammate",
+      suggestedHandle: "teammate",
+      errorMessage: null,
+    });
+
+    expect(profile).not.toContain("<details");
+    expect(profile).toContain("/sign-out");
 
     const dashboard = dashboardPage(
       {

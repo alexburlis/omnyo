@@ -186,7 +186,9 @@ describe("relay multi-user server team foundation", () => {
     expect(landing.status).toBe(200);
     const html = await landing.text();
     expect(html).toContain("Continue with GitHub");
-    expect(html).toContain("More sign-in options");
+    expect(html).toContain("Accept invitation");
+    expect(html).not.toContain("More sign-in options");
+    expect(html).not.toContain("<details");
 
     const start = await app.request(`${APP_URL}/join/${invite.code}/start`, {
       method: "POST",

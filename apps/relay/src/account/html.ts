@@ -71,10 +71,10 @@ export function messageFor(key: string | null | undefined): string | null {
 }
 
 const STYLE = `
-:root { color-scheme: light dark; --ink: #1d1d1f; --canvas: #fbfbfd; --surface: #ffffff; --line: #d9d9de; --line-strong: #b9b9c0; --muted: #6e6e73; --fill: #f0f0f3; --fill-strong: #e6e6ea; --danger: #b3261e; --focus: #1d1d1f; --on-ink: #ffffff; --ink-hover: #34343a; --motion-duration-fast: 150ms; --motion-duration-base: 250ms; --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1); }
-@media (prefers-color-scheme: dark) { :root { --ink: #f2f2f5; --canvas: #0f1116; --surface: #181a20; --line: #34343a; --line-strong: #4b4b53; --muted: #a1a1a8; --fill: #20232a; --fill-strong: #2a2d35; --danger: #ff8a78; --focus: #f2f2f5; --on-ink: #0f1116; --ink-hover: #d9d9de; } }
+:root { color-scheme: light dark; --brand: #ff4f17; --ink: #141518; --ink-secondary: #3f4149; --canvas: #f5f5f7; --surface: #ffffff; --surface-subtle: #f3f4f6; --input-bg: #fafafb; --input-bg-focus: #ffffff; --btn-bg: #ffffff; --btn-hover: #f4f5f7; --line: rgb(20 21 24 / 10%); --line-strong: rgb(20 21 24 / 20%); --muted: #666872; --subtle: #8b8d98; --fill: rgb(20 21 24 / 5%); --fill-strong: rgb(20 21 24 / 9%); --primary-bg: #141518; --primary-hover: #26282e; --primary-fg: #ffffff; --danger: #c62828; --danger-bg: rgb(198 40 40 / 6%); --danger-line: rgb(198 40 40 / 24%); --ok: #15803d; --ok-line: rgb(21 128 61 / 38%); --focus: #141518; --focus-ring: rgb(20 21 24 / 15%); --on-ink: #ffffff; --ink-hover: #26282e; --card-highlight: inset 0 1px 0 rgb(255 255 255 / 90%); --card-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 32px -8px rgb(0 0 0 / 8%), 0 28px 64px -16px rgb(0 0 0 / 6%); --control-shadow: 0 1px 2px rgb(0 0 0 / 5%); --primary-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 1px 2px rgb(0 0 0 / 16%), 0 6px 16px -6px rgb(0 0 0 / 22%); --input-shadow: inset 0 1px 2px rgb(0 0 0 / 5%); --motion-duration-fast: 150ms; --motion-duration-base: 250ms; --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1); }
+@media (prefers-color-scheme: dark) { :root { --brand: #ff6230; --ink: #f4f5f7; --ink-secondary: #cfd3dc; --canvas: #0b0c0f; --surface: #13151a; --surface-subtle: #1a1d24; --input-bg: #0d0f13; --input-bg-focus: #101218; --btn-bg: #1b1e25; --btn-hover: #232731; --line: rgb(255 255 255 / 10%); --line-strong: rgb(255 255 255 / 20%); --muted: #9398a6; --subtle: #6e7382; --fill: rgb(255 255 255 / 6%); --fill-strong: rgb(255 255 255 / 11%); --primary-bg: #f4f5f7; --primary-hover: #ffffff; --primary-fg: #0b0c0f; --danger: #ff8a7a; --danger-bg: rgb(255 110 92 / 10%); --danger-line: rgb(255 110 92 / 28%); --ok: #4ade80; --ok-line: rgb(74 222 128 / 42%); --focus: #f4f5f7; --focus-ring: rgb(244 245 247 / 18%); --on-ink: #0b0c0f; --ink-hover: #ffffff; --card-highlight: inset 0 1px 0 rgb(255 255 255 / 7%); --card-shadow: 0 2px 4px rgb(0 0 0 / 35%), 0 24px 56px -12px rgb(0 0 0 / 70%); --control-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 28%); --primary-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), 0 1px 2px rgb(0 0 0 / 32%), 0 8px 20px -8px rgb(255 255 255 / 16%); --input-shadow: inset 0 1px 3px rgb(0 0 0 / 35%); } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
 main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }
 h1 { font-size: 24px; margin: 0 0 16px; }
 h2 { font-size: 18px; margin: 32px 0 8px; }
@@ -82,15 +82,16 @@ p { margin: 8px 0; }
 a { color: inherit; text-underline-offset: 2px; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .muted { color: var(--muted); }
-.notice { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 16px 0; }
-.notice.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-color: color-mix(in srgb, var(--danger) 32%, transparent); }
-.code { font: 600 22px ui-monospace, monospace; letter-spacing: 1px; }
+.notice { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 16px 0; }
+.notice.error { display: flex; align-items: flex-start; gap: 9px; color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); }
+.notice.error svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.code { font: 600 22px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; }
 ul.rows { list-style: none; padding: 0; margin: 0; }
 ul.rows li { border-top: 1px solid var(--line); padding: 12px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 form.inline { display: inline; }
 form.stack { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 input[type=text], input[type=email], input.otp { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; min-width: 0; flex: 1 1 200px; }
-input:focus-visible { outline: 3px solid color-mix(in srgb, var(--focus) 18%, transparent); outline-offset: 0; border-color: var(--line-strong); }
+input:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 0; border-color: var(--line-strong); }
 button, a.button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; text-decoration: none; transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), border-color var(--motion-duration-fast) var(--motion-ease-standard); }
 button:hover, a.button:hover { background: var(--fill); }
 button.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
@@ -107,36 +108,63 @@ details.more > summary::after { content: "›"; display: inline-block; margin-le
 details.more[open] > summary::after { transform: rotate(90deg); }
 details.more > summary:hover { color: var(--ink); }
 details.more > :not(summary) { margin-top: 12px; }
-body.auth { min-height: 100vh; min-height: 100dvh; display: flex; -webkit-font-smoothing: antialiased; }
-body.auth main { width: 100%; max-width: 400px; margin: auto; padding: 48px 20px 32px; display: flex; flex-direction: column; align-items: center; }
-.auth-card { width: 100%; padding: 40px 32px 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 32px -12px rgb(0 0 0 / 14%); text-align: center; }
-.brand-mark { display: block; width: 52px; height: 50px; margin: 0 auto 24px; color: var(--ink); }
-.auth-card h1 { font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 6px; overflow-wrap: anywhere; }
-.auth-card .lede { margin: 0 0 24px; color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
+body.auth { min-height: 100vh; min-height: 100dvh; display: flex; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; background: radial-gradient(680px 360px at 50% 0%, color-mix(in srgb, var(--brand) 9%, transparent), transparent 72%), radial-gradient(880px 480px at 50% 100%, color-mix(in srgb, var(--ink) 4%, transparent), transparent 70%), var(--canvas); }
+body.auth main { width: 100%; max-width: 424px; margin: auto; padding: 48px 20px 32px; display: flex; flex-direction: column; align-items: center; }
+.auth-card { width: 100%; padding: 36px 32px 28px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--card-highlight), var(--card-shadow); text-align: center; }
+.brand-tile { width: 52px; height: 52px; margin: 0 auto 20px; border-radius: 14px; display: grid; place-items: center; background: linear-gradient(180deg, var(--surface-subtle), var(--surface)); border: 1px solid var(--line); box-shadow: var(--control-shadow), 0 8px 20px -8px color-mix(in srgb, var(--brand) 26%, transparent); }
+.brand-mark { display: block; width: 30px; height: 29px; color: var(--ink); }
+.steps { display: flex; justify-content: center; gap: 6px; margin: 0 0 18px; }
+.step { width: 28px; height: 3px; border-radius: 999px; background: var(--line); }
+.step.done { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+.step.active { background: var(--brand); }
+.eyebrow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 0 0 14px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--line); font-size: 12px; font-weight: 550; color: var(--muted); }
+.eyebrow-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--brand); }
+.auth-card h1 { font-size: 23px; line-height: 1.22; font-weight: 680; letter-spacing: -0.025em; margin: 0 0 6px; color: var(--ink); overflow-wrap: anywhere; }
+.auth-card .lede { margin: 0 0 22px; color: var(--muted); font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .auth-card .lede strong { color: var(--ink); font-weight: 600; }
-.auth-card .notice { margin: 0 0 20px; padding: 10px 12px; font-size: 14px; text-align: left; border-radius: 10px; }
+.recipient-chip { display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; padding: 6px 12px; margin: -8px 0 22px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--line); font-size: 13.5px; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
+.recipient-chip svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.auth-card .notice { margin: 0 0 20px; padding: 11px 13px; font-size: 13.5px; line-height: 1.45; text-align: left; border-radius: 11px; }
+.auth-card .invite-note { margin: 0 0 18px; padding: 11px 14px; border-radius: 11px; background: var(--surface-subtle); border: 1px solid var(--line); border-left: 2.5px solid var(--brand); font-size: 13.5px; line-height: 1.5; color: var(--ink-secondary); text-align: left; overflow-wrap: anywhere; }
+.auth-card .meta-card { margin: 0 0 20px; padding: 12px 14px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--line); text-align: left; font-size: 13.5px; line-height: 1.45; display: flex; flex-direction: column; gap: 8px; }
+.auth-card .meta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.auth-card .meta-label { color: var(--muted); font-size: 12.5px; flex: none; }
+.auth-card .meta-value { color: var(--ink); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .auth-card form.fields { display: flex; flex-direction: column; gap: 12px; margin: 0; text-align: left; }
-.auth-card label.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--muted); }
-.auth-card label.field input { flex: none; width: 100%; padding: 10px 12px; font-size: 16px; font-weight: 400; border-radius: 10px; color: var(--ink); }
-.auth-card input.otp { font: 600 22px ui-monospace, monospace; letter-spacing: 0.3em; text-align: center; }
-.auth-card .wide { display: flex; width: 100%; align-items: center; justify-content: center; gap: 10px; padding: 11px 16px; font-size: 15px; font-weight: 600; line-height: 20px; border-radius: 10px; }
+.auth-card label.field { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 550; color: var(--ink-secondary); }
+.auth-card .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.auth-card .field-hint { font-size: 12px; font-weight: 450; color: var(--subtle); }
+.auth-card label.field input { flex: none; width: 100%; height: 44px; padding: 0 13px; font-size: 16px; font-weight: 420; border-radius: 11px; color: var(--ink); background: var(--input-bg); border: 1px solid var(--line); box-shadow: var(--input-shadow); caret-color: var(--brand); transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), border-color var(--motion-duration-fast) var(--motion-ease-standard), box-shadow var(--motion-duration-fast) var(--motion-ease-standard); }
+.auth-card label.field input:hover { border-color: var(--line-strong); }
+.auth-card label.field input:focus-visible { background: var(--input-bg-focus); border-color: var(--line-strong); outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.auth-card label.field input::placeholder { color: var(--subtle); }
+.auth-card label.field input.otp { height: 58px; padding: 0 16px; font: 600 28px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0.4em; text-indent: 0.4em; text-align: center; border-radius: 12px; }
+.auth-card label.field input.otp::placeholder { color: var(--subtle); opacity: 0.55; }
+.auth-card label.field input.otp:valid { border-color: var(--ok-line); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 12%, transparent); }
+.auth-card .wide { display: flex; width: 100%; height: 44px; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; line-height: 1; border-radius: 11px; background: var(--btn-bg); border: 1px solid var(--line); color: var(--ink); box-shadow: var(--control-shadow); transition: background-color var(--motion-duration-fast) var(--motion-ease-standard), border-color var(--motion-duration-fast) var(--motion-ease-standard), box-shadow var(--motion-duration-fast) var(--motion-ease-standard), transform var(--motion-duration-fast) var(--motion-ease-standard); }
+.auth-card .wide:hover { background: var(--btn-hover); border-color: var(--line-strong); }
+.auth-card .wide:active { transform: translateY(0.5px); }
+.auth-card button.primary.wide { background: var(--primary-bg); border-color: transparent; color: var(--primary-fg); box-shadow: var(--primary-shadow); }
+.auth-card button.primary.wide:hover { background: var(--primary-hover); border-color: transparent; }
 .auth-card .wide svg { width: 18px; height: 18px; flex: none; }
 .auth-card .wide.github svg { fill: currentColor; }
-.auth-card .or { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--muted); font-size: 13px; }
+.auth-card .or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--subtle); font-size: 12px; font-weight: 500; }
 .auth-card .or::before, .auth-card .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
-.auth-card .fine { margin: 16px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.auth-card .providers { display: flex; flex-direction: column; gap: 10px; }
+.auth-card .providers form { margin: 0; }
+.auth-card .fine { margin: 14px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .auth-card .fine strong { color: var(--ink); font-weight: 600; }
-.auth-card .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin: 16px 0 0; font-size: 13px; color: var(--muted); }
-.auth-card .links button.link { font-size: 13px; }
-.auth-card details.more { margin-top: 20px; padding-top: 14px; text-align: center; }
-.auth-card details.more .fine { margin-top: 10px; }
-.auth-card .terms { margin: 20px 0 0; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12.5px; }
-body.auth footer.legal { margin-top: 24px; justify-content: center; font-size: 12.5px; }
+.auth-card .card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.auth-card .card-actions a, .auth-card .card-actions button.link { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; text-decoration: none; transition: color var(--motion-duration-fast) var(--motion-ease-standard), background-color var(--motion-duration-fast) var(--motion-ease-standard); }
+.auth-card .card-actions a:hover, .auth-card .card-actions button.link:hover { color: var(--ink); background: var(--fill); }
+.auth-card .terms { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--subtle); }
+.auth-card .terms a { color: var(--muted); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+.auth-card .terms a:hover { color: var(--ink); }
+body.auth footer.legal { margin-top: 22px; justify-content: center; gap: 6px 18px; font-size: 12.5px; color: var(--subtle); }
 body.auth footer.legal a { text-decoration: none; }
 body.auth footer.legal a:hover { color: var(--ink); text-decoration: underline; }
-@media (prefers-color-scheme: dark) { .auth-card { box-shadow: 0 12px 32px -12px rgb(0 0 0 / 60%); } }
-@media (prefers-reduced-motion: reduce) { button, a.button { transition: none; } }
-@media (max-width: 420px) { .auth-card { padding: 32px 20px 24px; } }
+@media (prefers-reduced-motion: reduce) { button, a.button, .auth-card label.field input, .auth-card .wide, .auth-card .card-actions a, .auth-card .card-actions button.link { transition: none; } .auth-card .wide:active { transform: none; } }
+@media (max-width: 440px) { .auth-card { padding: 28px 20px 24px; border-radius: 18px; } }
 `;
 
 export const LEGAL_SITE_ORIGIN = "https://omnyohq.com";
@@ -199,7 +227,7 @@ function notice(text: string | null, tone: "info" | "error" = "info"): string {
   if (text === null) return "";
 
   return tone === "error"
-    ? `<p class="notice error" role="alert">${escapeHtml(text)}</p>`
+    ? `<div class="notice error" role="alert">${ALERT_MARK}<span>${escapeHtml(text)}</span></div>`
     : `<p class="notice" role="status">${escapeHtml(text)}</p>`;
 }
 
@@ -209,11 +237,29 @@ export const GITHUB_MARK = `<svg viewBox="0 0 16 16" aria-hidden="true" focusabl
 
 export const GOOGLE_MARK = `<svg viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62Z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18Z"/><path fill="#FBBC05" d="M3.96 10.71A5.41 5.41 0 0 1 3.68 9c0-.6.1-1.17.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.04l3-2.33Z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58Z"/></svg>`;
 
-const OTP_LIFETIME_NOTE =
-  "The code works for 5 minutes. Check your spam folder if it hasn't arrived.";
+export const MAIL_MARK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2"/><path d="m2.5 4.25 5.5 4 5.5-4"/></svg>`;
+
+export const ALERT_MARK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.25"/><path d="M8 5.1v3.3"/><circle cx="8" cy="10.9" r="0.6" fill="currentColor" stroke="none"/></svg>`;
+
+function brandTile(): string {
+  return `<div class="brand-tile">${OMNYO_MARK}</div>`;
+}
+
+function stepBar(current: number, total: number): string {
+  const pills = Array.from({ length: total }, (_, index) => {
+    const step = index + 1;
+
+    const state =
+      step < current ? " done" : step === current ? " active" : "";
+
+    return `<span class="step${state}"></span>`;
+  }).join("");
+
+  return `<div class="steps" aria-hidden="true">${pills}</div>`;
+}
 
 function otpField(): string {
-  return '<label class="field">6-digit code<input class="otp" name="otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autofocus></label>';
+  return '<label class="field"><span class="field-head"><span>6-digit code</span><span class="field-hint">Expires in 5 min</span></span><input class="otp" name="otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="······" spellcheck="false" autocapitalize="off" required autofocus></label>';
 }
 
 function joinPath(code: string): string {
@@ -228,8 +274,8 @@ function gitHubButton(primary: boolean): string {
   return `<button class="wide github${primary ? " primary" : ""}" type="submit">${GITHUB_MARK}<span>Continue with GitHub</span></button>`;
 }
 
-function moreOptions(summary: string, body: string): string {
-  return `<details class="more"><summary>${escapeHtml(summary)}</summary>${body}</details>`;
+function signOutLinkForm(nextPath: string, label: string): string {
+  return `<form class="inline" method="post" action="/sign-out">${hidden("next", nextPath)}<button class="link" type="submit">${escapeHtml(label)}</button></form>`;
 }
 
 export function emailCodePage(
@@ -241,12 +287,13 @@ export function emailCodePage(
 
   return page(
     "Check your email",
-    `<div class="auth-card">${OMNYO_MARK}<h1>Check your email</h1>
-<p class="lede">Enter the 6-digit code sent to <strong>${escapeHtml(email)}</strong>.</p>
+    `<div class="auth-card">${brandTile()}${stepBar(2, 2)}<h1>Check your email</h1>
+<p class="lede">Enter the 6-digit code we sent to</p>
+<div class="recipient-chip">${MAIL_MARK}<span>${escapeHtml(email)}</span></div>
 ${notice(message, "error")}
 <form class="fields" method="post" action="/sign-in">${identity}${hidden("method", "verify")}${otpField()}<button class="primary wide" type="submit">Sign in</button></form>
-<p class="fine">${OTP_LIFETIME_NOTE}</p>
-<div class="links"><form class="inline" method="post" action="/sign-in">${identity}${hidden("method", "email")}<button class="link" type="submit">Send a new code</button></form><a href="/sign-in?next=${nextQuery(next)}">Use a different email</a></div></div>`,
+<p class="fine">Check your spam folder if the email hasn't arrived.</p>
+<div class="card-actions"><form class="inline" method="post" action="/sign-in">${identity}${hidden("method", "email")}<button class="link" type="submit">Send a new code</button></form><a href="/sign-in?next=${nextQuery(next)}">Use a different email</a></div></div>`,
     "auth",
   );
 }
@@ -259,25 +306,27 @@ export function joinEmailChallengePage(input: {
   codeSent: boolean;
 }): string {
   const base = `${joinPath(input.code)}/email`;
-  const email = `<strong>${escapeHtml(input.email)}</strong>`;
+  const emailChip = `<div class="recipient-chip">${MAIL_MARK}<span>${escapeHtml(input.email)}</span></div>`;
   const server = `<strong>${escapeHtml(input.serverName)}</strong>`;
 
   const body = input.codeSent
     ? `<h1>Check your email</h1>
-<p class="lede">Enter the 6-digit code sent to ${email} to join ${server}.</p>
+<p class="lede">Verify your address to join ${server}.</p>
+${emailChip}
 ${notice(input.errorMessage, "error")}
 <form class="fields" method="post" action="${base}/verify">${otpField()}<button class="primary wide" type="submit">Verify and continue</button></form>
-<p class="fine">${OTP_LIFETIME_NOTE}</p>
-<div class="links"><form class="inline" method="post" action="${base}/start"><button class="link" type="submit">Send a new code</button></form></div>`
+<p class="fine">Check your spam folder if the email hasn't arrived.</p>
+<div class="card-actions"><form class="inline" method="post" action="${base}/start"><button class="link" type="submit">Send a new code</button></form>${signOutLinkForm(joinPath(input.code), "Switch account")}</div>`
     : `<h1>Confirm your email</h1>
-<p class="lede">This invitation to ${server} is for ${email}. We'll email a 6-digit code to confirm the address is yours.</p>
+<p class="lede">We'll send a 6-digit code to confirm you own this address before joining ${server}.</p>
+${emailChip}
 ${notice(input.errorMessage, "error")}
-<form class="fields" method="post" action="${base}/start"><button class="primary wide" type="submit">Email me a code</button></form>`;
+<form class="fields" method="post" action="${base}/start"><button class="primary wide" type="submit">Email me a code</button></form>
+<div class="card-actions"><span>Not your address?</span>${signOutLinkForm(joinPath(input.code), "Sign out")}</div>`;
 
   return page(
-    "Confirm your email",
-    `<div class="auth-card">${OMNYO_MARK}${body}
-${moreOptions("Not your address?", `<p class="fine">Sign out, then open the invitation again with the account that owns ${email}.</p>${signOutForm(joinPath(input.code))}`)}</div>`,
+    input.codeSent ? "Check your email" : "Confirm your email",
+    `<div class="auth-card">${brandTile()}${stepBar(2, 3)}${body}</div>`,
     "auth",
   );
 }
@@ -298,22 +347,17 @@ export function signInPage(
 
   const primaryPaths = emailEnabled || googleEnabled;
   const gitHubForm = `<form method="post" action="/sign-in">${hidden("next", next)}${gitHubButton(!primaryPaths)}</form>`;
-  const gitHubNote = `<p class="fine">Signing in never gives Omnyo access to your repositories.</p>`;
-
-  const gitHub = primaryPaths
-    ? moreOptions("More sign-in options", `${gitHubForm}${gitHubNote}`)
-    : `${gitHubForm}${gitHubNote}`;
+  const providers = `<div class="providers">${google}${gitHubForm}</div>`;
 
   return page(
     "Sign in to Omnyo",
-    `<div class="auth-card">${OMNYO_MARK}
+    `<div class="auth-card">${brandTile()}
 <h1>Sign in to Omnyo</h1>
 <p class="lede">Open your Omnyo from anywhere.</p>
 ${notice(message, "error")}
 ${emailForm}
-${emailEnabled && googleEnabled ? '<div class="or">or</div>' : ""}
-${google}
-${gitHub}
+${emailEnabled ? '<div class="or">or</div>' : ""}
+${providers}
 <p class="muted terms">By signing in you accept the <a href="${LEGAL_SITE_ORIGIN}/terms">Terms</a>. See <a href="${LEGAL_SITE_ORIGIN}/privacy">Privacy</a>.</p></div>`,
     "auth",
   );
@@ -650,22 +694,27 @@ export function joinInviteLandingPage(input: {
       ? `@${escapeHtml(input.ownerGithubLogin)}`
       : escapeHtml(input.ownerName);
 
-  const noteLine =
+  const noteBox =
     input.note === null
       ? ""
-      : `<p class="fine">"${escapeHtml(input.note)}"</p>`;
+      : `<div class="invite-note">"${escapeHtml(input.note)}"</div>`;
 
-  const emailLine = input.expectedEmail
-    ? `<p class="fine">This invitation is for <strong>${escapeHtml(input.expectedEmail)}</strong>. You'll confirm that address with a code.</p>`
-    : "";
-
-  const gitHubLine =
+  const metaRows = [
+    input.expectedEmail
+      ? `<div class="meta-row"><span class="meta-label">Invited email</span><span class="meta-value">${escapeHtml(input.expectedEmail)}</span></div>`
+      : "",
     input.expectedGithubLogin === null
       ? ""
-      : `<p class="fine">This invitation is for the GitHub account <strong>@${escapeHtml(input.expectedGithubLogin)}</strong>.</p>`;
+      : `<div class="meta-row"><span class="meta-label">GitHub account</span><span class="meta-value">@${escapeHtml(input.expectedGithubLogin)}</span></div>`,
+  ].filter(Boolean);
+
+  const metaCard =
+    metaRows.length > 0
+      ? `<div class="meta-card">${metaRows.join("")}</div>`
+      : "";
 
   const mobileHint = input.isMobile
-    ? `<p class="fine">Joining from a phone? After signing in you can open Team Chat in the browser or pair the Omnyo mobile app.</p>`
+    ? `<p class="fine">After signing in, open Team Chat here or pair the Omnyo mobile app.</p>`
     : "";
 
   const gitHubForm = (primary: boolean) =>
@@ -676,20 +725,22 @@ export function joinInviteLandingPage(input: {
 
   const paths =
     input.expectedGithubLogin === null
-      ? `${chooseForm("Accept invitation", true)}
-<p class="fine">You'll sign in or create your account on the next step.</p>
-${moreOptions("More sign-in options", `${gitHubForm(false)}<p class="fine">For accounts created with GitHub.</p>`)}`
-      : `${gitHubForm(true)}
-${moreOptions("More sign-in options", `${chooseForm("Sign in another way", false)}<p class="fine">Works when your Omnyo account already has that GitHub account connected.</p>`)}`;
+      ? `<div class="providers">${chooseForm("Accept invitation", true)}</div>
+<div class="or">or</div>
+<div class="providers">${gitHubForm(false)}</div>`
+      : `<div class="providers">${gitHubForm(true)}</div>
+<div class="or">or</div>
+<div class="providers">${chooseForm("Sign in another way", false)}</div>
+<p class="fine">Works if <strong>@${escapeHtml(input.expectedGithubLogin)}</strong> is already linked to your account.</p>`;
 
   return page(
     `Join ${input.serverName} on Omnyo`,
-    `<div class="auth-card">${OMNYO_MARK}
+    `<div class="auth-card">${brandTile()}
+<div class="eyebrow"><span class="eyebrow-dot"></span><span>Team invitation</span></div>
 <h1>Join ${escapeHtml(input.serverName)}</h1>
-<p class="lede">Invited by ${ownerLabel}.</p>
-${noteLine}
-${emailLine}
-${gitHubLine}
+<p class="lede">Invited by <strong>${ownerLabel}</strong></p>
+${noteBox}
+${metaCard}
 ${paths}
 ${mobileHint}</div>`,
     "auth",
@@ -707,21 +758,21 @@ export function joinConfirmProfilePage(input: {
 }): string {
   const who =
     input.githubLogin === null
-      ? "Signed in."
-      : `Signed in as @${escapeHtml(input.githubLogin)}.`;
+      ? "Signed in"
+      : `Signed in as @${escapeHtml(input.githubLogin)}`;
 
   return page(
     `Join ${input.serverName} on Omnyo`,
-    `<div class="auth-card">${OMNYO_MARK}
+    `<div class="auth-card">${brandTile()}${stepBar(3, 3)}
 <h1>Join ${escapeHtml(input.serverName)}</h1>
-<p class="lede">Choose how teammates see you on ${escapeHtml(input.subdomain)}.</p>
+<p class="lede">Choose how teammates see you on <strong>${escapeHtml(input.subdomain)}</strong>.</p>
 ${notice(input.errorMessage, "error")}
 <form class="fields" method="post" action="${joinPath(input.code)}">
 <label class="field">Display name<input type="text" name="displayName" required maxlength="80" autocomplete="name" value="${escapeHtml(input.suggestedDisplayName)}"></label>
 <label class="field">@handle<input type="text" name="handle" required maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" value="${escapeHtml(input.suggestedHandle)}"></label>
 <button class="primary wide" type="submit">Join team</button>
 </form>
-${moreOptions("Use a different account", `<p class="fine">${who} Sign out to accept this invitation with another account.</p>${signOutForm(joinPath(input.code))}`)}</div>`,
+<div class="card-actions"><span>${who}</span>${signOutLinkForm(joinPath(input.code), "Switch account")}</div></div>`,
     "auth",
   );
 }
@@ -734,19 +785,20 @@ export function joinMismatchAccountPage(input: {
 }): string {
   const who =
     input.currentGithubLogin === null
-      ? "an account without that GitHub connection"
+      ? "account without GitHub"
       : `@${escapeHtml(input.currentGithubLogin)}`;
 
   const nextPath = input.code === undefined ? undefined : joinPath(input.code);
-  const expected = `<strong>@${escapeHtml(input.expectedGithubLogin)}</strong>`;
+  const expected = `@${escapeHtml(input.expectedGithubLogin)}`;
 
   return page(
     `Invite for @${input.expectedGithubLogin}`,
-    `<div class="auth-card">${OMNYO_MARK}
+    `<div class="auth-card">${brandTile()}
 <h1>Wrong GitHub account</h1>
-<p class="lede">This invitation to <strong>${escapeHtml(input.serverName)}</strong> is for ${expected}, but you're signed in as ${who}.</p>
+<p class="lede">This invitation to <strong>${escapeHtml(input.serverName)}</strong> is for a different GitHub account.</p>
+<div class="meta-card"><div class="meta-row"><span class="meta-label">Invited</span><span class="meta-value">${expected}</span></div><div class="meta-row"><span class="meta-label">Signed in</span><span class="meta-value">${who}</span></div></div>
 <form method="post" action="/sign-out">${nextPath === undefined ? "" : hidden("next", nextPath)}<button class="primary wide" type="submit">Sign out and switch account</button></form>
-<p class="fine">Then open the invitation again and continue with ${expected}.</p></div>`,
+<p class="fine">Then reopen the invitation and continue with <strong>${expected}</strong>.</p></div>`,
     "auth",
   );
 }
