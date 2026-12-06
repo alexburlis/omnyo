@@ -1,6 +1,39 @@
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
-import { configure } from "@testing-library/react";
-import { beforeEach } from "vitest";
+import { configure, type RenderOptions } from "@testing-library/react";
+import type { ComponentType, ReactNode } from "react";
+import { beforeEach, vi } from "vitest";
+
+/**
+ * The host app mounts one TooltipProvider at its root (apps/app/src/App.tsx)
+ * and every Tasks surface renders beneath it, so Tasks tooltips do not mount
+ * their own provider. Give every test render, including the SDK's renderSlot,
+ * the same ancestor.
+ */
+vi.mock("@testing-library/react", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@testing-library/react")>();
+
+  const { createElement } = await import("react");
+  const { TooltipProvider } = await import("@/components/ui/tooltip");
+
+  function render(ui: ReactNode, options?: RenderOptions) {
+    const Inner = options?.wrapper as
+      | ComponentType<{ children: ReactNode }>
+      | undefined;
+
+    return actual.render(ui, {
+      ...options,
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          TooltipProvider,
+          null,
+          Inner ? createElement(Inner, null, children) : children,
+        ),
+    });
+  }
+
+  return { ...actual, render: render as typeof actual.render };
+});
 
 if (typeof window !== "undefined") installTestPluginRuntime();
 
