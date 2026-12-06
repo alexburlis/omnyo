@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -23,6 +24,10 @@ import { useWorkSession } from "../../shell/data";
 import { formatRelativeTime, useNowTick } from "../activity/time";
 import { DEPLOY_SOURCE_COPY, deployCheckResultLabel } from "./copy";
 import { useWorkActions } from "./data";
+import {
+  WORK_DIALOG_FOCUS_SCOPE_CLASS,
+  WORK_OUTLINE_SOLID_CLASS,
+} from "./focus";
 
 export interface DeploySourceProject {
   projectId: string;
@@ -190,7 +195,7 @@ export function DeploySourceDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent className={cn("max-w-md", WORK_DIALOG_FOCUS_SCOPE_CLASS)}>
         <DialogHeader>
           <DialogTitle>{DEPLOY_SOURCE_COPY.title}</DialogTitle>
           <DialogDescription>
@@ -258,6 +263,7 @@ export function DeploySourceDialog({
                 variant="ghost"
                 disabled={busy}
                 onClick={() => void remove()}
+                className={WORK_OUTLINE_SOLID_CLASS}
               >
                 {DEPLOY_SOURCE_COPY.remove}
               </Button>
@@ -267,11 +273,13 @@ export function DeploySourceDialog({
               variant="ghost"
               disabled={busy}
               onClick={() => onOpenChange(false)}
+              className={WORK_OUTLINE_SOLID_CLASS}
             >
               {DEPLOY_SOURCE_COPY.cancel}
             </Button>
             <Button
               type="submit"
+              className={WORK_OUTLINE_SOLID_CLASS}
               disabled={
                 busy ||
                 loading ||

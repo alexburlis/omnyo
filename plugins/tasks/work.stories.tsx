@@ -1,31 +1,31 @@
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import type {
   DeploySourceCheck,
   WorkItem,
   WorkItemDetail,
+  WorkLedger,
+  WorkSession,
+  WorkStage,
 } from "./shared/work-contract";
 import type { WorkRoute } from "./shell/routes";
-import { WorkBoard } from "./views/work/board";
-import { WorkCard } from "./views/work/card";
-import { WorkList } from "./views/work/list";
-import { WorkSidebar } from "./views/work/sidebar";
-import { WorkDetail } from "./views/work/detail";
-import { ProviderNamesContext } from "./views/work/people";
-import {
-  WorkTopBar,
-  type WorkFilters,
-  type WorkSort,
-} from "./views/work/topbar";
+import { WORK_COPY, movedLabel } from "./views/work/copy";
 import { DeploySourceCheckResult } from "./views/work/deploy-source-dialog";
+import { WorkDetail } from "./views/work/detail";
+import { moveDecision, movedItem, type WorkDensity } from "./views/work/model";
+import { WorkPage } from "./views/work/page";
+import { ProviderNamesContext } from "./views/work/people";
+import { WorkSidebar } from "./views/work/sidebar";
+import { WorkSlip } from "./views/work/slip";
 import {
   EARLIER_ITEMS,
   MEMBER_SESSION,
-  PROJECTS_WITHOUT_DEPLOY_SOURCE,
   STORY_NOW,
   STORY_PROJECTS,
-  WORK_COLUMNS,
+  STORY_PROVIDERS,
   WORK_DETAIL,
   WORK_ITEMS,
+  WORK_LEDGER,
   WORK_SESSION,
   WORK_SUMMARY,
   makeWorkItem,
@@ -33,7 +33,7 @@ import {
 
 export default { title: "Work" };
 
-const route: WorkRoute = {
+const BASE_ROUTE: WorkRoute = {
   kind: "work",
   view: "all",
   who: "everyone",
@@ -45,81 +45,286 @@ const route: WorkRoute = {
 
 const noop = () => undefined;
 
-const STORY_PROVIDER_NAMES: ReadonlyMap<string, string> = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
+const PROVIDER_NAMES: ReadonlyMap<string, string> = new Map(
+  Object.values(STORY_PROVIDERS).map((provider) => [
+    provider.id,
+    provider.name,
+  ]),
+);
 
-function Frame({
-  children,
-  width = 1560,
-}: {
-  children: ReactNode;
-  width?: number;
-}) {
+const ATLAS = STORY_PROJECTS[0];
+
+const BEACON = STORY_PROJECTS[1];
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <ProviderNamesContext.Provider value={PROVIDER_NAMES}>
+      {children}
+    </ProviderNamesContext.Provider>
+  );
+}
+
+function Frame({ children, width }: { children: ReactNode; width: number }) {
   return (
     <div className="p-6">
       <div
         className="overflow-hidden rounded-xl border border-border bg-background text-foreground"
-        style={{ width, minHeight: 480 }}
+        style={{ width }}
       >
-        <ProviderNamesContext.Provider value={STORY_PROVIDER_NAMES}>
-          {children}
-        </ProviderNamesContext.Provider>
+        <Providers>{children}</Providers>
       </div>
     </div>
   );
 }
 
-function Board({
-  earlier = false,
-  ghost = false,
-}: {
-  earlier?: boolean;
-  ghost?: boolean;
-}) {
-  const activeColumns = ghost
-    ? WORK_COLUMNS.map((column) => ({
-        ...column,
-        items: column.items.filter((item) => item.projectPrefix === "PARA"),
-      }))
-    : WORK_COLUMNS;
+/** The ledger the server would return for a route, from the shared fixtures. */
+function ledgerFor(route: WorkRoute, items: readonly WorkItem[]): WorkLedger {
+  const scoped = items.filter(
+    (item) =>
+      (route.projectId === null || item.projectId === route.projectId) &&
+      (route.view !== "needs_review" || item.needsReview !== null) &&
+      (route.earlier ||
+        route.view === "backlog" ||
+        (item.stage !== "backlog" && item.stage !== "todo")),
+  );
 
-  const columns = earlier
-    ? [
-        {
-          stage: "backlog" as const,
-          items: EARLIER_ITEMS.filter((item) => item.stage === "backlog"),
-        },
-        {
-          stage: "todo" as const,
-          items: EARLIER_ITEMS.filter((item) => item.stage === "todo"),
-        },
-        ...activeColumns,
-      ]
-    : activeColumns;
+  return {
+    ...WORK_LEDGER,
+    items: scoped,
+    total: scoped.length,
+    deploySources: WORK_LEDGER.deploySources.filter(
+      (source) =>
+        route.projectId === null || source.projectId === route.projectId,
+    ),
+    projectsWithoutDeploySource: WORK_LEDGER.projectsWithoutDeploySource.filter(
+      (project) =>
+        route.projectId === null || project.projectId === route.projectId,
+    ),
+  };
+}
+
+function inspectorDetail(item: WorkItem | undefined): WorkItemDetail {
+  return item
+    ? { ...WORK_DETAIL, key: item.key, title: item.title }
+    : WORK_DETAIL;
+}
+
+interface PageStoryProps {
+  route?: Partial<WorkRoute>;
+  session?: WorkSession;
+  items?: readonly WorkItem[];
+  ledger?: Partial<WorkLedger>;
+  state?: "ready" | "loading" | "error" | "stale";
+  density?: WorkDensity;
+  search?: string;
+  itemError?: string;
+}
+
+const LOAD_ERROR = "The task database could not be read.";
+
+const STORY_ACTIVITY = (
+  <div className="space-y-3 text-sm">
+    <p>Build agent opened PR #2210 from rail-navigation.</p>
+    <p className="text-muted-foreground">
+      Checks passed. Review requested from Morgan Reyes.
+    </p>
+  </div>
+);
+
+function PageStory({
+  route: routeOverrides = {},
+  session = WORK_SESSION,
+  items: initialItems = [...WORK_ITEMS, ...EARLIER_ITEMS],
+  ledger: ledgerOverrides = {},
+  state = "ready",
+  density,
+  search,
+  itemError,
+}: PageStoryProps) {
+  const [route, setRoute] = useState<WorkRoute>({
+    ...BASE_ROUTE,
+    ...routeOverrides,
+  });
+
+  const [items, setItems] = useState<readonly WorkItem[]>(initialItems);
+
+  const data =
+    state === "loading" || state === "error"
+      ? undefined
+      : { ...ledgerFor(route, items), ...ledgerOverrides };
+
+  const move = (item: WorkItem, stage: WorkStage) => {
+    const decision = moveDecision(item, stage);
+
+    if (decision.kind !== "move") return;
+    setItems((current) =>
+      current.map((entry) =>
+        entry.id === item.id ? movedItem(entry, stage, decision.status) : entry,
+      ),
+    );
+    toast(movedLabel(item.key, stage), {
+      description: WORK_COPY.movedDescription,
+      action: {
+        label: WORK_COPY.undo,
+        onClick: () =>
+          setItems((current) =>
+            current.map((entry) => (entry.id === item.id ? item : entry)),
+          ),
+      },
+    });
+  };
 
   return (
-    <WorkBoard
-      columns={columns}
-      now={STORY_NOW}
-      selectedKey={ghost ? null : "OMN-311"}
-      onSelect={noop}
-      onMove={noop}
-      canConnectDeploySource
-      onConnectDeploySource={noop}
-      deploySourceCount={ghost ? 0 : 3}
-      projectsWithoutDeploySource={
-        ghost
-          ? PROJECTS_WITHOUT_DEPLOY_SOURCE.filter(
-              (project) => project.name === "Paraspeech",
+    <Providers>
+      <div className="h-screen w-full overflow-hidden" data-story-frame="">
+        <WorkPage
+          route={route}
+          onRouteChange={setRoute}
+          session={session}
+          ledger={{
+            data,
+            error: state === "error" || state === "stale" ? LOAD_ERROR : null,
+            refresh: noop,
+          }}
+          scopeProject={
+            route.projectId === null
+              ? null
+              : (() => {
+                  const project = STORY_PROJECTS.find(
+                    (entry) => entry.projectId === route.projectId,
+                  );
+
+                  return project
+                    ? { name: project.name, color: project.color }
+                    : null;
+                })()
+          }
+          now={STORY_NOW}
+          initialDensity={density}
+          initialSearch={search}
+          actions={{
+            onOpenTaskPage: noop,
+            onMove: move,
+            onFollowEvidence: (item) =>
+              setItems((current) =>
+                current.map((entry) =>
+                  entry.id === item.id
+                    ? { ...entry, statusSource: "derived" }
+                    : entry,
+                ),
+              ),
+            onNewItem: noop,
+            onConnectDeploySource: noop,
+            onOpenDeploySource: noop,
+          }}
+          renderInspector={(close) =>
+            itemError ? (
+              <p className="p-4 text-sm" role="alert">
+                {itemError}
+              </p>
+            ) : (
+              <WorkDetail
+                key={route.itemKey}
+                detail={inspectorDetail(
+                  items.find((item) => item.key === route.itemKey),
+                )}
+                session={session}
+                now={STORY_NOW}
+                onClose={close}
+                onOpenTaskPage={noop}
+                onOpenChat={noop}
+                onOwnerChange={noop}
+                onFollowEvidence={noop}
+                onReviewPr={noop}
+                onLinkPullRequest={noop}
+                activity={STORY_ACTIVITY}
+              />
             )
-          : PROJECTS_WITHOUT_DEPLOY_SOURCE
-      }
-      projectWithoutDeploySource={ghost}
-    />
+          }
+        />
+      </div>
+    </Providers>
   );
 }
+
+export const BoardEveryone = () => <PageStory />;
+
+export const BoardCompact = () => <PageStory density="compact" />;
+
+export const BoardInspectorOpen = () => (
+  <PageStory route={{ itemKey: "ATL-311" }} />
+);
+
+export const ShowEarlierStages = () => <PageStory route={{ earlier: true }} />;
+
+export const SingleStageGrid = () => <PageStory route={{ view: "live" }} />;
+
+export const ReviewView = () => (
+  <PageStory route={{ view: "needs_review", who: "me" }} />
+);
+
+export const ProjectWithDeploySource = () => (
+  <PageStory route={{ projectId: ATLAS?.projectId ?? null }} />
+);
+
+export const ProjectWithoutDeploySource = () => (
+  <PageStory route={{ projectId: BEACON?.projectId ?? null }} />
+);
+
+export const MemberView = () => (
+  <PageStory
+    session={MEMBER_SESSION}
+    route={{ projectId: BEACON?.projectId ?? null }}
+  />
+);
+
+export const ListLayout = () => <PageStory route={{ layout: "list" }} />;
+
+export const StateLoading = () => <PageStory state="loading" />;
+
+export const StateEmptyScope = () => <PageStory items={[]} />;
+
+export const StateEmptyFiltered = () => <PageStory search="no such item" />;
+
+export const StateReviewEmpty = () => (
+  <PageStory route={{ view: "needs_review", who: "me" }} items={[]} />
+);
+
+export const StateReviewNoGithubLogin = () => (
+  <PageStory
+    route={{ view: "needs_review", who: "me" }}
+    items={[]}
+    session={{
+      ...WORK_SESSION,
+      currentUser: { ...WORK_SESSION.currentUser, githubLogin: null },
+    }}
+  />
+);
+
+export const StateErrorNoData = () => <PageStory state="error" />;
+
+export const StateErrorStale = () => <PageStory state="stale" />;
+
+export const StateNotices = () => (
+  <PageStory
+    ledger={{ truncated: true }}
+    session={{
+      ...WORK_SESSION,
+      github: {
+        status: "gh_signed_out",
+        message: null,
+        checkedAt: new Date(STORY_NOW).toISOString(),
+      },
+    }}
+  />
+);
+
+export const StateItemLoadError = () => (
+  <PageStory
+    route={{ itemKey: "ATL-311" }}
+    itemError="This item could not be loaded."
+  />
+);
 
 function Detail({ member = false }: { member?: boolean }) {
   const session = member ? MEMBER_SESSION : WORK_SESSION;
@@ -159,130 +364,10 @@ function Detail({ member = false }: { member?: boolean }) {
       }
       onReviewPr={noop}
       onLinkPullRequest={noop}
-      activity={
-        <div className="space-y-3 text-sm">
-          <p>Claude Code opened PR #2210 from rail-spaces.</p>
-          <p className="text-muted-foreground">
-            Checks passed. Review requested from Alex.
-          </p>
-        </div>
-      }
+      activity={STORY_ACTIVITY}
     />
   );
 }
-
-export const BoardEveryone = () => {
-  const [layout, setLayout] = useState<"board" | "list">("board");
-  const [earlier, setEarlier] = useState(false);
-
-  const [filters, setFilters] = useState<WorkFilters>({
-    owners: [],
-    priorities: [],
-  });
-
-  const [sort, setSort] = useState<WorkSort>("priority");
-
-  const items = [...WORK_ITEMS, ...(earlier ? EARLIER_ITEMS : [])].filter(
-    (item) =>
-      (filters.owners.length === 0 ||
-        (item.owner !== null && filters.owners.includes(item.owner.userId))) &&
-      (filters.priorities.length === 0 ||
-        filters.priorities.includes(item.priority)),
-  );
-
-  if (sort === "recent")
-    items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-
-  const baseColumns = earlier
-    ? [
-        { stage: "backlog" as const, items: [] },
-        { stage: "todo" as const, items: [] },
-        ...WORK_COLUMNS,
-      ]
-    : WORK_COLUMNS;
-
-  const columns = baseColumns.map((column) => ({
-    ...column,
-    items: items.filter((item) => item.stage === column.stage),
-  }));
-
-  return (
-    <Frame width={1840}>
-      <div className="flex h-[780px]">
-        <div className="w-52 shrink-0 border-r border-border">
-          <WorkSidebar
-            route={route}
-            summary={WORK_SUMMARY}
-            session={WORK_SESSION}
-            isLoading={false}
-            onNavigate={noop}
-          />
-        </div>
-        <div className="min-w-0 flex-1 overflow-auto">
-          <WorkTopBar
-            title="Everyone · All projects"
-            layout={layout}
-            onLayoutChange={setLayout}
-            earlier={earlier}
-            onEarlierChange={setEarlier}
-            itemCount={items.length}
-            filters={filters}
-            onFiltersChange={setFilters}
-            sort={sort}
-            onSortChange={setSort}
-            members={WORK_SESSION.members}
-          />
-          {layout === "board" ? (
-            <WorkBoard
-              columns={columns}
-              now={STORY_NOW}
-              selectedKey="OMN-311"
-              onSelect={noop}
-              onMove={noop}
-              canConnectDeploySource
-              onConnectDeploySource={noop}
-              deploySourceCount={3}
-              projectsWithoutDeploySource={PROJECTS_WITHOUT_DEPLOY_SOURCE}
-            />
-          ) : (
-            <WorkList
-              groups={columns}
-              now={STORY_NOW}
-              selectedKey="OMN-311"
-              onSelect={noop}
-            />
-          )}
-        </div>
-        <div className="w-[404px] shrink-0">
-          <Detail />
-        </div>
-      </div>
-    </Frame>
-  );
-};
-
-export const BoardProjectWithoutDeploySource = () => (
-  <Frame>
-    <Board ghost />
-  </Frame>
-);
-
-export const ShowEarlierStages = () => (
-  <Frame width={1920}>
-    <Board earlier />
-  </Frame>
-);
-
-export const ListLayout = () => (
-  <Frame width={1100}>
-    <WorkList
-      groups={WORK_COLUMNS}
-      now={STORY_NOW}
-      selectedKey="OMN-311"
-      onSelect={noop}
-    />
-  </Frame>
-);
 
 export const DetailNeedsReview = () => (
   <Frame width={404}>
@@ -296,37 +381,37 @@ export const DetailMemberViewingOwnerChat = () => (
   </Frame>
 );
 
-function chipsCases(): WorkItem[] {
-  const review = WORK_ITEMS.find((item) => item.key === "OMN-311");
-  const progress = WORK_ITEMS.find((item) => item.key === "NEST-88");
-  const merged = WORK_ITEMS.find((item) => item.key === "GLAS-23");
+function slipCases(): WorkItem[] {
+  const review = WORK_ITEMS.find((item) => item.key === "ATL-311");
+  const progress = WORK_ITEMS.find((item) => item.key === "DLT-88");
+  const merged = WORK_ITEMS.find((item) => item.key === "CDR-23");
 
   if (!review?.pullRequest || !progress || !merged)
-    throw new Error("Missing chip fixtures");
+    throw new Error("Missing slip fixtures");
 
   return [
     progress,
     {
       ...progress,
       id: "unknown-chat",
-      key: "PARA-162",
+      key: "BCN-162",
       title: "Member chat after restart",
       chats: { count: 1, running: false, unknown: true },
       delegate: {
-        providerId: "codex",
+        providerId: STORY_PROVIDERS.review.id,
         threadId: "thr_unknown",
         running: false,
         statusKnown: false,
       },
     },
     ...WORK_ITEMS.filter(
-      (item) => item.key === "SLED-61" || item.key === "PARA-150",
+      (item) => item.key === "EMB-61" || item.key === "BCN-150",
     ),
     review,
     {
       ...review,
       id: "failing",
-      key: "OMN-501",
+      key: "ATL-501",
       title: "Failing checks",
       needsReview: null,
       pullRequest: {
@@ -337,7 +422,7 @@ function chipsCases(): WorkItem[] {
     {
       ...review,
       id: "pending",
-      key: "OMN-502",
+      key: "ATL-502",
       title: "Checks still running",
       needsReview: null,
       pullRequest: {
@@ -348,7 +433,7 @@ function chipsCases(): WorkItem[] {
     {
       ...review,
       id: "error",
-      key: "OMN-503",
+      key: "ATL-503",
       title: "PR refresh unavailable",
       needsReview: null,
       pullRequest: {
@@ -359,7 +444,7 @@ function chipsCases(): WorkItem[] {
     {
       ...review,
       id: "unapproved",
-      key: "OMN-504",
+      key: "ATL-504",
       title: "Repository awaits approval",
       needsReview: null,
       pullRequest: {
@@ -374,15 +459,16 @@ function chipsCases(): WorkItem[] {
     {
       ...merged,
       id: "marked-done",
-      key: "OMN-505",
+      key: "ATL-505",
       title: "Status marked done",
+      statusSource: "manual",
       pullRequest: null,
       pullRequestCount: 0,
     },
     {
       ...merged,
       id: "unreleased",
-      key: "OMN-506",
+      key: "ATL-506",
       title: "Merge awaits release",
       deploy: {
         ...merged.deploy,
@@ -393,7 +479,7 @@ function chipsCases(): WorkItem[] {
     {
       ...merged,
       id: "deploy-error",
-      key: "OMN-507",
+      key: "ATL-507",
       title: "Deploy check unavailable",
       deploy: {
         ...merged.deploy,
@@ -401,27 +487,65 @@ function chipsCases(): WorkItem[] {
         environment: "production",
       },
     },
-    ...WORK_ITEMS.filter((item) => item.key === "SLED-57"),
-    makeWorkItem("OMN-508", "Backlog with a linked PR", "backlog", {
+    ...WORK_ITEMS.filter((item) => item.key === "EMB-57"),
+    makeWorkItem("ATL-508", "Backlog with a linked PR", "backlog", {
       pullRequest: review.pullRequest,
       pullRequestCount: 1,
     }),
-    makeWorkItem("OMN-509", "To do", "todo"),
+    makeWorkItem("ATL-509", "To do", "todo"),
   ];
 }
 
-export const CardChipMatrix = () => (
-  <Frame width={1000}>
-    <div className="grid grid-cols-3 gap-4 p-4">
-      {chipsCases().map((item) => (
-        <WorkCard
+function SlipColumn({ density }: { density: WorkDensity }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {slipCases().map((item) => (
+        <WorkSlip
           key={item.id}
           item={item}
           now={STORY_NOW}
-          selected={false}
-          onSelect={noop}
+          density={density}
+          selected={item.key === "ATL-311"}
+          tabbable={false}
+          draggable={false}
+          dragging={false}
+          anyDragging={false}
+          entryRef={noop}
+          actions={{
+            onOpen: noop,
+            onOpenTaskPage: noop,
+            onMove: noop,
+            onFollowEvidence: noop,
+          }}
+          onActivate={noop}
+          onDragStart={noop}
+          onDragEnd={noop}
+          onMenuClosed={noop}
         />
       ))}
+    </div>
+  );
+}
+
+export const SlipMatrix = () => (
+  <Frame width={640}>
+    <div className="grid grid-cols-2 gap-4 p-4">
+      <SlipColumn density="comfortable" />
+      <SlipColumn density="compact" />
+    </div>
+  </Frame>
+);
+
+export const SidebarSelectedView = () => (
+  <Frame width={250}>
+    <div className="h-[560px]">
+      <WorkSidebar
+        route={BASE_ROUTE}
+        summary={WORK_SUMMARY}
+        session={WORK_SESSION}
+        isLoading={false}
+        onNavigate={noop}
+      />
     </div>
   </Frame>
 );
@@ -429,7 +553,7 @@ export const CardChipMatrix = () => (
 export const SidebarNoGithubLogin = () => (
   <Frame width={250}>
     <WorkSidebar
-      route={{ ...route, view: "needs_review" }}
+      route={{ ...BASE_ROUTE, view: "needs_review" }}
       summary={WORK_SUMMARY}
       session={{
         ...WORK_SESSION,
@@ -444,7 +568,7 @@ export const SidebarNoGithubLogin = () => (
 export const SidebarGithubSignedOut = () => (
   <Frame width={250}>
     <WorkSidebar
-      route={route}
+      route={BASE_ROUTE}
       summary={WORK_SUMMARY}
       session={{
         ...WORK_SESSION,
@@ -486,7 +610,7 @@ export const DeploySourceDialogResults = () => (
         <DeploySourceCheckResult
           key={index}
           result={result}
-          repo={STORY_PROJECTS[0]?.repo ?? "alexburlis/omnyo"}
+          repo={ATLAS?.repo ?? "example/atlas"}
           environment="production"
           now={STORY_NOW}
         />
@@ -494,22 +618,3 @@ export const DeploySourceDialogResults = () => (
     </div>
   </Frame>
 );
-
-export const ReducedMotionRunningCard = () => {
-  const item = WORK_ITEMS.find((entry) => entry.chats.running);
-
-  if (!item) throw new Error("Missing running card fixture");
-
-  return (
-    <Frame width={360}>
-      <div className="p-4 [&_.animate-pulse]:animate-none">
-        <WorkCard
-          item={item}
-          now={STORY_NOW}
-          selected={false}
-          onSelect={noop}
-        />
-      </div>
-    </Frame>
-  );
-};

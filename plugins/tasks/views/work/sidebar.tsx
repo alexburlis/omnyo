@@ -1,4 +1,6 @@
+import { SECTION_TITLE_CLASS } from "@/components/ui/section-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { StatusBadge } from "@/components/ui/status-row";
 import { cn } from "@/lib/utils";
 import type {
   WorkSession,
@@ -7,6 +9,7 @@ import type {
 } from "../../shared/work-contract";
 import type { TasksNavigation, WorkRoute } from "../../shell/routes";
 import { WORK_COPY, WORK_VIEW_LABELS } from "./copy";
+import { WORK_FOCUS_SCOPE_CLASS, WORK_INSET_FOCUS_RING_CLASS } from "./focus";
 import { WorkGlyph, type WorkGlyphName } from "./icons";
 
 const whoseWork = [
@@ -28,8 +31,10 @@ const views: Array<{
   { view: "backlog", count: "backlog", icon: "backlog" },
 ];
 
-const rowClass =
-  "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs transition-colors hover:bg-state-hover aria-[current=page]:bg-state-selected";
+const rowClass = cn(
+  "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs transition-colors hover:bg-state-hover aria-[current=page]:bg-state-active",
+  WORK_INSET_FOCUS_RING_CLASS,
+);
 
 interface WorkSidebarProps {
   route: WorkRoute;
@@ -60,8 +65,12 @@ export function WorkSidebar({
 
   return (
     <nav
-      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-sidebar px-2 pb-3 pt-3"
+      className={cn(
+        "flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-sidebar px-2 pb-3 pt-3",
+        WORK_FOCUS_SCOPE_CLASS,
+      )}
       aria-label={WORK_COPY.title}
+      data-work-sidebar=""
       aria-busy={isLoading}
     >
       <div className="space-y-3 px-0.5">
@@ -76,7 +85,7 @@ export function WorkSidebar({
         />
       </div>
       <div>
-        <div className="px-2 pb-1 text-xs text-muted-foreground">
+        <div className={cn(SECTION_TITLE_CLASS, "px-2 pb-1")}>
           {WORK_COPY.views}
         </div>
         {views.map(({ view, count, icon }) => {
@@ -104,17 +113,15 @@ export function WorkSidebar({
                 className="size-3.5 shrink-0 text-muted-foreground"
               />
               <span className="min-w-0 flex-1 truncate">{label}</span>
-              {value !== undefined ? (
-                <span
-                  className={cn(
-                    "tabular-nums text-muted-foreground",
-                    attention &&
-                      "rounded-full bg-attention px-1.5 font-medium text-[color-mix(in_oklch,var(--attention)_30%,black)]",
-                  )}
-                >
+              {value === undefined ? null : attention ? (
+                <StatusBadge tone="warning" className="tabular-nums">
+                  {value}
+                </StatusBadge>
+              ) : (
+                <span className="tabular-nums text-muted-foreground">
                   {value}
                 </span>
-              ) : null}
+              )}
             </button>
           );
         })}
@@ -126,7 +133,7 @@ export function WorkSidebar({
         ) : null}
       </div>
       <div>
-        <div className="px-2 pb-1 text-xs text-muted-foreground">
+        <div className={cn(SECTION_TITLE_CLASS, "px-2 pb-1")}>
           {WORK_COPY.projects}
         </div>
         {summary?.projects.map((project) => (

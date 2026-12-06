@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  screen,
   waitFor,
   within,
 } from "@testing-library/react";
@@ -12,6 +13,7 @@ import {
   renderSlot,
   type RenderedSlot,
 } from "@omnyo/plugin-sdk/testing/app";
+import { Toaster } from "sonner";
 import { afterEach, describe, expect, it } from "vitest";
 import { tasksRpcContract } from "../../shared/contract";
 import {
@@ -33,7 +35,8 @@ import {
   WORK_SUMMARY,
   EARLIER_ITEMS,
 } from "./story-fixtures";
-import { WORK_DRAG_TYPE } from "./card";
+import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
+import { WORK_DRAG_TYPE } from "./slip";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 if (!globalThis.ResizeObserver) {
@@ -74,23 +77,45 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+const ATLAS = STORY_PROJECTS[0]?.projectId ?? "";
+
+const BEACON = STORY_PROJECTS[1]?.projectId ?? "";
+
+const LOAD_ERROR = "The task database could not be read.";
+
+const REJECTED = "The server rejected the status.";
+
 function RouteHarness({ subPath }: { subPath: string }) {
   return (
     <TooltipProvider>
       <div>
         <TasksNavigationPanel subPath={subPath} />
         <Main subPath={subPath} />
+        <Toaster />
       </div>
     </TooltipProvider>
   );
 }
 
-function setup(options: { session?: WorkSession; subPath?: string } = {}) {
+interface SetupOptions {
+  session?: WorkSession;
+  subPath?: string;
+  items?: WorkItem[];
+  /** Replaces the ledger read; `real` is the normal answer. */
+  listWorkItems?: (read: number, real: () => unknown) => unknown;
+  /** Holds every status write until the promise settles. */
+  statusGate?: Promise<void>;
+  /** Rejects every status write, or the writes whose 1-based call number passes. */
+  rejectStatus?: boolean | ((call: number) => boolean);
+}
+
+function setup(options: SetupOptions = {}) {
   const session = options.session ?? WORK_SESSION;
 
   const state = {
-    items: [...WORK_ITEMS, ...EARLIER_ITEMS],
+    items: options.items ?? [...WORK_ITEMS, ...EARLIER_ITEMS],
     updates: [] as Array<Record<string, unknown>>,
+    sources: [] as Array<Record<string, unknown>>,
     reads: 0,
   };
 
@@ -105,60 +130,80 @@ function setup(options: { session?: WorkSession; subPath?: string } = {}) {
     createdAt: new Date(STORY_NOW).toISOString(),
   }));
 
+  const ledger = (raw: unknown) => {
+    const filters = workLedgerFiltersSchema.parse(raw);
+
+    const items = state.items.filter((item) => {
+      if (filters.projectId !== null && item.projectId !== filters.projectId)
+        return false;
+
+      if (
+        filters.who === "me" &&
+        filters.view !== "needs_review" &&
+        item.owner?.userId !== session.currentUser.userId
+      )
+        return false;
+
+      if (filters.view === "needs_review") return item.needsReview !== null;
+
+      if (filters.view === "backlog")
+        return item.stage === "backlog" || item.stage === "todo";
+
+      if (filters.view !== "all" && item.stage !== filters.view) return false;
+
+      return (
+        filters.earlierStages ||
+        (item.stage !== "backlog" && item.stage !== "todo")
+      );
+    });
+
+    return {
+      ...WORK_LEDGER,
+      items,
+      total: items.length,
+      projectsWithoutDeploySource:
+        filters.projectId === null
+          ? PROJECTS_WITHOUT_DEPLOY_SOURCE
+          : PROJECTS_WITHOUT_DEPLOY_SOURCE.filter(
+              (project) => project.projectId === filters.projectId,
+            ),
+      deploySources:
+        filters.projectId === null
+          ? WORK_LEDGER.deploySources
+          : WORK_LEDGER.deploySources.filter(
+              (source) => source.projectId === filters.projectId,
+            ),
+    };
+  };
+
   const rpc = {
     workSession: () => session,
     workSummary: () => WORK_SUMMARY,
     listProjects: () => ({ projects }),
     listWorkItems: (raw: unknown) => {
       state.reads++;
-      const filters = workLedgerFiltersSchema.parse(raw);
 
-      const items = state.items.filter((item) => {
-        if (filters.projectId !== null && item.projectId !== filters.projectId)
-          return false;
-
-        if (
-          filters.who === "me" &&
-          filters.view !== "needs_review" &&
-          item.owner?.userId !== session.currentUser.userId
-        )
-          return false;
-
-        if (filters.view === "needs_review") return item.needsReview !== null;
-
-        if (filters.view === "backlog")
-          return item.stage === "backlog" || item.stage === "todo";
-
-        if (filters.view !== "all" && item.stage !== filters.view) return false;
-
-        return (
-          filters.earlierStages ||
-          (item.stage !== "backlog" && item.stage !== "todo")
-        );
-      });
-
-      return {
-        ...WORK_LEDGER,
-        items,
-        total: items.length,
-        projectsWithoutDeploySource:
-          filters.projectId === null
-            ? PROJECTS_WITHOUT_DEPLOY_SOURCE
-            : PROJECTS_WITHOUT_DEPLOY_SOURCE.filter(
-                (project) => project.projectId === filters.projectId,
-              ),
-        deploySources:
-          filters.projectId === null
-            ? WORK_LEDGER.deploySources
-            : WORK_LEDGER.deploySources.filter(
-                (source) => source.projectId === filters.projectId,
-              ),
-      };
+      return options.listWorkItems
+        ? options.listWorkItems(state.reads, () => ledger(raw))
+        : ledger(raw);
     },
     getWorkItem: () => ({ item: WORK_DETAIL }),
-    updateTask: (raw: unknown) => {
+    updateTask: async (raw: unknown) => {
       const input = tasksRpcContract.updateTask.input.parse(raw);
       state.updates.push(rpcInput(raw));
+      const call = state.updates.length;
+
+      if (options.statusGate) await options.statusGate;
+
+      if (
+        typeof options.rejectStatus === "function"
+          ? options.rejectStatus(call)
+          : options.rejectStatus
+      )
+        return {
+          ok: false,
+          error: { code: "task_parent_invalid", message: REJECTED },
+        };
 
       if (input.status !== undefined) {
         const status = input.status;
@@ -187,6 +232,21 @@ function setup(options: { session?: WorkSession; subPath?: string } = {}) {
         }),
       };
     },
+    setWorkStatusSource: (raw: unknown) => {
+      const input = rpcInput(raw);
+      state.sources.push(input);
+      state.items = state.items.map((item) =>
+        item.id === input.taskId ? { ...item, statusSource: "derived" } : item,
+      );
+
+      return {
+        task: makeTask({
+          id: String(input.taskId),
+          status: "in_progress",
+          statusSource: "derived",
+        }),
+      };
+    },
     listComments: () => ({ comments: [] }),
     listTasks: () => ({ tasks: [], nextCursor: null }),
     listLabels: () => ({ labels: [] }),
@@ -202,6 +262,12 @@ function setup(options: { session?: WorkSession; subPath?: string } = {}) {
   return { slot, state };
 }
 
+async function settle() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 async function ready(slot: RenderedSlot) {
   await slot.findByRole("region", { name: "In progress" });
   await waitFor(() =>
@@ -209,9 +275,12 @@ async function ready(slot: RenderedSlot) {
       slot.inspection.rpcCalls.some(({ method }) => method === "listWorkItems"),
     ).toBe(true),
   );
-  await act(async () => {
-    await Promise.resolve();
-  });
+  await waitFor(() =>
+    expect(
+      slot.queryAllByRole("button", { name: /^[A-Z]+-\d+, / }).length,
+    ).toBeGreaterThan(0),
+  );
+  await settle();
 }
 
 async function followNavigation(slot: RenderedSlot) {
@@ -235,6 +304,9 @@ function transfer() {
   return {
     effectAllowed: "none",
     dropEffect: "none",
+    get types() {
+      return [...data.keys()];
+    },
     setData: (type: string, value: string) => {
       data.set(type, value);
     },
@@ -242,8 +314,46 @@ function transfer() {
   };
 }
 
+function fixture(key: string) {
+  const item = WORK_ITEMS.find((entry) => entry.key === key);
+
+  if (!item) throw new Error(`Missing fixture ${key}`);
+
+  return item;
+}
+
+const slipNamed = (slot: RenderedSlot, key: string) =>
+  slot.getByRole("button", { name: new RegExp(`^${key}, `) });
+
+const slipsIn = (lane: HTMLElement, stage: string) =>
+  within(lane).queryAllByRole("button", {
+    name: new RegExp(`^[A-Z]+-\\d+, .*, ${stage}, `),
+  });
+
+function laneOf(slot: RenderedSlot, key: string) {
+  return slipNamed(slot, key)
+    .closest("[data-work-lane]")
+    ?.getAttribute("data-work-lane");
+}
+
+function drag(slot: RenderedSlot, key: string, laneName: string) {
+  const dataTransfer = transfer();
+  fireEvent.dragStart(slipNamed(slot, key), { dataTransfer });
+  const lane = slot.getByRole("region", { name: laneName });
+  const accepted = !fireEvent.dragOver(lane, { dataTransfer });
+  fireEvent.drop(lane, { dataTransfer });
+  fireEvent.dragEnd(window);
+
+  return { dataTransfer, accepted };
+}
+
+const toastText = () =>
+  [...document.querySelectorAll("[data-sonner-toast]")]
+    .map((toast) => toast.textContent ?? "")
+    .join("\n");
+
 describe("the Work app route", () => {
-  it("includes the eleven required Work stories with the state 6 column counts", async () => {
+  it("includes a story for every board state and keeps the 6, 6, 9, 14 lane fixture", async () => {
     const stories = await import("../../work.stories");
     expect(stories.default.title).toBe("Work");
     expect(
@@ -252,17 +362,32 @@ describe("the Work app route", () => {
         .sort(),
     ).toEqual(
       [
+        "BoardCompact",
         "BoardEveryone",
-        "BoardProjectWithoutDeploySource",
-        "CardChipMatrix",
+        "BoardInspectorOpen",
         "DeploySourceDialogResults",
         "DetailMemberViewingOwnerChat",
         "DetailNeedsReview",
         "ListLayout",
-        "ReducedMotionRunningCard",
+        "MemberView",
+        "ProjectWithDeploySource",
+        "ProjectWithoutDeploySource",
+        "ReviewView",
         "ShowEarlierStages",
         "SidebarGithubSignedOut",
         "SidebarNoGithubLogin",
+        "SidebarSelectedView",
+        "SingleStageGrid",
+        "SlipMatrix",
+        "StateEmptyFiltered",
+        "StateEmptyScope",
+        "StateErrorNoData",
+        "StateErrorStale",
+        "StateItemLoadError",
+        "StateLoading",
+        "StateNotices",
+        "StateReviewEmpty",
+        "StateReviewNoGithubLogin",
       ].sort(),
     );
     expect(WORK_COLUMNS.map((column) => column.items.length)).toEqual([
@@ -293,6 +418,20 @@ describe("the Work app route", () => {
     }
   });
 
+  it("sets the focus scope on the sidebar root, where the Me or Everyone switch lives", async () => {
+    const { slot } = setup();
+    await ready(slot);
+
+    const sidebar = slot.getByRole("navigation", { name: "Work" });
+
+    for (const token of WORK_FOCUS_SCOPE_CLASS.split(" "))
+      expect(sidebar.classList.contains(token)).toBe(true);
+
+    expect(
+      sidebar.querySelectorAll("[role=radiogroup] > [role=radio]").length,
+    ).toBeGreaterThan(0);
+  });
+
   it("sends the selected Me or Everyone scope through actual route navigation", async () => {
     const { slot } = setup();
     await ready(slot);
@@ -319,36 +458,43 @@ describe("the Work app route", () => {
     );
   });
 
-  it("renders all four active columns and expands their overflow", async () => {
+  it("renders the four active lanes with every slip and a rail count per stage", async () => {
     const { slot } = setup();
     await ready(slot);
+    expect(slot.getByRole("group", { name: "Work board" })).toBeDefined();
 
-    for (const label of [
-      "In progress",
-      "In review",
-      "Merged · 7 days",
-      "Live · 7 days",
-    ])
-      expect(slot.getByRole("region", { name: label })).toBeDefined();
-    const progress = slot.getByRole("region", { name: "In progress" });
-    expect(
-      within(progress).getAllByRole("button", { name: /, In progress/ }),
-    ).toHaveLength(4);
-    fireEvent.click(within(progress).getByRole("button", { name: "2 more" }));
-    expect(
-      within(progress).getAllByRole("button", { name: /, In progress/ }),
-    ).toHaveLength(6);
+    for (const [label, stage, count] of [
+      ["In progress", "In progress", 6],
+      ["In review", "In review", 6],
+      ["Merged · 7 days", "Merged", 9],
+      ["Live · 7 days", "Live", 14],
+    ] as const) {
+      const lane = slot.getByRole("region", { name: label });
+      expect(slipsIn(lane, stage)).toHaveLength(count);
+      expect(
+        slot.getByRole("group", { name: `${label}, ${count} items` }),
+      ).toBeDefined();
+    }
+
+    expect(slot.getByText("35 items")).toBeDefined();
   });
 
-  it("adds Backlog and To do after Show earlier stages changes the route", async () => {
+  it("adds Backlog and To do when the earlier-stages toggle is pressed", async () => {
     const { slot } = setup();
     await ready(slot);
     expect(slot.queryByRole("region", { name: "Backlog" })).toBeNull();
-    fireEvent.click(slot.getByRole("switch", { name: "Show earlier stages" }));
+    const toggle = slot.getByRole("button", { name: "Show earlier stages" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
     await followNavigation(slot);
 
     expect(await slot.findByRole("region", { name: "Backlog" })).toBeDefined();
     expect(await slot.findByRole("region", { name: "To do" })).toBeDefined();
+    expect(
+      slot
+        .getByRole("button", { name: "Show earlier stages" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     await waitFor(() =>
       expect(
         slot.inspection.rpcCalls
@@ -358,44 +504,283 @@ describe("the Work app route", () => {
     );
   });
 
-  it("drops a real Work card into In review through updateTask", async () => {
+  it("issues one updateTask when a slip is dropped into In review", async () => {
     const { slot, state } = setup();
     await ready(slot);
-    const item = WORK_ITEMS.find((entry) => entry.key === "NEST-88");
-
-    if (!item) throw new Error("Missing drag fixture");
-    const card = slot.getByRole("button", { name: new RegExp(`${item.key},`) });
-    const dataTransfer = transfer();
-    fireEvent.dragStart(card, { dataTransfer });
+    const item = fixture("DLT-88");
+    const { dataTransfer, accepted } = drag(slot, item.key, "In review");
     expect(dataTransfer.getData(WORK_DRAG_TYPE)).toBe(item.id);
-    const target = slot.getByRole("region", { name: "In review" });
-    fireEvent.dragOver(target, { dataTransfer });
-    fireEvent.drop(target, { dataTransfer });
+    expect(accepted).toBe(true);
 
     await waitFor(() =>
       expect(state.updates).toEqual([{ taskId: item.id, status: "in_review" }]),
     );
+    await waitFor(() =>
+      expect(toastText()).toContain("Moved DLT-88 to In review"),
+    );
     await waitFor(() => expect(state.reads).toBeGreaterThan(1));
+    await waitFor(() => expect(laneOf(slot, item.key)).toBe("in_review"));
   });
 
-  it("rejects the same card drop into Live without issuing a status mutation", async () => {
+  it("refuses a drop into Live without issuing a status write", async () => {
     const { slot, state } = setup();
     await ready(slot);
-    const item = WORK_ITEMS.find((entry) => entry.key === "NEST-88");
-
-    if (!item) throw new Error("Missing drag fixture");
-    const dataTransfer = transfer();
-    fireEvent.dragStart(
-      slot.getByRole("button", { name: new RegExp(`${item.key},`) }),
-      { dataTransfer },
-    );
-    const live = slot.getByRole("region", { name: "Live · 7 days" });
-    expect(fireEvent.dragOver(live, { dataTransfer })).toBe(true);
-    fireEvent.drop(live, { dataTransfer });
-    await act(async () => {
-      await Promise.resolve();
-    });
+    const { accepted } = drag(slot, "DLT-88", "Live · 7 days");
+    expect(accepted).toBe(false);
+    await settle();
     expect(state.updates).toEqual([]);
+    expect(laneOf(slot, "DLT-88")).toBe("in_progress");
+  });
+
+  it("treats a drop back into the same lane as a no-op", async () => {
+    const { slot, state } = setup();
+    await ready(slot);
+    const { accepted } = drag(slot, "DLT-88", "In progress");
+    expect(accepted).toBe(false);
+    await settle();
+    expect(state.updates).toEqual([]);
+    expect(toastText()).toBe("");
+  });
+
+  it("moves a slip from the keyboard with M and returns focus to it", async () => {
+    const { slot, state } = setup();
+    await ready(slot);
+    const item = fixture("DLT-88");
+    const slip = slipNamed(slot, item.key);
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "m", code: "KeyM" });
+    const menu = await screen.findByRole("menu", { name: "Move DLT-88" });
+
+    const current = within(menu).getByRole("menuitemradio", {
+      name: "In progress",
+    });
+
+    expect(current.getAttribute("aria-checked")).toBe("true");
+    expect(current.hasAttribute("data-disabled")).toBe(true);
+    expect(
+      within(menu).queryByRole("menuitemradio", { name: "Live" }),
+    ).toBeNull();
+
+    const target = within(menu).getByRole("menuitemradio", {
+      name: "In review",
+    });
+
+    act(() => target.focus());
+    fireEvent.keyDown(target, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(state.updates).toEqual([{ taskId: item.id, status: "in_review" }]),
+    );
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(
+        (document.activeElement as HTMLElement | null)?.dataset.workItemKey,
+      ).toBe(item.key),
+    );
+  });
+
+  it("offers only real moves in the Move menu of a Live item", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const slip = slipNamed(slot, "EMB-57");
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "m", code: "KeyM" });
+    const menu = await screen.findByRole("menu", { name: "Move EMB-57" });
+
+    const disabled = (name: string) =>
+      within(menu)
+        .getByRole("menuitemradio", { name })
+        .hasAttribute("data-disabled");
+
+    expect(disabled("Merged")).toBe(true);
+    expect(disabled("In review")).toBe(false);
+    expect(disabled("Backlog")).toBe(false);
+  });
+
+  it("moves focus to the next slip when a keyboard move hides the item", async () => {
+    const { slot, state } = setup();
+    await ready(slot);
+    const item = fixture("DLT-88");
+    const slip = slipNamed(slot, item.key);
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "m", code: "KeyM" });
+    const menu = await screen.findByRole("menu", { name: "Move DLT-88" });
+
+    const backlog = within(menu).getByRole("menuitemradio", {
+      name: "Backlog",
+    });
+
+    act(() => backlog.focus());
+    fireEvent.keyDown(backlog, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(state.updates).toEqual([{ taskId: item.id, status: "backlog" }]),
+    );
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(
+        (document.activeElement as HTMLElement | null)?.dataset.workItemKey,
+      ).toBe("ATL-318"),
+    );
+  });
+
+  it("leaves focus alone after the user moves it off the board", async () => {
+    let edited = false;
+
+    const { slot } = setup({
+      listWorkItems: (_read, real) => {
+        const ledger = real() as { items: WorkItem[] };
+
+        if (!edited) return ledger;
+
+        return {
+          ...ledger,
+          items: ledger.items.map((item) =>
+            item.key === "ATL-311"
+              ? { ...item, title: `${item.title} (edited)` }
+              : item,
+          ),
+        };
+      },
+    });
+
+    await ready(slot);
+    const slip = slipNamed(slot, "DLT-88");
+    act(() => slip.focus());
+    act(() => slip.blur());
+    expect(document.activeElement).toBe(document.body);
+    edited = true;
+    await slot.behavior.emitRealtime("work:changed", {
+      taskIds: [WORK_ITEMS[0]?.id],
+    });
+    await slot.findByText(/\(edited\)/);
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("does not replay an old focus request when the layout changes", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const slip = slipNamed(slot, "ATL-311");
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "Enter" });
+    await followNavigation(slot);
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await followNavigation(slot);
+    await waitFor(() =>
+      expect(
+        (document.activeElement as HTMLElement | null)?.dataset.workItemKey,
+      ).toBe("ATL-311"),
+    );
+    const list = slot.getByRole("radio", { name: "List" });
+    act(() => list.focus());
+    fireEvent.click(list);
+    await followNavigation(slot);
+    await settle();
+    expect(document.activeElement?.getAttribute("role")).toBe("radio");
+  });
+
+  it("moves optimistically and rolls back only that slip when the write fails", async () => {
+    let release = () => {};
+
+    const statusGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const { slot, state } = setup({ statusGate, rejectStatus: true });
+    await ready(slot);
+    drag(slot, "DLT-88", "In review");
+
+    await waitFor(() => expect(laneOf(slot, "DLT-88")).toBe("in_review"));
+    expect(state.updates).toHaveLength(1);
+    expect(laneOf(slot, "ATL-318")).toBe("in_progress");
+    await act(async () => {
+      release();
+      await statusGate;
+    });
+
+    await waitFor(() => expect(laneOf(slot, "DLT-88")).toBe("in_progress"));
+    await waitFor(() => expect(toastText()).toContain(REJECTED));
+    expect(toastText()).not.toContain("Moved DLT-88");
+  });
+
+  it("undoes a move with the previous status and hands the stage back to evidence", async () => {
+    const { slot, state } = setup();
+    await ready(slot);
+    const item = fixture("DLT-88");
+    expect(item.statusSource).toBe("derived");
+    drag(slot, item.key, "In review");
+    await waitFor(() => expect(toastText()).toContain("Moved DLT-88"));
+    const toast = document.querySelector("[data-sonner-toast]");
+
+    if (!(toast instanceof HTMLElement)) throw new Error("Missing toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+
+    await waitFor(() =>
+      expect(state.updates).toEqual([
+        { taskId: item.id, status: "in_review" },
+        { taskId: item.id, status: "in_progress" },
+      ]),
+    );
+    await waitFor(() =>
+      expect(state.sources).toEqual([{ taskId: item.id, source: "derived" }]),
+    );
+    await waitFor(() => expect(laneOf(slot, item.key)).toBe("in_progress"));
+  });
+
+  it("keeps the moved state when Undo fails", async () => {
+    let hold = false;
+
+    const { slot, state } = setup({
+      rejectStatus: (call) => call === 2,
+      listWorkItems: (_read, real) => (hold ? new Promise(() => {}) : real()),
+    });
+
+    await ready(slot);
+    const reads = state.reads;
+    drag(slot, "DLT-88", "In review");
+    await waitFor(() => expect(toastText()).toContain("Moved DLT-88"));
+    await waitFor(() => expect(state.reads).toBeGreaterThan(reads));
+    await settle();
+    hold = true;
+    const toast = document.querySelector("[data-sonner-toast]");
+
+    if (!(toast instanceof HTMLElement)) throw new Error("Missing toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(state.updates).toHaveLength(2));
+    await waitFor(() => expect(toastText()).toContain(REJECTED));
+    expect(state.sources).toEqual([]);
+    expect(laneOf(slot, "DLT-88")).toBe("in_review");
+  });
+
+  it("opens the inspector from a slip, closes it with Esc and restores focus", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const slip = slipNamed(slot, "ATL-311");
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "Enter" });
+    await followNavigation(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeDefined();
+    expect(
+      slot.container.querySelector("[data-work-inspector]"),
+    ).not.toBeNull();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await followNavigation(slot);
+
+    await waitFor(() =>
+      expect(slot.container.querySelector("[data-work-inspector]")).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(
+        (document.activeElement as HTMLElement | null)?.dataset.workItemKey,
+      ).toBe("ATL-311"),
+    );
   });
 
   it("refetches actual ledger queries after a work:changed event", async () => {
@@ -403,7 +788,7 @@ describe("the Work app route", () => {
     await ready(slot);
     const reads = state.reads;
     state.items = state.items.map((item) =>
-      item.key === "NEST-88"
+      item.key === "DLT-88"
         ? { ...item, title: "Refreshed privacy copy" }
         : item,
     );
@@ -415,21 +800,21 @@ describe("the Work app route", () => {
     expect(state.reads).toBeGreaterThan(reads);
   });
 
-  it("names projects lacking deploy sources and keeps Connect controls owner-only", async () => {
+  it("names projects lacking deploy sources and keeps deploy-source controls owner-only", async () => {
     const owner = setup();
     await ready(owner.slot);
     expect(
       owner.slot.getByText(
-        "Paraspeech and Glassy UI have no deploy source, so their work stops at Merged.",
+        "Beacon and Cedar have no deploy source, so their work stops at Merged.",
       ),
     ).toBeDefined();
     expect(
       owner.slot.getByRole("button", { name: "Connect a deploy source" }),
     ).toBeDefined();
     owner.slot.lifecycle.unmount();
+
     const member = setup({ session: MEMBER_SESSION });
     await ready(member.slot);
-
     expect(
       member.slot.getByText(
         "Ask the workspace owner to connect a deploy source.",
@@ -438,6 +823,256 @@ describe("the Work app route", () => {
     expect(
       member.slot.queryByRole("button", { name: "Connect a deploy source" }),
     ).toBeNull();
-    expect(member.slot.queryByRole("button", { name: "Connect" })).toBeNull();
+    member.slot.lifecycle.unmount();
+
+    const scopedOwner = setup({ subPath: `work/all?project=${BEACON}` });
+    await ready(scopedOwner.slot);
+    expect(
+      scopedOwner.slot.getByRole("button", { name: "Connect" }),
+    ).toBeDefined();
+    scopedOwner.slot.lifecycle.unmount();
+
+    const scopedMember = setup({
+      session: MEMBER_SESSION,
+      subPath: `work/all?project=${BEACON}`,
+    });
+
+    await ready(scopedMember.slot);
+    expect(
+      scopedMember.slot.queryByRole("button", { name: "Connect" }),
+    ).toBeNull();
+    scopedMember.slot.lifecycle.unmount();
+
+    const sourcedOwner = setup({ subPath: `work/all?project=${ATLAS}` });
+    await ready(sourcedOwner.slot);
+    expect(
+      sourcedOwner.slot.getByRole("button", { name: "Deploy source" }),
+    ).toBeDefined();
+    sourcedOwner.slot.lifecycle.unmount();
+
+    const sourcedMember = setup({
+      session: MEMBER_SESSION,
+      subPath: `work/all?project=${ATLAS}`,
+    });
+
+    await ready(sourcedMember.slot);
+    expect(
+      sourcedMember.slot.queryByRole("button", { name: "Deploy source" }),
+    ).toBeNull();
+  });
+});
+
+function lastSubPath(slot: RenderedSlot) {
+  const call = [...slot.inspection.navigateCalls]
+    .reverse()
+    .find((entry) => entry.method === "toPluginPanel");
+
+  return call?.method === "toPluginPanel" ? (call.options?.subPath ?? "") : "";
+}
+
+describe("Work header and lanes", () => {
+  it("opens New item from the button, pre-set to the scoped project", async () => {
+    const { slot } = setup({ subPath: `work/all?project=${ATLAS}` });
+    await ready(slot);
+    fireEvent.click(slot.getByRole("button", { name: "New item" }));
+    expect(
+      await screen.findByRole("dialog", { name: /^New task · Atlas/ }),
+    ).toBeDefined();
+  });
+
+  it("opens New item with C, but not while typing in search", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.keyDown(slot.getByRole("searchbox", { name: "Find work" }), {
+      key: "c",
+      code: "KeyC",
+    });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "c", code: "KeyC", metaKey: true });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "c", code: "KeyC" });
+    expect(
+      await screen.findByRole("dialog", { name: /^New task/ }),
+    ).toBeDefined();
+  });
+
+  it("ignores page-level shortcuts after a pointer-down outside Work", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.pointerDown(slot.getByRole("navigation", { name: "Work" }));
+    fireEvent.keyDown(document.body, { key: "c", code: "KeyC" });
+    fireEvent.keyDown(document.body, { key: "/", code: "Slash" });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.pointerDown(slot.getByRole("region", { name: "In progress" }));
+    fireEvent.keyDown(document.body, { key: "c", code: "KeyC" });
+    expect(
+      await screen.findByRole("dialog", { name: /^New task/ }),
+    ).toBeDefined();
+  });
+
+  it("shows no unnamed scope chip while a newly scoped ledger loads", async () => {
+    let hold = false;
+
+    const { slot } = setup({
+      subPath: `work/all?project=${ATLAS}`,
+      listWorkItems: (_read, real) => (hold ? new Promise(() => {}) : real()),
+    });
+
+    await ready(slot);
+    expect(
+      slot.getByRole("button", { name: "Remove Atlas scope" }),
+    ).toBeDefined();
+    hold = true;
+    await act(async () => {
+      slot.lifecycle.rerender(
+        <RouteHarness subPath={`work/all?project=${BEACON}`} />,
+      );
+    });
+    await settle();
+
+    expect(slot.queryByRole("button", { name: /^Remove\s+scope$/ })).toBeNull();
+    expect(
+      slot.queryByRole("button", { name: "Remove Atlas scope" }),
+    ).toBeNull();
+  });
+
+  it("opens the full task page with Cmd+Enter instead of the inspector", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const slip = slipNamed(slot, "DLT-88");
+    act(() => slip.focus());
+    fireEvent.keyDown(slip, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(lastSubPath(slot)).toBe("task/DLT-88"));
+  });
+
+  it("renders 40 slips per lane and reveals 40 more on request", async () => {
+    const live = WORK_ITEMS.filter((item) => item.stage === "live");
+
+    const many = Array.from({ length: 45 }, (_, index) => {
+      const source = live[index % live.length];
+
+      if (!source) throw new Error("Missing Live fixture");
+
+      return {
+        ...source,
+        id: `live-${String(index).padStart(3, "0")}`,
+        key: `ATL-${900 + index}`,
+        title: `Released change ${index + 1}`,
+      };
+    });
+
+    const { slot } = setup({ items: many });
+    await ready(slot);
+    const lane = slot.getByRole("region", { name: "Live · 7 days" });
+    expect(slipsIn(lane, "Live")).toHaveLength(40);
+    const more = within(lane).getByRole("button", { name: "Show 40 more" });
+    act(() => more.focus());
+    fireEvent.click(more);
+    expect(slipsIn(lane, "Live")).toHaveLength(45);
+    expect(document.activeElement).toBe(slipsIn(lane, "Live")[40]);
+    expect(
+      within(lane).queryByRole("button", { name: "Show 40 more" }),
+    ).toBeNull();
+  });
+
+  it("stores density under its own key and keeps the sort key", async () => {
+    window.localStorage.setItem("tasks:work-sort", "recent");
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Display" }));
+    const display = await screen.findByRole("dialog");
+    fireEvent.click(within(display).getByRole("radio", { name: "Compact" }));
+    expect(window.localStorage.getItem("tasks:work-density")).toBe("compact");
+    expect(
+      within(display)
+        .getByRole("radio", { name: "Recent activity" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+});
+
+describe("Work board states", () => {
+  it("shows stage names without counts and a busy status while loading", async () => {
+    const { slot } = setup({ listWorkItems: () => new Promise(() => {}) });
+    expect(
+      await slot.findByRole("region", { name: "In progress" }),
+    ).toBeDefined();
+    expect(slot.getByRole("status", { name: "" }).textContent).toBe(
+      "Loading work",
+    );
+    expect(
+      slot.container.querySelector('[data-work-board] [aria-busy="true"]'),
+    ).not.toBeNull();
+    expect(slot.getByRole("group", { name: "In progress" })).toBeDefined();
+    expect(slot.queryByRole("group", { name: /items$/ })).toBeNull();
+    expect(slot.queryByText(/^\d+ items$/)).toBeNull();
+  });
+
+  it("says nothing is in flight when the scope is empty", async () => {
+    const { slot } = setup({ items: [] });
+    expect(await slot.findByText("Nothing in flight")).toBeDefined();
+    expect(slot.getAllByRole("button", { name: "New item" })).toHaveLength(2);
+    expect(
+      slot.getAllByRole("button", { name: "Show earlier stages" }),
+    ).toHaveLength(2);
+  });
+
+  it("says no items match a search and clears it", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.change(slot.getByRole("searchbox", { name: "Find work" }), {
+      target: { value: "no such item" },
+    });
+    expect(await slot.findByText("No items match")).toBeDefined();
+    expect(slot.getByText("0 of 35 items")).toBeDefined();
+    fireEvent.click(slot.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(slot.queryByText("No items match")).toBeNull());
+    expect(
+      slipsIn(slot.getByRole("region", { name: "In progress" }), "In progress"),
+    ).toHaveLength(6);
+  });
+
+  it("shows a load error with Try again when there is no data", async () => {
+    const { slot, state } = setup({
+      listWorkItems: () => {
+        throw new Error(LOAD_ERROR);
+      },
+    });
+
+    const alert = await slot.findByRole("alert");
+    expect(within(alert).getByText("Couldn't load Work")).toBeDefined();
+    expect(within(alert).getByText(new RegExp(LOAD_ERROR))).toBeDefined();
+    expect(slot.queryByText("0 items")).toBeNull();
+    expect(slot.getByRole("group", { name: "In progress" })).toBeDefined();
+    const reads = state.reads;
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(state.reads).toBeGreaterThan(reads));
+  });
+
+  it("keeps the board and adds a refresh notice when a later read fails", async () => {
+    const { slot } = setup({
+      listWorkItems: (read, real) => {
+        if (read === 1) return real();
+        throw new Error(LOAD_ERROR);
+      },
+    });
+
+    await ready(slot);
+    await slot.behavior.emitRealtime("work:changed", {
+      taskIds: [WORK_ITEMS[0]?.id],
+    });
+    const alert = await slot.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't refresh Work.");
+    expect(
+      within(alert).getByRole("button", { name: "Try again" }),
+    ).toBeDefined();
+    expect(
+      slipsIn(slot.getByRole("region", { name: "In progress" }), "In progress"),
+    ).toHaveLength(6);
   });
 });

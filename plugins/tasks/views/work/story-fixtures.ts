@@ -16,44 +16,70 @@ const iso = (hours = 0) =>
 export const STORY_PROJECTS = [
   {
     projectId: "00000000000000000000000001",
-    name: "Omnyo",
-    prefix: "OMN",
+    name: "Atlas",
+    prefix: "ATL",
     color: "#6e7bf2",
-    repo: "alexburlis/omnyo",
+    repo: "example/atlas",
   },
   {
     projectId: "00000000000000000000000002",
-    name: "Paraspeech",
-    prefix: "PARA",
+    name: "Beacon",
+    prefix: "BCN",
     color: "#30a78f",
-    repo: "alexburlis/paraspeech",
+    repo: "example/beacon",
   },
   {
     projectId: "00000000000000000000000003",
-    name: "Glassy UI",
-    prefix: "GLAS",
+    name: "Cedar",
+    prefix: "CDR",
     color: "#b38bfa",
-    repo: "alexburlis/glassy-ui",
+    repo: "example/cedar",
   },
   {
     projectId: "00000000000000000000000004",
-    name: "Nest",
-    prefix: "NEST",
+    name: "Delta",
+    prefix: "DLT",
     color: "#d9a04b",
-    repo: "example/nest",
+    repo: "example/delta",
   },
   {
     projectId: "00000000000000000000000005",
-    name: "Sledge",
-    prefix: "SLED",
+    name: "Ember",
+    prefix: "EMB",
     color: "#e27691",
-    repo: "alexburlis/sledge",
+    repo: "example/ember",
   },
 ];
 
-export const WORK_SESSION: WorkSession = makeWorkSession();
+export const STORY_PROVIDERS = {
+  build: { id: "agent-build", name: "Build agent" },
+  review: { id: "agent-review", name: "Review agent" },
+} as const;
 
-export const MEMBER_SESSION: WorkSession = makeWorkSession(PRIYA);
+const OWNER_NAME = "Morgan Reyes";
+
+const OWNER_GITHUB = "morgan-reyes";
+
+function genericSession(session: WorkSession): WorkSession {
+  const rename = <Member extends WorkSession["members"][number]>(
+    member: Member,
+  ): Member =>
+    member.userId === "local-owner"
+      ? { ...member, displayName: OWNER_NAME, githubLogin: OWNER_GITHUB }
+      : member;
+
+  return {
+    ...session,
+    currentUser: rename(session.currentUser),
+    members: session.members.map(rename),
+  };
+}
+
+export const WORK_SESSION: WorkSession = genericSession(makeWorkSession());
+
+export const MEMBER_SESSION: WorkSession = genericSession(
+  makeWorkSession(PRIYA),
+);
 
 let sequence = 0;
 
@@ -73,11 +99,11 @@ export function makeWorkItem(
 
   const owner =
     WORK_SESSION.members[
-      prefix === "PARA"
+      prefix === "BCN"
         ? 1
-        : prefix === "GLAS" ||
-            prefix === "SLED" ||
-            (prefix === "NEST" && stage === "in_progress")
+        : prefix === "CDR" ||
+            prefix === "EMB" ||
+            (prefix === "DLT" && stage === "in_progress")
           ? 2
           : 0
     ];
@@ -85,7 +111,7 @@ export function makeWorkItem(
   const stageAt =
     overrides.stageAt ?? (stage === "live" ? iso(2) : merged ? iso(4) : null);
 
-  const hasSource = prefix !== "PARA" && prefix !== "GLAS";
+  const hasSource = prefix !== "BCN" && prefix !== "CDR";
 
   return {
     id,
@@ -112,9 +138,9 @@ export function makeWorkItem(
     creatorUserId: "local-owner",
     delegate: {
       providerId:
-        prefix === "PARA" || ["OMN-318", "GLAS-25", "OMN-298"].includes(key)
-          ? "codex"
-          : "claude-code",
+        prefix === "BCN" || ["ATL-318", "CDR-25", "ATL-298"].includes(key)
+          ? STORY_PROVIDERS.review.id
+          : STORY_PROVIDERS.build.id,
       threadId: `thr_${id}`,
       running: stage === "in_progress",
       statusKnown: true,
@@ -161,12 +187,12 @@ export function makeWorkItem(
   };
 }
 
-const review = makeWorkItem("OMN-311", "Rail spaces navigation", "in_review", {
+const review = makeWorkItem("ATL-311", "Rail navigation", "in_review", {
   priority: "urgent",
   needsReview: {
-    repo: "alexburlis/omnyo",
+    repo: "example/atlas",
     number: 2210,
-    url: "https://github.com/alexburlis/omnyo/pull/2210",
+    url: "https://github.com/example/atlas/pull/2210",
     requestedAt: iso(2 / 3),
   },
 });
@@ -175,43 +201,43 @@ review.pullRequest = review.pullRequest
   ? {
       ...review.pullRequest,
       number: 2210,
-      url: "https://github.com/alexburlis/omnyo/pull/2210",
+      url: "https://github.com/example/atlas/pull/2210",
     }
   : null;
 
 const progress = [
-  makeWorkItem("NEST-88", "Privacy page copy", "in_progress"),
+  makeWorkItem("DLT-88", "Privacy page copy", "in_progress"),
   makeWorkItem(
-    "OMN-318",
-    "Bell opens the Needs you triage page",
+    "ATL-318",
+    "Notification bell opens the triage page",
     "in_progress",
     {
       priority: "urgent",
       delegate: {
-        providerId: "codex",
+        providerId: STORY_PROVIDERS.review.id,
         threadId: "thr_bell",
         running: true,
         statusKnown: true,
       },
     },
   ),
-  makeWorkItem("PARA-150", "Speaker labels in exports", "in_progress", {
+  makeWorkItem("BCN-150", "Speaker labels in exports", "in_progress", {
     delegate: null,
     chats: { count: 0, running: false, unknown: false },
-    branch: { name: "para-150", seenAt: iso(24) },
+    branch: { name: "bcn-150", seenAt: iso(24) },
   }),
-  makeWorkItem("SLED-61", "Onboarding paywall copy and layout", "in_progress", {
+  makeWorkItem("EMB-61", "Onboarding copy and layout", "in_progress", {
     chats: { count: 1, running: false, unknown: false },
     delegate: {
-      providerId: "claude-code",
+      providerId: STORY_PROVIDERS.build.id,
       threadId: "thr_onboarding",
       running: false,
       statusKnown: true,
     },
     pullRequest: {
-      repo: "alexburlis/sledge",
+      repo: "example/ember",
       number: 63,
-      url: "https://github.com/alexburlis/sledge/pull/63",
+      url: "https://github.com/example/ember/pull/63",
       state: "draft",
       checks: { state: "none", failed: 0, total: 0 },
       baseRef: "main",
@@ -221,22 +247,19 @@ const progress = [
     },
     pullRequestCount: 1,
   }),
-  ...Array.from({ length: 2 }, (_, index) =>
-    makeWorkItem(
-      `OMN-${401 + index}`,
-      `Progress item ${5 + index}`,
-      "in_progress",
-    ),
-  ),
+  makeWorkItem("ATL-401", "Retry failed uploads", "in_progress", {
+    priority: "high",
+  }),
+  makeWorkItem("ATL-402", "Cache warm-up on start", "in_progress"),
 ];
 
 const reviewed = [
   review,
-  makeWorkItem("PARA-142", "Guard empty transcript import", "in_review", {
+  makeWorkItem("BCN-142", "Guard empty file import", "in_review", {
     pullRequest: {
-      repo: "alexburlis/paraspeech",
+      repo: "example/beacon",
       number: 418,
-      url: "https://github.com/alexburlis/paraspeech/pull/418",
+      url: "https://github.com/example/beacon/pull/418",
       state: "open",
       checks: { state: "passing", failed: 0, total: 9 },
       baseRef: "main",
@@ -245,11 +268,11 @@ const reviewed = [
       access: "approved",
     },
   }),
-  makeWorkItem("GLAS-25", "Focus ring tokens for dark mode", "in_review", {
+  makeWorkItem("CDR-25", "Focus ring tokens for dark mode", "in_review", {
     pullRequest: {
-      repo: "alexburlis/glassy-ui",
+      repo: "example/cedar",
       number: 77,
-      url: "https://github.com/alexburlis/glassy-ui/pull/77",
+      url: "https://github.com/example/cedar/pull/77",
       state: "open",
       checks: { state: "failing", failed: 1, total: 9 },
       baseRef: "main",
@@ -258,18 +281,21 @@ const reviewed = [
       access: "approved",
     },
   }),
-  makeWorkItem("NEST-90", "FAQ structured data", "in_review", {
+  makeWorkItem("DLT-90", "FAQ structured data", "in_review", {
     delegate: null,
     chats: { count: 0, running: false, unknown: false },
   }),
-  ...Array.from({ length: 2 }, (_, index) =>
-    makeWorkItem(`OMN-${411 + index}`, `Review item ${5 + index}`, "in_review"),
+  makeWorkItem("ATL-411", "Paginate the audit log", "in_review"),
+  makeWorkItem(
+    "ATL-412",
+    "Keyboard shortcuts for the settings dialog",
+    "in_review",
   ),
 ];
 
 const merged = [
-  makeWorkItem("GLAS-23", "Token contrast pass", "merged"),
-  makeWorkItem("OMN-305", "Settings gear first in the status bar", "merged", {
+  makeWorkItem("CDR-23", "Token contrast pass", "merged"),
+  makeWorkItem("ATL-305", "Settings button first in the status bar", "merged", {
     deploy: {
       state: "not_released",
       environment: "production",
@@ -278,52 +304,62 @@ const merged = [
       liveAt: null,
     },
   }),
-  makeWorkItem("PARA-139", "Model picker cleanup", "merged", {
+  makeWorkItem("BCN-139", "Model picker cleanup", "merged", {
     stageAt: iso(24),
   }),
-  ...Array.from({ length: 6 }, (_, index) =>
-    makeWorkItem(`OMN-${421 + index}`, `Merged item ${4 + index}`, "merged"),
-  ),
+  ...[
+    "Trim unused icons",
+    "Faster search index rebuild",
+    "Empty state for archived items",
+    "Validate webhook payloads",
+    "Remove the legacy export path",
+    "Clearer password reset email",
+  ].map((title, index) => makeWorkItem(`ATL-${421 + index}`, title, "merged")),
 ];
 
 const live = [
-  makeWorkItem("SLED-57", "App Store build 2.3 (412)", "live", {
+  makeWorkItem("EMB-57", "Mobile build 2.3 (412)", "live", {
     deploy: {
       state: "live",
-      environment: "testflight",
-      label: "TestFlight",
+      environment: "beta",
+      label: "beta",
       url: null,
       liveAt: iso(2),
     },
   }),
-  makeWorkItem("NEST-81", "Pricing table", "live", {
+  makeWorkItem("DLT-81", "Pricing table", "live", {
     stageAt: iso(24),
     deploy: {
       state: "live",
       environment: "production",
-      label: "nest.app",
+      label: "prod",
       url: "https://example.test",
       liveAt: iso(24),
     },
   }),
-  makeWorkItem(
-    "OMN-298",
-    "Remote access through the omnyo.link relay",
-    "live",
-    {
-      stageAt: iso(48),
-      deploy: {
-        state: "live",
-        environment: "production",
-        label: "Omnyo 0.41",
-        url: null,
-        liveAt: iso(48),
-      },
+  makeWorkItem("ATL-298", "Remote access through the relay", "live", {
+    stageAt: iso(48),
+    deploy: {
+      state: "live",
+      environment: "production",
+      label: "Atlas 0.41",
+      url: null,
+      liveAt: iso(48),
     },
-  ),
-  ...Array.from({ length: 11 }, (_, index) =>
-    makeWorkItem(`OMN-${431 + index}`, `Live item ${4 + index}`, "live"),
-  ),
+  }),
+  ...[
+    "Dark mode for charts",
+    "Bulk invite from a file",
+    "Image upload size limit",
+    "Session timeout warning",
+    "Weekly digest email",
+    "Inline table editing",
+    "Locale-aware date format",
+    "Audit log export",
+    "Faster first load",
+    "Accessible colour picker",
+    "Two-step sign-in",
+  ].map((title, index) => makeWorkItem(`ATL-${431 + index}`, title, "live")),
 ];
 
 export const WORK_ITEMS = [...progress, ...reviewed, ...merged, ...live];
@@ -336,12 +372,12 @@ export const WORK_COLUMNS = [
 ] satisfies Array<{ stage: WorkStage; items: WorkItem[] }>;
 
 export const EARLIER_ITEMS = [
-  makeWorkItem("OMN-450", "Future branch cleanup", "backlog"),
-  makeWorkItem("PARA-160", "Queued export polish", "todo"),
+  makeWorkItem("ATL-450", "Branch cleanup job", "backlog"),
+  makeWorkItem("BCN-160", "Export polish", "todo"),
 ];
 
 export const PROJECTS_WITHOUT_DEPLOY_SOURCE = STORY_PROJECTS.filter(
-  ({ prefix }) => prefix === "PARA" || prefix === "GLAS",
+  ({ prefix }) => prefix === "BCN" || prefix === "CDR",
 ).map(({ projectId, name }) => ({ projectId, name }));
 
 export const WORK_SUMMARY: WorkSummary = {
@@ -369,27 +405,26 @@ export const WORK_LEDGER: WorkLedger = {
   truncated: false,
   generatedAt: iso(),
   deploySources: STORY_PROJECTS.filter(({ prefix }) =>
-    ["OMN", "NEST", "SLED"].includes(prefix),
+    ["ATL", "DLT", "EMB"].includes(prefix),
   ).map(({ projectId, repo, name, prefix }) => ({
     projectId,
     projectName: name,
     repo,
-    environment: prefix === "SLED" ? "testflight" : "production",
+    environment: prefix === "EMB" ? "beta" : "production",
   })),
   projectsWithoutDeploySource: PROJECTS_WITHOUT_DEPLOY_SOURCE,
 };
 
 export const WORK_DETAIL: WorkItemDetail = {
   ...review,
-  description:
-    "Four captioned space tiles, a scope ring and a review entry point.",
+  description: "A rail of scope tiles, a scope ring and a review entry point.",
   chats: [
     {
       threadId: review.delegate?.threadId ?? "thr_rail",
-      title: "Rail spaces navigation",
-      providerId: "claude-code",
+      title: "Rail navigation",
+      providerId: STORY_PROVIDERS.build.id,
       ownerUserId: "local-owner",
-      ownerName: "Alex",
+      ownerName: OWNER_NAME,
       liveStatus: "working",
       statusKnown: true,
       reportedAt: iso(),
@@ -398,13 +433,13 @@ export const WORK_DETAIL: WorkItemDetail = {
   ],
   pullRequests: [
     {
-      repo: "alexburlis/omnyo",
+      repo: "example/atlas",
       number: 2210,
-      url: "https://github.com/alexburlis/omnyo/pull/2210",
-      title: "Rail spaces navigation",
+      url: "https://github.com/example/atlas/pull/2210",
+      title: "Rail navigation",
       state: "open",
       checks: { state: "passing", failed: 0, total: 9 },
-      headRef: "rail-spaces",
+      headRef: "rail-navigation",
       baseRef: "main",
       mergedAt: null,
       reviewDecision: null,
@@ -412,12 +447,12 @@ export const WORK_DETAIL: WorkItemDetail = {
       fetchError: null,
       access: "approved",
       reviewRequests: [
-        { kind: "user", login: "alexburlis", requestedAt: iso(2 / 3) },
+        { kind: "user", login: OWNER_GITHUB, requestedAt: iso(2 / 3) },
       ],
     },
   ],
   deploys: [],
-  deploySource: { repo: "alexburlis/omnyo", environment: "production" },
+  deploySource: { repo: "example/atlas", environment: "production" },
   lifecycleIndex: 4,
   canDelete: true,
 };

@@ -1,0 +1,702 @@
+import type { StatusTone } from "@/components/ui/status-row";
+import type { TaskPriority, TaskStatus } from "../../shared/contract";
+import type { WorkItem, WorkStage, WorkView } from "../../shared/work-contract";
+import {
+  WORK_COPY,
+  WORK_EVIDENCE_COPY,
+  WORK_STAGE_NAMES,
+  checksFailedLabel,
+  laneSignalLabel,
+  reviewRequestedLabel,
+} from "./copy";
+
+export const ACTIVE_STAGES: readonly WorkStage[] = [
+  "in_progress",
+  "in_review",
+  "merged",
+  "live",
+];
+
+export const EARLIER_STAGES: readonly WorkStage[] = ["backlog", "todo"];
+
+export const MOVE_TARGETS: readonly WorkStage[] = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "merged",
+];
+
+const STAGE_STATUS: Record<WorkStage, TaskStatus | null> = {
+  backlog: "backlog",
+  todo: "todo",
+  in_progress: "in_progress",
+  in_review: "in_review",
+  merged: "done",
+  live: null,
+};
+
+const HAND_MARK_STAGES: readonly WorkStage[] = ACTIVE_STAGES;
+
+export interface WorkLane {
+  stage: WorkStage;
+  items: WorkItem[];
+}
+
+export type WorkSort = "recent" | "priority";
+
+export type WorkDensity = "comfortable" | "compact";
+
+export type PaneMode = "wide" | "medium" | "narrow";
+
+/** Container breakpoints on the Work pane: 1040 px docks the inspector, 640 px keeps every lane. */
+export function paneMode(width: number): PaneMode {
+  if (width === 0 || width >= 1040) return "wide";
+
+  return width >= 640 ? "medium" : "narrow";
+}
+
+export const WORK_SIGNAL_FILTERS = [
+  "needs_me",
+  "failing_checks",
+  "chat_running",
+  "waiting_on_release",
+] as const;
+
+export type WorkSignalFilter = (typeof WORK_SIGNAL_FILTERS)[number];
+
+export const NO_OWNER = "none";
+
+export interface WorkFilters {
+  owners: string[];
+  priorities: TaskPriority[];
+  signals: WorkSignalFilter[];
+}
+
+export const EMPTY_FILTERS: WorkFilters = {
+  owners: [],
+  priorities: [],
+  signals: [],
+};
+
+export function laneStages(view: WorkView, earlier: boolean): WorkStage[] {
+  if (view === "backlog") return [...EARLIER_STAGES];
+
+  if (view === "all" || view === "needs_review")
+    return earlier ? [...EARLIER_STAGES, ...ACTIVE_STAGES] : [...ACTIVE_STAGES];
+
+  return [view];
+}
+
+export function isSingleStageView(view: WorkView): boolean {
+  return view !== "all" && view !== "needs_review" && view !== "backlog";
+}
+
+export function earlierToggleApplies(view: WorkView): boolean {
+  return view === "all" || view === "needs_review";
+}
+
+export function groupLanes(
+  stages: readonly WorkStage[],
+  items: readonly WorkItem[],
+): WorkLane[] {
+  return stages.map((stage) => ({
+    stage,
+    items: items.filter((item) => item.stage === stage),
+  }));
+}
+
+export function sortWorkItems(
+  items: readonly WorkItem[],
+  sort: WorkSort,
+): WorkItem[] {
+  if (sort === "priority") return [...items];
+
+  return [...items].sort(
+    (left, right) =>
+      Number(right.needsReview !== null) - Number(left.needsReview !== null) ||
+      (right.stageAt ?? right.updatedAt).localeCompare(
+        left.stageAt ?? left.updatedAt,
+      ),
+  );
+}
+
+export function checksFailing(item: WorkItem): boolean {
+  const pr = item.pullRequest;
+
+  return (
+    pr !== null &&
+    pr.access === "approved" &&
+    pr.fetchError === null &&
+    pr.checks.state === "failing"
+  );
+}
+
+function checksPending(item: WorkItem): boolean {
+  const pr = item.pullRequest;
+
+  return (
+    pr !== null &&
+    pr.access === "approved" &&
+    pr.fetchError === null &&
+    pr.checks.state === "pending"
+  );
+}
+
+export function statusUnreadable(item: WorkItem): boolean {
+  const pr = item.pullRequest;
+
+  return (
+    (pr !== null && (pr.fetchError !== null || pr.access === "not_approved")) ||
+    item.deploy.state === "unavailable" ||
+    (item.chats.unknown && !item.chats.running)
+  );
+}
+
+export function waitingOnRelease(item: WorkItem): boolean {
+  return item.stage === "merged" && item.deploy.state === "not_released";
+}
+
+export interface SlipTone {
+  tone: StatusTone;
+  label: string;
+}
+
+export function slipTone(item: WorkItem): SlipTone {
+  if (item.needsReview !== null)
+    return { tone: "warning", label: WORK_COPY.needsYourReview };
+
+  if (checksFailing(item))
+    return { tone: "error", label: WORK_COPY.checksFailed };
+
+  if (statusUnreadable(item))
+    return { tone: "warning", label: WORK_COPY.statusUnreadable };
+
+  if (item.chats.running)
+    return { tone: "active", label: WORK_COPY.chatRunningState };
+
+  if (item.stage === "live")
+    return { tone: "success", label: WORK_STAGE_NAMES.live };
+
+  if (checksPending(item))
+    return { tone: "pending", label: WORK_COPY.checksRunning };
+
+  if (item.stage === "merged")
+    return { tone: "neutral", label: WORK_STAGE_NAMES.merged };
+
+  return { tone: "pending", label: WORK_COPY.waiting };
+}
+
+export type LaneSignalKind =
+  | "needs_you"
+  | "failing"
+  | "unreadable"
+  | "running"
+  | "not_released";
+
+export interface LaneSignal {
+  kind: LaneSignalKind;
+  count: number;
+  label: string;
+}
+
+const LANE_SIGNAL_TESTS: Array<[LaneSignalKind, (item: WorkItem) => boolean]> =
+  [
+    ["needs_you", (item) => item.needsReview !== null],
+    ["failing", checksFailing],
+    ["unreadable", statusUnreadable],
+    ["running", (item) => item.chats.running],
+    ["not_released", waitingOnRelease],
+  ];
+
+export const URGENT_LANE_SIGNALS: readonly LaneSignalKind[] = [
+  "needs_you",
+  "failing",
+  "unreadable",
+];
+
+export interface LaneSummary {
+  count: number;
+  signals: LaneSignal[];
+  top: LaneSignal | null;
+}
+
+export function laneSummary(items: readonly WorkItem[]): LaneSummary {
+  const signals = LANE_SIGNAL_TESTS.flatMap(([kind, test]) => {
+    const count = items.filter(test).length;
+
+    return count > 0
+      ? [{ kind, count, label: laneSignalLabel(kind, count) }]
+      : [];
+  });
+
+  return { count: items.length, signals, top: signals[0] ?? null };
+}
+
+export type MoveDecision =
+  | { kind: "move"; status: TaskStatus }
+  | { kind: "noop" }
+  | { kind: "rejected" };
+
+export function moveDecision(item: WorkItem, target: WorkStage): MoveDecision {
+  const status = STAGE_STATUS[target];
+
+  if (status === null) return { kind: "rejected" };
+
+  if (item.stage === target || item.status === status) return { kind: "noop" };
+
+  return { kind: "move", status };
+}
+
+export function acceptsDrop(stage: WorkStage): boolean {
+  return STAGE_STATUS[stage] !== null;
+}
+
+export function stageForStatus(status: TaskStatus): WorkStage | null {
+  return MOVE_TARGETS.find((stage) => STAGE_STATUS[stage] === status) ?? null;
+}
+
+export function movedItem(
+  item: WorkItem,
+  stage: WorkStage,
+  status: TaskStatus,
+): WorkItem {
+  return { ...item, stage, status, statusSource: "manual" };
+}
+
+export function matchesSearch(item: WorkItem, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+
+  if (needle === "") return true;
+  const number = needle.replace(/^#/, "");
+
+  return (
+    item.key.toLowerCase().includes(needle) ||
+    item.title.toLowerCase().includes(needle) ||
+    (item.owner?.displayName.toLowerCase().includes(needle) ?? false) ||
+    (item.pullRequest !== null &&
+      /^\d+$/.test(number) &&
+      String(item.pullRequest.number).includes(number))
+  );
+}
+
+const SIGNAL_FILTER_TESTS: Record<
+  WorkSignalFilter,
+  (item: WorkItem) => boolean
+> = {
+  needs_me: (item) => item.needsReview !== null,
+  failing_checks: checksFailing,
+  chat_running: (item) => item.chats.running,
+  waiting_on_release: waitingOnRelease,
+};
+
+export function matchesFilters(item: WorkItem, filters: WorkFilters): boolean {
+  return (
+    (filters.owners.length === 0 ||
+      filters.owners.includes(item.owner?.userId ?? NO_OWNER)) &&
+    (filters.priorities.length === 0 ||
+      filters.priorities.includes(item.priority)) &&
+    (filters.signals.length === 0 ||
+      filters.signals.some((signal) => SIGNAL_FILTER_TESTS[signal](item)))
+  );
+}
+
+export function activeFilterCount(filters: WorkFilters): number {
+  return (
+    filters.owners.length + filters.priorities.length + filters.signals.length
+  );
+}
+
+export function toggleValue<T>(values: readonly T[], value: T): T[] {
+  return values.includes(value)
+    ? values.filter((entry) => entry !== value)
+    : [...values, value];
+}
+
+type Elapsed = { unit: "minute" | "hour" | "day"; count: number } | "now";
+
+function elapsed(iso: string, now: number): Elapsed | null {
+  const then = Date.parse(iso);
+
+  if (Number.isNaN(then)) return null;
+  const minutes = Math.max(0, Math.round((now - then) / 60_000));
+
+  if (minutes < 1) return "now";
+
+  if (minutes < 60) return { unit: "minute", count: minutes };
+  const hours = Math.round(minutes / 60);
+
+  if (hours < 24) return { unit: "hour", count: hours };
+
+  return { unit: "day", count: Math.round(hours / 24) };
+}
+
+/** The long age for accessible names and the inspector: "40 minutes ago". */
+export function spokenAge(iso: string, now: number): string {
+  const age = elapsed(iso, now);
+
+  if (age === null) return "";
+
+  if (age === "now") return "just now";
+
+  return `${age.count} ${age.unit}${age.count === 1 ? "" : "s"} ago`;
+}
+
+/** The short age printed on slips and list rows: "40m", "4h", "1d". */
+export function shortAge(iso: string, now: number): string {
+  const age = elapsed(iso, now);
+
+  if (age === null) return "";
+
+  if (age === "now") return "just now";
+
+  return `${age.count}${age.unit.charAt(0)}`;
+}
+
+export interface SlipAttention {
+  kind: "review" | "failing" | "repository";
+  text: string;
+  spoken: string;
+}
+
+export function slipAttention(
+  item: WorkItem,
+  now: number,
+): SlipAttention | null {
+  const review = item.needsReview;
+
+  if (review !== null) {
+    const at = review.requestedAt;
+
+    const text = reviewRequestedLabel(
+      at === null ? null : shortAge(at, now) || null,
+    );
+
+    const age = at === null ? "" : spokenAge(at, now);
+
+    return {
+      kind: "review",
+      text,
+      spoken: age ? `${WORK_COPY.reviewRequested} ${age}` : text,
+    };
+  }
+
+  if (checksFailing(item)) {
+    const failed = item.pullRequest?.checks.failed ?? null;
+
+    const text =
+      failed === null ? WORK_COPY.checksFailed : checksFailedLabel(failed);
+
+    return { kind: "failing", text, spoken: text };
+  }
+
+  if (item.pullRequest?.access === "not_approved")
+    return {
+      kind: "repository",
+      text: WORK_COPY.repositoryNotConnected,
+      spoken: WORK_COPY.repositoryNotConnected,
+    };
+
+  return null;
+}
+
+interface EvidenceSegment {
+  text: string;
+  /** Set when the attention line can carry the same fact instead. */
+  attention?: SlipAttention["kind"];
+}
+
+const segment = (
+  text: string,
+  attention?: SlipAttention["kind"],
+): EvidenceSegment => (attention ? { text, attention } : { text });
+
+function aged(label: string, at: string | null, now: number): string {
+  const age = at ? shortAge(at, now) : "";
+
+  return age ? `${label} · ${age}` : label;
+}
+
+const RELEASE_EVIDENCE: Partial<Record<WorkItem["deploy"]["state"], string>> = {
+  no_source: WORK_EVIDENCE_COPY.noDeploySignal,
+  unavailable: WORK_EVIDENCE_COPY.deployUnavailable,
+  not_released: WORK_EVIDENCE_COPY.notReleased,
+};
+
+function stageEvidence(item: WorkItem, now: number): EvidenceSegment[] {
+  const pr = item.pullRequest;
+
+  if (pr?.access === "not_approved")
+    return [
+      segment(`PR #${pr.number}`),
+      segment(WORK_EVIDENCE_COPY.repositoryNotConnected, "repository"),
+    ];
+
+  switch (item.stage) {
+    case "in_progress":
+      if (item.chats.running) return [segment(WORK_EVIDENCE_COPY.chatRunning)];
+
+      if (item.chats.unknown) return [segment(WORK_EVIDENCE_COPY.chatUnknown)];
+
+      if (pr?.state === "draft") return [segment(`Draft PR #${pr.number}`)];
+
+      return item.branch
+        ? [segment(aged(item.branch.name, item.branch.seenAt, now))]
+        : [];
+    case "in_review": {
+      if (!pr) return [];
+      const pull = segment(`PR #${pr.number}`);
+
+      if (pr.fetchError)
+        return [pull, segment(WORK_EVIDENCE_COPY.prUnavailable)];
+
+      switch (pr.checks.state) {
+        case "passing":
+          return [pull, segment(WORK_EVIDENCE_COPY.checksPassing)];
+        case "failing":
+          return [
+            pull,
+            segment(
+              pr.checks.failed === null
+                ? WORK_EVIDENCE_COPY.checksFailed
+                : checksFailedLabel(pr.checks.failed),
+              "failing",
+            ),
+          ];
+        case "pending":
+          return [pull, segment(WORK_EVIDENCE_COPY.checksRunning)];
+        default:
+          return [pull];
+      }
+    }
+
+    case "merged": {
+      const merge =
+        pr?.state === "merged"
+          ? aged(pr.baseRef ?? WORK_EVIDENCE_COPY.merged, pr.mergedAt, now)
+          : WORK_EVIDENCE_COPY.markedDone;
+
+      const release = RELEASE_EVIDENCE[item.deploy.state];
+
+      // INVARIANT: the release state leads so truncation drops the merge detail first.
+      return release ? [segment(release), segment(merge)] : [segment(merge)];
+    }
+
+    case "live":
+      return [
+        segment(
+          aged(
+            item.deploy.label ??
+              item.deploy.environment ??
+              WORK_EVIDENCE_COPY.live,
+            item.deploy.liveAt,
+            now,
+          ),
+        ),
+      ];
+    case "backlog":
+    case "todo":
+      return pr ? [segment(`PR #${pr.number}`)] : [];
+  }
+}
+
+/**
+ * The evidence fragments on a slip or list row, as running text. Facts the
+ * attention line already states are left out, and hand-set status is marked.
+ */
+export function slipEvidence(
+  item: WorkItem,
+  now: number,
+  attention: SlipAttention | null,
+): string[] {
+  const texts = stageEvidence(item, now)
+    .filter(
+      (entry) =>
+        entry.attention === undefined || entry.attention !== attention?.kind,
+    )
+    .map((entry) => entry.text);
+
+  if (item.statusSource === "manual" && HAND_MARK_STAGES.includes(item.stage))
+    texts.push(WORK_EVIDENCE_COPY.setByHand);
+
+  return texts;
+}
+
+export function slipAccessibleName(item: WorkItem, now: number): string {
+  const attention = slipAttention(item, now);
+
+  return [
+    item.key,
+    item.title,
+    WORK_STAGE_NAMES[item.stage],
+    slipTone(item).label,
+    ...(attention ? [attention.spoken] : []),
+  ].join(", ");
+}
+
+export interface LaneEntries {
+  slips: number;
+  trailing: number;
+}
+
+export interface FocusPosition {
+  lane: number;
+  index: number;
+}
+
+export type FocusKey = "up" | "down" | "left" | "right" | "home" | "end";
+
+const total = (lane: LaneEntries) => lane.slips + lane.trailing;
+
+export function firstFocus(
+  lanes: readonly LaneEntries[],
+): FocusPosition | null {
+  const withSlips = lanes.findIndex((lane) => lane.slips > 0);
+
+  if (withSlips !== -1) return { lane: withSlips, index: 0 };
+  const withEntries = lanes.findIndex((lane) => total(lane) > 0);
+
+  return withEntries === -1 ? null : { lane: withEntries, index: 0 };
+}
+
+export function moveFocus(
+  lanes: readonly LaneEntries[],
+  from: FocusPosition,
+  key: FocusKey,
+): FocusPosition {
+  const lane = lanes[from.lane];
+
+  if (lane === undefined) return from;
+  const last = total(lane) - 1;
+
+  switch (key) {
+    case "up":
+      return { lane: from.lane, index: Math.max(0, from.index - 1) };
+    case "down":
+      return { lane: from.lane, index: Math.min(last, from.index + 1) };
+    case "home":
+      return { lane: from.lane, index: 0 };
+    case "end":
+      return {
+        lane: from.lane,
+        index: lane.slips > 0 ? lane.slips - 1 : Math.max(0, last),
+      };
+    case "left":
+    case "right": {
+      const step = key === "left" ? -1 : 1;
+
+      for (
+        let index = from.lane + step;
+        index >= 0 && index < lanes.length;
+        index += step
+      ) {
+        const target = lanes[index];
+
+        if (target === undefined || total(target) === 0) continue;
+
+        return {
+          lane: index,
+          index: target.slips > 0 ? Math.min(from.index, target.slips - 1) : 0,
+        };
+      }
+
+      return from;
+    }
+  }
+}
+
+/**
+ * Arrow keys in the single-stage grid. Slips wrap in rows of `columns`; the
+ * lane's trailing controls ("Show 40 more", Connect) follow the last slip.
+ */
+export function moveGridFocus(
+  lane: LaneEntries,
+  index: number,
+  key: FocusKey,
+  columns: number,
+): number {
+  const lastSlip = lane.slips - 1;
+  const last = total(lane) - 1;
+
+  if (lane.slips === 0 || index > lastSlip) {
+    switch (key) {
+      case "up":
+        return Math.max(0, index - 1);
+      case "down":
+        return Math.min(last, index + 1);
+      case "home":
+        return 0;
+      case "end":
+        return Math.max(0, lastSlip);
+      default:
+        return index;
+    }
+  }
+
+  const width = Math.max(1, columns);
+
+  switch (key) {
+    case "left":
+      return Math.max(0, index - 1);
+    case "right":
+      return Math.min(lastSlip, index + 1);
+    case "up":
+      return index - width >= 0 ? index - width : index;
+    case "down": {
+      if (index + width <= lastSlip) return index + width;
+      const lastRowStart = lastSlip - (lastSlip % width);
+
+      if (index < lastRowStart) return lastSlip;
+
+      return lane.trailing > 0 ? lane.slips : index;
+    }
+
+    case "home":
+      return 0;
+    case "end":
+      return lastSlip;
+  }
+}
+
+export function neighbourAfterRemoval(
+  previousIds: readonly string[],
+  removedId: string,
+  present: ReadonlySet<string>,
+): string | null {
+  const at = previousIds.indexOf(removedId);
+
+  if (at === -1) return null;
+
+  for (let index = at + 1; index < previousIds.length; index++) {
+    const id = previousIds[index];
+
+    if (id !== undefined && present.has(id)) return id;
+  }
+
+  for (let index = at - 1; index >= 0; index--) {
+    const id = previousIds[index];
+
+    if (id !== undefined && present.has(id)) return id;
+  }
+
+  return null;
+}
+
+export function initialNarrowStage(
+  lanes: readonly WorkLane[],
+  openKey: string | null,
+  focusedId: string | null,
+): WorkStage | null {
+  const holding = (match: (item: WorkItem) => boolean) =>
+    lanes.find((lane) => lane.items.some(match))?.stage;
+
+  return (
+    (openKey === null ? undefined : holding((item) => item.key === openKey)) ??
+    (focusedId === null
+      ? undefined
+      : holding((item) => item.id === focusedId)) ??
+    lanes.find((lane) => lane.items.length > 0)?.stage ??
+    lanes[0]?.stage ??
+    null
+  );
+}

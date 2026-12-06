@@ -13,6 +13,29 @@ export const WORK_STAGE_LABELS: Record<WorkStage, string> = {
   live: "Live · 7 days",
 };
 
+export const WORK_STAGE_NAMES: Record<WorkStage, string> = {
+  backlog: "Backlog",
+  todo: "To do",
+  in_progress: "In progress",
+  in_review: "In review",
+  merged: "Merged",
+  live: "Live",
+};
+
+export const WORK_STAGE_WINDOWED: ReadonlySet<WorkStage> = new Set([
+  "merged",
+  "live",
+]);
+
+export const WORK_EMPTY_LANE: Record<WorkStage, string> = {
+  backlog: "Nothing parked.",
+  todo: "Nothing queued.",
+  in_progress: "No chats or branches under way.",
+  in_review: "No pull requests waiting.",
+  merged: "Nothing merged in the last 7 days.",
+  live: "Nothing released in the last 7 days.",
+};
+
 export const WORK_VIEW_LABELS: Record<WorkView, string> = {
   all: "All active work",
   needs_review: "Needs my review",
@@ -78,47 +101,106 @@ export const WORK_COPY = {
   projects: "Projects",
   allTasks: "All tasks",
   manage: "Manage",
+  everyonesWork: "Everyone's work",
+  myWork: "My work",
+  reviewsWaiting: "Reviews waiting on me",
   board: "Board",
   list: "List",
   layout: "Layout",
-  filter: "Filter",
+  filters: "Filters",
+  clearFilters: "Clear filters",
   display: "Display",
+  density: "Density",
+  comfortable: "Comfortable",
+  compact: "Compact",
+  search: "Find by title, key or owner",
+  searchLabel: "Find work",
+  openSearch: "Find work",
+  newItem: "New item",
   earlierStages: "Show earlier stages",
   owner: "Owner",
+  noOwner: "No owner",
   priority: "Priority",
+  signal: "Signal",
+  needsMe: "Needs me",
+  failingChecks: "Failing checks",
+  chatRunningFilter: "Chat running",
+  waitingOnRelease: "Waiting on release",
   recentActivity: "Recent activity",
   sort: "Sort",
+  windowNote: "7 days",
+  showMore: "Show 40 more",
+  boardLabel: "Work board",
+  boardKeys:
+    "Use the arrow keys to move between items, Enter to open one and M to move it to another stage.",
+  listKeys:
+    "Use the up and down arrow keys to move between items, Enter to open one and M to move it to another stage.",
+  stages: "Stages",
+  setByDeploys: "Set by deploys",
+  open: "Open",
+  openTaskPage: "Open task page",
+  moveTo: "Move to",
+  followEvidence: "Follow evidence",
+  movedDescription: "Status is now set by hand.",
+  undo: "Undo",
+  backToWork: "Back to Work",
+  loadingWork: "Loading work",
+  loadingItem: "Loading Work item…",
+  emptyScopeTitle: "Nothing in flight",
+  emptyScopeBody:
+    "Work shows up here when a chat starts, a branch appears or a pull request opens.",
+  noMatchTitle: "No items match",
+  loadErrorTitle: "Couldn't load Work",
+  refreshError: "Couldn't refresh Work.",
+  tryAgain: "Try again",
+  githubUnavailable:
+    "GitHub evidence is unavailable, so stages may be out of date.",
   needsYourReview: "Needs your review",
-  emptyTitle: "No active work",
-  emptyBody:
-    "Items with a running chat, an open pull request or a recent merge show here.",
+  reviewRequested: "Review requested",
+  statusUnreadable: "Status unreadable",
+  chatRunningState: "Chat running",
+  waiting: "Waiting",
   noGithubLogin:
     "Omnyo doesn't know your GitHub username yet, so review requests can't be matched to you.",
   noReviews: "No reviews are waiting on you.",
-  truncated: "Showing the first 500 items.",
+  truncated: "Showing the first 500 items. Narrow the scope to see the rest.",
   githubMissing: "GitHub CLI unavailable on the server",
   githubSignedOut: "GitHub CLI is signed out on the server",
   githubHint:
     "Install GitHub CLI on the machine running Omnyo and sign in with gh auth login.",
+  deploySource: "Deploy source",
   connectDeploySource: "Connect a deploy source",
   askOwnerDeploySource: "Ask the workspace owner to connect a deploy source.",
   ghostLive: "Connect a deploy source to see what reached production",
   connect: "Connect",
   noDeploySource: "No deploy source",
-  noDeploySignal: "No deploy signal",
   notReleased: "Not released yet",
-  deployUnavailable: "Deploy status unavailable",
   repositoryNotConnected: "Repository not connected",
   repositoryNotConnectedBody: "This repository isn't connected to Work.",
   memberRepositoryNotConnectedBody:
     "This repository isn't connected to Work. Ask the workspace owner to add it.",
-  chatRunning: "chat running",
   chatUnknown: "Chat status unknown",
-  checks: "checks",
   checksRunning: "Checks running",
   checksFailed: "Checks failed",
   prUnavailable: "PR status unavailable",
-  markedDone: "Marked done",
+};
+
+/** Slip and list-row evidence: running text, so fragments stay lower-case unless they start with a proper token. */
+export const WORK_EVIDENCE_COPY = {
+  chatRunning: "chat running",
+  chatUnknown: "chat status unknown",
+  checksPassing: "checks passing",
+  checksRunning: "checks running",
+  checksFailed: "checks failed",
+  prUnavailable: "PR status unavailable",
+  repositoryNotConnected: "repository not connected",
+  merged: "merged",
+  markedDone: "marked done",
+  noDeploySignal: "no deploy signal",
+  notReleased: "not released yet",
+  deployUnavailable: "deploy status unavailable",
+  live: "live",
+  setByHand: "set by hand",
 };
 
 export const itemsCountLabel = (count: number) =>
@@ -141,10 +223,46 @@ export function noDeploySourceNote(names: string[]): string {
   return `${joined} ${names.length === 1 ? "has" : "have"} no deploy source, so ${names.length === 1 ? "its" : "their"} work stops at Merged.`;
 }
 
-export const topBarTitle = (
-  who: "me" | "everyone",
-  projectName: string | null,
-) => `${who === "me" ? "Me" : "Everyone"} · ${projectName ?? "All projects"}`;
+export function workTitle(view: WorkView, who: "me" | "everyone"): string {
+  if (view === "needs_review") return WORK_COPY.reviewsWaiting;
+
+  return who === "me" ? WORK_COPY.myWork : WORK_COPY.everyonesWork;
+}
+
+export const filteredCountLabel = (shown: number, total: number) =>
+  `${shown} of ${total} ${total === 1 ? "item" : "items"}`;
+
+export const filtersLabel = (active: number) =>
+  active === 0 ? WORK_COPY.filters : `${WORK_COPY.filters}, ${active} active`;
+
+export const removeScopeLabel = (name: string) => `Remove ${name} scope`;
+
+export const movedLabel = (key: string, stage: WorkStage) =>
+  `Moved ${key} to ${WORK_STAGE_NAMES[stage]}`;
+
+export const moveMenuLabel = (key: string) => `Move ${key}`;
+
+/** A rail cell's or tab's name keeps the Merged and Live window even where the note is not shown. */
+export const railCellLabel = (stage: WorkStage, count: number) =>
+  `${WORK_STAGE_LABELS[stage]}, ${itemsCountLabel(count)}`;
+
+export function laneSignalLabel(
+  kind: "needs_you" | "failing" | "unreadable" | "running" | "not_released",
+  count: number,
+): string {
+  switch (kind) {
+    case "needs_you":
+      return `${count} ${count === 1 ? "needs" : "need"} you`;
+    case "failing":
+      return `${count} failing`;
+    case "unreadable":
+      return `${count} unreadable`;
+    case "running":
+      return `${count} running`;
+    case "not_released":
+      return `${count} not released`;
+  }
+}
 
 export const reviewRequestedLabel = (age: string | null) =>
   `Review requested${age ? ` · ${age}` : ""}`;

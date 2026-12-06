@@ -12,6 +12,11 @@ import type {
   WorkSession,
 } from "../../shared/work-contract";
 import { makeWorkSession, PRIYA } from "../../test-fixtures";
+import { deployCheckResultLabel } from "./copy";
+import {
+  WORK_DIALOG_FOCUS_SCOPE_CLASS,
+  WORK_OUTLINE_SOLID_CLASS,
+} from "./focus";
 import {
   DeploySourceCheckResult,
   DeploySourceDialog,
@@ -37,7 +42,7 @@ vi.mock("./data", () => ({
 
 const project: DeploySourceProject = {
   projectId: "project_1",
-  name: "Omnyo",
+  name: "Atlas",
   source: null,
 };
 
@@ -141,6 +146,28 @@ describe("Work deploy source dialog", () => {
     expect(callbacks.saved).not.toHaveBeenCalled();
   });
 
+  it("gives its buttons and the shared close button a solid focus outline", () => {
+    setup({
+      ...project,
+      source: { repo: "example/work", environment: "production" },
+    });
+
+    for (const name of ["Remove deploy source", "Cancel", "Check and save"])
+      expect(
+        screen
+          .getByRole("button", { name })
+          .classList.contains(WORK_OUTLINE_SOLID_CLASS),
+      ).toBe(true);
+
+    const close = screen.getByRole("button", { name: "Close" });
+
+    expect(close.parentElement?.getAttribute("role")).toBe("dialog");
+    expect(
+      close.parentElement?.classList.contains(WORK_DIALOG_FOCUS_SCOPE_CLASS),
+    ).toBe(true);
+    expect(close.matches("[role=dialog] > button")).toBe(true);
+  });
+
   it("removes an existing source without running a deployment check", async () => {
     const callbacks = setup({
       ...project,
@@ -201,5 +228,25 @@ describe("Work deploy source dialog", () => {
     expect(mocks.list).not.toHaveBeenCalled();
     expect(mocks.check).not.toHaveBeenCalled();
     expect(mocks.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("deploy check result copy", () => {
+  it("keeps a just-now deployment result grammatical", () => {
+    expect(
+      deployCheckResultLabel(
+        {
+          ok: true,
+          environments: ["production"],
+          latest: {
+            state: "SUCCESS",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+        "o/r",
+        "production",
+        "just now",
+      ),
+    ).toBe("Found deployments to production. The latest success just now.");
   });
 });

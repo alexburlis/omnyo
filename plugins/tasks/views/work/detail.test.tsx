@@ -88,7 +88,7 @@ describe("Work detail", () => {
     expect(screen.getByText("Review requested · 40m ago")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review PR #2210" }));
     expect(fixture.onReviewPr).toHaveBeenCalledWith(
-      "https://github.com/alexburlis/omnyo/pull/2210",
+      "https://github.com/example/atlas/pull/2210",
     );
   });
 
@@ -117,12 +117,16 @@ describe("Work detail", () => {
     expect(open.hasAttribute("disabled")).toBe(true);
     fireEvent.click(open);
     expect(fixture.onOpenChat).not.toHaveBeenCalled();
-    const restriction = screen.getByLabelText("Only Alex can open this chat");
+
+    const restriction = screen.getByLabelText(
+      "Only Morgan Reyes can open this chat",
+    );
+
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => restriction.focus());
     expect(
       await screen.findByRole("tooltip", {
-        name: "Only Alex can open this chat",
+        name: "Only Morgan Reyes can open this chat",
       }),
     ).toBeTruthy();
   });

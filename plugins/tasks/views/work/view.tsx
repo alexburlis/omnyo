@@ -1,81 +1,43 @@
 import { useState } from "react";
 import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { useNowTick } from "../activity/time";
+import { NewTaskDialog } from "../manage/new-task-dialog";
 import { useWorkSession } from "../../shell/data";
 import { useTasksNavigation, type WorkRoute } from "../../shell/routes";
 import { errorMessage } from "../../shared/errors";
-import type { TaskStatus } from "../../shared/contract";
-import type { WorkItem, WorkStage } from "../../shared/work-contract";
-import { WorkBoard } from "./board";
-import { WORK_COPY, topBarTitle } from "./copy";
+import type {
+  WorkItem,
+  WorkLedger,
+  WorkStage,
+} from "../../shared/work-contract";
+import { WORK_COPY, movedLabel } from "./copy";
 import { useWorkActions, useWorkItem, useWorkItems } from "./data";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
-import { WorkList } from "./list";
+import { moveDecision, movedItem } from "./model";
+import { WorkPage } from "./page";
 import { ProviderNamesContext, useHostProviderNames } from "./people";
-import { WorkTopBar, type WorkFilters, type WorkSort } from "./topbar";
-
-const activeStages: WorkStage[] = [
-  "in_progress",
-  "in_review",
-  "merged",
-  "live",
-];
-
-const earlierStages: WorkStage[] = ["backlog", "todo"];
-
-const SORT_KEY = "tasks:work-sort";
-
-function savedSort(): WorkSort {
-  try {
-    return localStorage.getItem(SORT_KEY) === "recent" ? "recent" : "priority";
-  } catch {
-    return "priority";
-  }
-}
-
-function matchesFilters(item: WorkItem, filters: WorkFilters): boolean {
-  return (
-    (filters.owners.length === 0 ||
-      (item.owner !== null && filters.owners.includes(item.owner.userId))) &&
-    (filters.priorities.length === 0 ||
-      filters.priorities.includes(item.priority))
-  );
-}
-
-function workColumns(route: WorkRoute, items: WorkItem[]) {
-  const stages = route.earlier
-    ? [...earlierStages, ...activeStages]
-    : activeStages;
-
-  const scopedStages =
-    route.view === "backlog"
-      ? earlierStages
-      : route.view === "all" || route.view === "needs_review"
-        ? stages
-        : [route.view];
-
-  return scopedStages.map((stage) => ({
-    stage,
-    items: items.filter((item) => item.stage === stage),
-  }));
-}
-
-async function runAction(action: () => Promise<unknown>): Promise<void> {
-  try {
-    await action();
-  } catch (error) {
-    toast.error(errorMessage(error));
-  }
-}
 
 function successfulTaskMutation(
   result: { ok: true } | { ok: false; error: { message: string } },
 ) {
   if (!result.ok) throw new Error(result.error.message);
+}
+
+type StatusSnapshot = Pick<WorkItem, "stage" | "status" | "statusSource">;
+
+function withItem(
+  ledger: WorkLedger | undefined,
+  id: string,
+  change: (item: WorkItem) => WorkItem,
+): WorkLedger | undefined {
+  if (!ledger) return ledger;
+
+  return {
+    ...ledger,
+    items: ledger.items.map((item) => (item.id === id ? change(item) : item)),
+  };
 }
 
 export function WorkView({ route }: { route: WorkRoute }) {
@@ -85,14 +47,8 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const viewer = useWorkSession();
   const session = viewer.data;
   const now = useNowTick();
-
-  const [filters, setFilters] = useState<WorkFilters>({
-    owners: [],
-    priorities: [],
-  });
-
-  const [sort, setSort] = useState<WorkSort>(savedSort);
   const [deployProjectId, setDeployProjectId] = useState<string | null>(null);
+  const [newItemOpen, setNewItemOpen] = useState(false);
 
   const ledger = useWorkItems({
     who: route.who,
@@ -105,69 +61,48 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const detail = useWorkItem(route.itemKey);
   const itemDetail = detail.data;
   const actions = useWorkActions();
-
-  const scopedSource = ledger.data?.deploySources.find(
-    ({ projectId }) => projectId === route.projectId,
-  );
-
-  const scopedMissing = ledger.data?.projectsWithoutDeploySource.find(
-    ({ projectId }) => projectId === route.projectId,
-  );
-
-  const projectName = route.projectId
-    ? (scopedMissing?.name ??
-      scopedSource?.projectName ??
-      ledger.data?.items[0]?.projectName ??
-      "Project")
-    : null;
-
-  const items = (ledger.data?.items ?? []).filter((item) =>
-    matchesFilters(item, filters),
-  );
-
-  if (sort === "recent") {
-    items.sort(
-      (left, right) =>
-        Number(right.needsReview !== null) -
-          Number(left.needsReview !== null) ||
-        (right.stageAt ?? right.updatedAt).localeCompare(
-          left.stageAt ?? left.updatedAt,
-        ),
-    );
-  }
-
-  const columns = workColumns(route, items);
-
-  const select = (itemKey: string | null) =>
-    navigation.go({ ...route, itemKey });
-
+  const data = ledger.data;
   const canConnect = session?.capabilities.configureDeploySources === true;
-  const noSources = ledger.data?.projectsWithoutDeploySource ?? [];
+  const noSources = data?.projectsWithoutDeploySource ?? [];
 
-  const connect = () =>
-    setDeployProjectId(route.projectId ?? noSources[0]?.projectId ?? null);
+  const scopedItem = data?.items.find(
+    ({ projectId }) => projectId === route.projectId,
+  );
+
+  const scopeProject =
+    route.projectId === null
+      ? null
+      : {
+          name:
+            noSources.find(({ projectId }) => projectId === route.projectId)
+              ?.name ??
+            data?.deploySources.find(
+              ({ projectId }) => projectId === route.projectId,
+            )?.projectName ??
+            scopedItem?.projectName ??
+            "",
+          color: scopedItem?.projectColor ?? null,
+        };
 
   const selectedMissing = noSources.find(
     ({ projectId }) => projectId === deployProjectId,
   );
 
-  const selectedSource = ledger.data?.deploySources.find(
+  const selectedSource = data?.deploySources.find(
     ({ projectId }) => projectId === deployProjectId,
   );
 
-  const selectedProjectName =
-    selectedMissing?.name ??
-    selectedSource?.projectName ??
-    ledger.data?.items.find(({ projectId }) => projectId === deployProjectId)
-      ?.projectName ??
-    "Work project";
-
-  const project =
+  const deployProject =
     deployProjectId === null
       ? null
       : {
           projectId: deployProjectId,
-          name: selectedProjectName,
+          name:
+            selectedMissing?.name ??
+            selectedSource?.projectName ??
+            data?.items.find(({ projectId }) => projectId === deployProjectId)
+              ?.projectName ??
+            "Work project",
           source: selectedSource
             ? {
                 repo: selectedSource.repo,
@@ -176,20 +111,105 @@ export function WorkView({ route }: { route: WorkRoute }) {
             : null,
         };
 
-  const move = (item: WorkItem, status: TaskStatus) => {
-    void runAction(async () => {
-      successfulTaskMutation(await actions.setStatus(item.id, status));
+  /** Puts `value` back while the item still shows `shown`, so a failed write cannot undo a newer one. */
+  const restore = (id: string, shown: StatusSnapshot, value: StatusSnapshot) =>
+    ledger.mutate((current) =>
+      withItem(current, id, (item) =>
+        item.stage === shown.stage && item.status === shown.status
+          ? { ...item, ...value }
+          : item,
+      ),
+    );
+
+  const writeStatus = async (
+    item: WorkItem,
+    moved: StatusSnapshot,
+    previous: StatusSnapshot,
+  ) => {
+    ledger.beginMutation();
+    ledger.mutate((current) =>
+      withItem(current, item.id, (entry) => ({ ...entry, ...moved })),
+    );
+
+    try {
+      successfulTaskMutation(await actions.setStatus(item.id, moved.status));
+
+      return true;
+    } catch (error) {
+      restore(item.id, moved, previous);
+      toast.error(errorMessage(error));
+
+      return false;
+    } finally {
+      ledger.endMutation();
       ledger.refresh();
+    }
+  };
+
+  const undo = async (
+    item: WorkItem,
+    moved: StatusSnapshot,
+    previous: StatusSnapshot,
+  ) => {
+    ledger.beginMutation();
+    ledger.mutate((current) =>
+      withItem(current, item.id, (entry) => ({ ...entry, ...previous })),
+    );
+    let statusWritten = false;
+
+    try {
+      successfulTaskMutation(await actions.setStatus(item.id, previous.status));
+      statusWritten = true;
+
+      if (previous.statusSource === "derived")
+        await actions.followEvidence(item.id);
+    } catch (error) {
+      if (!statusWritten) restore(item.id, previous, moved);
+      toast.error(errorMessage(error));
+    } finally {
+      ledger.endMutation();
+      ledger.refresh();
+    }
+  };
+
+  const move = (item: WorkItem, stage: WorkStage) => {
+    const decision = moveDecision(item, stage);
+
+    if (decision.kind !== "move") return;
+
+    const previous: StatusSnapshot = {
+      stage: item.stage,
+      status: item.status,
+      statusSource: item.statusSource,
+    };
+
+    const {
+      stage: movedStage,
+      status,
+      statusSource,
+    } = movedItem(item, stage, decision.status);
+
+    const moved: StatusSnapshot = { stage: movedStage, status, statusSource };
+
+    void writeStatus(item, moved, previous).then((written) => {
+      if (!written) return;
+      toast(movedLabel(item.key, stage), {
+        description: WORK_COPY.movedDescription,
+        action: {
+          label: WORK_COPY.undo,
+          onClick: () => void undo(item, moved, previous),
+        },
+      });
     });
   };
 
-  const changeSort = (value: WorkSort) => {
-    setSort(value);
-
+  const run = async (action: () => Promise<unknown>) => {
     try {
-      localStorage.setItem(SORT_KEY, value);
-    } catch {
-      return;
+      await action();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      ledger.refresh();
     }
   };
 
@@ -199,183 +219,97 @@ export function WorkView({ route }: { route: WorkRoute }) {
     ledger.refresh();
   };
 
+  const connect = () =>
+    setDeployProjectId(route.projectId ?? noSources[0]?.projectId ?? null);
+
+  const inspector = (close: () => void) =>
+    detail.error || viewer.error ? (
+      <p className="p-4 text-sm" role="alert">
+        {detail.error ?? viewer.error}
+      </p>
+    ) : itemDetail && session ? (
+      <WorkDetail
+        key={itemDetail.key}
+        detail={itemDetail}
+        session={session}
+        now={now}
+        onClose={close}
+        onOpenTaskPage={() =>
+          navigation.go({ kind: "task", taskKey: itemDetail.key })
+        }
+        onOpenChat={(threadId) => navigate.toThread(threadId)}
+        onOwnerChange={(userId) =>
+          changeItem(async () => {
+            successfulTaskMutation(
+              await actions.setOwner(itemDetail.id, userId),
+            );
+          })
+        }
+        onFollowEvidence={() =>
+          changeItem(() => actions.followEvidence(itemDetail.id))
+        }
+        onReviewPr={(url) => navigate.openUrl(url)}
+        onLinkPullRequest={(url) =>
+          changeItem(() => actions.linkPullRequest(itemDetail.id, url))
+        }
+        onUnlinkPullRequest={(repo, number) =>
+          changeItem(() =>
+            actions.unlinkPullRequest(itemDetail.id, repo, number),
+          )
+        }
+        onRefresh={() => changeItem(() => actions.refresh(itemDetail.id))}
+        onApproveRepository={(repo) =>
+          changeItem(() => actions.approveWorkRepository(repo))
+        }
+      />
+    ) : (
+      <p className="p-4 text-xs text-muted-foreground" role="status">
+        {WORK_COPY.loadingItem}
+      </p>
+    );
+
   return (
     <ProviderNamesContext.Provider value={providerNames}>
-      <section className="@container flex h-full min-h-0 flex-col bg-background">
-        <WorkTopBar
-          title={topBarTitle(route.who, projectName)}
-          layout={route.layout}
-          onLayoutChange={(layout) => navigation.go({ ...route, layout })}
-          earlier={route.earlier}
-          onEarlierChange={(earlier) => navigation.go({ ...route, earlier })}
-          itemCount={items.length}
-          filters={filters}
-          onFiltersChange={setFilters}
-          sort={sort}
-          onSortChange={changeSort}
-          members={session?.members ?? []}
+      <WorkPage
+        route={route}
+        onRouteChange={(next) => navigation.go(next)}
+        session={session}
+        ledger={ledger}
+        scopeProject={scopeProject}
+        now={now}
+        actions={{
+          onOpenTaskPage: (item) =>
+            navigation.go({ kind: "task", taskKey: item.key }),
+          onMove: move,
+          onFollowEvidence: (item) =>
+            void run(() => actions.followEvidence(item.id)),
+          onNewItem: () => setNewItemOpen(true),
+          onConnectDeploySource: connect,
+          onOpenDeploySource: connect,
+        }}
+        renderInspector={inspector}
+      />
+      <NewTaskDialog
+        open={newItemOpen}
+        onOpenChange={setNewItemOpen}
+        projectId={route.projectId}
+      />
+      {deployProject && canConnect ? (
+        <DeploySourceDialog
+          open
+          project={deployProject}
+          suggestedRepo={
+            selectedMissing?.suggestedRepo ?? selectedSource?.repo ?? null
+          }
+          onOpenChange={(open) => {
+            if (!open) setDeployProjectId(null);
+          }}
+          onSaved={() => {
+            ledger.refresh();
+            setDeployProjectId(null);
+          }}
         />
-        {ledger.data?.truncated ? (
-          <p className="px-4 py-1 text-xs text-muted-foreground">
-            {WORK_COPY.truncated}
-          </p>
-        ) : null}
-        {canConnect && scopedSource ? (
-          <div className="flex justify-end px-4 py-1">
-            <Button size="xs" variant="ghost" onClick={connect}>
-              Deploy source
-            </Button>
-          </div>
-        ) : null}
-        <div className="flex min-h-0 flex-1">
-          <div
-            className={cn(
-              "min-w-0 flex-1 overflow-auto",
-              route.itemKey && "hidden @[1040px]:block",
-            )}
-          >
-            {ledger.error ? (
-              <div className="p-4 text-sm" role="alert">
-                {ledger.error}{" "}
-                <Button size="xs" variant="outline" onClick={ledger.refresh}>
-                  Try again
-                </Button>
-              </div>
-            ) : ledger.data === undefined ? (
-              <p className="p-4 text-xs text-muted-foreground" role="status">
-                Loading Work…
-              </p>
-            ) : (
-              <>
-                {items.length === 0 ? (
-                  <div
-                    className={cn(
-                      "mx-4 mt-3 rounded-lg border border-border-hairline p-3 text-sm",
-                      route.view === "needs_review" &&
-                        session?.currentUser.githubLogin === null &&
-                        "md:hidden",
-                    )}
-                  >
-                    {route.view === "needs_review" ? (
-                      <p>
-                        {session?.currentUser.githubLogin === null
-                          ? WORK_COPY.noGithubLogin
-                          : WORK_COPY.noReviews}
-                      </p>
-                    ) : (
-                      <>
-                        <div className="font-medium">
-                          {WORK_COPY.emptyTitle}
-                        </div>
-                        <p className="text-muted-foreground">
-                          {WORK_COPY.emptyBody}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                ) : null}
-                {route.layout === "board" ? (
-                  <WorkBoard
-                    columns={columns}
-                    now={now}
-                    selectedKey={route.itemKey}
-                    onSelect={select}
-                    onMove={move}
-                    canConnectDeploySource={canConnect}
-                    onConnectDeploySource={connect}
-                    deploySourceCount={ledger.data.deploySources.length}
-                    projectsWithoutDeploySource={noSources}
-                    projectWithoutDeploySource={scopedMissing !== undefined}
-                  />
-                ) : (
-                  <WorkList
-                    groups={columns}
-                    now={now}
-                    selectedKey={route.itemKey}
-                    onSelect={select}
-                  />
-                )}
-              </>
-            )}
-          </div>
-          {route.itemKey ? (
-            <aside className="min-w-0 flex-1 overflow-y-auto border-l border-border-hairline @[1040px]:w-[404px] @[1040px]:flex-none">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => select(null)}
-                className="m-2 @[1040px]:hidden"
-              >
-                Back to Work
-              </Button>
-              {detail.error || viewer.error ? (
-                <p className="p-4 text-sm" role="alert">
-                  {detail.error ?? viewer.error}
-                </p>
-              ) : itemDetail && session ? (
-                <WorkDetail
-                  key={itemDetail.key}
-                  detail={itemDetail}
-                  session={session}
-                  now={now}
-                  onClose={() => select(null)}
-                  onOpenTaskPage={() =>
-                    navigation.go({ kind: "task", taskKey: itemDetail.key })
-                  }
-                  onOpenChat={(threadId) => navigate.toThread(threadId)}
-                  onOwnerChange={(userId) =>
-                    changeItem(async () => {
-                      successfulTaskMutation(
-                        await actions.setOwner(itemDetail.id, userId),
-                      );
-                    })
-                  }
-                  onFollowEvidence={() =>
-                    changeItem(() => actions.followEvidence(itemDetail.id))
-                  }
-                  onReviewPr={(url) => navigate.openUrl(url)}
-                  onLinkPullRequest={(url) =>
-                    changeItem(() =>
-                      actions.linkPullRequest(itemDetail.id, url),
-                    )
-                  }
-                  onUnlinkPullRequest={(repo, number) =>
-                    changeItem(() =>
-                      actions.unlinkPullRequest(itemDetail.id, repo, number),
-                    )
-                  }
-                  onRefresh={() =>
-                    changeItem(() => actions.refresh(itemDetail.id))
-                  }
-                  onApproveRepository={(repo) =>
-                    changeItem(() => actions.approveWorkRepository(repo))
-                  }
-                />
-              ) : (
-                <p className="p-4 text-xs text-muted-foreground" role="status">
-                  Loading Work item…
-                </p>
-              )}
-            </aside>
-          ) : null}
-        </div>
-        {project && canConnect ? (
-          <DeploySourceDialog
-            open
-            project={project}
-            suggestedRepo={
-              selectedMissing?.suggestedRepo ?? selectedSource?.repo ?? null
-            }
-            onOpenChange={(open) => {
-              if (!open) setDeployProjectId(null);
-            }}
-            onSaved={() => {
-              ledger.refresh();
-              setDeployProjectId(null);
-            }}
-          />
-        ) : null}
-      </section>
+      ) : null}
     </ProviderNamesContext.Provider>
   );
 }
