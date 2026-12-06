@@ -7,6 +7,11 @@ import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 
 const app = await loadPluginApp(() => import("../../app.js"));
 
+let frames = 0;
+
+const settle = (ms: number) =>
+  new Promise((resolve) => window.setTimeout(resolve, ms));
+
 const emptyCallbackSdk = {
   experimental_attention: {
     snapshot: async () => ({ questions: [], callbacks: [] }),
@@ -23,9 +28,11 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-    window.setTimeout(() => callback(performance.now()), 0),
-  );
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames += 1;
+
+    return window.setTimeout(() => callback(performance.now()), 0);
+  });
   vi.stubGlobal("cancelAnimationFrame", (id: number) =>
     window.clearTimeout(id),
   );
@@ -512,10 +519,12 @@ it("offers a chip that opens a linked chat scrolled out of the list", async () =
     expect(chip?.getAttribute("aria-label")).toBe(
       "Open target, linked by a callback",
     );
-    expect(beadIds()).toEqual(["waiting"]);
+    expect(beadIds().sort()).toEqual(["target", "waiting"]);
     expect(
-      document.querySelector(".needs-you-links-layer .nyl-spine"),
-    ).not.toBeNull();
+      document
+        .querySelector(".needs-you-links-layer .nyl-spine")
+        ?.getAttribute("d"),
+    ).toBe("M 8.5 -100 L 8.5 20");
 
     chip?.click();
     expect(slot.navigateCalls).toContainEqual({
@@ -529,6 +538,43 @@ it("offers a chip that opens a linked chat scrolled out of the list", async () =
   }
 
   expect(document.querySelector(".needs-you-link-edge")).toBeNull();
+});
+
+it("draws the connector inside the scrolled list and leaves it alone on scroll", async () => {
+  const fixture = chainSidebar();
+  const slot = renderChain("waiting");
+
+  try {
+    await waitFor(() =>
+      expect(
+        document.querySelector(".needs-you-links-layer .nyl-spine"),
+      ).not.toBeNull(),
+    );
+    const host = fixture.root.firstElementChild;
+    expect(host?.classList.contains("needs-you-links-host")).toBe(true);
+    expect(host?.querySelector(".needs-you-links-layer")).not.toBeNull();
+    expect(
+      document.body.querySelector(":scope > .needs-you-links-layer"),
+    ).toBeNull();
+    const spine = document.querySelector(".needs-you-links-layer .nyl-spine");
+
+    await settle(30);
+    const idle = frames;
+    await settle(60);
+    expect(frames).toBe(idle);
+
+    fireEvent.scroll(fixture.root);
+    await settle(30);
+    expect(document.querySelector(".needs-you-links-layer .nyl-spine")).toBe(
+      spine,
+    );
+    expect(spine?.isConnected).toBe(true);
+  } finally {
+    slot.unmount();
+    fixture.restore();
+  }
+
+  expect(fixture.root.querySelector(".needs-you-links-host")).toBeNull();
 });
 
 it.each([false, true])(

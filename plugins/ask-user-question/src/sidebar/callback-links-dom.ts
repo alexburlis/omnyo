@@ -45,6 +45,8 @@ const ATTR_RELATED = "data-needs-you-link-related";
 
 const ATTR_FOCUS = "data-needs-you-link-focus";
 
+const HOST_CLASS = "needs-you-links-host";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const CARD_WIDTH = 272;
@@ -119,14 +121,23 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   100% { stroke-dashoffset: -100; opacity: 0; }
 }
 
-.needs-you-links-layer {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
+.needs-you-links-host {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 0;
+  margin-top: 0;
+  padding: 0;
   pointer-events: none;
-  z-index: 40;
+}
+.needs-you-links-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
   overflow: visible;
+  pointer-events: none;
   animation: needs-you-link-in 140ms ease-out;
 }
 .needs-you-links-layer .nyl-spine {
@@ -150,13 +161,6 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
 }
 .needs-you-links-layer .nyl-pulse.settle { animation-iteration-count: ${ACTIVE_PULSES}; }
 .needs-you-links-layer .nyl-bead { fill: var(--needs-you-tone); }
-.needs-you-links-layer .nyl-tip {
-  fill: none;
-  stroke: var(--needs-you-tone);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 
 .needs-you-link-edges {
   position: fixed;
@@ -332,6 +336,20 @@ type NodePoint = {
   row: DOMRect | null;
 };
 
+type SpineSpec = {
+  d: string;
+  tone: Tone;
+  blocked: boolean;
+};
+
+type BeadSpec = {
+  id: string;
+  tone: Tone;
+  x: number;
+  y: number;
+  height: number;
+};
+
 type RootIndex = {
   rows: Map<string, Element>;
   placeholders: Map<string, Element>;
@@ -434,6 +452,23 @@ export function roundedPath(
   return `${path} L ${last[0]} ${last[1]}`;
 }
 
+/** The decorator's own connector redraws must not wake it again. */
+function isOwnMutation(record: MutationRecord): boolean {
+  if (
+    record.target instanceof Element &&
+    record.target.closest(`.${HOST_CLASS}`) !== null
+  )
+    return true;
+  const nodes = [...record.addedNodes, ...record.removedNodes];
+
+  return (
+    nodes.length > 0 &&
+    nodes.every(
+      (node) => node instanceof Element && node.classList.contains(HOST_CLASS),
+    )
+  );
+}
+
 export class CallbackLinksDecorator {
   private data: LinkData | null = null;
   private activeId: string | null = null;
@@ -442,7 +477,13 @@ export class CallbackLinksDecorator {
   private rowObserver: MutationObserver | null = null;
   private shellObserver: MutationObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  /**
+   * The connector lives inside the scrolled list, so it moves with the rows
+   * on the compositor instead of being redrawn a frame after each scroll.
+   */
+  private host: HTMLDivElement | null = null;
   private layer: SVGSVGElement | null = null;
+  private drawn: string | null = null;
   private card: HTMLDivElement | null = null;
   private edges: HTMLDivElement | null = null;
   private readonly chips = new Map<Edge, HTMLButtonElement>();
@@ -497,7 +538,9 @@ export class CallbackLinksDecorator {
   start(): void {
     try {
       this.injectStyle();
-      this.rowObserver = new MutationObserver(() => this.schedule());
+      this.rowObserver = new MutationObserver((records) => {
+        if (records.some((record) => !isOwnMutation(record))) this.schedule();
+      });
       this.shellObserver = new MutationObserver(() => {
         if (
           this.roots.length > 0 &&
@@ -618,8 +661,10 @@ export class CallbackLinksDecorator {
       document.documentElement.removeAttribute(ATTR_FOCUS);
     }
 
-    this.layer?.remove();
+    this.host?.remove();
+    this.host = null;
     this.layer = null;
+    this.drawn = null;
     this.hideCard();
     this.hideEdges();
     this.pulse = null;
@@ -691,20 +736,11 @@ export class CallbackLinksDecorator {
     const points = this.locate(trace, focus.view, focus.index);
     const spineX = this.spineX(points, focus.view);
 
-    let chipped = new Map<string, number>();
-
     if (mode === "active")
-      chipped = this.showEdges(
-        data,
-        trace,
-        subject,
-        focus.view,
-        points,
-        spineX,
-      );
+      this.showEdges(data, trace, subject, focus.view, points, spineX);
     else this.hideEdges();
 
-    this.draw(trace, subject, mode, focus.view, points, spineX, chipped);
+    this.draw(trace, subject, mode, focus.view.root, points, spineX);
 
     if (hovered === null) this.hideCard();
     else
@@ -860,71 +896,53 @@ export class CallbackLinksDecorator {
       ? view.left + 6 + SPINE_X
       : rowOf(first).getBoundingClientRect().left + SPINE_X;
   }
-  private ensureLayer(): SVGSVGElement {
-    if (this.layer?.isConnected) return this.layer;
+  private ensureLayer(root: Element): {
+    host: HTMLDivElement;
+    layer: SVGSVGElement;
+  } {
+    let { host, layer } = this;
 
-    const layer = svg("svg", {
-      class: "needs-you-links-layer",
-      "aria-hidden": "true",
-    });
+    if (host === null || layer === null || host.parentElement !== root) {
+      host?.remove();
+      host = document.createElement("div");
+      host.className = HOST_CLASS;
+      host.setAttribute("aria-hidden", "true");
+      layer = svg("svg", { class: "needs-you-links-layer" });
+      host.appendChild(layer);
+      root.insertBefore(host, root.firstChild);
+      this.host = host;
+      this.layer = layer;
+      this.drawn = null;
+    }
 
-    document.body.appendChild(layer);
-    this.layer = layer;
+    const style = getComputedStyle(root);
 
-    return layer;
+    const gap = /flex|grid/u.test(style.display)
+      ? Number.parseFloat(style.rowGap) || 0
+      : 0;
+
+    // INVARIANT: a flex or grid list adds its gap after the host; cancelling it keeps every row in place.
+    const margin = gap === 0 ? "" : `${-gap}px`;
+
+    if (host.style.marginBottom !== margin) host.style.marginBottom = margin;
+
+    return { host, layer };
   }
   private draw(
     trace: LinkTrace,
     subject: string,
     mode: LinkMode,
-    view: Viewport,
+    root: Element,
     points: Map<string, NodePoint>,
     spineX: number,
-    chipped: ReadonlyMap<string, number>,
   ): void {
-    const layer = this.ensureLayer();
-    const clip = svg("clipPath", { id: "needs-you-links-clip" });
-    clip.appendChild(
-      svg("rect", {
-        x: view.left - 2,
-        y: view.top,
-        width: view.right - view.left + 4,
-        height: view.bottom - view.top,
-      }),
-    );
-
-    const spines = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
-    const pulses = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
-    const beads = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
-    const tips = svg("g", {});
-    const now = performance.now();
-    const key = `${mode}:${subject}`;
-
-    if (this.pulse?.key !== key) this.pulse = { key, start: now };
-    const delay = `animation-delay: ${-(now - this.pulse.start)}ms`;
-    const tipped = new Set<string>();
-
-    const endpoint = (id: string, point: NodePoint): number => {
-      if (point.placement === "visible") return point.y;
-      const chip = chipped.get(id);
-
-      if (chip !== undefined) return chip;
-      const y = point.placement === "above" ? view.top + 3 : view.bottom - 3;
-
-      if (!tipped.has(id)) {
-        tipped.add(id);
-        const direction = point.placement === "above" ? -1 : 1;
-        tips.appendChild(
-          svg("path", {
-            class: "nyl-tip",
-            "data-tone": "live",
-            d: `M ${spineX - 3.5} ${y - 2 * direction} l 3.5 ${3.5 * direction} l 3.5 ${-3.5 * direction}`,
-          }),
-        );
-      }
-
-      return y;
-    };
+    const { host, layer } = this.ensureLayer(root);
+    const origin = host.getBoundingClientRect();
+    const x = (value: number) => Math.round((value - origin.left) * 2) / 2;
+    const y = (value: number) => Math.round((value - origin.top) * 2) / 2;
+    const rail = x(spineX);
+    const spines: SpineSpec[] = [];
+    const beads: BeadSpec[] = [];
 
     for (const edge of trace.edges) {
       const from = points.get(edge.source);
@@ -933,35 +951,69 @@ export class CallbackLinksDecorator {
       if (from === undefined || to === undefined) continue;
 
       if (from.placement === "hidden" || to.placement === "hidden") continue;
-
-      if (from.placement !== "visible" && from.placement === to.placement)
-        continue;
-
-      const y1 = endpoint(edge.source, from);
-      const y2 = endpoint(edge.consumer, to);
+      const y1 = y(from.y);
+      const y2 = y(to.y);
 
       const d = roundedPath(
         [
-          [Number.isNaN(from.x) ? spineX : from.x, y1],
-          [spineX, y1],
-          [spineX, y2],
-          [Number.isNaN(to.x) ? spineX : to.x, y2],
+          [Number.isNaN(from.x) ? rail : x(from.x), y1],
+          [rail, y1],
+          [rail, y2],
+          [Number.isNaN(to.x) ? rail : x(to.x), y2],
         ],
         4,
       );
 
-      if (d === "") continue;
-      const tone = toneOf(edge.sourceState);
-      spines.appendChild(
+      if (d !== "")
+        spines.push({
+          d,
+          tone: toneOf(edge.sourceState),
+          blocked: edge.blocked,
+        });
+    }
+
+    const owes = new Map<string, Tone>();
+
+    for (const edge of trace.edges)
+      owes.set(edge.source, toneOf(edge.sourceState));
+
+    for (const [id, point] of points) {
+      if (point.row === null) continue;
+      const { row } = point;
+      const inset = Math.min(BEAD_INSET_Y, Math.max(2, row.height / 2 - 4));
+      beads.push({
+        id,
+        tone: owes.get(id) ?? "live",
+        x: x(row.left + BEAD_INSET_X),
+        y: y(row.top + inset),
+        height: Math.max(4, Math.round(row.height - inset * 2)),
+      });
+    }
+
+    const signature = JSON.stringify([mode, subject, spines, beads]);
+
+    if (signature === this.drawn) return;
+    this.drawn = signature;
+    const now = performance.now();
+    const key = `${mode}:${subject}`;
+
+    if (this.pulse?.key !== key) this.pulse = { key, start: now };
+    const delay = `animation-delay: ${-(now - this.pulse.start)}ms`;
+    const spineGroup = svg("g", {});
+    const pulseGroup = svg("g", {});
+    const beadGroup = svg("g", {});
+
+    for (const { d, tone, blocked } of spines) {
+      spineGroup.appendChild(
         svg("path", {
-          class: edge.blocked ? "nyl-spine blocked" : "nyl-spine",
+          class: blocked ? "nyl-spine blocked" : "nyl-spine",
           "data-tone": tone,
           d,
         }),
       );
 
-      if (!edge.blocked)
-        pulses.appendChild(
+      if (!blocked)
+        pulseGroup.appendChild(
           svg("path", {
             class: mode === "active" ? "nyl-pulse settle" : "nyl-pulse",
             "data-tone": tone,
@@ -972,37 +1024,23 @@ export class CallbackLinksDecorator {
         );
     }
 
-    const owes = new Map<string, Tone>();
-
-    for (const edge of trace.edges)
-      owes.set(edge.source, toneOf(edge.sourceState));
-
-    for (const [id, point] of points) {
-      if (point.row === null || point.placement !== "visible") continue;
-      const { row } = point;
-      const inset = Math.min(BEAD_INSET_Y, Math.max(2, row.height / 2 - 4));
-      beads.appendChild(
+    for (const bead of beads)
+      beadGroup.appendChild(
         svg("rect", {
           class: "nyl-bead",
-          "data-tone": owes.get(id) ?? "live",
-          "data-thread-id": id,
-          x: row.left + BEAD_INSET_X,
-          y: row.top + inset,
+          "data-tone": bead.tone,
+          "data-thread-id": bead.id,
+          x: bead.x,
+          y: bead.y,
           width: BEAD_WIDTH,
-          height: Math.max(4, row.height - inset * 2),
+          height: bead.height,
           rx: BEAD_WIDTH / 2,
         }),
       );
-    }
 
-    const defs = svg("defs", {});
-    defs.appendChild(clip);
-    layer.replaceChildren(defs, spines, pulses, beads, tips);
+    layer.replaceChildren(spineGroup, pulseGroup, beadGroup);
   }
-  /**
-   * Linked chats outside the visible list get one chip per edge of the list.
-   * Returns the y each chipped chat's spine should end at.
-   */
+  /** Linked chats outside the visible list get one chip per edge of the list. */
   private showEdges(
     data: LinkData,
     trace: LinkTrace,
@@ -1010,7 +1048,7 @@ export class CallbackLinksDecorator {
     view: Viewport,
     points: Map<string, NodePoint>,
     spineX: number,
-  ): Map<string, number> {
+  ): void {
     const groups: Record<Edge, string[]> = { above: [], below: [], hidden: [] };
 
     for (const [id, point] of points) {
@@ -1022,7 +1060,6 @@ export class CallbackLinksDecorator {
     groups.above.sort((a, b) => y(b) - y(a));
     groups.below.sort((a, b) => y(a) - y(b));
 
-    const chipped = new Map<string, number>();
     const left = Math.max(view.left + 2, spineX - 7);
     const maxWidth = Math.max(80, view.right - left - 8);
     let bottomOffset = CHIP_GAP;
@@ -1064,9 +1101,6 @@ export class CallbackLinksDecorator {
       chip.style.left = `${left}px`;
       chip.style.top = `${top}px`;
       chip.style.maxWidth = `${maxWidth}px`;
-
-      if (edge !== "hidden")
-        for (const id of ids) chipped.set(id, top + CHIP_HEIGHT / 2);
     }
 
     for (const [edge, chip] of this.chips) {
@@ -1076,8 +1110,6 @@ export class CallbackLinksDecorator {
     }
 
     if (this.chips.size === 0) this.hideEdges();
-
-    return chipped;
   }
   private ensureChip(edge: Edge): HTMLButtonElement {
     const existing = this.chips.get(edge);
