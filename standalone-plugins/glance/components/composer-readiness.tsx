@@ -26,7 +26,7 @@ function ReadinessBadge({ threadId }: { threadId: string }) {
   return (
     <ArchiveRow
       thread={thread}
-      className="order-first my-1.5 w-full"
+      className="mb-2 w-full"
       summary={work?.assessment.recap ?? serverView?.recap ?? undefined}
       reason={work?.primary.label === "ready-to-archive" ? work.primary.reason.text : undefined}
     />

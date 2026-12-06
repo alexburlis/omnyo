@@ -65,6 +65,34 @@ describe("composer banner placement", () => {
   });
 });
 
+describe("composer action placement", () => {
+  it("keeps status placement and rejects unknown placements per action", () => {
+    const component = () => null;
+    const onRejected = vi.fn();
+
+    const registration = collectComposerCustomization(
+      {
+        id: "actions",
+        actions: [
+          { id: "status", experimental_placement: "status", component },
+          { id: "unknown", experimental_placement: "start", component },
+          { id: "default", component },
+        ],
+      },
+      new Set(),
+      onRejected,
+    );
+
+    expect(registration?.actions).toEqual([
+      { id: "status", experimental_placement: "status", component },
+      { id: "default", component },
+    ]);
+    expect(onRejected.mock.calls.flat()).toEqual([
+      expect.stringContaining('"experimental_placement" must be "status"'),
+    ]);
+  });
+});
+
 describe("composer popup registration", () => {
   it("isolates malformed and duplicate popups across customizations while retaining valid contributions", () => {
     const component = () => null;

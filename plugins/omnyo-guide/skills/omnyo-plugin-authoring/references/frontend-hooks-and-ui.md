@@ -207,6 +207,12 @@ sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
   before native voice/submit and are unavailable in compact layout; banners
   render above the composer. A banner's `chrome` is `"card"` by default or
   `"bare"`.
+- An action with `experimental_placement: "status"` is a passive status chip
+  (changed files, a running server), not a button. The host shows it first and
+  always inline: it does not count toward the three-plugin inline limit and
+  never moves into the overflow menu. Render nothing while there is no status.
+  Prefer it to a banner for one-line status, which would cost a row above the
+  editor. Experimental: see `docs/api_to_audit.md`.
 - `plusMenu` rows (the `+` menu) and `sendMenu` rows (the menu beside the send
   button, shown only while the composer can submit) are host-rendered so
   keyboard navigation, focus restoration, and mobile layout remain correct.

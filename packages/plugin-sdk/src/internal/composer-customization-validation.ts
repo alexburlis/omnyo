@@ -319,9 +319,18 @@ function parseRegions(
     NonNullable<ComposerCustomization["actions"]>[number]
   >(`${kind}.actions`, registration.actions, onRejected, (entryKind, value) => {
     const entry = value as Record<string, unknown> | null;
+    const id = requireSlotId(entryKind, entry?.id);
+    const placement = entry?.experimental_placement;
+
+    if (placement !== undefined && placement !== "status") {
+      throw new Error(
+        `${entryKind}: "experimental_placement" must be "status" when set`,
+      );
+    }
 
     return {
-      id: requireSlotId(entryKind, entry?.id),
+      id,
+      ...(placement !== undefined ? { experimental_placement: placement } : {}),
       component: requireComponent(entryKind, entry?.component),
     };
   });

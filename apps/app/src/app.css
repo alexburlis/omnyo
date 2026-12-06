@@ -1086,7 +1086,6 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
-  border-bottom: 1px solid var(--border-hairline);
   border-radius: 20px 20px 0 0;
   background: transparent;
 }
@@ -1115,8 +1114,28 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
-  border-bottom-width: 0;
   border-radius: 16px;
+}
+
+[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
+  [data-git-changes-tray] {
+  border-bottom-width: 0;
+}
+
+[data-promptbox-shell]:has([data-queue-attached])
+  [data-follow-up-composer]:not([hidden])
+  [data-promptbox],
+[data-promptbox-shell]:has([data-queue-attached])
+  [data-follow-up-composer-anchor]:has(
+    > [data-follow-up-composer]:not([hidden])
+  ),
+[data-promptbox-shell]:has([data-queue-attached])
+  [data-follow-up-composer-anchor]:has(
+    > [data-follow-up-composer]:not([hidden])
+  )
+  > [data-composer-banner-attached] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 /* Files dragged over a drop target: the same tint as the split drop overlay. */

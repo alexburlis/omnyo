@@ -86,8 +86,22 @@ const PluginComposerActionList = memo(function PluginComposerActionList({
 }) {
   const usageCounts = usePluginComposerActionUsage();
 
+  const statusActions = useMemo(
+    () =>
+      actions.filter(
+        ({ action }) => action.experimental_placement === "status",
+      ),
+    [actions],
+  );
+
   const orderedGroups = useMemo(
-    () => orderActionGroups(actions, usageCounts),
+    () =>
+      orderActionGroups(
+        actions.filter(
+          ({ action }) => action.experimental_placement !== "status",
+        ),
+        usageCounts,
+      ),
     [actions, usageCounts],
   );
 
@@ -116,6 +130,23 @@ const PluginComposerActionList = memo(function PluginComposerActionList({
 
   return (
     <>
+      {statusActions.map(({ key, pluginId, customizationId, action }) => (
+        <div
+          key={`${key}/${scopeKey}`}
+          data-plugin-composer-status=""
+          data-plugin-composer-action-plugin={pluginId}
+          className="flex h-8 max-w-full min-w-0 shrink-0 items-center has-[>[data-omnyo-plugin-root]:empty]:hidden"
+        >
+          <PluginSlotMount
+            pluginId={pluginId}
+            slotKind="composerAction"
+            slotId={`${customizationId}/${action.id}`}
+            crashFallback={<></>}
+          >
+            <action.component />
+          </PluginSlotMount>
+        </div>
+      ))}
       {inlineGroups.map((group) => (
         <PluginComposerActionGroupMount
           key={group.pluginId}

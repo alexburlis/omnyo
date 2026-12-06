@@ -98,6 +98,16 @@ hidden threads so Claude Code keeps its blocking question there.
 Stabilization requires deciding whether archived state belongs beside it and
 whether one attention-availability flag would serve plugins better.
 
+## Composer action placement
+
+`ComposerCustomization.actions[].experimental_placement` accepts only
+`"status"`. A status action is a passive chip, such as uncommitted changes or a
+running dev server, not a button. The host renders status actions first in the
+composer toolbar, always inline: they do not count toward the three-plugin
+inline limit, are not reordered by use and never move into the plugin overflow
+menu. A status action that renders nothing takes no space. Stabilization
+requires deciding whether the toolbar should cap status chips per plugin.
+
 ## Composer banner placement
 
 `ComposerCustomization.banners[].experimental_placement` accepts only

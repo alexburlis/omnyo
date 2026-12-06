@@ -3187,7 +3187,17 @@ export interface ComposerCustomization {
    * `richText` effects.
    */
   scopes?: readonly PluginComposerScope["kind"][];
-  actions?: readonly { id: string; component: ComponentType }[];
+  actions?: readonly {
+    id: string;
+    /**
+     * "status" marks a passive status chip rather than a button. The host
+     * always shows it inline, ahead of the other plugin actions, and it never
+     * counts toward the inline plugin limit or moves into the overflow menu.
+     * Render nothing while there is no status to show.
+     */
+    experimental_placement?: "status";
+    component: ComponentType;
+  }[];
   banners?: readonly {
     id: string;
     /** Host chrome around the banner. Defaults to `"card"`. */

@@ -158,6 +158,50 @@ describe("ComposerActionsSlot overflow", () => {
     expect(inlinePluginIds()).toEqual(["alpha", "gamma", "beta"]);
   });
 
+  it("keeps status actions inline ahead of the limited groups and out of the overflow menu", () => {
+    for (const pluginId of ["alpha", "beta", "gamma", "delta"]) {
+      registerPlugin(pluginId);
+    }
+
+    setPluginSlotRegistrations(
+      "status-plugin",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "status",
+            actions: [
+              {
+                id: "chip",
+                experimental_placement: "status",
+                component: () => <span>3 files</span>,
+              },
+              {
+                id: "silent",
+                experimental_placement: "status",
+                component: () => null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    renderActions();
+
+    const chip = screen.getByText("3 files");
+
+    expect(chip.closest("[data-plugin-composer-status]")).not.toBeNull();
+    expect(
+      chip.compareDocumentPosition(screen.getByText("alpha")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(inlinePluginIds()).toHaveLength(3);
+    expect(inlinePluginIds()).not.toContain("status-plugin");
+    expect(
+      document.querySelectorAll("[data-plugin-composer-status]"),
+    ).toHaveLength(2);
+  });
+
   it("ignores malformed persisted usage without changing registration order", () => {
     window.localStorage.setItem(
       PLUGIN_COMPOSER_ACTION_USAGE_STORAGE_KEY,

@@ -1,6 +1,5 @@
 import { useMemo, type ReactNode } from "react";
 import type { ComposerView } from "@omnyo/plugin-sdk";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { useResolvedComposerBanners } from "./composer-slot-hooks";
 import { PluginSlotMount } from "./PluginSlotMount";
@@ -109,10 +108,7 @@ function ComposerBannerRows({
           data-composer-banner-attached={
             placement === "adjacent" ? "" : undefined
           }
-          className={cn(
-            "hidden min-w-0 flex-wrap items-center gap-x-1 gap-y-0 has-[>[data-omnyo-plugin-root]>:not(:empty)]:flex",
-            placement === "adjacent" && "px-2",
-          )}
+          className="hidden min-w-0 flex-wrap items-stretch gap-2 has-[>[data-omnyo-plugin-root]>:not(:empty)]:flex"
         >
           {adjacentRows}
         </div>
