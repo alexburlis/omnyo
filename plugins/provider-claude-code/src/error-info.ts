@@ -12,7 +12,67 @@ interface BuildClaudeProviderErrorInfoArgs {
   code?: ClaudeAssistantMessageError;
   httpStatusCode?: number | null;
   resultSubtype?: string;
+  apiError?: string | null;
+  apiErrorType?: string | null;
+  apiErrorCode?: string | null;
   detail?: string;
+}
+
+function nonEmptyString(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function getProviderErrorCategoryFromClaudeApiFields(
+  args: BuildClaudeProviderErrorInfoArgs,
+): ProviderErrorCategory | null {
+  const apiError = nonEmptyString(args.apiError);
+  const apiErrorCode = nonEmptyString(args.apiErrorCode);
+  const apiErrorType = nonEmptyString(args.apiErrorType);
+
+  switch (apiError) {
+    case "max_output_tokens":
+      return "max-output-tokens";
+    case "safety_monitor_blocked":
+    case "dlp_request_denied":
+      return "policy";
+    case "stored_login_refused":
+    case "oauth_refresh_store_refused":
+      return "unauthorized";
+    case "claude_code_version_too_old":
+    case "effort_requires_thinking":
+    case "advisor_incompatible":
+    case "tool_history_mismatch":
+    case "pdf_too_large":
+    case "pdf_password_protected":
+      return "bad-request";
+    default:
+      break;
+  }
+
+  if (apiErrorCode === "extra_usage_out_of_credits") {
+    return "billing";
+  }
+
+  switch (apiErrorType) {
+    case "overloaded_error":
+      return "overloaded";
+    case "rate_limit_error":
+      return "rate-limit";
+    case "authentication_error":
+      return "unauthorized";
+    case "billing_error":
+      return "billing";
+    case "invalid_request_error":
+      return "bad-request";
+    case "permission_error":
+      return "policy";
+    case "api_error":
+      return "internal";
+    default:
+      return null;
+  }
 }
 
 function getProviderErrorCategoryFromClaudeCode(
@@ -79,8 +139,14 @@ function getProviderErrorCategoryFromClaudeResultSubtype(
 function getClaudeProviderCode(
   args: BuildClaudeProviderErrorInfoArgs,
 ): string | null {
-  if (args.code !== undefined) {
-    return args.code;
+  const explicitCode =
+    args.code ??
+    nonEmptyString(args.apiErrorCode) ??
+    nonEmptyString(args.apiError) ??
+    nonEmptyString(args.apiErrorType);
+
+  if (explicitCode !== undefined) {
+    return explicitCode;
   }
 
   const resultSubtype = parseClaudeResultSubtype(args.resultSubtype);
@@ -101,11 +167,14 @@ export function buildClaudeProviderErrorInfo(
   const category =
     args.code !== undefined
       ? getProviderErrorCategoryFromClaudeCode(args.code, httpStatusCode)
-      : httpStatusCode !== null
-        ? experimental_classifyHttpErrorCategory(httpStatusCode)
-        : resultSubtype
-          ? getProviderErrorCategoryFromClaudeResultSubtype(resultSubtype)
-          : "unknown";
+      : httpStatusCode === 529
+        ? "overloaded"
+        : (getProviderErrorCategoryFromClaudeApiFields(args) ??
+          (httpStatusCode !== null
+            ? experimental_classifyHttpErrorCategory(httpStatusCode)
+            : resultSubtype
+              ? getProviderErrorCategoryFromClaudeResultSubtype(resultSubtype)
+              : "unknown"));
 
   const providerCode = getClaudeProviderCode(args);
 

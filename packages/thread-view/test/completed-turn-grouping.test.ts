@@ -5,6 +5,7 @@ import type { CompletedTurnMessageGroups } from "../src/completed-turn-grouping.
 import type {
   EventProjectionAssistantTextMessage,
   EventProjectionCommandMessage,
+  EventProjectionErrorMessage,
   EventProjectionMessage,
   EventProjectionOperationMessage,
   EventProjectionTurnRequest,
@@ -102,6 +103,19 @@ function compactionMessage(
     title: "Context compacted",
     status: "completed",
     completedAt: args.seq,
+  };
+}
+
+function errorMessage(
+  args: MessageBaseArgs & { message?: string; detail?: string | null },
+): EventProjectionErrorMessage {
+  return {
+    ...messageBase(args),
+    kind: "error",
+    rawType: "provider/error",
+    systemErrorCode: null,
+    message: args.message ?? "Provider error",
+    detail: args.detail ?? null,
   };
 }
 
@@ -344,5 +358,58 @@ describe("groupCompletedTurnMessages", () => {
     expect(groups.trailingMessages.map((message) => message.id)).toEqual([
       "trailing",
     ]);
+  });
+
+  it("keeps a distinct assistant reply visible when followed by a terminal error", () => {
+    const command = commandMessage({ id: "command-1", seq: 1 });
+
+    const answer = {
+      ...assistantMessage({ id: "answer", seq: 2 }),
+      text: "Here is the verified fix.",
+    };
+
+    const error = errorMessage({
+      id: "error-1",
+      seq: 3,
+      detail: "Auto mode check failed",
+    });
+
+    const groups = groupCompletedTurnMessages(
+      completedTurn([command, answer, error], error),
+    );
+
+    expect(groups.summaryItems).toMatchObject([
+      {
+        kind: "summary",
+        sourceMessages: [{ id: "command-1" }],
+      },
+      {
+        kind: "ungrouped-message",
+        message: { id: "answer" },
+      },
+    ]);
+    expect(groups.terminalMessages).toEqual([error]);
+  });
+
+  it("keeps an assistant reply folded when its text duplicates the terminal error", () => {
+    const command = commandMessage({ id: "command-1", seq: 1 });
+
+    const echo = {
+      ...assistantMessage({ id: "echo", seq: 2 }),
+      text: "API Error: Overloaded",
+    };
+
+    const error = errorMessage({
+      id: "error-1",
+      seq: 3,
+      detail: "API Error: Overloaded",
+    });
+
+    const groups = groupCompletedTurnMessages(
+      completedTurn([command, echo, error], error),
+    );
+
+    expect(summarySourceMessageIds(groups)).toEqual([["command-1", "echo"]]);
+    expect(groups.terminalMessages).toEqual([error]);
   });
 });

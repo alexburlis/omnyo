@@ -1820,6 +1820,10 @@ function timelineRowGlyphState(
 }
 
 function holdsFailedExpansion(row: ThreadTimelineViewRow): boolean {
+  if (row.kind === "system" && row.systemKind === "error") {
+    return true;
+  }
+
   return (
     row.kind === "work" &&
     (row.workKind === "command" || row.workKind === "tool") &&
@@ -2285,7 +2289,10 @@ function TimelineExpandableRowView({
             : row.id
       }
       title={displayTitle}
-      chevronAlwaysVisible={foldedTurn !== null}
+      chevronAlwaysVisible={
+        foldedTurn !== null ||
+        (row.kind === "system" && row.systemKind === "error")
+      }
       result={resultContent}
       titleContent={
         foldedTurn !== null ? (

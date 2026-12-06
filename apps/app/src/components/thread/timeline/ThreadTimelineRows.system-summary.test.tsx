@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { systemRow } from "@/test/fixtures/thread-timeline-rows";
@@ -32,6 +39,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 function measureSummary(height: number) {
@@ -147,7 +155,8 @@ describe("system summary overflow", () => {
     ).toBe("false");
   });
 
-  it("folds terminal error diagnostics behind the row disclosure", () => {
+  it("auto-expands terminal error diagnostics while keeping them collapsible", () => {
+    vi.useFakeTimers();
     const detail = "Error: connection failed\n    at reconnect (client.ts:42)";
     renderRow(
       systemRow({
@@ -158,14 +167,22 @@ describe("system summary overflow", () => {
       }),
     );
     const disclosure = screen.getByRole("button", { name: /Provider error/ });
-    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText(/at reconnect/)).toBeNull();
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/at reconnect/).textContent).toContain(detail);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    fireEvent.click(disclosure);
+
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      vi.advanceTimersByTime(MOTION_DURATION_MS.base);
+    });
+    expect(screen.queryByText(/at reconnect/)).toBeNull();
 
     fireEvent.click(disclosure);
 
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/at reconnect/).textContent).toContain(detail);
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 });

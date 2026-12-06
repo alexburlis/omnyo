@@ -438,12 +438,29 @@ const claudeMessageOriginSchema = z
   })
   .passthrough();
 
+const claudePermissionDenialSchema = z
+  .object({
+    tool_name: z.string(),
+    tool_use_id: z.string().optional(),
+    tool_input: z.unknown().optional(),
+    auto_mode_unchecked: z
+      .union([z.string(), z.boolean()])
+      .nullable()
+      .optional(),
+  })
+  .passthrough();
+
 export const claudeResultMessageSchema = z
   .object({
     type: z.literal("result"),
     subtype: z.string(),
     is_error: z.boolean().optional(),
     api_error_status: z.number().nullable().optional(),
+    api_error_code: z.string().nullable().optional(),
+    api_error_type: z.string().nullable().optional(),
+    api_error: z.string().nullable().optional(),
+    api_error_origin: z.string().nullable().optional(),
+    permission_denials: z.array(claudePermissionDenialSchema).optional(),
     errors: z.array(z.string()).optional(),
     result: z.unknown().optional(),
     usage: z.unknown().optional(),

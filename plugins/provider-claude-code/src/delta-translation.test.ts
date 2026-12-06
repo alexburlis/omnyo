@@ -1786,6 +1786,242 @@ describe("claude error translation", () => {
     ]);
   });
 
+  it("emits a warning and completes the turn when success is_error is caused only by auto_mode_unchecked", () => {
+    const h = createClaudeDeltaHarness();
+
+    const assistantReply = "**TL;DR:** Yes, the dark frame fits the brand.";
+
+    h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "assistant",
+        message: {
+          id: "assistant-1",
+          content: [{ type: "text", text: assistantReply }],
+        },
+      }),
+    );
+
+    const uncheckedError =
+      "Auto mode could not check some actions Claude tried, so they did not run: Bash (4 calls). To run them, try again or use another permission mode. [auto_mode_unchecked]";
+
+    const events = h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        api_error_status: null,
+        result: assistantReply,
+        errors: [uncheckedError],
+        permission_denials: [
+          {
+            tool_name: "Bash",
+            tool_use_id: "t1",
+            auto_mode_unchecked: "no_verdict",
+          },
+        ],
+        usage: {},
+        modelUsage: {},
+      }),
+    );
+
+    expect(providerErrors(events)).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "provider/warning",
+        scope: turnScope(TURN_1),
+        summary: "Auto mode could not check some actions",
+        details: uncheckedError,
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        scope: turnScope(TURN_1),
+        status: "completed",
+      }),
+    );
+  });
+
+  it("prefers errors[] over result text when a success result fails for non-auto-mode reasons", () => {
+    const h = createClaudeDeltaHarness();
+
+    h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "assistant",
+        message: {
+          id: "assistant-1",
+          content: [{ type: "text", text: "Partial assistant answer" }],
+        },
+      }),
+    );
+
+    const events = h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "Partial assistant answer",
+        errors: ["Actual execution failure"],
+        usage: {},
+        modelUsage: {},
+      }),
+    );
+
+    expect(providerErrors(events)).toEqual([
+      expect.objectContaining({
+        type: "provider/error",
+        scope: turnScope(TURN_1),
+        message: "Provider error",
+        detail: "Actual execution failure",
+      }),
+    ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        scope: turnScope(TURN_1),
+        status: "failed",
+      }),
+    );
+  });
+
+  it("classifies structured api_error and api_error_type on Claude result errors", () => {
+    for (const testCase of [
+      {
+        fields: { api_error: "safety_monitor_blocked" },
+        expectedInfo: {
+          category: "policy",
+          providerCode: "safety_monitor_blocked",
+          httpStatusCode: null,
+        },
+      },
+      {
+        fields: { api_error_type: "overloaded_error" },
+        expectedInfo: {
+          category: "overloaded",
+          providerCode: "overloaded_error",
+          httpStatusCode: null,
+        },
+      },
+    ]) {
+      const h = createClaudeDeltaHarness();
+
+      h.translate(
+        sdkMsg("claude-thread-1", {
+          type: "assistant",
+          message: { id: "assistant-1", content: [] },
+        }),
+      );
+
+      const events = h.translate(
+        sdkMsg("claude-thread-1", {
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: ["Request failed"],
+          ...testCase.fields,
+          usage: {},
+          modelUsage: {},
+        }),
+      );
+
+      expect(providerErrors(events)).toEqual([
+        expect.objectContaining({
+          errorInfo: testCase.expectedInfo,
+        }),
+      ]);
+    }
+  });
+
+  it("keeps result failed when auto_mode_unchecked appears alongside another error", () => {
+    const h = createClaudeDeltaHarness();
+
+    h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "assistant",
+        message: {
+          id: "assistant-1",
+          content: [{ type: "text", text: "Partial reply" }],
+        },
+      }),
+    );
+
+    const events = h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "Partial reply",
+        errors: [
+          "Auto mode could not check some actions [auto_mode_unchecked]",
+          "Fatal error",
+        ],
+        permission_denials: [
+          {
+            tool_name: "Bash",
+            auto_mode_unchecked: true,
+          },
+        ],
+        usage: {},
+        modelUsage: {},
+      }),
+    );
+
+    expect(providerErrors(events)).toEqual([
+      expect.objectContaining({
+        type: "provider/error",
+        scope: turnScope(TURN_1),
+        detail:
+          "Auto mode could not check some actions [auto_mode_unchecked]\nFatal error",
+      }),
+    ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        scope: turnScope(TURN_1),
+        status: "failed",
+      }),
+    );
+  });
+
+  it("parses nullable api_error fields cleanly without dropping the result", () => {
+    const h = createClaudeDeltaHarness();
+
+    h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "assistant",
+        message: {
+          id: "assistant-1",
+          content: [{ type: "text", text: "Done" }],
+        },
+      }),
+    );
+
+    const events = h.translate(
+      sdkMsg("claude-thread-1", {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        api_error_status: null,
+        api_error_code: null,
+        api_error_type: null,
+        api_error: null,
+        api_error_origin: null,
+        result: "Done",
+        usage: {},
+        modelUsage: {},
+      }),
+    );
+
+    expect(providerErrors(events)).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        scope: turnScope(TURN_1),
+        status: "completed",
+      }),
+    );
+  });
+
   it("keeps overage-covered rejections nonterminal", () => {
     expect(
       createClaudeDeltaHarness().translate(

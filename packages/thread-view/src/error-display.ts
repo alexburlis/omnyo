@@ -28,13 +28,109 @@ const providerErrorCategoryTitles = {
   unknown: "Provider error",
 } satisfies Record<ProviderErrorCategory, string>;
 
-const MAX_ERROR_TITLE_LENGTH = 80;
+const MAX_ERROR_TITLE_LENGTH = 120;
 
 const reconnectProgressPattern = /^Reconnecting\.\.\.\s+\d+\/\d+$/u;
 
 interface ReconnectDisplay {
   progress: string;
   cause: string | null;
+}
+
+interface ErrorHeadline {
+  headline: string;
+  simplifiedJson: boolean;
+}
+
+function tryExtractJsonErrorMessage(jsonText: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+
+    if (typeof parsed !== "object" || parsed === null) {
+      return null;
+    }
+
+    const record = parsed as Record<string, unknown>;
+
+    const nestedError =
+      typeof record.error === "object" && record.error !== null
+        ? (record.error as Record<string, unknown>)
+        : null;
+
+    const candidate =
+      typeof nestedError?.message === "string"
+        ? nestedError.message
+        : typeof record.message === "string"
+          ? record.message
+          : null;
+
+    if (candidate === null) {
+      return null;
+    }
+
+    const normalized = candidate.replace(/\s+/gu, " ").trim();
+
+    return normalized.length > 0 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+function truncateHeadline(text: string): string {
+  if (text.length <= MAX_ERROR_TITLE_LENGTH) {
+    return text;
+  }
+
+  const budget = MAX_ERROR_TITLE_LENGTH - 1;
+  const slice = text.slice(0, budget);
+  const lastSpace = slice.lastIndexOf(" ");
+
+  const cut =
+    lastSpace >= Math.floor(budget * 0.6)
+      ? slice.slice(0, lastSpace).trimEnd()
+      : slice.trimEnd();
+
+  return `${cut}…`;
+}
+
+function extractReadableErrorHeadline(content: string): ErrorHeadline {
+  const firstLineRaw =
+    content
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+
+  if (firstLineRaw.length === 0) {
+    return { headline: "", simplifiedJson: false };
+  }
+
+  let candidate = firstLineRaw.replace(/\s+/gu, " ");
+  let simplifiedJson = false;
+
+  const firstBrace = content.indexOf("{");
+  const lastBrace = content.lastIndexOf("}");
+
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const jsonText = content.slice(firstBrace, lastBrace + 1);
+    const extracted = tryExtractJsonErrorMessage(jsonText);
+
+    if (extracted !== null) {
+      const prefix = content
+        .slice(0, firstBrace)
+        .replace(/\s+/gu, " ")
+        .trim()
+        .replace(/[:\-\u2014]+$/u, "")
+        .trim();
+
+      candidate = prefix.length > 0 ? `${prefix} — ${extracted}` : extracted;
+      simplifiedJson = true;
+    }
+  }
+
+  return {
+    headline: truncateHeadline(candidate),
+    simplifiedJson,
+  };
 }
 
 function reconnectDisplay(
@@ -62,16 +158,7 @@ export function buildTimelineErrorDisplay(
     return { title: reconnect.progress, detail: reconnect.cause };
   }
 
-  const { title, detail } = resolveErrorTitleDetail(message);
-
-  if (title.length <= MAX_ERROR_TITLE_LENGTH) {
-    return { title, detail };
-  }
-
-  return {
-    title: genericErrorTitle(message.rawType),
-    detail: detail ?? title,
-  };
+  return resolveErrorTitleDetail(message);
 }
 
 function resolveErrorTitleDetail(
@@ -89,19 +176,41 @@ function resolveErrorTitleDetail(
   }
 
   if (message.rawType === "provider/error") {
-    const content = message.detail ?? message.message;
+    const content =
+      nonEmpty(message.detail) ?? nonEmpty(message.message) ?? "Provider error";
 
-    return { title: content, detail: null };
+    const { headline, simplifiedJson } = extractReadableErrorHeadline(content);
+
+    if (
+      !content.includes("\n") &&
+      content.length <= MAX_ERROR_TITLE_LENGTH &&
+      !simplifiedJson
+    ) {
+      return { title: content, detail: null };
+    }
+
+    const title = headline || "Provider error";
+
+    return {
+      title,
+      detail: detailBeyondTitle(content, title),
+    };
   }
 
-  return {
-    title: message.message,
-    detail: detailBeyondTitle(message.detail, message.message),
-  };
-}
+  if (message.message.length <= MAX_ERROR_TITLE_LENGTH) {
+    return {
+      title: message.message,
+      detail: detailBeyondTitle(message.detail, message.message),
+    };
+  }
 
-function genericErrorTitle(rawType: string): string {
-  return rawType === "provider/error" ? "Provider error" : "System error";
+  const { headline } = extractReadableErrorHeadline(message.message);
+  const title = headline || "System error";
+
+  return {
+    title,
+    detail: detailBeyondTitle(message.detail ?? message.message, title),
+  };
 }
 
 function detailBeyondTitle(

@@ -396,23 +396,95 @@ function isClaudeResultFailure(message: ClaudeResultMessage): boolean {
   return message.is_error === true || message.subtype.startsWith("error");
 }
 
-function getClaudeResultErrorDetail(message: ClaudeResultMessage): string {
-  if (message.is_error && typeof message.result === "string") {
-    return message.result;
-  }
-
-  const errors = (message.errors ?? [])
+function getClaudeResultErrors(message: ClaudeResultMessage): string[] {
+  return (message.errors ?? [])
     .map((error) => error.trim())
     .filter((error) => error.length > 0);
+}
+
+function getClaudeResultErrorDetail(message: ClaudeResultMessage): string {
+  const errors = getClaudeResultErrors(message);
 
   if (errors.length > 0) {
     return errors.join("\n");
+  }
+
+  if (
+    message.is_error &&
+    typeof message.result === "string" &&
+    message.result.trim().length > 0
+  ) {
+    return message.result;
   }
 
   return (
     claudeResultFallbackErrorDetails[message.subtype] ??
     `Claude Code result failed: ${message.subtype}`
   );
+}
+
+function hasNonEmptyString(value: string | null | undefined): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+type ClaudePermissionDenial = NonNullable<
+  ClaudeResultMessage["permission_denials"]
+>[number];
+
+function hasAutoModeUncheckedDenial(denial: ClaudePermissionDenial): boolean {
+  return (
+    denial.auto_mode_unchecked === true ||
+    (typeof denial.auto_mode_unchecked === "string" &&
+      hasNonEmptyString(denial.auto_mode_unchecked))
+  );
+}
+
+function isClaudeAutoModeUncheckedSuccessResult(
+  message: ClaudeResultMessage,
+): boolean {
+  if (message.subtype !== "success" || message.is_error !== true) {
+    return false;
+  }
+
+  if (
+    message.api_error_status != null ||
+    hasNonEmptyString(message.api_error_code) ||
+    hasNonEmptyString(message.api_error_type) ||
+    hasNonEmptyString(message.api_error)
+  ) {
+    return false;
+  }
+
+  const errors = getClaudeResultErrors(message);
+
+  if (errors.length > 0) {
+    return errors.every((entry) => entry.includes("[auto_mode_unchecked]"));
+  }
+
+  return message.permission_denials?.some(hasAutoModeUncheckedDenial) === true;
+}
+
+function getClaudeAutoModeUncheckedDetail(
+  message: ClaudeResultMessage,
+): string {
+  const errors = getClaudeResultErrors(message);
+
+  if (errors.length > 0) {
+    return errors.join("\n");
+  }
+
+  const tools = [
+    ...new Set(
+      (message.permission_denials ?? [])
+        .filter(hasAutoModeUncheckedDenial)
+        .map((denial) => denial.tool_name.trim())
+        .filter((name) => name.length > 0),
+    ),
+  ];
+
+  return tools.length > 0
+    ? `Auto mode could not check some actions: ${tools.join(", ")}.`
+    : "Auto mode could not check some actions.";
 }
 
 interface ClaudeTurnMirror {
@@ -1344,7 +1416,22 @@ export function createClaudeDeltaTranslator(
         ? state.armedHardRateLimitRejection
         : undefined;
 
-    const resultFailed = isClaudeResultFailure(message);
+    const autoModeUncheckedOnly =
+      isClaudeAutoModeUncheckedSuccessResult(message) &&
+      pendingHardRateLimitRejection === undefined &&
+      !state.continuationBlocked;
+
+    if (autoModeUncheckedOnly) {
+      deltas.push({
+        kind: "provider.warning",
+        summary: "Auto mode could not check some actions",
+        details: getClaudeAutoModeUncheckedDetail(message),
+        vouchedTurn: true,
+      });
+    }
+
+    const resultFailed =
+      !autoModeUncheckedOnly && isClaudeResultFailure(message);
 
     const resultHasError =
       resultFailed || pendingHardRateLimitRejection !== undefined;
@@ -1360,6 +1447,9 @@ export function createClaudeDeltaTranslator(
       const resultErrorInfo = buildClaudeProviderErrorInfo({
         httpStatusCode: message.api_error_status,
         resultSubtype: message.subtype,
+        apiError: message.api_error,
+        apiErrorType: message.api_error_type,
+        apiErrorCode: message.api_error_code,
         detail,
       });
 

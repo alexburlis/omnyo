@@ -2023,7 +2023,7 @@ describe("buildThreadTimelineFromEvents", () => {
     ]);
   });
 
-  it("falls back to a generic title and keeps the full message in the body when an error is too long to read inline", () => {
+  it("summarizes long, multiline, and JSON provider errors in the title while keeping full details in the body", () => {
     const longMessage =
       "There's an issue with the selected model (opus-4.7). It may not exist or you may not have access to it. Run --model to pick a different model.";
 
@@ -2032,12 +2032,54 @@ describe("buildThreadTimelineFromEvents", () => {
       providerErrorEvent({ detail: longMessage, seq: 2 }),
     ]);
 
-    expect(collectSystemRows(rows)).toEqual([
+    const [longErrorRow] = collectSystemRows(rows);
+    expect(longErrorRow).toEqual(
       expect.objectContaining({
         systemKind: "error",
         status: "error",
-        title: "Provider error",
         detail: longMessage,
+      }),
+    );
+    expect(longErrorRow?.title).not.toBe("Provider error");
+    expect(
+      longErrorRow?.title.startsWith(
+        "There's an issue with the selected model (opus-4.7).",
+      ),
+    ).toBe(true);
+    expect(longErrorRow?.title.endsWith("…")).toBe(true);
+    expect(longErrorRow?.title.length).toBeLessThanOrEqual(120);
+
+    const multilineError =
+      "Error: connection failed\n    at reconnect (client.ts:42)";
+
+    const multilineRows = buildTimelineRows([
+      turnStartedEvent({ seq: 1 }),
+      providerErrorEvent({ detail: multilineError, seq: 2 }),
+    ]);
+
+    expect(collectSystemRows(multilineRows)).toEqual([
+      expect.objectContaining({
+        systemKind: "error",
+        status: "error",
+        title: "Error: connection failed",
+        detail: multilineError,
+      }),
+    ]);
+
+    const jsonError =
+      'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}';
+
+    const jsonRows = buildTimelineRows([
+      turnStartedEvent({ seq: 1 }),
+      providerErrorEvent({ detail: jsonError, seq: 2 }),
+    ]);
+
+    expect(collectSystemRows(jsonRows)).toEqual([
+      expect.objectContaining({
+        systemKind: "error",
+        status: "error",
+        title: "API Error: 500 — Internal server error",
+        detail: jsonError,
       }),
     ]);
   });

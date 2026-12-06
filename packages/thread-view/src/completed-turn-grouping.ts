@@ -161,6 +161,20 @@ function isAssistantResponseMessage(
   );
 }
 
+function isDistinctTrailingErrorMessage(
+  assistant: EventProjectionMessage,
+  next: EventProjectionMessage | undefined,
+): boolean {
+  if (assistant.kind !== "assistant-text" || next?.kind !== "error") {
+    return false;
+  }
+
+  const assistantText = assistant.text.trim();
+  const errorText = (next.detail ?? next.message).trim();
+
+  return assistantText.length > 0 && assistantText !== errorText;
+}
+
 function findVisibleResponseMessageIds(
   summaryMessages: readonly EventProjectionMessage[],
   terminalMessage: EventProjectionMessage | undefined,
@@ -173,7 +187,8 @@ function findVisibleResponseMessageIds(
 
     if (
       isAssistantResponseMessage(message) &&
-      isAssistantResponseMessage(nextMessage)
+      (isAssistantResponseMessage(nextMessage) ||
+        isDistinctTrailingErrorMessage(message, nextMessage))
     ) {
       visibleIds.add(message.id);
     }
