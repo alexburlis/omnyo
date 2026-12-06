@@ -22,6 +22,9 @@ const FILTERS: { id: string; label: string; kinds: HistoryKind[] }[] = [
 
 const ALL_KINDS: HistoryKind[] = ["transition", "event", "step", "control", "decision", "problem"];
 
+/** What a run did, without the raw events that only drove its transitions. */
+const SUMMARY_KINDS: HistoryKind[] = ["transition", "step", "control", "decision", "problem"];
+
 const KIND_GLYPH: Record<HistoryKind, string> = {
   transition: "ArrowRight",
   event: "Zap",
@@ -66,10 +69,13 @@ export function InstanceLog({
   instanceId,
   limit = 50,
   compact = false,
+  summary = false,
 }: {
   instanceId: string;
   limit?: number;
   compact?: boolean;
+  /** A short digest for a run card: dated, without raw events, details closed. */
+  summary?: boolean;
 }) {
   const client = useSmClient();
   const [filters, setFilters] = useState<string[]>([]);
@@ -96,8 +102,10 @@ export function InstanceLog({
       (filter) => filter.kinds,
     );
 
-    return selected.length === 0 ? ALL_KINDS : selected;
-  }, [filters]);
+    if (selected.length > 0) return selected;
+
+    return summary ? SUMMARY_KINDS : ALL_KINDS;
+  }, [filters, summary]);
 
   const instanceUpdatedAt = useInstance(instanceId).updatedAt;
   const latestUpdatedAtRef = useRef(instanceUpdatedAt);
@@ -303,11 +311,19 @@ export function InstanceLog({
       <ol ref={listRef} className="stm-log-list">
         {visible.map((entry) => {
           const day = dayLabel(entry.at, now);
-          const header = day !== lastDay && !compact ? day : null;
+          const header = day !== lastDay && (!compact || summary) ? day : null;
 
           lastDay = day;
 
-          return <LogRow key={entry.seq} entry={entry} header={header} onOutput={setOutputFor} />;
+          return (
+            <LogRow
+              key={entry.seq}
+              entry={entry}
+              header={header}
+              summary={summary}
+              onOutput={setOutputFor}
+            />
+          );
         })}
       </ol>
       {olderError !== null ? (
@@ -333,14 +349,16 @@ export function InstanceLog({
 function LogRow({
   entry,
   header,
+  summary,
   onOutput,
 }: {
   entry: HistoryEntry;
   header: string | null;
+  summary: boolean;
   onOutput(invocationId: string): void;
 }) {
   const navigate = experimental_useAppNavigate();
-  const [open, setOpen] = useState(entry.problem);
+  const [open, setOpen] = useState(entry.problem && !summary);
   const detailId = useId();
   const hasDetail = entry.detail.length > 0 || entry.invocationId !== null;
 
@@ -375,7 +393,9 @@ function LogRow({
         </span>
         <span className="stm-log-actor text-muted-foreground">
           {entry.actor.kind === "system"
-            ? "system"
+            ? summary
+              ? null
+              : "system"
             : entry.actor.kind === "client"
               ? "Omnyo client"
               : null}

@@ -17,6 +17,7 @@ export type Route =
   | { screen: "new"; template?: MachineTemplate }
   | { screen: "attention" }
   | { screen: "machine"; machineId: string }
+  | { screen: "graph"; machineId: string }
   | {
       screen: "instance";
       machineId: string;
@@ -108,6 +109,8 @@ export function parseRoute(subPath: string): Route {
 
   if (section === undefined) return { screen: "machine", machineId };
 
+  if (section === "graph" && sectionId === undefined) return { screen: "graph", machineId };
+
   if (section === "draft" && sectionId === undefined)
     return { screen: "draft", machineId, selection };
 
@@ -147,6 +150,8 @@ export function formatRoute(route: Route): string {
       return "attention";
     case "machine":
       return `m/${route.machineId}`;
+    case "graph":
+      return `m/${route.machineId}/graph`;
     case "instance":
       return `m/${route.machineId}/i/${route.instanceId}${route.view === "graph" ? "" : `/${route.view}`}${selectionSegment(route.selection)}`;
     case "draft":

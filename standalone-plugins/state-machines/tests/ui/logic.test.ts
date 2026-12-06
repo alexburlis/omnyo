@@ -48,6 +48,7 @@ describe("panel routes", () => {
     { screen: "new" },
     { screen: "attention" },
     { screen: "machine", machineId: "mch_a1" },
+    { screen: "graph", machineId: "mch_a1" },
     {
       screen: "instance",
       machineId: "mch_a1",

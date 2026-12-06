@@ -134,16 +134,17 @@ describe("state machine sidebar groups", () => {
         id: "sm:mch_headless",
         label: "Headless Watcher",
         icon: "Workflow",
-        href: "/plugins/state-machines/machines/m/mch_headless/i/ins_run",
+        href: "/plugins/state-machines/machines/m/mch_headless",
         status: { icon: "Play", label: "Running" },
       }),
     ]);
+    expect(groups[0]?.items[0]?.menuItems?.map((entry) => entry.label)).toEqual(["Open graph"]);
 
     groups[0]?.items[0]?.menuItems?.[0]?.run();
     expect(openMachine).toHaveBeenCalledWith("m/mch_headless/i/ins_run");
   });
 
-  test("renders single-chat machines as direct clickable links that claim their thread", () => {
+  test("opens a single-chat machine's activity and lists its chat beneath the row", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
@@ -184,14 +185,25 @@ describe("state machine sidebar groups", () => {
       id: "sm:mch_sentry",
       label: "Omnyo Sentry Auto-Solve",
       icon: "Workflow",
-      href: "/projects/proj_1/threads/thr_home",
-      threadId: "thr_home",
+      href: "/plugins/state-machines/machines/m/mch_sentry",
       status: { icon: "Play", label: "Running" },
       unread: true,
+      count: 1,
+      experimental_defaultCollapsed: true,
+      experimental_claimedThreadIds: ["thr_home"],
     });
-    expect(item.children).toBeUndefined();
+    expect(item.threadId).toBeUndefined();
+    expect(item.experimental_clickToToggle).toBeUndefined();
+    expect(item.children).toEqual([
+      expect.objectContaining({
+        id: "sm:mch_sentry:t:thr_home",
+        href: "/projects/proj_1/threads/thr_home",
+        threadId: "thr_home",
+        unread: true,
+      }),
+    ]);
     expect(item.indicator).toBeUndefined();
-    expect(item.menuItems?.map((entry) => entry.label)).toEqual(["Open state machine"]);
+    expect(item.menuItems?.map((entry) => entry.label)).toEqual(["Open graph"]);
   });
 
   test("groups multi-chat machines collapsed, filters to focused chats, and claims all machine threads", () => {
@@ -269,9 +281,8 @@ describe("state machine sidebar groups", () => {
       id: "sm:mch_gh",
       label: "GitHub Events Watcher",
       icon: "Workflow",
-      href: "/plugins/state-machines/machines/m/mch_gh/i/ins_gh",
+      href: "/plugins/state-machines/machines/m/mch_gh",
       threadId: "thr_home",
-      experimental_clickToToggle: true,
       experimental_defaultCollapsed: true,
       indicator: "waiting-for-input",
       count: 2,
@@ -282,6 +293,7 @@ describe("state machine sidebar groups", () => {
       "thr_step_attention",
       "thr_step_idle",
     ]);
+    expect(holder.experimental_clickToToggle).toBeUndefined();
     expect(holder.children?.map((child) => child.id)).toEqual([
       "sm:mch_gh:t:thr_step_attention",
       "sm:mch_gh:t:thr_step_active",

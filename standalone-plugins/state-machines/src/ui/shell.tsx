@@ -82,7 +82,7 @@ export function Announcer({ children }: { children: ReactNode }) {
   );
 }
 
-export type MachineTab = "overview" | "draft" | "versions" | "settings";
+export type MachineTab = "activity" | "graph" | "draft" | "versions" | "settings";
 
 export function shortId(id: string): string {
   const body = id.includes("_") ? id.slice(id.indexOf("_") + 1) : id;
@@ -94,7 +94,8 @@ export function MachineTabs({ machineId, active }: { machineId: string; active: 
   const go = useGo();
 
   const tabs: { key: MachineTab; label: string; route: Route }[] = [
-    { key: "overview", label: "Overview", route: { screen: "machine", machineId } },
+    { key: "activity", label: "Activity", route: { screen: "machine", machineId } },
+    { key: "graph", label: "Graph", route: { screen: "graph", machineId } },
     { key: "draft", label: "Edit draft", route: { screen: "draft", machineId, selection: null } },
     { key: "versions", label: "Versions", route: { screen: "versions", machineId } },
     { key: "settings", label: "Settings", route: { screen: "settings", machineId } },

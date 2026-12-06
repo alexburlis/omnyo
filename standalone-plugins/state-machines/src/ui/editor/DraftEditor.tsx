@@ -354,11 +354,11 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
               tone="info"
               actions={
                 <Button onClick={() => go({ screen: "machine", machineId: initial.machineId })}>
-                  Go to overview
+                  Go to activity
                 </Button>
               }
             >
-              Published v{published}. Start an instance from the overview.
+              Published v{published}. Start an instance from the Activity tab.
             </Alert>
           )}
           {editor.saveStatus === "conflict" ? (

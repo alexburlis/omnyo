@@ -232,7 +232,11 @@ export function buildStateMachineSidebarGroups({
 
       const primaryInstance = selectPrimaryInstance(machine.instances);
 
-      const machineSubPath = primaryInstance
+      // The row always opens the machine's Activity page: what it has been
+      // doing. Its chats sit beneath it and its graph is in the row menu.
+      const machineSubPath = formatRoute({ screen: "machine", machineId: machine.machineId });
+
+      const graphSubPath = primaryInstance
         ? formatRoute({
             screen: "instance",
             machineId: machine.machineId,
@@ -240,7 +244,7 @@ export function buildStateMachineSidebarGroups({
             view: "graph",
             selection: null,
           })
-        : formatRoute({ screen: "machine", machineId: machine.machineId });
+        : formatRoute({ screen: "graph", machineId: machine.machineId });
 
       const machineHref = `/plugins/${encodeURIComponent(pluginId)}/${PANEL_PATH}/${machineSubPath}`;
 
@@ -253,11 +257,11 @@ export function buildStateMachineSidebarGroups({
 
       const machineStatus = resolveMachineStatus(activeInstances);
 
-      const openMachineMenuItem: ExperimentalProjectSidebarMenuItem = {
-        id: "open-machine",
-        label: "Open state machine",
+      const openGraphMenuItem: ExperimentalProjectSidebarMenuItem = {
+        id: "open-graph",
+        label: "Open graph",
         icon: "Workflow",
-        run: () => openMachine(machineSubPath),
+        run: () => openMachine(graphSubPath),
       };
 
       const itemId = `sm:${machine.machineId}`;
@@ -267,25 +271,13 @@ export function buildStateMachineSidebarGroups({
         label: machine.name,
         icon: "Workflow",
         href: machineHref,
-        menuItems: [openMachineMenuItem],
+        menuItems: [openGraphMenuItem],
       };
 
       if (machineStatus !== undefined) item.status = machineStatus;
 
       if (visibleThreads.length === 0) {
         if (parentIndicator !== undefined) item.indicator = parentIndicator;
-      } else if (visibleThreads.length === 1) {
-        const only = visibleThreads[0]!;
-
-        const singleIndicator =
-          parentIndicator ?? (only.indicator !== "open" ? only.indicator : undefined);
-
-        item.href = only.href;
-        item.threadId = only.id;
-
-        if (singleIndicator !== undefined) item.indicator = singleIndicator;
-
-        if (only.isUnread) item.unread = true;
       } else {
         const sortThreads = (left: PluginSidebarThread, right: PluginSidebarThread) => {
           const leftAttention = isThreadAttention(left, attentionHomeThreadIds) ? 0 : 1;
@@ -340,7 +332,7 @@ export function buildStateMachineSidebarGroups({
           return child;
         });
 
-        const menuItems: ExperimentalProjectSidebarMenuItem[] = [openMachineMenuItem];
+        const menuItems: ExperimentalProjectSidebarMenuItem[] = [openGraphMenuItem];
 
         if (unlistedHome) {
           menuItems.push({
@@ -353,7 +345,6 @@ export function buildStateMachineSidebarGroups({
         }
 
         item.experimental_claimedThreadIds = visibleThreads.map((thread) => thread.id);
-        item.experimental_clickToToggle = true;
         item.experimental_defaultCollapsed = true;
         item.count = children.length;
         item.children = children;

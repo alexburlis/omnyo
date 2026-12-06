@@ -1,9 +1,55 @@
 # State Machines plugin — UI/UX design
 
-Status: implemented. §V (2026-12-04 visual redesign), §H (2026-11-19 home
-chats) and §R (2026-10-21 redesign) are current and override any older section
-they name, newest first; the rest of this file remains the original SM-2
-specification where they do not change it.
+Status: implemented. §A (2026-12-06 activity first), §V (2026-12-04 visual
+redesign), §H (2026-11-19 home chats) and §R (2026-10-21 redesign) are current
+and override any older section they name, newest first; the rest of this file
+remains the original SM-2 specification where they do not change it.
+
+## A. 2026-12-06 activity first (current)
+
+Goal: clicking a machine answers "what has it been up to" before it shows how
+the machine is built. Overrides §R3 and §R5 (the machine page as a full graph
+workspace), the "Overview" parts of §V, the sidebar row rules in §H and the
+`m/<machineId>` row of §3.2. No RPC, contract or runtime change.
+
+- **One rule for the sidebar row.** A machine's row in the app sidebar always
+  opens `m/<machineId>`, the machine's Activity page. It no longer becomes a
+  chat when the machine has one chat, and it no longer opens an instance graph
+  when the machine has none. The row's chats sit under its chevron (collapsed
+  by default, with a count) whenever it has at least one visible chat. The row
+  menu's "Open graph" opens the primary run's graph, or the Graph tab when
+  nothing is running.
+- **The app sidebar stays.** The host keeps the app sidebar open on every
+  `state-machines/machines` route (`SIDEBAR_KEEPING_PANELS` in
+  `apps/app/src/components/layout/usePluginPageSidebar.ts`), because the page
+  is opened from a row in that sidebar. The same holds when the panel is
+  opened from the plugin's own entry, so the sidebar does not appear and
+  disappear between the list and a machine.
+- **Tabs.** Activity (`m/<machineId>`), Graph (`m/<machineId>/graph`), Edit
+  draft, Versions, Settings. `MachineHub` (`src/ui/screens/MachineHub.tsx`)
+  owns the header, tabs and the one primary action of Activity and Graph:
+  "Start instance", or "Edit draft" while unpublished.
+- **Activity page** (`src/ui/screens/MachinePage.tsx`), top to bottom: the
+  machine's description; "Needs you" cards; "Running now"; "Earlier runs"
+  (five, then "Show N more"). Each run is one card: a status dot, the current
+  state's title and the run status in the toggle, then version (marked
+  "(older)" when it is not the latest), time, short id and "Open run", which
+  opens the run's graph. Running runs start open. With nothing running, only
+  the newest earlier run starts open.
+- **Inside a run card.** "Chats": the run chat first, then its step chats
+  ("<state title> · try <n>") and the visible chats nested under the run chat,
+  six at most; a chat opens beside the page. "Latest activity": the six newest
+  log rows in summary mode (`InstanceLog` with `summary`: transitions, steps,
+  controls, decisions and problems, dated, problem details closed, no raw
+  events), with "Full activity log" to the run's log.
+- **Graph tab** (`src/ui/screens/MachineGraph.tsx`): the latest published
+  version, read-only, filling the page. An unpublished machine shows "Get
+  started" on both tabs.
+- **Removed.** The run chips strip above the machine graph: the run cards
+  replace it.
+- **Not done here.** The sidebar does not mark the open machine's row as
+  current. The row list is rendered by the thread-list plugin, which has no
+  access to the route; that needs an SDK contract.
 
 ## V. 2026-12-04 visual redesign (current)
 
@@ -295,18 +341,19 @@ Not used in MVP (reasons in §17): `fixedTabs`, `experimental_sidebarAccessory`
 
 ### 3.2 Routes (`subPath`)
 
-| `subPath`                          | Screen                                 | Title bar (host) shows | Back target |
-| ---------------------------------- | -------------------------------------- | ---------------------- | ----------- |
-| `""`                               | Machines list (§4.1)                   | State machines         | —           |
-| `new`                              | New machine (§4.9)                     | State machines         | list        |
-| `attention`                        | Needs you inbox (§4.8)                 | State machines         | list        |
-| `m/<machineId>`                    | Machine Overview (§R3–R5; no redirect) | State machines         | list        |
-| `m/<machineId>/i/<instanceId>`     | Live instance view (§4.3)              | State machines         | machine     |
-| `m/<machineId>/i/<instanceId>/log` | Instance log (§4.7)                    | State machines         | instance    |
-| `m/<machineId>/draft`              | Draft editor (§4.4)                    | State machines         | machine     |
-| `m/<machineId>/v/<version>`        | Read-only version view (§4.6)          | State machines         | machine     |
-| `m/<machineId>/versions`           | Version list (§4.6)                    | State machines         | machine     |
-| `m/<machineId>/settings`           | Machine settings (§9)                  | State machines         | machine     |
+| `subPath`                          | Screen                             | Title bar (host) shows | Back target |
+| ---------------------------------- | ---------------------------------- | ---------------------- | ----------- |
+| `""`                               | Machines list (§4.1)               | State machines         | —           |
+| `new`                              | New machine (§4.9)                 | State machines         | list        |
+| `attention`                        | Needs you inbox (§4.8)             | State machines         | list        |
+| `m/<machineId>`                    | Machine Activity (§A; no redirect) | State machines         | list        |
+| `m/<machineId>/graph`              | Published graph, read-only (§A)    | State machines         | list        |
+| `m/<machineId>/i/<instanceId>`     | Live instance view (§4.3)          | State machines         | machine     |
+| `m/<machineId>/i/<instanceId>/log` | Instance log (§4.7)                | State machines         | instance    |
+| `m/<machineId>/draft`              | Draft editor (§4.4)                | State machines         | machine     |
+| `m/<machineId>/v/<version>`        | Read-only version view (§4.6)      | State machines         | machine     |
+| `m/<machineId>/versions`           | Version list (§4.6)                | State machines         | machine     |
+| `m/<machineId>/settings`           | Machine settings (§9)              | State machines         | machine     |
 
 Selection inside a screen is encoded as a query-like suffix so deep links
 restore it: `…/i/<instanceId>?sel=state:gate` or `?sel=tr:tr_8k2`. The parser

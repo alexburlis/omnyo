@@ -8,6 +8,7 @@ import { Button, EmptyState } from "./primitives.js";
 import { parseRoute } from "./routes.js";
 import { AttentionInbox } from "./screens/AttentionInbox.js";
 import { MachineList } from "./screens/MachineList.js";
+import { MachineGraph } from "./screens/MachineGraph.js";
 import { MachinePage } from "./screens/MachinePage.js";
 import { MachineSettings } from "./screens/MachineSettings.js";
 import { NewMachine } from "./screens/NewMachine.js";
@@ -39,6 +40,8 @@ function PanelRoute({ subPath }: { subPath: string }) {
       return <AttentionInbox />;
     case "machine":
       return <MachinePage machineId={route.machineId} />;
+    case "graph":
+      return <MachineGraph machineId={route.machineId} />;
     case "instance":
       return (
         <InstanceScreen

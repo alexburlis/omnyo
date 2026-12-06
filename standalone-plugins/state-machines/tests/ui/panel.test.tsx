@@ -581,7 +581,7 @@ describe("live instance", () => {
 });
 
 describe("machine hub", () => {
-  test("overview stays on the machine, shows section tabs and opens an instance from its card", async () => {
+  test("a machine opens on its activity: runs with their chats and latest events", async () => {
     const f = fixture();
     const { machine, instance } = await publish(f);
     const slot = await mount(`m/${machine.machineId}`, f);
@@ -590,21 +590,61 @@ describe("machine hub", () => {
     const tabs = await slot.findByRole("navigation", { name: "Machine sections" });
 
     expect(
-      within(tabs).getByRole("button", { name: "Overview" }).getAttribute("aria-current"),
+      within(tabs).getByRole("button", { name: "Activity" }).getAttribute("aria-current"),
     ).toBe("page");
     expect(slot.getByRole("button", { name: "Start instance" })).toBeTruthy();
 
-    const card = await slot.findByRole("button", { name: /^Open instance / });
+    const running = await slot.findByRole("region", { name: /^Running now/ });
+    const run = within(running).getByRole("button", { name: /^Run / });
 
+    expect(run.getAttribute("aria-expanded")).toBe("true");
+    expect(within(running).getByRole("region", { name: "Latest activity" })).toBeTruthy();
+    expect(
+      await within(running).findByText("No chats. This run has not started an agent step."),
+    ).toBeTruthy();
+    expect(slot.queryByRole("group", { name: /graph/ })).toBeNull();
     expect(lastPanelPath(slot)).toBeUndefined();
 
-    await user.click(card);
+    await user.click(run);
+
+    expect(run.getAttribute("aria-expanded")).toBe("false");
+    expect(within(running).queryByRole("region", { name: "Latest activity" })).toBeNull();
+
+    await user.click(within(running).getByRole("button", { name: /^Open run / }));
 
     expect(lastPanelPath(slot)).toBe(`m/${machine.machineId}/i/${instance.instanceId}`);
 
-    await user.click(within(tabs).getByRole("button", { name: "Edit draft" }));
+    await user.click(within(tabs).getByRole("button", { name: "Graph" }));
 
-    expect(lastPanelPath(slot)).toBe(`m/${machine.machineId}/draft`);
+    expect(lastPanelPath(slot)).toBe(`m/${machine.machineId}/graph`);
+  });
+
+  test("a run lists its chat and opens it beside the page", async () => {
+    const f = fixture();
+    const { machine } = await publish(f, undefined, { kind: "new", title: "Home" });
+    const slot = await mount(`m/${machine.machineId}`, f);
+    const user = userEvent.setup();
+    const chats = await slot.findByRole("region", { name: "Chats" });
+
+    await user.click(await within(chats).findByRole("button", { name: /run chat$/ }));
+
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+      method: "toThread",
+      threadId: "home-1",
+      options: { split: true },
+    });
+  });
+
+  test("the graph tab shows the published version", async () => {
+    const f = fixture();
+    const { machine } = await publish(f);
+    const slot = await mount(`m/${machine.machineId}/graph`, f);
+    const tabs = await slot.findByRole("navigation", { name: "Machine sections" });
+
+    expect(within(tabs).getByRole("button", { name: "Graph" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(await slot.findByRole("group", { name: /graph, 3 states/ })).toBeTruthy();
   });
 
   test("an unpublished machine leads with editing, not starting", async () => {
