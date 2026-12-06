@@ -1074,6 +1074,8 @@
 [data-follow-up-composer-anchor]:has(
   > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
 ) {
+  position: relative;
+  z-index: 20;
   border-radius: 20px;
   background: var(--material-raised);
   backdrop-filter: var(--material-raised-filter);
@@ -1084,6 +1086,7 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
+  border-bottom: 1px solid var(--border-hairline);
   border-radius: 20px 20px 0 0;
   background: transparent;
 }
@@ -1112,12 +1115,8 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
-  border-radius: 16px;
-}
-
-[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
-  [data-git-changes-tray] {
   border-bottom-width: 0;
+  border-radius: 16px;
 }
 
 /* Files dragged over a drop target: the same tint as the split drop overlay. */
@@ -1141,9 +1140,12 @@
   }
 }
 
+[data-composer-working] > .omnyo-composer-working-frame [data-promptbox]::after,
 [data-composer-working]
   > .omnyo-composer-working-frame
-  [data-promptbox]::after {
+  > [data-follow-up-composer-anchor]:has(
+    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
+  )::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1161,9 +1163,23 @@
 
 [data-composer-working="closed"]
   > .omnyo-composer-working-frame
-  [data-promptbox]::after {
+  [data-promptbox]::after,
+[data-composer-working="closed"]
+  > .omnyo-composer-working-frame
+  > [data-follow-up-composer-anchor]:has(
+    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
+  )::after {
   animation: omnyo-composer-glow-out var(--motion-duration-base)
     var(--motion-ease-in) forwards;
+}
+
+[data-composer-working]
+  > .omnyo-composer-working-frame
+  > [data-follow-up-composer-anchor]:has(
+    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
+  )
+  [data-promptbox]::after {
+  content: none;
 }
 
 .omnyo-composer-working-sweep {
@@ -1217,13 +1233,27 @@
 
   [data-composer-working]
     > .omnyo-composer-working-frame
-    [data-promptbox]::after {
+    [data-promptbox]::after,
+  [data-composer-working]
+    > .omnyo-composer-working-frame
+    > [data-follow-up-composer-anchor]:has(
+      > [data-composer-banner-attached]
+        > [data-omnyo-plugin-root]
+        > :not(:empty)
+    )::after {
     animation: none;
   }
 
   [data-composer-working="closed"]
     > .omnyo-composer-working-frame
-    [data-promptbox]::after {
+    [data-promptbox]::after,
+  [data-composer-working="closed"]
+    > .omnyo-composer-working-frame
+    > [data-follow-up-composer-anchor]:has(
+      > [data-composer-banner-attached]
+        > [data-omnyo-plugin-root]
+        > :not(:empty)
+    )::after {
     opacity: 0;
   }
 

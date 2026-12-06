@@ -188,6 +188,27 @@ describe("Dev server shelf", () => {
     );
   });
 
+  it("keeps running servers on one inline strip and expands only when a server needs attention", async () => {
+    let shelf: DevServerShelf = { active: [server("first", "online")], recent: null };
+
+    renderDevServers(() => shelf);
+
+    const link = await screen.findByRole("link", {
+      name: "Open localhost:4310/first?fixture=1#ready",
+    });
+
+    expect(within(link).getByText("localhost:4310/first?fixture=1#ready")).toBeTruthy();
+    expect(screen.queryByText("Running")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
+
+    shelf = { active: [server("first", "online")], recent: server("saved", "stopped") };
+    window.dispatchEvent(new Event("focus"));
+
+    expect(await screen.findByRole("list", { name: "Dev servers" })).toBeTruthy();
+    expect(screen.getByText("Running")).toBeTruthy();
+    expect(screen.getByText("Stopped")).toBeTruthy();
+  });
+
   it("removes the composer shelf and its polling on mobile, and restores it after resizing", async () => {
     viewport.resize(true);
     const read = vi.fn(() => ({ active: [server("live", "online")], recent: null }));

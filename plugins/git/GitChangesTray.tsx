@@ -125,17 +125,14 @@ function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
   };
 
   return (
-    <div
-      data-git-changes-tray=""
-      className="flex min-h-[38px] w-full min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-0 border-b border-border-hairline pl-2 pr-2.5"
-    >
+    <div data-git-changes-tray="" className="contents">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="min-w-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground"
+            className="my-1 min-w-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground"
           >
             <span className="truncate">
               {pluralize(workingTree.fileCount, "file", "files")} changed
@@ -217,7 +214,7 @@ function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
           </div>
         </PopoverContent>
       </Popover>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex min-h-8 shrink-0 items-center gap-1">
         <Button
           type="button"
           size="sm"

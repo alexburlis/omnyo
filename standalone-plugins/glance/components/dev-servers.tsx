@@ -10,7 +10,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { DevServerRow, DevServerShelf, GlanceRpcContract } from "../contract";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
-import { StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { StatusDot, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 export const devServersPopupId = "dev-servers";
@@ -96,29 +96,79 @@ function serverGuidance(
   }
 }
 
+interface ServerView {
+  state: ServerState;
+  endpoint: string;
+  guidance: ServerGuidance;
+}
+
+function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): ServerView {
+  const state: ServerState = restarting ? "starting" : fresh ? row.status.state : "unknown";
+  const label = new URL(row.preview.url);
+
+  if (label.hostname === "127.0.0.1") label.hostname = "localhost";
+
+  return {
+    state,
+    endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
+    guidance: serverGuidance(state, row.status.detail, row.preview.hostName, fresh),
+  };
+}
+
+function isQuiet({ state, guidance }: ServerView): boolean {
+  return (
+    state === "online" || (state === "unknown" && guidance.error === null && guidance.hint === null)
+  );
+}
+
+const chipClass =
+  "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground";
+
+function ServerChip({ row, view }: { row: DevServerRow; view: ServerView }) {
+  const { state, endpoint } = view;
+  const title = `${statusLabels[state]} on ${row.preview.hostName} · ${row.preview.url}`;
+
+  if (state !== "online")
+    return (
+      <span role="listitem" className={chipClass} title={title}>
+        <StatusDot tone={statusTones[state]} />
+        <span className="min-w-0 truncate">{endpoint}</span>
+        <span className="shrink-0 text-xs text-subtle-foreground">{statusLabels[state]}</span>
+      </span>
+    );
+
+  return (
+    <span role="listitem" className="flex min-w-0">
+      <UrlLink
+        href={new URL(row.preview.remoteUrl, window.location.href).href}
+        className={`${chipClass} transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
+        aria-label={`Open ${endpoint}`}
+        title={title}
+      >
+        <StatusDot tone={statusTones[state]} />
+        <span className="min-w-0 truncate">{endpoint}</span>
+        <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
+      </UrlLink>
+    </span>
+  );
+}
+
 function ServerRow({
   row,
+  view,
   recent,
-  fresh,
-  restarting,
   restart,
   compact,
 }: {
   row: DevServerRow;
+  view: ServerView;
   recent: boolean;
-  fresh: boolean;
-  restarting: boolean;
   restart: () => void;
   compact: boolean;
 }) {
-  const state: ServerState = restarting ? "starting" : fresh ? row.status.state : "unknown";
+  const { state, endpoint, guidance } = view;
   const canRestart = state === "stopped" || state === "error";
-  const label = new URL(row.preview.url);
-
-  if (label.hostname === "127.0.0.1") label.hostname = "localhost";
-  const endpoint = `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`;
   const history = serverHistory(row, recent);
-  const guidance = serverGuidance(state, row.status.detail, row.preview.hostName, fresh);
 
   const actions =
     state === "online" ? (
@@ -151,7 +201,7 @@ function ServerRow({
   return (
     <StatusRow
       tone={statusTones[state]}
-      className={compact ? "px-2.5 py-1.5" : undefined}
+      className={compact ? "px-2 py-1" : undefined}
       title={<span title={row.preview.url}>{endpoint}</span>}
       status={statusLabels[state]}
       meta={[row.preview.hostName, history]}
@@ -435,10 +485,30 @@ export function DevServers({
 
   const popup = presentation === "popup";
 
+  const servers = rows.map((row) => ({
+    row,
+    view: serverView(
+      row,
+      fresh && Date.now() - row.status.checkedAt < 15000,
+      restarting.has(row.preview.id),
+    ),
+  }));
+
+  if (!popup && error === null && servers.every(({ view }) => isQuiet(view)))
+    return (
+      <section aria-label="Dev servers" className="flex min-w-0 max-w-full">
+        <div role="list" className="flex min-h-8 min-w-0 flex-wrap items-center">
+          {servers.map(({ row, view }) => (
+            <ServerChip key={row.preview.id} row={row} view={view} />
+          ))}
+        </div>
+      </section>
+    );
+
   return (
     <section
       aria-label="Dev servers"
-      className={popup ? "w-full min-w-0 max-w-full p-4" : "mb-1.5 w-full min-w-0 max-w-full"}
+      className={popup ? "w-full min-w-0 max-w-full p-4" : "w-full min-w-0 max-w-full py-0.5"}
     >
       {popup ? (
         <div className="mb-3">
@@ -456,15 +526,14 @@ export function DevServers({
         </p>
       ) : null}
       {rows.length === 0 ? null : (
-        <StatusList label="Dev servers">
-          {rows.map((row) => (
+        <StatusList label="Dev servers" variant={popup ? "card" : "plain"}>
+          {servers.map(({ row, view }) => (
             <ServerRow
               key={row.preview.id}
               row={row}
+              view={view}
               compact={!popup}
               recent={row.preview.id === shelf?.recent?.preview.id}
-              fresh={fresh && Date.now() - row.status.checkedAt < 15000}
-              restarting={restarting.has(row.preview.id)}
               restart={() => void restart(row.preview.id)}
             />
           ))}
@@ -472,7 +541,7 @@ export function DevServers({
       )}
       {error !== null ? (
         <div
-          className="mt-1.5 flex min-h-8 items-center gap-2 rounded-lg bg-surface-recessed py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
+          className={`flex min-h-8 items-center gap-2 rounded-lg bg-surface-recessed py-1 pr-1 pl-2.5 text-xs text-muted-foreground ${popup ? "mt-1.5" : "my-1"}`}
           role="status"
         >
           <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
