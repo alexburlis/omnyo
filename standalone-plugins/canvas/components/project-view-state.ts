@@ -5,11 +5,25 @@ import { projectMinZoom } from "./project-geometry";
 
 export const projectViewSlot = "project-camera";
 
+export const overviewViewSlot = "overview-camera";
+
 export const storedCamera = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
   zoom: z.number().min(projectMinZoom).max(maxZoom),
 });
+
+const overviewCamera = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  zoom: z.number().positive().max(maxZoom),
+});
+
+export type OverviewCamera = z.infer<typeof overviewCamera>;
+
+export function isOverviewCamera(value: JsonValue): value is OverviewCamera {
+  return overviewCamera.safeParse(value).success;
+}
 
 const savedSelection = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("none") }),

@@ -7,6 +7,7 @@ import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_useSidebarThreads,
+  experimental_useViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import type { Board } from "../contract";
 import type { Rect, Viewport } from "../lib/layout";
@@ -26,6 +27,7 @@ import { ProjectSectionLayer, type ProjectLayerModel } from "./project-section";
 import { useProjectSidebarData } from "./project-data";
 import { useOverviewBoards } from "./overview-boards";
 import { WorldSurface, type BoardCommands } from "./world";
+import { isOverviewCamera, overviewViewSlot } from "./project-view-state";
 import {
   layoutOverview,
   rectStyle,
@@ -103,7 +105,21 @@ function OwnerCanvasOverview() {
     commands.current = next;
   }, []);
 
-  const updateSize = useCallback((_: Viewport, next: typeof size) => {
+  const viewSlot = experimental_useViewStateSlot(overviewViewSlot, isOverviewCamera);
+  const [openedCamera] = useState(() => viewSlot.read());
+  const cameraRef = useRef<Viewport | null>(openedCamera);
+
+  useEffect(
+    () => () => {
+      const camera = cameraRef.current;
+
+      if (camera) viewSlot.write({ x: camera.x, y: camera.y, zoom: camera.zoom });
+    },
+    [viewSlot],
+  );
+
+  const updateSize = useCallback((viewport: Viewport, next: typeof size) => {
+    cameraRef.current = viewport;
     setSize((current) =>
       current.width === next.width && current.height === next.height ? current : next,
     );
@@ -336,7 +352,8 @@ function OwnerCanvasOverview() {
             layout={layout}
             {...projectSurfaceOptions}
             fitBounds={fitOverviewSurface}
-            fitOnMount
+            {...(openedCamera ? { initialViewport: openedCamera } : {})}
+            fitOnMount={openedCamera === null}
             liveZoomCssVar
             onViewportChange={updateSize}
             render={render}

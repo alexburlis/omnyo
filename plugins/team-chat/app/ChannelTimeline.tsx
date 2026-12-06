@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_Icon as Icon,
+  experimental_useViewStateSlot,
+} from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -26,6 +29,13 @@ import {
   teamChatImageThumbUrl,
 } from "./image-urls";
 import { LightboxImage } from "./LightboxImage";
+import {
+  TIMELINE_POSITION_SLOT,
+  isTimelinePosition,
+  restoredScrollTop,
+  timelinePosition,
+  type TimelinePosition,
+} from "./timeline-position";
 import { COMMON_PICKER_EMOJIS } from "./picker-emojis";
 import {
   formatBytes,
@@ -956,6 +966,51 @@ export const ChannelTimeline = memo(function ChannelTimeline({
   const lastScrollTopRef = useRef(0);
   const scrollRafRef = useRef<number | null>(null);
 
+  const positionSlot = experimental_useViewStateSlot(
+    TIMELINE_POSITION_SLOT,
+    isTimelinePosition,
+  );
+
+  const positionRef = useRef<TimelinePosition | null>(null);
+  const pendingPositionRef = useRef<TimelinePosition | null>(null);
+  const tailRef = useRef(0);
+
+  /** Space below a message's row to the end of the timeline, or null when the row is not rendered. */
+  const tailBelow = (messageId: string): number | null => {
+    const container = scrollContainerRef.current;
+    const row = document.getElementById(`team-chat-msg-${messageId}`);
+
+    if (!container || !row || !container.contains(row)) return null;
+
+    const rowBottom =
+      row.getBoundingClientRect().bottom -
+      container.getBoundingClientRect().top +
+      container.scrollTop;
+
+    return container.scrollHeight - rowBottom;
+  };
+
+  const recordPosition = () => {
+    const container = scrollContainerRef.current;
+    const lastMessage = messages.at(-1);
+
+    if (!container || !lastMessage) return;
+    positionRef.current = timelinePosition(container, {
+      channelId: lastMessage.channelId,
+      lastMessageId: lastMessage.id,
+      tail: tailRef.current,
+    });
+  };
+
+  // INVARIANT: this effect is declared before the message effect, so a position waiting to be restored is known when the messages are laid out.
+  useLayoutEffect(() => {
+    pendingPositionRef.current = positionSlot.read();
+
+    return () => {
+      if (positionRef.current) positionSlot.write(positionRef.current);
+    };
+  }, [positionSlot]);
+
   useEffect(() => {
     const el = scrollContainerRef.current;
 
@@ -1041,9 +1096,36 @@ export const ChannelTimeline = memo(function ChannelTimeline({
         container.scrollTop = container.scrollHeight;
       }
 
+      const pending = pendingPositionRef.current;
+
+      // INVARIANT: a link to one message wins over the position last left in the channel.
+      if (pending && pending.channelId === lastMsg.channelId) {
+        pendingPositionRef.current = null;
+
+        if (!highlightMessageId) {
+          container.scrollTop = restoredScrollTop(
+            container,
+            pending,
+            tailBelow(pending.lastMessageId),
+          );
+          nearBottomRef.current =
+            container.scrollHeight -
+              container.scrollTop -
+              container.clientHeight <
+            120;
+        }
+      }
+
+      tailRef.current = tailBelow(lastMsg.id) ?? tailRef.current;
       lastScrollHeightRef.current = container.scrollHeight;
       lastScrollTopRef.current = container.scrollTop;
+      positionRef.current = timelinePosition(container, {
+        channelId: lastMsg.channelId,
+        lastMessageId: lastMsg.id,
+        tail: tailRef.current,
+      });
     }
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [currentUserId, highlightMessageId, messages]);
 
   const individuallyRead = useMemo(
@@ -1105,6 +1187,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
         lastScrollTopRef.current = el.scrollTop;
         nearBottomRef.current =
           el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        recordPosition();
 
         if (
           messages.length > VIRTUALIZE_THRESHOLD &&

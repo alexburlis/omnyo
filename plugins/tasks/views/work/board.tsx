@@ -102,11 +102,15 @@ export interface WorkBoardGroup {
   lanes: WorkLane[];
 }
 
-/** Where the board stood: horizontal offset, each lane's or the page's vertical offset, and the narrow tab. */
+/**
+ * Where the board stood: horizontal offset, each lane's or the page's vertical
+ * offset, the narrow tab, and how many items each lane had expanded to.
+ */
 export interface WorkScrollSnapshot {
   left: number;
   tops: Record<string, number>;
   stage: WorkStage | null;
+  shown: Record<string, number>;
 }
 
 export interface WorkScrollHandle {
@@ -202,6 +206,9 @@ export function WorkBoard({
   const lastFocusedRef = useRef<string | null>(null);
   const coarse = usePointerCoarse();
   const [shown, setShown] = useState<Partial<Record<string, number>>>({});
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const expansionPending = useRef(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overScope, setOverScope] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -336,6 +343,14 @@ export function WorkBoard({
     // oxlint-disable-next-line react/exhaustive-deps
   }, [hidden]);
 
+  // INVARIANT: a restored lane is expanded first, so an offset past the first page is reachable when it is applied.
+  useLayoutEffect(() => {
+    if (!expansionPending.current || hidden) return;
+    expansionPending.current = false;
+    applyScroll();
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [shown, hidden]);
+
   useImperativeHandle(
     handleRef,
     () => ({
@@ -343,10 +358,17 @@ export function WorkBoard({
         left: savedLeft.current,
         tops: Object.fromEntries(savedTops.current),
         stage: narrow ? narrowStage : null,
+        shown: Object.fromEntries(
+          Object.entries(shownRef.current).filter(
+            (entry): entry is [string, number] => entry[1] !== undefined,
+          ),
+        ),
       }),
       restore: (snapshot) => {
         savedLeft.current = snapshot.left;
         savedTops.current = new Map(Object.entries(snapshot.tops));
+        expansionPending.current = true;
+        setShown(snapshot.shown);
 
         if (
           narrow &&

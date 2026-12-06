@@ -109,6 +109,8 @@ interface SetupOptions {
   statusGate?: Promise<void>;
   /** Rejects every status write, or the writes whose 1-based call number passes. */
   rejectStatus?: boolean | ((call: number) => boolean);
+  /** The position saved for this history entry, as the host would hand it back. */
+  savedPosition?: Record<string, unknown>;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -295,7 +297,16 @@ function setup(options: SetupOptions = {}) {
   const slot = renderSlot(
     { component: RouteHarness },
     { subPath: options.subPath ?? "" },
-    { rpc },
+    {
+      rpc,
+      ...(options.savedPosition
+        ? {
+            experimental_viewState: {
+              work: options.savedPosition as Record<string, never>,
+            },
+          }
+        : {}),
+    },
   );
 
   return { slot, state };
@@ -1201,6 +1212,65 @@ describe("Work header and lanes", () => {
     expect(
       within(lane).queryByRole("button", { name: "Show 40 more" }),
     ).toBeNull();
+  });
+
+  function manyLive(count: number) {
+    const live = WORK_ITEMS.filter((item) => item.stage === "live");
+
+    return Array.from({ length: count }, (_, index) => {
+      const source = live[index % live.length];
+
+      if (!source) throw new Error("Missing Live fixture");
+
+      return {
+        ...source,
+        id: `live-${String(index).padStart(3, "0")}`,
+        key: `ATL-${900 + index}`,
+        title: `Released change ${index + 1}`,
+      };
+    });
+  }
+
+  it("returns to an expanded lane at the offset and search it was left with", async () => {
+    const { slot } = setup({
+      items: manyLive(45),
+      savedPosition: {
+        version: 1,
+        search: "Released",
+        left: 0,
+        tops: { live: 1800 },
+        stage: null,
+        shown: { live: 80 },
+      },
+    });
+
+    await ready(slot);
+    const lane = slot.getByRole("region", { name: "Live · 7 days" });
+
+    await waitFor(() => expect(slipsIn(lane, "Live")).toHaveLength(45));
+    expect(
+      within(lane).queryByRole("button", { name: "Show 40 more" }),
+    ).toBeNull();
+    expect(
+      [...lane.querySelectorAll<HTMLElement>("*")].some(
+        (element) => element.scrollTop === 1800,
+      ),
+    ).toBe(true);
+    expect(slot.getByRole("searchbox")).toHaveProperty("value", "Released");
+  });
+
+  it("saves the expanded lanes with the position when the view is left", async () => {
+    const { slot } = setup({ items: manyLive(45) });
+    await ready(slot);
+    const lane = slot.getByRole("region", { name: "Live · 7 days" });
+
+    fireEvent.click(within(lane).getByRole("button", { name: "Show 40 more" }));
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("work")).toMatchObject({
+      version: 1,
+      shown: { live: 80 },
+    });
   });
 
   it("saves density per view and starts from the old device-wide sort", async () => {

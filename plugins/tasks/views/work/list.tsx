@@ -1,5 +1,6 @@
 import {
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -208,6 +209,7 @@ export function WorkList({
         left: 0,
         tops: { [LIST_SCROLL]: savedTop.current },
         stage: null,
+        shown: {},
       }),
       restore: (snapshot) => {
         savedTop.current = snapshot.tops[LIST_SCROLL] ?? 0;
@@ -218,6 +220,14 @@ export function WorkList({
     }),
     [hidden],
   );
+
+  // INVARIANT: a list that was hidden loses its scroll offset, so the saved one is put back each time it is shown.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+
+    if (root && !hidden && root.scrollTop !== savedTop.current)
+      root.scrollTop = savedTop.current;
+  }, [hidden]);
 
   // INVARIANT: a grouped list leaves out a group's empty stages; the ungrouped list keeps every stage's header.
   const sections: ListSection[] =

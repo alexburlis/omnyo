@@ -77,6 +77,20 @@ export interface WorkViewSnapshot {
   left: number;
   tops: Record<string, number>;
   stage: WorkStage | null;
+  /** Items each board lane had expanded to, by lane scope; lanes at the first page are left out. */
+  shown: Record<string, number>;
+}
+
+function isNumberRecord(value: JsonValue | undefined): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every(
+      (entry) => typeof entry === "number" && Number.isFinite(entry),
+    )
+  );
 }
 
 export function isWorkViewSnapshot(
@@ -84,26 +98,27 @@ export function isWorkViewSnapshot(
 ): value is WorkViewSnapshot {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return false;
-  const { version, search, left, tops, stage } = value;
+  const { version, search, left, tops, stage, shown } = value;
 
   return (
     version === 1 &&
     typeof search === "string" &&
     typeof left === "number" &&
     Number.isFinite(left) &&
-    tops !== null &&
-    typeof tops === "object" &&
-    !Array.isArray(tops) &&
-    Object.values(tops).every(
-      (top) => typeof top === "number" && Number.isFinite(top),
-    ) &&
+    isNumberRecord(tops) &&
+    isNumberRecord(shown) &&
     (stage === null || WORK_STAGES.some((entry) => entry === stage))
   );
 }
 
 export type WorkViewState = ExperimentalViewStateSlot<WorkViewSnapshot>;
 
-const EMPTY_SCROLL: WorkScrollSnapshot = { left: 0, tops: {}, stage: null };
+const EMPTY_SCROLL: WorkScrollSnapshot = {
+  left: 0,
+  tops: {},
+  stage: null,
+  shown: {},
+};
 
 function githubReason(github: WorkSession["github"]): string {
   if (github.status === "gh_missing") return WORK_COPY.githubMissing;

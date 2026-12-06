@@ -17,7 +17,7 @@ import { projectFit } from "../components/project-geometry";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { asOwner, ownerProjectAccess } from "./caller";
 import type { JsonValue } from "@omnyo/plugin-sdk";
-import { projectViewSlot } from "../components/project-view-state";
+import { overviewViewSlot, projectViewSlot } from "../components/project-view-state";
 
 beforeEach(() => {
   localStorage.clear();
@@ -364,6 +364,71 @@ function fixture(
     },
   };
 }
+
+it("reopens the overview at the camera saved for that history entry and saves it again on leaving", async () => {
+  const projects = [
+    { id: "proj_alpha", name: "Alpha", section: "Planning" },
+    { id: "proj_beta", name: "Beta", section: "Metrics" },
+  ];
+
+  const view = renderSlot<
+    { subPath: string },
+    Pick<
+      CanvasRpcContract,
+      "project.get" | "project.unseen" | "board.get" | "access.viewer" | "access.list"
+    >
+  >(
+    { component: ProjectCanvasPage },
+    { subPath: "" },
+    {
+      pluginId: "canvas",
+      experimental_viewState: { [overviewViewSlot]: { x: 12, y: 34, zoom: 0.5 } },
+      sidebarThreads: {
+        status: "ready",
+        projects: projects.map(({ id, name }) => ({
+          id,
+          name,
+          isPersonal: false,
+          href: `/projects/${id}`,
+          settingsHref: `/projects/${id}/settings`,
+        })),
+      },
+      rpc: {
+        "access.viewer": () => asOwner.experimental_callerUser,
+        "access.list": () => [],
+        "project.get": ({ projectId }) => {
+          const name = projects.find(({ id }) => id === projectId)?.section ?? "Section";
+          const fixture = archivedAdoptedCanvas(projectId, `sec_${projectId}`);
+
+          return {
+            ...fixture,
+            sections: fixture.sections.map((section) => ({
+              ...section,
+              archivedAt: null,
+              title: name,
+              originThreadId: null,
+            })),
+          };
+        },
+        "project.unseen": () => ({ sectionIds: [] }),
+        "board.get": (input) => ({ board: board(boardAddressKey(input)) }),
+      },
+    },
+  );
+
+  await view.findByRole("button", { name: "Zoom to Alpha canvas" });
+  const world = view.container.querySelector(".cnv-world");
+
+  if (!(world instanceof HTMLElement)) throw new Error("Missing shared canvas world");
+  expect(world.style.transform).toBe("translate(12px, 34px) scale(0.5)");
+
+  fireEvent.click(view.getByRole("button", { name: "Zoom out" }));
+  await waitFor(() => expect(world.style.transform).not.toBe("translate(12px, 34px) scale(0.5)"));
+  const zoom = Number(world.style.getPropertyValue("--cnv-zoom"));
+  view.unmount();
+
+  expect(view.inspection.experimental_viewState.get(overviewViewSlot)).toMatchObject({ zoom });
+});
 
 it("automatically publishes each mounted section and invalidates a section when its modules leave the active DOM", async () => {
   const test = fixture();
