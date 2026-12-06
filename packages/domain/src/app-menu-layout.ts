@@ -252,6 +252,10 @@ export const MENU_EXCLUDED_COMMANDS: Readonly<
   "panel.previousNewTabItem": "Only available in the New Tab list",
   "panel.nextNewTabItem": "Only available in the New Tab list",
   "browser.reload": "Conflicts with window reload",
+  "windowTab.new": "Window tabs run in the title bar, not the menu",
+  "windowTab.close": "Window tabs run in the title bar, not the menu",
+  "windowTab.next": "Window tabs run in the title bar, not the menu",
+  "windowTab.previous": "Window tabs run in the title bar, not the menu",
   ...Object.fromEntries(
     [
       ...THREAD_JUMP_APP_COMMAND_IDS,

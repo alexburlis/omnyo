@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useResourceRouteLabel } from "@/components/ui/resource-route-label";
 import type { teamChatRpcContract } from "./contract";
 import {
   GENERAL_CHANNEL_ID,
@@ -195,6 +196,26 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
 
   const currentUserId = bootstrap?.currentUserId ?? "local-owner";
   const hasBootstrap = bootstrap !== undefined;
+
+  const conversationTitle =
+    route.kind === "threads"
+      ? "Threads"
+      : route.kind === "import"
+        ? "Import from Slack"
+        : route.kind === "export"
+          ? "Export to Slack ZIP"
+          : activeChannel
+            ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
+            : "#general";
+
+  const ownsWindowRoute =
+    typeof window !== "undefined" &&
+    window.location.pathname.startsWith("/plugins/team-chat/");
+
+  useResourceRouteLabel(
+    hasBootstrap && ownsWindowRoute ? conversationTitle : null,
+    subPath,
+  );
 
   const activeChannelIdRef = useRef(activeChannelId);
   activeChannelIdRef.current = activeChannelId;
@@ -489,15 +510,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 ) : null
               ) : null}
               <h1 className="truncate text-sm font-semibold text-foreground">
-                {route.kind === "threads"
-                  ? "Threads"
-                  : route.kind === "import"
-                    ? "Import from Slack"
-                    : route.kind === "export"
-                      ? "Export to Slack ZIP"
-                      : activeChannel
-                        ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
-                        : "#general"}
+                {conversationTitle}
               </h1>
               {route.kind === "channel" &&
               activeChannel &&

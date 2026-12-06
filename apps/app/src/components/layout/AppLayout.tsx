@@ -125,6 +125,12 @@ import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWi
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { ScopedProjectTitle } from "@/components/sidebar/ScopedProject";
 import { TITLE_BAR_SEGMENT_CLASS } from "./title-bar-segment";
+import {
+  useShowsWindowTabStrip,
+  WindowTabNewButton,
+  WindowTabStrip,
+} from "./WindowTabStrip";
+import { WindowTabCommandHandlers } from "./WindowTabCommandHandlers";
 import { PluginTitleBarCenter } from "@/components/plugin/PluginTitleBarCenter";
 import {
   hasOpenModal,
@@ -354,6 +360,7 @@ function SidebarTriggerOverlay({
 
   const shortcut = useAppCommandShortcut("sidebar.toggle");
   const isShortcutModifierHeld = useIsAppCommandModifierHeld();
+  const showsWindowTabStrip = useShowsWindowTabStrip();
 
   const triggerProps = {
     "aria-label": shortcut
@@ -396,9 +403,12 @@ function SidebarTriggerOverlay({
               className={TITLE_BAR_SEGMENT_CLASS}
             />
             <SidebarHistoryNavigationControls showShortcutHints={false} />
+            <WindowTabNewButton />
             <TitleBarShortcutHints sidebarShortcut={shortcut} />
           </div>
-          {hostsPageChrome ? null : (
+          {showsWindowTabStrip ? (
+            <WindowTabStrip hidden={isShortcutModifierHeld} />
+          ) : hostsPageChrome ? null : (
             <nav
               aria-label="Breadcrumb"
               data-testid="app-top-rail-breadcrumbs"
@@ -1198,6 +1208,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <HistoryCommandHandlers />
                   <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
+                  <WindowTabCommandHandlers activeTitle={pageDocumentTitle} />
                   <AppShellFrame
                     mode={
                       isGlobalSettingsView

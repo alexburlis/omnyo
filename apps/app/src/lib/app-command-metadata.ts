@@ -134,6 +134,27 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     ],
   },
   {
+    label: "Tabs",
+    commands: [
+      command(
+        "windowTab.new",
+        "New tab",
+        "Open the current place in a new title bar tab.",
+      ),
+      command(
+        "windowTab.close",
+        "Close tab",
+        "Close the active title bar tab when more than one is open.",
+      ),
+      command("windowTab.next", "Next tab", "Show the next title bar tab."),
+      command(
+        "windowTab.previous",
+        "Previous tab",
+        "Show the previous title bar tab.",
+      ),
+    ],
+  },
+  {
     label: "Window and layout",
     commands: [
       paletteHiddenCommand(

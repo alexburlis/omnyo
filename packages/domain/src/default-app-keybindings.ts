@@ -159,6 +159,16 @@ const splitWithoutModal = {
   none: ["modalOpen"],
 } as const;
 
+const desktopMainWithoutModal = {
+  ...mainWithoutModal,
+  desktopOnly: true,
+} as const;
+
+const desktopMacMainWithoutModal = {
+  ...desktopMainWithoutModal,
+  all: [...mainWithoutModal.all, "macPlatform"],
+} as const;
+
 export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
   binding("history.back", "[", { mod: true }, mainWithoutModalOrBrowser),
   binding("history.forward", "]", { mod: true }, mainWithoutModalOrBrowser),
@@ -331,6 +341,27 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
     splitWithoutModal,
   ),
   binding("pane.close", "x", { mod: true, shift: true }, splitWithoutModal),
+  unassignedBinding("windowTab.new", mainWithoutModal),
+  unassignedBinding("windowTab.close", mainWithoutModal),
+  binding("windowTab.next", "Tab", { control: true }, desktopMainWithoutModal),
+  binding(
+    "windowTab.next",
+    "]",
+    { mod: true, shift: true },
+    desktopMacMainWithoutModal,
+  ),
+  binding(
+    "windowTab.previous",
+    "Tab",
+    { control: true, shift: true },
+    desktopMainWithoutModal,
+  ),
+  binding(
+    "windowTab.previous",
+    "[",
+    { mod: true, shift: true },
+    desktopMacMainWithoutModal,
+  ),
   ...macArrowBindings(
     "panel.previousTab",
     "ArrowLeft",

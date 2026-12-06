@@ -247,6 +247,8 @@ describe("app keybindings", () => {
         "thread.rename",
         "thread.archive",
         "panel.fullScreen.toggle",
+        "windowTab.new",
+        "windowTab.close",
         ...THREAD_JUMP_APP_COMMAND_IDS,
       ] as const) {
         expect(
@@ -755,6 +757,10 @@ describe("app keybindings", () => {
         "thread.previous",
         "thread.next",
         ...RAIL_JUMP_APP_COMMAND_IDS,
+        "windowTab.next",
+        "windowTab.next",
+        "windowTab.previous",
+        "windowTab.previous",
         "panel.reopenClosedTab",
         "browser.focusLocation",
         "browser.reload",

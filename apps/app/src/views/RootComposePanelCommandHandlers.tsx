@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { useWindowRightPanel } from "@/components/layout/WindowRightPanelToggle";
-import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
+import { onDesktopCloseWindowRequest } from "@/lib/desktop-close-window-request";
 
 interface RootComposePanelCommandHandlersProps {
   isFocused: boolean;
@@ -30,11 +30,8 @@ export function RootComposePanelCommandHandlers({
   });
   useEffect(() => {
     if (!isFocused) return;
-    const desktopInfo = getOmnyoDesktopInfo();
 
-    if (desktopInfo?.onCloseWindowRequest === undefined) return;
-
-    return desktopInfo.onCloseWindowRequest(onClose);
+    return onDesktopCloseWindowRequest(onClose);
   }, [isFocused, onClose]);
 
   return null;

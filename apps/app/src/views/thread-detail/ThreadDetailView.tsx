@@ -262,6 +262,7 @@ import {
   getOmnyoDesktopInfo,
   isDesktopBrowserAvailable,
 } from "@/lib/omnyo-desktop";
+import { onDesktopCloseWindowRequest } from "@/lib/desktop-close-window-request";
 import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
 import {
   AppNavigationHostProvider,
@@ -1884,16 +1885,7 @@ function ThreadDetailViewInternal(
       return;
     }
 
-    const desktopInfo = getOmnyoDesktopInfo();
-
-    if (
-      desktopInfo === null ||
-      desktopInfo.onCloseWindowRequest === undefined
-    ) {
-      return;
-    }
-
-    return desktopInfo.onCloseWindowRequest(handleCloseWindowRequest);
+    return onDesktopCloseWindowRequest(handleCloseWindowRequest);
   }, [handleCloseWindowRequest, isFocused]);
 
   const handleChangedFileClick = useCallback(

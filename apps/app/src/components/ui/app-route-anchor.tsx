@@ -17,6 +17,7 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
+import { openWindowTabInStore } from "@/lib/window-tabs/sync";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
@@ -35,6 +36,14 @@ interface RouteAnchorClickActionArgs {
   event: ReactMouseEvent<HTMLAnchorElement>;
 }
 
+interface RouteClickModifiers {
+  button: number;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
 interface RouteNavigateOptions {
   replace?: boolean;
   state?: NavigateOptions["state"];
@@ -47,6 +56,7 @@ interface RouteNavigation {
   activate: RouteNavigate;
   navigateImmediately: RouteNavigate;
   openInSplit: (path: string) => boolean;
+  openInTab: (path: string) => boolean;
 }
 
 const RouteNavigationContext = createContext<RouteNavigation | null>(null);
@@ -94,17 +104,24 @@ function currentOrigin(): string | null {
   return typeof window === "undefined" ? null : window.location.origin;
 }
 
-type RouteAnchorClickAction = "navigate" | "split" | null;
+type RouteAnchorClickAction = "navigate" | "split" | "tab" | null;
+
+function modifierClickAction(
+  modifiers: RouteClickModifiers,
+): RouteAnchorClickAction {
+  if (modifiers.button !== 0 || modifiers.shiftKey) return null;
+
+  const opensSplit = modifiers.metaKey || modifiers.ctrlKey;
+
+  if (modifiers.altKey) return opensSplit ? null : "tab";
+
+  return opensSplit ? "split" : "navigate";
+}
 
 function routeAnchorClickAction({
   event,
 }: RouteAnchorClickActionArgs): RouteAnchorClickAction {
-  if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.altKey ||
-    event.shiftKey
-  ) {
+  if (event.defaultPrevented) {
     return null;
   }
 
@@ -114,7 +131,7 @@ function routeAnchorClickAction({
     return null;
   }
 
-  return event.metaKey || event.ctrlKey ? "split" : "navigate";
+  return modifierClickAction(event);
 }
 
 export function RouteNavigationProvider({
@@ -181,6 +198,17 @@ export function RouteNavigationProvider({
     [isCompact, navigateRoute, playChatOpenHaptic, store],
   );
 
+  const openInTab = useCallback<RouteNavigation["openInTab"]>(
+    (path) => {
+      if (isCompact || !openWindowTabInStore(store, path, "")) return false;
+
+      activateRoute(path);
+
+      return true;
+    },
+    [activateRoute, isCompact, store],
+  );
+
   useEffect(() => {
     const browserApi = getDesktopBrowserApi();
 
@@ -203,8 +231,9 @@ export function RouteNavigationProvider({
       activate: activateRoute,
       navigateImmediately,
       openInSplit,
+      openInTab,
     }),
-    [activateRoute, navigateImmediately, navigateRoute, openInSplit],
+    [activateRoute, navigateImmediately, navigateRoute, openInSplit, openInTab],
   );
 
   return (
@@ -269,7 +298,9 @@ export function useRouteAnchorDelegate(): (
 
       if (target !== null && target !== "" && target !== "_self") return;
 
-      if (event.button !== 0 || event.altKey || event.shiftKey) return;
+      const action = modifierClickAction(event);
+
+      if (action === null) return;
       const origin = currentOrigin();
 
       if (origin === null) return;
@@ -280,6 +311,12 @@ export function useRouteAnchorDelegate(): (
       });
 
       if (route === null) return;
+
+      if (action === "tab") {
+        if (navigation.openInTab(route.path)) event.preventDefault();
+
+        return;
+      }
 
       const content = paneContentForPathname(stripRoutePathSuffix(route.path));
 
@@ -293,7 +330,7 @@ export function useRouteAnchorDelegate(): (
       }
 
       const opensBeside =
-        event.metaKey || event.ctrlKey || content?.kind === "plugin-detail";
+        action === "split" || content?.kind === "plugin-detail";
 
       if (opensBeside) {
         if (navigation.openInSplit(route.path)) event.preventDefault();
@@ -337,6 +374,12 @@ export function RouteAnchor({
 
       if (action === "split") {
         if (navigation.openInSplit(route.path)) event.preventDefault();
+
+        return;
+      }
+
+      if (action === "tab") {
+        if (navigation.openInTab(route.path)) event.preventDefault();
 
         return;
       }
