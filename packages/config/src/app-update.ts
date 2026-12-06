@@ -41,6 +41,7 @@ const gitCommitSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 
 export const npmAppRevisionSchema = z
   .object({
+    commit: gitCommitSchema.nullable().optional(),
     kind: z.literal("npm"),
     packageRoot: z.string().min(1),
     version: z.string().min(1),
@@ -400,6 +401,7 @@ export const appUpdateLauncherRequestSchema = z.discriminatedUnion("type", [
   z.object({
     errorCode: z.string().min(1).optional(),
     message: z.string().min(1),
+    superseded: z.boolean().optional(),
     type: z.literal("cancel"),
   }),
 ]);

@@ -44,6 +44,7 @@ interface AppUpdateStatusOptions {
 }
 
 interface AppUpdateApplyOptions {
+  drain?: boolean;
   force?: boolean;
   json?: boolean;
   wait: boolean;
@@ -362,9 +363,15 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
     }
 
     if (status.installsWhenIdle) {
-      console.log(
-        "Run omnyo updates app apply --force to update now, or omnyo updates app cancel to stop.",
-      );
+      if (status.newTurnsPausedForUpdate) {
+        console.log(
+          "Draining: new turns are paused while running chats finish. Run omnyo updates app apply --force to restart immediately, or omnyo updates app cancel to stop.",
+        );
+      } else {
+        console.log(
+          "Run omnyo updates app apply --force to update now, or omnyo updates app cancel to stop.",
+        );
+      }
     }
 
     if (status.activity.code) {
@@ -412,7 +419,12 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
     console.log("Run omnyo updates app apply to update and restart Omnyo.");
   }
 
-  if (status.lastResult !== null && !status.lastResult.acknowledged) {
+  if (
+    status.lastResult !== null &&
+    !status.lastResult.acknowledged &&
+    (status.lastResult.outcome !== "cancelled" ||
+      status.activity.phase === "idle")
+  ) {
     console.log(describeAppUpdateResult(status.lastResult));
   }
 }
@@ -447,8 +459,10 @@ async function waitForAppUpdate(args: {
     const result = status.lastResult;
 
     if (
-      (result !== null && result.id !== args.previousResultId) ||
-      status.activity.phase === "draining"
+      status.activity.phase === "draining" ||
+      (status.activity.phase === "idle" &&
+        result !== null &&
+        result.id !== args.previousResultId)
     ) {
       return status;
     }
@@ -496,6 +510,10 @@ function registerAppUpdateCommands(
     .option(
       "-f, --force",
       "Force update now: pause running chats, restart Omnyo, and resume them afterward",
+    )
+    .option(
+      "--drain",
+      "Pause new turns and restart as soon as running chats finish",
     )
     .option("--yes", "Alias for --force")
     .option(
@@ -549,6 +567,7 @@ function registerAppUpdateCommands(
 
         const started = await sdk.system.applyAppUpdate({
           confirmInterruptingThreads,
+          ...(opts.drain === true ? { drainNewTurns: true } : {}),
         });
 
         if (!opts.wait) {

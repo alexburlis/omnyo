@@ -23,6 +23,7 @@ export const threadQuestionInputSchema = z
     additiveNotes: z.boolean().default(true),
     options: z.array(threadQuestionOptionSchema).max(8).default([]),
     delegable: z.boolean().default(false),
+    obsoleteWhen: z.array(nonBlank.max(500)).max(5).optional(),
   })
   .superRefine((question, ctx) => {
     if (question.multiSelect && question.options.length === 0)

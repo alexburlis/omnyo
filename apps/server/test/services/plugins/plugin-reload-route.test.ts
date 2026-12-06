@@ -6,6 +6,8 @@ import {
   type TestAppHarness,
 } from "../../helpers/test-app.js";
 
+import { setServerUpdateDraining } from "../../../src/services/system/server-update-drain.js";
+
 const BASE = "http://127.0.0.1:3334";
 
 const HEALTHY_SOURCE = `export default function plugin(api: any) {
@@ -44,6 +46,48 @@ describe("POST /plugins/reload outcome", () => {
 
   afterEach(async () => {
     await harness.cleanup();
+  });
+
+  it("keeps the loaded plugin when reload or update is requested during a runtime drain", async () => {
+    await writeFile(join(rootDir, "server.ts"), BROKEN_SOURCE);
+    setServerUpdateDraining(harness.db, true);
+
+    try {
+      await expect(
+        harness.pluginService.reload("keeper"),
+      ).rejects.toMatchObject({
+        status: 409,
+        body: { code: "app_update_in_progress" },
+      });
+
+      for (const path of ["reload?id=keeper", "keeper/update", "install"]) {
+        const response = await harness.app.request(
+          BASE + "/api/v1/plugins/" + path,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-omnyo-local-token": harness.localAuthToken,
+            },
+            body: "{}",
+          },
+        );
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          code: "app_update_in_progress",
+        });
+      }
+
+      const plugin = harness.pluginService
+        .list()
+        .find((entry) => entry.id === "keeper");
+
+      expect(plugin?.status).toBe("running");
+      expect(plugin?.statusDetail ?? "").not.toContain("boom on load");
+    } finally {
+      setServerUpdateDraining(harness.db, false);
+    }
   });
 
   it("answers ok with the plugin list when the reload applied", async () => {

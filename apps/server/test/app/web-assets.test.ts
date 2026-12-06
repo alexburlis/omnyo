@@ -199,3 +199,67 @@ it("announces each active web version change and publishes that version's files"
     boot: ["/assets/boot-app-EEEEEEEE.js", "/assets/app-CCCCCCCC.css"],
   });
 });
+
+it("blocks begin and rollback when runtime drain guards publication and exposes activeSourceCommit", async () => {
+  const dataDir = temporaryDirectory("omnyo-web-drain-guard-data-");
+  const staticDir = temporaryDirectory("omnyo-web-drain-guard-static-");
+  const updates = join(dataDir, "private-web-updates");
+  const commitA = "a".repeat(40);
+  const commitB = "b".repeat(40);
+
+  const baselineId = writeBuild({
+    sourceCommit: commitA,
+    files: generationFiles("/assets/boot-app-AAAAAAAA.js"),
+    shellRoot: () => staticDir,
+    assetRoot: staticDir,
+  });
+
+  const activeId = writeBuild({
+    sourceCommit: commitB,
+    files: generationFiles("/assets/boot-app-BBBBBBBB.js"),
+    shellRoot: (id) => join(updates, "generations", id),
+    assetRoot: join(updates, "public"),
+  });
+
+  writeFileSync(
+    join(updates, "active.json"),
+    JSON.stringify({
+      baselineId,
+      compatibilityHash: COMPATIBILITY_HASH,
+      active: { id: activeId, sourceCommit: commitB },
+      previous: null,
+    }),
+  );
+
+  let blocked = true;
+
+  const service = new WebUpdateService(dataDir, staticDir, () => blocked);
+
+  expect(await service.activeSourceCommit()).toBe(commitB);
+
+  await expect(
+    service.begin({
+      expectedActive: activeId,
+      build: {
+        schema: 1,
+        compatibilityHash: COMPATIBILITY_HASH,
+        sourceCommit: "c".repeat(40),
+        files: [],
+      },
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    body: { code: "app_update_in_progress" },
+  });
+
+  await expect(
+    service.rollback({ expectedActive: activeId }),
+  ).rejects.toMatchObject({
+    status: 409,
+    body: { code: "app_update_in_progress" },
+  });
+
+  blocked = false;
+  await service.rollback({ expectedActive: activeId });
+  expect(await service.activeSourceCommit()).toBe(commitA);
+});

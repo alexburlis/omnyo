@@ -29,10 +29,17 @@ import { sendQueuedMessageNow } from "../threads/queued-messages.js";
 import { acknowledgeOwnerMessage, writeReceipt } from "../inbox/engine.js";
 import { getWait, updateWait } from "../inbox/store.js";
 import { dispatchWake, registerWait } from "../inbox/waits.js";
+import {
+  assertValidObsoleteWhenKeys,
+  hasMetObsoleteWhenKey,
+  notifyThreadAttentionChanged,
+} from "./question-obsolescence.js";
 import { queueChildThreadQuestion } from "../threads/child-thread-notifications.js";
 import { resolveQuestionOwnerThread } from "../threads/thread-parent.js";
 import { messageSourceNotice } from "../threads/message-source.js";
 import type { InboxActor } from "../inbox/actor.js";
+
+export { notifyThreadAttentionChanged };
 
 function conflict(message: string): never {
   throw new ApiError(409, "invalid_request", message);
@@ -82,23 +89,6 @@ function answeringIdentity(
     throw new ApiError(400, "invalid_request", "Unrecognized answering caller");
 
   return parsed.data;
-}
-
-export function notifyThreadAttentionChanged(
-  deps: Pick<AppDeps, "db" | "hub">,
-  threadId: string,
-): void {
-  deps.hub.notifyThread(
-    threadId,
-    ["interactions-changed"],
-    audienceForThread(deps.db, threadId),
-    {
-      attentionItems: {
-        questions: listThreadQuestions(deps.db, threadId),
-        callbacks: listThreadCallbacks(deps.db, threadId),
-      },
-    },
-  );
 }
 
 export function threadAttentionSnapshot(
@@ -164,6 +154,16 @@ export async function executeAttentionCommand(
       threadQuestionInputSchema.parse(question),
     );
 
+    for (const input of inputs) {
+      assertValidObsoleteWhenKeys(deps.db, input.obsoleteWhen);
+    }
+
+    const preRetired = await Promise.all(
+      inputs.map((input) =>
+        hasMetObsoleteWhenKey(deps, { threadId, keys: input.obsoleteWhen }),
+      ),
+    );
+
     changedQuestions = deps.db.transaction(
       (tx) => {
         const open = tx
@@ -177,24 +177,29 @@ export async function executeAttentionCommand(
           )
           .all();
 
-        if (open.length + inputs.length > 20)
+        const newOpenCount = preRetired.filter((retired) => !retired).length;
+
+        if (open.length + newOpenCount > 20)
           conflict("At most 20 questions may be open in a chat");
 
         const keys = new Set(
           open.flatMap((row) => (row.key === null ? [] : [row.key])),
         );
 
-        for (const input of inputs) {
+        inputs.forEach((input, index) => {
+          if (preRetired[index]) return;
+
           if (input.key !== null && keys.has(input.key))
             conflict(`Question key ${input.key} is already open`);
 
           if (input.key !== null) keys.add(input.key);
-        }
+        });
 
         const now = Date.now();
 
         const required = inputs.find(
-          (question) => question.mode === "required",
+          (question, index) =>
+            !preRetired[index] && question.mode === "required",
         );
 
         if (required !== undefined)
@@ -208,7 +213,7 @@ export async function executeAttentionCommand(
             now,
           });
 
-        return inputs.map((question) =>
+        return inputs.map((question, index) =>
           toThreadQuestion(
             tx
               .insert(threadQuestions)
@@ -219,7 +224,7 @@ export async function executeAttentionCommand(
                 question: JSON.stringify(question),
                 mode: question.mode,
                 key: question.key,
-                state: "open",
+                state: preRetired[index] ? "withdrawn" : "open",
                 answer: null,
                 queuedMessageId: null,
                 createdAt: now,
@@ -383,6 +388,16 @@ export async function executeAttentionCommand(
     )
       conflict(`Question key ${command.question.key} is already open`);
 
+    let alreadyObsolete = false;
+
+    if (command.action === "update") {
+      assertValidObsoleteWhenKeys(deps.db, command.question.obsoleteWhen);
+      alreadyObsolete = await hasMetObsoleteWhenKey(deps, {
+        threadId,
+        keys: command.question.obsoleteWhen,
+      });
+    }
+
     const identity = and(
       eq(threadQuestions.id, current.id),
       eq(threadQuestions.revision, command.revision),
@@ -397,6 +412,7 @@ export async function executeAttentionCommand(
               question: JSON.stringify(command.question),
               key: command.question.key,
               mode: command.question.mode,
+              ...(alreadyObsolete ? { state: "withdrawn" } : {}),
               revision: current.revision + 1,
               updatedAt: Date.now(),
             })

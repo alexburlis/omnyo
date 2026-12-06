@@ -126,6 +126,20 @@ const toolQuestionSchema = z.strictObject({
     .describe(
       "Set to true only for a reversible choice within authority you already hold, so a rule the owner adopted may answer it on the owner's behalf. Never set it when the question asks the owner to approve an effect that needs the owner's authorization: pushing, publishing, deploying, releasing, submitting, sending, purchasing, deleting data, changing an external service, creating an account, or saving anything that outlives the chat.",
     ),
+  obsoleteWhen: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(500)
+        .refine(nonBlank, "Event keys cannot be blank"),
+    )
+    .max(5)
+    .optional()
+    .describe(
+      "Optional approval-free event keys (for example coordinator-commit:<sha> or web-commit:<sha>) that automatically withdraw this question if satisfied before it is answered.",
+    ),
 });
 
 export const toolInputSchema = z.strictObject({

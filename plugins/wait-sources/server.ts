@@ -13,6 +13,7 @@ import {
   httpResult,
   isBlockedIpAddress,
   parseFileTarget,
+  parseGitContainsTarget,
   parseHostTarget,
   parseHttpTarget,
   type HostTarget,
@@ -342,6 +343,83 @@ export function createWaitSourcesPlugin(
                 };
               }
             });
+          });
+
+          return outcomes.filter((outcome) => outcome !== null);
+        },
+      },
+      proof: null,
+    });
+
+    api.experimental_eventSources.register({
+      family: "git-contains",
+      label: "A git ref on a machine contains a commit",
+      keyFormat:
+        "git-contains:<hostId>:<40-char-sha>@<ref>:<absolute-repo-path>",
+      examples: [
+        "git-contains:host_j3eq7xguuw:1234567890abcdef1234567890abcdef12345678@origin/main:/Users/alex/projects/omnyo",
+      ],
+      approval: "owner",
+      validate: validator(parseGitContainsTarget),
+      describe: (target) => {
+        const parsed = parseGitContainsTarget(target);
+
+        return parsed.ok
+          ? `${parsed.value.ref} on ${parsed.value.hostId} contains ${parsed.value.commit.slice(0, 12)}`
+          : target;
+      },
+      poll: {
+        everyMs: POLL_MS,
+        async check(targets, { signal }) {
+          const machineOf = machines(signal);
+
+          const outcomes = await bounded(targets, async (target) => {
+            const parsed = parseGitContainsTarget(target);
+
+            if (!parsed.ok) return { target, problem: parsed.error };
+
+            return onMachine(
+              target,
+              { hostId: parsed.value.hostId, value: parsed.value.repoPath },
+              machineOf,
+              async () => {
+                try {
+                  const res = await host.call(
+                    "gitContains",
+                    {
+                      repoPath: parsed.value.repoPath,
+                      ref: parsed.value.ref,
+                      commit: parsed.value.commit,
+                    },
+                    {
+                      hostId: parsed.value.hostId,
+                      signal,
+                      timeoutMs: COMMAND_TIMEOUT_MS + HOST_CALL_SLACK_MS,
+                    },
+                  );
+
+                  if (res.status === "contained") {
+                    return { target, result: res.detail };
+                  }
+
+                  if (res.status === "problem") {
+                    return {
+                      target,
+                      problem: `${parsed.value.hostId} could not check git ancestry: ${res.detail}`,
+                    };
+                  }
+
+                  return null;
+                } catch (error) {
+                  if (signal.aborted) throw error;
+
+                  return {
+                    target,
+                    problem: `${parsed.value.hostId} could not check git ancestry: ${errorMessage(error)}`,
+                  };
+                }
+              },
+            );
           });
 
           return outcomes.filter((outcome) => outcome !== null);

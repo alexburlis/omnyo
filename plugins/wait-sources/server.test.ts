@@ -75,6 +75,7 @@ describe("wait sources", () => {
       ["http", "owner", 60_000],
       ["file", "owner", 60_000],
       ["command", "owner", 120_000],
+      ["git-contains", "owner", 60_000],
     ]);
   });
 
@@ -221,6 +222,65 @@ describe("wait sources", () => {
       {
         target: "host_1:explode",
         problem: "host_1 could not run it: host worker exited",
+      },
+    ]);
+  });
+
+  it("fires a git-contains key only when contained is true", async () => {
+    const sha = "a".repeat(40);
+    const notYetSha = "b".repeat(40);
+
+    const gitContains = (
+      await load((call) => {
+        const commit =
+          call.input !== null && typeof call.input === "object"
+            ? Reflect.get(call.input, "commit")
+            : null;
+
+        return commit === sha
+          ? {
+              status: "contained",
+              headCommit: "c".repeat(40),
+              detail: `${sha.slice(0, 12)} is in origin/main`,
+            }
+          : {
+              status: "pending",
+              headCommit: "c".repeat(40),
+              detail: "not yet",
+            };
+      })
+    ).get("git-contains");
+
+    await expect(
+      check(gitContains, [
+        `host_1:${sha}@origin/main:/Users/dev/omnyo`,
+        `host_1:${notYetSha}@origin/main:/Users/dev/omnyo`,
+      ]),
+    ).resolves.toEqual([
+      {
+        target: `host_1:${sha}@origin/main:/Users/dev/omnyo`,
+        result: `${sha.slice(0, 12)} is in origin/main`,
+      },
+    ]);
+  });
+
+  it("reports unavailable git checks as problems instead of pending conditions", async () => {
+    const sha = "a".repeat(40);
+
+    const source = (
+      await load(() => ({
+        status: "problem",
+        headCommit: null,
+        detail: "Repository is unavailable",
+      }))
+    ).get("git-contains");
+
+    const target = `host_1:${sha}@main:/missing/repo`;
+    await expect(check(source, [target])).resolves.toEqual([
+      {
+        target,
+        problem:
+          "host_1 could not check git ancestry: Repository is unavailable",
       },
     ]);
   });

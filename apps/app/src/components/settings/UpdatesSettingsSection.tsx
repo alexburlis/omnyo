@@ -447,7 +447,7 @@ function RowActions({ children }: { children: ReactNode }) {
   );
 }
 
-type AppUpdateIntent = "default" | "now";
+type AppUpdateIntent = "default" | "now" | "drain";
 
 interface OmnyoAppUpdateRowsProps {
   name?: string;
@@ -790,11 +790,17 @@ function InAppUpdateRow({
 
   const activity = status.activity;
 
+  const isPrivate =
+    status.support.kind === "supported" && status.support.mode === "private";
+
+  const hasRunningChats = status.runningThreadCount > 0;
+
   const waitingForIdle =
     activity.phase === "draining" ||
     (activity.phase === "preparing" &&
       status.installsWhenIdle &&
-      activity.step === "Waiting for idle");
+      (activity.step === "Waiting for idle" ||
+        activity.step === "Draining for restart"));
 
   const updateNowButton =
     available === null || status.blocked !== null || onApply === null ? null : (
@@ -854,6 +860,12 @@ function InAppUpdateRow({
 
   if (waitingForIdle && status.blocked === null) {
     const count = status.runningThreadCount;
+
+    const isDraining =
+      (activity.phase === "preparing" &&
+        activity.step === "Draining for restart") ||
+      status.newTurnsPausedForUpdate;
+
     const rawIdleWaitReason = status.idleWaitReason?.trim() ?? "";
 
     const idleWaitDetail =
@@ -861,9 +873,25 @@ function InAppUpdateRow({
         ? undefined
         : `${rawIdleWaitReason.replace(/\.+$/u, "")}. Use Force update to restart immediately.`;
 
+    const drainButton =
+      isPrivate &&
+      status.installsWhenIdle &&
+      !status.newTurnsPausedForUpdate &&
+      count > 0 &&
+      onApply !== null ? (
+        <RowStateControl
+          state="in-progress"
+          buttonLabel="Drain after current turns"
+          actionLabel="Pause new turns and restart once running chats finish"
+          loading={applyPending}
+          onClick={() => onApply("drain")}
+        />
+      ) : null;
+
     return row(
       name,
       <>
+        {drainButton}
         {updateNowButton}
         {onCancel === null ? null : (
           <RowStateControl
@@ -877,20 +905,19 @@ function InAppUpdateRow({
         )}
       </>,
       <RowStateCaption state="in-progress">
-        {count > 0
-          ? `Waiting for ${String(count)} running chat${count === 1 ? "" : "s"}`
-          : "Waiting for idle"}
+        {isDraining
+          ? count > 0
+            ? `Draining ${String(count)} running chat${count === 1 ? "" : "s"}; new turns paused`
+            : "Draining for restart"
+          : count > 0
+            ? `Waiting for ${String(count)} running chat${count === 1 ? "" : "s"}`
+            : "Waiting for idle"}
       </RowStateCaption>,
       idleWaitDetail,
     );
   }
 
   const failure = currentAppUpdateFailure(status);
-
-  const isPrivate =
-    status.support.kind === "supported" && status.support.mode === "private";
-
-  const hasRunningChats = status.runningThreadCount > 0;
 
   const updateButton =
     available === null || status.blocked !== null || onApply === null ? null : (
@@ -2021,7 +2048,8 @@ export function UpdatesSettingsSection() {
 
     if (
       intent === "now" ||
-      (runningThreadCount > 0 &&
+      (intent === "default" &&
+        runningThreadCount > 0 &&
         !(
           appUpdate?.support.kind === "supported" &&
           appUpdate.support.mode === "private"
@@ -2033,7 +2061,10 @@ export function UpdatesSettingsSection() {
     }
 
     applyAppUpdate.mutate(
-      { confirmInterruptingThreads: false },
+      {
+        confirmInterruptingThreads: false,
+        ...(intent === "drain" ? { drainNewTurns: true } : {}),
+      },
       {
         onError: (error) => {
           const count = runningThreadCountFromError(error);

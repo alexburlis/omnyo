@@ -1,3 +1,4 @@
+import { pluginRestartConflict } from "./plugin-activation.js";
 import { findProviderEnvironmentContainingPath } from "@omnyo/db";
 import { realpathSync } from "node:fs";
 import { resolve, isAbsolute, sep } from "node:path";
@@ -395,6 +396,9 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     commitInstall();
     await withLifecycleLock(manifest.id, async () => {
       const existing = getInstalledPlugin(deps.db, manifest.id);
+      const conflict = pluginRestartConflict(deps.db);
+
+      if (conflict) throw conflict;
       assertExpectedExisting(existing);
       isFreshInstall = existing === undefined;
       assertInstallRegistrationAvailable(existing, args, manifest.id);

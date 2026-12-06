@@ -8,6 +8,7 @@ import {
 import {
   formatNpmRevisionPackageRoot,
   isUsableNpmRevision,
+  readNpmRevisionSourceCommit,
   readPackageVersion,
 } from "./npm-revision.js";
 
@@ -70,5 +71,7 @@ export function adoptPrivateRevision(args: {
     );
   }
 
-  return revision;
+  const commit = readNpmRevisionSourceCommit(revision.packageRoot);
+
+  return commit === null ? revision : { ...revision, commit };
 }

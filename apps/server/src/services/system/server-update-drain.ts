@@ -3,14 +3,26 @@ import type { AppDeps } from "../../types.js";
 
 type UpdateAdmissionDeps = Pick<AppDeps, "db">;
 
-const drainingDatabases = new WeakSet<DbConnection>();
+const drainingOwners = new WeakMap<DbConnection, Set<string | symbol>>();
 
 const drainingHosts = new WeakMap<DbConnection, Map<string, symbol>>();
 
 const startingHosts = new WeakMap<DbConnection, Set<string>>();
 
 export function isServerRestartDraining(db: DbConnection): boolean {
-  return drainingDatabases.has(db);
+  return (drainingOwners.get(db)?.size ?? 0) > 0;
+}
+
+export function reserveServerUpdateDrain(
+  db: DbConnection,
+  label = "drain",
+): () => void {
+  const owner = Symbol(label);
+  setServerUpdateDraining(db, true, owner);
+
+  return () => {
+    setServerUpdateDraining(db, false, owner);
+  };
 }
 
 export function reserveHostStartupDrain(
@@ -57,14 +69,27 @@ export function isHostUpdateDraining(
 export function setServerUpdateDraining(
   db: DbConnection,
   draining: boolean,
+  owner: string | symbol = "default",
 ): void {
-  if (draining) drainingDatabases.add(db);
-  else drainingDatabases.delete(db);
+  if (draining) {
+    const owners = drainingOwners.get(db) ?? new Set<string | symbol>();
+    owners.add(owner);
+    drainingOwners.set(db, owners);
+
+    return;
+  }
+
+  const owners = drainingOwners.get(db);
+
+  if (owners === undefined) return;
+  owners.delete(owner);
+
+  if (owners.size === 0) drainingOwners.delete(db);
 }
 
 export function isServerUpdateDraining(
   deps: UpdateAdmissionDeps,
   hostId: string | null = null,
 ): boolean {
-  return drainingDatabases.has(deps.db) || isHostUpdateDraining(deps, hostId);
+  return isServerRestartDraining(deps.db) || isHostUpdateDraining(deps, hostId);
 }

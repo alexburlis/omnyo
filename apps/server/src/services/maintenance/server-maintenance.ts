@@ -46,7 +46,7 @@ import {
   stopRunningServerWork,
   stopRunningWorkForAppUpdate,
 } from "../server-move/stop-work.js";
-import { setServerUpdateDraining } from "../system/server-update-drain.js";
+import { reserveServerUpdateDrain } from "../system/server-update-drain.js";
 import {
   submitMachine,
   waitForMachineCreation,
@@ -256,7 +256,10 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
           );
 
         if (input.force === true && activity().runningThreads > 0) {
-          setServerUpdateDraining(deps.db, true);
+          const releaseDrain = reserveServerUpdateDrain(
+            deps.db,
+            "server-maintenance",
+          );
 
           try {
             await stopRunningWorkForAppUpdate(deps, {
@@ -274,7 +277,7 @@ export function createServerMaintenance(deps: AppDeps, plugins: PluginService) {
               { details: { runningThreads: activity().runningThreads } },
             );
           } finally {
-            setServerUpdateDraining(deps.db, false);
+            releaseDrain();
           }
         } else {
           setMaintenanceFrozen(deps.db, true);

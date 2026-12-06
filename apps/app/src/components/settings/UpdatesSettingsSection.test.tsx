@@ -1607,6 +1607,61 @@ describe("UpdatesSettingsSection", () => {
     await waitFor(() => expect(sdk.system.cancelAppUpdate).toHaveBeenCalled());
   });
 
+  it("offers Drain after current turns while waiting on private updates and renders draining caption", async () => {
+    const waiting = makePrivateUpdateStatus({
+      activity: {
+        phase: "preparing",
+        code: null,
+        output: [],
+        startedAt: waitingForThreads.startedAt,
+        step: "Waiting for idle",
+        targetVersion: waitingForThreads.targetVersion,
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 2,
+      newTurnsPausedForUpdate: false,
+    });
+
+    const draining = makePrivateUpdateStatus({
+      activity: {
+        phase: "preparing",
+        code: null,
+        output: [],
+        startedAt: waitingForThreads.startedAt,
+        step: "Draining for restart",
+        targetVersion: waitingForThreads.targetVersion,
+      },
+      installsWhenIdle: true,
+      runningThreadCount: 2,
+      newTurnsPausedForUpdate: true,
+    });
+
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(waiting);
+    vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(draining);
+    renderSection();
+
+    const drainBtn = await screen.findByRole("button", {
+      name: /Pause new turns and restart once running chats finish/,
+    });
+
+    expect(drainBtn.textContent).toContain("Drain after current turns");
+
+    fireEvent.click(drainBtn);
+    await waitFor(() =>
+      expect(sdk.system.applyAppUpdate).toHaveBeenCalledWith({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      await screen.findByText("Draining 2 running chats; new turns paused"),
+    ).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: /Drain after current turns/ }),
+    ).toBeNull();
+  });
+
   it.each(["idle", "preparing"] as const)(
     "can force an idle-only private offer in Settings when %s",
     async (phase) => {

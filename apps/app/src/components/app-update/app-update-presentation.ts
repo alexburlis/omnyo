@@ -75,7 +75,11 @@ export function pendingAppUpdateResult(
 ): SystemAppUpdateResult | null {
   const result = status?.lastResult ?? null;
 
-  return result === null || result.acknowledged ? null : result;
+  return result === null ||
+    result.acknowledged ||
+    (result.outcome === "cancelled" && status?.activity.phase !== "idle")
+    ? null
+    : result;
 }
 
 export function isDesktopOwnedServer(status: SystemAppUpdateStatus): boolean {
@@ -116,6 +120,8 @@ export function appUpdateProgressLabel(status: SystemAppUpdateStatus): string {
       switch (status.activity.step) {
         case "Waiting for idle":
           return "Waiting for idle";
+        case "Draining for restart":
+          return "Draining for restart";
         case "Restarting Omnyo":
           return "Restarting Omnyo";
         case "Pausing chats":

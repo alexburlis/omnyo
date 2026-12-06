@@ -9,6 +9,7 @@ import {
   setPluginStateSnapshotRollbackPending,
   setPluginStateSnapshotStatus,
   upsertInstalledPlugin,
+  type DbConnection,
   type InstalledPluginRow,
   type PluginExactResolution,
   type PluginSourceIntent,
@@ -27,7 +28,18 @@ import {
 import type { PluginRuntimeStatus } from "@omnyo/server-contract";
 import type { PluginSubsystemContext } from "./plugin-service-internal.js";
 import type { PluginManifest } from "./manifest.js";
+import { ApiError } from "../../errors.js";
 import { isServerRestartDraining } from "../system/server-update-drain.js";
+
+export function pluginRestartConflict(db: DbConnection): ApiError | null {
+  return isServerRestartDraining(db)
+    ? new ApiError(
+        409,
+        "app_update_in_progress",
+        "The runtime is restarting or draining for an update. Retry the plugin operation after the restart finishes.",
+      )
+    : null;
+}
 
 export class PluginActivationRolledBackError extends Error {
   constructor(message: string) {

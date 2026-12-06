@@ -10,12 +10,13 @@ event. Prefer a callback, a sub-chat or `--chat` when another Omnyo chat or job
 will report the result. Run `omnyo wait sources` for every installed family and
 its health.
 
-| Key                                | Fires when                                                | Approval |
-| ---------------------------------- | --------------------------------------------------------- | -------- |
-| `http:<url>`                       | The URL answers with a 2xx status                         | Owner    |
-| `http:<url>#<text>`                | It answers 2xx and the first 256 KB contain `<text>`      | Owner    |
-| `file:<hostId>:<absolute path>`    | The file or folder exists on that machine                 | Owner    |
-| `command:<hostId>:<shell command>` | The command exits 0 on that machine; stdout is the result | Owner    |
+| Key                                        | Fires when                                                | Approval |
+| ------------------------------------------ | --------------------------------------------------------- | -------- |
+| `http:<url>`                               | The URL answers with a 2xx status                         | Owner    |
+| `http:<url>#<text>`                        | It answers 2xx and the first 256 KB contain `<text>`      | Owner    |
+| `file:<hostId>:<absolute path>`            | The file or folder exists on that machine                 | Owner    |
+| `command:<hostId>:<shell command>`         | The command exits 0 on that machine; stdout is the result | Owner    |
+| `git-contains:<hostId>:<sha>@<ref>:<repo>` | `<ref>` in `<repo>` on that machine contains `<sha>`      | Owner    |
 
 Before you wait, run `omnyo wait check <key>`. It validates the key and runs one
 check: `Fires now`, `Not yet`, or the error.

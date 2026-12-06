@@ -55,6 +55,7 @@ import {
   type AppAssetCompressionCache,
 } from "../services/plugins/app-asset-compression-cache.js";
 import { rankAcceptedAssetEncodings } from "../asset-content-encoding.js";
+import { pluginRestartConflict } from "../services/plugins/plugin-activation.js";
 import {
   hashedAssetCacheControl,
   parseJsonRequest,
@@ -1144,6 +1145,10 @@ export function registerPluginRoutes(
     const problem = localAuthProblem(context, deps);
 
     if (problem) return context.json({ error: problem.error }, problem.status);
+
+    const conflict = pluginRestartConflict(deps.db);
+
+    if (conflict) throw conflict;
     const reader = context.req.raw.body?.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -1222,6 +1227,10 @@ export function registerPluginRoutes(
       return context.json({ ok: false, error: problem.error }, problem.status);
     }
 
+    const conflict = pluginRestartConflict(deps.db);
+
+    if (conflict) throw conflict;
+
     const parsed = await parseJsonRequest(context, pluginInstallRequestSchema);
 
     if (!parsed.success) {
@@ -1261,6 +1270,11 @@ export function registerPluginRoutes(
 
   app.post("/plugins/reload", async (context) => {
     assertNotMachineGate(context, "reload plugins");
+
+    const conflict = pluginRestartConflict(deps.db);
+
+    if (conflict) throw conflict;
+
     const id = context.req.query("id") ?? undefined;
     const outcome = await plugins.reload(id);
 

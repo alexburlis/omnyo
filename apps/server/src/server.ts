@@ -25,6 +25,7 @@ import { registerGitHubAppRoutes } from "./routes/github-app.js";
 import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
 import { registerPreviewRoutes } from "./routes/previews.js";
 import { registerInboxRoutes } from "./routes/inbox.js";
+import { sweepWebCommit } from "./services/inbox/waits.js";
 import {
   registerThreadWorkRevisions,
   setThreadWorkContributorStates,
@@ -2261,9 +2262,50 @@ export function createApp(
   registerTerminalRoutes(publicApi, deps);
   registerPreviewRoutes(publicApi, deps);
   registerEnvironmentRoutes(publicApi, deps);
-  registerThreadRoutes(publicApi, deps, maintenance, pluginService);
+
+  let routeDepsRef: ServerAppDeps | null = null;
+
+  const webUpdate = new WebUpdateService(
+    deps.config.dataDir,
+    options?.staticDir,
+    () => isServerRestartDraining(deps.db),
+    () => {
+      deps.hub.notifySystem(["web-generation-changed"], ALL_USERS_AUDIENCE);
+
+      if (routeDepsRef !== null) {
+        void sweepWebCommit(routeDepsRef, Date.now()).catch(
+          (error: unknown) => {
+            deps.logger.warn(
+              { error: error instanceof Error ? error.message : String(error) },
+              "Failed to sweep web-commit waits after generation change",
+            );
+          },
+        );
+      }
+    },
+  );
+
+  const routeDeps: ServerAppDeps = {
+    ...deps,
+    getRunningCoordinatorCommit: () =>
+      deps.getRunningCoordinatorCommit?.() ??
+      deps.appUpdate.getCurrentCommit() ??
+      deps.config.appCommit ??
+      null,
+    getLiveWebCommit: async () =>
+      deps.getLiveWebCommit !== undefined
+        ? deps.getLiveWebCommit()
+        : webUpdate.activeSourceCommit(),
+    get checkCommitAncestor() {
+      return deps.checkCommitAncestor;
+    },
+  };
+
+  routeDepsRef = routeDeps;
+
+  registerThreadRoutes(publicApi, routeDeps, maintenance, pluginService);
   registerQueueRoutes(publicApi, deps);
-  registerInboxRoutes(publicApi, deps);
+  registerInboxRoutes(publicApi, routeDeps);
   registerSystemRoutes(publicApi, deps, pluginService);
   registerTeamRoutes(publicApi, deps, pluginService);
   registerGitHubAppRoutes(publicApi, githubApp);
@@ -2273,13 +2315,6 @@ export function createApp(
     dispatch: (request, env) => app.fetch(request, env),
     getRealtimeSeq: () => deps.hub.getRealtimeSeq(),
   });
-
-  const webUpdate = new WebUpdateService(
-    deps.config.dataDir,
-    options?.staticDir,
-    () => isServerRestartDraining(deps.db),
-    () => deps.hub.notifySystem(["web-generation-changed"], ALL_USERS_AUDIENCE),
-  );
 
   registerWebUpdateRoutes(publicApi, webUpdate);
   registerUiPreferenceRoutes(publicApi, deps);

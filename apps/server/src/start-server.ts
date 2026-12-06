@@ -23,7 +23,9 @@ import {
 } from "./services/server-move/freeze-state.js";
 import { registerTunnelProof } from "@omnyo/tunnel-client";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import type { AppUpdateService } from "./services/system/app-update.js";
+import type { WebUpdateService } from "./services/system/web-update.js";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerConfig } from "@omnyo/config/server";
@@ -142,6 +144,27 @@ export function getRuntimeBuildIdentity() {
 interface ServerStartupResources {
   database: ReturnType<typeof initDb> | null;
   releaseDataDir: () => Promise<void>;
+}
+
+function readStaticSourceCommit(staticDir: string | undefined): string | null {
+  if (staticDir === undefined) return null;
+
+  try {
+    const raw: unknown = JSON.parse(
+      readFileSync(join(staticDir, "web-build.json"), "utf8"),
+    );
+
+    const commit =
+      typeof raw === "object" && raw !== null && "sourceCommit" in raw
+        ? raw.sourceCommit
+        : null;
+
+    return typeof commit === "string" && /^[0-9a-f]{40}$/u.test(commit)
+      ? commit
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function runServer(serverConfig: ServerConfig): Promise<void> {
@@ -315,8 +338,14 @@ async function runServerWithDataDirLock(
       })
     : [];
 
+  const runningSourceCommit =
+    serverConfig.OMNYO_APP_INSTALL_KIND === "source"
+      ? (serverConfig.OMNYO_APP_SOURCE_COMMIT ?? null)
+      : readStaticSourceCommit(staticDir);
+
   const runtimeConfig: ServerRuntimeConfig = {
     appAliasOrigins: serverConfig.OMNYO_APP_ALIAS_URLS,
+    appCommit: runningSourceCommit,
     appVersion: runtimeVersion,
     builtinSkillsRootPath: resolveBuiltinSkillsRootPath(),
     customModels: [],
@@ -497,6 +526,15 @@ async function runServerWithDataDirLock(
       );
   };
 
+  let appUpdateRef: AppUpdateService | null = null;
+  let webUpdateRef: WebUpdateService | null = null;
+
+  const getRunningCoordinatorCommit = (): string | null =>
+    appUpdateRef?.getCurrentCommit() ?? runtimeConfig.appCommit ?? null;
+
+  const getLiveWebCommit = async (): Promise<string | null> =>
+    webUpdateRef !== null ? webUpdateRef.activeSourceCommit() : null;
+
   const workSessionDeps = {
     config: runtimeConfig,
     db,
@@ -512,15 +550,14 @@ async function runServerWithDataDirLock(
     telemetry,
     terminalSessions,
     vault,
+    getRunningCoordinatorCommit,
+    getLiveWebCommit,
   };
 
   primeThreadUpdateActivity(db);
 
   const appUpdate = createAppUpdateService({
-    currentCommit:
-      serverConfig.OMNYO_APP_INSTALL_KIND === "source"
-        ? (serverConfig.OMNYO_APP_SOURCE_COMMIT ?? null)
-        : null,
+    currentCommit: runningSourceCommit,
     appSurface: serverConfig.OMNYO_APP_SURFACE,
     config: runtimeConfig,
     countRunningThreads: () => countRunningThreadsForAppUpdate({ db, hub }),
@@ -555,7 +592,7 @@ async function runServerWithDataDirLock(
     stopRunningThreads: (stopArgs) =>
       stopRunningWorkForAppUpdate(workSessionDeps, stopArgs),
     setDraining: (draining) => {
-      setServerUpdateDraining(db, draining);
+      setServerUpdateDraining(db, draining, "app-update");
 
       if (!draining) {
         requestQueuedMessageDispatch(workSessionDeps, {
@@ -589,7 +626,11 @@ async function runServerWithDataDirLock(
     sharedPorts,
     workspaceReadCaches,
     commandMetadata,
+    getRunningCoordinatorCommit,
+    getLiveWebCommit,
   };
+
+  appUpdateRef = appUpdate;
 
   const commandCatalogs = new ProjectCommandCatalogs(appDeps);
 
@@ -651,6 +692,7 @@ async function runServerWithDataDirLock(
   );
 
   pluginServiceRef = pluginService;
+  webUpdateRef = webUpdate;
 
   disconnectImportedDaemonSessions(workSessionDeps, {
     sessions: serverImport.importedDaemonSessions,

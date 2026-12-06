@@ -221,7 +221,7 @@ export class WebUpdateService {
       throw new ApiError(
         409,
         "app_update_in_progress",
-        "The runtime is restarting. Publish the web update after it finishes.",
+        "The runtime is restarting or draining for an update. Retry the web update after the restart finishes.",
       );
   }
 
@@ -299,6 +299,20 @@ export class WebUpdateService {
     } catch (cause) {
       if (missing.safeParse(cause).success) return null;
       throw cause;
+    }
+  }
+
+  async activeSourceCommit(): Promise<string | null> {
+    try {
+      const current = await this.status();
+
+      if (!current.supported) return null;
+
+      return (
+        current.active?.sourceCommit ?? current.packagedSourceCommit ?? null
+      );
+    } catch {
+      return null;
     }
   }
 
@@ -774,6 +788,7 @@ export class WebUpdateService {
   begin(input: WebUpdateBegin, signal?: AbortSignal) {
     return this.serialize(async () => {
       requireConnected(signal);
+      this.requirePublicationAdmission();
       const status = await this.requireActive(input.expectedActive);
 
       if (

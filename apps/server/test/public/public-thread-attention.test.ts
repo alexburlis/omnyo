@@ -21,6 +21,13 @@ import {
   listOpenFailures,
   listOutstandingReceipts,
 } from "../../src/services/inbox/store.js";
+import {
+  onHostReconnected,
+  reportEvent,
+  sweepCoordinatorCommit,
+  sweepCoordinatorVersion,
+  sweepWebCommit,
+} from "../../src/services/inbox/waits.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import {
   seedThread,
@@ -31,6 +38,7 @@ import {
 } from "../helpers/seed.js";
 import { textInput } from "../helpers/prompt-input.js";
 import { listQueuedThreadCommands } from "../helpers/commands.js";
+import { retireObsoleteQuestionsMatching } from "../../src/services/interactions/question-obsolescence.js";
 
 async function command(
   harness: TestAppHarness,
@@ -61,6 +69,96 @@ const question = threadQuestionInputSchema.parse({
 });
 
 describe("native thread attention", () => {
+  it("keeps web questions open when only the coordinator commit is known", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const commit = "a".repeat(40);
+      harness.deps.config.appCommit = commit;
+
+      const result = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            key: "coordinator",
+            obsoleteWhen: [`coordinator-commit:${commit}`],
+          },
+          { ...question, key: "web", obsoleteWhen: [`web-commit:${commit}`] },
+        ],
+      });
+
+      expect(result.status).toBe(200);
+      expect(
+        threadAttentionResultSchema.parse(result.body).questions,
+      ).toMatchObject([
+        { question: { key: "coordinator" }, state: "withdrawn" },
+        { question: { key: "web" }, state: "open" },
+      ]);
+    });
+  });
+
+  it("does not retire a question revised while its obsolete condition is checked", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+
+      const opened = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          { ...question, obsoleteWhen: ["coordinator-version:99.0.0"] },
+        ],
+      });
+
+      const current = threadAttentionResultSchema.parse(opened.body)
+        .questions[0];
+
+      if (current === undefined) throw new Error("Question missing");
+
+      let finishCheck = (_matched: boolean) => {};
+
+      let markStarted = () => {};
+
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+
+      const checked = new Promise<boolean>((resolve) => {
+        finishCheck = resolve;
+      });
+
+      const retiring = retireObsoleteQuestionsMatching(harness.deps, {
+        matches: () => {
+          markStarted();
+
+          return checked;
+        },
+        now: Date.now(),
+      });
+
+      await started;
+
+      try {
+        const updated = await command(harness, thread.id, {
+          action: "update",
+          id: current.id,
+          revision: current.revision,
+          question: {
+            ...question,
+            prompt: "A revised question still needs an answer",
+          },
+        });
+
+        expect(updated.status).toBe(200);
+      } finally {
+        finishCheck(true);
+        await retiring;
+      }
+
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true),
+      ).toMatchObject([{ id: current.id, revision: 2, state: "open" }]);
+    });
+  });
+
   it.each(["required", "optional"])(
     "steers a %s answer into the active turn without sending older queued work",
     async (mode) => {
@@ -1178,4 +1276,141 @@ describe("delegated answers", () => {
       });
     },
   );
+
+  it("validates obsoleteWhen keys and auto-withdraws obsolete questions immediately and on events", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, host } = seedThreadFixture(harness, {
+        thread: { status: "idle" },
+      });
+
+      const commitA = "a".repeat(40);
+      const commitB = "b".repeat(40);
+      const commitC = "c".repeat(40);
+
+      let liveCoordinator = commitA;
+      let liveWeb = commitA;
+
+      harness.deps.getRunningCoordinatorCommit = () => liveCoordinator;
+      harness.deps.getLiveWebCommit = async () => liveWeb;
+      harness.deps.checkCommitAncestor = async ({ targetCommit, headCommit }) =>
+        targetCommit === headCommit ||
+        (headCommit === commitB && targetCommit === commitA);
+
+      const rejected = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            obsoleteWhen: ["http:https://example.com/health"],
+          },
+        ],
+      });
+
+      expect(rejected.status).toBe(400);
+
+      const immediate = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            key: "already-live",
+            obsoleteWhen: [`coordinator-commit:${commitA}`],
+          },
+        ],
+      });
+
+      expect(immediate.status).toBe(200);
+      expect(
+        threadAttentionResultSchema.parse(immediate.body).questions,
+      ).toMatchObject([{ state: "withdrawn" }]);
+      expect(
+        listOutstandingReceipts(harness.deps.db, [thread.id]).filter(
+          (receipt) => receipt.cause === "question",
+        ),
+      ).toEqual([]);
+
+      const pendingOpen = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            key: "q-web",
+            obsoleteWhen: [`web-commit:${commitC}`],
+          },
+          {
+            ...question,
+            key: "q-version",
+            obsoleteWhen: ["coordinator-version:99.0.0"],
+          },
+          {
+            ...question,
+            key: "q-coord",
+            obsoleteWhen: [`coordinator-commit:${commitB}`],
+          },
+        ],
+      });
+
+      expect(pendingOpen.status).toBe(200);
+      expect(openQuestionIds(harness, thread.id)).toHaveLength(3);
+
+      liveWeb = commitC;
+      await sweepWebCommit(harness.deps, Date.now());
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true).find(
+          (item) => item.question.key === "q-web",
+        )?.state,
+      ).toBe("withdrawn");
+
+      liveCoordinator = commitB;
+      await sweepCoordinatorCommit(harness.deps, Date.now());
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true).find(
+          (item) => item.question.key === "q-coord",
+        )?.state,
+      ).toBe("withdrawn");
+
+      harness.deps.config.appVersion = "99.0.0";
+      await sweepCoordinatorVersion(harness.deps, Date.now());
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true).find(
+          (item) => item.question.key === "q-version",
+        )?.state,
+      ).toBe("withdrawn");
+
+      const eventOpen = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            key: "q-reconnect",
+            obsoleteWhen: [`host-reconnect:${host.id}`],
+          },
+          {
+            ...question,
+            key: "q-auto",
+            obsoleteWhen: ["automation-run:auto_1"],
+          },
+        ],
+      });
+
+      expect(eventOpen.status).toBe(200);
+
+      await onHostReconnected(harness.deps, {
+        hostId: host.id,
+        now: Date.now(),
+      });
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true).find(
+          (item) => item.question.key === "q-reconnect",
+        )?.state,
+      ).toBe("withdrawn");
+
+      await reportEvent(harness.deps, {
+        key: "automation-run:auto_1",
+        result: "ran",
+        now: Date.now(),
+      });
+      expect(openQuestionIds(harness, thread.id)).toEqual([]);
+    });
+  });
 });

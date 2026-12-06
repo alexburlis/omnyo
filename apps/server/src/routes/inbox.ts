@@ -40,6 +40,9 @@ import {
   rearmWait,
   registerWait,
   reportEvent,
+  sweepCoordinatorCommit,
+  sweepCoordinatorVersion,
+  sweepWebCommit,
   toWaitView,
   waitersOnSource,
 } from "../services/inbox/waits.js";
@@ -400,17 +403,34 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
       now,
     );
 
-    if (result.readyNow)
+    if (result.readyNow) {
       await dispatchWake(deps, {
         waitId: result.wait.id,
         phase: "resume",
         now,
       });
+    } else {
+      if (input.events.some((key) => key.startsWith("coordinator-version:"))) {
+        await sweepCoordinatorVersion(deps, now);
+      }
+
+      if (input.events.some((key) => key.startsWith("coordinator-commit:"))) {
+        await sweepCoordinatorCommit(deps, now);
+      }
+
+      if (input.events.some((key) => key.startsWith("web-commit:"))) {
+        await sweepWebCommit(deps, now);
+      }
+    }
+
+    const latestWait = result.readyNow
+      ? result.wait
+      : (getWait(deps.db, result.wait.id) ?? result.wait);
 
     notifyRoot(deps, thread.id);
 
     return context.json({
-      wait: toWaitView(result.wait, listConditions(deps.db, [result.wait.id])),
+      wait: toWaitView(latestWait, listConditions(deps.db, [latestWait.id])),
       existing: result.existing,
     });
   });

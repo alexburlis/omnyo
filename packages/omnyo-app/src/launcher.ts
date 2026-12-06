@@ -127,6 +127,7 @@ import {
   createLauncherAppUpdateController,
   type LauncherAppUpdateController,
 } from "./app-update/launcher-controller.js";
+import { readNpmRevisionSourceCommit } from "./app-update/npm-revision.js";
 import { runNpmShim, spawnNpmLauncher } from "./app-update/npm-shim.js";
 import { isPrivateServerUpdateEnabled } from "./app-update/private-revision.js";
 import { runCheckedCommand, runCommand } from "./app-update/run-command.js";
@@ -4231,10 +4232,13 @@ async function resolveOwnAppRevision(args: {
   mode: AppUpdateMode;
 }): Promise<AppRevision | null> {
   if (args.mode === "npm" || args.mode === "private") {
+    const commit = readNpmRevisionSourceCommit(args.context.packageRoot);
+
     return {
       kind: "npm",
       packageRoot: args.context.packageRoot,
       version: args.context.appVersion,
+      ...(commit === null ? {} : { commit }),
     };
   }
 

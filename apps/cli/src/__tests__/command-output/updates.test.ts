@@ -546,6 +546,90 @@ describe("omnyo updates app command output", () => {
     );
   });
 
+  it("follows a replacement past an older launcher's superseded result", async () => {
+    const superseded = {
+      acknowledged: false,
+      finishedAt: "2026-09-23T00:00:10.000Z",
+      from: { commit: null, version: "0.0.32" },
+      id: "superseded-update",
+      logTail: [],
+      message: "Superseded by newer Omnyo update.",
+      errorCode: null,
+      outcome: "cancelled" as const,
+      phase: null,
+      to: { commit: null, version: "0.0.33" },
+    };
+
+    const statuses = [
+      appUpdateStatus(),
+      appUpdateStatus({
+        activity: {
+          phase: "preparing",
+          code: null,
+          output: [],
+          startedAt: "2026-09-23T00:00:11.000Z",
+          step: "Preparing replacement",
+          targetVersion: "0.0.34",
+        },
+        lastResult: superseded,
+      }),
+      appUpdateStatus({
+        current: { commit: null, version: "0.0.34" },
+        available: null,
+        lastResult: {
+          ...superseded,
+          id: "replacement-update",
+          errorCode: null,
+          outcome: "updated",
+          phase: null,
+          message: null,
+          to: { commit: null, version: "0.0.34" },
+        },
+      }),
+    ];
+
+    const { payloads } = await run(["updates", "app", "apply"], {
+      "v1.system.app-update.$get": () => statuses.shift(),
+      "v1.system.app-update.apply.$post": appUpdateStatus(),
+    });
+
+    expect(payloads()).toEqual([
+      "Updating Omnyo to 0.0.33",
+      "Preparing replacement…",
+      "Updated Omnyo to 0.0.34.",
+    ]);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it("keeps a replacement's status from announcing an obsolete cancellation", async () => {
+    const { payloads } = await run(["updates", "app"], {
+      "v1.system.app-update.$get": appUpdateStatus({
+        activity: {
+          phase: "preparing",
+          code: null,
+          output: [],
+          startedAt: "2026-09-23T00:00:11.000Z",
+          step: "Preparing replacement",
+          targetVersion: "0.0.34",
+        },
+        lastResult: {
+          acknowledged: false,
+          finishedAt: "2026-09-23T00:00:10.000Z",
+          from: { commit: null, version: "0.0.32" },
+          to: { commit: null, version: "0.0.33" },
+          id: "superseded-update",
+          logTail: [],
+          message: "Superseded by newer Omnyo update.",
+          outcome: "cancelled",
+          phase: null,
+        },
+      }),
+    });
+
+    expect(payloads().join("\n")).toContain("Preparing replacement");
+    expect(payloads().join("\n")).not.toContain("cancelled");
+  });
+
   it("omnyo updates app apply refuses to interrupt threads without a terminal or --yes", async () => {
     Object.defineProperty(process.stdin, "isTTY", {
       value: false,
@@ -805,6 +889,58 @@ describe("omnyo updates app command output", () => {
     );
     expect(payloads()).toContain(
       "Codex on workstation: skipped (running chats active). Run with --force to pause chats and update now.",
+    );
+  });
+
+  it("omnyo updates app apply --drain requests drainNewTurns and prints draining instructions", async () => {
+    const apply = vi.fn(async () =>
+      appUpdateStatus({
+        ...privateUpdate,
+        activity: {
+          code: null,
+          output: [],
+          phase: "preparing",
+          startedAt: "2026-11-27T14:26:27.312Z",
+          step: "Draining for restart",
+          targetVersion: "0.46.20+private.1",
+        },
+        installsWhenIdle: true,
+        newTurnsPausedForUpdate: true,
+        runningThreadCount: 1,
+      }),
+    );
+
+    stubServerApi({
+      "v1.system.app-update.$get": vi.fn(async () =>
+        appUpdateStatus({
+          ...privateUpdate,
+          activity: {
+            code: null,
+            output: [],
+            phase: "preparing",
+            startedAt: "2026-11-27T14:26:27.312Z",
+            step: "Draining for restart",
+            targetVersion: "0.46.20+private.1",
+          },
+          installsWhenIdle: true,
+          newTurnsPausedForUpdate: true,
+          runningThreadCount: 1,
+        }),
+      ),
+      "v1.system.app-update.apply.$post": apply,
+    });
+
+    await runCommand(
+      ["updates", "app", "apply", "--drain", "--no-wait"],
+      register,
+    );
+    expect(apply).toHaveBeenCalledWith({
+      json: { confirmInterruptingThreads: false, drainNewTurns: true },
+    });
+
+    await runCommand(["updates", "app"], register);
+    expect(collectLogPayloads(vi.mocked(console.log))).toContain(
+      "Draining: new turns are paused while running chats finish. Run omnyo updates app apply --force to restart immediately, or omnyo updates app cancel to stop.",
     );
   });
 });

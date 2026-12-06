@@ -55,6 +55,7 @@ import {
   SERVER_MOVE_FROZEN_RETRY_MS,
   setServerMoveFrozen,
 } from "../../../src/services/server-move/freeze-state.js";
+import { setServerUpdateDraining } from "../../../src/services/system/server-update-drain.js";
 import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 
 const logger = testLogger as unknown as Logger;
@@ -186,7 +187,9 @@ describe("plugin update scheduling", () => {
 
       setServerMoveFrozen(frozenDb, false);
       await takeScheduled().onElapsed();
-      expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+      expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+        kind: "all",
+      });
       expect(scheduled.map((entry) => entry.delayMs)).toEqual([6 * HOUR]);
     } finally {
       await frozenService.stop();
@@ -1873,5 +1876,17 @@ describe("plugin update service and routes", () => {
         detail: expect.stringContaining('git tag "v1.0.0"'),
       },
     ]);
+  });
+
+  it("rejects applyUpdate immediately while the server is draining for restart", async () => {
+    const tagged = await taggedRepo();
+    await service.install(`git:${tagged}@main`, { kind: "root" });
+    setServerUpdateDraining(db, true);
+
+    await expect(service.applyUpdate("tagged")).resolves.toEqual({
+      ok: false,
+      error:
+        "The runtime is restarting or draining for an update. Retry the plugin operation after the restart finishes.",
+    });
   });
 });

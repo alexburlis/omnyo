@@ -63,6 +63,10 @@ export default async function plugin(api: PluginApi) {
               allowFreeText: true,
               additiveNotes: true,
               delegable: question.delegable,
+              ...(question.obsoleteWhen === undefined ||
+              question.obsoleteWhen.length === 0
+                ? {}
+                : { obsoleteWhen: question.obsoleteWhen }),
               options: question.options.map((option, index) => ({
                 value: String.fromCharCode(97 + index),
                 label: option.label.replace(/\s*\(Recommended\)\s*$/u, ""),

@@ -22,9 +22,19 @@ const commandRunSchema = z
   })
   .strict();
 
+const gitContainsSchema = z
+  .object({
+    status: z.enum(["contained", "pending", "problem"]),
+    headCommit: z.string().nullable(),
+    detail: z.string(),
+  })
+  .strict();
+
 export type PathFacts = z.infer<typeof pathFactsSchema>;
 
 export type CommandRun = z.infer<typeof commandRunSchema>;
+
+export type GitContainsResult = z.infer<typeof gitContainsSchema>;
 
 export const waitSourcesHostContract = defineRpcContract({
   stat: {
@@ -34,5 +44,15 @@ export const waitSourcesHostContract = defineRpcContract({
   runCheck: {
     input: z.object({ command: z.string().min(1) }).strict(),
     output: commandRunSchema,
+  },
+  gitContains: {
+    input: z
+      .object({
+        repoPath: z.string().min(1),
+        ref: z.string().min(1),
+        commit: z.string().regex(/^[0-9a-f]{40}$/u),
+      })
+      .strict(),
+    output: gitContainsSchema,
   },
 });

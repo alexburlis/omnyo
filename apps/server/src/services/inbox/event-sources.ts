@@ -83,6 +83,37 @@ const CORE_SOURCES: readonly EventSource[] = [
     proof: null,
   },
   {
+    family: "coordinator-commit",
+    owner: { kind: "core" },
+    label: "The Omnyo coordinator runs at least a commit",
+    keyFormat: "coordinator-commit:<40-char-sha>",
+    examples: ["coordinator-commit:1234567890abcdef1234567890abcdef12345678"],
+    approval: "none",
+    validate: (target) =>
+      /^[0-9a-f]{40}$/u.test(target)
+        ? null
+        : `Not a 40-character lowercase git commit SHA: ${target}`,
+    describe: (target) => `Coordinator includes commit ${target.slice(0, 12)}`,
+    poll: null,
+    proof: null,
+  },
+  {
+    family: "web-commit",
+    owner: { kind: "core" },
+    label: "The active web interface includes a commit",
+    keyFormat: "web-commit:<40-char-sha>",
+    examples: ["web-commit:1234567890abcdef1234567890abcdef12345678"],
+    approval: "none",
+    validate: (target) =>
+      /^[0-9a-f]{40}$/u.test(target)
+        ? null
+        : `Not a 40-character lowercase git commit SHA: ${target}`,
+    describe: (target) =>
+      `Web interface includes commit ${target.slice(0, 12)}`,
+    poll: null,
+    proof: null,
+  },
+  {
     family: "automation-run",
     owner: { kind: "core" },
     label: "An automation that re-prompts this chat runs again",

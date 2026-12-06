@@ -34,7 +34,10 @@ import {
   type PluginResolvedUpdateVersion,
   type PluginUpdateResolution,
 } from "./update-resolver.js";
-import { PluginActivationRolledBackError } from "./plugin-activation.js";
+import {
+  pluginRestartConflict,
+  PluginActivationRolledBackError,
+} from "./plugin-activation.js";
 import { createListedRegistryNpmResolverRun } from "./managed-plugin-artifacts.js";
 import { MARKETPLACE_FETCH_TIMEOUT_MS } from "../plugin-catalog/marketplace-http.js";
 import { removeUnusedPluginArtifacts } from "./plugin-artifact-gc.js";
@@ -624,6 +627,10 @@ export function createPluginUpdates(
 
     async applyUpdate(id, request = {}) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+        const conflict = pluginRestartConflict(deps.db);
+
+        if (conflict) return { ok: false, error: conflict.message };
+
         const row = getInstalledPlugin(deps.db, id);
 
         if (!row) return { ok: false, error: `unknown plugin "${id}"` };
