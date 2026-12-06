@@ -982,6 +982,7 @@
         "bundled-types/omnyo-plugin-sdk-internal-composer-view.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-file-navigation-validation.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-host-policy.d.ts",
+        "bundled-types/omnyo-plugin-sdk-internal-mcp-elicitation.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-plugin-app-collector.d.ts",
         "bundled-types/omnyo-plugin-sdk-internal-plugin-resource.d.ts"
       ]
