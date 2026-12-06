@@ -232,20 +232,28 @@ it("crosses real loopback site and relay HTTP, then refuses a revoked package af
       skills: [],
     };
 
+    const user = database.sqlite
+      .prepare<[], { id: string }>("SELECT id FROM user")
+      .get();
+
+    if (!user) throw new Error("Expected the signed-in fixture owner.");
+
+    // INVARIANT: GitHub sign-in leaves email unverified; share owners need a verified email.
+    database.sqlite
+      .prepare("UPDATE user SET email_verified = 1 WHERE id = ?")
+      .run(user.id);
+
     const upload = await ownerRequest(
       "/api/workflow-shares",
       JSON.stringify(payload),
     );
 
     expect(upload.status).toBe(404);
-    const user = database.sqlite
-      .prepare<[], { id: string }>("SELECT id FROM user")
-      .get();
-    if (!user) throw new Error("Expected the signed-in fixture owner.");
 
     const id = "a".repeat(32);
     const now = Date.now();
     const expiresAt = now + 86_400_000;
+
     const metadata = {
       id,
       title: payload.title,
@@ -256,6 +264,7 @@ it("crosses real loopback site and relay HTTP, then refuses a revoked package af
       capabilities: ["model-text"],
       expiresAt,
     };
+
     database.sqlite
       .prepare(
         "INSERT INTO relay_workflow_share (id, user_id, package, metadata, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
