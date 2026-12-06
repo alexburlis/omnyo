@@ -20,6 +20,7 @@ afterEach(cleanup);
 
 function handlers(read: PluginRpcTestHandlers<GlanceRpcContract>["cards.index"]) {
   const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+    "servers.index": () => ({ shelves: [] }),
     "servers.remember": () => ({ active: [], recent: null }),
     "servers.read": () => ({ active: [], recent: null }),
     "servers.restart": () => ({ active: [], recent: null }),

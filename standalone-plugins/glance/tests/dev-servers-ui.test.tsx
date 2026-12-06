@@ -5,10 +5,17 @@ import { useComposers, type PluginComposerApi } from "@omnyo/plugin-sdk/app";
 import {
   ComposerDevServers,
   DevServers,
+  DevServersIndexSync,
   DevServersPopup,
   HeaderDevServers,
+  resetDevServersCacheForTests,
 } from "../components/dev-servers";
-import type { DevServerRow, DevServerShelf, GlanceRpcContract } from "../contract";
+import {
+  serversRealtimeChannel,
+  type DevServerRow,
+  type DevServerShelf,
+  type GlanceRpcContract,
+} from "../contract";
 
 const empty: DevServerShelf = { active: [], recent: null };
 
@@ -77,8 +84,10 @@ function pendingRefreshRead() {
 function handlers(
   read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
   restart: PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"] = () => empty,
+  index: PluginRpcTestHandlers<GlanceRpcContract>["servers.index"] = () => ({ shelves: [] }),
 ): PluginRpcTestHandlers<GlanceRpcContract> {
   return {
+    "servers.index": index,
     "servers.remember": () => ({ active: [], recent: null }),
     "servers.read": read,
     "servers.restart": restart,
@@ -148,6 +157,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetDevServersCacheForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -690,5 +700,174 @@ describe("Mobile dev servers", () => {
     expect(
       screen.getByRole("link", { name: "Open localhost:4310/two?fixture=1#ready" }),
     ).toBeTruthy();
+  });
+
+  it("renders bootstrap shelves synchronously without firing a duplicate initial read", async () => {
+    const read = vi.fn(() => empty);
+    const bootRow = server("boot", "online");
+
+    renderSlot(
+      { component: DevServers },
+      { threadId: "thread-one" },
+      {
+        rpc: handlers(read),
+        realtimeConnectionState: "connected",
+        threadBootstrapData: {
+          "thread-one:servers.read": {
+            status: "ready",
+            result: { active: [bootRow], recent: null },
+            updatedAt: Date.now(),
+            current: true,
+          },
+        },
+      },
+    );
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/boot?fixture=1#ready" }),
+    ).toBeTruthy();
+
+    await act(async () => {});
+
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("renders retained shelves synchronously on chat switch even past the freshness window and updates over realtime", async () => {
+    const keptRow = server("kept", "online");
+
+    const first = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-kept" },
+      {
+        rpc: handlers(() => ({ active: [keptRow], recent: null })),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    await screen.findByRole("link", { name: "Open localhost:4310/kept?fixture=1#ready" });
+    first.unmount();
+
+    const pending = deferred<DevServerShelf>();
+    const staleRow = server("stale-kept", "online");
+    staleRow.status.checkedAt = Date.now() - 20000;
+
+    const firstStale = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-stale" },
+      {
+        rpc: handlers(() => ({ active: [staleRow], recent: null })),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    await screen.findByText("localhost:4310/stale-kept?fixture=1#ready");
+    firstStale.unmount();
+
+    const secondStale = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-stale" },
+      {
+        rpc: handlers(() => pending.promise),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    expect(screen.getByText("localhost:4310/stale-kept?fixture=1#ready")).toBeTruthy();
+    expect(screen.getByText("Status unknown")).toBeTruthy();
+    expect(screen.queryByText("Server status expired. Retry to check it.")).toBeNull();
+    secondStale.unmount();
+
+    const switchedBack = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-kept" },
+      {
+        rpc: handlers(() => pending.promise),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/kept?fixture=1#ready" }),
+    ).toBeTruthy();
+
+    await switchedBack.behavior.emitRealtime(serversRealtimeChannel, {
+      threadId: "thread-kept",
+      shelf: { active: [server("updated", "online")], recent: null },
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/updated?fixture=1#ready" }),
+    ).toBeTruthy();
+
+    switchedBack.unmount();
+    await act(async () => {
+      pending.resolve(empty);
+    });
+  });
+
+  it("pre-warms the retained shelf cache from servers.index on startup", async () => {
+    const prewarmedRow = server("prewarmed", "online");
+
+    const index = vi.fn(() => ({
+      shelves: [{ threadId: "thread-prewarmed", shelf: { active: [prewarmedRow], recent: null } }],
+    }));
+
+    const syncSlot = renderSlot(
+      { component: DevServersIndexSync },
+      {},
+      {
+        rpc: handlers(
+          () => empty,
+          () => empty,
+          index,
+        ),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    await waitFor(() => expect(index).toHaveBeenCalledTimes(1));
+    syncSlot.unmount();
+
+    const pending = deferred<DevServerShelf>();
+
+    const shelfSlot = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-prewarmed" },
+      {
+        rpc: handlers(() => pending.promise),
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    expect(
+      screen.getByRole("link", { name: "Open localhost:4310/prewarmed?fixture=1#ready" }),
+    ).toBeTruthy();
+
+    shelfSlot.unmount();
+    await act(async () => {
+      pending.resolve(empty);
+    });
+  });
+
+  it("shows compact error text without verbose guidance paragraphs", async () => {
+    const failed = server("failed", "error");
+    failed.status.detail = "The server did not become ready within 30 seconds.";
+
+    const stopped = server("stopped", "stopped");
+
+    renderDevServers(() => ({ active: [failed], recent: stopped }));
+
+    const badge = await screen.findByText("An error occurred");
+
+    expect(badge.getAttribute("title")).toBe("The server did not become ready within 30 seconds.");
+    expect(screen.queryByText("The server did not become ready within 30 seconds.")).toBeNull();
+    expect(screen.queryByText(/Fix the cause/u)).toBeNull();
+    expect(screen.queryByText(/saved command/u)).toBeNull();
+
+    const restartButton = screen.getByRole("button", {
+      name: "Restart localhost:4310/failed?fixture=1#ready",
+    });
+
+    expect(restartButton.hasAttribute("disabled")).toBe(false);
   });
 });

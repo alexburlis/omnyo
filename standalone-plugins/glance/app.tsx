@@ -8,6 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import {
   ComposerDevServers,
+  DevServersIndexSync,
   devServersPopupId,
   DevServersPopup,
   HeaderDevServers,
@@ -42,6 +43,7 @@ function ChatSync() {
   return (
     <>
       <CardChangeBroadcast />
+      <DevServersIndexSync />
       <SubtitleSync />
       {threadId === null ? null : <EarlyCard key={threadId} threadId={threadId} />}
     </>

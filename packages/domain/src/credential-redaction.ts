@@ -49,6 +49,57 @@ const POSSIBLE_CREDENTIAL_LABEL_PATTERN =
 const JSON_TEXT_PATTERN =
   /^\s*(?:\{\s*(?:"|\}|$)|\[\s*(?:"|\{|\[|\]|-?\d|true\b|false\b|null\b|$))/;
 
+function findLeadingJsonValueEnd(text: string, start: number): number {
+  const first = text[start];
+
+  if (first !== "{" && first !== "[") return -1;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{" || ch === "[") {
+      depth += 1;
+
+      if (depth > MAX_DEPTH) return -1;
+    } else if (ch === "}" || ch === "]") {
+      depth -= 1;
+
+      if (depth === 0) return index;
+    }
+  }
+
+  return -1;
+}
+
+function mightContainStructuredSecret(
+  text: string,
+  hasKnownValues: boolean,
+): boolean {
+  return (
+    POSSIBLE_CREDENTIAL_LABEL_PATTERN.test(text) ||
+    /\\u[0-9a-f]{4}/i.test(text) ||
+    (hasKnownValues && text.includes("\\"))
+  );
+}
+
 const CREDENTIAL_LABEL_PATTERN =
   /(?<![\w.-])(["']?([\w.-]+)["']?[ \t]*[:=][ \t]*)/g;
 
@@ -211,11 +262,7 @@ function createCredentialRedactor(
   const exactPattern = compileKnownValuePattern(knownValues);
   let stringChars = 0;
 
-  const redactPlainText = (text: string): string => {
-    stringChars += text.length;
-
-    if (stringChars > MAX_STRING_CHARS) throw new CredentialRedactionError();
-
+  const redactPlainTextCore = (text: string): string => {
     let result =
       exactPattern === undefined
         ? text
@@ -229,6 +276,14 @@ function createCredentialRedactor(
         .replace(BEARER_PATTERN, `Bearer ${CREDENTIAL_REDACTION_MARKER}`);
 
     return redactCredentialLabels(result);
+  };
+
+  const redactPlainText = (text: string): string => {
+    stringChars += text.length;
+
+    if (stringChars > MAX_STRING_CHARS) throw new CredentialRedactionError();
+
+    return redactPlainTextCore(text);
   };
 
   const matchesKnownValue = (value: string): boolean => {
@@ -339,6 +394,12 @@ function createCredentialRedactor(
     return copy ?? current;
   };
 
+  const withholdOrThrowInvalidJson = (): string => {
+    if (options.invalidJsonText === "withhold")
+      return INVALID_JSON_REDACTION_MARKER;
+    throw new CredentialRedactionError();
+  };
+
   const redactText = (text: string, depth: number): string => {
     const plain = redactPlainText(text);
 
@@ -348,12 +409,67 @@ function createCredentialRedactor(
     try {
       decoded = JSON.parse(text);
     } catch (error) {
-      if (
-        options.invalidJsonText === "withhold" &&
-        error instanceof SyntaxError
-      )
-        return INVALID_JSON_REDACTION_MARKER;
-      throw new CredentialRedactionError();
+      if (!(error instanceof SyntaxError)) throw new CredentialRedactionError();
+
+      let cursor = 0;
+      const parts: string[] = [];
+
+      while (cursor < text.length) {
+        let wsEnd = cursor;
+
+        while (wsEnd < text.length && /\s/.test(text[wsEnd]!)) wsEnd += 1;
+
+        if (wsEnd >= text.length) {
+          parts.push(text.slice(cursor));
+          break;
+        }
+
+        const remaining = text.slice(wsEnd);
+
+        if (JSON_TEXT_PATTERN.test(remaining)) {
+          const end = findLeadingJsonValueEnd(text, wsEnd);
+
+          if (end !== -1) {
+            const segment = text.slice(wsEnd, end + 1);
+            let segDecoded: unknown;
+            let parsed = false;
+
+            try {
+              segDecoded = JSON.parse(segment);
+              parsed = true;
+            } catch {
+              parsed = false;
+            }
+
+            if (
+              parsed &&
+              segDecoded !== null &&
+              typeof segDecoded === "object"
+            ) {
+              if (wsEnd > cursor) parts.push(text.slice(cursor, wsEnd));
+              const segRedacted = visit(segDecoded, depth, false);
+              parts.push(
+                segRedacted !== segDecoded
+                  ? JSON.stringify(segRedacted)
+                  : redactPlainTextCore(segment),
+              );
+              cursor = end + 1;
+              continue;
+            }
+          }
+
+          if (mightContainStructuredSecret(remaining, exactPattern !== undefined))
+            return withholdOrThrowInvalidJson();
+
+          parts.push(redactPlainTextCore(text.slice(cursor)));
+          break;
+        }
+
+        parts.push(redactPlainTextCore(text.slice(cursor)));
+        break;
+      }
+
+      return parts.join("");
     }
 
     if (decoded === null || typeof decoded !== "object")

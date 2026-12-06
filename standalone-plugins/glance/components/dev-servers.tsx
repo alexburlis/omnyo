@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
+  experimental_usePluginId,
+  experimental_useThreadBootstrapData,
+  type ExperimentalThreadBootstrapData,
   UrlLink,
   useComposer,
   useComposers,
+  useRealtime,
   useRealtimeConnectionState,
   useRpc,
   type PluginThreadHeaderActionProps,
 } from "@omnyo/plugin-sdk/app";
-import type { DevServerRow, DevServerShelf, GlanceRpcContract } from "../contract";
+import {
+  rpcContract,
+  serversRealtimeChannel,
+  serversRealtimePayloadSchema,
+  type DevServerRow,
+  type DevServerShelf,
+  type GlanceRpcContract,
+} from "../contract";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { StatusDot, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -22,7 +33,7 @@ const statusLabels: Record<ServerState, string> = {
   stopped: "Stopped",
   starting: "Starting…",
   conflict: "Port in use",
-  error: "Didn't start",
+  error: "Error",
   unknown: "Status unknown",
   "host-offline": "Computer offline",
 };
@@ -62,32 +73,18 @@ interface ServerGuidance {
   hint: string | null;
 }
 
-function serverGuidance(
-  state: ServerState,
-  detail: string | null,
-  host: string,
-  fresh: boolean,
-): ServerGuidance {
+function serverGuidance(state: ServerState, detail: string | null, fresh: boolean): ServerGuidance {
   const shown = fresh ? detail : null;
 
   switch (state) {
     case "error":
-      return {
-        error: shown ?? "Its start command failed.",
-        hint: `Fix the cause, then Restart to run its saved command again on ${host}.`,
-      };
+      return { error: null, hint: null };
     case "stopped":
-      return { error: null, hint: shown ?? `Restart runs its saved command again on ${host}.` };
+      return { error: null, hint: shown };
     case "conflict":
-      return {
-        error: shown,
-        hint: `Another app on ${host} already uses this port, and Omnyo won't stop it. Close that app to free the port.`,
-      };
+      return { error: shown, hint: null };
     case "host-offline":
-      return {
-        error: null,
-        hint: shown ?? `${host} isn't connected, so this server can't be checked or restarted.`,
-      };
+      return { error: null, hint: shown };
     case "unknown":
       return { error: null, hint: shown };
     case "online":
@@ -100,6 +97,7 @@ interface ServerView {
   state: ServerState;
   endpoint: string;
   short: string;
+  detail: string | null;
   guidance: ServerGuidance;
 }
 
@@ -115,7 +113,8 @@ function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): Ser
     state,
     endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
     short: loopback && label.port !== "" ? label.port : label.host,
-    guidance: serverGuidance(state, row.status.detail, row.preview.hostName, fresh),
+    detail: fresh ? row.status.detail : null,
+    guidance: serverGuidance(state, row.status.detail, fresh),
   };
 }
 
@@ -210,7 +209,13 @@ function ServerRow({
     <StatusRow
       tone={statusTones[state]}
       title={<span title={row.preview.url}>{endpoint}</span>}
-      status={statusLabels[state]}
+      status={
+        state === "error" ? (
+          <span title={view.detail ?? undefined}>An error occurred</span>
+        ) : (
+          statusLabels[state]
+        )
+      }
       meta={[row.preview.hostName, history]}
       error={guidance.error ?? undefined}
       detail={guidance.hint ?? undefined}
@@ -241,6 +246,8 @@ interface DevServersViewState {
 
 type DevServersEvent =
   | { type: "RESUME_STALE" }
+  | { type: "BOOTSTRAP_HYDRATED"; shelf: DevServerShelf }
+  | { type: "REALTIME_UPDATED"; shelf: DevServerShelf }
   | { type: "FETCH_SUCCEEDED"; shelf: DevServerShelf }
   | { type: "FETCH_FAILED"; error: string }
   | { type: "EXPIRED" }
@@ -248,8 +255,71 @@ type DevServersEvent =
   | { type: "RESTART_SUCCEEDED"; previewId: string; shelf: DevServerShelf }
   | { type: "RESTART_FAILED"; previewId: string; error: string };
 
+const MAX_RETAINED_SHELVES = 64;
+
+const retainedShelves = new Map<string, DevServerShelf>();
+
 function shelfRows(shelf: DevServerShelf): DevServerRow[] {
   return [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
+}
+
+function shelfCacheKey(pluginId: string, threadId: string): string {
+  return `${pluginId}:${threadId}`;
+}
+
+function hasShelfRows(shelf: DevServerShelf): boolean {
+  return shelf.active.length > 0 || shelf.recent !== null;
+}
+
+function newestCheckedAt(shelf: DevServerShelf): number {
+  const rows = shelfRows(shelf);
+
+  return rows.length === 0 ? 0 : Math.max(...rows.map((row) => row.status.checkedAt));
+}
+
+function rememberRetainedShelf(pluginId: string, threadId: string, shelf: DevServerShelf): void {
+  const key = shelfCacheKey(pluginId, threadId);
+
+  if (!hasShelfRows(shelf)) {
+    retainedShelves.delete(key);
+
+    return;
+  }
+
+  retainedShelves.delete(key);
+  retainedShelves.set(key, shelf);
+
+  if (retainedShelves.size > MAX_RETAINED_SHELVES) {
+    const oldest = retainedShelves.keys().next().value;
+
+    if (oldest !== undefined) retainedShelves.delete(oldest);
+  }
+}
+
+export function resetDevServersCacheForTests(): void {
+  retainedShelves.clear();
+}
+
+function parseBootstrapShelf(bootstrap: ExperimentalThreadBootstrapData): DevServerShelf | null {
+  if (bootstrap.status !== "ready") return null;
+
+  const parsed = rpcContract["servers.read"].output.safeParse(bootstrap.result);
+
+  return parsed.success ? parsed.data : null;
+}
+
+function stateFromShelf(shelf: DevServerShelf | null): DevServersData {
+  if (shelf === null) return { kind: "empty" };
+
+  const rows = shelfRows(shelf);
+
+  if (rows.length === 0) return { kind: "empty" };
+
+  const expiresAt = Math.min(...rows.map((row) => row.status.checkedAt)) + 15000;
+
+  if (expiresAt > Date.now()) return { kind: "fresh", shelf, expiresAt };
+
+  return { kind: "stale", shelf, error: null };
 }
 
 function freshData(shelf: DevServerShelf): DevServersData {
@@ -280,6 +350,10 @@ function devServersReducer(
       return state.data.kind === "fresh"
         ? { ...state, data: { kind: "stale", shelf: state.data.shelf, error: null } }
         : state;
+    case "BOOTSTRAP_HYDRATED":
+      return state.data.kind === "empty" ? { ...state, data: stateFromShelf(event.shelf) } : state;
+    case "REALTIME_UPDATED":
+      return { ...state, data: stateFromShelf(event.shelf) };
     case "FETCH_SUCCEEDED":
       return { ...state, data: freshData(event.shelf) };
     case "FETCH_FAILED":
@@ -323,23 +397,54 @@ function devServersReducer(
 
 function useDevServers(threadId: string) {
   const rpc = useRpc<GlanceRpcContract>();
+  const pluginId = experimental_usePluginId();
   const connection = useRealtimeConnectionState();
+  const bootstrap = experimental_useThreadBootstrapData(threadId, "servers.read");
+  const bootstrapShelf = parseBootstrapShelf(bootstrap);
+  const bootstrapIsCurrent = bootstrap.status === "ready" && bootstrap.current;
+  const bootstrapCurrentRef = useRef(bootstrapIsCurrent);
+  bootstrapCurrentRef.current = bootstrapIsCurrent;
 
-  const [state, dispatch] = useReducer(devServersReducer, {
-    data: { kind: "empty" },
-    restarts: new Map(),
-  });
+  const [state, dispatch] = useReducer(
+    devServersReducer,
+    bootstrapShelf ?? retainedShelves.get(shelfCacheKey(pluginId, threadId)) ?? null,
+    (initialShelf): DevServersViewState => ({
+      data: stateFromShelf(initialShelf),
+      restarts: new Map(),
+    }),
+  );
 
   const pendingRef = useRef(new Map<string, string>());
   const pollRef = useRef<PollPhase>({ kind: "stopped" });
   const pollGenerationRef = useRef(0);
   const mountedRef = useRef(false);
+  const previousConnectionRef = useRef(connection);
 
   const shelf =
     state.data.kind === "fresh" || state.data.kind === "stale" ? state.data.shelf : null;
 
   const latestShelfRef = useRef<DevServerShelf | null>(shelf);
   latestShelfRef.current = shelf;
+
+  useEffect(() => {
+    if (bootstrapShelf === null) return;
+
+    rememberRetainedShelf(pluginId, threadId, bootstrapShelf);
+    dispatch({ type: "BOOTSTRAP_HYDRATED", shelf: bootstrapShelf });
+  }, [bootstrapShelf, pluginId, threadId]);
+
+  useRealtime(serversRealtimeChannel, (payload) => {
+    const parsed = serversRealtimePayloadSchema.safeParse(payload);
+
+    if (!parsed.success) return;
+
+    rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
+
+    if (parsed.data.threadId !== threadId || pendingRef.current.size > 0) return;
+
+    latestShelfRef.current = parsed.data.shelf;
+    dispatch({ type: "REALTIME_UPDATED", shelf: parsed.data.shelf });
+  });
 
   const stopPoll = useCallback(() => {
     if (pollRef.current.kind === "waiting") clearTimeout(pollRef.current.timer);
@@ -380,6 +485,8 @@ function useDevServers(threadId: string) {
       try {
         const result = await rpc.call("servers.read", { threadId });
 
+        rememberRetainedShelf(pluginId, threadId, result);
+
         if (!mountedRef.current || generation !== pollGenerationRef.current) return;
         latestShelfRef.current = result;
         dispatch({ type: "FETCH_SUCCEEDED", shelf: result });
@@ -391,7 +498,7 @@ function useDevServers(threadId: string) {
           scheduleNext(generation, runPoll);
       }
     },
-    [rpc, scheduleNext, threadId],
+    [pluginId, rpc, scheduleNext, threadId],
   );
 
   const refresh = useCallback(async () => {
@@ -411,7 +518,16 @@ function useDevServers(threadId: string) {
       if (!document.hidden) void runPoll(pollGenerationRef.current);
     };
 
-    resume();
+    stopPoll();
+
+    if (!document.hidden) {
+      if (bootstrapCurrentRef.current) {
+        scheduleNext(pollGenerationRef.current, runPoll);
+      } else {
+        void runPoll(pollGenerationRef.current);
+      }
+    }
+
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
     document.addEventListener("visibilitychange", resume);
@@ -423,10 +539,13 @@ function useDevServers(threadId: string) {
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [runPoll, stopPoll]);
+  }, [runPoll, scheduleNext, stopPoll]);
 
   useEffect(() => {
-    if (connection === "connected") void refresh();
+    const previous = previousConnectionRef.current;
+    previousConnectionRef.current = connection;
+
+    if (previous !== "connected" && connection === "connected") void refresh();
   }, [connection, refresh]);
 
   const freshExpiresAt = state.data.kind === "fresh" ? state.data.expiresAt : null;
@@ -451,6 +570,8 @@ function useDevServers(threadId: string) {
 
     try {
       const result = await rpc.call("servers.restart", { threadId, previewId, requestId });
+
+      rememberRetainedShelf(pluginId, threadId, result);
 
       if (!mountedRef.current) return;
       latestShelfRef.current = result;
@@ -589,6 +710,59 @@ export function ComposerDevServers() {
       showDetails={() => composer.experimental_openPopup(devServersPopupId)}
     />
   ) : null;
+}
+
+export function DevServersIndexSync() {
+  const rpc = useRpc<GlanceRpcContract>();
+  const pluginId = experimental_usePluginId();
+  const connection = useRealtimeConnectionState();
+  const previousConnectionRef = useRef(connection);
+  const mountedRef = useRef(true);
+
+  const sync = useCallback(() => {
+    void rpc.call("servers.index", null).then(
+      (result) => {
+        if (!mountedRef.current) return;
+
+        for (let index = result.shelves.length - 1; index >= 0; index -= 1) {
+          const entry = result.shelves[index];
+
+          if (entry === undefined) continue;
+
+          const existing = retainedShelves.get(shelfCacheKey(pluginId, entry.threadId));
+
+          if (existing === undefined || newestCheckedAt(entry.shelf) >= newestCheckedAt(existing)) {
+            rememberRetainedShelf(pluginId, entry.threadId, entry.shelf);
+          }
+        }
+      },
+      () => {},
+    );
+  }, [pluginId, rpc]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    sync();
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [sync]);
+
+  useEffect(() => {
+    const previous = previousConnectionRef.current;
+    previousConnectionRef.current = connection;
+
+    if (previous !== "connected" && connection === "connected") sync();
+  }, [connection, sync]);
+
+  useRealtime(serversRealtimeChannel, (payload) => {
+    const parsed = serversRealtimePayloadSchema.safeParse(payload);
+
+    if (parsed.success) rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
+  });
+
+  return null;
 }
 
 export function DevServersPopup() {

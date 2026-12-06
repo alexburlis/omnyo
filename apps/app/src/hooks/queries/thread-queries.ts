@@ -860,25 +860,31 @@ export function useThreadDetailBootstrap(
   });
 }
 
-export function useThreadPluginBootstrap(id: string, options?: QueryOptions) {
-  const enabled = (options?.enabled ?? true) && Boolean(id);
-  useThreadDetailRealtimeSubscription(id, { enabled });
-
-  return useQuery<ThreadWithIncludesResponse>({
+function threadPluginBootstrapQueryOptions(id: string, refresh = false) {
+  return {
     queryKey: threadPluginBootstrapQueryKey(id),
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
       sdk.threads.get({
         include: "experimental_pluginData",
         threadId: requireThreadId(id, "useThreadPluginBootstrap"),
         signal,
       }),
-    enabled,
-    staleTime: Infinity,
-    refetchOnMount: () =>
-      wsManager.getConnectionState() === "connected" ? true : "always",
+    staleTime: refresh ? 0 : Infinity,
     gcTime: THREAD_OPEN_CACHE_GC_MS,
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,
+  };
+}
+
+export function useThreadPluginBootstrap(id: string, options?: QueryOptions) {
+  const enabled = (options?.enabled ?? true) && Boolean(id);
+  useThreadDetailRealtimeSubscription(id, { enabled });
+
+  return useQuery<ThreadWithIncludesResponse>({
+    ...threadPluginBootstrapQueryOptions(id),
+    enabled,
+    refetchOnMount: () =>
+      wsManager.getConnectionState() === "connected" ? true : "always",
   });
 }
 
@@ -1463,6 +1469,12 @@ export function prefetchThreadOpen(
         ),
       ),
     );
+
+  if (priority === undefined) {
+    void queryClient.prefetchQuery(
+      threadPluginBootstrapQueryOptions(threadId, refreshDetail),
+    );
+  }
 
   const timelineRequest = queryClient.prefetchQuery(
     threadTimelineQueryOptions(

@@ -117,7 +117,7 @@ describe("thread history credential boundary", () => {
     },
   );
 
-  it.each(["progress", "json-console"])(
+  it.each(["truncated-credentials", "json-console"])(
     "withholds malformed %s output on event pages and timeline reads",
     async (kind) => {
       await withTestHarness(async (harness) => {
@@ -125,8 +125,8 @@ describe("thread history credential boundary", () => {
         const synthetic = "synthetic-private-console-value";
 
         const output =
-          kind === "progress"
-            ? "[1/3] Building"
+          kind === "truncated-credentials"
+            ? `{"token":{"value":"${synthetic}"}`
             : `[${JSON.stringify({ password: synthetic })}\ncommand completed]`;
 
         const turn = {
@@ -267,6 +267,158 @@ describe("thread history credential boundary", () => {
       });
     },
   );
+
+  it("preserves benign JSON-prefixed messages and bracketed progress logs across history endpoints while redacting inline secrets", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+
+      const rateLimitedMessage =
+        '{"error":"rate_limited"} https://alexb.omnyo.link/preview/prv_123/';
+
+      const mixedSecret =
+        '{"error":"rate_limited"} token=synthetic-inline-secret';
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "synthetic-provider",
+        sequence: 1,
+        scope: threadScope(),
+        type: "client/turn/requested",
+        data: {
+          direction: "outbound",
+          requestId: "creq_2222222222",
+          source: "spawn",
+          initiator: "user",
+          senderThreadId: null,
+          input: [{ type: "text", text: rateLimitedMessage, mentions: [] }],
+          target: { kind: "thread-start" },
+          request: { method: "thread/start", params: {} },
+          execution: {
+            model: "gpt-5",
+            serviceTier: "default",
+            reasoningLevel: "medium",
+            permissionMode: "auto",
+            source: "client/turn/requested",
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "synthetic-provider",
+        sequence: 2,
+        scope: turnScope("synthetic-turn"),
+        type: "turn/started",
+        data: {},
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "synthetic-provider",
+        sequence: 3,
+        scope: turnScope("synthetic-turn"),
+        type: "item/started",
+        data: {
+          item: {
+            type: "commandExecution",
+            id: "synthetic-command",
+            command: "build",
+            cwd: "/tmp",
+            status: "pending",
+            approvalStatus: null,
+            aggregatedOutput: "[1/3] Building",
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "synthetic-provider",
+        sequence: 4,
+        scope: turnScope("synthetic-turn"),
+        type: "item/completed",
+        data: {
+          item: {
+            type: "agentMessage",
+            id: "synthetic-answer",
+            text: mixedSecret,
+          },
+        },
+      });
+
+      const timelineResponse = await harness.app.request(
+        `/api/v1/threads/${thread.id}/timeline?includeNestedRows=true`,
+      );
+
+      expect(timelineResponse.status).toBe(200);
+
+      const timelineSerialized = JSON.stringify(
+        await readJson(timelineResponse),
+      );
+
+      expect(timelineSerialized).toContain("[1/3] Building");
+      expect(timelineSerialized).toContain("prv_123/");
+      expect(timelineSerialized).not.toContain("Content withheld");
+      expect(timelineSerialized).not.toContain("synthetic-inline-secret");
+
+      const eventsResponse = await harness.app.request(
+        `/api/v1/threads/${thread.id}/events?limit=10`,
+      );
+
+      expect(eventsResponse.status).toBe(200);
+
+      const eventsSerialized = JSON.stringify(await readJson(eventsResponse));
+
+      expect(eventsSerialized).toContain("[1/3] Building");
+      expect(eventsSerialized).toContain("prv_123/");
+      expect(eventsSerialized).not.toContain("Content withheld");
+      expect(eventsSerialized).not.toContain("synthetic-inline-secret");
+
+      const conversationResponse = await harness.app.request(
+        `/api/v1/threads/${thread.id}/conversation?limit=10`,
+      );
+
+      expect(conversationResponse.status).toBe(200);
+
+      const conversation = await readJson(conversationResponse);
+
+      expect(conversation).toMatchObject({
+        rows: [
+          { seq: 1, role: "user", text: rateLimitedMessage },
+          {
+            seq: 4,
+            role: "assistant",
+            text: '{"error":"rate_limited"} token=[REDACTED]',
+          },
+        ],
+      });
+
+      const waitRequestResponse = await harness.app.request(
+        `/api/v1/threads/${thread.id}/events/wait?type=client%2Fturn%2Frequested&afterSeq=0&waitMs=1`,
+      );
+
+      expect(waitRequestResponse.status).toBe(200);
+
+      const waitRequestSerialized = JSON.stringify(
+        await readJson(waitRequestResponse),
+      );
+
+      expect(waitRequestSerialized).toContain("prv_123/");
+      expect(waitRequestSerialized).not.toContain("Content withheld");
+
+      const waitResponse = await harness.app.request(
+        `/api/v1/threads/${thread.id}/events/wait?type=item%2Fcompleted&afterSeq=2&waitMs=1`,
+      );
+
+      expect(waitResponse.status).toBe(200);
+
+      const waitEvent = (await readJson(waitResponse)) as {
+        data?: { item?: { text?: string } };
+      };
+
+      expect(waitEvent.data?.item?.text).toBe(
+        '{"error":"rate_limited"} token=[REDACTED]',
+      );
+      expect(JSON.stringify(waitEvent)).not.toContain("Content withheld");
+    });
+  });
 
   it.each(["depth", "nodes", "characters"])(
     "keeps the %s redaction budget strict for timeline output",

@@ -167,8 +167,8 @@ describe("anonymous path classification", () => {
 
     expect((await send(h.port, request)).status).toBe(200);
 
-    for (let index = 1; index < RELAY_RATE_LIMITS.previewPerIp.limit; index++)
-      await h.deps.rateLimits.previewPerIp.limit({ key: "198.51.100.7" });
+    for (let index = 1; index < RELAY_RATE_LIMITS.webhookPerIp.limit; index++)
+      await h.deps.rateLimits.webhookPerIp.limit({ key: "198.51.100.7" });
 
     const blocked = await send(h.port, request);
     expect(blocked.status).toBe(429);

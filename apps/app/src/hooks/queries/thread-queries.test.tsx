@@ -1065,6 +1065,42 @@ describe("useThreadDetailBootstrap", () => {
     expect(hasThreadTimelineUnseenEvents(queryClient, "thread-1")).toBe(true);
   });
 
+  it("prefetches thread plugin bootstrap on foreground opens and skips it in the background", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+
+    vi.mocked(sdk.threads.get).mockResolvedValue(THREAD_WITH_INCLUDES);
+    vi.mocked(sdk.threads.timeline).mockResolvedValue(
+      makeThreadTimelineResponse({ maxSeq: 1 }),
+    );
+
+    await prefetchThreadOpen(queryClient, "thread-fg");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(sdk.threads.get).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thread-fg",
+        include: "experimental_pluginData",
+      }),
+    );
+    expect(
+      queryClient.getQueryData(threadPluginBootstrapQueryKey("thread-fg")),
+    ).toBeDefined();
+
+    vi.mocked(sdk.threads.get).mockClear();
+
+    await prefetchThreadOpen(queryClient, "thread-bg", false, "background");
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(sdk.threads.get).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thread-bg",
+        include: "experimental_pluginData",
+      }),
+    );
+
+    queryClient.clear();
+  });
+
   it.each([false, true])(
     "completes background timeline reads without exact cache scans and persists only inactive queries (active=%s)",
     async (active) => {

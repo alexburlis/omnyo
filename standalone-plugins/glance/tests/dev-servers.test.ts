@@ -5,7 +5,12 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import type { PluginApi } from "@omnyo/plugin-sdk";
-import { devServerShelfSchema, type DevServerRow } from "../contract.ts";
+import {
+  devServerShelfSchema,
+  rpcContract,
+  serversRealtimeChannel,
+  type DevServerRow,
+} from "../contract.ts";
 import { DevServersService } from "../lib/dev-servers.ts";
 import plugin from "../server.ts";
 
@@ -320,5 +325,49 @@ describe("Dev server shelf", () => {
         .prepare("SELECT count(*) AS count FROM dev_server_activity WHERE thread_id = ?")
         .get("thread-1"),
     ).toEqual({ count: 0 });
+  });
+
+  it("marks servers.read for thread bootstrap, caches ordered shelves for servers.index, publishes changes, and cleans up deleted threads", async () => {
+    expect(rpcContract["servers.read"].experimental_threadBootstrap).toBe(true);
+
+    const now = vi.spyOn(Date, "now").mockReturnValue(10000);
+
+    const test = fixture([preview("first", 1, "thread-1"), preview("second", 2, "thread-2")]);
+    test.states.set("first", "online");
+    test.states.set("second", "online");
+
+    await test.service.read("thread-1");
+    now.mockReturnValue(20000);
+    await test.service.read("thread-2");
+
+    const indexed = test.service.index();
+    expect(indexed.shelves.map((entry) => entry.threadId)).toEqual(["thread-2", "thread-1"]);
+    expect(indexed.shelves[0]?.shelf.active[0]?.preview.id).toBe("second");
+
+    const publishedOnFirstChange = test.host.harness.realtimeSignals.filter(
+      (signal) => signal.channel === serversRealtimeChannel,
+    );
+
+    expect(publishedOnFirstChange).toHaveLength(2);
+    expect(publishedOnFirstChange.at(-1)?.payload).toMatchObject({
+      threadId: "thread-2",
+    });
+
+    await test.host.harness.emitThreadEvent("thread.deleted", {
+      thread: makeThreadResponse({ id: "thread-1" }),
+    });
+
+    const afterDelete = test.service.index();
+    expect(afterDelete.shelves.map((entry) => entry.threadId)).toEqual(["thread-2"]);
+
+    const emptyTest = fixture([]);
+    await emptyTest.service.read("thread-empty");
+    await emptyTest.service.read("thread-empty");
+
+    expect(
+      emptyTest.host.harness.realtimeSignals.filter(
+        (signal) => signal.channel === serversRealtimeChannel,
+      ),
+    ).toHaveLength(0);
   });
 });

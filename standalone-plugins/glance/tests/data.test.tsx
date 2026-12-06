@@ -80,6 +80,7 @@ function cardRpc(
     Partial<Pick<PluginRpcTestHandlers<GlanceRpcContract>, "card.get">>,
 ): PluginRpcTestHandlers<GlanceRpcContract> {
   return {
+    "servers.index": () => ({ shelves: [] }),
     "servers.remember": () => ({ active: [], recent: null }),
     "servers.read": () => ({ active: [], recent: null }),
     "servers.restart": () => ({ active: [], recent: null }),

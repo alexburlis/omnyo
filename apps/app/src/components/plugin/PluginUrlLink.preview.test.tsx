@@ -191,4 +191,58 @@ describe("plugin managed preview links", () => {
     );
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("waits for pending binding resolution when clicked early on an owner machine", async () => {
+    let complete!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            complete = resolve;
+          }),
+      ),
+    );
+
+    const { openUrl } = show();
+    const link = screen.getByRole("link", { name: "Preview" });
+
+    fireEvent.click(link);
+    expect(openUrl).not.toHaveBeenCalled();
+
+    await act(async () => complete(Response.json(binding)));
+
+    await waitFor(() =>
+      expect(openUrl).toHaveBeenCalledWith({
+        url: "http://localhost:3237/nested/page?requested=2#ready",
+      }),
+    );
+  });
+
+  it("uses a cached managed-previews list binding synchronously without fetching", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    clients.push(client);
+    client.setQueryData(["managed-previews", "thr_1"], {
+      previews: [binding],
+    });
+
+    const openUrl = vi.fn(() => true);
+    render(
+      <QueryClientProvider client={client}>
+        <AppNavigationHostProvider capabilities={{ openUrl }}>
+          <PluginUrlLink href={remote}>Preview</PluginUrlLink>
+        </AppNavigationHostProvider>
+      </QueryClientProvider>,
+    );
+
+    const link = screen.getByRole("link", { name: "Preview" });
+
+    expect(link.getAttribute("href")).toBe(
+      "http://localhost:3237/nested/page?requested=2#ready",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

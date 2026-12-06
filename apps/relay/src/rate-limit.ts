@@ -142,5 +142,6 @@ export function createRelayRateLimiters(
     failedBearer: limiter("failedBearer"),
     installerPerIp: limiter("installerPerIp"),
     previewPerIp: limiter("previewPerIp"),
+    webhookPerIp: limiter("webhookPerIp"),
   };
 }

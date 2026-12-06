@@ -156,7 +156,8 @@ export const RELAY_RATE_LIMITS = {
   tunnelDialPerIp: { limit: 60, periodMs: MINUTE_MS },
   failedBearer: { limit: 10, periodMs: MINUTE_MS },
   installerPerIp: { limit: 30, periodMs: MINUTE_MS },
-  previewPerIp: { limit: 300, periodMs: MINUTE_MS },
+  previewPerIp: { limit: 2_400, periodMs: MINUTE_MS },
+  webhookPerIp: { limit: 300, periodMs: MINUTE_MS },
 } as const satisfies Record<string, RateLimitRule>;
 
 export type RelayRateLimitName = keyof typeof RELAY_RATE_LIMITS;

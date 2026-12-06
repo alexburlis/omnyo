@@ -57,6 +57,7 @@ export default function plugin(api: PluginApi): void {
 
   api.rpc.register(rpcContract, {
     "servers.read": (input) => servers.read(input.threadId),
+    "servers.index": () => servers.index(),
     "servers.remember": (input) => servers.remember(input),
     "servers.restart": (input) => servers.restart(input),
     "card.read": (input) => service.read(input.threadId),

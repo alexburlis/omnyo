@@ -53,6 +53,7 @@ export class GlanceService {
       `CREATE TABLE seen(thread_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, conversation_seq INTEGER NOT NULL, seen_at INTEGER NOT NULL)`,
       `CREATE TABLE card_captures(thread_id TEXT NOT NULL, revision INTEGER NOT NULL, conversation_seq INTEGER NOT NULL, PRIMARY KEY(thread_id, revision, conversation_seq))`,
       `CREATE TABLE dev_server_activity(thread_id TEXT NOT NULL, preview_id TEXT NOT NULL, last_online_at INTEGER, remembered_at INTEGER NOT NULL, PRIMARY KEY(thread_id, preview_id))`,
+      `CREATE TABLE dev_server_shelf_cache(thread_id TEXT PRIMARY KEY, shelf_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
     ]);
     api.events.on("thread.active", ({ thread }) => this.activated(thread.id, thread.updatedAt));
     api.onDispose(() => {
@@ -510,6 +511,7 @@ export class GlanceService {
     this.deleted.add(threadId);
     this.database().transaction(() => {
       for (const table of [
+        "dev_server_shelf_cache",
         "dev_server_activity",
         "card_captures",
         "proofs",

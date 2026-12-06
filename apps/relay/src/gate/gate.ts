@@ -2248,7 +2248,7 @@ export function createGate(options: GateOptions): Gate {
       pathname === "/api/v1/plugins/sentry/http/webhook"
     ) {
       if (
-        !(await rateLimits.previewPerIp.limit({ key: meta.clientIp })).success
+        !(await rateLimits.webhookPerIp.limit({ key: meta.clientIp })).success
       )
         return rateLimitedResponse();
 
@@ -2363,11 +2363,6 @@ export function createGate(options: GateOptions): Gate {
       !isAnyHostsApiPath(path)
     ) {
       if (
-        !(await rateLimits.previewPerIp.limit({ key: meta.clientIp })).success
-      )
-        return rateLimitedResponse();
-
-      if (
         request.headers.has("cookie") &&
         authenticateCookies(request.headers, host, resolved, target, deps.now())
           .kind === "ok"
@@ -2390,6 +2385,11 @@ export function createGate(options: GateOptions): Gate {
           meter: { kind: "owner" },
         });
       }
+
+      if (
+        !(await rateLimits.previewPerIp.limit({ key: meta.clientIp })).success
+      )
+        return rateLimitedResponse();
 
       const budget = budgetMeter(
         previewBudget,

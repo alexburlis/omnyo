@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
+  CREDENTIAL_REDACTION_MARKER,
+  CredentialRedactionError,
   redactCredentialPayload,
   redactCredentialText,
 } from "../src/credential-redaction.js";
@@ -255,5 +257,82 @@ describe("credential text redaction", () => {
     expect(redactedCurl).toBe(
       "curl -H 'Cookie: [REDACTED]' https://example.com",
     );
+  });
+
+  it("preserves benign JSON-prefixed messages and logs while redacting mixed and malformed secret payloads", () => {
+    const rateLimited =
+      '{"error":"rate_limited"} https://alexb.omnyo.link/preview/prv_16c8531e5ff448f3800f7d00e689bccd/';
+
+    expect(redactCredentialText(rateLimited)).toBe(rateLimited);
+    expect(
+      redactCredentialPayload(
+        { text: rateLimited },
+        [],
+        { invalidJsonText: "withhold" },
+      ),
+    ).toEqual({ text: rateLimited });
+
+    const tokenProse = '{"error":"rate_limited"} why did my token fail?';
+
+    expect(redactCredentialText(tokenProse)).toBe(tokenProse);
+    expect(
+      redactCredentialPayload(
+        { text: tokenProse },
+        [],
+        { invalidJsonText: "withhold" },
+      ),
+    ).toEqual({ text: tokenProse });
+
+    expect(
+      redactCredentialText('{"error":"rate_limited"} token=secret-value'),
+    ).toBe(`{"error":"rate_limited"} token=${CREDENTIAL_REDACTION_MARKER}`);
+
+    expect(
+      redactCredentialText('{"token":{"value":"opaque-secret"}} check this'),
+    ).toBe(`{"token":{"value":"${CREDENTIAL_REDACTION_MARKER}"}} check this`);
+
+    expect(redactCredentialText("[1/3] Building")).toBe("[1/3] Building");
+    expect(
+      redactCredentialPayload(
+        { output: "[1/3] Building" },
+        [],
+        { invalidJsonText: "withhold" },
+      ),
+    ).toEqual({ output: "[1/3] Building" });
+
+    for (const malformed of [
+      '{"token":{"value":"opaque"}',
+      '{"credentials":{"value":"opaque"',
+      '{"\\u0070assword":{"value":"opaque"',
+      '[{"password":"secret"}\ncommand completed]',
+    ]) {
+      expect(() => redactCredentialText(malformed)).toThrow(
+        CredentialRedactionError,
+      );
+      expect(
+        redactCredentialPayload(
+          { output: malformed },
+          [],
+          { invalidJsonText: "withhold" },
+        ),
+      ).toEqual({
+        output: "[Content withheld: this text could not be safely displayed]",
+      });
+    }
+
+    const ndjson = Array.from({ length: 100 }, (_, index) =>
+      JSON.stringify({
+        line: index,
+        token: { value: `secret-${index}` },
+      }),
+    ).join("\n");
+
+    const redactedNdjson = redactCredentialText(ndjson);
+    expect(redactedNdjson).not.toContain("secret-");
+    expect(redactedNdjson.split("\n")).toHaveLength(100);
+    expect(JSON.parse(redactedNdjson.split("\n")[99]!)).toEqual({
+      line: 99,
+      token: { value: CREDENTIAL_REDACTION_MARKER },
+    });
   });
 });

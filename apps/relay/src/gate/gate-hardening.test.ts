@@ -166,7 +166,10 @@ describe("preview capability path", () => {
     h.tunnels.connect("sawyer");
     const limit = RELAY_RATE_LIMITS.previewPerIp.limit;
 
-    for (let index = 0; index < limit; index += 1) {
+    for (let index = 0; index < limit - 2; index += 1)
+      await h.deps.rateLimits.previewPerIp.limit({ key: "203.0.113.80" });
+
+    for (let index = 0; index < 2; index += 1) {
       const served = await send(h.port, {
         host: OWNER_HOST,
         path: "/preview-content/p1/cap1/index.html",
@@ -183,7 +186,8 @@ describe("preview capability path", () => {
     });
 
     expect(throttled.status).toBe(429);
-    expect(h.tunnels.httpRequests).toHaveLength(limit);
+    expect(JSON.parse(throttled.body)).toEqual({ error: "rate_limited" });
+    expect(h.tunnels.httpRequests).toHaveLength(2);
 
     const otherClient = await send(h.port, {
       host: OWNER_HOST,
@@ -192,6 +196,40 @@ describe("preview capability path", () => {
     });
 
     expect(otherClient.status).toBe(200);
+  });
+
+  it("does not rate-limit cookie-authenticated owner preview requests under previewPerIp", async () => {
+    const owner = h.addUser("sawyer");
+    const server = h.addServer(owner.id, "sawyer");
+    h.tunnels.connect("sawyer");
+
+    const issued = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/api/connect/desktop-session",
+      method: "POST",
+      headers: { "x-omnyo-connect-machine": server.credential },
+    });
+
+    expect(issued.status).toBe(200);
+
+    const { cookie } = JSON.parse(issued.body) as {
+      cookie: { name: string; value: string };
+    };
+
+    const ownerCookie = `${cookie.name}=${cookie.value}`;
+
+    for (let index = 0; index < RELAY_RATE_LIMITS.previewPerIp.limit; index += 1)
+      await h.deps.rateLimits.previewPerIp.limit({ key: "203.0.113.82" });
+
+    const served = await send(h.port, {
+      host: OWNER_HOST,
+      path: "/preview-content/p1/cap1/index.html",
+      forwardedFor: "203.0.113.82",
+      headers: { cookie: ownerCookie },
+    });
+
+    expect(served.status).toBe(200);
+    expect(h.tunnels.httpRequests).toHaveLength(1);
   });
 
   it("requires the owner cookie for the preview path on a port target", async () => {

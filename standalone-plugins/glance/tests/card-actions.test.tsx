@@ -185,6 +185,7 @@ describe("useMarkSeen state machine", () => {
     );
 
     const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      "servers.index": () => ({ shelves: [] }),
       "servers.remember": () => ({ active: [], recent: null }),
       "servers.read": () => ({ active: [], recent: null }),
       "servers.restart": () => ({ active: [], recent: null }),

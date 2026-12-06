@@ -1,12 +1,30 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import type { DevServerRow, DevServerShelf } from "../contract.ts";
+import {
+  devServerShelfSchema,
+  serversRealtimeChannel,
+  type DevServerRow,
+  type DevServerShelf,
+  type DevServerShelfEntry,
+  type DevServerShelfIndex,
+} from "../contract.ts";
 
 const activitySchema = z.array(
   z.object({
     preview_id: z.string(),
     last_online_at: z.number().nullable(),
     remembered_at: z.number(),
+  }),
+);
+
+const shelfJsonRowSchema = z.object({
+  shelf_json: z.string(),
+});
+
+const shelfCacheRowsSchema = z.array(
+  z.object({
+    thread_id: z.string(),
+    shelf_json: z.string(),
   }),
 );
 
@@ -40,11 +58,45 @@ export class DevServersService {
     api.events.on("thread.deleted", ({ thread }) => {
       this.deleted.add(thread.id);
       this.pending.delete(thread.id);
+
+      if (this.disposed) return;
+
+      this.api.storage
+        .database()
+        .prepare("DELETE FROM dev_server_shelf_cache WHERE thread_id = ?")
+        .run(thread.id);
     });
     api.onDispose(() => {
       this.disposed = true;
       this.pending.clear();
     });
+  }
+
+  index(): DevServerShelfIndex {
+    this.requireAvailable("");
+
+    const rows = shelfCacheRowsSchema.parse(
+      this.api.storage
+        .database()
+        .prepare(
+          "SELECT thread_id, shelf_json FROM dev_server_shelf_cache ORDER BY updated_at DESC LIMIT 64",
+        )
+        .all(),
+    );
+
+    const shelves: DevServerShelfEntry[] = [];
+
+    for (const row of rows) {
+      try {
+        const parsed = devServerShelfSchema.safeParse(JSON.parse(row.shelf_json));
+
+        if (parsed.success) shelves.push({ threadId: row.thread_id, shelf: parsed.data });
+      } catch {
+        continue;
+      }
+    }
+
+    return { shelves };
   }
 
   private requireAvailable(threadId: string): void {
@@ -194,6 +246,36 @@ export class DevServersService {
       row.lastObservedOnlineAt = activity.get(row.preview.id)?.last_online_at ?? null;
     rows.sort((left, right) => byRecency(left, right, activity));
 
-    return { active: rows.filter(isActive), recent: rows.find((row) => !isActive(row)) ?? null };
+    const shelf: DevServerShelf = {
+      active: rows.filter(isActive),
+      recent: rows.find((row) => !isActive(row)) ?? null,
+    };
+
+    const previousRow = shelfJsonRowSchema
+      .optional()
+      .parse(
+        database
+          .prepare("SELECT shelf_json FROM dev_server_shelf_cache WHERE thread_id = ?")
+          .get(threadId),
+      );
+
+    const previousJson = previousRow?.shelf_json ?? null;
+    const hasRows = shelf.active.length > 0 || shelf.recent !== null;
+    const nextJson = hasRows ? JSON.stringify(shelf) : null;
+
+    if (nextJson !== null) {
+      database
+        .prepare(
+          "INSERT INTO dev_server_shelf_cache(thread_id, shelf_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET shelf_json = excluded.shelf_json, updated_at = excluded.updated_at",
+        )
+        .run(threadId, nextJson, observedAt);
+    } else {
+      database.prepare("DELETE FROM dev_server_shelf_cache WHERE thread_id = ?").run(threadId);
+    }
+
+    if (nextJson !== previousJson || override !== undefined)
+      this.api.realtime.publish(serversRealtimeChannel, { threadId, shelf });
+
+    return shelf;
   }
 }

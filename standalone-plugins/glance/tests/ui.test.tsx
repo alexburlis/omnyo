@@ -173,6 +173,7 @@ function fixtures() {
   };
 
   const rpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+    "servers.index": () => ({ shelves: [] }),
     "servers.remember": () => ({ active: [], recent: null }),
     "servers.read": () => ({ active: [], recent: null }),
     "servers.restart": () => ({ active: [], recent: null }),
@@ -1943,7 +1944,11 @@ describe("Glance user journeys", () => {
     data.cards = [{ ...fixtures().entry, status: "blocked" }];
     const olderSlot = renderSlot(overlay, {}, { rpc });
 
-    await waitFor(() => expect(olderSlot.inspection.rpcCalls).toHaveLength(1));
+    await waitFor(() => {
+      const methods = olderSlot.inspection.rpcCalls.map((call) => call.method);
+      expect(methods).toHaveLength(2);
+      expect(methods).toEqual(expect.arrayContaining(["cards.index", "servers.index"]));
+    });
     expect(observed).toHaveLength(priorCalls);
     expect(within(olderSlot.container).queryByRole("alert")).toBeNull();
   });

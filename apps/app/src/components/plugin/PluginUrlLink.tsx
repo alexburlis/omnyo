@@ -1,6 +1,14 @@
-import { useCallback, type MouseEvent as ReactMouseEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { previewBindingSchema } from "@omnyo/server-contract";
+import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import {
+  previewBindingSchema,
+  type PreviewBinding,
+  type PreviewListResponse,
+} from "@omnyo/server-contract";
 import type { UrlLinkProps } from "@omnyo/plugin-sdk";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
@@ -52,18 +60,12 @@ export function PluginUrlLink(props: UrlLinkProps) {
   );
 }
 
-function PluginManagedPreviewUrlLink({
-  preview,
-  ...props
-}: UrlLinkProps & { preview: ManagedPreviewHref }) {
-  const { localDaemonHostId } = useHostDaemon();
-
-  const binding = useQuery({
-    queryKey: ["managed-preview-binding", preview.previewId],
-    enabled: localDaemonHostId !== null,
-    queryFn: async ({ signal }) => {
+function managedPreviewBindingQueryOptions(previewId: string) {
+  return {
+    queryKey: ["managed-preview-binding", previewId] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const response = await apiClient.previews[":previewId"].$get(
-        { param: { previewId: preview.previewId } },
+        { param: { previewId } },
         { init: { signal } },
       );
 
@@ -72,8 +74,40 @@ function PluginManagedPreviewUrlLink({
 
       return previewBindingSchema.parse(await response.json());
     },
-    staleTime: 10000,
+    staleTime: 60_000,
     retry: false,
+  };
+}
+
+function findCachedPreviewBinding(
+  queryClient: QueryClient,
+  previewId: string,
+): PreviewBinding | undefined {
+  const lists = queryClient.getQueriesData<PreviewListResponse>({
+    queryKey: ["managed-previews"],
+  });
+
+  for (const [, data] of lists) {
+    const match = data?.previews.find((item) => item.id === previewId);
+
+    if (match !== undefined) return match;
+  }
+
+  return undefined;
+}
+
+function PluginManagedPreviewUrlLink({
+  preview,
+  ...props
+}: UrlLinkProps & { preview: ManagedPreviewHref }) {
+  const { localDaemonHostId } = useHostDaemon();
+  const queryClient = useQueryClient();
+
+  const binding = useQuery({
+    ...managedPreviewBindingQueryOptions(preview.previewId),
+    enabled: localDaemonHostId !== null,
+    initialData: () =>
+      findCachedPreviewBinding(queryClient, preview.previewId),
   });
 
   const href = resolveManagedPreviewHref({
@@ -83,33 +117,91 @@ function PluginManagedPreviewUrlLink({
     viewerHostId: localDaemonHostId,
   });
 
-  return <PluginUrlAnchor {...props} href={href} />;
+  const resolveHrefBeforeOpen = useMemo(() => {
+    if (
+      localDaemonHostId === null ||
+      binding.data !== undefined ||
+      binding.isError
+    ) {
+      return undefined;
+    }
+
+    return async () => {
+      try {
+        const resolved = await queryClient.fetchQuery(
+          managedPreviewBindingQueryOptions(preview.previewId),
+        );
+
+        return resolveManagedPreviewHref({
+          href: props.href,
+          preview,
+          binding: resolved,
+          viewerHostId: localDaemonHostId,
+        });
+      } catch {
+        return href;
+      }
+    };
+  }, [
+    binding.data,
+    binding.isError,
+    href,
+    localDaemonHostId,
+    preview,
+    props.href,
+    queryClient,
+  ]);
+
+  return (
+    <PluginUrlAnchor
+      {...props}
+      href={href}
+      resolveHrefBeforeOpen={resolveHrefBeforeOpen}
+    />
+  );
 }
 
 function PluginUrlAnchor({
   href,
   onClick,
   rel,
+  resolveHrefBeforeOpen,
   target,
   ...anchorProps
-}: UrlLinkProps) {
+}: UrlLinkProps & { resolveHrefBeforeOpen?: () => Promise<string> }) {
   const navigation = useAppNavigationHost();
 
   const handleClick = useCallback(
     (event: ReactMouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
 
-      if (
-        !shouldHandleUrlClick(event) ||
-        isCurrentAppRoute(href) ||
-        !navigation.openUrl({ url: href })
-      ) {
+      if (!shouldHandleUrlClick(event) || isCurrentAppRoute(href)) {
+        return;
+      }
+
+      if (resolveHrefBeforeOpen !== undefined) {
+        event.preventDefault();
+
+        void resolveHrefBeforeOpen().then((resolvedHref) => {
+          if (navigation.openUrl({ url: resolvedHref })) return;
+
+          if (target === "_blank") {
+            window.open(resolvedHref, "_blank", "noopener,noreferrer");
+          } else {
+            window.location.assign(resolvedHref);
+          }
+        });
+
+        return;
+      }
+
+      if (!navigation.openUrl({ url: href })) {
         return;
       }
 
       event.preventDefault();
     },
-    [href, navigation, onClick],
+    [href, navigation, onClick, resolveHrefBeforeOpen, target],
   );
 
   const normalizedTarget = target?.toLowerCase();

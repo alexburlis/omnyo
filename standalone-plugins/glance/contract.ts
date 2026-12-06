@@ -311,10 +311,28 @@ export type DevServerRow = z.infer<typeof devServerRowSchema>;
 
 export type DevServerShelf = z.infer<typeof devServerShelfSchema>;
 
+export const devServerShelfEntrySchema = z.object({
+  threadId: z.string(),
+  shelf: devServerShelfSchema,
+});
+
+export type DevServerShelfEntry = z.infer<typeof devServerShelfEntrySchema>;
+
+export const devServerShelfIndexSchema = z.object({
+  shelves: z.array(devServerShelfEntrySchema),
+});
+
+export type DevServerShelfIndex = z.infer<typeof devServerShelfIndexSchema>;
+
 export const rpcContract = defineRpcContract({
   "servers.read": {
+    experimental_threadBootstrap: true,
     input: threadInput,
     output: devServerShelfSchema,
+  },
+  "servers.index": {
+    input: z.null(),
+    output: devServerShelfIndexSchema,
   },
   "servers.remember": {
     input: threadInput.extend({ previewId: z.string().min(1).max(200) }),
@@ -367,6 +385,13 @@ export const realtimePayloadSchema = z.object({
 
 export const realtimeCardSchema = realtimePayloadSchema.extend({
   entry: cardIndexEntrySchema.nullable(),
+});
+
+export const serversRealtimeChannel = "glance-servers-changed";
+
+export const serversRealtimePayloadSchema = z.object({
+  threadId: z.string(),
+  shelf: devServerShelfSchema,
 });
 
 export type RealtimeCard = z.infer<typeof realtimeCardSchema>;
