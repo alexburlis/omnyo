@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
+  experimental_useAppNavigate,
   experimental_useSidebarThreads,
+  experimental_useVisibleAppContext,
   useSettings,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
@@ -329,7 +331,10 @@ class SidebarDecorator {
 export function NeedsYouOverlay(): null {
   const { values } = useSettings();
   const sidebar = experimental_useSidebarThreads();
+  const visible = experimental_useVisibleAppContext();
+  const navigate = experimental_useAppNavigate();
   const settings = useMemo(() => readSettings(values), [values]);
+  const openThreadId = visible.view === "thread" ? visible.threadId : null;
 
   const callbacks = useCallbackWaits(
     Boolean(settings?.callbacks && settings.callbackLinks),
@@ -401,7 +406,7 @@ export function NeedsYouOverlay(): null {
     const info = new Map<string, LinkNodeInfo>();
 
     for (const thread of sidebar.threads) {
-      if (graph.groupOf.has(thread.id))
+      if (graph.linked.has(thread.id))
         info.set(thread.id, {
           title: thread.displayTitle,
           projectName: projects.get(thread.projectId) ?? null,
@@ -433,6 +438,14 @@ export function NeedsYouOverlay(): null {
   useEffect(() => {
     linksRef.current?.setData(links);
   }, [links]);
+  useEffect(() => {
+    linksRef.current?.setActiveThread(openThreadId);
+  }, [openThreadId]);
+  useEffect(() => {
+    linksRef.current?.setOpenThread((threadId) =>
+      navigate.toThread(threadId, { experimental_userInitiated: true }),
+    );
+  }, [navigate]);
 
   return null;
 }

@@ -8,7 +8,7 @@ The tool returns immediately. Questions stay open until answered, skipped or wit
 
 ## Sidebar attention
 
-Highlight chats that need input, have an unread result, have queued messages or wait for a callback. Working chats are dimmed. Hover over a linked chat to see its animated callback chain.
+Highlight chats that need input, have an unread result, have queued messages or wait for a callback. Working chats are dimmed. Hover over a linked chat, or open one, to see its callback chain: a line along the sidebar joins it to the chats it waits on or reports back to. Hovering adds a card with each chat's state and what it owes. Linked chats outside the visible list get a chip that opens them.
 
 Settings control each treatment and its intensity. Disabling a visual treatment preserves native questions, banners, indicators and callback records. The stable plugin ID remains `ask-user-question`, so CLI settings use `omnyo plugin config ask-user-question`.
 

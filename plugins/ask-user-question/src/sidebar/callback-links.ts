@@ -9,8 +9,6 @@ export type LinkWait = Pick<
   "threadId" | "sourceThreadId" | "sourceState" | "reason"
 >;
 
-export type LinkRole = "waiting" | "source" | "both";
-
 export type LinkEdge = {
   consumer: string;
   source: string;
@@ -19,46 +17,47 @@ export type LinkEdge = {
   reason: string;
 };
 
-export type LinkGroup = {
-  key: string;
-  color: number;
-  members: ReadonlyMap<string, LinkRole>;
-};
-
+/**
+ * Callback waits as a directed graph: a consumer chat waits on one or more
+ * source chats, and a source owes a callback to one or more consumers.
+ */
 export type LinkGraph = {
-  groups: readonly LinkGroup[];
-  groupOf: ReadonlyMap<string, LinkGroup>;
-  sourceOf: ReadonlyMap<string, LinkEdge>;
+  linked: ReadonlySet<string>;
+  sourcesOf: ReadonlyMap<string, readonly LinkEdge[]>;
   consumersOf: ReadonlyMap<string, readonly LinkEdge[]>;
 };
 
-export const LINK_COLORS = 6;
-
 export const EMPTY_LINK_GRAPH: LinkGraph = {
-  groups: [],
-  groupOf: new Map(),
-  sourceOf: new Map(),
+  linked: new Set(),
+  sourcesOf: new Map(),
   consumersOf: new Map(),
 };
 
-function hash(text: string): number {
-  let value = 2166136261;
+function append(
+  map: Map<string, LinkEdge[]>,
+  key: string,
+  edge: LinkEdge,
+): void {
+  const list = map.get(key);
 
-  for (let index = 0; index < text.length; index += 1) {
-    value ^= text.charCodeAt(index);
-    value = Math.imul(value, 16777619);
-  }
-
-  return value >>> 0;
+  if (list === undefined) map.set(key, [edge]);
+  else list.push(edge);
 }
 
 export function buildLinkGraph(waits: readonly LinkWait[]): LinkGraph {
-  const sourceOf = new Map<string, LinkEdge>();
+  const sourcesOf = new Map<string, LinkEdge[]>();
   const consumersOf = new Map<string, LinkEdge[]>();
+  const linked = new Set<string>();
+  const seen = new Set<string>();
 
   for (const wait of waits) {
     if (wait.sourceThreadId === null || wait.sourceThreadId === wait.threadId)
       continue;
+
+    const key = `${wait.threadId}\u0000${wait.sourceThreadId}`;
+
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     const edge: LinkEdge = {
       consumer: wait.threadId,
@@ -68,120 +67,79 @@ export function buildLinkGraph(waits: readonly LinkWait[]): LinkGraph {
       reason: wait.reason,
     };
 
-    sourceOf.set(edge.consumer, edge);
-    const list = consumersOf.get(edge.source) ?? [];
-    list.push(edge);
-    consumersOf.set(edge.source, list);
+    append(sourcesOf, edge.consumer, edge);
+    append(consumersOf, edge.source, edge);
+    linked.add(edge.consumer);
+    linked.add(edge.source);
   }
 
-  if (sourceOf.size === 0) return EMPTY_LINK_GRAPH;
+  if (linked.size === 0) return EMPTY_LINK_GRAPH;
 
-  const rootOf = (id: string): string => {
-    const seen = new Set<string>();
-    let current = id;
-
-    for (;;) {
-      const next = sourceOf.get(current);
-
-      if (next === undefined || seen.has(next.source)) return current;
-      seen.add(current);
-      current = next.source;
-    }
-  };
-
-  const byRoot = new Map<string, Map<string, LinkRole>>();
-  const nodes = new Set<string>([...sourceOf.keys(), ...consumersOf.keys()]);
-
-  for (const id of nodes) {
-    const root = rootOf(id);
-    const members = byRoot.get(root) ?? new Map<string, LinkRole>();
-    const waiting = sourceOf.has(id);
-    const owing = consumersOf.has(id);
-    members.set(id, waiting && owing ? "both" : waiting ? "waiting" : "source");
-    byRoot.set(root, members);
-  }
-
-  const keys = [...byRoot.keys()].sort();
-  const taken = new Set<number>();
-  const groups: LinkGroup[] = [];
-  const groupOf = new Map<string, LinkGroup>();
-
-  for (const key of keys) {
-    const preferred = hash(key) % LINK_COLORS;
-    let color = preferred;
-
-    if (taken.size < LINK_COLORS) {
-      while (taken.has(color)) color = (color + 1) % LINK_COLORS;
-    }
-
-    taken.add(color);
-    const members = byRoot.get(key) ?? new Map<string, LinkRole>();
-    const group: LinkGroup = { key, color, members };
-    groups.push(group);
-
-    for (const id of members.keys()) groupOf.set(id, group);
-  }
-
-  return { groups, groupOf, sourceOf, consumersOf };
+  return { linked, sourcesOf, consumersOf };
 }
 
 export type LinkRelation = "self" | "upstream" | "downstream";
 
+export type LinkTraceNode = {
+  relation: LinkRelation;
+  depth: number;
+  /** The edge that reached this node from the side nearer the subject. */
+  via: LinkEdge | null;
+};
+
 export type LinkTrace = {
-  nodes: ReadonlyMap<
-    string,
-    {
-      relation: LinkRelation;
-      depth: number;
-    }
-  >;
+  nodes: ReadonlyMap<string, LinkTraceNode>;
   edges: readonly LinkEdge[];
 };
 
+/**
+ * Everything the subject waits on (upstream) and everything waiting on it
+ * (downstream), breadth first. Siblings that share a source are not included.
+ */
 export function traceLinks(graph: LinkGraph, id: string): LinkTrace | null {
-  if (!graph.groupOf.has(id)) return null;
+  if (!graph.linked.has(id)) return null;
 
-  const nodes = new Map<
-    string,
-    {
-      relation: LinkRelation;
-      depth: number;
-    }
-  >();
+  const nodes = new Map<string, LinkTraceNode>([
+    [id, { relation: "self", depth: 0, via: null }],
+  ]);
 
   const edges: LinkEdge[] = [];
-  nodes.set(id, { relation: "self", depth: 0 });
-  let current = id;
 
-  for (let depth = 1; ; depth += 1) {
-    const edge = graph.sourceOf.get(current);
+  const walk = (
+    relation: LinkRelation,
+    next: (node: string) => readonly LinkEdge[],
+    far: (edge: LinkEdge) => string,
+  ) => {
+    let frontier = [id];
 
-    if (edge === undefined || nodes.has(edge.source)) break;
-    nodes.set(edge.source, { relation: "upstream", depth });
-    edges.push(edge);
-    current = edge.source;
-  }
+    for (let depth = 1; frontier.length > 0; depth += 1) {
+      const following: string[] = [];
 
-  const queue: Array<{
-    id: string;
-    depth: number;
-  }> = [{ id, depth: 0 }];
+      for (const current of frontier) {
+        for (const edge of next(current)) {
+          const other = far(edge);
 
-  while (queue.length > 0) {
-    const next = queue.shift();
+          if (nodes.has(other)) continue;
+          nodes.set(other, { relation, depth, via: edge });
+          edges.push(edge);
+          following.push(other);
+        }
+      }
 
-    if (next === undefined) break;
-
-    for (const edge of graph.consumersOf.get(next.id) ?? []) {
-      if (nodes.has(edge.consumer)) continue;
-      nodes.set(edge.consumer, {
-        relation: "downstream",
-        depth: next.depth + 1,
-      });
-      edges.push(edge);
-      queue.push({ id: edge.consumer, depth: next.depth + 1 });
+      frontier = following;
     }
-  }
+  };
+
+  walk(
+    "upstream",
+    (node) => graph.sourcesOf.get(node) ?? [],
+    (edge) => edge.source,
+  );
+  walk(
+    "downstream",
+    (node) => graph.consumersOf.get(node) ?? [],
+    (edge) => edge.consumer,
+  );
 
   return { nodes, edges };
 }

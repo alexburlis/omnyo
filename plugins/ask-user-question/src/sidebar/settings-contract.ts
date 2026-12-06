@@ -73,7 +73,7 @@ export function defineNeedsYouSettings(api: PluginApi): void {
       type: "boolean",
       label: "Callback chains",
       description:
-        "Show the animated callback chain when you hover over a linked chat.",
+        "Link a chat to the chats it waits on or reports back to, while you hover it or have it open.",
       default: NEEDS_YOU_DEFAULTS.callbackLinks,
     },
     [NEEDS_YOU_KEYS.intensity]: {

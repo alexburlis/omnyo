@@ -3,6 +3,7 @@ import {
   type LinkEdge,
   type LinkGraph,
   type LinkTrace,
+  type LinkTraceNode,
 } from "./callback-links";
 
 export type LinkNodeInfo = {
@@ -15,6 +16,18 @@ export type LinkData = {
   info: ReadonlyMap<string, LinkNodeInfo>;
 };
 
+/**
+ * `hover` follows the pointer over a linked row and adds the flow card;
+ * `active` keeps the chain of the open chat on screen without a card.
+ */
+type LinkMode = "hover" | "active";
+
+type Tone = "live" | "attention" | "blocked" | "muted";
+
+type Placement = "visible" | "above" | "below" | "hidden";
+
+type Edge = "above" | "below" | "hidden";
+
 const STYLE_ID = "needs-you-callback-links";
 
 const ROW = ".omnyo-sidebar-hover-actions-row";
@@ -23,14 +36,10 @@ const ANCHOR = "a[data-sidebar-thread-id]";
 
 const SCROLL_ROOT = '[data-sidebar="content"]';
 
-const PROJECT = "[data-sidebar-project-id]";
-
 const PLACEHOLDER = "[data-sidebar-windowed-nav]";
 
 const STICKY =
   '[data-sidebar-sticky-tier="label"], [data-sidebar-sticky-tier="project"]';
-
-const ATTR_GROUP = "data-needs-you-link";
 
 const ATTR_RELATED = "data-needs-you-link-related";
 
@@ -38,58 +47,76 @@ const ATTR_FOCUS = "data-needs-you-link-focus";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const LANE_X = 4;
+const CARD_WIDTH = 272;
 
-const CARD_WIDTH = 288;
+const BEAD_WIDTH = 3;
+
+const BEAD_INSET_X = 1;
+
+const BEAD_INSET_Y = 7;
+
+const SPINE_X = BEAD_INSET_X + BEAD_WIDTH / 2;
+
+const CHIP_HEIGHT = 22;
+
+const CHIP_GAP = 6;
+
+const PULSE_MS = 1800;
+
+const ACTIVE_PULSES = 2;
 
 const OBSERVER_INIT: MutationObserverInit = { childList: true, subtree: true };
 
-const STATE_LABEL: Record<LinkEdge["sourceState"], string> = {
-  working: "working",
-  waiting: "queued",
-  idle: "idle without callback",
-  "needs-input": "needs your input",
-  error: "failed",
-  archived: "archived",
-  unavailable: "unavailable",
-  unverified: "unverified",
+const SOURCE_STATE: Record<
+  LinkEdge["sourceState"],
+  {
+    label: string;
+    tone: Tone;
+  }
+> = {
+  working: { label: "Working", tone: "live" },
+  waiting: { label: "Queued", tone: "live" },
+  idle: { label: "No reply", tone: "blocked" },
+  "needs-input": { label: "Needs you", tone: "attention" },
+  error: { label: "Failed", tone: "blocked" },
+  archived: { label: "Archived", tone: "blocked" },
+  unavailable: { label: "Unavailable", tone: "muted" },
+  unverified: { label: "Unverified", tone: "muted" },
 };
 
-const color = (index: number) => `var(--needs-you-link-${index})`;
+const PLACE_LABEL: Record<Exclude<Placement, "visible">, string> = {
+  above: "↑ Above",
+  below: "↓ Below",
+  hidden: "Not in this list",
+};
+
+const EDGE_GLYPH: Record<Edge, string> = {
+  above: "↑",
+  below: "↓",
+  hidden: "↗",
+};
+
+const SCOPES =
+  ".needs-you-links-layer, .needs-you-link-card, .needs-you-link-edges";
 
 export const LINKS_CSS = `
-:root {
-  --needs-you-link-0: var(--timeline-accent);
-  --needs-you-link-1: var(--pr-merged);
-  --needs-you-link-2: var(--diff-added);
-  --needs-you-link-3: var(--warning);
-  --needs-you-link-4: color-mix(in oklch, var(--pr-merged) 55%, var(--destructive-text));
-  --needs-you-link-5: color-mix(in oklch, var(--timeline-accent) 50%, var(--diff-added));
-}
-${[0, 1, 2, 3, 4, 5]
-  .map(
-    (index) =>
-      `${ROW}:has(${ANCHOR}[${ATTR_GROUP}="${index}"]) { --needs-you-link-color: ${color(index)}; }`,
-  )
-  .join("\n")}
-
 ${ROW} {
   transition: opacity var(--motion-duration-fast, 150ms) var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
 }
-html[${ATTR_FOCUS}] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
-  opacity: 0.6;
+html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
+  opacity: 0.55;
 }
-html[${ATTR_FOCUS}] ${ROW}:has(${ANCHOR}[${ATTR_RELATED}]) {
-  background-image: linear-gradient(
-    color-mix(in oklab, var(--needs-you-link-color) 12%, transparent),
-    color-mix(in oklab, var(--needs-you-link-color) 12%, transparent)
-  );
-}
-html[${ATTR_FOCUS}] ${ROW}:has(${ANCHOR}[${ATTR_RELATED}="self"]) {
-  background-image: linear-gradient(
-    color-mix(in oklab, var(--needs-you-link-color) 20%, transparent),
-    color-mix(in oklab, var(--needs-you-link-color) 20%, transparent)
-  );
+
+:is(${SCOPES}) [data-tone="live"] { --needs-you-tone: var(--timeline-accent); }
+:is(${SCOPES}) [data-tone="attention"] { --needs-you-tone: var(--attention); }
+:is(${SCOPES}) [data-tone="blocked"] { --needs-you-tone: var(--destructive-text); }
+:is(${SCOPES}) [data-tone="muted"] { --needs-you-tone: var(--subtle-foreground); }
+
+@keyframes needs-you-link-in { from { opacity: 0; } }
+@keyframes needs-you-link-pulse {
+  0% { stroke-dashoffset: 18; opacity: 0; }
+  15%, 85% { opacity: 1; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
 }
 
 .needs-you-links-layer {
@@ -100,91 +127,193 @@ html[${ATTR_FOCUS}] ${ROW}:has(${ANCHOR}[${ATTR_RELATED}="self"]) {
   pointer-events: none;
   z-index: 40;
   overflow: visible;
+  animation: needs-you-link-in 140ms ease-out;
 }
-.needs-you-links-layer .lane { stroke-width: 1.5; opacity: 0.7; fill: none; }
-.needs-you-links-layer .dot { stroke-width: 1.5; }
-.needs-you-links-layer .dot.waiting { fill: var(--sidebar); }
-.needs-you-links-layer .arc { fill: none; stroke-width: 1.75; stroke-linecap: round; }
-.needs-you-links-layer .arc.live { stroke-dasharray: 4 3; animation: needs-you-link-flow 0.8s linear infinite; }
-.needs-you-links-layer .arc.blocked { stroke-dasharray: 1.5 3; opacity: 0.75; }
-@keyframes needs-you-link-flow { to { stroke-dashoffset: -7; } }
-@media (prefers-reduced-motion: reduce) {
-  ${ROW} { transition: none; }
-  .needs-you-links-layer .arc.live { animation: none; stroke-dasharray: none; }
+.needs-you-links-layer .nyl-spine {
+  fill: none;
+  stroke: var(--needs-you-tone);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.7;
 }
+.needs-you-links-layer .nyl-spine.blocked { stroke-dasharray: 0.5 4; opacity: 1; }
+.needs-you-links-layer .nyl-pulse {
+  fill: none;
+  stroke: var(--needs-you-tone);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 18 100;
+  stroke-dashoffset: 18;
+  opacity: 0;
+  animation: needs-you-link-pulse ${PULSE_MS}ms cubic-bezier(0.45, 0, 0.55, 1) infinite both;
+}
+.needs-you-links-layer .nyl-pulse.settle { animation-iteration-count: ${ACTIVE_PULSES}; }
+.needs-you-links-layer .nyl-bead { fill: var(--needs-you-tone); }
+.needs-you-links-layer .nyl-tip {
+  fill: none;
+  stroke: var(--needs-you-tone);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.needs-you-link-edges {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 41;
+}
+.needs-you-link-edge {
+  position: fixed;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: ${CHIP_HEIGHT}px;
+  margin: 0;
+  padding: 0 8px 0 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-sm);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  animation: needs-you-link-in 140ms ease-out;
+}
+.needs-you-link-edge:hover {
+  background: color-mix(in oklab, var(--needs-you-tone) 10%, var(--popover));
+}
+.needs-you-link-edge:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.needs-you-link-edge .nyl-glyph {
+  flex: none;
+  width: 13px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--needs-you-tone);
+}
+.needs-you-link-edge .nyl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.needs-you-link-edge .nyl-more { flex: none; color: var(--muted-foreground); }
 
 .needs-you-link-card {
   position: fixed;
   z-index: 41;
   width: ${CARD_WIDTH}px;
+  box-sizing: border-box;
   pointer-events: none;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) + 2px);
+  border-radius: 12px;
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 16px;
+  animation: needs-you-link-in 140ms ease-out;
 }
-.needs-you-link-card .head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
+.needs-you-link-card .nyl-node {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 6px;
+  align-items: start;
 }
-.needs-you-link-card .swatch {
+.needs-you-link-card .nyl-node + .nyl-node { margin-top: 6px; }
+.needs-you-link-card .nyl-dot {
+  justify-self: center;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
-  flex: none;
-  background: var(--needs-you-link-color);
-}
-.needs-you-link-card .section {
-  margin-top: 8px;
-  color: var(--muted-foreground);
-  font-size: 11px;
-}
-.needs-you-link-card .item {
-  position: relative;
   margin-top: 4px;
-  padding-left: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--needs-you-tone);
+  border-radius: 999px;
+  background: var(--popover);
 }
-.needs-you-link-card .item::before {
+.needs-you-link-card .nyl-node.owes .nyl-dot { background: var(--needs-you-tone); }
+.needs-you-link-card .nyl-node.subject .nyl-dot {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--needs-you-tone) 24%, transparent);
+}
+.needs-you-link-card .nyl-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.needs-you-link-card .nyl-node.subject .nyl-title { font-weight: 600; }
+.needs-you-link-card .nyl-pill {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--needs-you-tone);
+  background: color-mix(in oklab, var(--needs-you-tone) 14%, transparent);
+}
+.needs-you-link-card .nyl-pill[data-tone="muted"] { color: var(--muted-foreground); }
+.needs-you-link-card .nyl-note,
+.needs-you-link-card .nyl-where {
+  grid-column: 2 / 4;
+  font-size: 11.5px;
+  line-height: 15px;
+}
+.needs-you-link-card .nyl-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted-foreground);
+}
+.needs-you-link-card .nyl-where { color: var(--subtle-foreground); }
+.needs-you-link-card .nyl-flow {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  column-gap: 6px;
+  align-items: center;
+  margin: 2px 0;
+  font-size: 11px;
+  color: var(--subtle-foreground);
+}
+.needs-you-link-card .nyl-arrow {
+  position: relative;
+  justify-self: center;
+  width: 14px;
+  height: 20px;
+}
+.needs-you-link-card .nyl-arrow::before {
   content: "";
   position: absolute;
-  left: 2px;
-  top: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  border: 1.5px solid var(--needs-you-link-color);
-  box-sizing: border-box;
+  left: 6.25px;
+  top: 1px;
+  bottom: 3px;
+  border-left: 1.5px solid var(--needs-you-tone);
+  opacity: 0.7;
 }
-.needs-you-link-card .item.owes::before { background: var(--needs-you-link-color); }
-.needs-you-link-card .title {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.needs-you-link-card .nyl-flow.blocked .nyl-arrow::before { border-left-style: dotted; opacity: 1; }
+.needs-you-link-card .nyl-arrow::after {
+  content: "";
+  position: absolute;
+  left: 4.25px;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  border-right: 1.5px solid var(--needs-you-tone);
+  border-bottom: 1.5px solid var(--needs-you-tone);
+  transform: rotate(45deg);
 }
-.needs-you-link-card .meta {
-  display: block;
-  color: var(--muted-foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+@media (prefers-reduced-motion: reduce) {
+  ${ROW} { transition: none; }
+  .needs-you-links-layer,
+  .needs-you-link-card,
+  .needs-you-link-edge { animation: none; }
+  .needs-you-links-layer .nyl-pulse { display: none; }
 }
-.needs-you-link-card .state.blocked { color: var(--destructive-text); }
 `;
-
-type Placement = "visible" | "above" | "below" | "hidden";
-
-type NodePoint = {
-  x: number;
-  y: number;
-  placement: Placement;
-};
 
 type Viewport = {
   root: Element;
@@ -192,6 +321,20 @@ type Viewport = {
   right: number;
   top: number;
   bottom: number;
+};
+
+type NodePoint = {
+  placement: Placement;
+  /** Spine x and row centre; the spine x falls back to the list's own gutter. */
+  x: number;
+  y: number;
+  /** The rendered row's box, when there is one. */
+  row: DOMRect | null;
+};
+
+type RootIndex = {
+  rows: Map<string, Element>;
+  placeholders: Map<string, Element>;
 };
 
 let warned = false;
@@ -210,6 +353,19 @@ function svg<K extends keyof SVGElementTagNameMap>(
 
   for (const [key, value] of Object.entries(attributes))
     element.setAttribute(key, String(value));
+
+  return element;
+}
+
+function html(
+  tag: keyof HTMLElementTagNameMap,
+  className: string,
+  text?: string,
+): HTMLElement {
+  const element = document.createElement(tag);
+  element.className = className;
+
+  if (text !== undefined) element.textContent = text;
 
   return element;
 }
@@ -236,14 +392,64 @@ function rowOf(anchor: Element): Element {
   return anchor.closest(ROW) ?? anchor;
 }
 
+function toneOf(state: LinkEdge["sourceState"]): Tone {
+  return SOURCE_STATE[state].tone;
+}
+
+/** An orthogonal polyline with softened corners. */
+export function roundedPath(
+  input: ReadonlyArray<readonly [number, number]>,
+  radius: number,
+): string {
+  const points = input.filter(
+    (point, index) =>
+      index === 0 ||
+      point[0] !== input[index - 1]?.[0] ||
+      point[1] !== input[index - 1]?.[1],
+  );
+
+  const first = points[0];
+  const last = points.at(-1);
+
+  if (first === undefined || last === undefined || points.length < 2) return "";
+  let path = `M ${first[0]} ${first[1]}`;
+
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const [px, py] = points[index - 1] ?? first;
+    const [x, y] = points[index] ?? first;
+    const [nx, ny] = points[index + 1] ?? last;
+    const before = Math.hypot(x - px, y - py);
+    const after = Math.hypot(nx - x, ny - y);
+    const r = Math.min(radius, before / 2, after / 2);
+
+    if (r <= 0) {
+      path += ` L ${x} ${y}`;
+      continue;
+    }
+
+    path += ` L ${x - ((x - px) / before) * r} ${y - ((y - py) / before) * r}`;
+    path += ` Q ${x} ${y} ${x + ((nx - x) / after) * r} ${y + ((ny - y) / after) * r}`;
+  }
+
+  return `${path} L ${last[0]} ${last[1]}`;
+}
+
 export class CallbackLinksDecorator {
   private data: LinkData | null = null;
+  private activeId: string | null = null;
+  private openThread: ((threadId: string) => void) | null = null;
   private roots: Element[] = [];
   private rowObserver: MutationObserver | null = null;
   private shellObserver: MutationObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private layer: SVGSVGElement | null = null;
   private card: HTMLDivElement | null = null;
+  private edges: HTMLDivElement | null = null;
+  private readonly chips = new Map<Edge, HTMLButtonElement>();
+  private pulse: {
+    key: string;
+    start: number;
+  } | null = null;
   private frame = 0;
   private pointer: {
     x: number;
@@ -280,6 +486,14 @@ export class CallbackLinksDecorator {
     this.pointer = null;
     this.schedule();
   };
+  private readonly onChipClick = (event: MouseEvent) => {
+    const id =
+      event.currentTarget instanceof HTMLElement
+        ? event.currentTarget.dataset.threadId
+        : undefined;
+
+    if (id !== undefined && id !== "") this.openThread?.(id);
+  };
   start(): void {
     try {
       this.injectStyle();
@@ -307,6 +521,15 @@ export class CallbackLinksDecorator {
   setData(data: LinkData | null): void {
     this.data = data;
     this.schedule();
+  }
+  /** The chat the window shows; its chain stays visible without hovering. */
+  setActiveThread(threadId: string | null): void {
+    if (this.activeId === threadId) return;
+    this.activeId = threadId;
+    this.schedule();
+  }
+  setOpenThread(open: ((threadId: string) => void) | null): void {
+    this.openThread = open;
   }
   stop(): void {
     this.stopped = true;
@@ -390,59 +613,171 @@ export class CallbackLinksDecorator {
   }
   private hide(): void {
     if (document.documentElement.hasAttribute(ATTR_FOCUS)) {
-      for (const anchor of document.querySelectorAll(`[${ATTR_RELATED}]`)) {
-        anchor.removeAttribute(ATTR_GROUP);
+      for (const anchor of document.querySelectorAll(`[${ATTR_RELATED}]`))
         anchor.removeAttribute(ATTR_RELATED);
-      }
-
       document.documentElement.removeAttribute(ATTR_FOCUS);
     }
 
     this.layer?.remove();
-    this.card?.remove();
     this.layer = null;
+    this.hideCard();
+    this.hideEdges();
+    this.pulse = null;
+  }
+  private hideCard(): void {
+    this.card?.remove();
     this.card = null;
   }
-  private sync(): void {
-    this.reobserve();
-    const { data, pointer } = this;
+  private hideEdges(): void {
+    this.edges?.remove();
+    this.edges = null;
+    this.chips.clear();
+  }
+  private hovered(graph: LinkGraph): {
+    id: string;
+    anchor: Element;
+    root: Element;
+  } | null {
+    if (this.pointer === null) return null;
 
-    if (data === null || data.graph.groups.length === 0 || pointer === null) {
-      this.hide();
-
-      return;
-    }
-
-    const hoveredAnchor = document
-      .elementFromPoint(pointer.x, pointer.y)
+    const anchor = document
+      .elementFromPoint(this.pointer.x, this.pointer.y)
       ?.closest(ROW)
       ?.querySelector(ANCHOR);
 
-    const hoveredRoot = hoveredAnchor?.closest(SCROLL_ROOT);
-    const id = hoveredAnchor ? idOf(hoveredAnchor) : null;
-    const trace = id === null ? null : traceLinks(data.graph, id);
+    const root = anchor?.closest(SCROLL_ROOT);
+    const id = anchor ? idOf(anchor) : null;
 
-    if (!hoveredAnchor || !hoveredRoot || id === null || trace === null) {
+    if (!anchor || !root || id === null || !graph.linked.has(id)) return null;
+
+    return { id, anchor, root };
+  }
+  private sync(): void {
+    this.reobserve();
+    const { data } = this;
+
+    if (data === null || data.graph.linked.size === 0) {
       this.hide();
 
       return;
     }
 
-    const colorIndex = data.graph.groupOf.get(id)?.color ?? 0;
-    this.paintMarks(trace, colorIndex);
-    this.draw(data, trace, hoveredAnchor, hoveredRoot, id, color(colorIndex));
+    const hovered = this.hovered(data.graph);
+
+    const subject =
+      hovered?.id ??
+      (this.activeId !== null && data.graph.linked.has(this.activeId)
+        ? this.activeId
+        : null);
+
+    const trace = subject === null ? null : traceLinks(data.graph, subject);
+
+    if (subject === null || trace === null) {
+      this.hide();
+
+      return;
+    }
+
+    const mode: LinkMode = hovered === null ? "active" : "hover";
+    const focus = this.focus(trace, hovered?.root ?? null);
+
+    if (focus === null) {
+      this.hide();
+
+      return;
+    }
+
+    this.paintMarks(trace, mode);
+    const points = this.locate(trace, focus.view, focus.index);
+    const spineX = this.spineX(points, focus.view);
+
+    let chipped = new Map<string, number>();
+
+    if (mode === "active")
+      chipped = this.showEdges(
+        data,
+        trace,
+        subject,
+        focus.view,
+        points,
+        spineX,
+      );
+    else this.hideEdges();
+
+    this.draw(trace, subject, mode, focus.view, points, spineX, chipped);
+
+    if (hovered === null) this.hideCard();
+    else
+      this.showCard(
+        data,
+        trace,
+        subject,
+        rowOf(hovered.anchor),
+        focus.view,
+        points,
+      );
   }
-  private paintMarks(trace: LinkTrace, colorIndex: number): void {
+  private paintMarks(trace: LinkTrace, mode: LinkMode): void {
     for (const root of this.roots) {
       for (const anchor of root.querySelectorAll(ANCHOR)) {
         const id = idOf(anchor);
         const related = id === null ? undefined : trace.nodes.get(id);
-        setAttribute(anchor, ATTR_GROUP, related ? String(colorIndex) : null);
         setAttribute(anchor, ATTR_RELATED, related?.relation ?? null);
       }
     }
 
-    setAttribute(document.documentElement, ATTR_FOCUS, "");
+    setAttribute(document.documentElement, ATTR_FOCUS, mode);
+  }
+  private index(root: Element): RootIndex {
+    const rows = new Map<string, Element>();
+    const placeholders = new Map<string, Element>();
+
+    for (const anchor of root.querySelectorAll(ANCHOR)) {
+      const id = idOf(anchor);
+
+      if (id !== null && !rows.has(id)) rows.set(id, rowOf(anchor));
+    }
+
+    for (const placeholder of root.querySelectorAll(PLACEHOLDER)) {
+      for (const pair of (
+        placeholder.getAttribute("data-sidebar-windowed-nav") ?? ""
+      ).split(/\s+/u)) {
+        const id = pair.split(":")[0];
+
+        if (id !== undefined && id !== "" && !placeholders.has(id))
+          placeholders.set(id, placeholder);
+      }
+    }
+
+    return { rows, placeholders };
+  }
+  /** The list that shows the chain: the hovered one, else the first holding a member. */
+  private focus(
+    trace: LinkTrace,
+    hoveredRoot: Element | null,
+  ): {
+    view: Viewport;
+    index: RootIndex;
+  } | null {
+    const roots = hoveredRoot === null ? this.roots : [hoveredRoot];
+
+    for (const root of roots) {
+      const index = this.index(root);
+
+      if (
+        hoveredRoot === null &&
+        ![...trace.nodes.keys()].some(
+          (id) => index.rows.has(id) || index.placeholders.has(id),
+        )
+      )
+        continue;
+      const view = this.viewport(root);
+
+      if (view.bottom > view.top && view.right > view.left)
+        return { view, index };
+    }
+
+    return null;
   }
   private viewport(root: Element): Viewport {
     const bounds = root.getBoundingClientRect();
@@ -465,6 +800,66 @@ export class CallbackLinksDecorator {
 
     return { root, left: bounds.left, right: bounds.right, top, bottom };
   }
+  private locate(
+    trace: LinkTrace,
+    view: Viewport,
+    index: RootIndex,
+  ): Map<string, NodePoint> {
+    const points = new Map<string, NodePoint>();
+
+    const place = (top: number, bottom: number): Placement =>
+      bottom <= view.top ? "above" : top >= view.bottom ? "below" : "visible";
+
+    for (const id of trace.nodes.keys()) {
+      const row = index.rows.get(id)?.getBoundingClientRect();
+
+      if (row !== undefined && row.height > 0) {
+        const y = row.top + row.height / 2;
+        points.set(id, {
+          placement: place(y, y),
+          x: row.left + SPINE_X,
+          y,
+          row,
+        });
+        continue;
+      }
+
+      const placeholder = index.placeholders.get(id)?.getBoundingClientRect();
+
+      if (placeholder !== undefined) {
+        points.set(id, {
+          placement: place(placeholder.top, placeholder.bottom),
+          x: Number.NaN,
+          y: placeholder.top + placeholder.height / 2,
+          row: null,
+        });
+        continue;
+      }
+
+      points.set(id, {
+        placement: "hidden",
+        x: Number.NaN,
+        y: Number.NaN,
+        row: null,
+      });
+    }
+
+    return points;
+  }
+  /** Rows share one spine on their leading edge; nested rows step in to it. */
+  private spineX(points: Map<string, NodePoint>, view: Viewport): number {
+    let x = Number.POSITIVE_INFINITY;
+
+    for (const point of points.values())
+      if (point.row !== null) x = Math.min(x, point.x);
+
+    if (Number.isFinite(x)) return x;
+    const first = view.root.querySelector(ANCHOR);
+
+    return first === null
+      ? view.left + 6 + SPINE_X
+      : rowOf(first).getBoundingClientRect().left + SPINE_X;
+  }
   private ensureLayer(): SVGSVGElement {
     if (this.layer?.isConnected) return this.layer;
 
@@ -479,173 +874,59 @@ export class CallbackLinksDecorator {
     return layer;
   }
   private draw(
-    data: LinkData,
     trace: LinkTrace,
-    hoveredAnchor: Element,
-    hoveredRoot: Element,
-    id: string,
-    stroke: string,
+    subject: string,
+    mode: LinkMode,
+    view: Viewport,
+    points: Map<string, NodePoint>,
+    spineX: number,
+    chipped: ReadonlyMap<string, number>,
   ): void {
     const layer = this.ensureLayer();
-    const defs = svg("defs", {});
-    const content: SVGElement[] = [defs];
-    const points = new Map<string, NodePoint>();
-    let focusViewport: Viewport | null = null;
-
-    for (const [rootIndex, root] of this.roots.entries()) {
-      const view = this.viewport(root);
-
-      if (view.bottom <= view.top || view.right <= view.left) continue;
-
-      if (root === hoveredRoot) focusViewport = view;
-
-      const clipId = `needs-you-links-clip-${rootIndex}`;
-      const clip = svg("clipPath", { id: clipId });
-      clip.appendChild(
-        svg("rect", {
-          x: view.left,
-          y: view.top,
-          width: view.right - view.left,
-          height: view.bottom - view.top,
-        }),
-      );
-      defs.appendChild(clip);
-      const scene = svg("g", { "clip-path": `url(#${clipId})` });
-      this.drawLane(data.graph, view, stroke, scene, points);
-      content.push(scene);
-    }
-
-    if (focusViewport === null) {
-      this.hide();
-
-      return;
-    }
-
-    this.locateHidden(trace, focusViewport, points);
-    content.push(this.drawTrace(trace, focusViewport, points, stroke));
-    layer.replaceChildren(...content);
-    this.showCard(
-      data,
-      trace,
-      rowOf(hoveredAnchor),
-      focusViewport,
-      points,
-      id,
-      stroke,
+    const clip = svg("clipPath", { id: "needs-you-links-clip" });
+    clip.appendChild(
+      svg("rect", {
+        x: view.left - 2,
+        y: view.top,
+        width: view.right - view.left + 4,
+        height: view.bottom - view.top,
+      }),
     );
-  }
-  private drawLane(
-    graph: LinkGraph,
-    view: Viewport,
-    stroke: string,
-    scene: SVGGElement,
-    points: Map<string, NodePoint>,
-  ): void {
-    const x = view.left + LANE_X;
-    const spans = new Map<Element, { top: number; bottom: number }>();
-    const dots: SVGCircleElement[] = [];
 
-    for (const anchor of view.root.querySelectorAll(
-      `${ANCHOR}[${ATTR_RELATED}]`,
-    )) {
-      const id = idOf(anchor);
-      const rect = rowOf(anchor).getBoundingClientRect();
+    const spines = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
+    const pulses = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
+    const beads = svg("g", { "clip-path": "url(#needs-you-links-clip)" });
+    const tips = svg("g", {});
+    const now = performance.now();
+    const key = `${mode}:${subject}`;
 
-      if (id === null || rect.height === 0) continue;
+    if (this.pulse?.key !== key) this.pulse = { key, start: now };
+    const delay = `animation-delay: ${-(now - this.pulse.start)}ms`;
+    const tipped = new Set<string>();
 
-      const y = rect.top + rect.height / 2;
-      const project = anchor.closest(PROJECT) ?? view.root;
-      const span = spans.get(project) ?? { top: y, bottom: y };
-      span.top = Math.min(span.top, y);
-      span.bottom = Math.max(span.bottom, y);
-      spans.set(project, span);
-      points.set(id, {
-        x,
-        y,
-        placement:
-          y < view.top ? "above" : y > view.bottom ? "below" : "visible",
-      });
+    const endpoint = (id: string, point: NodePoint): number => {
+      if (point.placement === "visible") return point.y;
+      const chip = chipped.get(id);
 
-      const waiting = graph.groupOf.get(id)?.members.get(id) === "waiting";
-      dots.push(
-        svg("circle", {
-          class: waiting ? "dot waiting" : "dot",
-          cx: x,
-          cy: y,
-          r: 3.5,
-          style: waiting
-            ? `stroke: ${stroke}`
-            : `stroke: ${stroke}; fill: ${stroke}`,
-        }),
-      );
-    }
+      if (chip !== undefined) return chip;
+      const y = point.placement === "above" ? view.top + 3 : view.bottom - 3;
 
-    for (const { top, bottom } of spans.values()) {
-      if (top === bottom) continue;
-      scene.appendChild(
-        svg("line", {
-          class: "lane",
-          x1: x,
-          x2: x,
-          y1: top,
-          y2: bottom,
-          style: `stroke: ${stroke}`,
-        }),
-      );
-    }
-
-    scene.append(...dots);
-  }
-  private locateHidden(
-    trace: LinkTrace,
-    view: Viewport,
-    points: Map<string, NodePoint>,
-  ): void {
-    for (const id of trace.nodes.keys()) {
-      if (points.has(id)) continue;
-      let placement: Placement = "hidden";
-      let y = 0;
-
-      for (const placeholder of Array.from(
-        view.root.querySelectorAll(PLACEHOLDER),
-      )) {
-        const entries = (
-          placeholder.getAttribute("data-sidebar-windowed-nav") ?? ""
-        )
-          .split(/\s+/u)
-          .map((pair) => pair.split(":")[0]);
-
-        if (!entries.includes(id)) continue;
-        const rect = placeholder.getBoundingClientRect();
-        y = rect.top + rect.height / 2;
-        placement =
-          rect.bottom < view.top
-            ? "above"
-            : rect.top > view.bottom
-              ? "below"
-              : "visible";
-        break;
+      if (!tipped.has(id)) {
+        tipped.add(id);
+        const direction = point.placement === "above" ? -1 : 1;
+        tips.appendChild(
+          svg("path", {
+            class: "nyl-tip",
+            "data-tone": "live",
+            d: `M ${spineX - 3.5} ${y - 2 * direction} l 3.5 ${3.5 * direction} l 3.5 ${-3.5 * direction}`,
+          }),
+        );
       }
 
-      points.set(id, { x: view.left + LANE_X, y, placement });
-    }
-  }
-  private drawTrace(
-    trace: LinkTrace,
-    view: Viewport,
-    points: Map<string, NodePoint>,
-    stroke: string,
-  ): SVGGElement {
-    const scene = svg("g", {});
+      return y;
+    };
 
-    const clamp = (point: NodePoint) =>
-      point.placement === "above"
-        ? view.top + 6
-        : point.placement === "below"
-          ? view.bottom - 6
-          : point.y;
-
-    for (const [index, edge] of trace.edges.entries()) {
+    for (const edge of trace.edges) {
       const from = points.get(edge.source);
       const to = points.get(edge.consumer);
 
@@ -655,48 +936,175 @@ export class CallbackLinksDecorator {
 
       if (from.placement !== "visible" && from.placement === to.placement)
         continue;
-      const y1 = clamp(from);
-      const y2 = clamp(to);
 
-      const bend = Math.max(
-        view.left - 12,
-        Math.min(from.x, to.x) -
-          5 -
-          Math.min(10, Math.abs(y2 - y1) / 30) -
-          (index % 2) * 2,
+      const y1 = endpoint(edge.source, from);
+      const y2 = endpoint(edge.consumer, to);
+
+      const d = roundedPath(
+        [
+          [Number.isNaN(from.x) ? spineX : from.x, y1],
+          [spineX, y1],
+          [spineX, y2],
+          [Number.isNaN(to.x) ? spineX : to.x, y2],
+        ],
+        4,
       );
 
-      const tip = to.x - 3.5;
-      scene.appendChild(
+      if (d === "") continue;
+      const tone = toneOf(edge.sourceState);
+      spines.appendChild(
         svg("path", {
-          class: `arc ${edge.blocked ? "blocked" : "live"}`,
-          d: `M ${from.x - 3.5} ${y1} C ${bend} ${y1}, ${bend} ${y2}, ${tip} ${y2}`,
-          style: `stroke: ${stroke}`,
+          class: edge.blocked ? "nyl-spine blocked" : "nyl-spine",
+          "data-tone": tone,
+          d,
         }),
       );
 
-      if (to.placement === "visible")
-        scene.appendChild(
+      if (!edge.blocked)
+        pulses.appendChild(
           svg("path", {
-            d: `M ${tip} ${y2} l -4 -3 l 0 6 z`,
-            style: `fill: ${stroke}`,
+            class: mode === "active" ? "nyl-pulse settle" : "nyl-pulse",
+            "data-tone": tone,
+            pathLength: 100,
+            style: delay,
+            d,
           }),
         );
-
-      for (const point of [from, to]) {
-        if (point.placement === "visible") continue;
-        const y = clamp(point);
-        const direction = point.placement === "above" ? -1 : 1;
-        scene.appendChild(
-          svg("path", {
-            d: `M ${point.x - 4} ${y - 2 * direction} l 4 ${4 * direction} l 4 ${-4 * direction}`,
-            style: `stroke: ${stroke}; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round`,
-          }),
-        );
-      }
     }
 
-    return scene;
+    const owes = new Map<string, Tone>();
+
+    for (const edge of trace.edges)
+      owes.set(edge.source, toneOf(edge.sourceState));
+
+    for (const [id, point] of points) {
+      if (point.row === null || point.placement !== "visible") continue;
+      const { row } = point;
+      const inset = Math.min(BEAD_INSET_Y, Math.max(2, row.height / 2 - 4));
+      beads.appendChild(
+        svg("rect", {
+          class: "nyl-bead",
+          "data-tone": owes.get(id) ?? "live",
+          "data-thread-id": id,
+          x: row.left + BEAD_INSET_X,
+          y: row.top + inset,
+          width: BEAD_WIDTH,
+          height: Math.max(4, row.height - inset * 2),
+          rx: BEAD_WIDTH / 2,
+        }),
+      );
+    }
+
+    const defs = svg("defs", {});
+    defs.appendChild(clip);
+    layer.replaceChildren(defs, spines, pulses, beads, tips);
+  }
+  /**
+   * Linked chats outside the visible list get one chip per edge of the list.
+   * Returns the y each chipped chat's spine should end at.
+   */
+  private showEdges(
+    data: LinkData,
+    trace: LinkTrace,
+    subject: string,
+    view: Viewport,
+    points: Map<string, NodePoint>,
+    spineX: number,
+  ): Map<string, number> {
+    const groups: Record<Edge, string[]> = { above: [], below: [], hidden: [] };
+
+    for (const [id, point] of points) {
+      if (id === subject || point.placement === "visible") continue;
+      groups[point.placement].push(id);
+    }
+
+    const y = (id: string) => points.get(id)?.y ?? 0;
+    groups.above.sort((a, b) => y(b) - y(a));
+    groups.below.sort((a, b) => y(a) - y(b));
+
+    const chipped = new Map<string, number>();
+    const left = Math.max(view.left + 2, spineX - 7);
+    const maxWidth = Math.max(80, view.right - left - 8);
+    let bottomOffset = CHIP_GAP;
+    const used = new Set<Edge>();
+
+    for (const edge of ["above", "below", "hidden"] as const) {
+      const ids = groups[edge];
+      const first = ids[0];
+
+      if (first === undefined) continue;
+      const chip = this.ensureChip(edge);
+      used.add(edge);
+
+      const top =
+        edge === "above"
+          ? view.top + CHIP_GAP
+          : view.bottom - bottomOffset - CHIP_HEIGHT;
+
+      if (edge !== "above") bottomOffset += CHIP_HEIGHT + 4;
+      const info = data.info.get(first);
+      const title = info?.title ?? first;
+      const label = chip.querySelector(".nyl-label");
+      const more = chip.querySelector(".nyl-more");
+      const glyph = chip.querySelector(".nyl-glyph");
+
+      if (label) label.textContent = title;
+
+      if (more) more.textContent = ids.length > 1 ? `+${ids.length - 1}` : "";
+
+      if (glyph) glyph.textContent = EDGE_GLYPH[edge];
+      const via = trace.nodes.get(first)?.via;
+      chip.dataset.threadId = first;
+      chip.dataset.tone = via ? toneOf(via.sourceState) : "live";
+      chip.setAttribute(
+        "aria-label",
+        `Open ${title}, linked by a callback${ids.length > 1 ? `, and ${ids.length - 1} more` : ""}`,
+      );
+      chip.title = info?.projectName ? `${title} · ${info.projectName}` : title;
+      chip.style.left = `${left}px`;
+      chip.style.top = `${top}px`;
+      chip.style.maxWidth = `${maxWidth}px`;
+
+      if (edge !== "hidden")
+        for (const id of ids) chipped.set(id, top + CHIP_HEIGHT / 2);
+    }
+
+    for (const [edge, chip] of this.chips) {
+      if (used.has(edge)) continue;
+      chip.remove();
+      this.chips.delete(edge);
+    }
+
+    if (this.chips.size === 0) this.hideEdges();
+
+    return chipped;
+  }
+  private ensureChip(edge: Edge): HTMLButtonElement {
+    const existing = this.chips.get(edge);
+
+    if (existing?.isConnected) return existing;
+
+    if (!this.edges?.isConnected) {
+      this.edges = document.createElement("div");
+      this.edges.className = "needs-you-link-edges";
+      document.body.appendChild(this.edges);
+    }
+
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "needs-you-link-edge";
+    chip.dataset.edge = edge;
+    chip.append(
+      html("span", "nyl-glyph"),
+      html("span", "nyl-label"),
+      html("span", "nyl-more"),
+    );
+    chip.querySelector(".nyl-glyph")?.setAttribute("aria-hidden", "true");
+    chip.addEventListener("click", this.onChipClick);
+    this.edges.appendChild(chip);
+    this.chips.set(edge, chip);
+
+    return chip;
   }
   private ensureCard(): HTMLDivElement {
     if (this.card?.isConnected) return this.card;
@@ -709,14 +1117,17 @@ export class CallbackLinksDecorator {
 
     return card;
   }
+  /**
+   * The chain as a top-to-bottom flow: what the hovered chat waits on, the
+   * chat itself, then the chats it reports back to.
+   */
   private showCard(
     data: LinkData,
     trace: LinkTrace,
+    subject: string,
     row: Element,
     view: Viewport,
     points: Map<string, NodePoint>,
-    hovered: string,
-    stroke: string,
   ): void {
     const card = this.ensureCard();
 
@@ -726,112 +1137,80 @@ export class CallbackLinksDecorator {
       return;
     }
 
-    card.style.setProperty("--needs-you-link-color", stroke);
-    const own = data.info.get(hovered);
-    const children: HTMLElement[] = [];
+    const tiers = new Map<number, Array<[string, LinkTraceNode]>>();
 
-    const element = (className: string, text: string) => {
-      const node = document.createElement("span");
-      node.className = className;
-      node.textContent = text;
-
-      return node;
-    };
-
-    const head = document.createElement("div");
-    head.className = "head";
-    head.append(element("swatch", ""), element("", "Callback chain"));
-    children.push(head);
-
-    const where = (id: string) => {
-      const point = points.get(id);
-
-      const place =
-        point?.placement === "above"
-          ? "↑ scrolled above"
-          : point?.placement === "below"
-            ? "↓ scrolled below"
-            : point?.placement === "hidden"
-              ? "in a collapsed list"
-              : null;
-
-      const project = data.info.get(id)?.projectName ?? null;
-
-      const otherProject =
-        project !== null && project !== (own?.projectName ?? null)
-          ? project
-          : null;
-
-      return [otherProject, place].filter((part) => part !== null).join(" · ");
-    };
-
-    const item = (
-      id: string,
-      depth: number,
-      owes: boolean,
-      state: string | null,
-      edge: LinkEdge,
-    ) => {
-      const node = document.createElement("div");
-      node.className = `item${owes ? " owes" : ""}`;
-      node.style.marginLeft = `${(depth - 1) * 10}px`;
-      const title = element("title", data.info.get(id)?.title ?? id);
-      node.appendChild(title);
-      const meta = document.createElement("span");
-      meta.className = "meta";
-
-      if (state !== null)
-        meta.appendChild(
-          element(`state${edge.blocked ? " blocked" : ""}`, state),
-        );
-      const location = where(id);
-
-      const tail = [location, edge.reason]
-        .filter((part) => part !== "")
-        .join(" · ");
-
-      if (tail !== "") meta.append(`${state === null ? "" : " · "}${tail}`);
-      node.appendChild(meta);
-
-      return node;
-    };
-
-    const upstream = trace.edges.filter(
-      (edge) => trace.nodes.get(edge.source)?.relation === "upstream",
-    );
-
-    const downstream = trace.edges.filter(
-      (edge) => trace.nodes.get(edge.consumer)?.relation === "downstream",
-    );
-
-    if (upstream.length > 0) {
-      children.push(element("section", "Waiting for"));
-
-      for (const edge of upstream)
-        children.push(
-          item(
-            edge.source,
-            trace.nodes.get(edge.source)?.depth ?? 1,
-            true,
-            STATE_LABEL[edge.sourceState],
-            edge,
-          ),
-        );
+    for (const entry of trace.nodes) {
+      const [, node] = entry;
+      const tier = node.relation === "upstream" ? -node.depth : node.depth;
+      const list = tiers.get(tier) ?? [];
+      list.push(entry);
+      tiers.set(tier, list);
     }
 
-    if (downstream.length > 0) {
-      children.push(element("section", "Calls back to"));
+    const owes = new Map<string, LinkEdge["sourceState"]>();
 
-      for (const edge of downstream)
-        children.push(
-          item(
-            edge.consumer,
-            trace.nodes.get(edge.consumer)?.depth ?? 1,
-            false,
-            null,
-            edge,
-          ),
+    for (const edge of trace.edges) owes.set(edge.source, edge.sourceState);
+    const ownProject = data.info.get(subject)?.projectName ?? null;
+    const children: HTMLElement[] = [];
+    const order = [...tiers.keys()].sort((a, b) => a - b);
+
+    for (const [position, tier] of order.entries()) {
+      if (position > 0) {
+        const farther = tier > 0 ? tier : (order[position - 1] ?? tier);
+
+        const vias = (tiers.get(farther) ?? []).flatMap(([, node]) =>
+          node.via === null ? [] : [node.via],
         );
+
+        const blocked = vias.find((edge) => edge.blocked);
+        const flow = html("div", blocked ? "nyl-flow blocked" : "nyl-flow");
+        flow.dataset.tone = toneOf(
+          (blocked ?? vias[0])?.sourceState ?? "working",
+        );
+        flow.append(
+          html("span", "nyl-arrow"),
+          html("span", "", "reports back to"),
+        );
+        children.push(flow);
+      }
+
+      for (const [id, node] of tiers.get(tier) ?? []) {
+        const state = owes.get(id);
+        const classes = ["nyl-node"];
+
+        if (id === subject) classes.push("subject");
+
+        if (state !== undefined) classes.push("owes");
+        const item = html("div", classes.join(" "));
+        item.dataset.tone = state === undefined ? "live" : toneOf(state);
+        item.dataset.threadId = id;
+        item.append(
+          html("span", "nyl-dot"),
+          html("span", "nyl-title", data.info.get(id)?.title ?? id),
+        );
+
+        if (state !== undefined) {
+          const pill = html("span", "nyl-pill", SOURCE_STATE[state].label);
+          pill.dataset.tone = toneOf(state);
+          item.append(pill);
+        } else item.append(html("span", ""));
+
+        if (node.via !== null && node.via.reason !== "")
+          item.append(html("span", "nyl-note", node.via.reason));
+        const project = data.info.get(id)?.projectName ?? null;
+        const placement = points.get(id)?.placement ?? "hidden";
+
+        const where = [
+          project !== null && project !== ownProject ? project : null,
+          id !== subject && placement !== "visible"
+            ? PLACE_LABEL[placement]
+            : null,
+        ].filter((part) => part !== null);
+
+        if (where.length > 0)
+          item.append(html("span", "nyl-where", where.join(" · ")));
+        children.push(item);
+      }
     }
 
     card.replaceChildren(...children);
@@ -840,7 +1219,7 @@ export class CallbackLinksDecorator {
     const height = card.offsetHeight;
 
     const top = Math.min(
-      Math.max(8, rect.top - 8),
+      Math.max(8, rect.top - 6),
       Math.max(8, window.innerHeight - height - 8),
     );
 

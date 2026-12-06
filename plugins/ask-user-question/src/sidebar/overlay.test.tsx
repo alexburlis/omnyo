@@ -232,30 +232,39 @@ it("highlights live unread finished threads and live queued work when settings a
   }
 });
 
-it("shows the animated callback chain only while hovering a linked sidebar row", async () => {
+type ChainFixture = {
+  root: HTMLElement;
+  anchors: Record<string, HTMLAnchorElement>;
+  setHit(element: Element | null): void;
+  restore(): void;
+};
+
+const CHAIN_IDS = ["waiting", "target", "other", "other-target", "unlinked"];
+
+function chainSidebar(
+  tops: Partial<Record<string, number>> = {},
+): ChainFixture {
   const root = document.createElement("aside");
   root.dataset.sidebar = "content";
-  root.innerHTML = ["waiting", "target", "other", "other-target", "unlinked"]
-    .map(
-      (id) =>
-        `<div class="omnyo-sidebar-hover-actions-row"><a href="#${id}" data-sidebar-thread-id="${id}">${id}</a></div>`,
-    )
-    .join("");
+  root.innerHTML = CHAIN_IDS.map(
+    (id) =>
+      `<div class="omnyo-sidebar-hover-actions-row"><a href="#${id}" data-sidebar-thread-id="${id}">${id}</a></div>`,
+  ).join("");
   document.body.append(root);
-  const overlay = app.appOverlays[0];
-  const [waiting, target, , , unlinked] = root.querySelectorAll("a");
+  const anchors: Record<string, HTMLAnchorElement> = {};
 
-  if (!overlay || !waiting || !target || !unlinked)
-    throw new Error("Incomplete callback sidebar fixture");
+  for (const anchor of root.querySelectorAll("a")) {
+    const id = anchor.dataset.sidebarThreadId ?? "";
+    anchors[id] = anchor;
+    const row = anchor.parentElement;
 
-  Object.defineProperty(root, "clientHeight", { value: 300 });
-
-  for (const [index, row] of [...root.children].entries()) {
+    if (row === null) throw new Error("Incomplete callback sidebar fixture");
     vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, index * 40, 200, 40),
+      new DOMRect(6, tops[id] ?? CHAIN_IDS.indexOf(id) * 40, 194, 40),
     );
   }
 
+  Object.defineProperty(root, "clientHeight", { value: 300 });
   vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 200, 300),
   );
@@ -271,6 +280,26 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
     value: () => hit,
   });
 
+  return {
+    root,
+    anchors,
+    setHit(element) {
+      hit = element;
+    },
+    restore() {
+      if (originalHitTest)
+        Object.defineProperty(document, "elementFromPoint", originalHitTest);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+      root.remove();
+    },
+  };
+}
+
+function renderChain(threadId: string | null) {
+  const overlay = app.appOverlays[0];
+
+  if (!overlay) throw new Error("Missing sidebar overlay");
+
   const snapshot = vi.fn(async () => ({
     questions: [],
     callbacks: [
@@ -279,7 +308,7 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
     ].map((wait) => ({
       ...wait,
       sourceTitle: wait.sourceThreadId,
-      reason: "Resume after this chat",
+      reason: `Resume ${wait.threadId} after this chat`,
       matchText: "Done",
       sourceState: "working" as const,
       createdAt: 1,
@@ -287,7 +316,7 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
     })),
   }));
 
-  const slot = renderSlot(
+  return renderSlot(
     overlay,
     {
       pluginId: "ask-user-question",
@@ -296,12 +325,19 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
     },
     {
       settings: { callbacks: true },
+      visibleContext: {
+        view: threadId === null ? "compose" : "thread",
+        projectId: null,
+        threadId,
+        panel: null,
+      },
       sidebarThreads: {
         threads: [
           { ...thread("waiting", "callback-waiting"), isUnread: false },
           { ...thread("target", "runtime"), isUnread: false },
           { ...thread("other", "callback-waiting"), isUnread: false },
           { ...thread("other-target", "runtime"), isUnread: false },
+          { ...thread("unlinked", "open"), isUnread: false },
         ],
       },
       sdk: {
@@ -310,33 +346,73 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
       },
     },
   );
+}
+
+const beadIds = () =>
+  [...document.querySelectorAll(".needs-you-links-layer .nyl-bead")].map(
+    (bead) => bead.getAttribute("data-thread-id"),
+  );
+
+const related = (root: Element) =>
+  Object.fromEntries(
+    [...root.querySelectorAll("[data-needs-you-link-related]")].map(
+      (anchor) => [
+        anchor.getAttribute("data-sidebar-thread-id"),
+        anchor.getAttribute("data-needs-you-link-related"),
+      ],
+    ),
+  );
+
+it("shows the callback chain while hovering a linked row and nothing for an unlinked open chat", async () => {
+  const fixture = chainSidebar();
+  const { target, waiting, unlinked } = fixture.anchors;
+  const slot = renderChain("unlinked");
 
   try {
+    if (!target || !waiting || !unlinked) throw new Error("Missing rows");
     await waitFor(() =>
       expect(waiting.getAttribute("data-needs-you")).toBe("callback"),
     );
     target.focus();
     expect(document.querySelector(".needs-you-links-layer")).toBeNull();
-    expect(root.querySelector("[data-needs-you-link]")).toBeNull();
+    expect(
+      fixture.root.querySelector("[data-needs-you-link-related]"),
+    ).toBeNull();
 
-    hit = target;
+    fixture.setHit(target);
     fireEvent.pointerOver(target, { pointerType: "mouse" });
     await waitFor(() =>
       expect(
-        document.querySelector(".needs-you-links-layer .arc.live"),
+        document.querySelector(".needs-you-links-layer .nyl-spine"),
       ).not.toBeNull(),
     );
     expect(
-      document.querySelectorAll(".needs-you-links-layer .dot"),
-    ).toHaveLength(2);
+      document.querySelector(".needs-you-links-layer .nyl-pulse:not(.settle)"),
+    ).not.toBeNull();
+    expect(beadIds().sort()).toEqual(["target", "waiting"]);
     expect(
-      document.querySelector(".needs-you-link-card")?.textContent,
-    ).toContain("Calls back to");
-    expect(
-      document.querySelector(".needs-you-link-card")?.textContent,
-    ).toContain("waiting");
+      document.documentElement.getAttribute("data-needs-you-link-focus"),
+    ).toBe("hover");
+    expect(related(fixture.root)).toEqual({
+      waiting: "downstream",
+      target: "self",
+    });
 
-    hit = unlinked;
+    const card = document.querySelector(".needs-you-link-card");
+    expect(card?.textContent).toContain("reports back to");
+    expect(card?.textContent).toContain("Working");
+    expect(card?.textContent).toContain("Resume waiting after this chat");
+    expect(
+      [...(card?.querySelectorAll(".nyl-node") ?? [])].map(
+        (node) => (node as HTMLElement).dataset.threadId,
+      ),
+    ).toEqual(["target", "waiting"]);
+    expect(
+      card?.querySelector(".nyl-node.subject .nyl-title")?.textContent,
+    ).toBe("target");
+    expect(document.querySelector(".needs-you-link-edge")).toBeNull();
+
+    fixture.setHit(unlinked);
     fireEvent.pointerOut(target, {
       relatedTarget: unlinked,
       pointerType: "mouse",
@@ -345,15 +421,114 @@ it("shows the animated callback chain only while hovering a linked sidebar row",
       expect(document.querySelector(".needs-you-links-layer")).toBeNull(),
     );
     expect(document.querySelector(".needs-you-link-card")).toBeNull();
-    expect(root.querySelector("[data-needs-you-link]")).toBeNull();
+    expect(
+      fixture.root.querySelector("[data-needs-you-link-related]"),
+    ).toBeNull();
+    expect(
+      document.documentElement.hasAttribute("data-needs-you-link-focus"),
+    ).toBe(false);
     expect(waiting.getAttribute("data-needs-you")).toBe("callback");
   } finally {
-    if (originalHitTest)
-      Object.defineProperty(document, "elementFromPoint", originalHitTest);
-    else Reflect.deleteProperty(document, "elementFromPoint");
     slot.unmount();
-    root.remove();
+    fixture.restore();
   }
+});
+
+it("keeps the open chat's chain on screen without a card, and hover takes over", async () => {
+  const fixture = chainSidebar();
+  const { other, unlinked } = fixture.anchors;
+  const slot = renderChain("waiting");
+
+  try {
+    if (!other || !unlinked) throw new Error("Missing rows");
+    await waitFor(() =>
+      expect(
+        document.querySelector(".needs-you-links-layer .nyl-spine"),
+      ).not.toBeNull(),
+    );
+    expect(beadIds().sort()).toEqual(["target", "waiting"]);
+    expect(
+      document.documentElement.getAttribute("data-needs-you-link-focus"),
+    ).toBe("active");
+    expect(
+      document.querySelector(".needs-you-links-layer .nyl-pulse.settle"),
+    ).not.toBeNull();
+    expect(document.querySelector(".needs-you-link-card")).toBeNull();
+    expect(related(fixture.root)).toEqual({
+      waiting: "self",
+      target: "upstream",
+    });
+
+    fixture.setHit(other);
+    fireEvent.pointerOver(other, { pointerType: "mouse" });
+    await waitFor(() =>
+      expect(
+        document.documentElement.getAttribute("data-needs-you-link-focus"),
+      ).toBe("hover"),
+    );
+    expect(beadIds().sort()).toEqual(["other", "other-target"]);
+    expect(
+      document.querySelector(
+        ".needs-you-link-card .nyl-node.subject .nyl-title",
+      )?.textContent,
+    ).toBe("other");
+
+    fixture.setHit(unlinked);
+    fireEvent.pointerOut(other, {
+      relatedTarget: unlinked,
+      pointerType: "mouse",
+    });
+    await waitFor(() =>
+      expect(
+        document.documentElement.getAttribute("data-needs-you-link-focus"),
+      ).toBe("active"),
+    );
+    expect(beadIds().sort()).toEqual(["target", "waiting"]);
+    expect(document.querySelector(".needs-you-link-card")).toBeNull();
+  } finally {
+    slot.unmount();
+    fixture.restore();
+  }
+
+  expect(document.querySelector(".needs-you-links-layer")).toBeNull();
+});
+
+it("offers a chip that opens a linked chat scrolled out of the list", async () => {
+  const fixture = chainSidebar({ target: -120 });
+  const slot = renderChain("waiting");
+
+  try {
+    await waitFor(() =>
+      expect(
+        document.querySelector('.needs-you-link-edge[data-edge="above"]'),
+      ).not.toBeNull(),
+    );
+
+    const chip = document.querySelector<HTMLButtonElement>(
+      '.needs-you-link-edge[data-edge="above"]',
+    );
+
+    expect(chip?.textContent).toContain("target");
+    expect(chip?.getAttribute("aria-label")).toBe(
+      "Open target, linked by a callback",
+    );
+    expect(beadIds()).toEqual(["waiting"]);
+    expect(
+      document.querySelector(".needs-you-links-layer .nyl-spine"),
+    ).not.toBeNull();
+
+    chip?.click();
+    expect(slot.navigateCalls).toContainEqual({
+      method: "toThread",
+      threadId: "target",
+      options: { experimental_userInitiated: true },
+    });
+  } finally {
+    slot.unmount();
+    fixture.restore();
+  }
+
+  expect(document.querySelector(".needs-you-link-edge")).toBeNull();
 });
 
 it.each([false, true])(
