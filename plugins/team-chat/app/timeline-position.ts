@@ -81,3 +81,53 @@ export function restoredScrollTop(
 
   return Math.min(end, Math.max(0, end - position.fromBottom - arrived));
 }
+
+/** The view-state slot that holds a reply thread's reading position. */
+export const THREAD_POSITION_SLOT = "thread-pane";
+
+/**
+ * Where a reader stood in a reply thread. A thread loads whole and grows only
+ * at its end, so the offset from the top stays valid on return.
+ */
+export interface ThreadPosition {
+  [key: string]: JsonValue;
+  rootMessageId: string;
+  atBottom: boolean;
+  top: number;
+}
+
+export function isThreadPosition(value: JsonValue): value is ThreadPosition {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const { rootMessageId, atBottom, top } = value;
+
+  return (
+    typeof rootMessageId === "string" &&
+    typeof atBottom === "boolean" &&
+    typeof top === "number" &&
+    Number.isFinite(top)
+  );
+}
+
+export function threadPosition(
+  metrics: ScrollMetrics,
+  rootMessageId: string,
+): ThreadPosition {
+  const fromBottom =
+    metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight;
+
+  return {
+    rootMessageId,
+    atBottom: fromBottom <= AT_BOTTOM_PX,
+    top: Math.max(0, metrics.scrollTop),
+  };
+}
+
+export function restoredThreadScrollTop(
+  metrics: Pick<ScrollMetrics, "scrollHeight" | "clientHeight">,
+  position: ThreadPosition,
+): number {
+  const end = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+
+  return position.atBottom ? end : Math.min(end, position.top);
+}

@@ -79,6 +79,8 @@ export interface WorkViewSnapshot {
   stage: WorkStage | null;
   /** Items each board lane had expanded to, by lane scope; lanes at the first page are left out. */
   shown: Record<string, number>;
+  /** Scroll offset of the open item's panel; 0 when no item is open. */
+  detail: number;
 }
 
 function isNumberRecord(value: JsonValue | undefined): boolean {
@@ -98,7 +100,7 @@ export function isWorkViewSnapshot(
 ): value is WorkViewSnapshot {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return false;
-  const { version, search, left, tops, stage, shown } = value;
+  const { version, search, left, tops, stage, shown, detail } = value;
 
   return (
     version === 1 &&
@@ -107,6 +109,8 @@ export function isWorkViewSnapshot(
     Number.isFinite(left) &&
     isNumberRecord(tops) &&
     isNumberRecord(shown) &&
+    typeof detail === "number" &&
+    Number.isFinite(detail) &&
     (stage === null || WORK_STAGES.some((entry) => entry === stage))
   );
 }
@@ -241,10 +245,15 @@ export function WorkPage({
   const restoreRef = useRef<WorkViewSnapshot | null>(null);
   const restoreKeyRef = useRef<string | null>(null);
   const lastScrollRef = useRef<WorkScrollSnapshot>(EMPTY_SCROLL);
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const detailItemRef = useRef(route.itemKey);
+  const detailTopRef = useRef(0);
+  const detailRestoreRef = useRef<number | null>(null);
 
   const [search, setSearch] = useState(() => {
     const saved = viewState?.read() ?? null;
     restoreRef.current = saved;
+    detailTopRef.current = saved?.detail ?? 0;
 
     return saved?.search ?? initialSearch;
   });
@@ -340,6 +349,7 @@ export function WorkPage({
         version: 1,
         search: searchValueRef.current.slice(0, SNAPSHOT_SEARCH_LIMIT),
         ...captureRef.current(),
+        detail: detailTopRef.current,
       });
 
     const onHidden = () => {
@@ -380,6 +390,31 @@ export function WorkPage({
     if (!handle) return;
     restoreRef.current = null;
     handle.restore(saved);
+  });
+
+  // INVARIANT: the item panel reopens at its own offset. The same item keeps the offset on screen, which a hidden panel loses; another item starts at the top unless Back or Forward returned to it.
+  useLayoutEffect(() => {
+    if (detailItemRef.current !== route.itemKey) {
+      detailItemRef.current = route.itemKey;
+      detailTopRef.current = viewState?.readEntry()?.detail ?? 0;
+    }
+
+    detailRestoreRef.current =
+      route.itemKey === null ? null : detailTopRef.current;
+  }, [route.itemKey, viewState]);
+
+  useLayoutEffect(() => {
+    const top = detailRestoreRef.current;
+
+    if (top === null) return;
+
+    const panel = inspectorRef.current?.querySelector<HTMLElement>(
+      "[data-work-inspector-scroll]",
+    );
+
+    if (!panel) return;
+    detailRestoreRef.current = null;
+    panel.scrollTop = top;
   });
 
   const totalCount = groupLanes(stages, allItems).reduce(
@@ -820,6 +855,14 @@ export function WorkPage({
               inspectorDocked ? "w-[404px] shrink-0" : "flex-1",
             )}
             data-work-inspector=""
+            ref={inspectorRef}
+            onScrollCapture={(event) => {
+              if (
+                event.target instanceof HTMLElement &&
+                event.target.hasAttribute("data-work-inspector-scroll")
+              )
+                detailTopRef.current = event.target.scrollTop;
+            }}
           >
             {inspectorDocked ? null : (
               <div className="flex h-9 shrink-0 items-center border-b border-border-hairline px-2">

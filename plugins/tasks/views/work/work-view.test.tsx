@@ -1241,6 +1241,7 @@ describe("Work header and lanes", () => {
         tops: { live: 1800 },
         stage: null,
         shown: { live: 80 },
+        detail: 0,
       },
     });
 
@@ -1270,6 +1271,38 @@ describe("Work header and lanes", () => {
     expect(slot.inspection.experimental_viewState.get("work")).toMatchObject({
       version: 1,
       shown: { live: 80 },
+    });
+  });
+
+  it("reopens an item panel at the offset it was left with and saves it on leaving", async () => {
+    const { slot } = setup({
+      subPath: "work/all?item=ATL-311",
+      savedPosition: {
+        version: 1,
+        search: "",
+        left: 0,
+        tops: {},
+        stage: null,
+        shown: {},
+        detail: 240,
+      },
+    });
+
+    await slot.findByRole("button", { name: "Close" });
+
+    const panel = slot.container.querySelector<HTMLElement>(
+      "[data-work-inspector-scroll]",
+    );
+
+    if (!panel) throw new Error("Missing item panel");
+    expect(panel.scrollTop).toBe(240);
+
+    panel.scrollTop = 410;
+    fireEvent.scroll(panel);
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("work")).toMatchObject({
+      detail: 410,
     });
   });
 

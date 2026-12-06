@@ -67,11 +67,21 @@ const rowClass = cn(
   WORK_INSET_FOCUS_RING_CLASS,
 );
 
-/** Row actions show on hover or keyboard focus, and always on touch. */
+/**
+ * Row actions show on hover or keyboard focus, and always on touch. They sit
+ * over the row's right edge instead of taking width, so every count in the
+ * sidebar ends on the same line.
+ */
 const rowActionClass = cn(
-  "shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100",
+  "absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100",
   WORK_OUTLINE_SOLID_CLASS,
 );
+
+/** A row's count gives way to its action, except on touch, where the row keeps room for both. */
+const rowCountBehindActionClass =
+  "group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0 group-has-[[data-state=open]]/row:opacity-0 pointer-coarse:opacity-100!";
+
+const rowWithActionClass = "pointer-coarse:pr-8";
 
 type Project = WorkSummary["projects"][number];
 
@@ -146,10 +156,17 @@ function MilestoneRow({
   ].join(", ");
 
   return (
-    <li className="group/row flex items-center" data-work-milestone-row="">
+    <li
+      className="group/row relative flex items-center"
+      data-work-milestone-row=""
+    >
       <button
         type="button"
-        className={cn(rowClass, "min-w-0 flex-1 pl-7")}
+        className={cn(
+          rowClass,
+          "min-w-0 flex-1 pl-7",
+          canManage && rowWithActionClass,
+        )}
         aria-label={label}
         aria-current={current ? "page" : undefined}
         onClick={onOpen}
@@ -159,19 +176,25 @@ function MilestoneRow({
           className="size-3 shrink-0 text-muted-foreground"
         />
         <span className="min-w-0 flex-1 truncate">{milestone.name}</span>
-        <span className="shrink-0 tabular-nums text-muted-foreground">
-          {milestone.done}/{milestone.total}
-        </span>
-        {date ? (
-          <span
-            className={cn(
-              "shrink-0 tabular-nums",
-              overdue ? "text-attention-text" : "text-muted-foreground",
-            )}
-          >
-            {date}
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-2 tabular-nums",
+            canManage && rowCountBehindActionClass,
+          )}
+        >
+          <span className="text-muted-foreground">
+            {milestone.done}/{milestone.total}
           </span>
-        ) : null}
+          {date ? (
+            <span
+              className={
+                overdue ? "text-attention-text" : "text-muted-foreground"
+              }
+            >
+              {date}
+            </span>
+          ) : null}
+        </span>
       </button>
       {canManage ? (
         <DropdownMenu>
@@ -373,7 +396,7 @@ export function WorkSidebar({
 
             return (
               <li key={project.projectId} data-work-project-row="">
-                <div className="group/row flex items-center">
+                <div className="group/row relative flex items-center">
                   {hasMilestones ? (
                     <Button
                       type="button"
@@ -402,7 +425,11 @@ export function WorkSidebar({
                   )}
                   <button
                     type="button"
-                    className={cn(rowClass, "min-w-0 flex-1 pl-1")}
+                    className={cn(
+                      rowClass,
+                      "min-w-0 flex-1 pl-1",
+                      canManage && rowWithActionClass,
+                    )}
                     aria-label={`${name} ${project.count}`}
                     aria-current={
                       route.projectId === project.projectId &&
@@ -424,7 +451,12 @@ export function WorkSidebar({
                       aria-hidden="true"
                     />
                     <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <span className="tabular-nums text-muted-foreground">
+                    <span
+                      className={cn(
+                        "tabular-nums text-muted-foreground",
+                        canManage && rowCountBehindActionClass,
+                      )}
+                    >
                       {project.count}
                     </span>
                   </button>

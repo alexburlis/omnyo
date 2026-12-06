@@ -10,6 +10,7 @@ import {
 import {
   experimental_Icon as Icon,
   experimental_ResponsiveDrawerShell as ResponsiveDrawerShell,
+  experimental_useViewStateSlot,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,13 @@ import {
   subscribeChatRealtimeEvent,
   useThreadData,
 } from "./state";
+import {
+  THREAD_POSITION_SLOT,
+  isThreadPosition,
+  restoredThreadScrollTop,
+  threadPosition,
+  type ThreadPosition,
+} from "./timeline-position";
 import { channelDisplayName } from "./types";
 
 interface ThreadPaneProps {
@@ -75,6 +83,24 @@ export const ThreadPane = memo(function ThreadPane({
   const [showThreadSkeleton, setShowThreadSkeleton] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const prevReplyCountRef = useRef(0);
+  const countedRootRef = useRef(rootMessageId);
+
+  const positionSlot = experimental_useViewStateSlot(
+    THREAD_POSITION_SLOT,
+    isThreadPosition,
+  );
+
+  const positionRef = useRef<ThreadPosition | null>(null);
+  const pendingPositionRef = useRef<ThreadPosition | null>(null);
+
+  // INVARIANT: this runs before the replies effect below, which applies the position it reads.
+  useLayoutEffect(() => {
+    pendingPositionRef.current = positionSlot.read();
+
+    return () => {
+      if (positionRef.current) positionSlot.write(positionRef.current);
+    };
+  }, [positionSlot]);
 
   const [lightboxImage, setLightboxImage] = useState<AttachmentSummary | null>(
     null,
@@ -82,7 +108,6 @@ export const ThreadPane = memo(function ThreadPane({
 
   useEffect(() => {
     setThreadError(null);
-    prevReplyCountRef.current = 0;
     void store.loadThread(rpc, rootMessageId);
   }, [rootMessageId, rpc, store]);
 
@@ -211,12 +236,29 @@ export const ThreadPane = memo(function ThreadPane({
 
     if (!el) return;
 
+    if (countedRootRef.current !== rootMessageId) {
+      countedRootRef.current = rootMessageId;
+      prevReplyCountRef.current = 0;
+    }
+
+    const pending = pendingPositionRef.current;
+
+    if (pending && threadState.loaded) {
+      pendingPositionRef.current = null;
+
+      if (pending.rootMessageId === rootMessageId && !highlightMessageId) {
+        el.scrollTop = restoredThreadScrollTop(el, pending);
+        prevReplyCountRef.current = replies.length;
+      }
+    }
+
     if (replies.length > prevReplyCountRef.current) {
       el.scrollTop = el.scrollHeight;
     }
 
     prevReplyCountRef.current = replies.length;
-  }, [replies.length, rootMessageId]);
+    positionRef.current = threadPosition(el, rootMessageId);
+  }, [highlightMessageId, replies.length, rootMessageId, threadState.loaded]);
   const channelId = threadState.channelId;
   const activeChannel = channels.find((channel) => channel.id === channelId);
 
@@ -254,6 +296,12 @@ export const ThreadPane = memo(function ThreadPane({
       <div
         ref={scrollContainerRef}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        onScroll={(event) => {
+          positionRef.current = threadPosition(
+            event.currentTarget,
+            rootMessageId,
+          );
+        }}
       >
         {displayError ? (
           <div

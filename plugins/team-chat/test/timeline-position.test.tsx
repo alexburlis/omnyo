@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
-import { cleanup } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GENERAL_CHANNEL_ID } from "../contract.js";
 import { ChannelTimeline } from "../app/ChannelTimeline.js";
+import { ThreadPane } from "../app/ThreadPane.js";
 import {
+  THREAD_POSITION_SLOT,
   TIMELINE_POSITION_SLOT,
+  isThreadPosition,
   isTimelinePosition,
   restoredScrollTop,
+  restoredThreadScrollTop,
+  threadPosition,
   timelinePosition,
+  type ThreadPosition,
   type TimelinePosition,
 } from "../app/timeline-position.js";
 
@@ -179,5 +185,144 @@ describe("ChannelTimeline position restore", () => {
     });
 
     expect(scroller(slot.container).scrollTop).not.toBe(800);
+  });
+});
+
+describe("ThreadPane position restore", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+      2000,
+    );
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const message = (
+    id: string,
+    seq: number,
+    parentMessageId: string | null,
+  ) => ({
+    id,
+    channelId: GENERAL_CHANNEL_ID,
+    seq,
+    parentMessageId,
+    broadcastToChannel: false,
+    authorUserId: "user-alice",
+    body: `Thread message ${seq}`,
+    createdAt: 1_700_000_000_000 + seq,
+    editedAt: null,
+    deletedAt: null,
+    reactions: [],
+    attachments: [],
+    replyCount: 0,
+    latestReplyAt: null,
+    replyParticipantUserIds: [],
+    mentionUserIds: [],
+    mentionsChannel: false,
+  });
+
+  const open = (rootMessageId: string, position: ThreadPosition | null) =>
+    renderSlot(
+      { component: ThreadPane },
+      {
+        rootMessageId,
+        compact: false,
+        profiles: [],
+        profilesById: new Map(),
+        channels: [],
+        currentUserId: "local-owner",
+        currentUserRole: "owner" as const,
+        onClose: vi.fn(),
+        onCopyLink: vi.fn(),
+      },
+      {
+        rpc: {
+          "messages.getThread": () => ({
+            rootMessage: message(rootMessageId, 1, null),
+            replies: [
+              message(`${rootMessageId}_a`, 2, rootMessageId),
+              message(`${rootMessageId}_b`, 3, rootMessageId),
+            ],
+            channelId: GENERAL_CHANNEL_ID,
+            channelName: "general",
+            channelKind: "public",
+          }),
+        },
+        ...(position
+          ? { experimental_viewState: { [THREAD_POSITION_SLOT]: position } }
+          : {}),
+      },
+    );
+
+  const scroller = (container: HTMLElement) => {
+    const element = container.querySelector<HTMLElement>(".overflow-y-auto");
+
+    if (!element) throw new Error("Missing thread scroller");
+
+    return element;
+  };
+
+  it("measures a thread position from the top and follows the end when there", () => {
+    expect(
+      threadPosition(
+        { scrollTop: 300, scrollHeight: 2000, clientHeight: 500 },
+        "root",
+      ),
+    ).toEqual({ rootMessageId: "root", atBottom: false, top: 300 });
+
+    const position = { rootMessageId: "root", atBottom: false, top: 300 };
+
+    expect(
+      restoredThreadScrollTop(
+        { scrollHeight: 2600, clientHeight: 500 },
+        position,
+      ),
+    ).toBe(300);
+    expect(
+      restoredThreadScrollTop(
+        { scrollHeight: 2600, clientHeight: 500 },
+        { ...position, atBottom: true },
+      ),
+    ).toBe(2100);
+    expect(isThreadPosition(position)).toBe(true);
+    expect(isThreadPosition({ ...position, top: "high" })).toBe(false);
+  });
+
+  it("reopens a thread where the reader left it and saves the position on leaving", async () => {
+    const slot = open("thread_restore", {
+      rootMessageId: "thread_restore",
+      atBottom: false,
+      top: 300,
+    });
+
+    await screen.findByText("Thread message 3");
+    expect(scroller(slot.container).scrollTop).toBe(300);
+    slot.unmount();
+
+    expect(
+      slot.inspection.experimental_viewState.get(THREAD_POSITION_SLOT),
+    ).toEqual({ rootMessageId: "thread_restore", atBottom: false, top: 300 });
+  });
+
+  it("opens a thread at its latest reply without a saved position", async () => {
+    const slot = open("thread_fresh", null);
+
+    await screen.findByText("Thread message 3");
+    expect(scroller(slot.container).scrollTop).toBe(2000);
+  });
+
+  it("ignores a position saved for another thread", async () => {
+    const slot = open("thread_other", {
+      rootMessageId: "another-thread",
+      atBottom: false,
+      top: 300,
+    });
+
+    await screen.findByText("Thread message 3");
+    expect(scroller(slot.container).scrollTop).toBe(2000);
   });
 });
