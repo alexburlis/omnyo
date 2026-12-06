@@ -4,6 +4,15 @@ import { matchPath } from "react-router-dom";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
+/**
+ * Plugin pages whose items sit in the app sidebar keep it open: a page opened
+ * from its sidebar row must not hide the list that row is in.
+ */
+const SIDEBAR_KEEPING_PANELS: ReadonlySet<string> = new Set([
+  "canvas/p",
+  "state-machines/machines",
+]);
+
 export interface PluginPageSidebarState {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -32,7 +41,10 @@ export function usePluginPageSidebarState(
     panelEntry?.chrome.hasSidebar === true;
 
   const keepsSidebar =
-    (panel?.params.pluginId === "canvas" && panel.params.panelPath === "p") ||
+    (panel !== null &&
+      SIDEBAR_KEEPING_PANELS.has(
+        `${panel.params.pluginId}/${panel.params.panelPath}`,
+      )) ||
     hasCustomSidebar;
 
   const pluginPagePath = panel && !keepsSidebar ? pathname : null;
