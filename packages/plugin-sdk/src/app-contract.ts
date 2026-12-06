@@ -4447,6 +4447,26 @@ export interface ExperimentalActionHistory {
   readonly canRedo: boolean;
 }
 
+/**
+ * A plugin page's view-state snapshot for one browser history entry, such as
+ * a board's scroll offsets or a canvas camera. Back and Forward return to an
+ * entry with the snapshot saved for it. A new entry for the same URL (the
+ * space tile reopening the page) reads the newest snapshot saved for that URL
+ * and slot. Snapshots belong to the window and survive its reloads; Omnyo
+ * keeps a bounded number and drops the oldest.
+ *
+ * The object is bound to the history entry it was returned for: save in an
+ * effect cleanup that captured it, or whenever the view changes, and the
+ * snapshot lands on the entry the user is leaving even after the route moved.
+ * Read it when the view is shown to restore.
+ */
+export interface ExperimentalViewStateSlot<Value extends JsonValue> {
+  /** This entry's snapshot, else the newest for the same URL, else null. */
+  read(): Value | null;
+  /** Save this entry's snapshot. Throws for a value over 4,096 JSON characters. */
+  write(value: Value): void;
+}
+
 /** Current app selection, derived from the route. */
 export interface experimental_AppContext {
   projectId: string | null;
@@ -4687,6 +4707,17 @@ export interface PluginSdkApp {
   experimental_useAppPanel(): ExperimentalAppPanel;
   /** Omnyo's single undo history; re-renders when undo or redo availability changes. */
   experimental_useActionHistory(): ExperimentalActionHistory;
+  /**
+   * Save and restore a view snapshot per history entry (see
+   * {@link ExperimentalViewStateSlot}). `slotId` names the view within this
+   * plugin; slots never collide with other plugins'. `validate` guards every
+   * read, so a snapshot from an older plugin version reads as null.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_useViewStateSlot<Value extends JsonValue>(
+    slotId: string,
+    validate: (value: JsonValue) => value is Value,
+  ): ExperimentalViewStateSlot<Value>;
   /** Read or clear the owning tab's validated, session-scoped target. */
   experimental_useFixedTabTarget<Target extends JsonValue>(
     tab: ExperimentalPluginFixedTabReference<Target>,

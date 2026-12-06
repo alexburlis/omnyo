@@ -72,6 +72,10 @@ interface AppCommandProviderValue {
     command: KeyboardCommandId,
     registration: Omit<AppCommandHandlerRegistration, "sequence">,
   ) => () => void;
+  runOutsideKeyboard: (
+    command: KeyboardCommandId,
+    target: EventTarget | null,
+  ) => boolean;
   suspendShortcuts: () => () => void;
   setMenuTitle(command: AppCommandId, title: string | null): void;
   setEditMenuState(state: Pick<OmnyoDesktopMenuState, "undo" | "redo">): void;
@@ -527,19 +531,26 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     };
   }, [getShortcutCommand, handleKeyboardEvent]);
 
+  const runOutsideKeyboard = useCallback(
+    (command: KeyboardCommandId, target: EventTarget | null): boolean => {
+      if (shortcutSuspensionsRef.current > 0) return false;
+
+      if (!isCommandAvailable(command, target, true)) return false;
+
+      return dispatch(command, target);
+    },
+    [dispatch, isCommandAvailable],
+  );
+
   useEffect(() => {
     const desktop = getOmnyoDesktopInfo();
 
     if (!desktop?.onAppCommand) return;
 
     return desktop.onAppCommand((command) => {
-      if (shortcutSuspensionsRef.current > 0) return;
-      const target = document.activeElement;
-
-      if (!isCommandAvailable(command, target, true)) return;
-      dispatch(command, target);
+      runOutsideKeyboard(command, document.activeElement);
     });
-  }, [dispatch, isCommandAvailable]);
+  }, [runOutsideKeyboard]);
 
   useEffect(() => {
     const desktop = getOmnyoDesktopInfo();
@@ -630,6 +641,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       isCommandAvailable,
       registerContext,
       registerHandler,
+      runOutsideKeyboard,
       suspendShortcuts,
       setMenuTitle,
       setEditMenuState,
@@ -642,6 +654,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       isCommandAvailable,
       registerContext,
       registerHandler,
+      runOutsideKeyboard,
       suspendShortcuts,
       setMenuTitle,
       setEditMenuState,
@@ -729,6 +742,14 @@ export interface AppCommandRunner {
     command: KeyboardCommandId,
     target: EventTarget | null,
   ) => boolean;
+  /**
+   * Run a command from a source without a key event (a mouse button): only
+   * when shortcuts are not suspended and its keybinding's context allows it.
+   */
+  runOutsideKeyboard: (
+    command: KeyboardCommandId,
+    target: EventTarget | null,
+  ) => boolean;
 }
 
 export function useAppCommandRunner(): AppCommandRunner {
@@ -741,6 +762,8 @@ export function useAppCommandRunner(): AppCommandRunner {
         value?.getShortcutCommand(event, commands) ?? null,
       isCommandAvailable: (command, target) =>
         value?.isCommandAvailable(command, target) ?? false,
+      runOutsideKeyboard: (command, target) =>
+        value?.runOutsideKeyboard(command, target) ?? false,
     }),
     [value],
   );

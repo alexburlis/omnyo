@@ -7,6 +7,7 @@ import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { useThreadGroupActions } from "@/hooks/useThreadGroupActions";
 import { setChatSelection, useChatSelection } from "./chat-selection";
 import { useProjectSidebarItems } from "./plugin-project-sidebar-items";
+import { usePluginViewStateSlot } from "./view-state/plugin-view-state-slot";
 import { PluginImagePreview } from "@/components/plugin/PluginImagePreview";
 import { PluginResponsiveDrawerShell } from "@/components/plugin/PluginResponsiveDrawerShell";
 import { useThreadInitialLoadPending } from "@/components/thread/ThreadInitialLoad";
@@ -116,6 +117,7 @@ export const pluginSdkAppImplementation = {
   experimental_useAppPanel,
   experimental_useActionHistory,
   experimental_useFixedTabTarget,
+  experimental_useViewStateSlot: usePluginViewStateSlot,
   useComposer,
   useComposers,
   useRealtime,

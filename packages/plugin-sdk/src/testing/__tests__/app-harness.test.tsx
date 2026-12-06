@@ -35,6 +35,7 @@ const {
   experimental_useActionHistory,
   experimental_useAppPanel,
   experimental_useFixedTabTarget,
+  experimental_useViewStateSlot,
   ThreadChat,
   experimental_useAppNavigate,
   useComposer,
@@ -232,6 +233,54 @@ describe("experimental_useActionHistory test runtime", () => {
 
     await slot.experimental_actionHistory.redo();
     expect(slot.getByText("at 1")).toBeTruthy();
+  });
+});
+
+function isCamera(value: unknown): value is { zoom: number } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { zoom?: unknown }).zoom === "number"
+  );
+}
+
+function CameraProbe() {
+  const slot = experimental_useViewStateSlot("camera", isCamera);
+  const [zoom, setZoom] = useState(() => slot.read()?.zoom ?? 1);
+
+  useEffect(() => () => slot.write({ zoom }), [slot, zoom]);
+
+  return (
+    <button type="button" onClick={() => setZoom((current) => current * 2)}>
+      zoom {zoom}
+    </button>
+  );
+}
+
+describe("experimental_useViewStateSlot test runtime", () => {
+  it("reads seeded snapshots and records what the view saves", () => {
+    const slot = renderSlot(
+      { component: CameraProbe },
+      {},
+      { experimental_viewState: { camera: { zoom: 3 } } },
+    );
+
+    fireEvent.click(slot.getByRole("button", { name: "zoom 3" }));
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("camera")).toEqual({
+      zoom: 6,
+    });
+  });
+
+  it("reads a snapshot its guard rejects as null", () => {
+    const slot = renderSlot(
+      { component: CameraProbe },
+      {},
+      { experimental_viewState: { camera: { scale: 3 } } },
+    );
+
+    expect(slot.getByRole("button", { name: "zoom 1" })).toBeTruthy();
   });
 });
 

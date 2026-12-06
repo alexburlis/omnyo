@@ -16,6 +16,7 @@ import {
   type NavigateFunction,
 } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import {
   defaultAppSettings,
   type AppDefaultKeybinding,
@@ -30,6 +31,7 @@ import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHi
 import { resetAppRouteHistoryForTest } from "@/lib/app-route-history";
 import { browserPlatform, presentAppShortcut } from "@/lib/app-keybindings";
 import { HistoryCommandHandlers } from "./HistoryCommandHandlers";
+import { HistoryMouseButtonHandler } from "./HistoryMouseButtonHandler";
 
 const mocks = vi.hoisted(() => {
   function webBinding(
@@ -47,7 +49,7 @@ const mocks = vi.hoisted(() => {
         alt: false,
         shift: false,
       },
-      when: { all: ["mainSurface"], none: [] },
+      when: { all: ["mainSurface"], none: ["modalOpen", "browserFocus"] },
     };
   }
 
@@ -93,6 +95,7 @@ function Harness() {
   return (
     <>
       <HistoryCommandHandlers />
+      <HistoryMouseButtonHandler />
       <SidebarHistoryNavigationControls />
       <span data-testid="location">{location.pathname}</span>
     </>
@@ -102,9 +105,11 @@ function Harness() {
 function renderAt(pathname: string) {
   render(
     <MemoryRouter initialEntries={[pathname]}>
-      <AppCommandProvider>
-        <Harness />
-      </AppCommandProvider>
+      <TooltipProvider>
+        <AppCommandProvider>
+          <Harness />
+        </AppCommandProvider>
+      </TooltipProvider>
     </MemoryRouter>,
   );
 }
@@ -126,6 +131,27 @@ function dispatch(command: KeyboardCommandId): boolean {
 
 function available(command: KeyboardCommandId): boolean {
   return harness.runner?.isCommandAvailable(command, null) ?? false;
+}
+
+function pressMouseButton(
+  target: Element,
+  button: number,
+): Record<"mousedown" | "mouseup" | "auxclick", boolean> {
+  const prevented = { mousedown: false, mouseup: false, auxclick: false };
+  act(() => {
+    for (const type of ["mousedown", "mouseup", "auxclick"] as const) {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button,
+      });
+
+      target.dispatchEvent(event);
+      prevented[type] = event.defaultPrevented;
+    }
+  });
+
+  return prevented;
 }
 
 async function expectPath(pathname: string) {
@@ -236,21 +262,87 @@ describe("HistoryCommandHandlers", () => {
     });
   });
 
-  it("shows both shortcuts beside the arrows while the modifier is held", async () => {
+  it("runs Back and Forward from the mouse's side buttons", async () => {
+    renderAt(A);
+    open(B);
+    await waitFor(() => expect(available("history.back")).toBe(true));
+
+    expect(pressMouseButton(document.body, 3)).toEqual({
+      mousedown: true,
+      mouseup: true,
+      auxclick: true,
+    });
+    await expectPath(A);
+    expect(mocks.closeMobileSidebar).toHaveBeenCalledTimes(1);
+
+    pressMouseButton(document.body, 4);
+    await expectPath(B);
+    expect(mocks.closeMobileSidebar).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the other mouse buttons alone", () => {
+    renderAt(A);
+    open(B);
+
+    for (const button of [0, 1, 2]) {
+      expect(pressMouseButton(document.body, button)).toEqual({
+        mousedown: false,
+        mouseup: false,
+        auxclick: false,
+      });
+    }
+
+    expect(screen.getByTestId("location").textContent).toBe(B);
+  });
+
+  it("blocks the side buttons without navigating while a modal or the embedded browser owns input", async () => {
+    renderAt(A);
+    open(B);
+    await waitFor(() => expect(available("history.back")).toBe(true));
+
+    const modal = document.createElement("div");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    expect(pressMouseButton(modal, 3)).toEqual({
+      mousedown: true,
+      mouseup: true,
+      auxclick: true,
+    });
+    modal.remove();
+
+    const browser = document.createElement("div");
+    browser.setAttribute("data-app-browser", "");
+    document.body.append(browser);
+    expect(pressMouseButton(browser, 3).mouseup).toBe(true);
+    browser.remove();
+
+    expect(screen.getByTestId("location").textContent).toBe(B);
+    expect(mocks.closeMobileSidebar).not.toHaveBeenCalled();
+  });
+
+  it("shows both shortcuts beside the arrows while the modifier is held", () => {
     const platform = vi
       .spyOn(navigator, "platform", "get")
       .mockReturnValue("MacIntel");
 
     renderAt(A);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     const hints = () =>
       document.querySelectorAll("[data-sidebar-history-shortcut-hints] kbd");
 
-    expect(hints()).toHaveLength(0);
-    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
-    await waitFor(() => expect(hints()).toHaveLength(2), { timeout: 2000 });
-    fireEvent.keyUp(window, { key: "Meta" });
-    await waitFor(() => expect(hints()).toHaveLength(0));
-    platform.mockRestore();
+    try {
+      expect(hints()).toHaveLength(0);
+      fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+      act(() => {
+        vi.advanceTimersByTime(4_001);
+      });
+      expect(hints()).toHaveLength(2);
+      fireEvent.keyUp(window, { key: "Meta" });
+      expect(hints()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      platform.mockRestore();
+    }
   });
 });

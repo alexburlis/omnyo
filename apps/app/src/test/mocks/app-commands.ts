@@ -34,6 +34,7 @@ export function createAppCommandMock({
       dispatch,
       getShortcutCommand: () => shortcut,
       isCommandAvailable: () => false,
+      runOutsideKeyboard: () => false,
     }),
     useAppCommandKeyDispatch: () => () => false,
     useAppCommandShortcut: () => shortcut,

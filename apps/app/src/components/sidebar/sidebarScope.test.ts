@@ -96,6 +96,7 @@ function renderScope(initialPath = "/", follow = false) {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   navigation = CATALOG;
   isPlaceholderData = false;
 });
@@ -545,6 +546,37 @@ describe("space route memory", () => {
     first.unmount();
     expect(renderScope("/").result.current.spaceRoutes.work).toBe(
       "/plugins/tasks/tasks/my-board?view=board",
+    );
+  });
+  it("keeps route memory per window and seeds a new window from the last one", () => {
+    const routesKey = "omnyo.sidebar.spaceRoutes";
+    const first = renderScope("/plugins/tasks/tasks/board-a");
+
+    const otherWindow = JSON.stringify({
+      work: "/plugins/tasks/tasks/board-b",
+    });
+
+    act(() => {
+      localStorage.setItem(routesKey, otherWindow);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: routesKey,
+          newValue: otherWindow,
+          storageArea: localStorage,
+        }),
+      );
+    });
+    expect(first.result.current.spaceRoutes.work).toBe(
+      "/plugins/tasks/tasks/board-a",
+    );
+    first.unmount();
+    expect(renderScope("/settings").result.current.spaceRoutes.work).toBe(
+      "/plugins/tasks/tasks/board-a",
+    );
+
+    sessionStorage.clear();
+    expect(renderScope("/settings").result.current.spaceRoutes.work).toBe(
+      "/plugins/tasks/tasks/board-b",
     );
   });
   it.each([

@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "jotai";
+import { MemoryRouter } from "react-router-dom";
 import { ChatWidthSetting } from "@/components/settings/ChatWidthSetting";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ThreadTimelineSurfaceProps } from "@/components/thread/timeline/ThreadTimelineSurface";
@@ -31,34 +32,36 @@ afterEach(() => {
 
 function renderPane() {
   return render(
-    <Provider>
-      <QueryClientProvider client={new QueryClient()}>
-        <ChatWidthSetting />
-        <ThreadTimelinePane
-          activeThinking={null}
-          canSpawnChild={false}
-          contextBoundarySeq={null}
-          footer={<div>Chat composer</div>}
-          hasOlderTimelineRows={false}
-          isLoadingOlderTimelineRows={false}
-          isStopping={false}
-          isThreadTimelinePending={false}
-          onLoadOlderRows={() => undefined}
-          onOpenPluginPanel={() => true}
-          projectId="proj_1"
-          resolveMentionLink={() => null}
-          showOngoingIndicator={false}
-          stoppingAnchorAt={0}
-          threadId="thr_1"
-          threadRuntimeDisplayStatus="idle"
-          timelineError={false}
-          timelineRows={[]}
-          unreadDividerAutoScroll={false}
-          unreadDividerPlacement={null}
-          workspaceRootPath={undefined}
-        />
-      </QueryClientProvider>
-    </Provider>,
+    <MemoryRouter>
+      <Provider>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatWidthSetting />
+          <ThreadTimelinePane
+            activeThinking={null}
+            canSpawnChild={false}
+            contextBoundarySeq={null}
+            footer={<div>Chat composer</div>}
+            hasOlderTimelineRows={false}
+            isLoadingOlderTimelineRows={false}
+            isStopping={false}
+            isThreadTimelinePending={false}
+            onLoadOlderRows={() => undefined}
+            onOpenPluginPanel={() => true}
+            projectId="proj_1"
+            resolveMentionLink={() => null}
+            showOngoingIndicator={false}
+            stoppingAnchorAt={0}
+            threadId="thr_1"
+            threadRuntimeDisplayStatus="idle"
+            timelineError={false}
+            timelineRows={[]}
+            unreadDividerAutoScroll={false}
+            unreadDividerPlacement={null}
+            workspaceRootPath={undefined}
+          />
+        </QueryClientProvider>
+      </Provider>
+    </MemoryRouter>,
   );
 }
 

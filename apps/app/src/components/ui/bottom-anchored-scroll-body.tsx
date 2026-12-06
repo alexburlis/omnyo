@@ -20,6 +20,16 @@ import { PAGE_SHELL_CONTENT_STYLE } from "./page-shell-content-style.js";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
 import { layoutAnimationInFlightCountAtom } from "./layoutAnimationAtoms.js";
+import {
+  anchorScrollSnapshot,
+  BOTTOM_SCROLL_SNAPSHOT,
+  READING_ANCHOR_SELECTOR,
+  resolveAnchorElement,
+  scrollTopForSnapshotOffset,
+  TIMELINE_ROW_ID_SELECTOR,
+  type TimelineScrollSnapshot,
+  type TimelineScrollViewState,
+} from "./bottom-anchored-scroll-snapshot.js";
 
 export interface BottomAnchorContextValue {
   getScrollElement: () => HTMLElement | null;
@@ -41,6 +51,11 @@ interface BottomAnchoredScrollBodyProps {
   contentClassName?: string;
   maxWidthClassName: string;
   animateFollowLatest?: boolean;
+  /**
+   * Saves where the reader is when this view goes away or its history entry
+   * changes, and restores the entry's saved position when it is shown.
+   */
+  viewState?: TimelineScrollViewState | null;
 }
 
 interface ScrollElementIntoViewArgs {
@@ -66,7 +81,14 @@ interface ContentAnchor {
   contentOffset: number;
 }
 
+interface PendingRestore {
+  snapshot: Extract<TimelineScrollSnapshot, { kind: "anchor" }>;
+  deadline: number;
+}
+
 const BOTTOM_THRESHOLD_PX = 4;
+
+const RESTORE_WAIT_MS = 2_000;
 
 const USER_SCROLL_INTENT_MS = 350;
 
@@ -85,11 +107,6 @@ const SCROLL_FOOTER_SELECTOR = "[data-scroll-footer]";
 const CONTENT_POSITION_HOLD_MS = MOTION_DURATION_MS.slow;
 
 const FOLLOW_LATEST_TIME_CONSTANT_MS = 80;
-
-const TIMELINE_ROW_ID_SELECTOR = "[data-timeline-row-id]";
-
-const READING_ANCHOR_SELECTOR =
-  "p, pre, li, blockquote, h1, h2, h3, h4, h5, h6, [data-reading-anchor]";
 
 const TOP_LEVEL_TIMELINE_ROW_SELECTOR = `[data-timeline-row-list="top-level"] > ${TIMELINE_ROW_ID_SELECTOR}`;
 
@@ -143,16 +160,6 @@ function findFirstVisibleRow(
   }
 
   return found;
-}
-
-function findRow(scrollArea: HTMLElement, rowId: string): HTMLElement | null {
-  for (const row of scrollArea.querySelectorAll<HTMLElement>(
-    TIMELINE_ROW_ID_SELECTOR,
-  )) {
-    if (row.dataset.timelineRowId === rowId) return row;
-  }
-
-  return null;
 }
 
 function isInScrollFooter(target: EventTarget | null): boolean {
@@ -226,6 +233,7 @@ export function BottomAnchoredScrollBody({
   takeover,
   children,
   animateFollowLatest = false,
+  viewState = null,
 }: BottomAnchoredScrollBodyProps) {
   const store = useStore();
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -243,6 +251,7 @@ export function BottomAnchoredScrollBody({
   const hasOpenedAtBottomRef = useRef(false);
   const followFrameRef = useRef<number | null>(null);
   const activeHoldsRef = useRef(0);
+  const pendingRestoreRef = useRef<PendingRestore | null>(null);
   const isAtBottomRef = useRef(true);
   const [isAtBottom, setIsAtBottomState] = useState(true);
 
@@ -382,7 +391,13 @@ export function BottomAnchoredScrollBody({
 
     if (!anchor.element.isConnected) {
       const replacement =
-        anchor.rowId === null ? null : findRow(scrollArea, anchor.rowId);
+        anchor.rowId === null
+          ? null
+          : resolveAnchorElement(
+              scrollArea,
+              anchor.rowId,
+              anchor.descendantIndex,
+            );
 
       if (!replacement) {
         captureAnchor();
@@ -390,12 +405,7 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
-      anchor.element =
-        anchor.descendantIndex === null
-          ? replacement
-          : (replacement.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR)[
-              anchor.descendantIndex
-            ] ?? replacement);
+      anchor.element = replacement;
     }
 
     const drift =
@@ -413,7 +423,53 @@ export function BottomAnchoredScrollBody({
     );
   }, [captureAnchor, writeScrollTop]);
 
+  const applyPendingRestore = useCallback(() => {
+    const scrollArea = scrollAreaRef.current;
+    const pending = pendingRestoreRef.current;
+
+    if (!scrollArea || !pending) return;
+
+    if (window.performance.now() > pending.deadline) {
+      pendingRestoreRef.current = null;
+
+      return;
+    }
+
+    if (scrollArea.clientHeight === 0) return;
+    const { rowId, descendantIndex, offset } = pending.snapshot;
+    const element = resolveAnchorElement(scrollArea, rowId, descendantIndex);
+
+    if (!element) return;
+    pendingRestoreRef.current = null;
+    detach();
+    writeScrollTop(
+      scrollTopForSnapshotOffset({
+        scrollTop: scrollArea.scrollTop,
+        elementTop: element.getBoundingClientRect().top,
+        viewportTop: scrollArea.getBoundingClientRect().top,
+        offset,
+        maxScrollTop: maxScrollOffset(scrollArea),
+      }),
+    );
+
+    if (isNearBottom(scrollArea)) {
+      attach();
+
+      return;
+    }
+
+    anchorRef.current = {
+      element,
+      rowId,
+      descendantIndex,
+      edge: "top",
+      contentOffset: contentOffsetOf(scrollArea, element, "top"),
+    };
+  }, [attach, detach, writeScrollTop]);
+
   const handleLayoutChange = useCallback(() => {
+    applyPendingRestore();
+
     if (stickToBottomRef.current) {
       followToBottom();
 
@@ -421,7 +477,45 @@ export function BottomAnchoredScrollBody({
     }
 
     keepAnchorInPlace();
-  }, [followToBottom, keepAnchorInPlace]);
+  }, [applyPendingRestore, followToBottom, keepAnchorInPlace]);
+
+  const readScrollSnapshot = useCallback((): TimelineScrollSnapshot | null => {
+    const scrollArea = scrollAreaRef.current;
+    const pending = pendingRestoreRef.current;
+
+    if (pending && window.performance.now() <= pending.deadline) {
+      return pending.snapshot;
+    }
+
+    pendingRestoreRef.current = null;
+
+    if (stickToBottomRef.current) return BOTTOM_SCROLL_SNAPSHOT;
+
+    if (!scrollArea || scrollArea.clientHeight === 0) {
+      const anchor = anchorRef.current;
+
+      return anchor?.rowId != null && anchor.edge === "top"
+        ? {
+            kind: "anchor",
+            rowId: anchor.rowId,
+            descendantIndex: anchor.descendantIndex,
+            offset: Math.round(anchor.contentOffset - lastScrollTopRef.current),
+          }
+        : null;
+    }
+
+    captureAnchor();
+    const anchor = anchorRef.current;
+
+    return anchor?.rowId != null
+      ? anchorScrollSnapshot({
+          rowId: anchor.rowId,
+          descendantIndex: anchor.descendantIndex,
+          elementTop: anchor.element.getBoundingClientRect().top,
+          viewportTop: scrollArea.getBoundingClientRect().top,
+        })
+      : null;
+  }, [captureAnchor]);
 
   const handleScroll = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
@@ -442,6 +536,8 @@ export function BottomAnchoredScrollBody({
 
     const movedUp = scrollTop < lastScrollTopRef.current - 0.5;
     lastScrollTopRef.current = scrollTop;
+
+    if (hasUserScrollIntent()) pendingRestoreRef.current = null;
 
     const captureThrottled = () => {
       if (
@@ -474,6 +570,7 @@ export function BottomAnchoredScrollBody({
 
   const scrollToBottom = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
+    pendingRestoreRef.current = null;
     attach();
     cancelFollow();
 
@@ -482,6 +579,7 @@ export function BottomAnchoredScrollBody({
 
   const scrollElementIntoView = useCallback(
     ({ element, options }: ScrollElementIntoViewArgs) => {
+      pendingRestoreRef.current = null;
       detach();
       element.scrollIntoView(options);
       captureAnchor();
@@ -492,6 +590,7 @@ export function BottomAnchoredScrollBody({
   const scrollElementIntoViewClampedToMaxScroll = useCallback(
     ({ element }: ScrollElementIntoViewClampedToMaxScrollArgs) => {
       const scrollArea = scrollAreaRef.current;
+      pendingRestoreRef.current = null;
 
       if (!scrollArea) {
         element.scrollIntoView({ block: "start", inline: "nearest" });
@@ -529,6 +628,7 @@ export function BottomAnchoredScrollBody({
       }
 
       const edgeBefore = element.getBoundingClientRect()[edge];
+      pendingRestoreRef.current = null;
       detach();
       activeHoldsRef.current += 1;
       store.set(layoutAnimationInFlightCountAtom, (count) => count + 1);
@@ -577,20 +677,48 @@ export function BottomAnchoredScrollBody({
   );
 
   const latestRef = useRef({
+    applyPendingRestore,
     captureAnchor,
     detach,
     handleLayoutChange,
     handleScroll,
+    readScrollSnapshot,
+    scrollToBottom,
   });
 
   useLayoutEffect(() => {
     latestRef.current = {
+      applyPendingRestore,
       captureAnchor,
       detach,
       handleLayoutChange,
       handleScroll,
+      readScrollSnapshot,
+      scrollToBottom,
     };
   });
+
+  useLayoutEffect(() => {
+    if (!viewState) return;
+    const snapshot = viewState.read();
+
+    if (snapshot?.kind === "bottom") {
+      latestRef.current.scrollToBottom();
+    } else if (snapshot?.kind === "anchor") {
+      pendingRestoreRef.current = {
+        snapshot,
+        deadline: window.performance.now() + RESTORE_WAIT_MS,
+      };
+      latestRef.current.applyPendingRestore();
+    }
+
+    return () => {
+      const leaving = latestRef.current.readScrollSnapshot();
+      pendingRestoreRef.current = null;
+
+      if (leaving) viewState.write(leaving);
+    };
+  }, [viewState]);
 
   useEffect(() => {
     const scrollArea = scrollAreaRef.current;

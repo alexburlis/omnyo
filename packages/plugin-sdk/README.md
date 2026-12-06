@@ -110,6 +110,16 @@ shortcuts in a plugin. `undo()`, `redo()`, `canUndo` and `canRedo` serve
 toolbar buttons. The frontend harness exposes recorded entries and replay
 drivers as `experimental_actionHistory`.
 
+`experimental_useViewStateSlot(slotId, validate)` saves and restores a page's
+view (scroll offsets, a canvas camera) per browser history entry. The returned
+slot is bound to the entry it was returned for: `write(value)` from an effect
+cleanup that captured it lands on the entry the user is leaving, and `read()`
+when the view is shown returns that entry's snapshot, else the newest one for
+the same URL, else null. Snapshots are JSON of at most 4,096 characters,
+validated on every read, kept per window and namespaced per plugin. The
+frontend harness seeds snapshots through `experimental_viewState` and exposes
+the last writes as `experimental_viewState`.
+
 Every panel-open entry point reports the same way: `openThreadPanel` and the
 `openPanel` handed to `threadPanelAction`, `experimental_newThreadPanelAction`,
 and `messageAction` `run` callbacks all return `boolean` — true when the host

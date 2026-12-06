@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { BottomAnchoredScrollBody } from "./bottom-anchored-scroll-body.js";
+import type { TimelineScrollViewState } from "./bottom-anchored-scroll-snapshot.js";
 import { PAGE_SHELL_CONTENT_STYLE } from "./page-shell-content-style.js";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { OverflowFade } from "./overflow-fade.js";
@@ -21,6 +22,8 @@ interface PageShellBaseProps {
 interface PageShellProps extends PageShellBaseProps {
   scrollBehavior?: PageShellScrollBehavior;
   animateFollowLatest?: boolean;
+  /** Saves and restores the reading position of a bottom-anchored shell. */
+  viewState?: TimelineScrollViewState | null;
 }
 
 const SHELL_BLEED_CLASS =
@@ -87,6 +90,7 @@ export function PageShell({
   maxWidthClassName = DEFAULT_MAX_WIDTH_CLASS,
   scrollBehavior = "static",
   animateFollowLatest,
+  viewState,
 }: PageShellProps) {
   const staticFooter = footer ? (
     <PageShellFooter
@@ -108,6 +112,7 @@ export function PageShell({
           scrollOverlay={scrollOverlay}
           takeover={takeover}
           animateFollowLatest={animateFollowLatest}
+          viewState={viewState}
         >
           {children}
         </BottomAnchoredScrollBody>

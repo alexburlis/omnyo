@@ -11,7 +11,10 @@ import { z } from "zod";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useRouteState } from "@/hooks/useRouteState";
-import { createJsonLocalStorage } from "@/lib/browser-storage";
+import {
+  createJsonLocalStorage,
+  createTabScopedStorage,
+} from "@/lib/browser-storage";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
 const SIDEBAR_SCOPE_STORAGE_KEY = "omnyo.sidebar.scope";
@@ -276,10 +279,28 @@ function isSpaceRoutes(value: unknown): value is SidebarSpaceRoutes {
   );
 }
 
+function parseSpaceRoutes(
+  storedValue: string | null,
+  initialValue: SidebarSpaceRoutes,
+): SidebarSpaceRoutes {
+  if (storedValue === null) return initialValue;
+
+  try {
+    const parsed: unknown = JSON.parse(storedValue);
+
+    return isSpaceRoutes(parsed) ? parsed : initialValue;
+  } catch {
+    return initialValue;
+  }
+}
+
 const spaceRoutesAtom = atomWithStorage<SidebarSpaceRoutes>(
   "omnyo.sidebar.spaceRoutes",
   {},
-  createJsonLocalStorage(isSpaceRoutes),
+  createTabScopedStorage(
+    { parse: parseSpaceRoutes, serialize: (routes) => JSON.stringify(routes) },
+    { persistInitialValue: true },
+  ),
   { getOnInit: true },
 );
 

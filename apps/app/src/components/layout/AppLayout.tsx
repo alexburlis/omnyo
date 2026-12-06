@@ -162,6 +162,7 @@ import {
 } from "@/components/sidebar/sidebarScope";
 import { BackToAppCommandHandler } from "./BackToAppCommandHandler";
 import { HistoryCommandHandlers } from "./HistoryCommandHandlers";
+import { HistoryMouseButtonHandler } from "./HistoryMouseButtonHandler";
 import { ActionHistoryProvider } from "./ActionHistoryProvider";
 import { ActionHistoryCommandHandlers } from "./ActionHistoryCommandHandlers";
 import { usePluginPageSidebarState } from "./usePluginPageSidebar";
@@ -1195,6 +1196,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                     <BackToAppCommandHandler routePath={backToAppRoutePath} />
                   ) : null}
                   <HistoryCommandHandlers />
+                  <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
                   <AppShellFrame
                     mode={

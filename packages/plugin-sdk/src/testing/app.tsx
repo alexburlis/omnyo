@@ -81,6 +81,7 @@ import {
   type ExperimentalActionHistory,
   type ExperimentalActionHistoryEntry,
   type ExperimentalFixedTabTargetState,
+  type ExperimentalViewStateSlot,
   type ExperimentalOpenFixedTabOptions,
   type ExperimentalPluginFixedTabReference,
   type NewThreadComposerProps,
@@ -294,6 +295,7 @@ interface SlotEnv {
   navigateCalls: NavigateCall[];
   appPanel: ExperimentalAppPanel;
   actionHistory: TestActionHistoryStore;
+  viewState: Map<string, JsonValue>;
   experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[];
   fixedTabTarget: TestFixedTabTargetStore;
   composer: TestComposerStore;
@@ -1585,6 +1587,43 @@ const testPluginSdkApp = {
         [store, canUndo, canRedo],
       );
     },
+  experimental_useViewStateSlot: function useViewStateSlot<
+    Value extends JsonValue,
+  >(
+    slotId: string,
+    validate: (value: JsonValue) => value is Value,
+  ): ExperimentalViewStateSlot<Value> {
+    const snapshots = useSlotEnv("experimental_useViewStateSlot").viewState;
+    // Latest guard without a new slot object per render, like the host hook.
+    const validateRef = useRef(validate);
+    useEffect(() => {
+      validateRef.current = validate;
+    });
+
+    return useMemo(
+      () => ({
+        read: () => {
+          const value = snapshots.get(slotId);
+
+          return value !== undefined && validateRef.current(value)
+            ? value
+            : null;
+        },
+        write: (value) => {
+          const serialized = JSON.stringify(value);
+
+          if (serialized.length > 4_096) {
+            throw new RangeError(
+              `View state is ${serialized.length} characters; the limit is 4096`,
+            );
+          }
+
+          snapshots.set(slotId, JSON.parse(serialized) as JsonValue);
+        },
+      }),
+      [slotId, snapshots],
+    );
+  },
   experimental_useFixedTabTarget: function useFixedTabTarget<
     Target extends JsonValue,
   >(
@@ -2413,6 +2452,11 @@ export interface RenderSlotOptions<
   ) => boolean;
   /** Host acceptance for an owner-scoped fixed-tab selection. */
   experimental_openFixedTab?: (call: ExperimentalFixedTabOpenCall) => boolean;
+  /**
+   * Snapshots `experimental_useViewStateSlot(slotId)` reads, by slot id, as if
+   * saved for the current history entry.
+   */
+  experimental_viewState?: Readonly<Record<string, JsonValue>>;
   /** Initial session target visible to `experimental_useFixedTabTarget`. */
   experimental_fixedTabTarget?: {
     panelId: string;
@@ -2448,6 +2492,8 @@ export interface RenderedSlotInspectionState {
   readonly experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[];
   /** Entries recorded through `experimental_useActionHistory()`, with Cmd+Z / Cmd+Shift+Z drivers. */
   readonly experimental_actionHistory: ExperimentalTestActionHistory;
+  /** The snapshot each `experimental_useViewStateSlot(slotId)` last wrote, by slot id. */
+  readonly experimental_viewState: ReadonlyMap<string, JsonValue>;
   /** @internal Every `experimental_useSidebarThreadActions()` call, in order; kept for plugins built against older SDKs. */
   readonly sidebarActionCalls: SidebarActionCall[];
   /** Every `experimental_setChatSelection()` write, in order. */
@@ -2604,6 +2650,10 @@ export function renderSlot<
   const navigateCalls: NavigateCall[] = [];
   const experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[] = [];
   const actionHistory = createTestActionHistory();
+
+  const viewState = new Map<string, JsonValue>(
+    Object.entries(options.experimental_viewState ?? {}),
+  );
 
   const fixedTabTargetStore = createSubscribableStore<{
     panelId: string;
@@ -3148,6 +3198,7 @@ export function renderSlot<
     navigateCalls,
     appPanel,
     actionHistory,
+    viewState,
     experimental_fixedTabOpenCalls,
     fixedTabTarget,
     composer,
@@ -3299,6 +3350,7 @@ export function renderSlot<
     navigateCalls,
     experimental_fixedTabOpenCalls,
     experimental_actionHistory: actionHistory,
+    experimental_viewState: viewState,
     sidebarActionCalls,
     experimental_chatSelectionWrites,
     experimental_threadGroupActionCalls: threadGroupActionCalls,

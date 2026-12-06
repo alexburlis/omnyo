@@ -1,0 +1,72 @@
+import { useMemo } from "react";
+import { useLocation } from "react-router-dom";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { createViewStateStore, type ViewStateStore } from "./view-state-store";
+
+const VIEW_STATE_STORAGE_KEY = "omnyo.viewState";
+
+const VIEW_STATE_MAX_RECORDS = 200;
+
+const VIEW_STATE_MAX_VALUE_LENGTH = 4_096;
+
+let appStore: ViewStateStore | null = null;
+
+function appViewStateStore(): ViewStateStore {
+  appStore ??= createViewStateStore({
+    getStorage: () => window.sessionStorage,
+    storageKey: VIEW_STATE_STORAGE_KEY,
+    maxRecords: VIEW_STATE_MAX_RECORDS,
+    maxValueLength: VIEW_STATE_MAX_VALUE_LENGTH,
+    onStorageUnavailable: (error) => {
+      console.warn(
+        "Session storage is unavailable, so view positions last only until this window reloads",
+        error,
+      );
+    },
+  });
+
+  return appStore;
+}
+
+export function resetViewStateStoreForTest(): void {
+  appStore = null;
+}
+
+/**
+ * A view's snapshot for one history entry. The object is bound to the entry
+ * it was returned for, so a cleanup that captured it still writes to the entry
+ * the view is leaving after the route has changed.
+ */
+export interface ViewStateSlot<T> {
+  /**
+   * The snapshot saved for this history entry, else the newest one saved for
+   * the same URL and slot, else null. A value `isValue` rejects reads as null.
+   */
+  read(): T | null;
+  /** Save a JSON snapshot for this history entry. Throws for non-JSON or oversized values. */
+  write(value: T): void;
+}
+
+export function useViewStateSlot<T>(
+  slotId: string,
+  isValue: (value: unknown) => value is T,
+): ViewStateSlot<T> {
+  const { key, pathname, search, hash } = useLocation();
+  const url = `${pathname}${search}${hash}`;
+  const isValueRef = useLatestRef(isValue);
+
+  return useMemo<ViewStateSlot<T>>(() => {
+    const entry = { key, url };
+
+    return {
+      read: () => {
+        const value = appViewStateStore().read(entry, slotId);
+
+        return value !== null && isValueRef.current(value) ? value : null;
+      },
+      write: (value) => {
+        appViewStateStore().write(entry, slotId, value);
+      },
+    };
+  }, [isValueRef, key, slotId, url]);
+}

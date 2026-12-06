@@ -257,6 +257,10 @@ export const experimental_useFixedTabTarget = runtimeFunction(
   "experimental_useFixedTabTarget",
 );
 
+export const experimental_useViewStateSlot = runtimeFunction(
+  "experimental_useViewStateSlot",
+);
+
 export const useComposer = runtimeFunction("useComposer");
 
 export const useComposers = runtimeFunction("useComposers");

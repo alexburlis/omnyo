@@ -8,6 +8,10 @@ import {
   useBottomAnchoredScroll,
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
+import type {
+  TimelineScrollSnapshot,
+  TimelineScrollViewState,
+} from "@/components/ui/bottom-anchored-scroll-snapshot";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
 import {
   installControlledResizeObserver,
@@ -136,11 +140,13 @@ function renderTimeline({
   heights,
   footer = null,
   footerHeight = 0,
+  viewState = null,
 }: {
   ids: string[];
   heights: Map<string, number>;
   footer?: ReactNode;
   footerHeight?: number;
+  viewState?: TimelineScrollViewState | null;
 }) {
   const layout: Layout = { heights, order: ids, footerHeight };
 
@@ -149,6 +155,7 @@ function renderTimeline({
       footer={footer}
       maxWidthClassName="max-w-none"
       animateFollowLatest={false}
+      viewState={viewState}
     >
       <Probe />
       <div data-timeline-row-list="top-level">
@@ -503,5 +510,186 @@ describe("BottomAnchoredScrollBody", () => {
     });
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
     expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
+  describe("with a saved view state", () => {
+    function savedViewState(snapshot: TimelineScrollSnapshot | null) {
+      return { read: vi.fn(() => snapshot), write: vi.fn() };
+    }
+
+    it("returns a reader to the message and offset they left", () => {
+      const ids = rowIds("row", 20);
+
+      const viewState = savedViewState({
+        kind: "anchor",
+        rowId: "row-12",
+        descendantIndex: null,
+        offset: -30,
+      });
+
+      const timeline = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      expect(timeline.rowTop("row-12")).toBe(-30);
+      expect(timeline.viewport.scrollTop).toBe(1_230);
+      expect(anchorApi?.isAtBottom).toBe(false);
+
+      timeline.setRows([...ids, "row-new"]);
+      timeline.resizeRow("row-new", 400);
+      expect(timeline.rowTop("row-12")).toBe(-30);
+    });
+
+    it("saves the reader's message and offset when the view goes away", () => {
+      const ids = rowIds("row", 20);
+      const viewState = savedViewState(null);
+
+      const timeline = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      timeline.userScrollTo(1_230);
+      timeline.unmount();
+
+      expect(viewState.write).toHaveBeenCalledExactlyOnceWith({
+        kind: "anchor",
+        rowId: "row-12",
+        descendantIndex: null,
+        offset: -30,
+      });
+    });
+
+    it("opens a chat with no saved position at the latest message and saves that", () => {
+      const ids = rowIds("row", 20);
+      const viewState = savedViewState(null);
+
+      const timeline = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+      timeline.unmount();
+      expect(viewState.write).toHaveBeenCalledExactlyOnceWith({
+        kind: "bottom",
+      });
+    });
+
+    it("waits for the saved message to render, then restores it", () => {
+      const ids = rowIds("row", 20);
+
+      const viewState = savedViewState({
+        kind: "anchor",
+        rowId: "row-12",
+        descendantIndex: null,
+        offset: 40,
+      });
+
+      const timeline = renderTimeline({
+        ids: ids.slice(15),
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      expect(anchorApi?.isAtBottom).toBe(true);
+      timeline.setRows(ids);
+      expect(timeline.rowTop("row-12")).toBe(40);
+      expect(anchorApi?.isAtBottom).toBe(false);
+    });
+
+    it("drops a pending restore once the reader scrolls", () => {
+      const ids = rowIds("row", 20);
+
+      const viewState = savedViewState({
+        kind: "anchor",
+        rowId: "row-3",
+        descendantIndex: null,
+        offset: 40,
+      });
+
+      const timeline = renderTimeline({
+        ids: ids.slice(10),
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      timeline.userScrollTo(0);
+      timeline.setRows(ids);
+      expect(timeline.rowTop("row-10")).toBe(0);
+      expect(timeline.rowTop("row-3")).not.toBe(40);
+    });
+
+    it("drops a pending restore when another owner moves the timeline", () => {
+      const ids = rowIds("row", 20);
+
+      const viewState = savedViewState({
+        kind: "anchor",
+        rowId: "row-12",
+        descendantIndex: null,
+        offset: 40,
+      });
+
+      const timeline = renderTimeline({
+        ids: ids.slice(15),
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      act(() => anchorApi?.scrollToBottom());
+      timeline.setRows(ids);
+      expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+      expect(anchorApi?.isAtBottom).toBe(true);
+    });
+
+    it("gives up on a saved message that never renders and saves where the reader is", () => {
+      const ids = rowIds("row", 20);
+      const now = vi.spyOn(window.performance, "now").mockReturnValue(1_000);
+
+      const viewState = savedViewState({
+        kind: "anchor",
+        rowId: "row-3",
+        descendantIndex: null,
+        offset: 40,
+      });
+
+      const timeline = renderTimeline({
+        ids: ids.slice(15),
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      now.mockReturnValue(10_000);
+      timeline.unmount();
+      expect(viewState.write).toHaveBeenCalledExactlyOnceWith({
+        kind: "bottom",
+      });
+    });
+
+    it("keeps the saved position when the view goes away before it could restore", () => {
+      const ids = rowIds("row", 20);
+
+      const saved: TimelineScrollSnapshot = {
+        kind: "anchor",
+        rowId: "row-12",
+        descendantIndex: null,
+        offset: 40,
+      };
+
+      const viewState = savedViewState(saved);
+
+      const timeline = renderTimeline({
+        ids: ids.slice(15),
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      timeline.unmount();
+      expect(viewState.write).toHaveBeenCalledExactlyOnceWith(saved);
+    });
   });
 });

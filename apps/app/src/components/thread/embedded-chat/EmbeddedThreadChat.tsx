@@ -26,6 +26,7 @@ import type { HistoryConfig } from "@/components/promptbox/PromptBoxInternal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
+import type { TimelineScrollViewState } from "@/components/ui/bottom-anchored-scroll-snapshot";
 import {
   PageShell,
   THREAD_TIMELINE_SHELL_PROPS,
@@ -158,6 +159,7 @@ interface EmbeddedThreadChatHostedFooterProps {
   scrollOverlay?: ReactNode;
   takeover?: ReactNode;
   surface: ThreadTimelineSurfaceProps;
+  viewState?: TimelineScrollViewState | null;
   composer?: never;
 }
 
@@ -178,6 +180,7 @@ function EmbeddedThreadChatHostedFooter({
   scrollOverlay,
   takeover,
   surface,
+  viewState,
 }: EmbeddedThreadChatHostedFooterProps) {
   const chatWidthClassName = useChatWidthClassName();
 
@@ -202,6 +205,7 @@ function EmbeddedThreadChatHostedFooter({
           footer={footer}
           scrollOverlay={scrollOverlay}
           takeover={takeover}
+          viewState={viewState}
         >
           <ThreadTimelineSurface {...surface} unreadDividerAutoScroll={false} />
         </PageShell>

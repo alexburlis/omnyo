@@ -4,6 +4,7 @@ import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/pr
 import { EmbeddedThreadChat } from "@/components/thread/embedded-chat";
 import type { ThreadTimelineSurfaceProps } from "@/components/thread/timeline/ThreadTimelineSurface";
 import { ThreadTableOfContents } from "@/components/thread/toc/ThreadTableOfContents";
+import { useTimelineScrollViewState } from "@/components/thread/timeline/useTimelineScrollViewState";
 
 interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   canSpawnChild: boolean;
@@ -24,6 +25,8 @@ export function ThreadTimelinePane({
   takeover,
   ...surface
 }: ThreadTimelinePaneProps) {
+  const viewState = useTimelineScrollViewState(surface.threadId);
+
   return (
     <EmbeddedThreadChat
       variant="hosted-footer"
@@ -39,6 +42,7 @@ export function ThreadTimelinePane({
         />
       }
       surface={{ ...surface, ongoingIndicatorPlacement: "composer" }}
+      viewState={viewState}
     />
   );
 }
