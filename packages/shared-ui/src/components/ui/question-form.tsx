@@ -24,28 +24,77 @@ import { Button } from "./button";
 import { Icon } from "./icon";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "./coarse-pointer-sizing";
 import { VoiceInputTextarea } from "./voice-input-textarea";
-import { usePointerCoarse } from "./hooks/use-pointer-coarse";
 import { cn } from "../../lib/utils";
-import { LIST_HOVER_TRANSITION } from "./motion";
+import { CONTROL_HOVER_TRANSITION } from "./motion";
+import { FIELD_FOCUS_RING_CLASS, FOCUS_RING_CLASS } from "./focus-ring";
 import {
   answerStateFor,
   buildQuestionAnswers,
   isQuestionAnswered,
   resolveQuestionShortcutChoice,
   type QuestionAnswerState,
-  type QuestionFormState,
 } from "./question-form-state";
 import { useQuestionFormDraft } from "./question-form-draft";
 
-const OTHER_OPTION_LABEL = "Other…";
+/** `compact` is the inline card and the drawer; `comfortable` is the Decision view. */
+export type QuestionFormSize = "compact" | "comfortable";
 
-const FREE_TEXT_MIN_HEIGHT = 84;
+export interface QuestionFormControllerOptions {
+  draftKey?: string;
+  questions: readonly Question[];
+  disabled: boolean;
+  cancelDisabled: boolean;
+  onSelectionChange?: () => void;
+  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;
+  onCancel: () => void | Promise<void>;
+}
 
-const FREE_TEXT_MAX_HEIGHT = 158;
+export interface QuestionFormController {
+  questions: readonly Question[];
+  currentIndex: number;
+  currentQuestion: Question;
+  currentState: QuestionAnswerState;
+  /** The answer state of every question, in `questions` order. */
+  answerStates: readonly QuestionAnswerState[];
+  answered: readonly boolean[];
+  answerCount: number;
+  canSubmit: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  /** Input is disabled, or the form already settled. */
+  disabled: boolean;
+  cancelDisabled: boolean;
+  voiceBusy: boolean;
+  /** "Submit answer" or "Submit N answers". */
+  submitLabel: string;
+  formRef: RefObject<HTMLDivElement | null>;
+  goToQuestion(index: number): void;
+  toggleOption(value: string, advance?: boolean): void;
+  setNote(text: string): void;
+  focusNote(): void;
+  setVoiceBusy(active: boolean): void;
+  /** Next, or Submit on the last question. */
+  advance(): void;
+  cancel(): Promise<void>;
+  onFormKeyDown(event: KeyboardEvent<HTMLElement>): void;
+}
+
+const ADVANCE_DELAY_MS = 180;
 
 const PREVIEW_MAX_HEIGHT = 220;
 
-const ADVANCE_DELAY_MS = 180;
+const NOTE_HEIGHTS: Readonly<
+  Record<QuestionFormSize, { rest: number; grown: number; max: number }>
+> = {
+  compact: { rest: 36, grown: 72, max: 158 },
+  comfortable: { rest: 42, grown: 92, max: 220 },
+};
+
+const NOTE_PLACEHOLDER = "Add a note or your own answer…";
+
+const ANSWER_PLACEHOLDER = "Your answer…";
+
+const OWN_ANSWER_PLACEHOLDER = "Or type your own answer…";
 
 const RADIO_ARROW_DIRECTION: Readonly<Record<string, number>> = {
   ArrowRight: 1,
@@ -54,519 +103,63 @@ const RADIO_ARROW_DIRECTION: Readonly<Record<string, number>> = {
   ArrowUp: -1,
 };
 
-interface QuestionOptionRowProps {
-  checked: boolean;
-  label: string;
-  description?: string;
-  recommended?: boolean;
-  multiSelect: boolean;
-  onSelect: () => void;
-  shortcut?: QuestionShortcut;
-  tabIndex?: number;
+/** Note fields register here, keyed by their controller's stable `formRef`, so `focusNote` reaches them wherever they render. */
+const noteFields = new WeakMap<object, HTMLTextAreaElement>();
+
+/** A note is additive when it never replaces the chosen options. */
+function hasAdditiveNote(question: Question): boolean {
+  return Boolean(question.additiveNotes) || question.multiSelect;
+}
+
+function showsNoteField(question: Question): boolean {
+  return question.allowFreeText || question.options.length === 0;
+}
+
+export function hasOptionPreviews(question: Question): boolean {
+  return question.options.some((option) => Boolean(option.preview));
+}
+
+function answerSummary(question: Question, state: QuestionAnswerState) {
+  const selected = question.options.filter((option) =>
+    state.selected.includes(option.value),
+  );
+
+  return selected.length > 1
+    ? `${selected.length} selected`
+    : (selected[0]?.label ?? state.otherText.trim());
 }
 
 function useAutoGrow(
   ref: RefObject<HTMLTextAreaElement | null>,
   { minHeight, maxHeight }: { minHeight: number; maxHeight: number },
 ) {
-  return useCallback(
-    (textarea?: HTMLTextAreaElement | null) => {
-      const element = textarea ?? ref.current;
+  return useCallback(() => {
+    const element = ref.current;
 
-      if (!element) return;
-      const parent = element.parentElement;
-      const parentMinHeight = parent?.style.minHeight ?? "";
+    if (!element) return;
+    const parent = element.parentElement;
+    const parentMinHeight = parent?.style.minHeight ?? "";
 
-      if (parent) parent.style.minHeight = `${parent.offsetHeight}px`;
-      element.style.height = "auto";
-      element.style.height = `${Math.min(
-        Math.max(element.scrollHeight, minHeight),
-        maxHeight,
-      )}px`;
+    if (parent) parent.style.minHeight = `${parent.offsetHeight}px`;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(
+      Math.max(element.scrollHeight, minHeight),
+      maxHeight,
+    )}px`;
 
-      if (parent) parent.style.minHeight = parentMinHeight;
-    },
-    [maxHeight, minHeight, ref],
-  );
+    if (parent) parent.style.minHeight = parentMinHeight;
+  }, [maxHeight, minHeight, ref]);
 }
 
-function QuestionOptionRow({
-  checked,
-  label,
-  description,
-  recommended,
-  multiSelect,
-  onSelect,
-  shortcut,
-  tabIndex,
-}: QuestionOptionRowProps) {
-  const descriptionId = useId();
-
-  return (
-    <button
-      type="button"
-      role={multiSelect ? undefined : "radio"}
-      aria-label={recommended ? `${label}, recommended` : label}
-      aria-describedby={description ? descriptionId : undefined}
-      aria-checked={multiSelect ? undefined : checked}
-      aria-pressed={multiSelect ? checked : undefined}
-      tabIndex={tabIndex}
-      data-question-option=""
-      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-      onClick={onSelect}
-      className={cn(
-        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        LIST_HOVER_TRANSITION,
-        checked ? "bg-surface-selected" : "hover:bg-state-hover",
-      )}
-    >
-      <span
-        className={cn(
-          "mt-0.5 flex size-4 shrink-0 items-center justify-center border",
-          multiSelect ? "rounded" : "rounded-full",
-          checked ? "border-primary text-primary" : "border-input",
-        )}
-      >
-        {checked &&
-          (multiSelect ? (
-            <Icon name="Check" className="size-3" aria-hidden />
-          ) : (
-            <span className="size-2 rounded-full bg-current" aria-hidden />
-          ))}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="text-sm text-foreground [overflow-wrap:anywhere]">
-          {label}
-        </span>
-        {recommended ? (
-          <span className="ml-2 text-xs text-muted-foreground">
-            Recommended
-          </span>
-        ) : null}
-        {description ? (
-          <span
-            id={descriptionId}
-            className="mt-0.5 block text-xs leading-snug text-muted-foreground"
-          >
-            {description}
-          </span>
-        ) : null}
-      </span>
-      {shortcut ? (
-        <kbd
-          aria-hidden="true"
-          className="shrink-0 text-xs tabular-nums text-subtle-foreground"
-        >
-          {shortcut.label}
-        </kbd>
-      ) : null}
-    </button>
-  );
-}
-
-function QuestionOptionPreview({
-  preview,
-  renderRichPreview,
-}: {
-  preview: string;
-  renderRichPreview?: QuestionFormProps["renderRichPreview"];
-}) {
-  const rich = renderRichPreview?.(preview);
-
-  if (rich) {
-    return (
-      <div className="mx-2.5 my-1 max-h-80 overflow-auto rounded-md border border-border bg-surface-raised px-2.5 py-2">
-        {rich}
-      </div>
-    );
-  }
-
-  return (
-    <pre
-      className="mx-2.5 mb-1 mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground"
-      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}
-    >
-      {preview}
-    </pre>
-  );
-}
-
-interface QuestionTabsProps {
-  disabled: boolean;
-  currentIndex: number;
-  formState: QuestionFormState;
-  onSelect: (index: number) => void;
-  questions: readonly Question[];
-}
-
-function QuestionTabs({
-  disabled,
-  currentIndex,
-  formState,
-  onSelect,
-  questions,
-}: QuestionTabsProps) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const activeRef = useRef<HTMLButtonElement>(null);
-
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const active = activeRef.current;
-
-    if (!list || !active) return;
-
-    const strip = list.getBoundingClientRect();
-    const tab = active.getBoundingClientRect();
-
-    if (tab.left < strip.left) list.scrollLeft += tab.left - strip.left;
-
-    if (tab.right > strip.right) list.scrollLeft += tab.right - strip.right;
-  }, [currentIndex, formState]);
-
-  const totals = new Map<string, number>();
-  const occurrences = new Map<string, number>();
-
-  for (const { shortLabel } of questions) {
-    totals.set(shortLabel, (totals.get(shortLabel) ?? 0) + 1);
-  }
-
-  return (
-    <div
-      ref={listRef}
-      className="mb-2 flex min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto"
-    >
-      {questions.map((question, index) => {
-        const state = answerStateFor(formState, question);
-
-        const selected = question.options.filter((option) =>
-          state.selected.includes(option.value),
-        );
-
-        const summary =
-          selected.length > 1
-            ? `${selected.length} selected`
-            : (selected[0]?.label ?? state.otherText.trim());
-
-        const answered = isQuestionAnswered(question, state);
-        const occurrence = (occurrences.get(question.shortLabel) ?? 0) + 1;
-        occurrences.set(question.shortLabel, occurrence);
-
-        const label =
-          totals.get(question.shortLabel) === 1
-            ? question.shortLabel
-            : `${question.shortLabel} ${occurrence}`;
-
-        const isActive = index === currentIndex;
-
-        return (
-          <button
-            key={question.id}
-            ref={isActive ? activeRef : undefined}
-            type="button"
-            disabled={disabled}
-            onClick={() => onSelect(index)}
-            aria-pressed={isActive}
-            aria-label={answered ? `${label} ${summary}` : undefined}
-            className={cn(
-              "flex h-7 shrink-0 items-center gap-1 rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-              isActive
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:bg-state-hover",
-            )}
-          >
-            {answered ? (
-              <Icon
-                name="Check"
-                className="size-3 shrink-0 text-success-foreground"
-                aria-hidden
-              />
-            ) : null}
-            <span className="max-w-40 truncate text-xs" title={question.prompt}>
-              {label}
-            </span>
-            {answered ? (
-              <span
-                className="max-w-24 truncate text-xs text-subtle-foreground"
-                title={summary}
-              >
-                {summary}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function QuestionContext({ context }: { context: string }) {
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <div className="mt-1 flex items-start gap-2 text-xs text-muted-foreground">
-      <p
-        id={id}
-        className={cn(
-          "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]",
-          !expanded && "line-clamp-1",
-        )}
-      >
-        {context}
-      </p>
-      <button
-        type="button"
-        aria-controls={id}
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-        className="shrink-0 rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        {expanded ? "Less" : "More"}
-      </button>
-    </div>
-  );
-}
-
-interface QuestionInputBlockProps {
-  disabled: boolean;
-  question: Question;
-  state: QuestionAnswerState;
-  onToggleOption: (optionValue: string, advance?: boolean) => void;
-  onSelectOther: () => void;
-  onFreeTextChange: (value: string) => void;
-  onShortcutSubmit: () => void;
-  onVoiceInputActiveChange: (active: boolean) => void;
-  shortcuts: ReadonlyMap<string, QuestionShortcut>;
-  renderRichPreview?: QuestionFormProps["renderRichPreview"];
-  showOptional: boolean;
-}
-
-function QuestionInputBlock({
-  disabled,
-  question,
-  state,
-  onToggleOption,
-  onSelectOther,
-  onFreeTextChange,
-  onShortcutSubmit,
-  onVoiceInputActiveChange,
-  shortcuts,
-  renderRichPreview,
-  showOptional,
-}: QuestionInputBlockProps) {
-  const freeTextRef = useRef<HTMLTextAreaElement>(null);
-  const isPointerCoarse = usePointerCoarse();
-
-  const resizeFreeTextArea = useAutoGrow(freeTextRef, {
-    minHeight: FREE_TEXT_MIN_HEIGHT,
-    maxHeight: FREE_TEXT_MAX_HEIGHT,
-  });
-
-  const options = question.options;
-
-  const showOtherOption =
-    question.allowFreeText && options.length > 0 && !question.additiveNotes;
-
-  const checkedIndex =
-    state.otherSelected && showOtherOption
-      ? options.length
-      : options.findIndex((option) => state.selected.includes(option.value));
-
-  const freeTextLabel = `${question.shortLabel} answer`;
-
-  useLayoutEffect(() => {
-    if (!state.otherSelected) return;
-    resizeFreeTextArea();
-  }, [question.id, resizeFreeTextArea, state.otherSelected, state.otherText]);
-
-  const handleFreeTextKeyDown = (
-    event: KeyboardEvent<HTMLTextAreaElement>,
-  ): void => {
-    if (
-      event.nativeEvent.isComposing ||
-      event.key !== "Enter" ||
-      (!event.metaKey && !event.ctrlKey)
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    onShortcutSubmit();
-  };
-
-  const handleRadioNavigation = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (question.multiSelect) return;
-
-    const delta = RADIO_ARROW_DIRECTION[event.key];
-
-    if (!delta) return;
-
-    const radios = [
-      ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        '[role="radio"]',
-      ),
-    ];
-
-    const focusedIndex = radios.findIndex((radio) => radio === event.target);
-
-    if (focusedIndex < 0) return;
-    event.preventDefault();
-    const nextIndex = (focusedIndex + delta + radios.length) % radios.length;
-    radios[nextIndex]?.focus();
-    const option = options[nextIndex];
-
-    if (option) onToggleOption(option.value, false);
-    else onSelectOther();
-  };
-
-  return (
-    <fieldset disabled={disabled} className="min-w-0">
-      <legend className="sr-only">{question.prompt}</legend>
-      {question.prompt ? (
-        <div
-          data-question-form-prompt=""
-          className="text-sm leading-snug text-foreground [overflow-wrap:anywhere]"
-        >
-          {question.prompt}
-          {showOptional && question.optional ? (
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
-              Optional
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      {question.context ? <QuestionContext context={question.context} /> : null}
-      {options.length > 0 ? (
-        <div
-          role={question.multiSelect ? "group" : "radiogroup"}
-          aria-label={question.prompt}
-          onKeyDown={handleRadioNavigation}
-          className="mt-2 space-y-0.5"
-        >
-          {options.map((option: QuestionOption, index) => {
-            const checked = state.selected.includes(option.value);
-
-            return (
-              <div key={option.value}>
-                <QuestionOptionRow
-                  checked={checked}
-                  label={option.label}
-                  description={option.description}
-                  recommended={option.recommended}
-                  multiSelect={question.multiSelect}
-                  onSelect={() => onToggleOption(option.value)}
-                  shortcut={shortcuts.get(String(index))}
-                  tabIndex={
-                    question.multiSelect
-                      ? undefined
-                      : index === Math.max(0, checkedIndex)
-                        ? 0
-                        : -1
-                  }
-                />
-                {checked && option.preview ? (
-                  <QuestionOptionPreview
-                    preview={option.preview}
-                    renderRichPreview={renderRichPreview}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
-          {showOtherOption ? (
-            <QuestionOptionRow
-              checked={state.otherSelected}
-              label={OTHER_OPTION_LABEL}
-              multiSelect={question.multiSelect}
-              onSelect={onSelectOther}
-              shortcut={shortcuts.get(String(options.length))}
-              tabIndex={
-                question.multiSelect
-                  ? undefined
-                  : checkedIndex === options.length
-                    ? 0
-                    : -1
-              }
-            />
-          ) : null}
-        </div>
-      ) : null}
-      {question.allowFreeText &&
-      options.length > 0 &&
-      question.additiveNotes ? (
-        <button
-          type="button"
-          aria-pressed={state.otherSelected}
-          aria-keyshortcuts={
-            shortcuts.get(String(options.length))?.ariaKeyshortcuts
-          }
-          onClick={onSelectOther}
-          className="mt-1 inline-flex items-baseline gap-2 rounded-md px-2.5 py-1 text-xs text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          {state.otherSelected
-            ? "Remove note"
-            : "Add a note or your own answer"}
-          {shortcuts.get(String(options.length)) ? (
-            <kbd
-              aria-hidden="true"
-              className="text-xs font-normal text-subtle-foreground no-underline"
-            >
-              {shortcuts.get(String(options.length))?.label}
-            </kbd>
-          ) : null}
-        </button>
-      ) : null}
-      {state.otherSelected ? (
-        <VoiceInputTextarea
-          ref={freeTextRef}
-          aria-label={freeTextLabel}
-          value={state.otherText}
-          rows={1}
-          autoFocus={!isPointerCoarse}
-          autoComplete="off"
-          onValueChange={onFreeTextChange}
-          onVoiceInputActiveChange={onVoiceInputActiveChange}
-          onKeyDown={handleFreeTextKeyDown}
-          placeholder="Type your own answer…"
-          className={cn(
-            "mt-2 block w-full resize-none overflow-y-auto rounded-md border border-border bg-surface-raised px-3 py-2 leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:border-ring/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
-            COARSE_POINTER_TEXT_BASE_CLASS,
-          )}
-          style={{
-            minHeight: `${FREE_TEXT_MIN_HEIGHT}px`,
-            maxHeight: `${FREE_TEXT_MAX_HEIGHT}px`,
-          }}
-        />
-      ) : null}
-    </fieldset>
-  );
-}
-
-export interface QuestionFormProps {
-  renderRichPreview?: (preview: string) => ReactNode;
-  draftKey?: string;
-  progressTarget?: HTMLElement | null;
-  questions: readonly Question[];
-  disabled: boolean;
-  cancelDisabled: boolean;
-  cancelLabel?: string;
-  onSelectionChange?: () => void;
-  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;
-  onCancel: () => void | Promise<void>;
-}
-
-export function QuestionForm({
+export function useQuestionFormController({
   draftKey,
-  progressTarget,
-  renderRichPreview,
   questions,
   disabled: inputDisabled,
-  cancelDisabled,
-  cancelLabel = "Cancel",
+  cancelDisabled: inputCancelDisabled,
   onSelectionChange,
   onSubmit,
   onCancel,
-}: QuestionFormProps) {
+}: QuestionFormControllerOptions): QuestionFormController | null {
   const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =
     useQuestionFormDraft(draftKey, questions);
 
@@ -575,33 +168,34 @@ export function QuestionForm({
   >(null);
 
   const disabled = inputDisabled || settledAction !== null;
+  const cancelDisabled = inputCancelDisabled || settledAction !== null;
   const [voiceBusy, setVoiceBusy] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const { shortcuts, registerChoiceHandler, submitHint } =
-    useQuestionFormHost();
-
+  const { registerChoiceHandler } = useQuestionFormHost();
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === totalQuestions - 1;
 
+  const answerStates = useMemo(
+    () => questions.map((question) => answerStateFor(formState, question)),
+    [formState, questions],
+  );
+
   const answered = useMemo(
     () =>
-      questions.map((question) =>
-        isQuestionAnswered(question, answerStateFor(formState, question)),
+      questions.map((question, index) =>
+        isQuestionAnswered(question, answerStates[index]!),
       ),
-    [formState, questions],
+    [answerStates, questions],
   );
 
   const answerCount = answered.filter(Boolean).length;
 
-  const canSubmit = questions.every(
-    (question, index) => question.optional || answered[index],
-  );
-
-  const showSubmit = isLast;
+  const canSubmit =
+    answerCount > 0 &&
+    questions.every((question, index) => question.optional || answered[index]);
 
   const submitLabel =
     totalQuestions === 1
@@ -663,6 +257,7 @@ export function QuestionForm({
           ...state,
           selected: [optionValue],
           otherSelected: question.additiveNotes ? state.otherSelected : false,
+          otherText: question.additiveNotes ? state.otherText : "",
         };
       });
 
@@ -670,8 +265,7 @@ export function QuestionForm({
         !advance ||
         question.multiSelect ||
         voiceBusy ||
-        (question.additiveNotes &&
-          answerStateFor(formState, question).otherSelected)
+        (question.additiveNotes && state.otherSelected)
       )
         return;
 
@@ -710,28 +304,31 @@ export function QuestionForm({
     ],
   );
 
-  const handleSelectOther = useCallback(
-    (question: Question): void => {
-      const toggle = question.multiSelect || question.additiveNotes;
-
-      if (!toggle && answerStateFor(formState, question).otherSelected) return;
-      onSelectionChange?.();
+  const handleSetNote = useCallback(
+    (question: Question, text: string): void => {
       cancelAdvance();
-      updateQuestionState(question, (state) =>
-        toggle
-          ? { ...state, otherSelected: !state.otherSelected }
-          : { ...state, selected: [], otherSelected: true },
-      );
+      updateQuestionState(question, (state) => {
+        if (question.options.length === 0)
+          return { ...state, otherText: text, otherSelected: true };
+
+        const hasText = text.trim() !== "";
+
+        if (hasAdditiveNote(question) || !hasText)
+          return { ...state, otherText: text, otherSelected: hasText };
+
+        return { selected: [], otherSelected: true, otherText: text };
+      });
     },
-    [cancelAdvance, formState, onSelectionChange, updateQuestionState],
+    [cancelAdvance, updateQuestionState],
   );
 
-  const handleFreeTextChange = (question: Question, value: string): void => {
-    updateQuestionState(question, (state) => ({ ...state, otherText: value }));
-  };
+  const focusNote = useCallback(() => {
+    cancelAdvance();
+    noteFields.get(formRef)?.focus();
+  }, [cancelAdvance]);
 
   const submitAnswer = async (): Promise<void> => {
-    if (disabled || voiceBusy || !canSubmit || answerCount === 0) return;
+    if (disabled || voiceBusy || !canSubmit) return;
 
     try {
       await onSubmit(buildQuestionAnswers(questions, formState));
@@ -740,11 +337,11 @@ export function QuestionForm({
     } catch {}
   };
 
-  const handleAdvance = (): void => {
+  const advance = (): void => {
     if (disabled || voiceBusy) return;
     cancelAdvance();
 
-    if (showSubmit) {
+    if (isLast) {
       void submitAnswer();
 
       return;
@@ -753,10 +350,23 @@ export function QuestionForm({
     goToQuestion(currentIndex + 1);
   };
 
+  const cancel = async (): Promise<void> => {
+    if (cancelDisabled) return;
+    cancelAdvance();
+
+    try {
+      await onCancel();
+      setSettledAction("cancel");
+      clearDraft();
+    } catch {}
+  };
+
   useEffect(() => {
     if (disabled || voiceBusy || currentQuestion === null) return;
 
     return registerChoiceHandler((index) => {
+      if (formRef.current?.closest("[inert]")) return false;
+
       const choice = resolveQuestionShortcutChoice(currentQuestion, index);
 
       if (!choice) return false;
@@ -764,7 +374,7 @@ export function QuestionForm({
       if (choice.kind === "option") {
         handleToggleOption(currentQuestion, choice.value);
         formRef.current?.focus({ preventScroll: true });
-      } else handleSelectOther(currentQuestion);
+      } else focusNote();
 
       return true;
     });
@@ -774,143 +384,993 @@ export function QuestionForm({
     currentQuestion,
     registerChoiceHandler,
     handleToggleOption,
-    handleSelectOther,
+    focusNote,
   ]);
 
   if (!currentQuestion) return null;
 
-  const currentState = answerStateFor(formState, currentQuestion);
+  return {
+    questions,
+    currentIndex,
+    currentQuestion,
+    currentState: answerStates[currentIndex]!,
+    answerStates,
+    answered,
+    answerCount,
+    canSubmit,
+    isFirst,
+    isLast,
+    disabled,
+    cancelDisabled,
+    voiceBusy,
+    submitLabel,
+    formRef,
+    goToQuestion,
+    toggleOption: (value, advanceAfter) =>
+      handleToggleOption(currentQuestion, value, advanceAfter),
+    setNote: (text) => handleSetNote(currentQuestion, text),
+    focusNote,
+    setVoiceBusy,
+    advance,
+    cancel,
+    onFormKeyDown: (event) => {
+      if (
+        (event.target !== event.currentTarget &&
+          !(
+            isLast &&
+            event.target instanceof HTMLElement &&
+            event.target.matches('[data-question-option][aria-checked="true"]')
+          )) ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing ||
+        event.key !== "Enter" ||
+        event.shiftKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        disabled
+      )
+        return;
+      event.preventDefault();
+      advance();
+    },
+  };
+}
+
+export function QuestionFormFrame({
+  controller,
+  className,
+  children,
+}: {
+  controller: QuestionFormController;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      ref={controller.formRef}
+      tabIndex={-1}
+      aria-label={controller.currentQuestion.prompt}
+      onKeyDown={controller.onFormKeyDown}
+      data-question-form=""
+      className={cn(
+        "flex min-h-0 flex-col rounded-md text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function ShortcutKey({
+  label,
+  className,
+}: {
+  label: string;
+  className?: string;
+}) {
+  return (
+    <kbd
+      aria-hidden="true"
+      className={cn(
+        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
+        className,
+      )}
+    >
+      {label}
+    </kbd>
+  );
+}
+
+function RecommendedPill() {
+  return (
+    <span className="whitespace-nowrap rounded-full bg-timeline-accent/14 px-1.5 text-[11px] font-medium leading-4 text-timeline-accent">
+      Recommended
+    </span>
+  );
+}
+
+function OptionMark({
+  checked,
+  multiSelect,
+  size,
+}: {
+  checked: boolean;
+  multiSelect: boolean;
+  size: QuestionFormSize;
+}) {
+  const comfortable = size === "comfortable";
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "mt-0.5 flex shrink-0 items-center justify-center border-[1.5px]",
+        comfortable ? "size-[18px]" : "size-4",
+        multiSelect ? "rounded-[5px]" : "rounded-full",
+        checked ? "border-primary text-primary" : "border-input",
+      )}
+    >
+      {checked ? (
+        multiSelect ? (
+          <Icon name="Check" className={comfortable ? "size-3" : "size-2.5"} />
+        ) : (
+          <span
+            className={cn(
+              "rounded-full bg-primary",
+              comfortable ? "size-2" : "size-1.5",
+            )}
+          />
+        )
+      ) : null}
+    </span>
+  );
+}
+
+function stepLabels(questions: readonly Question[]): string[] {
+  const totals = new Map<string, number>();
+  const occurrences = new Map<string, number>();
+
+  for (const { shortLabel } of questions) {
+    totals.set(shortLabel, (totals.get(shortLabel) ?? 0) + 1);
+  }
+
+  return questions.map(({ shortLabel }) => {
+    const occurrence = (occurrences.get(shortLabel) ?? 0) + 1;
+    occurrences.set(shortLabel, occurrence);
+
+    return totals.get(shortLabel) === 1
+      ? shortLabel
+      : `${shortLabel} ${occurrence}`;
+  });
+}
+
+export function QuestionStepper({
+  controller,
+  variant,
+}: {
+  controller: QuestionFormController;
+  variant: "pills" | "tabs";
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  const { questions, currentIndex, answerStates, answered } = controller;
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = activeRef.current;
+
+    if (!list || !active) return;
+
+    const strip = list.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+
+    if (tab.left < strip.left) list.scrollLeft += tab.left - strip.left;
+
+    if (tab.right > strip.right) list.scrollLeft += tab.right - strip.right;
+  }, [currentIndex, answerStates]);
+
+  if (questions.length < 2) return null;
+
+  const labels = stepLabels(questions);
+  const pills = variant === "pills";
+
+  const steps = questions.map((question, index) => {
+    const label = labels[index]!;
+    const summary = answerSummary(question, answerStates[index]!);
+    const isAnswered = answered[index]!;
+    const isActive = index === currentIndex;
+
+    return (
+      <button
+        key={question.id}
+        ref={isActive ? activeRef : undefined}
+        type="button"
+        disabled={controller.disabled || controller.voiceBusy}
+        onClick={() => controller.goToQuestion(index)}
+        aria-pressed={isActive}
+        aria-label={isAnswered ? `${label} ${summary}` : undefined}
+        className={cn(
+          "flex shrink-0 items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          CONTROL_HOVER_TRANSITION,
+          pills
+            ? cn(
+                "h-[26px] gap-1.5 whitespace-nowrap rounded-full border pl-[9px] pr-[11px] text-xs",
+                isActive
+                  ? "border-transparent bg-muted text-foreground shadow-control"
+                  : "border-(--material-line) text-muted-foreground enabled:hover:bg-state-hover",
+              )
+            : cn(
+                "h-7 gap-1 rounded-md px-2",
+                isActive
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-state-hover",
+              ),
+        )}
+      >
+        {pills ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-semibold tabular-nums",
+              isActive
+                ? "bg-foreground text-background"
+                : isAnswered
+                  ? "bg-success/18 text-success"
+                  : "bg-surface-recessed text-muted-foreground",
+            )}
+          >
+            {isAnswered ? (
+              <Icon name="Check" className="size-2.5" />
+            ) : (
+              index + 1
+            )}
+          </span>
+        ) : isAnswered ? (
+          <Icon
+            name="Check"
+            className="size-3 shrink-0 text-success-foreground"
+            aria-hidden
+          />
+        ) : null}
+        <span
+          className={cn("truncate", pills ? "max-w-48" : "max-w-40 text-xs")}
+          title={question.prompt}
+        >
+          {label}
+        </span>
+        {isAnswered ? (
+          <span
+            className={cn(
+              "truncate text-subtle-foreground",
+              pills ? "max-w-[150px]" : "max-w-24 text-xs",
+            )}
+            title={summary}
+          >
+            {pills ? `· ${summary}` : summary}
+          </span>
+        ) : null}
+      </button>
+    );
+  });
+
+  if (!pills) {
+    return (
+      <div
+        ref={listRef}
+        className="flex min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto"
+      >
+        {steps}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 items-center">
+      <div
+        ref={listRef}
+        className="flex min-w-0 items-center gap-1 overflow-x-auto"
+      >
+        {steps}
+      </div>
+      <span className="ml-1.5 shrink-0 whitespace-nowrap text-xs tabular-nums text-subtle-foreground">
+        {currentIndex + 1} of {questions.length}
+      </span>
+    </div>
+  );
+}
+
+export function QuestionPromptText({
+  question,
+  size,
+  showOptional = false,
+}: {
+  question: Question;
+  size: QuestionFormSize;
+  showOptional?: boolean;
+}) {
+  if (!question.prompt) return null;
+
+  return (
+    <div
+      data-question-form-prompt=""
+      className={cn(
+        "font-semibold text-foreground [overflow-wrap:anywhere]",
+        size === "comfortable"
+          ? "text-[22px] leading-[30px] tracking-[-0.012em] text-pretty"
+          : "text-[15px] leading-[22px]",
+      )}
+    >
+      {question.prompt}
+      {showOptional && question.optional ? (
+        <span className="ml-2 text-xs font-normal tracking-normal text-muted-foreground">
+          Optional
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function handleRadioArrows(
+  event: KeyboardEvent<HTMLElement>,
+  controller: QuestionFormController,
+) {
+  const question = controller.currentQuestion;
+
+  if (question.multiSelect) return;
+
+  const delta = RADIO_ARROW_DIRECTION[event.key];
+
+  if (!delta) return;
+
+  const radios = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]'),
+  ];
+
+  const focusedIndex = radios.findIndex((radio) => radio === event.target);
+
+  if (focusedIndex < 0) return;
+  event.preventDefault();
+  const nextIndex = (focusedIndex + delta + radios.length) % radios.length;
+  radios[nextIndex]?.focus();
+  const option = question.options[nextIndex];
+
+  if (option) controller.toggleOption(option.value, false);
+}
+
+function rovingTabIndex(
+  question: Question,
+  state: QuestionAnswerState,
+  index: number,
+) {
+  if (question.multiSelect) return undefined;
+
+  const checkedIndex = question.options.findIndex((option) =>
+    state.selected.includes(option.value),
+  );
+
+  return index === Math.max(0, checkedIndex) ? 0 : -1;
+}
+
+interface QuestionOptionCardProps {
+  option: QuestionOption;
+  checked: boolean;
+  disabled: boolean;
+  multiSelect: boolean;
+  size: QuestionFormSize;
+  shortcut?: QuestionShortcut;
+  tabIndex?: number;
+  onSelect: () => void;
+}
+
+function QuestionOptionCard({
+  option,
+  checked,
+  disabled,
+  multiSelect,
+  size,
+  shortcut,
+  tabIndex,
+  onSelect,
+}: QuestionOptionCardProps) {
+  const descriptionId = useId();
+  const comfortable = size === "comfortable";
+
+  return (
+    <button
+      type="button"
+      role={multiSelect ? undefined : "radio"}
+      aria-label={
+        option.recommended ? `${option.label}, recommended` : option.label
+      }
+      aria-describedby={option.description ? descriptionId : undefined}
+      aria-checked={multiSelect ? undefined : checked}
+      aria-pressed={multiSelect ? checked : undefined}
+      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+      tabIndex={tabIndex}
+      disabled={disabled}
+      data-question-option=""
+      onClick={onSelect}
+      className={cn(
+        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-[10px] border text-left disabled:cursor-default",
+        CONTROL_HOVER_TRANSITION,
+        FOCUS_RING_CLASS,
+        comfortable ? "gap-x-3 py-3 pl-3.5 pr-3" : "gap-x-2.5 py-2 pl-3 pr-2.5",
+        checked
+          ? "border-surface-selected-border bg-surface-selected shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]"
+          : "border-(--material-line) bg-surface-raised enabled:hover:bg-surface-recessed",
+      )}
+    >
+      <OptionMark checked={checked} multiSelect={multiSelect} size={size} />
+      <span
+        className={cn(
+          "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-medium text-foreground [overflow-wrap:anywhere]",
+          comfortable ? "text-base leading-[22px]" : "text-sm leading-5",
+        )}
+      >
+        <span className="min-w-0">{option.label}</span>
+        {option.recommended ? <RecommendedPill /> : null}
+      </span>
+      {shortcut ? (
+        <ShortcutKey label={shortcut.label} className="mt-px" />
+      ) : null}
+      {option.description ? (
+        <span
+          id={descriptionId}
+          className={cn(
+            "col-start-2 text-muted-foreground",
+            comfortable ? "text-sm leading-[19px]" : "text-xs leading-[17px]",
+          )}
+        >
+          {option.description}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+export function QuestionOptionCards({
+  controller,
+  size,
+  showShortcuts = true,
+  renderPreview,
+}: {
+  controller: QuestionFormController;
+  size: QuestionFormSize;
+  showShortcuts?: boolean;
+  /** Shows the selected option's preview below its card. The Decision view leaves this out and uses `QuestionOptionCompare`. */
+  renderPreview?: (preview: string) => ReactNode;
+}) {
+  const { shortcuts } = useQuestionFormHost();
+  const question = controller.currentQuestion;
+  const state = controller.currentState;
+
+  if (question.options.length === 0) return null;
+
+  return (
+    <div
+      role={question.multiSelect ? "group" : "radiogroup"}
+      aria-label={question.prompt}
+      onKeyDown={(event) => handleRadioArrows(event, controller)}
+      className={cn(
+        "flex flex-col",
+        size === "comfortable" ? "gap-2" : "gap-1.5",
+      )}
+    >
+      {question.options.map((option, index) => {
+        const checked = state.selected.includes(option.value);
+
+        return (
+          <div key={option.value} className="flex flex-col gap-1.5">
+            <QuestionOptionCard
+              option={option}
+              checked={checked}
+              disabled={controller.disabled}
+              multiSelect={question.multiSelect}
+              size={size}
+              shortcut={
+                showShortcuts ? shortcuts.get(String(index)) : undefined
+              }
+              tabIndex={rovingTabIndex(question, state, index)}
+              onSelect={() => controller.toggleOption(option.value)}
+            />
+            {checked && option.preview && renderPreview
+              ? renderPreview(option.preview)
+              : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function QuestionNoteInput({
+  controller,
+  size,
+}: {
+  controller: QuestionFormController;
+  size: QuestionFormSize;
+}) {
+  const { shortcuts } = useQuestionFormHost();
+  const { formRef, currentQuestion: question } = controller;
+  const value = controller.currentState.otherText;
+  const answerField = question.options.length === 0;
+  const comfortable = size === "comfortable";
+  const heights = NOTE_HEIGHTS[size];
+  const [focused, setFocused] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const resize = useAutoGrow(textareaRef, {
+    minHeight:
+      answerField || focused || value !== "" ? heights.grown : heights.rest,
+    maxHeight: heights.max,
+  });
+
+  useLayoutEffect(() => {
+    resize();
+  }, [resize, value]);
+
+  const registerField = useCallback(
+    (element: HTMLTextAreaElement | null) => {
+      const previous = textareaRef.current;
+      textareaRef.current = element;
+
+      if (element) noteFields.set(formRef, element);
+      else if (previous && noteFields.get(formRef) === previous)
+        noteFields.delete(formRef);
+    },
+    [formRef],
+  );
+
+  const shortcut = answerField
+    ? undefined
+    : shortcuts.get(String(question.options.length));
+
+  return (
+    <div
+      data-question-note=""
+      className={cn(
+        "relative",
+        comfortable
+          ? "[&_[data-voice-input-idle]>textarea]:pb-2.5"
+          : "[&_[data-voice-input-idle]>textarea]:pb-[7px]",
+      )}
+    >
+      <VoiceInputTextarea
+        ref={registerField}
+        aria-label={`${question.shortLabel} answer`}
+        aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+        value={value}
+        rows={1}
+        autoComplete="off"
+        disabled={controller.disabled}
+        placeholder={
+          answerField
+            ? ANSWER_PLACEHOLDER
+            : question.multiSelect || question.additiveNotes
+              ? NOTE_PLACEHOLDER
+              : OWN_ANSWER_PLACEHOLDER
+        }
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onValueChange={controller.setNote}
+        onVoiceInputActiveChange={controller.setVoiceBusy}
+        onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.key !== "Enter" ||
+            (!event.metaKey && !event.ctrlKey)
+          )
+            return;
+          event.preventDefault();
+          controller.advance();
+        }}
+        className={cn(
+          "block w-full resize-none overflow-y-auto rounded-[10px] border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
+          FIELD_FOCUS_RING_CLASS,
+          CONTROL_HOVER_TRANSITION,
+          comfortable
+            ? "py-2.5 pl-3.5 pr-[70px] text-sm"
+            : "py-[7px] pl-3 pr-[60px] text-sm",
+          COARSE_POINTER_TEXT_BASE_CLASS,
+        )}
+        style={{
+          minHeight: `${heights.rest}px`,
+          maxHeight: `${heights.max}px`,
+        }}
+      />
+      {shortcut && !focused && value === "" ? (
+        <ShortcutKey
+          label={shortcut.label}
+          className={cn(
+            "pointer-events-none absolute",
+            comfortable ? "right-11 top-[11px]" : "right-10 top-2",
+          )}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function QuestionNoteField({
+  controller,
+  size,
+}: {
+  controller: QuestionFormController;
+  size: QuestionFormSize;
+}) {
+  const question = controller.currentQuestion;
+
+  if (!showsNoteField(question)) return null;
+
+  return (
+    <QuestionNoteInput key={question.id} controller={controller} size={size} />
+  );
+}
+
+export function QuestionFormActions({
+  controller,
+  size,
+  cancelLabel,
+  status,
+}: {
+  controller: QuestionFormController;
+  size: QuestionFormSize;
+  cancelLabel: string;
+  /** Replaces the submit hint while an answer is being sent. */
+  status?: ReactNode;
+}) {
+  const { submitHint } = useQuestionFormHost();
+  const buttonSize = size === "comfortable" ? "lg" : "default";
+  const hint = controller.isLast ? submitHint : submitHint ? "↩" : null;
+  const busy = controller.disabled || controller.voiceBusy;
+
+  return (
+    <div
+      data-question-form-actions=""
+      className="flex shrink-0 items-center gap-2"
+    >
+      <Button
+        type="button"
+        size={buttonSize}
+        variant="ghost"
+        disabled={controller.cancelDisabled}
+        onClick={() => void controller.cancel()}
+      >
+        {cancelLabel}
+      </Button>
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        {!controller.isFirst ? (
+          <Button
+            type="button"
+            size={buttonSize}
+            variant="outline"
+            disabled={busy}
+            onClick={() => controller.goToQuestion(controller.currentIndex - 1)}
+          >
+            Back
+          </Button>
+        ) : null}
+        {status ? (
+          <span
+            role="status"
+            className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground"
+          >
+            {status}
+          </span>
+        ) : hint ? (
+          <span
+            data-question-submit-hint=""
+            aria-hidden="true"
+            className="shrink-0 text-xs text-subtle-foreground"
+          >
+            {hint}
+          </span>
+        ) : null}
+        <Button
+          type="button"
+          size={buttonSize}
+          disabled={busy || (controller.isLast && !controller.canSubmit)}
+          onClick={controller.advance}
+        >
+          {controller.isLast ? controller.submitLabel : "Next"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function QuestionCompareCard({
+  option,
+  index,
+  controller,
+  shortcut,
+  renderPreview,
+}: {
+  option: QuestionOption;
+  index: number;
+  controller: QuestionFormController;
+  shortcut?: QuestionShortcut;
+  renderPreview: (preview: string) => ReactNode;
+}) {
+  const descriptionId = useId();
+  const question = controller.currentQuestion;
+  const state = controller.currentState;
+  const checked = state.selected.includes(option.value);
+  const multiSelect = question.multiSelect;
+
+  const select = () => {
+    if (!controller.disabled) controller.toggleOption(option.value, false);
+  };
+
+  return (
+    <div
+      role={multiSelect ? "checkbox" : "radio"}
+      aria-checked={checked}
+      aria-disabled={controller.disabled || undefined}
+      aria-label={
+        option.recommended ? `${option.label}, recommended` : option.label
+      }
+      aria-describedby={option.description ? descriptionId : undefined}
+      aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+      tabIndex={rovingTabIndex(question, state, index) ?? 0}
+      data-question-compare-option=""
+      onClick={select}
+      onKeyDown={(event) => {
+        if (event.key !== " " || event.target !== event.currentTarget) return;
+        event.preventDefault();
+        select();
+      }}
+      className={cn(
+        "flex min-w-0 cursor-pointer flex-col gap-2.5 rounded-xl border px-2.5 pb-3 pt-2.5 text-left aria-disabled:cursor-default",
+        CONTROL_HOVER_TRANSITION,
+        FOCUS_RING_CLASS,
+        checked
+          ? "border-surface-selected-border bg-surface-selected shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]"
+          : "border-(--material-line) bg-surface-raised hover:bg-surface-recessed aria-disabled:hover:bg-surface-raised",
+      )}
+    >
+      <span className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 px-0.5 pt-0.5">
+        <OptionMark
+          checked={checked}
+          multiSelect={multiSelect}
+          size="comfortable"
+        />
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium leading-5 text-foreground [overflow-wrap:anywhere]">
+          <span className="min-w-0">{option.label}</span>
+          {option.recommended ? <RecommendedPill /> : null}
+        </span>
+        {shortcut ? <ShortcutKey label={shortcut.label} /> : null}
+      </span>
+      {option.preview ? (
+        <div className="min-w-0 overflow-hidden rounded-lg">
+          {renderPreview(option.preview)}
+        </div>
+      ) : (
+        <div className="grid aspect-[16/10] place-items-center rounded-lg border border-dashed border-(--material-line) text-xs text-subtle-foreground">
+          No preview
+        </div>
+      )}
+      {option.description ? (
+        <span
+          id={descriptionId}
+          className="line-clamp-2 px-0.5 text-xs leading-[17px] text-muted-foreground"
+        >
+          {option.description}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function QuestionOptionCompare({
+  controller,
+  renderPreview,
+}: {
+  controller: QuestionFormController;
+  renderPreview: (preview: string) => ReactNode;
+}) {
+  const { shortcuts } = useQuestionFormHost();
+  const question = controller.currentQuestion;
+
+  if (!hasOptionPreviews(question)) return null;
+
+  return (
+    <div className="@container/compare">
+      <div
+        role={question.multiSelect ? "group" : "radiogroup"}
+        aria-label="Option previews"
+        onKeyDown={(event) => handleRadioArrows(event, controller)}
+        className="grid grid-cols-1 gap-3.5 @[520px]/compare:grid-cols-2"
+      >
+        {question.options.map((option, index) => (
+          <QuestionCompareCard
+            key={option.value}
+            option={option}
+            index={index}
+            controller={controller}
+            shortcut={shortcuts.get(String(index))}
+            renderPreview={renderPreview}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function QuestionOptionPreview({
+  preview,
+  renderRichPreview,
+}: {
+  preview: string;
+  renderRichPreview?: QuestionFormProps["renderRichPreview"];
+}) {
+  const rich = renderRichPreview?.(preview);
+
+  if (rich) {
+    return (
+      <div className="max-h-80 overflow-auto rounded-lg border border-(--material-line) bg-surface-raised px-2.5 py-2">
+        {rich}
+      </div>
+    );
+  }
+
+  return (
+    <pre
+      className="overflow-auto whitespace-pre-wrap break-words rounded-lg border border-(--material-line) bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground"
+      style={{ maxHeight: `${PREVIEW_MAX_HEIGHT}px` }}
+    >
+      {preview}
+    </pre>
+  );
+}
+
+function QuestionContext({
+  context,
+  renderRichContext,
+}: {
+  context: string;
+  renderRichContext?: QuestionFormProps["renderRichContext"];
+}) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const rich = renderRichContext?.(context);
+
+  return (
+    <div className="mt-1.5 flex items-end gap-2 text-sm leading-[19px] text-muted-foreground">
+      {rich ? (
+        <div
+          id={id}
+          className={cn(
+            "min-w-0 flex-1 [overflow-wrap:anywhere]",
+            !expanded && "max-h-[38px] overflow-hidden",
+          )}
+        >
+          {rich}
+        </div>
+      ) : (
+        <p
+          id={id}
+          className={cn(
+            "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]",
+            !expanded && "line-clamp-2",
+          )}
+        >
+          {context}
+        </p>
+      )}
+      <button
+        type="button"
+        aria-controls={id}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="shrink-0 rounded-sm text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        {expanded ? "Less" : "More"}
+      </button>
+    </div>
+  );
+}
+
+export interface QuestionFormProps {
+  renderRichPreview?: (preview: string) => ReactNode;
+  /** Renders `question.context` as rich content. Without it the context is plain text. */
+  renderRichContext?: (context: string) => ReactNode;
+  draftKey?: string;
+  progressTarget?: HTMLElement | null;
+  questions: readonly Question[];
+  disabled: boolean;
+  cancelDisabled: boolean;
+  cancelLabel?: string;
+  /** Replaces the submit hint while an answer is being sent. */
+  status?: ReactNode;
+  onSelectionChange?: () => void;
+  onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;
+  onCancel: () => void | Promise<void>;
+}
+
+export function QuestionForm({
+  progressTarget,
+  renderRichPreview,
+  renderRichContext,
+  cancelLabel = "Cancel",
+  status,
+  ...options
+}: QuestionFormProps) {
+  const controller = useQuestionFormController(options);
+
+  if (!controller) return null;
+
+  const question = controller.currentQuestion;
+  const totalQuestions = controller.questions.length;
 
   const progress = (
     <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-      {currentIndex + 1} of {totalQuestions}
+      {controller.currentIndex + 1} of {totalQuestions}
     </span>
   );
 
   return (
-    <div
-      ref={formRef}
-      tabIndex={-1}
-      aria-label={currentQuestion.prompt}
-      onKeyDown={(event) => {
-        if (
-          (event.target !== event.currentTarget &&
-            !(
-              showSubmit &&
-              event.target instanceof HTMLElement &&
-              event.target.matches(
-                '[data-question-option][aria-checked="true"]',
-              )
-            )) ||
-          event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
-          event.key !== "Enter" ||
-          event.shiftKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
-          disabled
-        )
-          return;
-        event.preventDefault();
-        handleAdvance();
-      }}
-      data-question-form=""
-      className="-m-1 flex min-h-0 flex-col rounded-md p-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-    >
+    <QuestionFormFrame controller={controller} className="-m-1 p-1">
       {progressTarget ? (
         createPortal(progress, progressTarget)
       ) : totalQuestions > 1 ? (
         <div className="mb-1 self-end">{progress}</div>
       ) : null}
       {totalQuestions > 1 ? (
-        <QuestionTabs
-          disabled={disabled || voiceBusy}
-          currentIndex={currentIndex}
-          formState={formState}
-          onSelect={goToQuestion}
-          questions={questions}
-        />
+        <div className="mb-2">
+          <QuestionStepper controller={controller} variant="tabs" />
+        </div>
       ) : null}
-      <div>
-        <QuestionInputBlock
-          key={currentQuestion.id}
-          disabled={disabled}
-          question={currentQuestion}
-          state={currentState}
-          onToggleOption={(optionValue, advance) =>
-            handleToggleOption(currentQuestion, optionValue, advance)
-          }
-          onSelectOther={() => handleSelectOther(currentQuestion)}
-          onFreeTextChange={(value) =>
-            handleFreeTextChange(currentQuestion, value)
-          }
-          onVoiceInputActiveChange={setVoiceBusy}
-          onShortcutSubmit={handleAdvance}
-          shortcuts={shortcuts}
-          renderRichPreview={renderRichPreview}
+      <div key={question.id} className="flex min-w-0 flex-col">
+        <QuestionPromptText
+          question={question}
+          size="compact"
           showOptional={progressTarget === undefined}
         />
-      </div>
-      <div
-        data-question-form-actions=""
-        className="mt-3 flex shrink-0 items-center justify-between gap-2"
-      >
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={cancelDisabled || settledAction !== null}
-          onClick={async () => {
-            cancelAdvance();
-
-            try {
-              await onCancel();
-              setSettledAction("cancel");
-              clearDraft();
-            } catch {}
-          }}
-        >
-          {cancelLabel}
-        </Button>
-        <div className="flex items-center gap-2.5">
-          {!isFirst ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled || voiceBusy}
-              onClick={() => goToQuestion(currentIndex - 1)}
-            >
-              Back
-            </Button>
-          ) : null}
-          {submitHint ? (
-            <span
-              data-question-submit-hint=""
-              aria-hidden="true"
-              className="shrink-0 text-xs text-subtle-foreground"
-            >
-              {submitHint}
-            </span>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={
-              disabled ||
-              voiceBusy ||
-              (showSubmit && (!canSubmit || answerCount === 0))
+        {question.context ? (
+          <QuestionContext
+            context={question.context}
+            renderRichContext={renderRichContext}
+          />
+        ) : null}
+        {question.options.length > 0 ? (
+          <div className={question.prompt ? "mt-3" : undefined}>
+            <QuestionOptionCards
+              controller={controller}
+              size="compact"
+              renderPreview={(preview) => (
+                <QuestionOptionPreview
+                  preview={preview}
+                  renderRichPreview={renderRichPreview}
+                />
+              )}
+            />
+          </div>
+        ) : null}
+        {showsNoteField(question) ? (
+          <div
+            className={
+              question.options.length > 0
+                ? "mt-2"
+                : question.prompt
+                  ? "mt-2.5"
+                  : undefined
             }
-            onClick={handleAdvance}
           >
-            {inputDisabled || settledAction === "submit" ? (
-              <Icon name="Spinner" className="size-3 animate-spin" />
-            ) : null}
-            {showSubmit ? submitLabel : "Next"}
-          </Button>
-        </div>
+            <QuestionNoteField controller={controller} size="compact" />
+          </div>
+        ) : null}
       </div>
-    </div>
+      <div className="mt-3">
+        <QuestionFormActions
+          controller={controller}
+          size="compact"
+          cancelLabel={cancelLabel}
+          status={status}
+        />
+      </div>
+    </QuestionFormFrame>
   );
 }

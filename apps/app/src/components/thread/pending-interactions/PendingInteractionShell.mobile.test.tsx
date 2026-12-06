@@ -157,6 +157,88 @@ function NativeQuestionSlot({ id }: { id: string }) {
   );
 }
 
+it("shows the waiting status in the drawer header", async () => {
+  render(
+    <TestHost>
+      <PendingInteractionShell
+        label="Needs your answer"
+        expandedByDefault
+        testId="decision"
+        status="Claude Code is waiting · 4m"
+      >
+        {() => <input aria-label="Notes" />}
+      </PendingInteractionShell>
+    </TestHost>,
+  );
+
+  const dialog = await screen.findByRole("dialog", {
+    name: "Needs your answer",
+  });
+
+  const minimize = await within(dialog).findByRole("button", {
+    name: "Minimize",
+  });
+
+  const header = minimize.parentElement!;
+
+  expect(within(header).getByText("Claude Code is waiting · 4m")).toBeTruthy();
+});
+
+it("offers Expand in the inline card and keeps the existing toggle", () => {
+  const onExpand = vi.fn();
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <CompactViewportOverrideProvider isCompactViewport={false}>
+          <PendingInteractionShell
+            label="Optional question"
+            expandedByDefault
+            questionForm
+            testId="optional"
+            status="Claude Code keeps working"
+            onExpand={onExpand}
+          >
+            {() => <input aria-label="Notes" />}
+          </PendingInteractionShell>
+        </CompactViewportOverrideProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  const card = screen.getByTestId("optional");
+  expect(card.hasAttribute("data-expanded")).toBe(true);
+  expect(within(card).getByText("Claude Code keeps working")).toBeTruthy();
+  const expand = within(card).getByRole("button", { name: "Expand" });
+  const hide = within(card).getByRole("button", { name: "Hide details" });
+  expect(
+    expand.compareDocumentPosition(hide) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(expand);
+  expect(onExpand).toHaveBeenCalledOnce();
+  expect(card.hasAttribute("data-expanded")).toBe(true);
+});
+
+it("shows no Expand button without onExpand", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <CompactViewportOverrideProvider isCompactViewport={false}>
+          <PendingInteractionShell
+            label="Approval needed"
+            expandedByDefault
+            testId="approval"
+          >
+            {() => null}
+          </PendingInteractionShell>
+        </CompactViewportOverrideProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+});
+
 it("automatically opens the next question in an existing minimized shell", async () => {
   const view = render(<NativeQuestionSlot id="first" />);
 

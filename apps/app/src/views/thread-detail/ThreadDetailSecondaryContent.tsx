@@ -37,7 +37,7 @@ import { ThreadTimelinePane } from "./ThreadTimelinePane";
 
 type ThreadTimelinePaneProps = Omit<
   ComponentProps<typeof ThreadTimelinePane>,
-  "footer"
+  "footer" | "takeover"
 >;
 
 type ThreadSecondaryPanelProps = Omit<
@@ -59,6 +59,7 @@ type ThreadSecondaryPanelProps = Omit<
 
 interface ThreadDetailSecondaryContentProps {
   footer: ReactNode;
+  takeover?: ReactNode;
   header: ReactNode;
   isMetadataLoading: boolean;
   isSecondaryPanelOpen: boolean;
@@ -87,6 +88,7 @@ export function ThreadDetailSecondaryContent(
 
 function ThreadDetailSecondaryContentBody({
   footer,
+  takeover,
   header,
   isMetadataLoading,
   isSecondaryPanelOpen,
@@ -243,7 +245,13 @@ function ThreadDetailSecondaryContentBody({
           <PluginThreadView
             threadId={timeline.threadId}
             projectId={metadata.thread.projectId}
-            defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
+            defaultView={
+              <ThreadTimelinePane
+                {...timeline}
+                footer={footer}
+                takeover={takeover}
+              />
+            }
             transcript={<ThreadTimelinePane {...timeline} footer={null} />}
             composer={
               <PageShellFooter

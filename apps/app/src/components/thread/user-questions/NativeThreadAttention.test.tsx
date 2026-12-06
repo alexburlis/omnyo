@@ -255,9 +255,6 @@ it("collects every open question in one flow and sends them together once", asyn
   expect(screen.getByText("1 of 3")).toBeTruthy();
   expect(screen.getByRole("radiogroup", { name: "Choose first" })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Compact" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Add a note or your own answer" }),
-  );
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "First note" },
   });
@@ -265,7 +262,7 @@ it("collects every open question in one flow and sends them together once", asyn
   expect(
     screen.getByRole("radiogroup", { name: "Choose second" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(screen.getByRole("radiogroup", { name: "Choose third" })).toBeTruthy();
   expect(screen.getByText("3 · 1 optional")).toBeTruthy();

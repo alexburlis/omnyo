@@ -13,6 +13,9 @@ const MAX_FREE_TEXT_LENGTH = 4096;
 
 export const MAX_OPTION_PREVIEW_LENGTH = 4096;
 
+/** Matches the domain limit for `question.context` in `@omnyo/domain` thread attention. */
+export const MAX_QUESTION_CONTEXT_LENGTH = 4096;
+
 const nonBlank = (value: string) => value.trim().length > 0;
 
 const interactionOptionSchema = z.object({
@@ -25,6 +28,7 @@ const interactionOptionSchema = z.object({
 const interactionQuestionSchema = z.object({
   id: z.string().min(1),
   prompt: z.string().min(1),
+  context: z.string().min(1).optional(),
   shortLabel: z.string().min(1),
   multiSelect: z.boolean(),
   options: z.array(interactionOptionSchema).max(MAX_OPTIONS),
@@ -70,14 +74,14 @@ const toolOptionSchema = z.strictObject({
     .min(1)
     .refine(nonBlank, "Option descriptions cannot be blank")
     .describe(
-      "Explanation of what this option means or what will happen if chosen. Useful for providing context about trade-offs or implications.",
+      "What this option means or what happens if it is chosen, including any trade-offs.",
     ),
   preview: z
     .string()
     .max(MAX_OPTION_PREVIEW_LENGTH)
     .optional()
     .describe(
-      "Visual shown beneath the selected option. Use a Markdown image, a formatted HTML fragment or preformatted text. See the tool description for examples.",
+      "Single-select questions only. What this option looks like: a Markdown image, an HTML fragment starting with a tag, or preformatted text. All previews of a question are shown side by side, each labelled with its option, so the owner can compare them and click one. See the tool description for examples.",
     ),
 });
 
@@ -96,12 +100,19 @@ const toolQuestionSchema = z.strictObject({
     .describe(
       'Very short label displayed as a chip/tag (max 12 chars). Examples: "Auth method", "Library", "Approach".',
     ),
+  context: z
+    .string()
+    .max(MAX_QUESTION_CONTEXT_LENGTH)
+    .optional()
+    .describe(
+      "What the owner must see to answer, shown beside the options: a short Markdown summary, a table, a Markdown image or an HTML fragment starting with a tag. Make it self-contained and never refer to earlier messages. Omit it when the question and option descriptions already say everything.",
+    ),
   options: z
     .array(toolOptionSchema)
     .min(2, TOO_FEW_OPTIONS_MESSAGE)
     .max(MAX_OPTIONS)
     .describe(
-      "The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled). There should be no 'Other' option, that will be provided automatically.",
+      "The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled). Do not add an 'Other' option: the owner can always add a note or write their own answer.",
     ),
   multiSelect: z
     .boolean()

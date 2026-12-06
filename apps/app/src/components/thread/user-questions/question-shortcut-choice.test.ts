@@ -15,7 +15,7 @@ const question: Question = {
 };
 
 describe("resolveQuestionShortcutChoice", () => {
-  it("maps rendered option order and the trailing Other choice", () => {
+  it("maps rendered option order and the trailing note field", () => {
     expect(resolveQuestionShortcutChoice(question, 0)).toEqual({
       kind: "option",
       value: "fast",

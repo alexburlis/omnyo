@@ -3,7 +3,6 @@ import type {
   ProviderPendingInteraction,
 } from "@omnyo/domain";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
-import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 
 export default {
@@ -160,10 +159,7 @@ export function WithWaitingStatus() {
         <ThreadPendingInteractionBanners
           interactions={[singleQuestion]}
           threadId={singleQuestion.threadId}
-        />
-        <ThreadWaitingLine
           providerName="Claude Code"
-          interactions={[singleQuestion]}
         />
       </PromptStage>
     </StoryCard>

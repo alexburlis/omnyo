@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { QuestionForm } from "./question-form";
 
@@ -28,6 +28,11 @@ it("renders the selected image and sanitized HTML in the answer form", async () 
               preview: "<h3>List layout</h3><script>untrusted()</script>",
             },
             { value: "code", label: "Code", preview: "A  |  B" },
+            {
+              value: "fenced",
+              label: "Fenced",
+              preview: "```tsx\n<Tabs />\n```",
+            },
           ],
         },
       ]}
@@ -50,4 +55,7 @@ it("renders the selected image and sanitized HTML in the answer form", async () 
   expect(slot.container.querySelector("script")).toBeNull();
   fireEvent.click(slot.getByRole("radio", { name: "Code" }));
   expect(slot.container.querySelector("pre")?.textContent).toBe("A  |  B");
+  fireEvent.click(slot.getByRole("radio", { name: "Fenced" }));
+  await waitFor(() => expect(slot.container.textContent).toContain("Tabs"));
+  expect(slot.container.textContent).not.toContain("```");
 });

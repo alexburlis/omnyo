@@ -140,8 +140,8 @@ it.each(["multiple choices", "free text"] as const)(
       fireEvent.click(view.getByRole("button", { name: "Local" }));
       fireEvent.click(view.getByRole("button", { name: "Remote" }));
     } else {
-      fireEvent.click(view.getByRole("radio", { name: "Other…" }));
-      fireEvent.change(view.getByRole("textbox"), {
+      expect(view.queryByRole("radio", { name: "Other…" })).toBeNull();
+      fireEvent.change(view.getByRole("textbox", { name: "Rule? answer" }), {
         target: { value: "Custom rule" },
       });
     }

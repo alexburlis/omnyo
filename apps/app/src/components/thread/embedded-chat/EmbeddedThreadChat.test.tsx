@@ -300,8 +300,19 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
 vi.mock(
   "@/components/thread/pending-interactions/ThreadPendingInteractionBanner",
   () => ({
-    ThreadPendingInteractionBanners: ({ threadId }: { threadId: string }) => (
-      <div data-testid="pending-interaction-banner">{threadId}</div>
+    ThreadPendingInteractionBanners: ({
+      threadId,
+      providerName,
+    }: {
+      threadId: string;
+      providerName?: string;
+    }) => (
+      <div
+        data-testid="pending-interaction-banner"
+        data-provider-name={providerName}
+      >
+        {threadId}
+      </div>
     ),
   }),
 );
@@ -725,13 +736,12 @@ describe("EmbeddedThreadChat", () => {
 
     renderEmbeddedChat({ threadId: "thr_side_chat" });
 
-    expect(screen.getByTestId("pending-interaction-banner").textContent).toBe(
-      "thr_side_chat",
-    );
+    const banner = screen.getByTestId("pending-interaction-banner");
+
+    expect(banner.textContent).toBe("thr_side_chat");
     expect(screen.getByTestId("embedded-chat-composer").hidden).toBe(true);
-    expect(screen.getByRole("status").textContent).toContain(
-      "Example Provider is waiting for you",
-    );
+    expect(banner.dataset.providerName).toBe("Example Provider");
+    expect(screen.queryByText(/is waiting for you/u)).toBeNull();
     expect(
       mocks.timelinePanelProps.at(-1)?.displayedPendingInteractions,
     ).toEqual(mocks.pendingInteractions);
@@ -743,12 +753,11 @@ describe("EmbeddedThreadChat", () => {
 
     renderEmbeddedChat({ threadId: "thr_side_chat" });
 
-    expect(screen.getByTestId("pending-interaction-banner")).toBeTruthy();
+    expect(
+      screen.getByTestId("pending-interaction-banner").dataset.providerName,
+    ).toBe("Example Provider");
     expect(screen.queryByTestId("embedded-chat-queued-messages")).toBeNull();
     expect(screen.getByTestId("embedded-chat-composer").hidden).toBe(true);
-    expect(screen.getByRole("status").textContent).toContain(
-      "Example Provider is waiting for you",
-    );
     expect(
       mocks.timelinePanelProps.at(-1)?.displayedPendingInteractions,
     ).toEqual(mocks.pendingInteractions);

@@ -1,29 +1,11 @@
-import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { QuestionForm } from "@/components/ui/question-form";
-import { appToast } from "@/components/ui/app-toast";
-import type {
-  ThreadCallback,
-  ThreadQuestion,
-  ThreadQuestionAnswer,
-} from "@omnyo/domain";
+import type { ThreadCallback, ThreadQuestion } from "@omnyo/domain";
 import { sdk } from "@/lib/sdk";
-import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useThreadAttention } from "@/hooks/queries/thread-attention";
-import {
-  nativeQuestionSubmissionKey,
-  useNativeQuestionSubmission,
-} from "@/hooks/queries/native-question-submissions";
-import { applyThreadQuestionCommandResult } from "@/hooks/cache-owners/thread-attention-cache-owner";
-import {
-  isCachedThreadRunning,
-  beginResolvedThreadQuestionTransaction,
-} from "@/hooks/cache-owners/thread-answer-cache-owner";
-import { answerInboxQuestions } from "@/lib/inbox-predictions";
-import { predictInboxSnapshot } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
-import { invalidateThreadListQueries } from "@/hooks/cache-owners/mutation-cache-effects";
 import { PendingInteractionShell } from "../pending-interactions/PendingInteractionShell";
 import {
   RouteAnchor,
@@ -32,14 +14,21 @@ import {
 import { getThreadRoutePath } from "@/lib/route-paths";
 import { useSidebarNavigationThreadSelection } from "@/hooks/queries/sidebar-navigation-query";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
+import { useDecisionViewPresentation } from "@/components/thread/decision-view/decision-view-store";
+import { DecisionDrawerBody } from "@/components/thread/decision-view/DecisionView";
+import { ThreadWaitingStatus } from "@/components/thread/decision-view/ThreadWaitingStatus";
+import { nativeDecisionRequest } from "@/components/thread/decision-view/useThreadDecisionRequest";
+import { useNativeQuestionAnswering } from "./native-question-answering";
 
-interface NativeQuestionResolution {
-  id: string;
-  revision: number;
-  answer: ThreadQuestionAnswer | null;
-}
-
-export function NativeThreadAttention({ threadId }: { threadId: string }) {
+export function NativeThreadAttention({
+  threadId,
+  providerName,
+  expandable = false,
+}: {
+  threadId: string;
+  providerName?: string;
+  expandable?: boolean;
+}) {
   const snapshot = useThreadAttention();
 
   if (snapshot.error)
@@ -69,6 +58,8 @@ export function NativeThreadAttention({ threadId }: { threadId: string }) {
         key={threadId}
         threadId={threadId}
         questions={questions}
+        providerName={providerName}
+        expandable={expandable}
       />
       {callback ? <NativeCallback callback={callback} /> : null}
       {incoming.length > 0 ? <WaitingChats callbacks={incoming} /> : null}
@@ -79,104 +70,34 @@ export function NativeThreadAttention({ threadId }: { threadId: string }) {
 function NativeQuestionFlow({
   threadId,
   questions,
+  providerName,
+  expandable,
 }: {
   threadId: string;
   questions: ThreadQuestion[];
+  providerName?: string;
+  expandable: boolean;
 }) {
-  const client = useQueryClient();
-
   const [progressTarget, setProgressTarget] = useState<HTMLDivElement | null>(
     null,
   );
 
-  const mutationKey = nativeQuestionSubmissionKey(threadId, questions);
+  const answering = useNativeQuestionAnswering(threadId, questions);
+  const isCompactViewport = useIsCompactViewport();
 
-  const formQuestions = useMemo(
-    () =>
-      questions.map((question) => ({
-        id: `${question.id}:${question.revision}`,
-        prompt: question.question.prompt,
-        shortLabel:
-          question.question.shortLabel === "Question"
-            ? question.question.prompt
-            : question.question.shortLabel,
-        multiSelect: question.question.multiSelect,
-        allowFreeText: question.question.allowFreeText,
-        additiveNotes: question.question.additiveNotes,
-        optional: question.question.mode === "optional",
-        ...(question.question.context === null
-          ? {}
-          : { context: question.question.context }),
-        options: question.question.options.map((option) => ({
-          value: option.value,
-          label: option.label,
-          recommended: option.recommended,
-          ...(option.description === null
-            ? {}
-            : { description: option.description }),
-          ...(option.preview === null ? {} : { preview: option.preview }),
-        })),
-      })),
-    [questions],
+  const presentation = useDecisionViewPresentation(
+    threadId,
+    questions.length === 0
+      ? null
+      : { key: answering.setKey, optional: answering.allOptional },
   );
 
-  const mutation = useMutation({
-    mutationKey,
-    meta: { showErrorToast: false },
-    mutationFn: (answers: NativeQuestionResolution[]) =>
-      sdk.experimental_attention.command({
-        threadId,
-        command: { action: "answers", answers },
-      }),
-    onMutate: (answers) => {
-      const questionIds = answers.map((entry) => entry.id);
-      const answered = answers.some((entry) => entry.answer !== null);
-
-      const inbox = predictInboxSnapshot(client, (snapshot) =>
-        answerInboxQuestions(
-          snapshot,
-          threadId,
-          questionIds,
-          answered || isCachedThreadRunning(client, threadId),
-        ),
-      );
-
-      const lists = beginResolvedThreadQuestionTransaction(client, {
-        threadId,
-        questionIds,
-        resolution: answered ? "answered" : "skipped",
-      });
-
-      return { inbox, lists };
-    },
-    onError: (error, _answers, context) => {
-      context?.inbox.discard();
-      context?.lists.rollback();
-      invalidateThreadListQueries({ queryClient: client });
-      appToast.error(
-        "Couldn’t send answer",
-        error instanceof Error ? { description: error.message } : undefined,
-      );
-    },
-    onSuccess: (result, _answers, context) => {
-      context?.inbox.settle();
-      applyThreadQuestionCommandResult(client, result);
-    },
-    onSettled: (_result, _error, _answers, context) => context?.lists.release(),
-  });
-
-  const submission = useNativeQuestionSubmission(mutationKey);
-  const busy = submission?.status === "pending";
-  const cause = busy ? null : submission?.error;
-
-  const error = cause
-    ? cause instanceof Error
-      ? cause.message
-      : "Answer could not be sent"
-    : null;
-
   if (questions.length === 0) return null;
-  const setKey = formQuestions.map((question) => question.id).join(",");
+
+  if (expandable && presentation.expanded) return null;
+
+  const setKey = answering.setKey;
+  const formQuestions = answering.formQuestions;
 
   const optionalCount = formQuestions.filter(
     (question) => question.optional,
@@ -191,34 +112,6 @@ function NativeQuestionFlow({
         ? `${count} required`
         : `${count} · ${optionalCount} optional`;
 
-  const resolve = (
-    answers: Record<string, { selected: string[]; freeText?: string }>,
-    confirmation: "success" | "impact-light",
-  ) =>
-    mutation
-      .mutateAsync(
-        questions.map((question) => {
-          const answer = answers[`${question.id}:${question.revision}`];
-
-          return {
-            id: question.id,
-            revision: question.revision,
-            answer:
-              answer &&
-              (answer.selected.length > 0 || answer.freeText !== undefined)
-                ? answer
-                : null,
-          };
-        }),
-      )
-      .then(
-        () => shellHaptic(confirmation),
-        (cause: unknown) => {
-          shellHaptic("error");
-          throw cause;
-        },
-      );
-
   return (
     <PendingInteractionShell
       label="Needs your answer"
@@ -231,25 +124,47 @@ function NativeQuestionFlow({
       }
       headerProgressRef={setProgressTarget}
       expandedByDefault
-      errorMessage={error}
+      errorMessage={answering.error}
       testId="native-question-banner"
       interactionKey={setKey}
+      status={
+        !answering.allOptional && providerName !== undefined ? (
+          <ThreadWaitingStatus
+            providerName={providerName}
+            since={answering.askedAt}
+          />
+        ) : undefined
+      }
+      onExpand={
+        expandable && answering.allOptional && presentation.hosted
+          ? presentation.expand
+          : undefined
+      }
     >
-      {() => (
-        <QuestionForm
-          key={setKey}
-          threadId={threadId}
-          draftKey={`${threadId}:native-questions`}
-          progressTarget={progressTarget}
-          questions={formQuestions}
-          disabled={busy}
-          submissionPending={busy}
-          cancelDisabled={busy}
-          cancelLabel={questions.length > 1 ? "Skip all" : "Skip"}
-          onSubmit={(answers) => resolve(answers, "success")}
-          onCancel={() => resolve({}, "impact-light")}
-        />
-      )}
+      {() =>
+        isCompactViewport ? (
+          <DecisionDrawerBody
+            key={setKey}
+            request={nativeDecisionRequest(answering)}
+            threadId={threadId}
+            providerName={providerName}
+          />
+        ) : (
+          <QuestionForm
+            key={setKey}
+            threadId={threadId}
+            draftKey={answering.draftKey}
+            progressTarget={progressTarget}
+            questions={formQuestions}
+            disabled={answering.busy}
+            submissionPending={answering.busy}
+            cancelDisabled={answering.busy}
+            cancelLabel={answering.cancelLabel}
+            onSubmit={answering.submit}
+            onCancel={answering.cancel}
+          />
+        )
+      }
     </PendingInteractionShell>
   );
 }

@@ -1,13 +1,17 @@
 export const TOOL_DESCRIPTION = `Use this tool only when you are blocked on a decision that is genuinely the user's to make: one you cannot resolve from the request, the code, or sensible defaults.
 
+The owner answers in a Decision view that shows the question, its context and the options, but not the chat. Make every question self-contained:
+- Name things in the question and the option labels. Never refer to "option 2", "1 only", "1 + 3", "the mockup above" or anything else that exists only earlier in the chat.
+- Put what the owner must see to decide in the question's context: a short Markdown summary, a table, a Markdown image or an HTML fragment. It is shown beside the options. Leave it out when the question and option descriptions already say everything; Omnyo then shows your latest message instead.
+- For visual choices, give each option of a single-select question a preview: a Markdown image whose source is an HTTPS URL or an absolute path, such as ![Launchpad layout](/absolute/path/launchpad.png), or a short HTML fragment starting with a tag, such as <h3>Launchpad</h3><ul><li>Open reviews</li></ul>. All previews are shown side by side, each labelled with its option, so the owner can compare them and click one. The panel sanitizes HTML, so use an image for designs that depend on custom CSS. Any other preview is shown as preformatted text that keeps its spacing.
+- Labels are short names of one to five words. Descriptions say what happens if that option is chosen.
+
 Usage notes:
-- Users will always be able to select "Other" to provide custom text input
-- Use multiSelect: true to allow multiple answers to be selected for a question
-- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
+- The owner can always add a note or write their own answer, so never add an "Other" option.
+- Use multiSelect: true to allow multiple answers. Multi-select questions show no previews.
+- If you recommend an option, make it the first option and add "(Recommended)" at the end of its label.
 
 Reserve this for decisions where the user's answer changes what you do next — not for choices with a conventional default or facts you can verify in the codebase yourself. In those cases pick the obvious option, mention it in your response, and proceed.
-
-For visual decisions, put the actual design in each single-select option's preview. Use a Markdown image such as ![Launchpad layout](/absolute/path/launchpad.png) or an HTTPS image URL. For formatted comparisons use a short HTML fragment starting with a tag, such as <h3>Launchpad</h3><ul><li>Open reviews</li></ul>. The panel sanitizes HTML. Use an image for designs that depend on custom CSS. Plain text and code keep their spacing. The preview appears beneath the selected option. Omit it for choices that labels and descriptions explain.
 `;
 
 export const TOO_FEW_OPTIONS_MESSAGE =

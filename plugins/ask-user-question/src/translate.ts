@@ -1,5 +1,6 @@
 import {
   MAX_OPTION_PREVIEW_LENGTH,
+  MAX_QUESTION_CONTEXT_LENGTH,
   type InteractionAnswer,
   type InteractionPayload,
   type InteractionQuestion,
@@ -26,12 +27,12 @@ export function validateToolInput(input: ToolInput): string | null {
 
 export const MAX_INTERACTION_PAYLOAD_BYTES = 60 * 1024;
 
-class PreviewTooLargeError extends Error {
+class QuestionsTooLargeError extends Error {
   constructor(byteLength: number) {
     super(
-      `The questions are too large to display (${byteLength} bytes of option previews, limit ${MAX_INTERACTION_PAYLOAD_BYTES}). Shorten or drop the option previews and call the tool again.`,
+      `The questions are too large to display (${byteLength} bytes including context and option previews, limit ${MAX_INTERACTION_PAYLOAD_BYTES}). Shorten or drop the context and option previews and call the tool again.`,
     );
-    this.name = "PreviewTooLargeError";
+    this.name = "QuestionsTooLargeError";
   }
 }
 
@@ -43,36 +44,48 @@ function optionValue(index: number, optionIndex: number): string {
   return `${questionId(index)}o${optionIndex}`;
 }
 
-function normalizePreview(preview: string | undefined): string | undefined {
-  if (preview === undefined) return undefined;
-  const trimmed = preview.trim();
+function normalizeRichText(
+  text: string | undefined,
+  maxLength: number,
+): string | undefined {
+  if (text === undefined) return undefined;
+  const trimmed = text.trim();
 
   if (trimmed.length === 0) return undefined;
 
-  return trimmed.slice(0, MAX_OPTION_PREVIEW_LENGTH);
+  return trimmed.slice(0, maxLength);
 }
 
+/** The payload is the single source for what opens: the size check and the open command both read it. */
 export function buildInteractionPayload(input: ToolInput): InteractionPayload {
   return {
-    questions: input.questions.map((question, index) => ({
-      id: questionId(index),
-      prompt: question.question,
-      shortLabel: question.header,
-      multiSelect: question.multiSelect,
-      options: question.options.map((option, optionIndex) => {
-        const preview = question.multiSelect
-          ? undefined
-          : normalizePreview(option.preview);
+    questions: input.questions.map((question, index) => {
+      const context = normalizeRichText(
+        question.context,
+        MAX_QUESTION_CONTEXT_LENGTH,
+      );
 
-        return {
-          value: optionValue(index, optionIndex),
-          label: option.label,
-          description: option.description,
-          ...(preview === undefined ? {} : { preview }),
-        };
-      }),
-      allowFreeText: true,
-    })),
+      return {
+        id: questionId(index),
+        prompt: question.question,
+        ...(context === undefined ? {} : { context }),
+        shortLabel: question.header,
+        multiSelect: question.multiSelect,
+        options: question.options.map((option, optionIndex) => {
+          const preview = question.multiSelect
+            ? undefined
+            : normalizeRichText(option.preview, MAX_OPTION_PREVIEW_LENGTH);
+
+          return {
+            value: optionValue(index, optionIndex),
+            label: option.label,
+            description: option.description,
+            ...(preview === undefined ? {} : { preview }),
+          };
+        }),
+        allowFreeText: true,
+      };
+    }),
   };
 }
 
@@ -82,7 +95,7 @@ export function assertInteractionPayloadFits(
   const byteLength = new TextEncoder().encode(JSON.stringify(payload)).length;
 
   if (byteLength > MAX_INTERACTION_PAYLOAD_BYTES) {
-    throw new PreviewTooLargeError(byteLength);
+    throw new QuestionsTooLargeError(byteLength);
   }
 }
 

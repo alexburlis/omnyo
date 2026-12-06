@@ -179,6 +179,7 @@ describe("provider gating", () => {
             properties: {
               question: { minLength: 1, description: expect.any(String) },
               header: { minLength: 1, description: expect.any(String) },
+              context: { maxLength: 4096, description: expect.any(String) },
               multiSelect: { type: "boolean", default: false },
               options: {
                 minItems: 2,
@@ -364,6 +365,105 @@ describe("asking a question", () => {
       });
     },
   );
+
+  it("forwards trimmed context and the previews the size check counted to the open command", async () => {
+    const host = await createHost();
+    host.harness.sdk.stub("experimental_attention.command", () => ({
+      questions: [],
+      callbacks: [],
+      cleared: false,
+      callbackMarker: null,
+      routedToThreadId: null,
+    }));
+
+    await host.harness.callAgentTool(TOOL_NAME, {
+      questions: [
+        {
+          ...questions[0],
+          context: "  | Engine | Ops |\n| --- | --- |\n| Postgres | Server |  ",
+          options: [
+            ...questions[0]!.options,
+            { label: "DuckDB", description: "Analytics.", preview: "   " },
+          ],
+        },
+        {
+          question: "Which extras should ship?",
+          header: "Extras",
+          multiSelect: true,
+          context: "   ",
+          options: [
+            { label: "Metrics", description: "Prometheus.", preview: "up{}" },
+            { label: "Tracing", description: "OTel." },
+          ],
+        },
+      ],
+    });
+
+    expect(
+      host.harness.sdk.callsTo("experimental_attention.command")[0]?.[0],
+    ).toMatchObject({
+      command: {
+        action: "open",
+        questions: [
+          {
+            context: "| Engine | Ops |\n| --- | --- |\n| Postgres | Server |",
+            options: [
+              { preview: "CREATE TABLE users (id uuid primary key);" },
+              { preview: null },
+              { preview: null },
+            ],
+          },
+          { context: null, options: [{ preview: null }, { preview: null }] },
+        ],
+      },
+    });
+  });
+
+  it("rejects context longer than the native question limit", async () => {
+    const host = await createHost();
+    await expect(
+      host.harness.callAgentTool(TOOL_NAME, {
+        questions: [{ ...questions[0], context: "x".repeat(4097) }],
+      }),
+    ).rejects.toThrow(/4096/);
+    expect(host.harness.pendingInteractions).toHaveLength(0);
+  });
+
+  it("counts context in the size check before opening an interaction", async () => {
+    const host = await createHost();
+
+    const ask = (context?: string) =>
+      host.harness.callAgentTool(TOOL_NAME, {
+        questions: Array.from({ length: 4 }, (_unused, index) => ({
+          question: `Question ${index}?`,
+          header: `Q${index}`,
+          ...(context === undefined ? {} : { context }),
+          options: Array.from({ length: 4 }, (_option, optionIndex) => ({
+            label: `Option ${optionIndex}`,
+            description: "Detail.",
+            preview: "x".repeat(3000),
+          })),
+        })),
+      });
+
+    host.harness.sdk.stub("experimental_attention.command", () => ({
+      questions: [],
+      callbacks: [],
+      cleared: false,
+      callbackMarker: null,
+      routedToThreadId: null,
+    }));
+
+    expect(await ask()).not.toMatchObject({ isError: true });
+
+    const result = await ask("y".repeat(4096));
+
+    expect(result).toMatchObject({ isError: true });
+    expect(await resultText(result)).toContain("context and option previews");
+    expect(
+      host.harness.sdk.callsTo("experimental_attention.command"),
+    ).toHaveLength(1);
+  });
 
   it("surfaces a native service failure instead of claiming a question was shown", async () => {
     const host = await createHost();

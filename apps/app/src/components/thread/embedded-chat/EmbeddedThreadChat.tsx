@@ -41,7 +41,6 @@ import {
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
-import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import type { ExecutionPermissionConfig } from "@/components/promptbox/ExecutionControls";
 import { buildExecutionControlsProps } from "@/components/promptbox/composer-execution-controls";
@@ -157,6 +156,7 @@ interface EmbeddedThreadChatHostedFooterProps {
   variant: "hosted-footer";
   footer: ReactNode;
   scrollOverlay?: ReactNode;
+  takeover?: ReactNode;
   surface: ThreadTimelineSurfaceProps;
   composer?: never;
 }
@@ -176,6 +176,7 @@ export function EmbeddedThreadChat(props: EmbeddedThreadChatProps) {
 function EmbeddedThreadChatHostedFooter({
   footer,
   scrollOverlay,
+  takeover,
   surface,
 }: EmbeddedThreadChatHostedFooterProps) {
   const chatWidthClassName = useChatWidthClassName();
@@ -200,6 +201,7 @@ function EmbeddedThreadChatHostedFooter({
           maxWidthClassName={chatWidthClassName}
           footer={footer}
           scrollOverlay={scrollOverlay}
+          takeover={takeover}
         >
           <ThreadTimelineSurface {...surface} unreadDividerAutoScroll={false} />
         </PageShell>
@@ -1108,19 +1110,14 @@ function EmbeddedThreadChatWithComposer({
     surfaceTone === "sidebar" ? "bg-sidebar" : "bg-background";
 
   const pendingInteractionBanner = hasComposerBlockingPendingInteraction ? (
-    <>
-      <ThreadPendingInteractionBanners
-        interactions={composerBlockingPendingInteractions}
-        threadId={threadId}
-      />
-      <ThreadWaitingLine
-        providerName={
-          executionProviders.find((provider) => provider.id === providerId)
-            ?.displayName ?? providerId
-        }
-        interactions={composerBlockingPendingInteractions}
-      />
-    </>
+    <ThreadPendingInteractionBanners
+      interactions={composerBlockingPendingInteractions}
+      threadId={threadId}
+      providerName={
+        executionProviders.find((provider) => provider.id === providerId)
+          ?.displayName ?? providerId
+      }
+    />
   ) : null;
 
   const footer = (

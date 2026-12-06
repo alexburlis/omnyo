@@ -2,7 +2,7 @@ Needs You combines questions and sidebar attention highlights in one Omnyo plugi
 
 ## Questions
 
-Agents on providers without a native question tool open questions in Omnyo's native panel. Required answers block the dependent action; optional questions let the agent continue with a reversible default. A question supports two to four choices, multiple selections, free text and option previews.
+Agents on providers without a native question tool open native Omnyo questions. A blocking question takes over the chat pane as the Decision view, which shows the question and what it refers to without the chat; optional questions appear above the composer and can expand into it. Required answers block the dependent action; optional questions let the agent continue with a reversible default. A question supports two to four choices, multiple selections, a note or free-text answer, context the owner needs to decide, and option previews shown side by side.
 
 The tool returns immediately. Questions stay open until answered, skipped or withdrawn. Answers enter Omnyo's durable message queue once and steer the existing task. Skip supplies no answer or approval. Questions from a child chat go to its parent or launching chat. Older question cards retain their renderer until they drain.
 

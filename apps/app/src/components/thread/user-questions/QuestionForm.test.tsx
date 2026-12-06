@@ -4,10 +4,23 @@ import {
   cleanup,
   fireEvent,
   render as renderReact,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
-import { QuestionForm } from "@/components/ui/question-form";
+import {
+  QuestionForm,
+  QuestionPreview,
+  useAppQuestionFormController,
+} from "@/components/ui/question-form";
+import {
+  QuestionFormActions,
+  QuestionFormFrame,
+  QuestionNoteField,
+  QuestionOptionCards,
+  QuestionOptionCompare,
+  QuestionStepper,
+} from "@omnyo/shared-ui/question-form";
 import type {
   Question,
   QuestionAnswer,
@@ -27,7 +40,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemConfig: () => ({
     data: {
       generalSettings: { ...defaultAppSettings },
-      keybindings: [1, 2, 3].map((digit) => ({
+      keybindings: [1, 2, 3, 4].map((digit) => ({
         command: `question.select.${digit}`,
         desktopOnly: false,
         shortcut: {
@@ -164,20 +177,16 @@ describe("answering a single-select question", () => {
     };
 
     const slot = render({ questions: [question] }, { submit });
+    const content = await slot.findByText("Here is the complete draft.");
 
-    const content = slot.getByText(
-      "Hi Alex, Here is the complete draft. Best, Sam",
-    );
-
-    expect(content.textContent).toBe(context);
     expect(slot.getByText("Embedded, zero setup.")).toBeTruthy();
     fireEvent.click(getButtonByText(slot, "Postgres"));
     fireEvent.click(getButtonByText(slot, "SQLite"));
-    expect(content.textContent).toBe(context);
+    expect(slot.getByText("Here is the complete draft.")).toBe(content);
     expect(getButtonByText(slot, "SQLite").getAttribute("aria-checked")).toBe(
       "true",
     );
-    fireEvent.click(getButtonByText(slot, "Add a note or your own answer"));
+    expect(slot.queryByText("Add a note or your own answer")).toBeNull();
     fireEvent.change(slot.getByLabelText("Database answer"), {
       target: { value: "Please shorten the second paragraph." },
     });
@@ -253,7 +262,6 @@ describe("answering a single-select question", () => {
 
     try {
       const slot = render(singleSelect, { draftKey });
-      fireEvent.click(getButtonByText(slot, "Other…"));
       fireEvent.change(slot.getByLabelText("Database answer"), {
         target: { value: "Keep this answer" },
       });
@@ -393,23 +401,51 @@ describe("answering a single-select question", () => {
     expect(slot.queryByText(preview)).toBeNull();
   });
 
-  it("makes 'Other' and a real option mutually exclusive", () => {
+  it("replaces the chosen option with typed text and clears the text when an option is chosen again", async () => {
     const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
-      async () => undefined,
+      async () => {
+        throw new Error("retry");
+      },
     );
 
     const slot = render(singleSelect, { submit });
 
+    expect(slot.queryByText("Other…")).toBeNull();
     fireEvent.click(getButtonByText(slot, "Postgres"));
-    fireEvent.click(getButtonByText(slot, "Other…"));
     const textarea = slot.getByLabelText("Database answer");
     fireEvent.change(textarea, { target: { value: "DuckDB" } });
-    fireEvent.click(getButtonByText(slot, "Submit answer"));
-
-    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getButtonByText(slot, "Postgres").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    await act(async () => {
+      fireEvent.click(getButtonByText(slot, "Submit answer"));
+    });
     expect(submit.mock.calls[0]?.[0]).toEqual({
       answers: { q0: { selected: [], freeText: "DuckDB" } },
     } satisfies InteractionResponse);
+
+    fireEvent.click(getButtonByText(slot, "SQLite"));
+    expect(textarea).toHaveProperty("value", "");
+    await act(async () => {
+      fireEvent.click(getButtonByText(slot, "Submit answer"));
+    });
+    expect(submit.mock.calls[1]?.[0]).toEqual({
+      answers: { q0: { selected: ["q0o1"] } },
+    } satisfies InteractionResponse);
+  });
+
+  it("focuses the always-visible note with the number after the last option", () => {
+    const slot = render(singleSelect);
+    const textarea = slot.getByLabelText("Database answer");
+
+    expect(textarea.getAttribute("placeholder")).toBe(
+      "Or type your own answer…",
+    );
+    fireEvent.keyDown(document.body, { key: "3" });
+    expect(document.activeElement).toBe(textarea);
+    expect(getButtonByText(slot, "Postgres").getAttribute("aria-checked")).toBe(
+      "false",
+    );
   });
 
   it("selects an option with its number-key shortcut", () => {
@@ -430,7 +466,6 @@ describe("answering a single-select question", () => {
 
   it("ignores number keys typed into the free-text box", () => {
     const slot = render(singleSelect);
-    fireEvent.click(getButtonByText(slot, "Other…"));
     const textarea = slot.getByLabelText("Database answer");
 
     fireEvent.keyDown(textarea, { key: "1" });
@@ -442,7 +477,7 @@ describe("answering a single-select question", () => {
 });
 
 describe("additive notes", () => {
-  it("keeps the note as a separate toggle that never replaces the chosen option", async () => {
+  it("adds the note to the chosen option without replacing it", async () => {
     const submit = vi.fn(async () => {});
 
     const slot = render(
@@ -458,26 +493,43 @@ describe("additive notes", () => {
     );
 
     fireEvent.click(getButtonByText(slot, "SQLite"));
-    const note = getButtonByText(slot, "Add a note or your own answer");
-    expect(note.getAttribute("aria-pressed")).toBe("false");
+    expect(slot.queryByText("Add a note or your own answer")).toBeNull();
+    expect(slot.queryByText("Remove note")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "3" });
+    const note = slot.getByRole("textbox", { name: "Database answer" });
+    expect(document.activeElement).toBe(note);
 
-    fireEvent.click(note);
+    fireEvent.change(note, { target: { value: "Keep it local" } });
     expect(getButtonByText(slot, "SQLite").getAttribute("aria-checked")).toBe(
       "true",
     );
-    expect(
-      getButtonByText(slot, "Remove note").getAttribute("aria-pressed"),
-    ).toBe("true");
-
-    fireEvent.change(slot.getByRole("textbox", { name: "Database answer" }), {
-      target: { value: "Keep it local" },
-    });
     await act(async () => {
       fireEvent.click(getButtonByText(slot, "Submit answer"));
     });
 
     expect(submit).toHaveBeenCalledWith({
       answers: { q0: { selected: ["q0o1"], freeText: "Keep it local" } },
+    });
+  });
+
+  it("submits the option alone once the note is cleared", async () => {
+    const submit = vi.fn(async () => {});
+
+    const slot = render(
+      { questions: [{ ...singleSelect.questions[0]!, additiveNotes: true }] },
+      { submit },
+    );
+
+    fireEvent.click(getButtonByText(slot, "SQLite"));
+    const note = slot.getByRole("textbox", { name: "Database answer" });
+    fireEvent.change(note, { target: { value: "Draft" } });
+    fireEvent.change(note, { target: { value: "  " } });
+    await act(async () => {
+      fireEvent.click(getButtonByText(slot, "Submit answer"));
+    });
+
+    expect(submit).toHaveBeenCalledWith({
+      answers: { q0: { selected: ["q0o1"] } },
     });
   });
 });
@@ -576,7 +628,6 @@ describe("multi-select and multi-question flows", () => {
           fireEvent.click(getButtonByText(slot, "Metrics"));
           fireEvent.keyDown(document.body, { key: "2" });
         } else {
-          fireEvent.click(getButtonByText(slot, "Other…"));
           fireEvent.change(slot.getByLabelText("Extras answer"), {
             target: { value: "A custom answer" },
           });
@@ -605,7 +656,6 @@ describe("multi-select and multi-question flows", () => {
       fireEvent.click(getButtonByText(slot, "Metrics"));
       fireEvent.click(getButtonByText(slot, "Tracing"));
       fireEvent.click(getButtonByText(slot, "Next"));
-      fireEvent.click(getButtonByText(slot, "Other…"));
       fireEvent.change(slot.getByLabelText("Database answer"), {
         target: { value: "  DuckDB\nwith extensions  " },
       });
@@ -783,7 +833,6 @@ describe("question answer dictation", () => {
   it("appends a transcript to the latest edited answer without submitting", () => {
     const submit = vi.fn(async () => undefined);
     const slot = render(singleSelect, { submit });
-    fireEvent.click(getButtonByText(slot, "Other…"));
     const input = slot.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Initial" } });
     const recording = vi.mocked(useVoiceInput).mock.calls.at(-1)?.[0];
@@ -798,16 +847,24 @@ describe("question answer dictation", () => {
     });
   });
 
-  it("ignores late transcripts after the custom answer is closed", () => {
-    const slot = render(singleSelect);
-    fireEvent.click(getButtonByText(slot, "Other…"));
+  it("ignores late transcripts after moving to another question", () => {
+    const first = singleSelect.questions[0]!;
+
+    const slot = render({
+      questions: [
+        first,
+        { ...first, id: "q1", prompt: "Which cache?", shortLabel: "Cache" },
+      ],
+    });
+
     fireEvent.change(slot.getByRole("textbox"), {
       target: { value: "Keep this" },
     });
     const recording = vi.mocked(useVoiceInput).mock.calls.at(-1)?.[0];
-    fireEvent.click(getButtonByText(slot, "Postgres"));
-    fireEvent.click(getButtonByText(slot, "Other…"));
+    fireEvent.click(getButtonByText(slot, "Next"));
     act(() => recording?.onTranscript("discard this"));
+    expect(slot.getByRole("textbox")).toHaveProperty("value", "");
+    fireEvent.click(getButtonByText(slot, "Back"));
     expect(slot.getByRole("textbox")).toHaveProperty("value", "Keep this");
   });
 
@@ -825,7 +882,6 @@ describe("question answer dictation", () => {
     });
     const submit = vi.fn(async () => undefined);
     const slot = render(singleSelect, { submit });
-    fireEvent.click(getButtonByText(slot, "Other…"));
     const input = slot.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Typed answer" } });
     expect(getButtonByText(slot, "Submit answer").disabled).toBe(true);
@@ -833,5 +889,206 @@ describe("question answer dictation", () => {
     expect(submit).not.toHaveBeenCalled();
     fireEvent.click(slot.getByRole("button", { name: "Cancel transcription" }));
     expect(idle.cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("sending", () => {
+  it("keeps the answer visible and disabled while it is sent", async () => {
+    let finish: () => void = () => {};
+
+    const submit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    const slot = render(singleSelect, { submit });
+    fireEvent.click(getButtonByText(slot, "SQLite"));
+    fireEvent.change(slot.getByLabelText("Database answer"), {
+      target: { value: "Keep it" },
+    });
+    fireEvent.click(getButtonByText(slot, "Submit answer"));
+
+    expect(slot.getByRole("status").textContent).toContain("Sending answer…");
+    expect(slot.getByLabelText("Database answer")).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(slot.getByLabelText("Database answer")).toHaveProperty(
+      "value",
+      "Keep it",
+    );
+    expect(getButtonByText(slot, "Postgres").disabled).toBe(true);
+    expect(getButtonByText(slot, "Submit answer").disabled).toBe(true);
+    expect(getButtonByText(slot, "Cancel").disabled).toBe(true);
+    await act(async () => finish());
+    expect(slot.queryByRole("status")).toBeNull();
+    expect(submit).toHaveBeenCalledOnce();
+  });
+});
+
+const comparePayload: InteractionPayload = {
+  questions: [
+    {
+      id: "layout",
+      prompt: "Which layout?",
+      shortLabel: "Layout",
+      multiSelect: false,
+      allowFreeText: true,
+      options: [
+        {
+          value: "grid",
+          label: "Grid",
+          description: "Cards in rows.",
+          preview: "GRID PREVIEW",
+          recommended: true,
+        },
+        { value: "list", label: "List", preview: "LIST PREVIEW" },
+        { value: "none", label: "Leave it" },
+      ],
+    },
+    {
+      id: "timing",
+      prompt: "When should it ship?",
+      shortLabel: "Timing",
+      multiSelect: false,
+      allowFreeText: true,
+      options: [{ value: "now", label: "Now" }],
+    },
+  ],
+};
+
+function ComposedDecision({
+  submit,
+}: {
+  submit: (answers: Record<string, QuestionAnswer>) => Promise<void>;
+}) {
+  const { controller } = useAppQuestionFormController({
+    questions: comparePayload.questions,
+    disabled: false,
+    cancelDisabled: false,
+    onSubmit: submit,
+    onCancel: () => {},
+  });
+
+  if (!controller) return null;
+
+  return (
+    <QuestionFormFrame controller={controller}>
+      <QuestionStepper controller={controller} variant="pills" />
+      <section aria-label="Context">
+        <QuestionOptionCompare
+          controller={controller}
+          renderPreview={(preview) => <QuestionPreview preview={preview} />}
+        />
+      </section>
+      <section aria-label="Answer">
+        <QuestionOptionCards controller={controller} size="comfortable" />
+        <QuestionNoteField controller={controller} size="comfortable" />
+        <QuestionFormActions
+          controller={controller}
+          size="comfortable"
+          cancelLabel="Skip all"
+        />
+      </section>
+    </QuestionFormFrame>
+  );
+}
+
+describe("composing the parts around one controller", () => {
+  function renderComposed() {
+    const submit = vi.fn(async () => {});
+
+    const slot = renderReact(
+      <TooltipProvider>
+        <AppCommandProvider>
+          <ThreadQuestionFormHost>
+            <ComposedDecision submit={submit} />
+          </ThreadQuestionFormHost>
+        </AppCommandProvider>
+      </TooltipProvider>,
+    );
+
+    return {
+      slot,
+      submit,
+      context: within(slot.getByRole("region", { name: "Context" })),
+      answer: within(slot.getByRole("region", { name: "Answer" })),
+    };
+  }
+
+  it("keeps the compare grid and the option cards on one selection", () => {
+    const { slot, context, answer } = renderComposed();
+
+    const previews = context.getByRole("radiogroup", {
+      name: "Option previews",
+    });
+
+    expect(within(previews).getAllByRole("radio")).toHaveLength(3);
+    expect(context.getByText("GRID PREVIEW")).toBeTruthy();
+    expect(context.getByText("No preview")).toBeTruthy();
+    expect(answer.queryByText("GRID PREVIEW")).toBeNull();
+
+    fireEvent.click(context.getByRole("radio", { name: "List" }));
+    expect(
+      answer.getByRole("radio", { name: "List" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(slot.getByText("1 of 2")).toBeTruthy();
+
+    fireEvent.click(answer.getByRole("radio", { name: "Grid, recommended" }));
+    expect(
+      context
+        .getByRole("radio", { name: "Grid, recommended" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      context.getByRole("radio", { name: "List" }).getAttribute("aria-checked"),
+    ).toBe("false");
+  });
+
+  it("shares answers, steps and the note between parts and submits them together", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { slot, submit, context, answer } = renderComposed();
+      const listCard = context.getByRole("radio", { name: "List" });
+
+      fireEvent.keyDown(listCard, { key: " " });
+      expect(listCard.getAttribute("aria-checked")).toBe("true");
+      act(() => vi.advanceTimersByTime(1000));
+      expect(slot.getByText("1 of 2")).toBeTruthy();
+
+      fireEvent.keyDown(document.body, { key: "4" });
+      const note = answer.getByLabelText("Layout answer");
+      expect(document.activeElement).toBe(note);
+      fireEvent.change(note, { target: { value: "Only on wide panes" } });
+      expect(
+        answer
+          .getByRole("radio", { name: "List" })
+          .getAttribute("aria-checked"),
+      ).toBe("false");
+
+      fireEvent.click(answer.getByRole("button", { name: "Next" }));
+      expect(slot.getByText("2 of 2")).toBeTruthy();
+      expect(
+        slot.getByRole("button", { name: "Layout Only on wide panes" }),
+      ).toBeTruthy();
+      expect(
+        context.queryByRole("radiogroup", { name: "Option previews" }),
+      ).toBeNull();
+      fireEvent.click(answer.getByRole("radio", { name: "Now" }));
+      await act(async () => {
+        fireEvent.click(
+          answer.getByRole("button", { name: "Submit 2 answers" }),
+        );
+      });
+      expect(submit).toHaveBeenCalledExactlyOnceWith({
+        layout: { selected: [], freeText: "Only on wide panes" },
+        timing: { selected: ["now"] },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

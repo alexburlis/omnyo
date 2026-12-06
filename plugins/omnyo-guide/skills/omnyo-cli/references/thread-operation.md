@@ -119,6 +119,9 @@ Provider-native questions continue to use `omnyo thread interactions`; Claude
 Code asks that way only in plan mode or when the ask-user-question plugin is
 disabled.
 
+Questions open in a Decision view without the chat, so make them self-contained
+and put what the owner must see in `context` or an option `preview`.
+
 A child chat (spawned with a parent, not a fork or handoff) never asks the owner
 while its parent is live. Opening a question there, through AskUserQuestion or
 `omnyo question command --self`, stores no question and shows no Needs you;

@@ -74,8 +74,13 @@ import {
   type ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import {
+  resetDecisionViewStoreForTests,
+  useRegisterDecisionViewHost,
+} from "@/components/thread/decision-view/decision-view-store";
 
 const mocks = vi.hoisted(() => ({
+  pendingInteractionBanners: vi.fn(),
   cancelThreadPlanMutate: vi.fn(),
   createQueuedMessageMutateAsync: vi.fn(),
   createThreadMutateAsync: vi.fn(),
@@ -603,9 +608,14 @@ vi.mock("@/components/promptbox/banner/ThreadWorkflowCard", () => {
 vi.mock(
   "@/components/thread/pending-interactions/ThreadPendingInteractionBanner",
   () => ({
-    ThreadPendingInteractionBanners: () => (
-      <div data-testid="composer-stack-item">Pending interaction</div>
-    ),
+    ThreadPendingInteractionBanners: (props: {
+      interactions: readonly PendingInteraction[];
+      providerName?: string;
+    }) => {
+      mocks.pendingInteractionBanners(props);
+
+      return <div data-testid="composer-stack-item">Pending interaction</div>;
+    },
   }),
 );
 
@@ -1014,7 +1024,82 @@ afterEach(() => {
     .querySelectorAll("[data-sent-message-editor-test-host]")
     .forEach((element) => element.remove());
   resetPluginSlotStoreForTest();
+  resetDecisionViewStoreForTests();
   vi.clearAllMocks();
+});
+
+function DecisionViewHost({ threadId }: { threadId: string }) {
+  useRegisterDecisionViewHost(threadId, true);
+
+  return null;
+}
+
+function renderHostedPromptArea(options: RenderPromptAreaOptions = {}) {
+  return renderWithProviders(
+    <>
+      <DecisionViewHost threadId={options.thread?.id ?? "thr_1"} />
+      {buildPromptAreaElement(options)}
+    </>,
+    { queryClient: testQueryClient },
+  );
+}
+
+describe("Decision view hosting", () => {
+  it("keeps one minimized line in the composer when the Decision view owns a blocking question", () => {
+    renderHostedPromptArea({ pendingInteractions: [makePendingInteraction()] });
+
+    const bar = screen.getByRole("region", { name: "Needs your answer" });
+
+    expect(within(bar).getByText("Continue?")).toBeTruthy();
+    expect(bar.textContent).toContain("Codex is waiting");
+    expect(within(bar).getByRole("button", { name: "Answer" })).toBeTruthy();
+    expect(screen.queryByText("Pending interaction")).toBeNull();
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
+  });
+
+  it("leaves an approval inline even when the Decision view could host a question", () => {
+    const approval: PendingInteraction = {
+      id: "interaction-approval",
+      threadId: "thr_1",
+      turnId: "turn-1",
+      providerId: "codex",
+      providerThreadId: "provider-thread-1",
+      providerRequestId: "provider-request-approval",
+      status: "pending",
+      statusReason: null,
+      createdAt: 1,
+      resolvedAt: null,
+      resolution: null,
+      payload: {
+        kind: "approval",
+        subject: {
+          kind: "command",
+          itemId: "item-1",
+          command: "git push",
+          cwd: "/repo",
+          actions: [],
+          sessionGrant: null,
+        },
+        reason: null,
+        availableDecisions: ["allow_once", "deny"],
+      },
+    };
+
+    renderHostedPromptArea({
+      pendingInteractions: [
+        approval,
+        { ...makePendingInteraction(), createdAt: 2 },
+      ],
+    });
+
+    expect(
+      screen.queryByRole("region", { name: "Needs your answer" }),
+    ).toBeNull();
+    expect(screen.getByText("Pending interaction")).toBeTruthy();
+    expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
+      expect.objectContaining({ providerName: "Codex" }),
+    );
+  });
 });
 
 it("shows incoming waiting chats without a question or outgoing wait", () => {
@@ -2370,7 +2455,7 @@ describe("ThreadDetailPromptArea", () => {
     expect(screen.queryByText(/is waiting for you/u)).toBeNull();
   });
 
-  it("keeps plugin banners mounted while pending interaction suspends editor regions", () => {
+  it("suspends plugin editor regions and gives the waiting status to the pending request", () => {
     setPluginSlotRegistrations(
       "pending-plugin",
       makePluginRegistrationSet({
@@ -2407,10 +2492,10 @@ describe("ThreadDetailPromptArea", () => {
 
     renderPromptArea({ pendingInteractions: [makePendingInteraction()] });
 
-    expect(screen.getByText("Persistent plugin banner")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain(
-      "Codex is waiting for you",
+    expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
+      expect.objectContaining({ providerName: "Codex" }),
     );
+    expect(screen.queryByText(/is waiting for you/u)).toBeNull();
     expect(screen.queryByRole("button", { name: "Editor action" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt actions" })).toBeNull();
     expect(document.querySelector(".pending-rule")).toBeNull();

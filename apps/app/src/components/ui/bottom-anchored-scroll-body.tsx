@@ -36,6 +36,7 @@ interface BottomAnchoredScrollBodyProps {
   children: ReactNode;
   footer: ReactNode;
   scrollOverlay?: ReactNode;
+  takeover?: ReactNode;
   scrollAreaClassName?: string;
   contentClassName?: string;
   maxWidthClassName: string;
@@ -222,6 +223,7 @@ export function BottomAnchoredScrollBody({
   maxWidthClassName,
   footer,
   scrollOverlay,
+  takeover,
   children,
   animateFollowLatest = false,
 }: BottomAnchoredScrollBodyProps) {
@@ -795,6 +797,14 @@ export function BottomAnchoredScrollBody({
             className="pointer-events-none z-30 col-start-1 row-start-1 flex min-h-0 min-w-0 items-center justify-end px-3 py-3"
           >
             <div className="pointer-events-auto">{scrollOverlay}</div>
+          </div>
+        ) : null}
+        {takeover ? (
+          <div
+            data-scroll-takeover=""
+            className="relative z-40 col-start-1 row-start-1 min-h-0 min-w-0 empty:hidden"
+          >
+            {takeover}
           </div>
         ) : null}
       </div>

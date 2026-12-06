@@ -95,7 +95,10 @@ import {
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
-import { ThreadWaitingLine } from "./ThreadWaitingLine";
+import { useDecisionViewPresentation } from "@/components/thread/decision-view/decision-view-store";
+import { DecisionMinimizedBar } from "@/components/thread/decision-view/DecisionMinimizedBar";
+import { useReadOnlyViewerPermission } from "@/components/thread/decision-view/use-read-only-viewer-permission";
+import { useThreadDecisionSummary } from "@/components/thread/decision-view/useThreadDecisionRequest";
 import { useThreadAttention } from "@/hooks/queries/thread-attention";
 import {
   type PluginComposerHost,
@@ -170,8 +173,6 @@ import { promptHistoryEntriesToDrafts } from "@/lib/prompt-history";
 import { usePromptHistoryEnabled } from "@/hooks/usePromptHistoryEnabled";
 import { getThreadRoutePath } from "@/lib/route-paths";
 import { ContinueInOwnChatBar } from "@/components/sharing/ContinueInOwnChatBar";
-import { useResourceVisibility } from "@/lib/sharing";
-import { useTeamMe } from "@/lib/team";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import {
   buildThreadHandoffCreateRequest,
@@ -337,20 +338,10 @@ export function ThreadDetailPromptArea({
   thread,
   working,
 }: ThreadDetailPromptAreaProps) {
-  const teamMe = useTeamMe().data;
-
-  const visibilityQuery = useResourceVisibility("thread", thread.id, {
-    enabled: Boolean(teamMe?.hasTeam),
-  });
-
-  const sharedPermission = visibilityQuery.data?.effectivePermission ?? null;
-
-  const readOnlyViewerPermission =
-    Boolean(teamMe?.hasTeam) &&
-    thread.deletedAt === null &&
-    (sharedPermission === "view" || sharedPermission === "comment")
-      ? sharedPermission
-      : null;
+  const readOnlyViewerPermission = useReadOnlyViewerPermission(
+    thread.id,
+    thread.deletedAt !== null,
+  );
 
   const nativeAttention = useThreadAttention();
 
@@ -914,6 +905,23 @@ export function ThreadDetailPromptArea({
 
   const shouldHideComposer =
     environmentGoneStatus !== null || thread.archivedAt !== null;
+
+  const providerName =
+    providers.find((provider) => provider.id === thread.providerId)
+      ?.displayName ?? thread.providerId;
+
+  const decisionSummary = useThreadDecisionSummary(thread.id, {
+    includeOptional: false,
+    pendingInteractions,
+    enabled: !shouldHideComposer && readOnlyViewerPermission === null,
+  });
+
+  const decisionPresentation = useDecisionViewPresentation(
+    thread.id,
+    decisionSummary,
+  );
+
+  const hostedDecision = decisionPresentation.hosted ? decisionSummary : null;
 
   const {
     processingQueuedMessage: displayedProcessingQueuedMessage,
@@ -2436,35 +2444,70 @@ export function ThreadDetailPromptArea({
   const showsPendingInteraction =
     (hasPendingInteraction || hasRequiredNativeQuestion) && !shouldHideComposer;
 
+  const hostedDecisionKey = hostedDecision?.key ?? null;
+  const hostedDecisionPrompt = hostedDecision?.prompt ?? "";
+  const hostedDecisionAskedAt = hostedDecision?.askedAt ?? 0;
+  const hostedInteractionId = hostedDecision?.interactionId ?? null;
+  const expandDecision = decisionPresentation.expand;
+
   const pendingInteractionNode = useMemo(() => {
     if (!showsPendingInteraction) return null;
+
+    if (hostedDecisionKey !== null) {
+      const otherBlockingInteractions = blockingPendingInteractions.filter(
+        (interaction) => interaction.id !== hostedInteractionId,
+      );
+
+      return (
+        <>
+          <DecisionMinimizedBar
+            key={hostedDecisionKey}
+            threadId={thread.id}
+            prompt={hostedDecisionPrompt}
+            providerName={providerName}
+            askedAt={hostedDecisionAskedAt}
+            onAnswer={expandDecision}
+          />
+          {otherBlockingInteractions.length > 0 ? (
+            <ThreadPendingInteractionBanners
+              interactions={otherBlockingInteractions}
+              threadId={thread.id}
+            />
+          ) : null}
+        </>
+      );
+    }
 
     return (
       <>
         <ThreadPendingInteractionBanners
           interactions={blockingPendingInteractions}
           threadId={thread.id}
+          providerName={providerName}
         />
         {hasRequiredNativeQuestion ? (
-          <NativeThreadAttention threadId={thread.id} />
+          <NativeThreadAttention
+            threadId={thread.id}
+            providerName={
+              blockingPendingInteractions.length === 0
+                ? providerName
+                : undefined
+            }
+          />
         ) : null}
-        <ThreadWaitingLine
-          providerName={
-            providers.find((provider) => provider.id === thread.providerId)
-              ?.displayName ?? thread.providerId
-          }
-          interactions={blockingPendingInteractions}
-          hasRequiredNativeQuestion={hasRequiredNativeQuestion}
-        />
       </>
     );
   }, [
-    hasRequiredNativeQuestion,
     blockingPendingInteractions,
+    expandDecision,
+    hasRequiredNativeQuestion,
+    hostedDecisionAskedAt,
+    hostedDecisionKey,
+    hostedDecisionPrompt,
+    hostedInteractionId,
+    providerName,
     showsPendingInteraction,
-    providers,
     thread.id,
-    thread.providerId,
   ]);
 
   const pinnedPendingInteractionNode =
@@ -2525,7 +2568,14 @@ export function ThreadDetailPromptArea({
             {hasNativeAttention &&
             !hasRequiredNativeQuestion &&
             !shouldHideComposer ? (
-              <NativeThreadAttention threadId={thread.id} />
+              <NativeThreadAttention
+                threadId={thread.id}
+                expandable={
+                  decisionPresentation.hosted &&
+                  !hasPendingInteraction &&
+                  readOnlyViewerPermission === null
+                }
+              />
             ) : null}
             {ownerRecovery}
             <ThreadInboxReason

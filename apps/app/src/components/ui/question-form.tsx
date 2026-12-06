@@ -1,40 +1,54 @@
-import "./compact-question-form.css";
 import { useRef, useState } from "react";
 import { MarkdownPreview } from "./markdown-preview";
 import { buildMarkdownMessageLinkRouting } from "./markdown-link-routing";
 import { flushSync } from "react-dom";
 import {
   QuestionForm as SharedQuestionForm,
+  useQuestionFormController,
+  type QuestionFormController,
+  type QuestionFormControllerOptions,
   type QuestionFormProps,
 } from "@omnyo/shared-ui/question-form";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useBottomAnchoredScroll } from "./bottom-anchored-scroll-body.js";
 
-function pulseSelection(): void {
-  shellHaptic("selection");
-}
+type QuestionPendingAction = "submit" | "cancel";
 
-export function QuestionForm({
-  threadId,
-  submissionPending = false,
-  onSubmit,
-  onCancel,
-  ...props
-}: Omit<QuestionFormProps, "onSelectionChange"> & {
+type AppQuestionFormOptions = QuestionFormControllerOptions & {
   threadId?: string;
   submissionPending?: boolean;
-}) {
-  const [pendingAction, setPendingAction] = useState<
-    "submit" | "cancel" | null
-  >(null);
+};
+
+const RICH_PREVIEW_PATTERN =
+  /!\[[^\]]*\]\(|^\s*<[a-z][\w-]*(?:\s|\/?>)|^\s*(?:```|~~~)/iu;
+
+function isRichPreview(preview: string): boolean {
+  return RICH_PREVIEW_PATTERN.test(preview);
+}
+
+function useAppQuestionFormOptions({
+  threadId: _threadId,
+  submissionPending = false,
+  disabled,
+  cancelDisabled,
+  onSelectionChange,
+  onSubmit,
+  onCancel,
+  ...options
+}: AppQuestionFormOptions): {
+  options: QuestionFormControllerOptions;
+  pendingAction: QuestionPendingAction | null;
+} {
+  const [pendingAction, setPendingAction] =
+    useState<QuestionPendingAction | null>(null);
 
   const bottomAnchor = useBottomAnchoredScroll();
   const inFlight = useRef<Promise<void> | null>(null);
   const pending = submissionPending || pendingAction !== null;
 
   const run = (
-    action: "submit" | "cancel",
+    action: QuestionPendingAction,
     command: () => void | Promise<void>,
   ) => {
     if (inFlight.current) return inFlight.current;
@@ -55,36 +69,127 @@ export function QuestionForm({
     });
   };
 
+  return {
+    options: {
+      ...options,
+      disabled: disabled || pending,
+      cancelDisabled: cancelDisabled || pending,
+      onSelectionChange: () => {
+        shellHaptic("selection");
+        onSelectionChange?.();
+      },
+      onSubmit: (answers) => run("submit", () => onSubmit(answers)),
+      onCancel: () => run("cancel", onCancel),
+    },
+    pendingAction: pendingAction ?? (submissionPending ? "submit" : null),
+  };
+}
+
+/** The controller with the app's send lifecycle: one request at a time, a selection haptic and a return to the latest message. */
+export function useAppQuestionFormController(options: AppQuestionFormOptions): {
+  controller: QuestionFormController | null;
+  pendingAction: QuestionPendingAction | null;
+} {
+  const { options: controllerOptions, pendingAction } =
+    useAppQuestionFormOptions(options);
+
+  return {
+    controller: useQuestionFormController(controllerOptions),
+    pendingAction,
+  };
+}
+
+/** The status shown in `QuestionFormActions` while an answer is being sent or cancelled. */
+export function QuestionPendingStatus({
+  action,
+}: {
+  action: QuestionPendingAction;
+}) {
   return (
     <>
-      {pending ? (
-        <div
-          role="status"
-          className="flex items-center gap-2 py-2 text-xs text-muted-foreground"
-        >
-          <Icon name="Spinner" className="size-3 animate-spin" />
-          {pendingAction === "cancel" ? "Cancelling…" : "Sending answer…"}
-        </div>
-      ) : null}
-      <div hidden={pending} data-compact-questions="">
-        <SharedQuestionForm
-          {...props}
-          renderRichPreview={(preview) =>
-            /!\[[^\]]*\]\(|^\s*<[a-z][\w-]*(?:\s|\/?>)/iu.test(preview) ? (
-              <MarkdownPreview
-                allowHtml
-                content={preview}
-                linkRouting={buildMarkdownMessageLinkRouting({ threadId })}
-              />
-            ) : null
-          }
-          onSelectionChange={pulseSelection}
-          disabled={props.disabled || pending}
-          cancelDisabled={props.cancelDisabled || pending}
-          onSubmit={(answers) => run("submit", () => onSubmit(answers))}
-          onCancel={() => run("cancel", onCancel)}
-        />
-      </div>
+      <Icon name="Spinner" className="size-3 shrink-0 animate-spin" />
+      {action === "cancel" ? "Cancelling…" : "Sending answer…"}
     </>
+  );
+}
+
+/** Agent-supplied Markdown or HTML, through the same sanitizer as chat messages. */
+export function QuestionMarkdown({
+  content,
+  threadId,
+}: {
+  content: string;
+  threadId?: string;
+}) {
+  return (
+    <MarkdownPreview
+      allowHtml
+      content={content}
+      linkRouting={buildMarkdownMessageLinkRouting({ threadId })}
+    />
+  );
+}
+
+/** An option preview: images and HTML render as Markdown, anything else keeps its spacing. */
+export function QuestionPreview({
+  preview,
+  threadId,
+}: {
+  preview: string;
+  threadId?: string;
+}) {
+  if (isRichPreview(preview))
+    return <QuestionMarkdown content={preview} threadId={threadId} />;
+
+  return (
+    <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-(--material-line) bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground">
+      {preview}
+    </pre>
+  );
+}
+
+export function QuestionForm({
+  threadId,
+  submissionPending,
+  onSubmit,
+  onCancel,
+  disabled,
+  cancelDisabled,
+  ...props
+}: Omit<QuestionFormProps, "onSelectionChange" | "status"> & {
+  threadId?: string;
+  submissionPending?: boolean;
+}) {
+  const { options, pendingAction } = useAppQuestionFormOptions({
+    draftKey: props.draftKey,
+    questions: props.questions,
+    threadId,
+    submissionPending,
+    disabled,
+    cancelDisabled,
+    onSubmit,
+    onCancel,
+  });
+
+  return (
+    <div data-compact-questions="" className="@container">
+      <SharedQuestionForm
+        {...props}
+        {...options}
+        renderRichPreview={(preview) =>
+          isRichPreview(preview) ? (
+            <QuestionMarkdown content={preview} threadId={threadId} />
+          ) : null
+        }
+        renderRichContext={(context) => (
+          <QuestionMarkdown content={context} threadId={threadId} />
+        )}
+        status={
+          pendingAction ? (
+            <QuestionPendingStatus action={pendingAction} />
+          ) : null
+        }
+      />
+    </div>
   );
 }

@@ -25,6 +25,11 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { MarkdownPreview } from "@/components/ui/markdown-preview.js";
 import { getDetailScrollMaxHeightClass } from "@/components/ui/detail-scroll-size.js";
 import { UserQuestionAnswerForm } from "@/components/thread/user-questions/UserQuestionInteractionContent.js";
+import { useProviderQuestionAnswering } from "@/components/thread/user-questions/provider-question-answering";
+import { DecisionDrawerBody } from "@/components/thread/decision-view/DecisionView";
+import { ThreadWaitingStatus } from "@/components/thread/decision-view/ThreadWaitingStatus";
+import { providerDecisionRequest } from "@/components/thread/decision-view/useThreadDecisionRequest";
+import { isBlockingBannerInteraction } from "@/components/thread/timeline/single-ask";
 import { useResolveThreadPendingInteraction } from "@/hooks/mutations/thread-interaction-mutations";
 import { PluginPendingInteractionComposer } from "@/components/plugin/PluginPendingInteractionComposer";
 import {
@@ -48,6 +53,8 @@ interface ThreadPendingInteractionBannersProps {
   interactions: readonly PendingInteraction[];
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
+  /** Shows "<provider> is waiting · 4m" once, in the first blocking banner. */
+  providerName?: string;
 }
 
 interface PendingInteractionBannerProps {
@@ -55,6 +62,8 @@ interface PendingInteractionBannerProps {
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
   collapsedByDefault: boolean;
+  providerName?: string;
+  status?: ReactNode;
 }
 
 type ApprovalBannerSubject = Extract<
@@ -69,6 +78,7 @@ interface ApprovalPendingInteractionBannerProps {
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
   collapsedByDefault: boolean;
+  status?: ReactNode;
 }
 
 interface UserQuestionPendingInteractionBannerProps {
@@ -77,6 +87,8 @@ interface UserQuestionPendingInteractionBannerProps {
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
   collapsedByDefault: boolean;
+  providerName?: string;
+  status?: ReactNode;
 }
 
 interface ApprovalSubject {
@@ -114,8 +126,18 @@ export function ThreadPendingInteractionBanners({
   interactions,
   sourceThread,
   threadId,
+  providerName,
 }: ThreadPendingInteractionBannersProps) {
   const isCompactViewport = useIsCompactViewport();
+
+  const statusInteraction =
+    providerName === undefined
+      ? undefined
+      : interactions.find(
+          (interaction) =>
+            isBlockingBannerInteraction(interaction) &&
+            interaction.payload.kind !== "plugin",
+        );
 
   return interactions.map((interaction, index) => (
     <PendingInteractionBanner
@@ -123,6 +145,15 @@ export function ThreadPendingInteractionBanners({
       interaction={interaction}
       sourceThread={sourceThread}
       threadId={threadId}
+      providerName={providerName}
+      status={
+        providerName !== undefined && interaction === statusInteraction ? (
+          <ThreadWaitingStatus
+            providerName={providerName}
+            since={interaction.createdAt}
+          />
+        ) : undefined
+      }
       collapsedByDefault={
         index > 0 || (isCompactViewport && !blocksTurn(interaction))
       }
@@ -135,6 +166,8 @@ function PendingInteractionBanner({
   sourceThread,
   threadId,
   collapsedByDefault,
+  providerName,
+  status,
 }: PendingInteractionBannerProps) {
   const request = classifyInteractionRequest(interaction);
 
@@ -147,6 +180,7 @@ function PendingInteractionBanner({
         sourceThread={sourceThread}
         threadId={threadId}
         collapsedByDefault={collapsedByDefault}
+        status={status}
       />
     );
   }
@@ -160,6 +194,8 @@ function PendingInteractionBanner({
           sourceThread={sourceThread}
           threadId={threadId}
           collapsedByDefault={collapsedByDefault}
+          providerName={providerName}
+          status={status}
         />
       );
     case "plan_review":
@@ -170,6 +206,7 @@ function PendingInteractionBanner({
           sourceThread={sourceThread}
           threadId={threadId}
           collapsedByDefault={collapsedByDefault}
+          status={status}
         />
       );
     default:
@@ -203,6 +240,7 @@ interface PlanReviewRequestBannerProps {
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
   collapsedByDefault: boolean;
+  status?: ReactNode;
 }
 
 function useApprovalDecisionSubmission({
@@ -255,6 +293,7 @@ function PlanReviewRequestBanner({
   sourceThread,
   threadId,
   collapsedByDefault,
+  status,
 }: PlanReviewRequestBannerProps) {
   const { errorMessage, loadingDecision, submitDecision, submitDisabled } =
     useApprovalDecisionSubmission({
@@ -273,6 +312,7 @@ function PlanReviewRequestBanner({
       expandedByDefault={!collapsedByDefault}
       errorMessage={errorMessage}
       sourceThread={sourceThread}
+      status={status}
       testId="plan-review-banner"
       footer={
         <ApprovalDecisionButtons
@@ -326,6 +366,7 @@ function ApprovalPendingInteractionBanner({
   sourceThread,
   threadId,
   collapsedByDefault,
+  status,
 }: ApprovalPendingInteractionBannerProps) {
   const { errorMessage, loadingDecision, submitDecision, submitDisabled } =
     useApprovalDecisionSubmission({
@@ -346,6 +387,7 @@ function ApprovalPendingInteractionBanner({
       expandedByDefault={!collapsedByDefault}
       errorMessage={errorMessage}
       sourceThread={sourceThread}
+      status={status}
       testId="approval-banner"
       footer={
         <ApprovalDecisionButtons
@@ -368,8 +410,11 @@ function ThreadUserQuestionPendingInteractionBanner({
   sourceThread,
   threadId,
   collapsedByDefault,
+  providerName,
+  status,
 }: UserQuestionPendingInteractionBannerProps) {
   const isResolving = interaction.status === "resolving";
+  const isCompactViewport = useIsCompactViewport();
 
   return (
     <PendingInteractionShell
@@ -380,17 +425,55 @@ function ThreadUserQuestionPendingInteractionBanner({
       questionForm
       expandedByDefault={!collapsedByDefault}
       sourceThread={sourceThread}
+      status={status}
       testId="user-question-banner"
     >
-      {() => (
-        <UserQuestionAnswerForm
-          interactionId={interaction.id}
-          isResolving={isResolving}
-          questions={questions}
-          threadId={threadId}
-        />
-      )}
+      {() =>
+        isCompactViewport && sourceThread === undefined ? (
+          <ProviderQuestionDrawerBody
+            interaction={interaction}
+            questions={questions}
+            threadId={threadId}
+            providerName={providerName}
+          />
+        ) : (
+          <UserQuestionAnswerForm
+            interactionId={interaction.id}
+            isResolving={isResolving}
+            questions={questions}
+            threadId={threadId}
+          />
+        )
+      }
     </PendingInteractionShell>
+  );
+}
+
+function ProviderQuestionDrawerBody({
+  interaction,
+  questions,
+  threadId,
+  providerName,
+}: {
+  interaction: PendingInteraction;
+  questions: readonly PendingInteractionUserQuestionQuestion[];
+  threadId: string;
+  providerName?: string;
+}) {
+  const answering = useProviderQuestionAnswering({
+    threadId,
+    interactionId: interaction.id,
+    questions,
+    isResolving: interaction.status === "resolving",
+  });
+
+  return (
+    <DecisionDrawerBody
+      key={interaction.id}
+      request={providerDecisionRequest(interaction, answering)}
+      threadId={threadId}
+      providerName={providerName}
+    />
   );
 }
 

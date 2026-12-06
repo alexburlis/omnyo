@@ -1175,7 +1175,10 @@ function DefaultFollowUpComposer({
   compactFirstNotice,
   statusTray,
 }: DefaultFollowUpComposerProps) {
-  const statusContent = hasPluginComposerScope ? (
+  const showsPluginBanners =
+    hasPluginComposerScope && pendingInteraction === null;
+
+  const statusContent = showsPluginBanners ? (
     <ComposerBannersSlot placement="stack" attachedToComposer={queue}>
       {stack}
     </ComposerBannersSlot>
@@ -1213,7 +1216,7 @@ function DefaultFollowUpComposer({
                     "has-[[data-queue-attached]]:mb-0",
                 )}
               >
-                {hasPluginComposerScope ? (
+                {showsPluginBanners ? (
                   <ComposerBannersSlot
                     placement="stack"
                     attachedToComposer={queue}
@@ -1257,7 +1260,7 @@ function DefaultFollowUpComposer({
             )}
             <ComposerWorkingDock>
               <div data-follow-up-composer-anchor="">
-                {hasPluginComposerScope ? (
+                {showsPluginBanners ? (
                   <ComposerBannersSlot placement="adjacent" />
                 ) : null}
                 {composerElement}

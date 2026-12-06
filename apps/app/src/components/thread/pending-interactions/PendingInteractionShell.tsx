@@ -45,6 +45,10 @@ interface PendingInteractionShellProps {
   sourceThread?: PendingInteractionSourceThread;
   testId: string;
   interactionKey?: string;
+  /** The merged waiting status, at the end of the inline header and in the drawer header. */
+  status?: ReactNode;
+  /** Shows an Expand button before the chevron, for asks that can open in the Decision view. */
+  onExpand?: () => void;
 }
 
 export function PendingInteractionShell({
@@ -61,6 +65,8 @@ export function PendingInteractionShell({
   sourceThread,
   testId,
   interactionKey,
+  status,
+  onExpand,
 }: PendingInteractionShellProps) {
   const [inlineExpanded, setInlineExpanded] = useState(expandedByDefault);
   const isCompactViewport = useIsCompactViewport();
@@ -146,6 +152,12 @@ export function PendingInteractionShell({
     <div ref={headerProgressRef} className="ml-auto shrink-0" />
   ) : null;
 
+  const headerIconButtonClass = cn(
+    "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+    CONTROL_PRESS_TRANSITION,
+    CONTROL_PRESS_FEEDBACK,
+  );
+
   const toggle = (
     <button
       ref={toggleRef}
@@ -154,11 +166,7 @@ export function PendingInteractionShell({
       aria-expanded={isExpanded}
       aria-label={isExpanded ? "Hide details" : "Show details"}
       onClick={handleToggle}
-      className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        CONTROL_PRESS_TRANSITION,
-        CONTROL_PRESS_FEEDBACK,
-      )}
+      className={headerIconButtonClass}
     >
       <Icon
         name="ChevronDown"
@@ -198,12 +206,11 @@ export function PendingInteractionShell({
     </RouteAnchor>
   ) : null;
 
-  const hasHeaderAccessories = Boolean(
-    headerBadge || sourceThreadLink || headerProgressRef || headerActions,
-  );
-
-  const inlineCornerToggle =
-    questionForm && isExpanded && !isCompactViewport && !hasHeaderAccessories;
+  const statusNode = status ? (
+    <span className="min-w-0 shrink truncate text-xs font-normal text-subtle-foreground">
+      {status}
+    </span>
+  ) : null;
 
   const content = (
     <Activity
@@ -221,12 +228,7 @@ export function PendingInteractionShell({
             "min-h-0 touch-pan-y overflow-y-auto overscroll-contain",
             isCompactViewport
               ? "flex-1 px-3 pb-0 pt-2 [&_[data-question-form-actions]]:sticky [&_[data-question-form-actions]]:bottom-0 [&_[data-question-form-actions]]:z-10 [&_[data-question-form-actions]]:border-t [&_[data-question-form-actions]]:border-border-hairline [&_[data-question-form-actions]]:bg-background [&_[data-question-form-actions]]:py-2"
-              : cn(
-                  "max-h-[min(32rem,50dvh)] px-4",
-                  inlineCornerToggle
-                    ? "py-3.5 [&_[data-question-form-prompt]]:pr-8"
-                    : "pb-3.5 pt-2",
-                ),
+              : "max-h-[min(32rem,50dvh)] px-4 pb-3 pt-0.5",
           )}
         >
           {title && isCompactViewport && !questionForm ? (
@@ -278,6 +280,7 @@ export function PendingInteractionShell({
             <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
               {label}
             </span>
+            {statusNode}
             <Icon name="ChevronUp" className="size-4 shrink-0" />
           </button>
         </section>
@@ -299,6 +302,7 @@ export function PendingInteractionShell({
                 {label}
               </span>
               {headerBadge}
+              {statusNode}
             </span>
             {progress}
             {headerActions}
@@ -344,56 +348,53 @@ export function PendingInteractionShell({
           ? undefined
           : { maxHeight: Math.max(160, availableHeight) }
       }
-      className={cn(
-        "@container relative mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border-hairline text-xs text-muted-foreground",
-        questionForm &&
-          "[&_[data-question-form-prompt]]:text-[15px] [&_[data-question-form-prompt]]:font-semibold",
-      )}
+      className="@container relative mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-surface-raised-solid text-xs text-muted-foreground shadow-card"
     >
-      <div
-        className={
-          inlineCornerToggle
-            ? "absolute right-2 top-2.5 z-10"
-            : cn(
-                "flex shrink-0 items-center gap-2 pl-4 pr-2",
-                isExpanded ? "min-h-9 pt-2.5 pb-0.5" : "min-h-10 py-1.5",
-                questionForm && isExpanded && "min-h-7 justify-end pt-2.5 pb-0",
-              )
-        }
-      >
-        {inlineCornerToggle ? null : (
-          <>
-            <button
-              type="button"
-              aria-controls={contentId}
-              aria-expanded={isExpanded}
-              aria-label={label}
-              aria-describedby={errorMessage ? errorId : undefined}
-              onClick={handleToggle}
-              className={cn(
-                "flex min-h-7 min-w-0 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                !headerBadge && "flex-1",
-                questionForm && isExpanded && "hidden",
-              )}
-            >
-              <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
-                {title ? (
-                  <span data-pending-interaction-summary="">
-                    <span className="line-clamp-2" title={title}>
-                      {title}
-                    </span>
-                  </span>
-                ) : (
-                  <BreakableLabel label={label} />
-                )}
+      <div className="flex min-h-10 shrink-0 items-center gap-2 py-1.5 pl-4 pr-1.5">
+        <AttentionDot hasError={Boolean(errorMessage)} />
+        <button
+          type="button"
+          aria-controls={contentId}
+          aria-expanded={isExpanded}
+          aria-label={label}
+          aria-describedby={errorMessage ? errorId : undefined}
+          onClick={handleToggle}
+          className={cn(
+            "flex min-h-7 min-w-0 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            !headerBadge && "flex-1",
+            questionForm && isExpanded && "hidden",
+          )}
+        >
+          <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
+            {title ? (
+              <span data-pending-interaction-summary="">
+                <span className="line-clamp-2" title={title}>
+                  {title}
+                </span>
               </span>
-            </button>
-            {headerBadge}
-            {isExpanded ? sourceThreadLink : null}
-            {progress}
-            {headerActions}
-          </>
-        )}
+            ) : (
+              <BreakableLabel label={label} />
+            )}
+          </span>
+        </button>
+        {questionForm && isExpanded ? (
+          <span aria-hidden="true" className="flex-1" />
+        ) : null}
+        {headerBadge}
+        {isExpanded ? sourceThreadLink : null}
+        {progress}
+        {headerActions}
+        {statusNode}
+        {onExpand ? (
+          <button
+            type="button"
+            aria-label="Expand"
+            onClick={onExpand}
+            className={headerIconButtonClass}
+          >
+            <Icon name="Maximize2" className="size-3.5" />
+          </button>
+        ) : null}
         {toggle}
       </div>
       <div

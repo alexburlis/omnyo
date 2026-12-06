@@ -106,7 +106,8 @@ it.each(["click", "shortcut"] as const)(
     if (method === "click") fireEvent.click(button);
     else fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(screen.getByRole("status").textContent).toContain("Sending answer");
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("textbox")).toBe(input);
+    expect(input).toHaveProperty("disabled", true);
     fireEvent.click(button);
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(submit).toHaveBeenCalledTimes(1);

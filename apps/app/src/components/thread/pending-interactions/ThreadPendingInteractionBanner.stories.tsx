@@ -4,7 +4,6 @@ import type {
 } from "@omnyo/domain";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { ThreadPromptContextBanner } from "@/components/promptbox/banner/ThreadPromptContextBanner";
-import { ThreadWaitingLine } from "@/views/thread-detail/ThreadWaitingLine";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 
 export default {
@@ -358,10 +357,7 @@ export function WithWaitingStatus() {
         <ThreadPendingInteractionBanners
           interactions={[commandApproval]}
           threadId={commandApproval.threadId}
-        />
-        <ThreadWaitingLine
           providerName="Codex"
-          interactions={[commandApproval]}
         />
       </PromptStage>
     </StoryCard>

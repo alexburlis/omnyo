@@ -10,6 +10,7 @@ interface PageShellBaseProps {
   children: ReactNode;
   footer?: ReactNode;
   scrollOverlay?: ReactNode;
+  takeover?: ReactNode;
   shellClassName?: string;
   scrollAreaClassName?: string;
   contentClassName?: string;
@@ -78,6 +79,7 @@ export function PageShell({
   children,
   footer,
   scrollOverlay,
+  takeover,
   shellClassName,
   scrollAreaClassName,
   contentClassName,
@@ -104,6 +106,7 @@ export function PageShell({
           maxWidthClassName={maxWidthClassName}
           footer={staticFooter}
           scrollOverlay={scrollOverlay}
+          takeover={takeover}
           animateFollowLatest={animateFollowLatest}
         >
           {children}

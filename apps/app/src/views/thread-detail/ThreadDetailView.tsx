@@ -219,6 +219,11 @@ import {
   type ThreadPromptChildThreadsSection,
 } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
+import {
+  DecisionTimelineProvider,
+  type DecisionTimelineContextValue,
+} from "@/components/thread/decision-view/DecisionTimelineContext";
+import { ThreadDecisionViewLayer } from "@/components/thread/decision-view/ThreadDecisionViewLayer";
 import { useSharingRealtimeSignals } from "@/lib/sharing";
 import {
   useThreadSecondaryPanelDrawerVisibility,
@@ -2711,6 +2716,25 @@ function ThreadDetailViewInternal(
     [openLiveFilePreview, thread?.environmentId],
   );
 
+  const decisionTimeline = useMemo<DecisionTimelineContextValue>(
+    () => ({
+      timelineRows,
+      projectId,
+      workspaceRootPath: environment?.path ?? undefined,
+      onOpenLink: handleOpenTimelineLink,
+      onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+      onOpenPluginPanel: handleOpenTimelinePluginPanel,
+    }),
+    [
+      environment?.path,
+      handleOpenTimelineLink,
+      handleOpenTimelineLocalFileLink,
+      handleOpenTimelinePluginPanel,
+      projectId,
+      timelineRows,
+    ],
+  );
+
   useThreadInitialLoadPending(
     !hasThreadDetailBootstrapSettled ||
       threadIsLoading ||
@@ -3269,145 +3293,162 @@ function ThreadDetailViewInternal(
     >
       <UrlOpenRoutingProvider openInAppBrowser={openBrowser}>
         <AppNavigationHostProvider capabilities={appNavigationCapabilities}>
-          <ThreadDetailSecondaryContent
-            footer={composerFooter}
-            header={timelineHeader}
-            activeInspectorSubTab={activeInspectorSubTab}
-            onActiveInspectorSubTabChange={handleInspectorSubTabChange}
-            commentFocusRequestCount={commentFocusRequestCount}
-            isMetadataLoading={
-              !hasThreadDetailBootstrapSettled || environmentQuery.isLoading
-            }
-            isSecondaryPanelOpen={isSecondaryPanelOpen}
-            isConversationCollapsed={isConversationCollapsed}
-            isBoundedPane={isBoundedPane}
-            onToggleSecondaryPanel={toggleSecondaryPanel}
-            onToggleConversationCollapse={toggleConversationCollapse}
-            renderHostedPanel={(panel) => (
-              <MarkdownLocalFileContextMenuContext.Provider
-                value={getLocalFileContextMenuItems}
-              >
-                <MarkdownLocalFileOpenTargetsContext.Provider
-                  value={fileOpenTargets}
+          <DecisionTimelineProvider value={decisionTimeline}>
+            <ThreadDetailSecondaryContent
+              footer={composerFooter}
+              takeover={
+                <ThreadDecisionViewLayer
+                  threadId={thread.id}
+                  providerName={
+                    threadProviderInfo?.displayName ?? thread.providerId
+                  }
+                  pendingInteractions={pendingInteractions}
+                  enabled={
+                    threadEnvironmentGoneStatus === null &&
+                    thread.archivedAt === null
+                  }
+                  deleted={thread.deletedAt !== null}
+                />
+              }
+              header={timelineHeader}
+              activeInspectorSubTab={activeInspectorSubTab}
+              onActiveInspectorSubTabChange={handleInspectorSubTabChange}
+              commentFocusRequestCount={commentFocusRequestCount}
+              isMetadataLoading={
+                !hasThreadDetailBootstrapSettled || environmentQuery.isLoading
+              }
+              isSecondaryPanelOpen={isSecondaryPanelOpen}
+              isConversationCollapsed={isConversationCollapsed}
+              isBoundedPane={isBoundedPane}
+              onToggleSecondaryPanel={toggleSecondaryPanel}
+              onToggleConversationCollapse={toggleConversationCollapse}
+              renderHostedPanel={(panel) => (
+                <MarkdownLocalFileContextMenuContext.Provider
+                  value={getLocalFileContextMenuItems}
                 >
-                  <UrlOpenRoutingProvider openInAppBrowser={openBrowser}>
-                    {panel}
-                  </UrlOpenRoutingProvider>
-                </MarkdownLocalFileOpenTargetsContext.Provider>
-              </MarkdownLocalFileContextMenuContext.Provider>
-            )}
-            metadata={{
-              thread,
-              projectId,
-              parentThreadProjectId: parentThread?.projectId ?? null,
-              parentThreadDisplayName: parentThreadDisplayName ?? null,
-              parentThreads,
-              canAssignToParent,
-              canTakeOverThread,
-              isLoadingParentThreads: parentThreadSubsetQuery.isLoading,
-              isParentThreadsError: parentThreadSubsetQuery.isError,
-              environment: environment ?? null,
-              environmentProvisioningFailure,
-              environmentDisplayHost: environmentDisplayHostContext,
-              workspaceStatus,
-              workspaceStatusError: workspaceStatusError ?? null,
-              workspaceUnavailable,
-              pullRequest,
-              selectedMergeBaseBranch,
-              mergeBaseBranchRef: selectedMergeBaseBranchRef,
-              mergeBaseBranchOptions,
-              mergeBaseRemoteBranchOptions,
-              isLoadingMergeBaseBranchOptions,
-              updateThreadPending: false,
-              storage: metadataStorage,
-              onAssignParent: handleAssignParent,
-              onParentSelectorOpenChange: handleParentSelectorOpenChange,
-              onRetryParentThreads: handleRetryParentThreads,
-              onMergeBaseBranchChange: handleMergeBaseBranchChange,
-              onMergeBasePickerOpenChange: handleMergeBasePickerOpenChange,
-              onMergeBaseBranchSearchQueryChange: setMergeBaseBranchSearchQuery,
-              onChangedFileClick: canUseGitUi
-                ? handleChangedFileClick
-                : undefined,
-              onCommitClick: canUseGitUi
-                ? openSecondaryPanelCommitDiff
-                : undefined,
-              onOpenChangedFile: canUseGitUi
-                ? handleOpenFilePreview
-                : undefined,
-            }}
-            secondaryPanel={{
-              canNavigateTabs: isFocused,
-              activeTab: activeFixedSecondaryTab,
-              canUseGitUi,
-              gitDiffTabStatus,
-              environmentId: thread.environmentId ?? undefined,
-              workspaceRootPath: environment?.path,
-              tabs: panelTabs,
-              fixedTabs: secondaryPanelFixedTabs,
-              splitPanelStateId: thread.id,
-              renderBrowserDeck,
-              isOpen: isSecondaryPanelOpen,
-              showFullScreenShortcut: true,
-              onClose: closeSecondaryPanel,
-              onCollapse: closeSecondaryPanel,
-              onClearPendingGitDiffIntent: clearPendingGitDiffIntent,
-              onOpenFileInEditor: handleOpenFileInEditor,
-              onTabReorder: reorderTab,
-              onOpenNewTab: handleOpenNewTab,
-              onRetryGitDiffEligibility: () => {
-                void environmentQuery.refetch();
-              },
-              onOpenFilePreview: handleOpenFilePreview,
-              onSelectionAddToChat: handleSelectionAddToChat,
-              pendingGitDiffCommitSha,
-              pendingGitDiffScrollPath,
-              requestedMergeBaseBranch,
-              onPanelFocus: touchFixedPanelTabsState,
-            }}
-            timeline={{
-              displayedPendingInteractions:
-                threadEnvironmentGoneStatus === null &&
-                thread.archivedAt === null
-                  ? pendingInteractions
+                  <MarkdownLocalFileOpenTargetsContext.Provider
+                    value={fileOpenTargets}
+                  >
+                    <UrlOpenRoutingProvider openInAppBrowser={openBrowser}>
+                      {panel}
+                    </UrlOpenRoutingProvider>
+                  </MarkdownLocalFileOpenTargetsContext.Provider>
+                </MarkdownLocalFileContextMenuContext.Provider>
+              )}
+              metadata={{
+                thread,
+                projectId,
+                parentThreadProjectId: parentThread?.projectId ?? null,
+                parentThreadDisplayName: parentThreadDisplayName ?? null,
+                parentThreads,
+                canAssignToParent,
+                canTakeOverThread,
+                isLoadingParentThreads: parentThreadSubsetQuery.isLoading,
+                isParentThreadsError: parentThreadSubsetQuery.isError,
+                environment: environment ?? null,
+                environmentProvisioningFailure,
+                environmentDisplayHost: environmentDisplayHostContext,
+                workspaceStatus,
+                workspaceStatusError: workspaceStatusError ?? null,
+                workspaceUnavailable,
+                pullRequest,
+                selectedMergeBaseBranch,
+                mergeBaseBranchRef: selectedMergeBaseBranchRef,
+                mergeBaseBranchOptions,
+                mergeBaseRemoteBranchOptions,
+                isLoadingMergeBaseBranchOptions,
+                updateThreadPending: false,
+                storage: metadataStorage,
+                onAssignParent: handleAssignParent,
+                onParentSelectorOpenChange: handleParentSelectorOpenChange,
+                onRetryParentThreads: handleRetryParentThreads,
+                onMergeBaseBranchChange: handleMergeBaseBranchChange,
+                onMergeBasePickerOpenChange: handleMergeBasePickerOpenChange,
+                onMergeBaseBranchSearchQueryChange:
+                  setMergeBaseBranchSearchQuery,
+                onChangedFileClick: canUseGitUi
+                  ? handleChangedFileClick
                   : undefined,
-              completion,
-              activeThinking,
-              canSpawnChild: thread.canSpawnChild,
-              contextBoundarySeq,
-              hasPagedHistory,
-              hasOlderTimelineRows,
-              hostConnectionNotice,
-              isCatchingUpTimeline,
-              isLoadingOlderTimelineRows,
-              isThreadTimelinePending,
-              timelineError: Boolean(timelineError),
-              onForkMessage: isForkAvailable ? handleForkMessage : undefined,
-              onEditMessage: canEditSentMessages
-                ? handleEditSentMessage
-                : undefined,
-              inlineMessageEditor,
-              onMessageAddToChat: handleSelectionAddToChat,
-              onSelectionAddToChat: handleSelectionAddToChat,
-              onLoadOlderRows: loadOlderTimelineRows,
-              onOpenLink: handleOpenTimelineLink,
-              onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
-              onOpenPluginPanel: handleOpenTimelinePluginPanel,
-              onTitleAction: handleTimelineTitleAction,
-              projectId,
-              resolveMentionLink,
-              readOnly: isReadOnlyDisplay,
-              showOngoingIndicator,
-              timelineRows,
-              isStopping: thread.status === "stopping",
-              stoppingAnchorAt: thread.updatedAt,
-              threadId: thread.id,
-              threadRuntimeDisplayStatus: thread.runtime.displayStatus,
-              unreadDividerAutoScroll: false,
-              unreadDividerPlacement: unreadDividerState.placement,
-              workspaceRootPath: environment?.path ?? undefined,
-            }}
-          />
+                onCommitClick: canUseGitUi
+                  ? openSecondaryPanelCommitDiff
+                  : undefined,
+                onOpenChangedFile: canUseGitUi
+                  ? handleOpenFilePreview
+                  : undefined,
+              }}
+              secondaryPanel={{
+                canNavigateTabs: isFocused,
+                activeTab: activeFixedSecondaryTab,
+                canUseGitUi,
+                gitDiffTabStatus,
+                environmentId: thread.environmentId ?? undefined,
+                workspaceRootPath: environment?.path,
+                tabs: panelTabs,
+                fixedTabs: secondaryPanelFixedTabs,
+                splitPanelStateId: thread.id,
+                renderBrowserDeck,
+                isOpen: isSecondaryPanelOpen,
+                showFullScreenShortcut: true,
+                onClose: closeSecondaryPanel,
+                onCollapse: closeSecondaryPanel,
+                onClearPendingGitDiffIntent: clearPendingGitDiffIntent,
+                onOpenFileInEditor: handleOpenFileInEditor,
+                onTabReorder: reorderTab,
+                onOpenNewTab: handleOpenNewTab,
+                onRetryGitDiffEligibility: () => {
+                  void environmentQuery.refetch();
+                },
+                onOpenFilePreview: handleOpenFilePreview,
+                onSelectionAddToChat: handleSelectionAddToChat,
+                pendingGitDiffCommitSha,
+                pendingGitDiffScrollPath,
+                requestedMergeBaseBranch,
+                onPanelFocus: touchFixedPanelTabsState,
+              }}
+              timeline={{
+                displayedPendingInteractions:
+                  threadEnvironmentGoneStatus === null &&
+                  thread.archivedAt === null
+                    ? pendingInteractions
+                    : undefined,
+                completion,
+                activeThinking,
+                canSpawnChild: thread.canSpawnChild,
+                contextBoundarySeq,
+                hasPagedHistory,
+                hasOlderTimelineRows,
+                hostConnectionNotice,
+                isCatchingUpTimeline,
+                isLoadingOlderTimelineRows,
+                isThreadTimelinePending,
+                timelineError: Boolean(timelineError),
+                onForkMessage: isForkAvailable ? handleForkMessage : undefined,
+                onEditMessage: canEditSentMessages
+                  ? handleEditSentMessage
+                  : undefined,
+                inlineMessageEditor,
+                onMessageAddToChat: handleSelectionAddToChat,
+                onSelectionAddToChat: handleSelectionAddToChat,
+                onLoadOlderRows: loadOlderTimelineRows,
+                onOpenLink: handleOpenTimelineLink,
+                onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
+                onOpenPluginPanel: handleOpenTimelinePluginPanel,
+                onTitleAction: handleTimelineTitleAction,
+                projectId,
+                resolveMentionLink,
+                readOnly: isReadOnlyDisplay,
+                showOngoingIndicator,
+                timelineRows,
+                isStopping: thread.status === "stopping",
+                stoppingAnchorAt: thread.updatedAt,
+                threadId: thread.id,
+                threadRuntimeDisplayStatus: thread.runtime.displayStatus,
+                unreadDividerAutoScroll: false,
+                unreadDividerPlacement: unreadDividerState.placement,
+                workspaceRootPath: environment?.path ?? undefined,
+              }}
+            />
+          </DecisionTimelineProvider>
           {canUseGitUi ? (
             <ThreadGitActionDialog
               target={gitActions.threadGitActionDialog.target}

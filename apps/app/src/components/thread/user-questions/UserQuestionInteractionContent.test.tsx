@@ -107,9 +107,10 @@ it("keeps an answer pending across chat switches without locking another questio
   );
   view.rerender(form(client));
   expect(screen.getByRole("status").textContent).toContain("Sending answer");
-  expect(
-    screen.queryByRole("textbox", { name: "Direction answer" }),
-  ).toBeNull();
+  expect(screen.getByLabelText("Direction answer")).toHaveProperty(
+    "disabled",
+    true,
+  );
   expect(resolve).toHaveBeenCalledExactlyOnceWith({
     threadId: "thr_one",
     interactionId: "pint_one",

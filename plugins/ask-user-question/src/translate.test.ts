@@ -134,6 +134,32 @@ describe("buildInteractionPayload", () => {
     expect(payload.questions[0]?.options[0]?.preview).toBeUndefined();
     expect(payload.questions[0]?.options[1]?.preview).toBe("a | b");
   });
+
+  it("carries trimmed context and drops blank context", () => {
+    const payload = buildInteractionPayload(
+      parseInput({
+        questions: [
+          {
+            question: "Which DB?",
+            header: "DB",
+            context: "\n  Postgres needs a server; SQLite does not.  \n",
+            options: twoOptions,
+          },
+          {
+            question: "Which cache?",
+            header: "Cache",
+            context: "  \n ",
+            options: twoOptions,
+          },
+        ],
+      }),
+    );
+
+    expect(payload.questions[0]?.context).toBe(
+      "Postgres needs a server; SQLite does not.",
+    );
+    expect(payload.questions[1]).not.toHaveProperty("context");
+  });
 });
 
 describe("assertInteractionPayloadFits", () => {
@@ -161,6 +187,29 @@ describe("assertInteractionPayloadFits", () => {
     expect(
       new TextEncoder().encode(JSON.stringify(payload)).length,
     ).toBeLessThan(MAX_INTERACTION_PAYLOAD_BYTES);
+  });
+
+  it("counts context toward the size limit", () => {
+    const build = (context?: string) =>
+      buildInteractionPayload(
+        parseInput({
+          questions: Array.from({ length: 4 }, (_unused, index) => ({
+            question: `Question ${index}?`,
+            header: `Q${index}`,
+            ...(context === undefined ? {} : { context }),
+            options: Array.from({ length: 4 }, (_option, optionIndex) => ({
+              label: `Option ${optionIndex}`,
+              description: "Detail.",
+              preview: "x".repeat(3000),
+            })),
+          })),
+        }),
+      );
+
+    expect(() => assertInteractionPayloadFits(build())).not.toThrow();
+    expect(() => assertInteractionPayloadFits(build("y".repeat(4096)))).toThrow(
+      "too large to display",
+    );
   });
 });
 

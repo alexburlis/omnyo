@@ -14,7 +14,7 @@ export default async function plugin(api: PluginApi) {
   defineNeedsYouSettings(api);
   api.agents.registerTool({
     name: TOOL_NAME,
-    description: `${TOOL_DESCRIPTION}\nQuestions use Omnyo's native question panel. In a chat that another chat started or parents, the question goes to that chat instead of the owner, and its answer arrives as a message in this chat. This call returns immediately. Answers steer the running turn or resume an idle chat. A required question blocks only the dependent action; keep doing independent authorized work. Optional questions permit a reversible default. Withdraw unanswered questions that are no longer needed with omnyo question command --self using the returned id and revision. Dismissal supplies no answer or approval. Set delegable on a question only when it is a reversible choice within authority you already hold, so a rule the owner adopted may answer it; never when it asks the owner to approve pushing, publishing, deploying, releasing, submitting, sending, purchasing, deleting data, changing an external service, creating an account, or saving anything that outlives the chat.`,
+    description: `${TOOL_DESCRIPTION}\nIn a chat that another chat started or parents, the question goes to that chat instead of the owner, and its answer arrives as a message in this chat. This call returns immediately. Answers steer the running turn or resume an idle chat. A required question blocks only the dependent action; keep doing independent authorized work. Optional questions permit a reversible default. Withdraw unanswered questions that are no longer needed with omnyo question command --self using the returned id and revision. Dismissal supplies no answer or approval. Set delegable on a question only when it is a reversible choice within authority you already hold, so a rule the owner adopted may answer it; never when it asks the owner to approve pushing, publishing, deploying, releasing, submitting, sending, purchasing, deleting data, changing an external service, creating an account, or saving anything that outlives the chat.`,
     presentation: {
       label: { pending: "Asking a question", completed: "Question opened" },
       icon: { glyph: "MessageQuestion" },
@@ -30,8 +30,10 @@ export default async function plugin(api: PluginApi) {
           isError: true,
         };
 
+      const payload = buildInteractionPayload(input);
+
       try {
-        assertInteractionPayloadFits(buildInteractionPayload(input));
+        assertInteractionPayloadFits(payload);
       } catch (cause) {
         return {
           content: [
@@ -48,24 +50,28 @@ export default async function plugin(api: PluginApi) {
         threadId: ctx.threadId,
         command: {
           action: "open",
-          questions: input.questions.map((question) => ({
-            key: null,
-            prompt: question.question,
-            context: null,
-            shortLabel: question.header,
-            mode: input.mode,
-            multiSelect: question.multiSelect,
-            allowFreeText: true,
-            additiveNotes: true,
-            delegable: question.delegable,
-            options: question.options.map((option, index) => ({
-              value: String.fromCharCode(97 + index),
-              label: option.label.replace(/\s*\(Recommended\)\s*$/u, ""),
-              description: option.description,
-              preview: option.preview ?? null,
-              recommended: option.label.includes("(Recommended)"),
-            })),
-          })),
+          questions: input.questions.map((question, questionIndex) => {
+            const sized = payload.questions[questionIndex];
+
+            return {
+              key: null,
+              prompt: question.question,
+              context: sized?.context ?? null,
+              shortLabel: question.header,
+              mode: input.mode,
+              multiSelect: question.multiSelect,
+              allowFreeText: true,
+              additiveNotes: true,
+              delegable: question.delegable,
+              options: question.options.map((option, index) => ({
+                value: String.fromCharCode(97 + index),
+                label: option.label.replace(/\s*\(Recommended\)\s*$/u, ""),
+                description: option.description,
+                preview: sized?.options[index]?.preview ?? null,
+                recommended: option.label.includes("(Recommended)"),
+              })),
+            };
+          }),
         },
       });
 

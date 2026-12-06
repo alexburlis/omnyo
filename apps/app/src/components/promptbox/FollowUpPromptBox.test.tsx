@@ -1025,7 +1025,7 @@ describe("FollowUpPromptBox", () => {
     expect(screen.queryByTestId("pending-interaction")).toBeNull();
   });
 
-  it("places attached banners after the queue, ask and waiting status", () => {
+  function registerGitBanners() {
     setPluginSlotRegistrations(
       "git",
       makePluginRegistrationSet({
@@ -1042,11 +1042,43 @@ describe("FollowUpPromptBox", () => {
                   <div data-testid="changes-tray">View changes</div>
                 ),
               },
+              {
+                id: "notice",
+                component: () => (
+                  <div data-testid="stack-banner">Branch is behind</div>
+                ),
+              },
             ],
           },
         ],
       }),
     );
+  }
+
+  it("keeps plugin banners away while a blocking ask holds the composer", () => {
+    registerGitBanners();
+
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    render(
+      <FollowUpPromptBox
+        {...props}
+        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+        queue={<div data-testid="queue">Message queued</div>}
+        pendingInteraction={
+          <div data-testid="pending-ask">Which files should I keep?</div>
+        }
+      />,
+    );
+
+    expect(screen.getByTestId("queue")).toBeTruthy();
+    expect(screen.getByTestId("pending-ask")).toBeTruthy();
+    expect(screen.queryByTestId("changes-tray")).toBeNull();
+    expect(screen.queryByTestId("stack-banner")).toBeNull();
+  });
+
+  it("places attached banners after the queue", () => {
+    registerGitBanners();
 
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
@@ -1055,28 +1087,16 @@ describe("FollowUpPromptBox", () => {
         {...props}
         pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
         queue={<div data-testid="queue">Message queued</div>}
-        pendingInteraction={
-          <>
-            <div data-testid="pending-ask">Which files should I keep?</div>
-            <div data-testid="waiting-line">Codex is waiting for you</div>
-          </>
-        }
       />,
     );
 
     const order = [
       ...container.querySelectorAll(
-        '[data-testid="queue"], [data-testid="pending-ask"], [data-testid="waiting-line"], [data-testid="changes-tray"], [data-testid="prompt-box"]',
+        '[data-testid="queue"], [data-testid="changes-tray"], [data-testid="prompt-box"]',
       ),
     ].map((row) => row.getAttribute("data-testid"));
 
-    expect(order).toEqual([
-      "queue",
-      "pending-ask",
-      "waiting-line",
-      "changes-tray",
-      "prompt-box",
-    ]);
+    expect(order).toEqual(["queue", "changes-tray", "prompt-box"]);
     expect(
       screen
         .getByTestId("changes-tray")

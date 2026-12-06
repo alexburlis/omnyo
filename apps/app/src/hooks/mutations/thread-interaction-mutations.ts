@@ -33,6 +33,8 @@ function useIsThreadHostConnected(threadId: string): boolean {
   );
 }
 
+const IDLE_SUBMISSION = { isPending: false, error: null };
+
 export function useResolveThreadPendingInteraction(
   threadId: string,
   interactionId?: string,
@@ -94,8 +96,14 @@ export function useResolveThreadPendingInteraction(
     },
   });
 
+  const observed =
+    mutation.variables === undefined ||
+    mutation.variables.interactionId === interactionId
+      ? mutation
+      : IDLE_SUBMISSION;
+
   const latestSubmission =
-    interactionId === undefined ? mutation : (submissions.at(-1) ?? mutation);
+    interactionId === undefined ? mutation : (submissions.at(-1) ?? observed);
 
   const isStaleHostError =
     isHostConnected && isHostDisconnectedError(latestSubmission.error);

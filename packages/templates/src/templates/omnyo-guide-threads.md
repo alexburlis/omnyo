@@ -63,6 +63,9 @@ an answer. Provider-native questions and approvals keep their existing
 omnyo thread interactions resolution path; Claude Code uses them for questions
 only in plan mode or when the ask-user-question plugin is disabled.
 
+Questions open in a Decision view without the chat, so make them self-contained
+and put what the owner must see in context or an option preview.
+
 A child chat (spawned with a parent, not a fork or handoff) never asks the owner
 while its parent is live. Neither does a chat another chat started: a chat
 created through the CLI from inside a chat reports to that launching chat while

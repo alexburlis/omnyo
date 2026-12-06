@@ -88,7 +88,10 @@ describe("question interaction adapter", () => {
     const submit = vi.fn(async (_value: unknown) => undefined);
     const slot = render(singleSelect, { submit });
 
-    expect(slot.getAllByText("Which database should we use?")).toHaveLength(2);
+    expect(slot.getAllByText("Which database should we use?")).toHaveLength(1);
+    expect(
+      slot.getByRole("radiogroup", { name: "Which database should we use?" }),
+    ).toBeTruthy();
     fireEvent.click(getButtonByText(slot, "SQLite"));
     fireEvent.click(getButtonByText(slot, "Submit answer"));
 
