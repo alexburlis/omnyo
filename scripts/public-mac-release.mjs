@@ -202,6 +202,28 @@ export async function requireBridgePublicFeed({
     throw new Error(`Public feed already serves newer version ${published}`);
 }
 
+/** GitHub can answer 404 for a release asset briefly after its upload succeeds. */
+const UPLOAD_VISIBILITY_TIMEOUT_MS = 3 * MINUTE;
+
+const UPLOAD_VISIBILITY_POLL_MS = 10 * 1000;
+
+async function downloadAfterUpload(effects, url) {
+  const deadline = effects.now() + UPLOAD_VISIBILITY_TIMEOUT_MS;
+
+  for (;;) {
+    const digest = await effects.downloadSha256(url, { allowMissing: true });
+
+    if (digest !== null) return digest;
+
+    if (effects.now() >= deadline)
+      throw new Error(
+        `Download of ${url} still failed with 404 ${UPLOAD_VISIBILITY_TIMEOUT_MS / MINUTE} minutes after its upload`,
+      );
+
+    await effects.sleep(UPLOAD_VISIBILITY_POLL_MS);
+  }
+}
+
 async function requirePublicMain(effects, sourceCommit) {
   const ref = "refs/heads/main";
 
@@ -458,7 +480,7 @@ export function buildSteps({
       async (effects) => {
         const [expected, actual] = await Promise.all([
           effects.sha256(file),
-          effects.downloadSha256(downloadUrl(name)),
+          downloadAfterUpload(effects, downloadUrl(name)),
         ]);
 
         if (expected !== actual)
@@ -1008,6 +1030,7 @@ export function createRealEffects({ root, env = process.env }) {
         () => null,
       ),
     now: () => Date.now(),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
     listDirectory: (path) => readdir(path).catch(() => []),
     makeDirectory: (path) => mkdir(path, { recursive: true, mode: 0o700 }),
     copyFile: (from, to) => copyFile(from, to, constants.COPYFILE_FICLONE),
