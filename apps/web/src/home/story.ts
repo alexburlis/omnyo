@@ -1173,8 +1173,9 @@ export function startStory(
       if (navLabel.textContent !== label) navLabel.textContent = label;
     }
 
+    if (productFrame) setNumber(productFrame, "--arrive", arrive);
+
     if (productPin) {
-      setNumber(productPin, "--arrive", arrive);
       flag(
         productPin,
         "arriving",

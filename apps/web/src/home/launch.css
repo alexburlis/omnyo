@@ -106,11 +106,22 @@
   line-height: 1.5;
   margin: 18px 0 0;
 }
+/* story.ts sets --arrive on the window every frame; not inheriting it keeps the mock's styles out of that recalculation. */
+@property --arrive {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 .walk-window {
   position: relative;
   height: clamp(315px, 46vw, 540px);
   max-height: 68svh;
   container-type: size;
+  contain: layout;
+}
+/* Layout containment keeps each walkthrough step change from relaying out the whole page. */
+.lab-launch:not(.is-reduced) .walkthrough {
+  contain: size layout;
 }
 /* The window opens from the corner where the logo's dot lands, behind the outline the dots trace (particles.ts). */
 .lab-launch[data-morph] .walk-window {

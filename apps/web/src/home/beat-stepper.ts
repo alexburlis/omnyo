@@ -32,6 +32,10 @@ const NOTCH_MIN = 40;
 
 const TOUCH_STEP_MS = 340;
 
+const SCROLL_STEP_MS = 480;
+
+const SCROLL_STEP_MAX_MS = 620;
+
 const COAST_MS = 2500;
 
 const SETTLE_MS = 120;
@@ -294,6 +298,8 @@ const COARSE_POINTER = "(pointer: coarse)";
 
 type Gesture = "open" | "done" | "released";
 
+type Pace = "jump" | "scroll" | "touch";
+
 interface Coast {
   until: number;
   flick: Flick;
@@ -442,7 +448,7 @@ export function startBeatStepper({
     release();
   };
 
-  const go = (target: number, quick = false) => {
+  const go = (target: number, pace: Pace = "scroll") => {
     const { stops } = geometry();
     const to = stops[target];
     coast = null;
@@ -455,11 +461,17 @@ export function startBeatStepper({
 
     if (Math.abs(distance) < 1) return;
 
-    const duration = quick
-      ? TOUCH_STEP_MS
-      : Math.min(700, Math.max(560, 560 + Math.abs(distance) * 0.08));
+    const duration =
+      pace === "touch"
+        ? TOUCH_STEP_MS
+        : pace === "scroll"
+          ? Math.min(
+              SCROLL_STEP_MAX_MS,
+              SCROLL_STEP_MS + Math.abs(distance) * 0.08,
+            )
+          : Math.min(700, Math.max(560, 560 + Math.abs(distance) * 0.08));
 
-    const curve = quick ? easeOut : ease;
+    const curve = pace === "jump" ? ease : easeOut;
 
     const startedAt = performance.now();
     animating = true;
@@ -497,7 +509,9 @@ export function startBeatStepper({
       if (!queued) return;
       const move = plan(window.scrollY, queued, geometry());
 
-      if (move.kind === "step" || move.kind === "enter") go(move.beat, quick);
+      if (move.kind === "step" || move.kind === "enter") {
+        go(move.beat, pace === "touch" ? "touch" : "scroll");
+      }
     };
 
     raf = requestAnimationFrame(frame);
@@ -717,7 +731,7 @@ export function startBeatStepper({
     const move = touchPlan(window.scrollY, dy, geometry());
     touch.state = "done";
 
-    if (move.kind === "step" || move.kind === "enter") go(move.beat, true);
+    if (move.kind === "step" || move.kind === "enter") go(move.beat, "touch");
   };
 
   const handleTouchEnd = (event: TouchEvent) => {
@@ -773,7 +787,7 @@ export function startBeatStepper({
 
     if (target === null || to === undefined) return false;
     const { flick } = coast;
-    go(target, true);
+    go(target, "touch");
     coast = {
       until: performance.now() + COAST_MS,
       flick,
@@ -962,7 +976,7 @@ export function startBeatStepper({
       }
 
       pending = 0;
-      go(target);
+      go(target, "jump");
     },
     stop: () => {
       finish();
