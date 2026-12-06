@@ -1,6 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 
-let cached: { expires: number; count: Promise<number | null> } | undefined;
+const REFRESH_MS = 300000;
+
+let latest: number | null = null;
+
+let expires = 0;
+
+let refreshing = false;
 
 async function countWeek(now: number) {
   const url = new URL("https://api.github.com/repos/alexburlis/omnyo/commits");
@@ -40,13 +46,21 @@ async function countWeek(now: number) {
   }
 }
 
+const refresh = (now: number) => {
+  if (refreshing || expires > now) return;
+  refreshing = true;
+
+  void countWeek(now).then((count) => {
+    latest = count;
+    expires = Date.now() + REFRESH_MS;
+    refreshing = false;
+  });
+};
+
 export const getWeeklyCommits = createServerFn({ method: "GET" }).handler(
   () => {
-    const now = Date.now();
+    refresh(Date.now());
 
-    if (!cached || cached.expires <= now)
-      cached = { expires: now + 300000, count: countWeek(now) };
-
-    return cached.count;
+    return latest;
   },
 );
