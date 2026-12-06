@@ -28,6 +28,9 @@ const routes = [
   "/plugins/canvas/p/project/s/section",
   "/plugins/team-chat/chat/c/general",
   "/plugins/team-chat/chat/c/random",
+  "/plugins/state-machines/machines",
+  "/plugins/state-machines/machines/m/mch_1",
+  "/plugins/state-machines/machines/m/mch_1/i/ins_1",
 ];
 
 function SidebarState({ initiallyOpen }: { initiallyOpen: boolean }) {
@@ -96,9 +99,18 @@ describe("plugin page sidebar", () => {
     expect(screen.getByLabelText("Chat list").textContent).toBe("hidden");
   });
 
-  it.each([true, false])(
-    "keeps the %s chat sidebar preference on Canvas routes",
-    (initiallyOpen) => {
+  it.each([
+    { name: "Canvas", kept: routes.slice(5, 8), initiallyOpen: true },
+    { name: "Canvas", kept: routes.slice(5, 8), initiallyOpen: false },
+    { name: "State Machines", kept: routes.slice(10, 13), initiallyOpen: true },
+    {
+      name: "State Machines",
+      kept: routes.slice(10, 13),
+      initiallyOpen: false,
+    },
+  ])(
+    "keeps the $initiallyOpen chat sidebar preference on $name routes",
+    ({ kept, initiallyOpen }) => {
       render(
         <MemoryRouter>
           <SidebarState initiallyOpen={initiallyOpen} />
@@ -109,13 +121,13 @@ describe("plugin page sidebar", () => {
       const visit = (route: string) =>
         fireEvent.click(screen.getByRole("link", { name: route }));
 
-      for (const route of routes.slice(5, 8)) {
+      for (const route of kept) {
         visit(route);
         expect(state()).toBe(initiallyOpen ? "visible" : "hidden");
       }
 
       fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
-      visit(routes[5]!);
+      visit(kept[0]!);
       expect(state()).toBe(initiallyOpen ? "hidden" : "visible");
       visit("/");
       expect(state()).toBe(initiallyOpen ? "hidden" : "visible");
