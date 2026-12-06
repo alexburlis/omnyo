@@ -452,14 +452,7 @@ function pressedRailLabels(): (string | null)[] {
 }
 
 function railLabelsWith(destinations: string[]): string[] {
-  return [
-    "Agents",
-    "All projects",
-    ...PROJECT_TILES,
-    ...destinations,
-    "Tools",
-    "Settings",
-  ];
+  return ["Agents", ...PROJECT_TILES, ...destinations, "Tools", "Settings"];
 }
 
 function threadListShowing(): string | null {
@@ -572,24 +565,28 @@ describe("AppNavRail", () => {
     expect(mocks.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
   });
 
-  it("jumps through All projects and rendered projects using the same scope action", () => {
+  it("jumps through rendered projects using the same scope action and toggles off", () => {
     renderRail(THREAD_PATH);
 
     act(() => {
-      expect(mocks.railJump?.(2)).toBe(true);
+      expect(mocks.railJump?.(1)).toBe(true);
     });
     expect(pressedRailLabels()).toEqual(["Empty"]);
     expect(pathname()).toBe(THREAD_PATH);
     act(() => {
+      expect(mocks.railJump?.(1)).toBe(true);
+    });
+    expect(pressedRailLabels()).toEqual([]);
+    act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["All projects"]);
+    expect(pressedRailLabels()).toEqual(["One"]);
     act(() => {
-      expect(mocks.railJump?.(3)).toBe(true);
+      expect(mocks.railJump?.(2)).toBe(true);
     });
     expect(pressedRailLabels()).toEqual(["Personal"]);
     act(() => {
-      expect(mocks.railJump?.(4)).toBe(false);
+      expect(mocks.railJump?.(3)).toBe(false);
     });
     expect(mocks.onNewChat).not.toHaveBeenCalled();
   });
@@ -600,7 +597,7 @@ describe("AppNavRail", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Hide from rail" }));
 
     act(() => {
-      expect(mocks.railJump?.(1)).toBe(true);
+      expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(pressedRailLabels()).toEqual(["Empty"]);
   });
@@ -608,7 +605,7 @@ describe("AppNavRail", () => {
   it("returns from settings and opens the list through a numbered project", () => {
     renderRail(SETTINGS_ROUTE_PATH);
     act(() => {
-      expect(mocks.railJump?.(1)).toBe(true);
+      expect(mocks.railJump?.(0)).toBe(true);
     });
     expect(pressedRailLabels()).toEqual(["One"]);
     expect(threadListShowing()).toBe("true");
@@ -642,7 +639,7 @@ describe("AppNavRail", () => {
     },
   );
 
-  it("scopes the list from the project tiles without leaving the chat", () => {
+  it("scopes the list from the project tiles and clears on Agents or selected project re-click", () => {
     renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("Empty"));
@@ -653,9 +650,19 @@ describe("AppNavRail", () => {
     expect(pathname()).toBe(THREAD_PATH);
 
     fireEvent.click(railButton("Agents"));
+    expect(pressedRailLabels()).toEqual([]);
+    expect(
+      JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
+    ).toEqual({ kind: "inbox" });
+    expect(pathname()).toBe(THREAD_PATH);
+
+    fireEvent.click(railButton("Empty"));
     expect(pressedRailLabels()).toEqual(["Empty"]);
-    fireEvent.click(railButton("All projects"));
-    expect(pressedRailLabels()).toEqual(["All projects"]);
+    fireEvent.click(railButton("Empty"));
+    expect(pressedRailLabels()).toEqual([]);
+    expect(
+      JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
+    ).toEqual({ kind: "inbox" });
     expect(pathname()).toBe(THREAD_PATH);
   });
 
@@ -666,7 +673,7 @@ describe("AppNavRail", () => {
     fireEvent.click(railButton("Agents"));
     fireEvent.click(railButton("Agents"));
     expect(threadListShowing()).toBe("true");
-    expect(pressedRailLabels()).toEqual(["All projects"]);
+    expect(pressedRailLabels()).toEqual([]);
     expect(pathname()).toBe(THREAD_PATH);
   });
 
@@ -734,6 +741,20 @@ describe("AppNavRail", () => {
     expect(pressedRailLabels()).toEqual(["One"]);
   });
 
+  it("keeps the selected project scoped when clicked from Settings", () => {
+    renderRail(THREAD_PATH);
+
+    fireEvent.click(railButton("One"));
+    expect(pressedRailLabels()).toEqual(["One"]);
+
+    fireEvent.click(railButton("Settings"));
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+
+    fireEvent.click(railButton("One"));
+    expect(pathname()).toBe(THREAD_PATH);
+    expect(pressedRailLabels()).toEqual(["One"]);
+  });
+
   it("keeps a plugin panel highlighted on its nested routes", () => {
     renderRail(`${DOCS_PATH}/guides/getting-started.md`);
 
@@ -749,7 +770,7 @@ describe("AppNavRail", () => {
 
     expect(pathname()).toBe(THREAD_PATH);
     expect(currentRailLabels()).toEqual(["Agents"]);
-    expect(pressedRailLabels()).toEqual(["All projects"]);
+    expect(pressedRailLabels()).toEqual([]);
   });
 
   it("returns Agents to the last thread after settings navigation closes the compact sidebar", () => {
@@ -860,7 +881,7 @@ async function openCustomize() {
 }
 
 describe("Spaces rail", () => {
-  it("orders core spaces before the scope well and ordered pinned tools", () => {
+  it("orders core spaces before the projects-only well and ordered pinned tools", () => {
     registerSpacePanels();
     renderRail("/");
     expect(railLabels()).toEqual([
@@ -868,14 +889,14 @@ describe("Spaces rail", () => {
       "Team",
       "Work",
       "Canvas",
-      "All projects",
       ...PROJECT_TILES,
       "Docs",
       "Skills",
       "Tools",
       "Settings",
     ]);
-    expect(pressedRailLabels()).toEqual(["All projects"]);
+    expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
+    expect(pressedRailLabels()).toEqual([]);
     expect(currentRailLabels()).toEqual(["Agents"]);
     expect(screen.getByTestId("nav-rail-projects").className).not.toContain(
       "max-h-max",
@@ -894,7 +915,7 @@ describe("Spaces rail", () => {
         "Team",
         "Work",
         "Canvas",
-        "All projects",
+        "One",
       ]);
       expect(railButton("Settings")).toBeDefined();
     },
@@ -947,6 +968,7 @@ describe("Spaces rail", () => {
     vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
     renderRail(THREAD_PATH);
     const projects = screen.getByTestId("nav-rail-projects");
+    expect(screen.getByTestId("nav-rail-projects-separator")).toBeDefined();
     expect(screen.getByTestId("nav-rail-separator")).toBeDefined();
     expect(projects.hasAttribute("data-fade-top")).toBe(false);
     resizeRail(projects, {
@@ -967,8 +989,23 @@ describe("Spaces rail", () => {
       scrollHeight: 400,
       scrollTop: 0,
     });
+    expect(screen.getByTestId("nav-rail-projects-separator")).toBeDefined();
     expect(screen.getByTestId("nav-rail-separator")).toBeDefined();
     expect(projects.hasAttribute("data-fade-top")).toBe(false);
+  });
+
+  it("preserves project scope when switching from another space to Agents, then clears on a second click", () => {
+    registerSpacePanels();
+    renderRail("/plugins/tasks/tasks");
+    fireEvent.click(railButton("Empty"));
+    expect(pressedRailLabels()).toEqual(["Empty"]);
+
+    fireEvent.click(railButton("Agents"));
+    expect(currentRailLabels()).toEqual(["Agents"]);
+    expect(pressedRailLabels()).toEqual(["Empty"]);
+
+    fireEvent.click(railButton("Agents"));
+    expect(pressedRailLabels()).toEqual([]);
   });
 
   it("keeps unpinned tools and Plugins reachable through the launcher", async () => {
@@ -1151,9 +1188,7 @@ describe("Spaces rail", () => {
       railButton("Team").querySelector("[data-rail-badge]")?.textContent,
     ).toBe("4");
     expect(railButton("Docs").querySelector("[data-rail-badge]")).toBeNull();
-    expect(
-      railButton("All projects").querySelector("[data-rail-badge]"),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
   });
 });
 

@@ -23,7 +23,7 @@ import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { buildProjectFileContentUrl } from "@/lib/file-content-urls";
 import { useRootComposeProjectId } from "@/lib/root-compose-selection";
-import { AllProjectsRailTile, ProjectRailTiles } from "./ProjectRail";
+import { ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { sidebarHiddenGroupsAtom } from "./projectRailPreferences";
 import { railAttentionFixtureCatalog } from "./rail-attention.fixture";
@@ -72,13 +72,6 @@ function Harness({ currentProjectId }: { currentProjectId: string | null }) {
 
   return (
     <>
-      <AllProjectsRailTile
-        counts={catalog.inbox}
-        attentionRoots={catalog.attentionRoots}
-        triage={catalog.triage}
-        scope={scope}
-        onSelectScope={setScope}
-      />
       <ProjectRailTiles
         entries={catalog.entries}
         scope={scope}
@@ -139,10 +132,6 @@ function tile(projectId: string): HTMLButtonElement {
   return button;
 }
 
-function inbox(): HTMLElement {
-  return screen.getByRole("button", { name: /^All projects/u });
-}
-
 function badges(button: HTMLElement) {
   return [...button.querySelectorAll<HTMLElement>("[data-rail-badge]")].map(
     (element) => ({
@@ -172,7 +161,7 @@ afterEach(() => {
 });
 
 describe("ProjectRail", () => {
-  it("lists every catalog project in order, empty projects included and Personal last", () => {
+  it("lists every catalog project in order with top clearance and no All projects tile", () => {
     renderRail();
 
     expect(tiles().map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -183,7 +172,10 @@ describe("ProjectRail", () => {
       "Personal, 1 needs you, 1 running",
       "Add project",
     ]);
-    expect(inbox().getAttribute("aria-label")).toBe("All projects");
+    expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
+    expect(screen.getByRole("group", { name: "Projects" }).className).toContain(
+      "pt-2",
+    );
   });
 
   it("shows one project dot, failed before attention, and no mark for running or unread", () => {
@@ -199,37 +191,44 @@ describe("ProjectRail", () => {
     ]);
     expect(badges(tile("proj_ops"))).toEqual([]);
     expect(badges(tile("proj_empty"))).toEqual([]);
-    expect(badges(inbox())).toEqual([]);
     expect(screen.queryByRole("button", { name: /Show Attention/ })).toBeNull();
     expect(document.querySelector("[data-rail-tile-running]")).toBeNull();
     expect(document.querySelector("[data-rail-tile-pill]")).toBeNull();
   });
 
-  it("selects scopes with a ring and keeps attention click-through", () => {
+  it("selects scopes with a ring, toggles off on re-click, and keeps attention click-through", () => {
     renderRail();
-    expect(inbox().getAttribute("aria-pressed")).toBe("true");
-    expect(inbox().classList.contains("ring-2")).toBe(true);
+    expect(
+      tiles().some((button) => button.getAttribute("aria-pressed") === "true"),
+    ).toBe(false);
+    expect(tiles().some((button) => button.classList.contains("ring-2"))).toBe(
+      false,
+    );
     const dot = tile("proj_web").querySelector("[data-rail-badge]");
 
     if (!dot) throw new Error("Missing failed project dot");
     fireEvent.click(dot);
     expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
     expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
-    expect(inbox().classList.contains("ring-2")).toBe(false);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
     ).toEqual({ kind: "project", projectId: "proj_web" });
-    fireEvent.click(inbox());
+    fireEvent.click(tile("proj_web"));
+    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("false");
     expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
+    expect(
+      JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
+    ).toEqual({ kind: "inbox" });
   });
 
   it("keeps page location on the space while project tiles expose only scope selection", () => {
     renderRail(createStore(), false, "proj_web");
     expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
+    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("false");
     expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
-    expect(inbox().classList.contains("ring-2")).toBe(true);
     fireEvent.click(tile("proj_web"));
     expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
+    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
     expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
   });
 

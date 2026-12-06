@@ -52,10 +52,7 @@ import {
 import { useSidebarReorderDnd } from "@omnyo/shared-ui/use-sidebar-reorder-dnd";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { appToast } from "@/components/ui/app-toast";
-import {
-  useAppCommandShortcut,
-  useAppCommandShortcuts,
-} from "@/components/commands/AppCommandProvider";
+import { useAppCommandShortcuts } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import type { AppShortcutPresentation } from "@/lib/app-keybindings";
 import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
@@ -78,11 +75,9 @@ import {
   isRailAttentionQuiet,
   railAttentionLabel,
   sumRailAttention,
-  type InboxTriageCounts,
   type RailAttentionCounts,
-  type RailRoot,
 } from "./railAttention";
-import type { SidebarScope } from "./sidebarScope";
+import { INBOX_SIDEBAR_SCOPE, type SidebarScope } from "./sidebarScope";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { monogramStyle, ProjectFace, useConnectedHostIds } from "./ProjectFace";
 import { sidebarProjectColor } from "./SidebarScopeHeader";
@@ -228,62 +223,6 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
 
 RailTile.displayName = "RailTile";
 
-interface AllProjectsRailTileProps extends Omit<
-  ComponentProps<"button">,
-  "aria-label" | "aria-pressed" | "children" | "onClick"
-> {
-  counts: RailAttentionCounts;
-  triage: InboxTriageCounts;
-  scope: SidebarScope;
-  onSelectScope: (scope: SidebarScope) => void;
-  attentionRoots: readonly RailRoot[];
-}
-
-export const AllProjectsRailTile = forwardRef<
-  HTMLButtonElement,
-  AllProjectsRailTileProps
->(
-  (
-    {
-      counts: _counts,
-      triage: _triage,
-      attentionRoots: _attentionRoots,
-      scope,
-      onSelectScope,
-      ...props
-    },
-    ref,
-  ) => {
-    const isSelected = scope.kind === "inbox";
-    const shortcut = useAppCommandShortcut("rail.jump.1");
-
-    return (
-      <RailTile
-        ref={ref}
-        shortcut={shortcut}
-        {...appCommandTarget("rail.jump.1")}
-        data-rail-scope-target="inbox"
-        name="All projects"
-        label="All projects"
-        counts={EMPTY_RAIL_ATTENTION}
-        showAttentionBadge={false}
-        isSelected={isSelected}
-        isQuiet={false}
-        faceStyle="flat"
-        face={
-          <span className="grid size-full place-items-center rounded-[inherit] text-(--chrome-foreground) hover:bg-state-hover">
-            <Icon name="Layers" className="size-5" />
-          </span>
-        }
-        onClick={() => onSelectScope({ kind: "inbox" })}
-        {...props}
-      />
-    );
-  },
-);
-
-AllProjectsRailTile.displayName = "AllProjectsRailTile";
-
 interface RailTileArrangement {
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -296,6 +235,7 @@ interface RailTileArrangement {
 function ProjectRailTile({
   entry,
   isSelected,
+  canToggleOff,
   connectedHostIds,
   arrangement,
   shortcut,
@@ -304,6 +244,7 @@ function ProjectRailTile({
 }: {
   entry: ProjectRailEntry;
   isSelected: boolean;
+  canToggleOff: boolean;
   connectedHostIds: ReadonlySet<string>;
   arrangement: RailTileArrangement;
   shortcut: AppShortcutPresentation | null;
@@ -384,7 +325,11 @@ function ProjectRailTile({
             {...pointerListeners}
             onKeyDown={handleKeyDown}
             onClick={() =>
-              onSelectScope({ kind: "project", projectId: project.id })
+              onSelectScope(
+                isSelected && canToggleOff
+                  ? INBOX_SIDEBAR_SCOPE
+                  : { kind: "project", projectId: project.id },
+              )
             }
           />
         </span>
@@ -676,9 +621,10 @@ export const ProjectRailTiles = forwardRef<
     entries: readonly ProjectRailEntry[];
     scope: SidebarScope;
     currentProjectId: string | null;
+    canToggleOff?: boolean;
     onSelectScope: (scope: SidebarScope) => void;
   }
->(({ entries, scope, onSelectScope }, ref) => {
+>(({ entries, scope, canToggleOff = true, onSelectScope }, ref) => {
   const connectedHostIds = useConnectedHostIds();
   const shortcuts = useAppCommandShortcuts(RAIL_JUMP_APP_COMMAND_IDS);
   const { hiddenIds, hide, show } = useHiddenRailProjects();
@@ -769,7 +715,7 @@ export const ProjectRailTiles = forwardRef<
   };
 
   const renderTile = (entry: ProjectRailEntry, index: number) => {
-    const command = RAIL_JUMP_APP_COMMAND_IDS[index + 1];
+    const command = RAIL_JUMP_APP_COMMAND_IDS[index];
 
     return (
       <ProjectRailTile
@@ -780,6 +726,7 @@ export const ProjectRailTiles = forwardRef<
         isSelected={
           scope.kind === "project" && scope.projectId === entry.project.id
         }
+        canToggleOff={canToggleOff}
         connectedHostIds={connectedHostIds}
         arrangement={arrangementOf(entry)}
         onSelectScope={onSelectScope}
@@ -792,7 +739,7 @@ export const ProjectRailTiles = forwardRef<
       ref={ref}
       role="group"
       aria-label="Projects"
-      className="flex w-full flex-col items-center gap-2.5 pt-1.5 pb-3.5"
+      className="flex w-full flex-col items-center gap-2.5 pt-2 pb-3.5"
       onClickCapture={dnd.onClickCapture}
     >
       <DndContext {...dnd.dndContextProps}>
