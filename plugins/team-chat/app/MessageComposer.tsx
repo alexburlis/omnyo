@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   experimental_Icon as Icon,
   experimental_VoiceInputTextarea as VoiceInputTextarea,
@@ -12,6 +20,7 @@ import type {
   TeamProfile,
   UserGroupSummary,
 } from "../contract-shared";
+import { COMMON_PICKER_EMOJIS } from "./picker-emojis";
 import { formatBytes } from "./types";
 import { teamChatImageThumbUrl } from "./image-urls";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
@@ -86,7 +95,17 @@ export const MessageComposer = memo(function MessageComposer({
   const [draggingOver, setDraggingOver] = useState(false);
   const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const emojiContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const pendingSelectionRef = useRef<{
+    start: number;
+    end: number;
+  } | null>(null);
+
   const retryFilesRef = useRef<Map<string, File>>(new Map());
   const localPreviewUrlsRef = useRef<Map<string, string>>(new Map());
 
@@ -118,6 +137,7 @@ export const MessageComposer = memo(function MessageComposer({
     failedSendRef.current = null;
     setSelectedMentionIndex(0);
     setAutocompleteDismissed(false);
+    setEmojiPickerOpen(false);
     setUploads([]);
     retryFilesRef.current.clear();
 
@@ -160,6 +180,50 @@ export const MessageComposer = memo(function MessageComposer({
     };
   }, [rpc, storageKey]);
 
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+
+    if (!pending) return;
+    pendingSelectionRef.current = null;
+    const el = textareaRef.current;
+
+    if (!el) return;
+
+    if (document.activeElement !== el) {
+      el.focus();
+    }
+
+    el.setSelectionRange(pending.start, pending.end);
+  }, [body]);
+
+  useEffect(() => {
+    if (!emojiPickerOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setEmojiPickerOpen(false);
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        emojiContainerRef.current &&
+        event.target instanceof Node &&
+        !emojiContainerRef.current.contains(event.target)
+      ) {
+        setEmojiPickerOpen(false);
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [emojiPickerOpen]);
+
   const updateBody = useCallback(
     (next: string) => {
       setBody(next);
@@ -170,6 +234,121 @@ export const MessageComposer = memo(function MessageComposer({
     },
     [storageKey],
   );
+
+  const insertAtCaret = useCallback(
+    (snippet: string) => {
+      const el = textareaRef.current;
+      const start = el?.selectionStart ?? body.length;
+      const end = el?.selectionEnd ?? body.length;
+      const next = `${body.slice(0, start)}${snippet}${body.slice(end)}`;
+      const nextCaret = start + snippet.length;
+      pendingSelectionRef.current = { start: nextCaret, end: nextCaret };
+      updateBody(next);
+    },
+    [body, updateBody],
+  );
+
+  const applyInlineWrap = useCallback(
+    (prefix: string, suffix: string) => {
+      const el = textareaRef.current;
+      const start = el?.selectionStart ?? body.length;
+      const end = el?.selectionEnd ?? body.length;
+      const selected = body.slice(start, end);
+      const next = `${body.slice(0, start)}${prefix}${selected}${suffix}${body.slice(end)}`;
+      pendingSelectionRef.current = {
+        start: start + prefix.length,
+        end: start + prefix.length + selected.length,
+      };
+      updateBody(next);
+    },
+    [body, updateBody],
+  );
+
+  const applyInsertLink = useCallback(() => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? body.length;
+    const end = el?.selectionEnd ?? body.length;
+    const selected = body.slice(start, end);
+
+    if (selected.length > 0) {
+      const inserted = `[${selected}](https://)`;
+      const urlStart = start + selected.length + 3;
+      const next = `${body.slice(0, start)}${inserted}${body.slice(end)}`;
+      pendingSelectionRef.current = {
+        start: urlStart,
+        end: urlStart + "https://".length,
+      };
+      updateBody(next);
+
+      return;
+    }
+
+    const inserted = "[text](https://)";
+    const next = `${body.slice(0, start)}${inserted}${body.slice(end)}`;
+    pendingSelectionRef.current = {
+      start: start + 1,
+      end: start + 5,
+    };
+    updateBody(next);
+  }, [body, updateBody]);
+
+  const applyLinePrefix = useCallback(
+    (kind: "bullet" | "number" | "quote") => {
+      const el = textareaRef.current;
+      const start = el?.selectionStart ?? body.length;
+      const end = el?.selectionEnd ?? body.length;
+      const lineStart = body.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const rawLineEnd = body.indexOf("\n", end);
+      const lineEnd = rawLineEnd === -1 ? body.length : rawLineEnd;
+      const segment = body.slice(lineStart, lineEnd);
+      const lines = segment.split("\n");
+
+      const prefixedLines = lines.map((line, index) => {
+        const prefix =
+          kind === "bullet"
+            ? "- "
+            : kind === "number"
+              ? `${index + 1}. `
+              : "> ";
+
+        return `${prefix}${line}`;
+      });
+
+      const replaced = prefixedLines.join("\n");
+      const next = `${body.slice(0, lineStart)}${replaced}${body.slice(lineEnd)}`;
+
+      if (start === end) {
+        const addedLength = kind === "number" ? 3 : 2;
+        pendingSelectionRef.current = {
+          start: start + addedLength,
+          end: start + addedLength,
+        };
+      } else {
+        pendingSelectionRef.current = {
+          start: lineStart,
+          end: lineStart + replaced.length,
+        };
+      }
+
+      updateBody(next);
+    },
+    [body, updateBody],
+  );
+
+  const applyCodeBlock = useCallback(() => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? body.length;
+    const end = el?.selectionEnd ?? body.length;
+    const selected = body.slice(start, end);
+    const prefix = "```\n";
+    const suffix = "\n```";
+    const next = `${body.slice(0, start)}${prefix}${selected}${suffix}${body.slice(end)}`;
+    pendingSelectionRef.current = {
+      start: start + prefix.length,
+      end: start + prefix.length + selected.length,
+    };
+    updateBody(next);
+  }, [body, updateBody]);
 
   const indexedUserGroups = useMemo(
     () =>
@@ -639,12 +818,12 @@ export const MessageComposer = memo(function MessageComposer({
           enqueueFiles(e.dataTransfer.files);
         }
       }}
-      className={`relative rounded-xl border bg-card p-2.5 shadow-xs transition-colors ${
+      className={`relative @container rounded-[20px] border bg-surface-elevated shadow-md transition-colors duration-(--motion-duration-fast) focus-within:border-ring/60 ${
         draggingOver ? "border-foreground/50 bg-state-hover" : "border-border"
       }`}
     >
       {draggingOver ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-foreground/40 bg-card/90 text-xs font-medium text-foreground">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[20px] border-2 border-dashed border-foreground/40 bg-surface-scrim text-xs font-medium text-foreground">
           Drop files to attach
         </div>
       ) : null}
@@ -652,7 +831,7 @@ export const MessageComposer = memo(function MessageComposer({
         <div
           role="listbox"
           aria-label="Suggestions"
-          className="absolute bottom-full left-0 z-20 mb-1.5 max-h-48 w-72 overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-md"
+          className="absolute bottom-full left-0 z-20 mb-1.5 max-h-48 w-72 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md"
         >
           {visibleAutocomplete.items.map((item, idx) => (
             <button
@@ -663,7 +842,7 @@ export const MessageComposer = memo(function MessageComposer({
               onClick={() =>
                 applyAutocomplete(item.token, visibleAutocomplete.prefix)
               }
-              className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs ${
+              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${
                 idx === activeMentionIndex
                   ? "bg-state-active text-foreground"
                   : "hover:bg-state-hover"
@@ -678,10 +857,108 @@ export const MessageComposer = memo(function MessageComposer({
         </div>
       ) : null}
 
+      {toolbarOpen ? (
+        <div
+          role="toolbar"
+          aria-label="Formatting"
+          className="flex flex-wrap items-center gap-0.5 border-b border-border-hairline px-3 py-1.5"
+        >
+          <button
+            type="button"
+            aria-label="Bold"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineWrap("**", "**")}
+            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-bold text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            B
+          </button>
+          <button
+            type="button"
+            aria-label="Italic"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineWrap("*", "*")}
+            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 font-serif text-xs italic text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            I
+          </button>
+          <button
+            type="button"
+            aria-label="Strikethrough"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineWrap("~~", "~~")}
+            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs line-through text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            S
+          </button>
+          <span
+            className="mx-1 h-3.5 w-px bg-border-hairline"
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            aria-label="Insert link"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={applyInsertLink}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Link" className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Bulleted list"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyLinePrefix("bullet")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="ListView" className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Numbered list"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyLinePrefix("number")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="SortingOneNine" className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Blockquote"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyLinePrefix("quote")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="AlignLeft" className="size-3.5" />
+          </button>
+          <span
+            className="mx-1 h-3.5 w-px bg-border-hairline"
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            aria-label="Inline code"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineWrap("`", "`")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Code" className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Code block"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={applyCodeBlock}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Terminal" className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+
       {sendError ? (
         <div
           role="alert"
-          className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-text"
+          className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
         >
           <span>{sendError}</span>
           <Button
@@ -717,87 +994,99 @@ export const MessageComposer = memo(function MessageComposer({
       ) : null}
 
       {uploads.length > 0 ? (
-        <div className="mb-2 flex flex-wrap gap-2">
-          {uploads.map((up) => (
-            <div
-              key={up.localId}
-              className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed px-2 py-1 text-xs"
-            >
-              {up.localPreviewUrl || up.attachment?.isImage ? (
-                <img
-                  src={
-                    up.localPreviewUrl ??
-                    teamChatImageThumbUrl(
-                      up.attachment!.downloadUrl,
-                      up.attachment!.mime,
-                      320,
-                    )
-                  }
-                  alt={up.fileName}
-                  decoding="async"
-                  className="size-8 rounded object-cover"
-                />
-              ) : (
-                <Icon
-                  name="FileText"
-                  className="size-4 text-muted-foreground"
-                />
-              )}
-              <div className="min-w-0 max-w-44">
-                <p className="truncate font-medium">{up.fileName}</p>
-                {up.status === "uploading" ? (
-                  <p className="text-[10px] text-muted-foreground">
-                    Uploading{" "}
-                    {Math.round(
-                      (up.uploadedBytes / Math.max(1, up.sizeBytes)) * 100,
-                    )}
-                    %
-                  </p>
-                ) : up.status === "error" ? (
-                  <p className="text-[10px] text-destructive-text">
-                    {up.errorMessage ?? "Failed"}
-                  </p>
+        <div className="mx-3 mt-2.5 flex flex-wrap gap-2">
+          {uploads.map((up) => {
+            const uploadPct = Math.min(
+              100,
+              Math.round((up.uploadedBytes / Math.max(1, up.sizeBytes)) * 100),
+            );
+
+            return (
+              <div
+                key={up.localId}
+                className="flex items-center gap-2 rounded-lg bg-surface-recessed px-2.5 py-1.5 text-xs"
+              >
+                {up.localPreviewUrl || up.attachment?.isImage ? (
+                  <img
+                    src={
+                      up.localPreviewUrl ??
+                      teamChatImageThumbUrl(
+                        up.attachment!.downloadUrl,
+                        up.attachment!.mime,
+                        320,
+                      )
+                    }
+                    alt={up.fileName}
+                    decoding="async"
+                    className="size-8 rounded-md object-cover"
+                  />
                 ) : (
-                  <p className="text-[10px] text-muted-foreground">
-                    {formatBytes(up.sizeBytes)}
-                  </p>
+                  <Icon
+                    name="FileText"
+                    className="size-4 text-muted-foreground"
+                  />
                 )}
-              </div>
-              {up.status === "error" ? (
+                <div className="min-w-0 max-w-44">
+                  <p className="truncate font-medium">{up.fileName}</p>
+                  {up.status === "uploading" ? (
+                    <div className="mt-0.5 space-y-1">
+                      <p className="text-2xs text-muted-foreground">
+                        Uploading {uploadPct}%
+                      </p>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-background">
+                        <div
+                          className="h-full rounded-full bg-primary"
+                          style={{ width: `${uploadPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : up.status === "error" ? (
+                    <p className="text-2xs text-destructive-text">
+                      {up.errorMessage ?? "Failed"}
+                    </p>
+                  ) : (
+                    <p className="text-2xs text-muted-foreground">
+                      {formatBytes(up.sizeBytes)}
+                    </p>
+                  )}
+                </div>
+                {up.status === "error" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const file = retryFilesRef.current.get(up.localId);
+
+                      if (file) void startFileUpload(file, up.localId);
+                    }}
+                    className="rounded-md px-1.5 py-0.5 text-caption font-medium text-foreground hover:bg-state-hover"
+                  >
+                    Retry
+                  </button>
+                ) : null}
                 <button
                   type="button"
+                  aria-label={`Remove ${up.fileName}`}
                   onClick={() => {
-                    const file = retryFilesRef.current.get(up.localId);
-
-                    if (file) void startFileUpload(file, up.localId);
+                    void removeUpload(up.localId, up.attachment);
                   }}
-                  className="rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-hover"
+                  className="rounded-md p-0.5 text-muted-foreground hover:text-foreground"
                 >
-                  Retry
+                  <Icon name="X" className="size-3.5" />
                 </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label={`Remove ${up.fileName}`}
-                onClick={() => {
-                  void removeUpload(up.localId, up.attachment);
-                }}
-                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <Icon name="X" className="size-3.5" />
-              </button>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       ) : null}
 
       <VoiceInputTextarea
+        ref={textareaRef}
         value={body}
         onValueChange={updateBody}
         onVoiceInputActiveChange={setVoiceActive}
         placeholder={placeholder}
         rows={2}
-        className="w-full resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+        className="w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
         onPaste={(e) => {
           const items = e.clipboardData?.files;
 
@@ -854,28 +1143,9 @@ export const MessageComposer = memo(function MessageComposer({
         }}
       />
 
-      <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border-hairline pt-1.5">
-        <div className="flex items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) enqueueFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="Attach files"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Icon name="Paperclip" className="size-4" />
-          </Button>
-          {showAlsoSendToChannel ? (
+      <div className="px-3 pb-2.5 pt-1">
+        {showAlsoSendToChannel ? (
+          <div className="mb-1.5 flex items-center">
             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
               <input
                 type="checkbox"
@@ -884,23 +1154,113 @@ export const MessageComposer = memo(function MessageComposer({
               />
               Also send to channel
             </label>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          {!showAlsoSendToChannel ? (
-            <span className="hidden text-[11px] text-muted-foreground sm:inline">
-              Enter to send · Shift+Enter for new line
-            </span>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={!canSend}
-            onClick={handleSubmit}
-          >
-            <Icon name="Sent" className="size-3.5" />
-            <span>Send</span>
-          </Button>
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) enqueueFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Attach files"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Icon name="Paperclip" className="size-4" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Toggle formatting toolbar"
+              aria-pressed={toolbarOpen}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setToolbarOpen((open) => !open)}
+              className="text-xs font-semibold"
+            >
+              Aa
+            </Button>
+            {!showAlsoSendToChannel ? (
+              <>
+                <div ref={emojiContainerRef} className="relative">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Insert emoji"
+                    aria-expanded={emojiPickerOpen}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setEmojiPickerOpen((open) => !open)}
+                  >
+                    <span aria-hidden="true" className="text-sm leading-none">
+                      ☺︎
+                    </span>
+                  </Button>
+                  {emojiPickerOpen ? (
+                    <div
+                      role="dialog"
+                      aria-label="Emoji picker"
+                      className="absolute bottom-full left-0 z-20 mb-1.5 w-60 rounded-xl border border-border bg-card p-2 shadow-md"
+                    >
+                      <div className="grid grid-cols-8 gap-1">
+                        {COMMON_PICKER_EMOJIS.map((item) => (
+                          <button
+                            key={item.name}
+                            type="button"
+                            aria-label={`:${item.name}:`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              insertAtCaret(item.emoji);
+                              setEmojiPickerOpen(false);
+                            }}
+                            className="rounded-md p-1 text-sm hover:bg-state-hover"
+                          >
+                            {item.emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Mention someone"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertAtCaret("@")}
+                  className="text-sm font-medium"
+                >
+                  @
+                </Button>
+              </>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            {!showAlsoSendToChannel ? (
+              <span className="hidden @md:inline text-caption text-muted-foreground">
+                Enter to send · Shift+Enter for new line
+              </span>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canSend}
+              onClick={handleSubmit}
+            >
+              <Icon name="Sent" className="size-3.5" />
+              <span>Send</span>
+            </Button>
+          </div>
         </div>
       </div>
     </div>

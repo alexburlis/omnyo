@@ -19,6 +19,7 @@ import {
   type TeamProfile,
 } from "../contract-shared";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { avatarTintStyle } from "./depth";
 import {
   prefetchTeamChatImage,
   teamChatImageSrcSet,
@@ -71,28 +72,49 @@ const OVERSCAN_ROWS = 15;
 export const ProfileAvatar = memo(function ProfileAvatar({
   profile,
   size = "md",
+  stacked = false,
 }: {
   profile: TeamProfile | undefined;
   size?: "sm" | "md";
+  stacked?: boolean;
 }) {
-  const cls = size === "sm" ? "size-5 text-[10px]" : "size-8 text-xs";
+  const cls =
+    size === "sm" ? "size-5 rounded-md text-2xs" : "size-8 rounded-lg text-xs";
 
   if (profile?.avatarUrl) {
     return (
       <img
         src={profile.avatarUrl}
         alt={profile.displayName}
-        className={`${cls} shrink-0 rounded-md border border-border object-cover`}
+        className={`${cls} shrink-0 object-cover${stacked ? " ring-1 ring-surface-recessed-solid" : ""}`}
       />
     );
   }
 
   const label = (profile?.displayName ?? "?").trim().slice(0, 1).toUpperCase();
 
+  const stackedRingClass = stacked ? " ring-1 ring-surface-recessed-solid" : "";
+
+  if (profile) {
+    return (
+      <span
+        aria-hidden="true"
+        style={avatarTintStyle(profile.userId)}
+        className={`${cls} flex shrink-0 items-center justify-center border font-semibold${stackedRingClass}`}
+      >
+        {label}
+      </span>
+    );
+  }
+
+  const fallbackSurfaceClass = stacked
+    ? "border border-border-hairline bg-card"
+    : "bg-surface-recessed";
+
   return (
     <span
       aria-hidden="true"
-      className={`${cls} flex shrink-0 items-center justify-center rounded-md border border-border bg-surface-recessed font-semibold text-foreground`}
+      className={`${cls} flex shrink-0 items-center justify-center ${fallbackSurfaceClass} font-semibold text-foreground${stackedRingClass}`}
     >
       {label}
     </span>
@@ -297,15 +319,15 @@ export const MessageRow = memo(function MessageRow({
           ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
           : undefined
       }
-      className={`group relative flex gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-state-hover/50 focus:outline-none ${
-        highlighted ? "bg-surface-recessed ring-1 ring-foreground/40" : ""
+      className={`group relative flex gap-3 rounded-lg px-2 py-1 hover:bg-state-hover/50 focus:outline-none ${
+        highlighted ? "bg-surface-selected" : ""
       } ${grouped ? "pt-0.5" : "mt-2 pt-1.5"}`}
     >
-      <div className="flex w-11 shrink-0 justify-end pt-0.5">
+      <div className="flex w-10 shrink-0 justify-end pt-0.5">
         {grouped ? (
           <span
             title={new Date(message.createdAt).toLocaleString()}
-            className="hidden whitespace-nowrap text-[10px] leading-none text-muted-foreground tabular-nums group-hover:inline group-focus-within:inline"
+            className="hidden whitespace-nowrap text-2xs leading-none text-muted-foreground tabular-nums group-hover:inline group-focus-within:inline"
           >
             {formatClockTime(message.createdAt)}
           </span>
@@ -329,20 +351,20 @@ export const MessageRow = memo(function MessageRow({
               </span>
             ) : null}
             {author?.title ? (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-caption text-muted-foreground">
                 · {author.title}
               </span>
             ) : null}
             {author?.source === "slack_bot" ? (
-              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                 Bot
               </span>
             ) : author?.source === "slack_external" ? (
-              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                 External
               </span>
             ) : author?.source === "slack_import" ? (
-              <span className="rounded border border-border px-1 py-0 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                 Imported
                 {author.claimState === "public_only" &&
                 author.claimedDisplayName
@@ -356,7 +378,7 @@ export const MessageRow = memo(function MessageRow({
             ) : null}
             <span
               title={new Date(message.createdAt).toLocaleString()}
-              className="text-xs text-muted-foreground"
+              className="text-xs tabular-nums text-muted-foreground"
             >
               {formatClockTime(message.createdAt)}
             </span>
@@ -364,7 +386,7 @@ export const MessageRow = memo(function MessageRow({
               <span className="text-xs text-muted-foreground">(edited)</span>
             ) : null}
             {message.pinned ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                 <Icon name="Pin" className="size-2.5" />
                 Pinned
               </span>
@@ -380,7 +402,7 @@ export const MessageRow = memo(function MessageRow({
             type="button"
             onPointerDown={() => onPrefetchThread?.(message.parentMessageId!)}
             onClick={() => onReplyThread(message.parentMessageId!)}
-            className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            className="text-caption text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
             replied to a thread
           </button>
@@ -391,7 +413,7 @@ export const MessageRow = memo(function MessageRow({
             This message was deleted.
           </p>
         ) : editing ? (
-          <div className="space-y-2 rounded-md border border-border bg-card p-2">
+          <div className="space-y-2 rounded-xl border border-border bg-card p-2.5 shadow-card">
             <textarea
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
@@ -423,7 +445,7 @@ export const MessageRow = memo(function MessageRow({
               className="w-full resize-none bg-transparent text-sm focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-caption text-muted-foreground">
                 Enter to save · Esc to cancel
               </span>
               <div className="flex gap-1.5">
@@ -477,7 +499,7 @@ export const MessageRow = memo(function MessageRow({
         ) : null}
 
         {confirmingDelete ? (
-          <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs">
+          <div className="flex items-center gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs">
             <span className="text-foreground">Delete this message?</span>
             <Button
               type="button"
@@ -523,9 +545,9 @@ export const MessageRow = memo(function MessageRow({
                   onClick={() => onOpenLightbox(img)}
                   onPointerEnter={() => prefetchTeamChatImage(img.downloadUrl)}
                   onPointerDown={() => prefetchTeamChatImage(img.downloadUrl)}
-                  className="flex min-w-28 max-w-xs flex-col items-start gap-1.5 overflow-hidden rounded-lg border border-border bg-surface-recessed p-1.5 text-left transition-colors hover:border-foreground/30"
+                  className="flex min-w-28 max-w-xs flex-col items-start gap-1.5 overflow-hidden rounded-lg bg-surface-recessed p-1.5 text-left transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
                 >
-                  <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded bg-background/60">
+                  <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded-md bg-background">
                     <img
                       src={teamChatImageThumbUrl(
                         img.downloadUrl,
@@ -553,7 +575,7 @@ export const MessageRow = memo(function MessageRow({
                       className="min-h-14 min-w-14 max-h-60 max-w-xs object-contain"
                     />
                   </div>
-                  <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                  <span className="max-w-full truncate text-caption text-muted-foreground">
                     {img.fileName}
                     {img.sizeBytes > 0
                       ? ` · ${formatBytes(img.sizeBytes)}`
@@ -572,7 +594,7 @@ export const MessageRow = memo(function MessageRow({
                 key={file.id}
                 href={file.downloadUrl}
                 download={file.fileName}
-                className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs hover:bg-state-hover"
+                className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
               >
                 <Icon
                   name="FileText"
@@ -617,10 +639,10 @@ export const MessageRow = memo(function MessageRow({
                   type="button"
                   title={reactorTitle || reaction.emoji}
                   onClick={() => onToggleReaction(message.id, reaction.emoji)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs transition-colors duration-(--motion-duration-fast) ${
                     reaction.reactedByMe
-                      ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                      : "border-border bg-card text-muted-foreground hover:bg-state-hover"
+                      ? "border border-foreground/40 bg-surface-selected font-medium text-foreground"
+                      : "bg-surface-recessed text-muted-foreground hover:bg-state-hover"
                   }`}
                 >
                   {customEmojiObj ? (
@@ -648,26 +670,31 @@ export const MessageRow = memo(function MessageRow({
             onMouseEnter={() => onPrefetchThread?.(message.id)}
             onPointerDown={() => onPrefetchThread?.(message.id)}
             onClick={() => onReplyThread(message.id)}
-            className="mt-1 inline-flex items-center gap-2 rounded-md border border-border-hairline bg-card/60 px-2.5 py-1 text-xs hover:border-border hover:bg-state-hover"
+            className="mt-1.5 inline-flex max-w-full min-w-0 items-center gap-2 rounded-lg bg-surface-recessed px-2.5 py-1 text-xs transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
           >
-            <span className="flex -space-x-1">
+            <span className="flex shrink-0 -space-x-1">
               {message.replyParticipantUserIds.slice(0, 3).map((uid) => (
                 <ProfileAvatar
                   key={uid}
                   profile={profilesById.get(uid)}
                   size="sm"
+                  stacked
                 />
               ))}
             </span>
-            <span className="font-medium text-foreground">
-              {message.replyCount}{" "}
-              {message.replyCount === 1 ? "reply" : "replies"}
+            <span className="shrink-0 font-medium text-foreground">
+              {`${message.replyCount} ${message.replyCount === 1 ? "reply" : "replies"}`}
             </span>
             {message.latestReplyAt ? (
-              <span className="text-muted-foreground">
+              <span className="truncate text-muted-foreground">
                 Last reply {formatRelativeReply(message.latestReplyAt)}
               </span>
             ) : null}
+            <Icon
+              name="ChevronRight"
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
           </button>
         ) : null}
       </div>
@@ -678,7 +705,7 @@ export const MessageRow = memo(function MessageRow({
           aria-label="Message actions"
           aria-expanded={touchActionsOpen}
           onClick={() => setTouchActionsOpen((open) => !open)}
-          className={`hidden items-center justify-center self-start rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground [@media(hover:none)]:inline-flex pointer-coarse:inline-flex ${
+          className={`hidden items-center justify-center self-start rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground [@media(hover:none)]:inline-flex pointer-coarse:inline-flex ${
             touchActionsOpen ? "bg-state-hover text-foreground" : ""
           }`}
         >
@@ -688,7 +715,7 @@ export const MessageRow = memo(function MessageRow({
 
       {!isDeleted && !editing ? (
         <div
-          className={`absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
+          className={`absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm transition-opacity duration-(--motion-duration-fast) group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
             touchActionsOpen
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none opacity-0"
@@ -703,7 +730,7 @@ export const MessageRow = memo(function MessageRow({
                 onToggleReaction(message.id, emoji);
                 setTouchActionsOpen(false);
               }}
-              className="rounded px-1.5 py-0.5 text-xs hover:bg-state-hover"
+              className="rounded-md px-1.5 py-0.5 text-xs hover:bg-state-hover"
             >
               {emoji}
             </button>
@@ -716,11 +743,14 @@ export const MessageRow = memo(function MessageRow({
               setTouchActionsOpen(false);
               setCustomEmojiOpen((open) => !open);
             }}
-            className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
           </button>
-          <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
+          <span
+            className="mx-0.5 h-3.5 w-px bg-border-hairline"
+            aria-hidden="true"
+          />
           {message.parentMessageId === null && onReplyThread ? (
             <button
               type="button"
@@ -732,7 +762,7 @@ export const MessageRow = memo(function MessageRow({
                 setTouchActionsOpen(false);
                 onReplyThread(message.id);
               }}
-              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               <Icon name="MessageSquare" className="size-3.5" />
             </button>
@@ -755,7 +785,7 @@ export const MessageRow = memo(function MessageRow({
                 copyTimerRef.current = null;
               }, 1500);
             }}
-            className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon
               name={copiedLink ? "Check" : "Link"}
@@ -771,7 +801,7 @@ export const MessageRow = memo(function MessageRow({
                 setTouchActionsOpen(false);
                 onTogglePin(message.id, !message.pinned);
               }}
-              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               <Icon
                 name={message.pinned ? "PinOff" : "Pin"}
@@ -789,7 +819,7 @@ export const MessageRow = memo(function MessageRow({
                 setEditDraft(message.body);
                 setEditing(true);
               }}
-              className="rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               <Icon name="Edit" className="size-3.5" />
             </button>
@@ -803,7 +833,7 @@ export const MessageRow = memo(function MessageRow({
                 setTouchActionsOpen(false);
                 setConfirmingDelete(true);
               }}
-              className="rounded p-1 text-destructive-text hover:bg-destructive/10"
+              className="rounded-md p-1 text-destructive-text hover:bg-surface-destructive"
             >
               <Icon name="Trash2" className="size-3.5" />
             </button>
@@ -814,7 +844,7 @@ export const MessageRow = memo(function MessageRow({
       {customEmojiOpen ? (
         <div
           ref={emojiPickerRef}
-          className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-md border border-border bg-card p-2 shadow-md"
+          className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-xl border border-border bg-card p-2 shadow-md"
         >
           <div className="grid grid-cols-8 gap-1">
             {COMMON_PICKER_EMOJIS.map((item) => (
@@ -826,7 +856,7 @@ export const MessageRow = memo(function MessageRow({
                   onToggleReaction(message.id, item.emoji);
                   setCustomEmojiOpen(false);
                 }}
-                className="rounded p-1 text-sm hover:bg-state-hover"
+                className="rounded-md p-1 text-sm hover:bg-state-hover"
               >
                 {item.emoji}
               </button>
@@ -841,7 +871,7 @@ export const MessageRow = memo(function MessageRow({
                       onToggleReaction(message.id, `:${ce.name}:`);
                       setCustomEmojiOpen(false);
                     }}
-                    className="flex items-center justify-center rounded p-1 hover:bg-state-hover"
+                    className="flex items-center justify-center rounded-md p-1 hover:bg-state-hover"
                   >
                     <img
                       src={ce.imageUrl}
@@ -869,7 +899,7 @@ export const MessageRow = memo(function MessageRow({
               onChange={(e) => setCustomEmoji(e.target.value)}
               placeholder="Emoji"
               aria-label="Custom emoji"
-              className="w-full rounded border border-border bg-transparent px-1.5 py-0.5 text-xs"
+              className="w-full rounded-md bg-surface-recessed px-2 py-1 text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none"
               autoFocus
             />
             <Button type="submit" size="sm">
@@ -1109,8 +1139,8 @@ export const ChannelTimeline = memo(function ChannelTimeline({
       ) : null}
 
       {messages.length === 0 ? (
-        <div className="mx-auto my-8 max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-xs">
-          <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-full border border-border bg-surface-recessed text-muted-foreground">
+        <div className="mx-auto my-8 max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-card">
+          <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-full bg-surface-recessed text-muted-foreground">
             <Icon
               name={isDm ? "UserRound" : "MessageSquare"}
               className="size-4"
@@ -1157,16 +1187,20 @@ export const ChannelTimeline = memo(function ChannelTimeline({
             return (
               <Fragment key={message.id}>
                 {showDayDivider ? (
-                  <div className="my-3 flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
+                  <div className="my-4 flex items-center gap-3 text-caption font-medium text-muted-foreground">
                     <div className="h-px flex-1 bg-border-hairline" />
-                    <span>{formatDayDivider(message.createdAt)}</span>
+                    <span className="rounded-full bg-surface-recessed px-3 py-0.5">
+                      {formatDayDivider(message.createdAt)}
+                    </span>
                     <div className="h-px flex-1 bg-border-hairline" />
                   </div>
                 ) : null}
                 {showNewDivider ? (
-                  <div className="my-2 flex items-center gap-3 text-[11px] font-semibold text-destructive-text">
+                  <div className="my-3 flex items-center gap-3 text-2xs font-semibold uppercase tracking-wide text-destructive-text">
                     <div className="h-px flex-1 bg-destructive/40" />
-                    <span>New messages</span>
+                    <span className="rounded-full bg-surface-destructive px-2.5 py-0.5">
+                      New messages
+                    </span>
                     <div className="h-px flex-1 bg-destructive/40" />
                   </div>
                 ) : null}

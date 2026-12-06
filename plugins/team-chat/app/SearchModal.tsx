@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRpc } from "@omnyo/plugin-sdk/app";
+import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +13,8 @@ import type {
   SearchResultItem,
   TeamProfile,
 } from "../contract-shared";
+import { ProfileAvatar } from "./ChannelTimeline";
+import { WELL_INSET_CLASS } from "./depth";
 import { getChatStore } from "./state";
 import { channelDisplayName, formatClockTime } from "./types";
 
@@ -47,7 +49,7 @@ function HighlightedSnippet({
         lowerSet.has(part.toLowerCase()) ? (
           <mark
             key={idx}
-            className="rounded-xs bg-warning/30 px-0.5 text-foreground"
+            className="rounded-md bg-surface-attention px-0.5 text-foreground"
           >
             {part}
           </mark>
@@ -231,43 +233,61 @@ export const SearchModal = memo(function SearchModal({
           <DialogTitle>Search messages</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (results.length === 0) return;
+          <div className="relative">
+            <Icon
+              name="Search"
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
+            />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (results.length === 0) return;
 
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSelectedIndex((prev) => (prev + 1) % results.length);
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSelectedIndex(
-                  (prev) => (prev - 1 + results.length) % results.length,
-                );
-              } else if (e.key === "Enter") {
-                const chosen = results[clampedIndex];
-
-                if (chosen) {
+                if (e.key === "ArrowDown") {
                   e.preventDefault();
-                  selectResult(chosen);
+                  setSelectedIndex((prev) => (prev + 1) % results.length);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSelectedIndex(
+                    (prev) => (prev - 1 + results.length) % results.length,
+                  );
+                } else if (e.key === "Enter") {
+                  const chosen = results[clampedIndex];
+
+                  if (chosen) {
+                    e.preventDefault();
+                    selectResult(chosen);
+                  }
                 }
-              }
-            }}
-            placeholder="Search channels and direct messages…"
-            aria-label="Search query"
-            autoFocus
-          />
+              }}
+              placeholder="Search channels and direct messages…"
+              aria-label="Search query"
+              className={`rounded-lg border-transparent bg-surface-recessed pl-8 pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
+              autoFocus
+            />
+            {query.length > 0 ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon name="X" className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {activeChannelId && !activeChannelId.startsWith("optimistic_") ? (
               <button
                 type="button"
                 aria-pressed={inThisChannel}
                 onClick={() => setInThisChannel((prev) => !prev)}
-                className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                className={`rounded-full px-2.5 py-0.5 transition-colors duration-(--motion-duration-fast) ${
                   inThisChannel
-                    ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                    : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    ? "bg-surface-selected font-medium text-foreground"
+                    : "bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 }`}
               >
                 In this channel
@@ -277,10 +297,10 @@ export const SearchModal = memo(function SearchModal({
               type="button"
               aria-pressed={includeArchived}
               onClick={() => setIncludeArchived((prev) => !prev)}
-              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+              className={`rounded-full px-2.5 py-0.5 transition-colors duration-(--motion-duration-fast) ${
                 includeArchived
-                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  ? "bg-surface-selected font-medium text-foreground"
+                  : "bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground"
               }`}
             >
               Include archived
@@ -289,10 +309,10 @@ export const SearchModal = memo(function SearchModal({
               type="button"
               aria-pressed={hasFile}
               onClick={() => setHasFile((prev) => !prev)}
-              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+              className={`rounded-full px-2.5 py-0.5 transition-colors duration-(--motion-duration-fast) ${
                 hasFile
-                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  ? "bg-surface-selected font-medium text-foreground"
+                  : "bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground"
               }`}
             >
               Has files
@@ -301,10 +321,10 @@ export const SearchModal = memo(function SearchModal({
               type="button"
               aria-pressed={onlyPinned}
               onClick={() => setOnlyPinned((prev) => !prev)}
-              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+              className={`rounded-full px-2.5 py-0.5 transition-colors duration-(--motion-duration-fast) ${
                 onlyPinned
-                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  ? "bg-surface-selected font-medium text-foreground"
+                  : "bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground"
               }`}
             >
               Pinned only
@@ -313,10 +333,10 @@ export const SearchModal = memo(function SearchModal({
               type="button"
               aria-pressed={threadsOnly}
               onClick={() => setThreadsOnly((prev) => !prev)}
-              className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+              className={`rounded-full px-2.5 py-0.5 transition-colors duration-(--motion-duration-fast) ${
                 threadsOnly
-                  ? "border-foreground/40 bg-state-active font-medium text-foreground"
-                  : "border-border text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  ? "bg-surface-selected font-medium text-foreground"
+                  : "bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground"
               }`}
             >
               Threads only
@@ -353,32 +373,32 @@ export const SearchModal = memo(function SearchModal({
                     aria-selected={isSelected}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => selectResult(item)}
-                    className={`block w-full rounded-lg border p-2.5 text-left transition-colors ${
+                    className={`block w-full rounded-xl border p-2.5 text-left transition-colors duration-(--motion-duration-fast) ${
                       isSelected
-                        ? "border-foreground/40 bg-state-active"
-                        : "border-border hover:bg-state-hover"
+                        ? "border-transparent bg-surface-selected"
+                        : "border-border bg-card hover:bg-state-hover"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="font-medium text-foreground">
+                        <ProfileAvatar profile={author} size="sm" />
+                        <span className="rounded-md bg-surface-recessed px-1.5 py-0.5 text-caption font-medium text-foreground">
                           {channel
                             ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
                             : item.channelKind === "dm"
                               ? (author?.displayName ?? "Direct message")
                               : `#${item.channelName}`}
                         </span>
-                        <span>·</span>
                         <span className="truncate">
                           {author?.displayName ?? item.message.authorUserId}
                         </span>
                         {isThread ? (
-                          <span className="rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium">
+                          <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                             Thread
                           </span>
                         ) : null}
                         {item.message.attachments.length > 0 ? (
-                          <span className="rounded bg-surface-recessed px-1.5 py-0 text-[10px] font-medium">
+                          <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
                             {item.message.attachments.length}{" "}
                             {item.message.attachments.length === 1
                               ? "file"
@@ -386,11 +406,11 @@ export const SearchModal = memo(function SearchModal({
                           </span>
                         ) : null}
                       </span>
-                      <span className="shrink-0 tabular-nums">
+                      <span className="shrink-0 tabular-nums text-caption">
                         {formatClockTime(item.message.createdAt)}
                       </span>
                     </div>
-                    <p className="mt-1 text-sm text-foreground">
+                    <p className="mt-1.5 text-sm text-foreground">
                       <span className="sr-only">{item.snippet}</span>
                       <span aria-hidden="true">
                         <HighlightedSnippet
@@ -405,7 +425,7 @@ export const SearchModal = memo(function SearchModal({
             )}
           </div>
           {results.length > 0 ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               ↑↓ to navigate · Enter to jump · Esc to close
             </p>
           ) : null}

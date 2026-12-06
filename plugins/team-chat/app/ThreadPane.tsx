@@ -23,6 +23,7 @@ import type {
   UserGroupSummary,
 } from "../contract-shared";
 import { MessageRow } from "./ChannelTimeline";
+import { COMPOSER_DOCK_FADE_CLASS } from "./depth";
 import { LightboxImage } from "./LightboxImage";
 import { MessageComposer } from "./MessageComposer";
 import {
@@ -232,16 +233,16 @@ export const ThreadPane = memo(function ThreadPane({
       data-testid="team-chat-thread-pane"
       className="flex h-full min-h-0 flex-col bg-background"
     >
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">Thread</p>
-          <p className="truncate text-xs text-muted-foreground">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-hairline px-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="text-sm font-semibold text-foreground">Thread</p>
+          <span className="max-w-44 truncate rounded-md bg-surface-recessed px-1.5 py-0.5 text-caption text-muted-foreground">
             {headerChannelLabel}
-          </p>
+          </span>
         </div>
         <Button
           type="button"
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           aria-label="Close thread"
           onClick={onClose}
@@ -252,19 +253,19 @@ export const ThreadPane = memo(function ThreadPane({
 
       <div
         ref={scrollContainerRef}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
       >
         {displayError ? (
           <div
             role="alert"
-            className="mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-text"
+            className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
           >
             <span>{displayError}</span>
             <button
               type="button"
               aria-label="Dismiss thread error"
               onClick={() => setThreadError(null)}
-              className="rounded p-0.5 hover:bg-destructive/15"
+              className="rounded-md p-0.5 hover:bg-state-hover"
             >
               <Icon name="X" className="size-3" />
             </button>
@@ -279,7 +280,7 @@ export const ThreadPane = memo(function ThreadPane({
           ) : null
         ) : rootMessage ? (
           <>
-            <div className="border-b border-border-hairline pb-3">
+            <div className="rounded-xl bg-surface-recessed/70 p-1.5">
               <MessageRow
                 message={rootMessage}
                 grouped={false}
@@ -301,9 +302,10 @@ export const ThreadPane = memo(function ThreadPane({
             </div>
 
             {replies.length > 0 ? (
-              <div className="my-2 flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
-                <span>
-                  {replies.length} {replies.length === 1 ? "reply" : "replies"}
+              <div className="my-3 flex items-center gap-2 text-caption font-medium text-muted-foreground">
+                <div className="h-px flex-1 bg-border-hairline" />
+                <span className="rounded-full bg-surface-recessed px-2.5 py-0.5">
+                  {`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
                 </span>
                 <div className="h-px flex-1 bg-border-hairline" />
               </div>
@@ -318,7 +320,7 @@ export const ThreadPane = memo(function ThreadPane({
               </p>
             ) : null}
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {replies.map((reply) => (
                 <MessageRow
                   key={reply.id}
@@ -350,7 +352,7 @@ export const ThreadPane = memo(function ThreadPane({
       </div>
 
       {rootMessage && rootMessage.deletedAt === null && channelId ? (
-        <div className="border-t border-border p-3">
+        <div className={`shrink-0 p-3 pt-1 ${COMPOSER_DOCK_FADE_CLASS}`}>
           <MessageComposer
             channelId={channelId}
             rootMessageId={rootMessage.id}
@@ -397,7 +399,7 @@ export const ThreadPane = memo(function ThreadPane({
   }
 
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-border">
+    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-border-seam bg-background">
       {inner}
     </aside>
   );

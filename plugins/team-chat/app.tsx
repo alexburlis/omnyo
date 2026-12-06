@@ -25,12 +25,18 @@ import {
 } from "./contract-shared";
 import { ChannelTimeline } from "./app/ChannelTimeline";
 import { ChatMarkdown } from "./app/ChatMarkdown";
+import {
+  avatarTintStyle,
+  COMPOSER_DOCK_FADE_CLASS,
+  WELL_INSET_CLASS,
+} from "./app/depth";
 import { ChatSidebar } from "./app/ChatSidebar";
 import { ChannelProjectField } from "./app/ChannelProjectField";
 import { useTeamNeedsYouItems } from "./app/needs-you";
 import { MessageComposer } from "./app/MessageComposer";
 import { SearchModal } from "./app/SearchModal";
 import { SlackImportView } from "./app/SlackImportView";
+import { toggleStarredChannel, useStarredChannelIds } from "./app/starred";
 import {
   TeamChatRealtimeOverlay,
   beginBootstrapOptimistic,
@@ -181,6 +187,12 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
   } = bootstrapState.derived;
 
   const activeChannel = channelsById.get(activeChannelId) ?? null;
+  const starredChannelIds = useStarredChannelIds();
+
+  const isStarred = activeChannel
+    ? starredChannelIds.includes(activeChannel.id)
+    : false;
+
   const currentUserId = bootstrap?.currentUserId ?? "local-owner";
   const hasBootstrap = bootstrap !== undefined;
 
@@ -442,10 +454,10 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
       data-testid="team-chat-panel"
       className="flex min-h-0 flex-1 overflow-hidden"
     >
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+      <div className="@container flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border-hairline px-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
               {route.kind === "channel" && activeChannel ? (
                 activeChannel.kind === "private" ? (
                   <Icon
@@ -487,8 +499,27 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                         ? `${activeChannel.kind === "public" ? "#" : ""}${channelDisplayName(activeChannel, profilesById, currentUserId)}`
                         : "#general"}
               </h1>
+              {route.kind === "channel" &&
+              activeChannel &&
+              !activeChannel.archivedAt ? (
+                <button
+                  type="button"
+                  aria-label={
+                    isStarred ? "Unstar conversation" : "Star conversation"
+                  }
+                  aria-pressed={isStarred}
+                  onClick={() => toggleStarredChannel(activeChannel.id)}
+                  className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors duration-(--motion-duration-fast) hover:bg-state-hover ${
+                    isStarred
+                      ? "text-attention-text"
+                      : "text-subtle-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon name="Star" className="size-3.5" />
+                </button>
+              ) : null}
               {route.kind === "channel" && activeChannel?.archivedAt ? (
-                <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <span className="shrink-0 rounded-md bg-surface-recessed px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                   Archived
                 </span>
               ) : null}
@@ -501,7 +532,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   type="button"
                   title="Edit topic & details"
                   onClick={() => openChannelDetails("about")}
-                  className="block max-w-full truncate text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  className="hidden @md:block max-w-full truncate text-left text-xs text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:text-foreground"
                 >
                   {activeChannel.topic ?? activeChannel.description}
                 </button>
@@ -509,7 +540,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 <button
                   type="button"
                   onClick={() => openChannelDetails("about")}
-                  className="block text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                  className="hidden @md:block max-w-full truncate text-left text-caption text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:text-foreground"
                 >
                   Add a topic
                 </button>
@@ -528,11 +559,13 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 onClick={handleOpenPins}
                 aria-label="Pinned messages"
               >
-                <Icon name="Pin" className="mr-1 size-3.5" />
-                Pins
-                {(activeChannel.pinnedCount ?? 0) > 0
-                  ? ` (${activeChannel.pinnedCount})`
-                  : ""}
+                <Icon name="Pin" className="size-3.5" />
+                <span className="sr-only @md:not-sr-only">
+                  Pins
+                  {(activeChannel.pinnedCount ?? 0) > 0
+                    ? ` (${activeChannel.pinnedCount})`
+                    : ""}
+                </span>
               </Button>
             ) : null}
             {route.kind === "channel" &&
@@ -550,33 +583,64 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               >
                 <Icon
                   name={activeChannel.kind === "private" ? "Users" : "Info"}
-                  className="mr-1 size-3.5"
+                  className="size-3.5"
                 />
-                {activeChannel.kind === "private"
-                  ? `Members (${activeChannel.memberUserIds.length})`
-                  : "Details"}
+                <span className="sr-only @md:not-sr-only">
+                  {activeChannel.kind === "private"
+                    ? `Members (${activeChannel.memberUserIds.length})`
+                    : "Details"}
+                </span>
+                {activeChannel.memberUserIds.length > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="hidden @lg:inline-flex -space-x-1"
+                  >
+                    {activeChannel.memberUserIds.slice(0, 3).map((uid) => {
+                      const member = profilesById.get(uid);
+
+                      return member?.avatarUrl ? (
+                        <img
+                          key={uid}
+                          src={member.avatarUrl}
+                          alt=""
+                          className="size-4 shrink-0 rounded-md object-cover ring-1 ring-background"
+                        />
+                      ) : (
+                        <span
+                          key={uid}
+                          style={avatarTintStyle(uid)}
+                          className="flex size-4 shrink-0 items-center justify-center rounded-md border text-2xs font-semibold ring-1 ring-background"
+                        >
+                          {(member?.displayName ?? "?")
+                            .trim()
+                            .slice(0, 1)
+                            .toUpperCase()}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ) : null}
               </Button>
             ) : null}
-            <Button
+            <button
               type="button"
-              size="sm"
-              variant="outline"
               aria-label="Search"
               onClick={() => setSearchOpen(true)}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-lg bg-surface-recessed px-2.5 text-xs text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground ${WELL_INSET_CLASS}`}
             >
-              <Icon name="Search" className="mr-1.5 size-3.5" />
-              <span>Search</span>
-              <kbd className="ml-1.5 hidden rounded border border-border px-1 py-0 text-[10px] font-normal text-muted-foreground sm:inline">
+              <Icon name="Search" className="size-3.5 shrink-0" />
+              <span className="sr-only @md:not-sr-only">Search</span>
+              <kbd className="hidden @lg:inline rounded bg-background px-1 text-2xs font-normal text-muted-foreground">
                 ⌘F
               </kbd>
-            </Button>
+            </button>
           </div>
         </header>
 
         {route.kind === "channel" &&
         activeChannel &&
         (activeChannel.bookmarks?.length ?? 0) > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border/60 bg-muted/20 px-4 py-1.5 text-xs">
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border-hairline px-4 py-1.5 text-xs">
             {(activeChannel.bookmarks ?? []).map((bm) => {
               const isHttp =
                 bm.url.startsWith("https://") || bm.url.startsWith("http://");
@@ -588,7 +652,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   title={bm.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground hover:bg-state-hover"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-surface-recessed px-2 py-0.5 text-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
                 >
                   {bm.emoji ? (
                     <span>{bm.emoji}</span>
@@ -604,7 +668,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 <span
                   key={bm.id}
                   title={bm.url}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-muted-foreground"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-surface-recessed px-2 py-0.5 text-muted-foreground"
                 >
                   {bm.emoji ? (
                     <span>{bm.emoji}</span>
@@ -619,9 +683,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               <button
                 type="button"
                 aria-label="Add bookmark"
-                title="Add bookmark"
                 onClick={() => openChannelDetails("bookmarks")}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-state-hover hover:text-foreground"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground transition-colors duration-(--motion-duration-fast) hover:bg-state-hover hover:text-foreground"
               >
                 <Icon name="Plus" className="size-3" />
               </button>
@@ -633,6 +696,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           <ThreadsView
             profilesById={profilesById}
             channelsById={channelsById}
+            mentionHandles={mentionHandles}
+            customEmojisByName={customEmojisByName}
             onOpenThread={(channelId, rootId) => {
               navigate.toPluginPanel("chat", {
                 subPath: buildChannelSubPath(channelId, rootId),
@@ -649,14 +714,14 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             {panelError ? (
               <div
                 role="alert"
-                className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
+                className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs text-destructive-text"
               >
                 <span>{panelError}</span>
                 <button
                   type="button"
                   aria-label="Dismiss error"
                   onClick={() => setPanelError(null)}
-                  className="rounded p-0.5 hover:bg-destructive/15"
+                  className="rounded-md p-0.5 hover:bg-state-hover"
                 >
                   <Icon name="X" className="size-3.5" />
                 </button>
@@ -668,7 +733,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             bootstrap?.showSlackImportOffer ? (
               <div
                 data-testid="slack-first-run-offer"
-                className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"
+                className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-card"
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-sm font-semibold text-foreground">
@@ -773,9 +838,9 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               />
             )}
 
-            <div className="shrink-0 p-3 pt-1">
+            <div className={`shrink-0 p-3 pt-1 ${COMPOSER_DOCK_FADE_CLASS}`}>
               {activeChannel?.archivedAt ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-recessed px-4 py-2.5 text-xs text-muted-foreground">
                   <span className="flex items-center gap-2">
                     <Icon name="Archive" className="size-3.5 shrink-0" />
                     <span>
@@ -920,14 +985,14 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
             <div
               role="tablist"
               aria-label="Channel details sections"
-              className="flex gap-1 rounded-lg border border-border bg-surface-recessed p-1 text-xs"
+              className="flex gap-1 rounded-lg bg-surface-recessed p-1 text-xs"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={detailsTab === "about"}
                 onClick={() => setDetailsTab("about")}
-                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors duration-(--motion-duration-fast) ${
                   detailsTab === "about"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -940,7 +1005,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 role="tab"
                 aria-selected={detailsTab === "bookmarks"}
                 onClick={() => setDetailsTab("bookmarks")}
-                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors duration-(--motion-duration-fast) ${
                   detailsTab === "bookmarks"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -954,7 +1019,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   role="tab"
                   aria-selected={detailsTab === "members"}
                   onClick={() => setDetailsTab("members")}
-                  className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  className={`flex-1 rounded-md px-2.5 py-1 font-medium transition-colors duration-(--motion-duration-fast) ${
                     detailsTab === "members"
                       ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -1093,7 +1158,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
 
                   {activeChannel.id !== GENERAL_CHANNEL_ID &&
                   bootstrap?.currentUserRole === "owner" ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive p-3">
                       <span className="text-xs text-muted-foreground">
                         {activeChannel.archivedAt
                           ? "Channel is archived (read-only)."
@@ -1235,7 +1300,7 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                               {bm.emoji ? `${bm.emoji} ` : ""}
                               {bm.title}
                             </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
+                            <p className="truncate text-caption text-muted-foreground">
                               {bm.url}
                             </p>
                           </div>
@@ -1554,13 +1619,13 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   return (
                     <div
                       key={msg.id}
-                      className="space-y-1.5 rounded-md border border-border p-3 text-xs"
+                      className="space-y-1.5 rounded-xl border border-border bg-card p-3 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-foreground">
                           {author?.displayName ?? msg.authorUserId}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-caption tabular-nums text-muted-foreground">
                           {new Date(msg.createdAt).toLocaleString()}
                         </span>
                       </div>

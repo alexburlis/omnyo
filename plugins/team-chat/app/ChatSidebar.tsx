@@ -15,11 +15,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { DISCLOSURE_CHEVRON_TRANSITION } from "@/components/ui/motion";
 import type { teamChatRpcContract } from "../contract";
+import { ProfileAvatar } from "./ChannelTimeline";
 import { ChannelProjectField } from "./ChannelProjectField";
 import { ChannelPaneButton } from "./ChannelPaneButton";
+import { WELL_INSET_CLASS } from "./depth";
 import { channelsForProject } from "./channel-project";
 import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
+import { useStarredChannelIds } from "./starred";
 import {
   beginBootstrapOptimistic,
   getChatStore,
@@ -36,6 +40,22 @@ import {
 
 function sortedMemberSignature(ids: readonly string[]): string {
   return [...new Set(ids)].sort().join("|");
+}
+
+function conversationRowClass(
+  active: boolean,
+  hasUnread: boolean,
+  muted: boolean,
+): string {
+  if (active) return "bg-state-active font-medium text-foreground";
+
+  if (hasUnread) return "font-semibold text-foreground hover:bg-state-hover";
+
+  if (muted) {
+    return "text-subtle-foreground hover:bg-state-hover hover:text-foreground";
+  }
+
+  return "text-muted-foreground hover:bg-state-hover hover:text-foreground";
 }
 
 const ChatSidebarInner = memo(function ChatSidebarInner({
@@ -86,23 +106,131 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
   });
 
   const [sidebarError, setSidebarError] = useState<string | null>(null);
+  const [filterQuery, setFilterQuery] = useState("");
+  const [starredCollapsed, setStarredCollapsed] = useState(false);
+  const [channelsCollapsed, setChannelsCollapsed] = useState(false);
+  const [dmsCollapsed, setDmsCollapsed] = useState(false);
+  const starredChannelIds = useStarredChannelIds();
 
-  const { profilesById, regularChannels, dmChannels, teammates } =
+  const { profilesById, channelsById, regularChannels, dmChannels, teammates } =
     bootstrapState.derived;
+
+  const currentUserId = bootstrap?.currentUserId;
+
+  const archivedChannels = useMemo(
+    () => bootstrap?.archivedChannels ?? [],
+    [bootstrap?.archivedChannels],
+  );
+
+  const normalizedFilter = filterQuery.trim().toLowerCase();
+  const isFiltering = normalizedFilter.length > 0;
+
+  const matchesConversation = useCallback(
+    (channel: ChannelSummary): boolean => {
+      if (!normalizedFilter) return true;
+
+      const label = channelDisplayName(
+        channel,
+        profilesById,
+        currentUserId,
+      ).toLowerCase();
+
+      if (label.includes(normalizedFilter)) return true;
+
+      if ((channel.name ?? "").toLowerCase().includes(normalizedFilter)) {
+        return true;
+      }
+
+      if ((channel.slug ?? "").toLowerCase().includes(normalizedFilter)) {
+        return true;
+      }
+
+      if ((channel.topic ?? "").toLowerCase().includes(normalizedFilter)) {
+        return true;
+      }
+
+      if (channel.kind === "dm") {
+        const peerIds = channel.memberUserIds.filter(
+          (uid) => uid !== currentUserId,
+        );
+
+        const idsToCheck =
+          peerIds.length > 0
+            ? peerIds
+            : channel.dmPeerUserId
+              ? [channel.dmPeerUserId]
+              : channel.memberUserIds;
+
+        for (const uid of idsToCheck) {
+          const handle = profilesById.get(uid)?.handle.toLowerCase();
+
+          if (handle && handle.includes(normalizedFilter)) {
+            return true;
+          }
+        }
+      }
+
+      return false;
+    },
+    [currentUserId, normalizedFilter, profilesById],
+  );
 
   const scopedChannels = useMemo(
     () => channelsForProject(regularChannels, projectId),
     [regularChannels, projectId],
   );
 
+  const filteredMatchingChannels = useMemo(
+    () =>
+      isFiltering
+        ? scopedChannels.matching.filter(matchesConversation)
+        : scopedChannels.matching,
+    [isFiltering, matchesConversation, scopedChannels.matching],
+  );
+
+  const filteredOtherChannels = useMemo(
+    () =>
+      isFiltering
+        ? scopedChannels.other.filter(matchesConversation)
+        : scopedChannels.other,
+    [isFiltering, matchesConversation, scopedChannels.other],
+  );
+
   const channelRows: Array<ChannelSummary | "other"> = [
-    ...scopedChannels.matching,
-    ...(scopedChannels.other.length > 0 ? ["other" as const] : []),
-    ...(otherChannelsOpen ? scopedChannels.other : []),
+    ...filteredMatchingChannels,
+    ...(filteredOtherChannels.length > 0 ? ["other" as const] : []),
+    ...(isFiltering || otherChannelsOpen ? filteredOtherChannels : []),
   ];
 
-  const currentUserId = bootstrap?.currentUserId;
-  const archivedChannels = bootstrap?.archivedChannels ?? [];
+  const visibleDmChannels = useMemo(
+    () => (isFiltering ? dmChannels.filter(matchesConversation) : dmChannels),
+    [dmChannels, isFiltering, matchesConversation],
+  );
+
+  const visibleArchivedChannels = useMemo(
+    () =>
+      isFiltering
+        ? archivedChannels.filter(matchesConversation)
+        : archivedChannels,
+    [archivedChannels, isFiltering, matchesConversation],
+  );
+
+  const starredChannels = useMemo(
+    () =>
+      starredChannelIds
+        .map((id) => channelsById.get(id))
+        .filter(
+          (ch): ch is ChannelSummary =>
+            ch !== undefined &&
+            ch.archivedAt === null &&
+            matchesConversation(ch),
+        ),
+    [channelsById, matchesConversation, starredChannelIds],
+  );
+
+  const starredExpanded = isFiltering || !starredCollapsed;
+  const channelsExpanded = isFiltering || !channelsCollapsed;
+  const dmsExpanded = isFiltering || !dmsCollapsed;
 
   const openRoute = useCallback(
     (nextSubPath: string) => {
@@ -469,6 +597,44 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
 
   const activeChannelId = route.kind === "channel" ? route.channelId : null;
 
+  const renderDmEmblem = (channel: ChannelSummary) => {
+    const isGroup =
+      channel.isGroupDm === true || channel.memberUserIds.length > 2;
+
+    if (isGroup) {
+      return (
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground">
+          <Icon name="Users" className="size-3.5" />
+        </span>
+      );
+    }
+
+    const isSelfDm =
+      channel.memberUserIds.length === 1 ||
+      (currentUserId !== undefined && channel.dmPeerUserId === currentUserId);
+
+    const peerId = isSelfDm
+      ? (channel.dmPeerUserId ?? channel.memberUserIds[0] ?? currentUserId)
+      : channel.dmPeerUserId;
+
+    const peerProfile = peerId ? profilesById.get(peerId) : undefined;
+
+    const isOnline =
+      channel.dmPeerUserId !== null && onlineSet.has(channel.dmPeerUserId);
+
+    return (
+      <>
+        <span
+          aria-label={isOnline ? "Online" : "Offline"}
+          className={`size-2 shrink-0 rounded-full ${
+            isOnline ? "bg-success" : "border border-muted-foreground/50"
+          }`}
+        />
+        <ProfileAvatar profile={peerProfile} size="sm" />
+      </>
+    );
+  };
+
   return (
     <div
       data-testid="team-chat-sidebar"
@@ -477,26 +643,52 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       {sidebarError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive-text"
+          className="flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
         >
           <span className="min-w-0 flex-1 truncate">{sidebarError}</span>
           <button
             type="button"
             aria-label="Dismiss error"
             onClick={() => setSidebarError(null)}
-            className="shrink-0 rounded p-0.5 hover:bg-destructive/15"
+            className="shrink-0 rounded-md p-0.5 hover:bg-state-hover"
           >
             <Icon name="X" className="size-3" />
           </button>
         </div>
       ) : null}
+
+      <div className="relative">
+        <Icon
+          name="Search"
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
+        />
+        <Input
+          value={filterQuery}
+          onChange={(e) => setFilterQuery(e.target.value)}
+          placeholder="Find a conversation…"
+          aria-label="Find a conversation"
+          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
+        />
+        {filterQuery.length > 0 ? (
+          <button
+            type="button"
+            aria-label="Clear filter"
+            onClick={() => setFilterQuery("")}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="X" className="size-3" />
+          </button>
+        ) : null}
+      </div>
+
       <button
         type="button"
         onPointerDown={() => store.prefetchMyThreads(rpc)}
         onMouseEnter={() => store.prefetchMyThreads(rpc)}
         onFocus={() => store.prefetchMyThreads(rpc)}
         onClick={() => openRoute("threads")}
-        className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+        className={`flex items-center justify-between rounded-[10px] px-2 py-1.5 text-left text-sm ${
           route.kind === "threads"
             ? "bg-state-active font-medium text-foreground"
             : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
@@ -507,7 +699,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
           <span>Threads</span>
         </span>
         {(bootstrap?.totalThreadUnreadCount ?? 0) > 0 ? (
-          <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-destructive-foreground">
+          <span className="rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold leading-none text-destructive-foreground">
             {bootstrap!.totalThreadUnreadCount}
           </span>
         ) : null}
@@ -521,7 +713,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
           onMouseEnter={() => store.prefetchSlackImportState(rpc)}
           onFocus={() => store.prefetchSlackImportState(rpc)}
           onClick={() => openRoute("import")}
-          className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+          className={`flex items-center justify-between rounded-[10px] px-2 py-1.5 text-left text-sm ${
             route.kind === "import"
               ? "bg-state-active font-medium text-foreground"
               : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
@@ -531,17 +723,108 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
             <Icon name="ExternalLink" className="size-4 shrink-0" />
             <span>Import from Slack</span>
           </span>
-          <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary">
+          <span className="rounded-full bg-surface-selected px-1.5 py-0.5 text-2xs font-semibold leading-none text-foreground">
             Running
           </span>
         </button>
       ) : null}
 
-      <div>
-        <div className="mb-1 flex items-center justify-between px-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Channels
-          </span>
+      {starredChannels.length > 0 ? (
+        <section aria-label="Starred">
+          <div className="mb-1 flex items-center justify-between px-1.5">
+            <button
+              type="button"
+              aria-expanded={starredExpanded}
+              onClick={() => setStarredCollapsed((collapsed) => !collapsed)}
+              className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+            >
+              <Icon
+                name="ChevronRight"
+                aria-hidden="true"
+                className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${starredExpanded ? "rotate-90" : ""}`}
+              />
+              <span>Starred</span>
+            </button>
+          </div>
+          {starredExpanded ? (
+            <div className="space-y-0.5">
+              {starredChannels.map((channel) => {
+                const active = activeChannelId === channel.id;
+                const hasUnread = channel.unreadCount > 0 && !channel.muted;
+
+                const label = channelDisplayName(
+                  channel,
+                  profilesById,
+                  currentUserId,
+                );
+
+                return (
+                  <ChannelPaneButton
+                    key={channel.id}
+                    channelId={channel.id}
+                    paneTitle={label}
+                    type="button"
+                    onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                    onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
+                    onFocus={() => store.prefetchChannel(rpc, channel.id)}
+                    onClick={() => {
+                      handleSelectChannel(channel.id, channel.isMember);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-[10px] px-2 py-1 text-left ${conversationRowClass(active, hasUnread, channel.muted)}`}
+                  >
+                    {channel.kind === "dm" ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        {renderDmEmblem(channel)}
+                        <span className="truncate">{label}</span>
+                      </span>
+                    ) : (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {channel.kind === "private" ? (
+                          <Icon name="Lock" className="size-3.5 shrink-0" />
+                        ) : (
+                          <span className="flex size-4 shrink-0 items-center justify-center font-mono text-xs">
+                            #
+                          </span>
+                        )}
+                        <span className="truncate">{label}</span>
+                      </span>
+                    )}
+                    {channel.kind === "dm" ? (
+                      hasUnread ? (
+                        <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold leading-none text-destructive-foreground">
+                          {channel.unreadCount}
+                        </span>
+                      ) : null
+                    ) : channel.mentionUnreadCount > 0 && !channel.muted ? (
+                      <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold leading-none text-destructive-foreground">
+                        {channel.mentionUnreadCount}
+                      </span>
+                    ) : hasUnread ? (
+                      <span className="ml-1 size-1.5 shrink-0 rounded-full bg-foreground" />
+                    ) : null}
+                  </ChannelPaneButton>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section aria-label="Channels">
+        <div className="mb-1 flex items-center justify-between px-1.5">
+          <button
+            type="button"
+            aria-expanded={channelsExpanded}
+            onClick={() => setChannelsCollapsed((collapsed) => !collapsed)}
+            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+          >
+            <Icon
+              name="ChevronRight"
+              aria-hidden="true"
+              className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${channelsExpanded ? "rotate-90" : ""}`}
+            />
+            <span>Channels</span>
+          </button>
           <button
             type="button"
             aria-label="Create channel"
@@ -549,253 +832,64 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
               setNewProjectId(projectId);
               setCreateOpen(true);
             }}
-            className="rounded p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
           </button>
         </div>
-        <div className="space-y-0.5">
-          {channelRows.map((channel) => {
-            if (channel === "other")
-              return (
-                <button
-                  key="other-channels"
-                  type="button"
-                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-state-hover"
-                  aria-expanded={otherChannelsOpen}
-                  onClick={() => setOtherChannelsOpen((open) => !open)}
-                >
-                  <Icon
-                    name="ChevronRight"
-                    aria-hidden
-                    className={`size-3.5 ${otherChannelsOpen ? "rotate-90" : ""}`}
-                  />
-                  <span>Other channels</span>
-                </button>
-              );
-            const active = activeChannelId === channel.id;
-            const hasUnread = channel.unreadCount > 0 && !channel.muted;
+        {channelsExpanded ? (
+          <div className="space-y-0.5">
+            {channelRows.map((channel) => {
+              if (channel === "other") {
+                const expanded = isFiltering || otherChannelsOpen;
 
-            return (
-              <div key={channel.id} className="group flex items-center gap-1">
-                <ChannelPaneButton
-                  channelId={channel.id}
-                  paneTitle={channelDisplayName(
-                    channel,
-                    profilesById,
-                    currentUserId,
-                  )}
-                  type="button"
-                  onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
-                  onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
-                  onFocus={() => store.prefetchChannel(rpc, channel.id)}
-                  onClick={() => {
-                    handleSelectChannel(channel.id, channel.isMember);
-                  }}
-                  className={`flex min-w-0 flex-1 items-center justify-between rounded-md px-2 py-1 text-left transition-colors ${
-                    active
-                      ? "bg-state-active text-foreground"
-                      : hasUnread
-                        ? "font-semibold text-foreground hover:bg-state-hover"
-                        : channel.muted
-                          ? "text-muted-foreground opacity-60 hover:bg-state-hover hover:text-foreground hover:opacity-100"
-                          : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {channel.kind === "private" ? (
-                      <Icon name="Lock" className="size-3.5 shrink-0" />
-                    ) : (
-                      <span className="w-3.5 shrink-0 text-center font-mono text-xs">
-                        #
-                      </span>
-                    )}
-                    <span className="truncate">
-                      {channelDisplayName(channel, profilesById, currentUserId)}
-                    </span>
-                    {!channel.isMember ? (
-                      <span className="rounded bg-state-hover px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        Join
-                      </span>
-                    ) : null}
-                  </span>
-                  {channel.mentionUnreadCount > 0 && !channel.muted ? (
-                    <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-destructive-foreground">
-                      {channel.mentionUnreadCount}
-                    </span>
-                  ) : hasUnread ? (
-                    <span className="ml-1 size-1.5 shrink-0 rounded-full bg-foreground" />
-                  ) : null}
-                </ChannelPaneButton>
-                {channel.isMember ? (
+                return (
                   <button
+                    key="other-channels"
                     type="button"
-                    aria-label={
-                      channel.muted
-                        ? `Unmute ${channel.name}`
-                        : `Mute ${channel.name}`
-                    }
-                    title={channel.muted ? "Unmute channel" : "Mute channel"}
-                    onClick={() => {
-                      const nextMuted = !channel.muted;
-                      setSidebarError(null);
-
-                      const tx = beginBootstrapOptimistic(rpc, (current) =>
-                        recomputeBootstrapUnreadTotals({
-                          ...current,
-                          channels: current.channels.map((ch) =>
-                            ch.id === channel.id
-                              ? { ...ch, muted: nextMuted }
-                              : ch,
-                          ),
-                        }),
-                      );
-
-                      void rpc
-                        .call("channels.update", {
-                          channelId: channel.id,
-                          muted: nextMuted,
-                        })
-                        .then(
-                          (res) => {
-                            const updated = res?.channel as
-                              | ChannelSummary
-                              | undefined;
-
-                            if (updated) {
-                              tx.rollback();
-                              store.patchBootstrap((current) =>
-                                recomputeBootstrapUnreadTotals({
-                                  ...current,
-                                  channels: current.channels.map((ch) =>
-                                    ch.id === channel.id
-                                      ? { ...ch, ...updated, muted: nextMuted }
-                                      : ch,
-                                  ),
-                                }),
-                              );
-                            } else {
-                              tx.commit();
-                            }
-                          },
-                          (err: unknown) => {
-                            tx.rollback();
-                            setSidebarError(
-                              err instanceof Error
-                                ? err.message
-                                : "Failed to update channel",
-                            );
-                          },
-                        );
-                    }}
-                    className={`rounded p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
-                      channel.muted
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
-                    }`}
+                    className="flex w-full items-center gap-1.5 rounded-[10px] px-2 py-1 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    aria-expanded={expanded}
+                    onClick={() => setOtherChannelsOpen((open) => !open)}
                   >
                     <Icon
-                      name={channel.muted ? "Unavailable" : "Bell"}
-                      className="size-3"
+                      name="ChevronRight"
+                      aria-hidden="true"
+                      className={`size-3.5 ${DISCLOSURE_CHEVRON_TRANSITION} ${expanded ? "rotate-90" : ""}`}
                     />
+                    <span>Other channels</span>
                   </button>
-                ) : null}
-                {channel.isMember && channel.id !== GENERAL_CHANNEL_ID ? (
-                  <button
+                );
+              }
+
+              const active = activeChannelId === channel.id;
+              const hasUnread = channel.unreadCount > 0 && !channel.muted;
+
+              return (
+                <div key={channel.id} className="group flex items-center gap-1">
+                  <ChannelPaneButton
+                    channelId={channel.id}
+                    paneTitle={channelDisplayName(
+                      channel,
+                      profilesById,
+                      currentUserId,
+                    )}
                     type="button"
-                    aria-label={`Leave ${channel.name}`}
-                    title="Leave channel"
+                    onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                    onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
+                    onFocus={() => store.prefetchChannel(rpc, channel.id)}
                     onClick={() => {
-                      setSidebarError(null);
-
-                      const tx = beginBootstrapOptimistic(rpc, (current) =>
-                        recomputeBootstrapUnreadTotals({
-                          ...current,
-                          channels:
-                            channel.kind === "private"
-                              ? current.channels.filter(
-                                  (ch) => ch.id !== channel.id,
-                                )
-                              : current.channels.map((ch) =>
-                                  ch.id === channel.id
-                                    ? {
-                                        ...ch,
-                                        isMember: false,
-                                        memberUserIds: ch.memberUserIds.filter(
-                                          (uid) =>
-                                            uid !== current.currentUserId,
-                                        ),
-                                      }
-                                    : ch,
-                                ),
-                        }),
-                      );
-
-                      if (activeChannelId === channel.id) {
-                        openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
-                      }
-
-                      void rpc
-                        .call("channels.leave", {
-                          channelId: channel.id,
-                        })
-                        .then(
-                          () => tx.commit(),
-                          (err: unknown) => {
-                            tx.rollback();
-                            setSidebarError(
-                              err instanceof Error
-                                ? err.message
-                                : "Failed to leave channel",
-                            );
-                          },
-                        );
+                      handleSelectChannel(channel.id, channel.isMember);
                     }}
-                    className="rounded p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
+                    className={`flex min-w-0 flex-1 items-center justify-between rounded-[10px] px-2 py-1 text-left ${conversationRowClass(active, hasUnread, channel.muted)}`}
                   >
-                    <Icon name="X" className="size-3" />
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-          {archivedChannels.length > 0 ? (
-            <details className="pt-1.5">
-              <summary className="cursor-pointer select-none px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                Archived ({archivedChannels.length})
-              </summary>
-              <div className="mt-0.5 space-y-0.5">
-                {archivedChannels.map((channel) => {
-                  const active = activeChannelId === channel.id;
-
-                  return (
-                    <ChannelPaneButton
-                      channelId={channel.id}
-                      paneTitle={channelDisplayName(
-                        channel,
-                        profilesById,
-                        currentUserId,
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {channel.kind === "private" ? (
+                        <Icon name="Lock" className="size-3.5 shrink-0" />
+                      ) : (
+                        <span className="flex size-4 shrink-0 items-center justify-center font-mono text-xs">
+                          #
+                        </span>
                       )}
-                      key={channel.id}
-                      type="button"
-                      onPointerDown={() =>
-                        store.prefetchChannel(rpc, channel.id)
-                      }
-                      onMouseEnter={() =>
-                        store.prefetchChannel(rpc, channel.id)
-                      }
-                      onFocus={() => store.prefetchChannel(rpc, channel.id)}
-                      onClick={() => openRoute(buildChannelSubPath(channel.id))}
-                      className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
-                        active
-                          ? "bg-state-active text-foreground"
-                          : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                      }`}
-                    >
-                      <Icon
-                        name="Archive"
-                        className="size-3 shrink-0 opacity-70"
-                      />
                       <span className="truncate">
                         {channelDisplayName(
                           channel,
@@ -803,104 +897,303 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           currentUserId,
                         )}
                       </span>
-                    </ChannelPaneButton>
-                  );
-                })}
-              </div>
-            </details>
-          ) : null}
-        </div>
-      </div>
+                      {!channel.isMember ? (
+                        <span className="rounded-md bg-surface-recessed px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+                          Join
+                        </span>
+                      ) : null}
+                    </span>
+                    {channel.mentionUnreadCount > 0 && !channel.muted ? (
+                      <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold leading-none text-destructive-foreground">
+                        {channel.mentionUnreadCount}
+                      </span>
+                    ) : hasUnread ? (
+                      <span className="ml-1 size-1.5 shrink-0 rounded-full bg-foreground" />
+                    ) : null}
+                  </ChannelPaneButton>
+                  {channel.isMember ? (
+                    <button
+                      type="button"
+                      aria-label={
+                        channel.muted
+                          ? `Unmute ${channel.name}`
+                          : `Mute ${channel.name}`
+                      }
+                      title={channel.muted ? "Unmute channel" : "Mute channel"}
+                      onClick={() => {
+                        const nextMuted = !channel.muted;
+                        setSidebarError(null);
 
-      <div>
-        <div className="mb-1 flex items-center justify-between px-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Direct messages
-          </span>
+                        const tx = beginBootstrapOptimistic(rpc, (current) =>
+                          recomputeBootstrapUnreadTotals({
+                            ...current,
+                            channels: current.channels.map((ch) =>
+                              ch.id === channel.id
+                                ? { ...ch, muted: nextMuted }
+                                : ch,
+                            ),
+                          }),
+                        );
+
+                        void rpc
+                          .call("channels.update", {
+                            channelId: channel.id,
+                            muted: nextMuted,
+                          })
+                          .then(
+                            (res) => {
+                              const updated = res?.channel as
+                                | ChannelSummary
+                                | undefined;
+
+                              if (updated) {
+                                tx.rollback();
+                                store.patchBootstrap((current) =>
+                                  recomputeBootstrapUnreadTotals({
+                                    ...current,
+                                    channels: current.channels.map((ch) =>
+                                      ch.id === channel.id
+                                        ? {
+                                            ...ch,
+                                            ...updated,
+                                            muted: nextMuted,
+                                          }
+                                        : ch,
+                                    ),
+                                  }),
+                                );
+                              } else {
+                                tx.commit();
+                              }
+                            },
+                            (err: unknown) => {
+                              tx.rollback();
+                              setSidebarError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Failed to update channel",
+                              );
+                            },
+                          );
+                      }}
+                      className={`rounded-md p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
+                        channel.muted
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
+                      }`}
+                    >
+                      <Icon
+                        name={channel.muted ? "Unavailable" : "Bell"}
+                        className="size-3"
+                      />
+                    </button>
+                  ) : null}
+                  {channel.isMember && channel.id !== GENERAL_CHANNEL_ID ? (
+                    <button
+                      type="button"
+                      aria-label={`Leave ${channel.name}`}
+                      title="Leave channel"
+                      onClick={() => {
+                        setSidebarError(null);
+
+                        const tx = beginBootstrapOptimistic(rpc, (current) =>
+                          recomputeBootstrapUnreadTotals({
+                            ...current,
+                            channels:
+                              channel.kind === "private"
+                                ? current.channels.filter(
+                                    (ch) => ch.id !== channel.id,
+                                  )
+                                : current.channels.map((ch) =>
+                                    ch.id === channel.id
+                                      ? {
+                                          ...ch,
+                                          isMember: false,
+                                          memberUserIds:
+                                            ch.memberUserIds.filter(
+                                              (uid) =>
+                                                uid !== current.currentUserId,
+                                            ),
+                                        }
+                                      : ch,
+                                  ),
+                          }),
+                        );
+
+                        if (activeChannelId === channel.id) {
+                          openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+                        }
+
+                        void rpc
+                          .call("channels.leave", {
+                            channelId: channel.id,
+                          })
+                          .then(
+                            () => tx.commit(),
+                            (err: unknown) => {
+                              tx.rollback();
+                              setSidebarError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Failed to leave channel",
+                              );
+                            },
+                          );
+                      }}
+                      className="rounded-md p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
+                    >
+                      <Icon name="X" className="size-3" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+            {visibleArchivedChannels.length > 0 ? (
+              <details open={isFiltering ? true : undefined} className="pt-1.5">
+                <summary className="group/archived flex cursor-pointer list-none items-center gap-1 select-none px-2 py-1 text-caption font-medium text-muted-foreground hover:text-foreground">
+                  <Icon
+                    name="ChevronRight"
+                    aria-hidden="true"
+                    className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} group-open/archived:rotate-90`}
+                  />
+                  <span>Archived ({visibleArchivedChannels.length})</span>
+                </summary>
+                <div className="mt-0.5 space-y-0.5">
+                  {visibleArchivedChannels.map((channel) => {
+                    const active = activeChannelId === channel.id;
+
+                    return (
+                      <ChannelPaneButton
+                        channelId={channel.id}
+                        paneTitle={channelDisplayName(
+                          channel,
+                          profilesById,
+                          currentUserId,
+                        )}
+                        key={channel.id}
+                        type="button"
+                        onPointerDown={() =>
+                          store.prefetchChannel(rpc, channel.id)
+                        }
+                        onMouseEnter={() =>
+                          store.prefetchChannel(rpc, channel.id)
+                        }
+                        onFocus={() => store.prefetchChannel(rpc, channel.id)}
+                        onClick={() =>
+                          openRoute(buildChannelSubPath(channel.id))
+                        }
+                        className={`flex w-full items-center gap-1.5 rounded-[10px] px-2 py-1 text-left text-xs ${conversationRowClass(active, false, false)}`}
+                      >
+                        <Icon
+                          name="Archive"
+                          className="size-3.5 shrink-0 text-subtle-foreground"
+                        />
+                        <span className="truncate">
+                          {channelDisplayName(
+                            channel,
+                            profilesById,
+                            currentUserId,
+                          )}
+                        </span>
+                      </ChannelPaneButton>
+                    );
+                  })}
+                </div>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      <section aria-label="Direct messages">
+        <div className="mb-1 flex items-center justify-between px-1.5">
+          <button
+            type="button"
+            aria-expanded={dmsExpanded}
+            onClick={() => setDmsCollapsed((collapsed) => !collapsed)}
+            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+          >
+            <Icon
+              name="ChevronRight"
+              aria-hidden="true"
+              className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${dmsExpanded ? "rotate-90" : ""}`}
+            />
+            <span>Direct messages</span>
+          </button>
           <button
             type="button"
             aria-label="New direct message"
             onClick={() => setDmOpen(true)}
-            className="rounded p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
           </button>
         </div>
-        <div className="space-y-0.5">
-          {dmChannels.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => setDmOpen(true)}
-              className="w-full rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-            >
-              + Start a 1:1 conversation
-            </button>
-          ) : (
-            dmChannels.map((channel) => {
-              const active = activeChannelId === channel.id;
-
-              const isGroup = channel.isGroupDm === true;
-
-              const isOnline =
-                !isGroup &&
-                channel.dmPeerUserId !== null &&
-                onlineSet.has(channel.dmPeerUserId);
-
-              const hasUnread = channel.unreadCount > 0 && !channel.muted;
-
-              return (
-                <ChannelPaneButton
-                  channelId={channel.id}
-                  paneTitle={channelDisplayName(
-                    channel,
-                    profilesById,
-                    currentUserId,
-                  )}
-                  key={channel.id}
+        {dmsExpanded ? (
+          <div className="space-y-0.5">
+            {visibleDmChannels.length === 0 ? (
+              !isFiltering ? (
+                <button
                   type="button"
-                  onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
-                  onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
-                  onFocus={() => store.prefetchChannel(rpc, channel.id)}
-                  onClick={() => openRoute(buildChannelSubPath(channel.id))}
-                  className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors ${
-                    active
-                      ? "bg-state-active text-foreground"
-                      : hasUnread
-                        ? "font-semibold text-foreground hover:bg-state-hover"
-                        : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                  }`}
+                  onClick={() => setDmOpen(true)}
+                  className="w-full rounded-[10px] px-2 py-1 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {isGroup ? (
-                      <Icon
-                        name="Users"
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                    ) : (
-                      <span
-                        aria-label={isOnline ? "Online" : "Offline"}
-                        className={`size-2 shrink-0 rounded-full ${
-                          isOnline
-                            ? "bg-success"
-                            : "border border-muted-foreground/50"
-                        }`}
-                      />
+                  + Start a 1:1 conversation
+                </button>
+              ) : null
+            ) : (
+              visibleDmChannels.map((channel) => {
+                const active = activeChannelId === channel.id;
+                const hasUnread = channel.unreadCount > 0 && !channel.muted;
+
+                return (
+                  <ChannelPaneButton
+                    channelId={channel.id}
+                    paneTitle={channelDisplayName(
+                      channel,
+                      profilesById,
+                      currentUserId,
                     )}
-                    <span className="truncate">
-                      {channelDisplayName(channel, profilesById, currentUserId)}
+                    key={channel.id}
+                    type="button"
+                    onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
+                    onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
+                    onFocus={() => store.prefetchChannel(rpc, channel.id)}
+                    onClick={() => openRoute(buildChannelSubPath(channel.id))}
+                    className={`flex w-full items-center justify-between rounded-[10px] px-2 py-1 text-left ${conversationRowClass(active, hasUnread, channel.muted)}`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {renderDmEmblem(channel)}
+                      <span className="truncate">
+                        {channelDisplayName(
+                          channel,
+                          profilesById,
+                          currentUserId,
+                        )}
+                      </span>
                     </span>
-                  </span>
-                  {hasUnread ? (
-                    <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-destructive-foreground">
-                      {channel.unreadCount}
-                    </span>
-                  ) : null}
-                </ChannelPaneButton>
-              );
-            })
-          )}
-        </div>
-      </div>
+                    {hasUnread ? (
+                      <span className="ml-1 shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-2xs font-semibold leading-none text-destructive-foreground">
+                        {channel.unreadCount}
+                      </span>
+                    ) : null}
+                  </ChannelPaneButton>
+                );
+              })
+            )}
+          </div>
+        ) : null}
+      </section>
+
+      {isFiltering &&
+      starredChannels.length === 0 &&
+      channelRows.length === 0 &&
+      visibleArchivedChannels.length === 0 &&
+      visibleDmChannels.length === 0 ? (
+        <p className="px-2 py-1.5 text-xs text-subtle-foreground">
+          No matching conversations
+        </p>
+      ) : null}
 
       <Dialog
         open={createOpen}
@@ -957,7 +1250,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                 aria-label="Channel name"
               />
               {channelSlugPreview ? (
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-caption text-muted-foreground">
                   Channel handle: #{channelSlugPreview}
                 </span>
               ) : null}
@@ -1144,14 +1437,14 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
 
       {bootstrap?.currentUserRole === "owner" &&
       bootstrap.slackImportStatus !== "running" ? (
-        <div className="border-t border-border/60 pt-2">
+        <div className="border-t border-border-hairline pt-2">
           <button
             type="button"
             onPointerDown={() => store.prefetchSlackImportState(rpc)}
             onMouseEnter={() => store.prefetchSlackImportState(rpc)}
             onFocus={() => store.prefetchSlackImportState(rpc)}
             onClick={() => openRoute("import")}
-            className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+            className={`flex w-full items-center justify-between rounded-[10px] px-2 py-1.5 text-left text-xs ${
               route.kind === "import"
                 ? "bg-state-active font-medium text-foreground"
                 : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
@@ -1171,7 +1464,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       !dismissedMachineCard ? (
         <div
           data-testid="team-chat-add-computer-card"
-          className="rounded-lg border border-border bg-card p-3 text-xs"
+          className="rounded-xl border border-border bg-card p-3 text-xs shadow-card"
         >
           <div className="flex items-start justify-between gap-2">
             <p className="font-medium text-foreground">
