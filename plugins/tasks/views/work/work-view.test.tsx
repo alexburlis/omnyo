@@ -1490,6 +1490,51 @@ describe("Work header and lanes", () => {
     });
   });
 
+  it("saves every lane's offset and expansion on a very large board", async () => {
+    const lanes = Object.fromEntries(
+      Array.from({ length: 300 }, (_, index) => [
+        `01HZZZZZZZZZZZZZZZZZZZZ${String(index).padStart(3, "0")}|in_progress`,
+        1200 + index,
+      ]),
+    );
+
+    const position = {
+      version: 1,
+      search: "x".repeat(500),
+      left: 40,
+      tops: lanes,
+      stage: null,
+      shown: lanes,
+      detail: 0,
+    };
+
+    expect(JSON.stringify(position).length).toBeGreaterThan(4_096);
+    const { slot } = setup({ savedPosition: position });
+
+    await slot.findByRole("searchbox", { name: "Find work" });
+    await settle();
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("work")).toEqual(
+      position,
+    );
+  });
+
+  it("keeps the saved position when the view is left before its items load", async () => {
+    const { slot } = setup({
+      savedPosition: boardPosition,
+      listWorkItems: () => new Promise(() => {}),
+    });
+
+    await slot.findByRole("searchbox", { name: "Find work" });
+    await settle();
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("work")).toEqual(
+      boardPosition,
+    );
+  });
+
   it("saves density per view and starts from the old device-wide sort", async () => {
     window.localStorage.setItem("tasks:work-sort", "recent");
     const { slot } = setup();

@@ -115,34 +115,6 @@ export function isWorkViewSnapshot(
 
 export type WorkViewState = ExperimentalViewStateSlot<WorkViewSnapshot>;
 
-/** Room for one snapshot: the host stores at most 4,096 characters and throws beyond that. */
-const SNAPSHOT_BUDGET = 3_800;
-
-function withoutFirstKey(record: Record<string, number>) {
-  return Object.fromEntries(Object.entries(record).slice(1));
-}
-
-/**
- * The snapshot trimmed to what the host can store. Only a board with a great
- * many scrolled or expanded lanes outgrows it; the lanes touched first lose
- * their offset, then their expansion, and the search and the rest are kept.
- */
-export function fitWorkViewSnapshot(
-  snapshot: WorkViewSnapshot,
-): WorkViewSnapshot {
-  let fitted = snapshot;
-
-  while (JSON.stringify(fitted).length > SNAPSHOT_BUDGET) {
-    if (Object.keys(fitted.tops).length > 0)
-      fitted = { ...fitted, tops: withoutFirstKey(fitted.tops) };
-    else if (Object.keys(fitted.shown).length > 0)
-      fitted = { ...fitted, shown: withoutFirstKey(fitted.shown) };
-    else break;
-  }
-
-  return fitted;
-}
-
 const EMPTY_SCROLL: WorkScrollSnapshot = {
   left: 0,
   tops: {},
@@ -373,15 +345,27 @@ export function WorkPage({
   useLayoutEffect(() => {
     if (!viewState) return;
 
+    // INVARIANT: a position still waiting for the items to load is saved as it was read, so leaving early does not replace it with an empty one.
+    const scrollToSave = (): WorkScrollSnapshot => {
+      const waiting = restoreRef.current;
+
+      return waiting === null
+        ? captureRef.current()
+        : {
+            left: waiting.left,
+            tops: waiting.tops,
+            stage: waiting.stage,
+            shown: waiting.shown,
+          };
+    };
+
     const save = () =>
-      viewState.write(
-        fitWorkViewSnapshot({
-          version: 1,
-          search: searchValueRef.current,
-          ...captureRef.current(),
-          detail: detailTopRef.current,
-        }),
-      );
+      viewState.write({
+        version: 1,
+        search: searchValueRef.current,
+        ...scrollToSave(),
+        detail: detailTopRef.current,
+      });
 
     const onHidden = () => {
       if (document.visibilityState === "hidden") save();

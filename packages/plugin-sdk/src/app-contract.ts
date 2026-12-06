@@ -4469,7 +4469,11 @@ export interface ExperimentalViewStateSlot<Value extends JsonValue> {
    * new visit, where a link's own target should win over the last position.
    */
   readEntry(): Value | null;
-  /** Save this entry's snapshot. Throws for a value over 4,096 JSON characters. */
+  /**
+   * Save this entry's snapshot. A value over 4,096 JSON characters is kept
+   * until the window reloads instead of across the reload; one over 262,144
+   * throws.
+   */
   write(value: Value): void;
 }
 

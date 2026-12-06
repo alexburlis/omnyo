@@ -913,7 +913,7 @@ export function initialNarrowStage(
 }
 
 /**
- * The longest search Work accepts. The search is saved with the view position
- * for Back and Forward, and the host caps that snapshot at 4,096 characters.
+ * The longest search Work accepts. The search is saved whole with the view
+ * position, so Back and Forward restore the query that was on screen.
  */
 export const WORK_SEARCH_LIMIT = 500;

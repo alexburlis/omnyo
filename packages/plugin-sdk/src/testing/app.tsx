@@ -1624,9 +1624,9 @@ const testPluginSdkApp = {
         write: (value) => {
           const serialized = JSON.stringify(value);
 
-          if (serialized.length > 4_096) {
+          if (serialized.length > 262_144) {
             throw new RangeError(
-              `View state is ${serialized.length} characters; the limit is 4096`,
+              `View state is ${serialized.length} characters; the limit is 262144`,
             );
           }
 

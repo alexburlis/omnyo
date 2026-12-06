@@ -8,9 +8,12 @@
  * saved for that URL and slot instead.
  *
  * Records live in memory and are mirrored to one sessionStorage key, so they
- * belong to this window and survive a reload of it. When the storage throws
- * (disabled, private mode, quota), the store keeps working in memory for the
- * rest of the session and reports the storage failure once.
+ * belong to this window and survive a reload of it. A snapshot longer than
+ * `maxStoredValueLength` stays in memory only: it is restored for the rest of
+ * the session and not after a reload, so one large view cannot fill the
+ * storage. When the storage throws (disabled, private mode, quota), the store
+ * keeps working in memory for the rest of the session and reports the storage
+ * failure once.
  */
 
 export interface ViewStateEntry {
@@ -44,6 +47,9 @@ interface ViewStateStoreOptions {
   getStorage: () => ViewStateStorage;
   storageKey: string;
   maxRecords: number;
+  /** Longest serialized snapshot mirrored to the storage; longer ones are kept in memory only. */
+  maxStoredValueLength: number;
+  /** Longest serialized snapshot accepted at all; `write` throws beyond it. */
   maxValueLength: number;
   onStorageUnavailable: (error: unknown) => void;
 }
@@ -116,6 +122,7 @@ export function createViewStateStore({
   getStorage,
   storageKey,
   maxRecords,
+  maxStoredValueLength,
   maxValueLength,
   onStorageUnavailable,
 }: ViewStateStoreOptions): ViewStateStore {
@@ -148,7 +155,12 @@ export function createViewStateStore({
     try {
       getStorage().setItem(
         storageKey,
-        JSON.stringify({ version: STORED_VERSION, records: next }),
+        JSON.stringify({
+          version: STORED_VERSION,
+          records: next.filter(
+            (record) => record.value.length <= maxStoredValueLength,
+          ),
+        }),
       );
     } catch (error) {
       storageFailed(error);

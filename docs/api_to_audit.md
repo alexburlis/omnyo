@@ -2353,7 +2353,8 @@ host store for its reading position.
 
 **What it does.** `experimental_useViewStateSlot(slotId, validate)` returns a
 slot bound to the current history entry. `write(value)` saves a JSON snapshot
-of at most 4,096 characters for that entry; `read()` returns that entry's
+for that entry (one over 4,096 characters is kept until the window reloads and
+not across the reload; one over 262,144 throws); `read()` returns that entry's
 snapshot, else the newest one saved for the same URL and slot, else null, and
 runs `validate` on every read. `readEntry()` returns only the snapshot saved
 for exactly this entry, so a page can tell a return (Back, Forward, reload)

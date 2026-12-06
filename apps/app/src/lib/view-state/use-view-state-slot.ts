@@ -7,7 +7,9 @@ const VIEW_STATE_STORAGE_KEY = "omnyo.viewState";
 
 const VIEW_STATE_MAX_RECORDS = 200;
 
-const VIEW_STATE_MAX_VALUE_LENGTH = 4_096;
+const VIEW_STATE_MAX_STORED_VALUE_LENGTH = 4_096;
+
+const VIEW_STATE_MAX_VALUE_LENGTH = 262_144;
 
 let appStore: ViewStateStore | null = null;
 
@@ -16,6 +18,7 @@ function appViewStateStore(): ViewStateStore {
     getStorage: () => window.sessionStorage,
     storageKey: VIEW_STATE_STORAGE_KEY,
     maxRecords: VIEW_STATE_MAX_RECORDS,
+    maxStoredValueLength: VIEW_STATE_MAX_STORED_VALUE_LENGTH,
     maxValueLength: VIEW_STATE_MAX_VALUE_LENGTH,
     onStorageUnavailable: (error) => {
       console.warn(
@@ -49,7 +52,11 @@ export interface ViewStateSlot<T> {
    * a view can tell that from a new visit to the same URL.
    */
   readEntry(): T | null;
-  /** Save a JSON snapshot for this history entry. Throws for non-JSON or oversized values. */
+  /**
+   * Save a JSON snapshot for this history entry. One over 4,096 characters is
+   * kept until the window reloads instead of across the reload. Throws for a
+   * non-JSON value or one over 262,144 characters.
+   */
   write(value: T): void;
 }
 

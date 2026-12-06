@@ -21,7 +21,11 @@ function memoryStorage(): ViewStateStorage & { data: Map<string, string> } {
 
 function storeOver(
   storage: ViewStateStorage,
-  overrides: { maxRecords?: number; maxValueLength?: number } = {},
+  overrides: {
+    maxRecords?: number;
+    maxStoredValueLength?: number;
+    maxValueLength?: number;
+  } = {},
 ) {
   const onStorageUnavailable = vi.fn();
 
@@ -29,6 +33,7 @@ function storeOver(
     getStorage: () => storage,
     storageKey: STORAGE_KEY,
     maxRecords: overrides.maxRecords ?? 50,
+    maxStoredValueLength: overrides.maxStoredValueLength ?? 1_000,
     maxValueLength: overrides.maxValueLength ?? 1_000,
     onStorageUnavailable,
   });
@@ -167,6 +172,31 @@ describe("view state store", () => {
 
     expect(store.read(chatA2, "timeline")).toBe(2);
     expect(onStorageUnavailable).toHaveBeenCalledWith(quota);
+  });
+
+  it("keeps a large snapshot for the session and leaves it out of the storage", () => {
+    const storage = memoryStorage();
+
+    const { store } = storeOver(storage, {
+      maxStoredValueLength: 10,
+      maxValueLength: 100,
+    });
+
+    const large = "x".repeat(40);
+
+    store.write(chatA1, "timeline", "small");
+    store.write(chatA2, "timeline", large);
+
+    expect(store.readEntry(chatA2, "timeline")).toBe(large);
+    expect(store.readEntry(chatA1, "timeline")).toBe("small");
+
+    const reloaded = storeOver(storage, {
+      maxStoredValueLength: 10,
+      maxValueLength: 100,
+    }).store;
+
+    expect(reloaded.readEntry(chatA1, "timeline")).toBe("small");
+    expect(reloaded.readEntry(chatA2, "timeline")).toBeNull();
   });
 
   it("rejects values that are not JSON or are too large", () => {
