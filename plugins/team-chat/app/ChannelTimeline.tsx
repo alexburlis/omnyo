@@ -32,6 +32,7 @@ import { LightboxImage } from "./LightboxImage";
 import {
   TIMELINE_POSITION_SLOT,
   isTimelinePosition,
+  positionForEntryChange,
   restoredScrollTop,
   timelinePosition,
   type TimelinePosition,
@@ -973,6 +974,8 @@ export const ChannelTimeline = memo(function ChannelTimeline({
 
   const positionRef = useRef<TimelinePosition | null>(null);
   const pendingPositionRef = useRef<TimelinePosition | null>(null);
+  /** True until the timeline is shown, and again once it is hidden or removed. */
+  const awayRef = useRef(true);
   const tailRef = useRef(0);
 
   /** Space below a message's row to the end of the timeline, or null when the row is not rendered. */
@@ -1002,14 +1005,59 @@ export const ChannelTimeline = memo(function ChannelTimeline({
     });
   };
 
+  const applyPosition = (
+    container: HTMLElement,
+    position: TimelinePosition,
+  ) => {
+    container.scrollTop = restoredScrollTop(
+      container,
+      position,
+      tailBelow(position.lastMessageId),
+    );
+    nearBottomRef.current =
+      container.scrollHeight - container.scrollTop - container.clientHeight <
+      120;
+  };
+
   // INVARIANT: this effect is declared before the message effect, so a position waiting to be restored is known when the messages are laid out.
   useLayoutEffect(() => {
-    pendingPositionRef.current = positionSlot.read();
+    const arriving = awayRef.current;
+    awayRef.current = false;
+
+    if (arriving) {
+      pendingPositionRef.current = positionSlot.read();
+    } else {
+      // INVARIANT: here the timeline stayed on screen while the history entry changed under it.
+      const shownChannelId = prevChannelIdRef.current;
+
+      const { apply, pending } = positionForEntryChange(
+        positionSlot,
+        (position) => position.channelId === shownChannelId,
+      );
+
+      const container = scrollContainerRef.current;
+      pendingPositionRef.current = pending;
+
+      if (apply && container && !highlightMessageId) {
+        applyPosition(container, apply);
+        lastScrollHeightRef.current = container.scrollHeight;
+        lastScrollTopRef.current = container.scrollTop;
+        recordPosition();
+      }
+    }
 
     return () => {
       if (positionRef.current) positionSlot.write(positionRef.current);
     };
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [positionSlot]);
+
+  useLayoutEffect(
+    () => () => {
+      awayRef.current = true;
+    },
+    [],
+  );
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -1102,18 +1150,7 @@ export const ChannelTimeline = memo(function ChannelTimeline({
       if (pending && pending.channelId === lastMsg.channelId) {
         pendingPositionRef.current = null;
 
-        if (!highlightMessageId) {
-          container.scrollTop = restoredScrollTop(
-            container,
-            pending,
-            tailBelow(pending.lastMessageId),
-          );
-          nearBottomRef.current =
-            container.scrollHeight -
-              container.scrollTop -
-              container.clientHeight <
-            120;
-        }
+        if (!highlightMessageId) applyPosition(container, pending);
       }
 
       tailRef.current = tailBelow(lastMsg.id) ?? tailRef.current;

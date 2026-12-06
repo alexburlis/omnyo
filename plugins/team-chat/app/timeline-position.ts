@@ -131,3 +131,31 @@ export function restoredThreadScrollTop(
 
   return position.atBottom ? end : Math.min(end, position.top);
 }
+
+interface SavedPositions<Position> {
+  read(): Position | null;
+  readEntry(): Position | null;
+}
+
+/**
+ * What a view that stayed on screen does when its history entry changes.
+ * `apply` is a position to put back at once: the reader came back, with Back
+ * or Forward, to an entry of the content on screen. `pending` waits for other
+ * content to load. A new visit to the content on screen yields neither, so
+ * the reader stays where they are.
+ */
+export function positionForEntryChange<Position>(
+  slot: SavedPositions<Position>,
+  onScreen: (position: Position) => boolean,
+): { apply: Position | null; pending: Position | null } {
+  const returned = slot.readEntry();
+
+  if (returned !== null && onScreen(returned))
+    return { apply: returned, pending: null };
+  const saved = returned ?? slot.read();
+
+  return {
+    apply: null,
+    pending: saved !== null && !onScreen(saved) ? saved : null,
+  };
+}

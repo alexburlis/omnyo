@@ -35,6 +35,7 @@ import {
 import {
   THREAD_POSITION_SLOT,
   isThreadPosition,
+  positionForEntryChange,
   restoredThreadScrollTop,
   threadPosition,
   type ThreadPosition,
@@ -92,15 +93,46 @@ export const ThreadPane = memo(function ThreadPane({
 
   const positionRef = useRef<ThreadPosition | null>(null);
   const pendingPositionRef = useRef<ThreadPosition | null>(null);
+  /** True until the pane is shown, and again once it is hidden or removed. */
+  const awayRef = useRef(true);
 
   // INVARIANT: this runs before the replies effect below, which applies the position it reads.
   useLayoutEffect(() => {
-    pendingPositionRef.current = positionSlot.read();
+    const arriving = awayRef.current;
+    awayRef.current = false;
+
+    if (arriving) {
+      pendingPositionRef.current = positionSlot.read();
+    } else {
+      // INVARIANT: here the pane stayed on screen while the history entry changed under it.
+      const shownRootId = countedRootRef.current;
+
+      const { apply, pending } = positionForEntryChange(
+        positionSlot,
+        (position) => position.rootMessageId === shownRootId,
+      );
+
+      const el = scrollContainerRef.current;
+      pendingPositionRef.current = pending;
+
+      if (apply && el && !highlightMessageId) {
+        el.scrollTop = restoredThreadScrollTop(el, apply);
+        positionRef.current = threadPosition(el, apply.rootMessageId);
+      }
+    }
 
     return () => {
       if (positionRef.current) positionSlot.write(positionRef.current);
     };
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [positionSlot]);
+
+  useLayoutEffect(
+    () => () => {
+      awayRef.current = true;
+    },
+    [],
+  );
 
   const [lightboxImage, setLightboxImage] = useState<AttachmentSummary | null>(
     null,

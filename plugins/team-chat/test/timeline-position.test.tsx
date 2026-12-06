@@ -10,6 +10,7 @@ import {
   TIMELINE_POSITION_SLOT,
   isThreadPosition,
   isTimelinePosition,
+  positionForEntryChange,
   restoredScrollTop,
   restoredThreadScrollTop,
   threadPosition,
@@ -324,5 +325,53 @@ describe("ThreadPane position restore", () => {
 
     await screen.findByText("Thread message 3");
     expect(scroller(slot.container).scrollTop).toBe(2000);
+  });
+});
+
+describe("a history entry change under a view that stayed on screen", () => {
+  const here = { id: "here", top: 1 };
+  const elsewhere = { id: "elsewhere", top: 2 };
+  const onScreen = (position: { id: string }) => position.id === "here";
+
+  it("puts the reader back at once after Back or Forward to the content on screen", () => {
+    expect(
+      positionForEntryChange(
+        { read: () => here, readEntry: () => here },
+        onScreen,
+      ),
+    ).toEqual({ apply: here, pending: null });
+  });
+
+  it("leaves the reader in place on a new visit to the content on screen", () => {
+    expect(
+      positionForEntryChange(
+        { read: () => here, readEntry: () => null },
+        onScreen,
+      ),
+    ).toEqual({ apply: null, pending: null });
+  });
+
+  it("holds a position for other content until it has loaded", () => {
+    expect(
+      positionForEntryChange(
+        { read: () => elsewhere, readEntry: () => null },
+        onScreen,
+      ),
+    ).toEqual({ apply: null, pending: elsewhere });
+    expect(
+      positionForEntryChange(
+        { read: () => here, readEntry: () => elsewhere },
+        onScreen,
+      ),
+    ).toEqual({ apply: null, pending: elsewhere });
+  });
+
+  it("does nothing without a saved position", () => {
+    expect(
+      positionForEntryChange(
+        { read: () => null, readEntry: () => null },
+        onScreen,
+      ),
+    ).toEqual({ apply: null, pending: null });
   });
 });

@@ -1306,6 +1306,75 @@ describe("Work header and lanes", () => {
     });
   });
 
+  const boardPosition = {
+    version: 1,
+    search: "",
+    left: 0,
+    tops: { in_progress: 600 },
+    stage: null,
+    shown: {},
+    detail: 0,
+  };
+
+  function inProgressScroller(slot: RenderedSlot) {
+    const lane = slot.getByRole("region", { name: "In progress" });
+
+    const scroller = [lane, ...lane.querySelectorAll<HTMLElement>("*")].find(
+      (element) => element.scrollTop === 600,
+    );
+
+    if (!scroller) throw new Error("Missing In progress lane at its offset");
+
+    return scroller;
+  }
+
+  it("puts the board back where the entry left it when Back closes an item", async () => {
+    const { slot } = setup({
+      subPath: "work/all?item=ATL-311",
+      savedPosition: boardPosition,
+    });
+
+    await ready(slot);
+    const scroller = inProgressScroller(slot);
+
+    scroller.scrollTop = 900;
+    fireEvent.scroll(scroller);
+
+    await act(async () => {
+      slot.lifecycle.rerender(<RouteHarness subPath="work/all" />);
+    });
+    await settle();
+
+    expect(scroller.scrollTop).toBe(600);
+  });
+
+  it("keeps the board where it was scrolled when the item panel is closed", async () => {
+    const { slot } = setup({
+      subPath: "work/all",
+      savedPosition: boardPosition,
+    });
+
+    await ready(slot);
+    fireEvent.click(slipNamed(slot, "ATL-311"));
+    await followNavigation(slot);
+    await slot.findByRole("button", { name: "Close" });
+    const scroller = inProgressScroller(slot);
+
+    scroller.scrollTop = 900;
+    fireEvent.scroll(scroller);
+
+    vi.spyOn(window.history, "back").mockImplementation(() => {
+      slot.lifecycle.rerender(<RouteHarness subPath="work/all" />);
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Close" }));
+    await settle();
+
+    await waitFor(() =>
+      expect(slot.container.querySelector("[data-work-inspector]")).toBeNull(),
+    );
+    expect(scroller.scrollTop).toBe(900);
+  });
+
   it("saves density per view and starts from the old device-wide sort", async () => {
     window.localStorage.setItem("tasks:work-sort", "recent");
     const { slot } = setup();

@@ -249,6 +249,8 @@ export function WorkPage({
   const detailItemRef = useRef(route.itemKey);
   const detailTopRef = useRef(0);
   const detailRestoreRef = useRef<number | null>(null);
+  /** Set while the panel's own Close runs, which may go back in history and must leave the board where it is. */
+  const closingRef = useRef(false);
 
   const [search, setSearch] = useState(() => {
     const saved = viewState?.read() ?? null;
@@ -366,7 +368,7 @@ export function WorkPage({
     };
   }, [viewState]);
 
-  // INVARIANT: moving to another view reads that entry's position; filter and item changes keep the one on screen.
+  // INVARIANT: moving to another view reads that entry's position; filter changes keep the one on screen.
   useLayoutEffect(() => {
     const previous = restoreKeyRef.current;
     restoreKeyRef.current = restoreKey;
@@ -377,6 +379,25 @@ export function WorkPage({
 
     if (saved) setSearch(saved.search);
   }, [restoreKey, viewState]);
+
+  // INVARIANT: an item change the reader made here keeps the board on screen and starts the panel at the top; Back or Forward to an entry puts both back as that entry left them. The same item keeps its panel offset, which a hidden panel loses.
+  useLayoutEffect(() => {
+    if (detailItemRef.current !== route.itemKey) {
+      detailItemRef.current = route.itemKey;
+      const returned = viewState?.readEntry() ?? null;
+      detailTopRef.current = returned?.detail ?? 0;
+
+      if (returned && !closingRef.current) {
+        restoreRef.current = returned;
+        setSearch(returned.search);
+      }
+
+      closingRef.current = false;
+    }
+
+    detailRestoreRef.current =
+      route.itemKey === null ? null : detailTopRef.current;
+  }, [route.itemKey, viewState]);
 
   useLayoutEffect(() => {
     const saved = restoreRef.current;
@@ -391,17 +412,6 @@ export function WorkPage({
     restoreRef.current = null;
     handle.restore(saved);
   });
-
-  // INVARIANT: the item panel reopens at its own offset. The same item keeps the offset on screen, which a hidden panel loses; another item starts at the top unless Back or Forward returned to it.
-  useLayoutEffect(() => {
-    if (detailItemRef.current !== route.itemKey) {
-      detailItemRef.current = route.itemKey;
-      detailTopRef.current = viewState?.readEntry()?.detail ?? 0;
-    }
-
-    detailRestoreRef.current =
-      route.itemKey === null ? null : detailTopRef.current;
-  }, [route.itemKey, viewState]);
 
   useLayoutEffect(() => {
     const top = detailRestoreRef.current;
@@ -436,6 +446,7 @@ export function WorkPage({
       null;
 
     openerRef.current = null;
+    closingRef.current = true;
     onRouteChange({ ...route, itemKey: null });
     requestFocus(opener);
   };
