@@ -4,7 +4,6 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { formatBytes, formatProcessCount } from "../lib/format";
 import { PANEL_PATH } from "../lib/names";
-import { Button } from "@omnyo/shared-ui/button";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { useLeftRunning, workloadRows } from "./use-left-running";
@@ -17,17 +16,11 @@ export function LeftRunningCompanion({ threadId, placement }: ExperimentalThread
   const leftovers = workloadRows(list).filter((row) => row.disposition.kind !== "in-use");
   const largest = leftovers[0];
 
-  if (largest === undefined) return null;
+  // INVARIANT: the chat header stays free of leftovers; they show only beside or under the chat.
+  if (largest === undefined || placement === "toolbar") return null;
 
   const memory = formatBytes(leftovers.reduce((total, row) => total + row.memoryBytes, 0));
   const open = () => navigate.toPluginPanel(PANEL_PATH, { subPath: threadId });
-
-  if (placement === "toolbar")
-    return (
-      <Button variant="ghost" size="sm" className="h-7" onClick={open}>
-        {`${memory} left running`}
-      </Button>
-    );
 
   return (
     <button

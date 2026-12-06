@@ -952,10 +952,12 @@ describe("the chat companion", () => {
     });
   });
 
-  it("uses one short row in the title bar", async () => {
-    mountCompanion({ list: () => listOf([host([thread([row()])])]) }, "toolbar");
+  it("stays out of the title bar even when something is left running", async () => {
+    const slot = mountCompanion({ list: () => listOf([host([thread([row()])])]) }, "toolbar");
 
-    expect(await screen.findByRole("button", { name: "8.7 GB left running" })).toBeTruthy();
+    await waitFor(() => expect(slot.inspection.rpcCalls.length).toBe(1));
+
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("reads the saved list without scanning, and follows realtime changes", async () => {

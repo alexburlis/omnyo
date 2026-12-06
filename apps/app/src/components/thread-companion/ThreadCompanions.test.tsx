@@ -130,6 +130,14 @@ describe("thread companions", () => {
     expect(aside().childElementCount).toBe(0);
   });
 
+  it("clips a toolbar companion so it cannot overlap the header actions", () => {
+    registerCompanion();
+    givePaneWidth(1200);
+    const { toolbar } = renderPane();
+
+    expect(toolbar.classList).toContain("overflow-x-clip");
+  });
+
   it("floats beside the chat when there is room and keeps its state when it moves", () => {
     registerCompanion();
     givePaneWidth(1600);

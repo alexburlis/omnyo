@@ -213,11 +213,12 @@ export function ThreadCompanionToolbarSlot() {
 
   if (!slots) return null;
 
+  // INVARIANT: clip so a companion wider than its slot never paints over the header actions beside it.
   return (
     <div
       ref={slots.setToolbarSlot}
       data-thread-companion-toolbar=""
-      className="flex min-w-0 max-w-36 items-center gap-2 empty:hidden @[680px]/page-header:max-w-52 @[860px]/page-header:max-w-80"
+      className="-mx-1 flex min-w-0 max-w-36 items-center gap-2 overflow-x-clip px-1 empty:hidden @[680px]/page-header:max-w-52 @[860px]/page-header:max-w-80"
     />
   );
 }

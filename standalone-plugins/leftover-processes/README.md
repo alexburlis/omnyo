@@ -117,8 +117,8 @@ waits up to 10 seconds, then sends SIGKILL to survivors.
 ## Using it
 
 The Task Manager panel lists processes by machine and chat. A chat shows a companion
-card only while it has leftovers. The title bar toggle for that card is owned by Omnyo
-and appears on every chat.
+card beside or under the chat only while it has leftovers. It never shows in the chat's
+title bar.
 
 See [the skill](skills/leftover-processes/SKILL.md) for the commands. The panel and CLI
 call these RPCs, which other plugins can reach through `plugins.callRpc`: `list`, `stop`,
