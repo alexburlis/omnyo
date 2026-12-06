@@ -71,6 +71,10 @@ export interface RelayAuthService extends AuthService {
   googleEnabled?: boolean;
   emailSender?: RelayEmailSender;
   emailChallenge?: ReturnType<typeof createAuthenticatedEmailChallenge>;
+  getProviderAccessToken?(input: {
+    userId: string;
+    accountId: string;
+  }): Promise<string | null>;
   resolveSession(headers: Headers): Promise<ResolvedApexSession | null>;
   startGitHubSignIn(
     headers: Headers,
@@ -484,9 +488,31 @@ export function createAuthService(
     return findLiveSession(sessionId, now);
   }
 
+  async function getProviderAccessToken(input: {
+    userId: string;
+    accountId: string;
+  }): Promise<string | null> {
+    try {
+      const result = await auth.api.getAccessToken({
+        body: {
+          accountId: input.accountId,
+          userId: input.userId,
+        },
+      });
+
+      return typeof result.accessToken === "string" &&
+        result.accessToken.length > 0
+        ? result.accessToken
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     handler,
     getSession,
+    getProviderAccessToken,
     resolveSession,
     startGitHubSignIn,
     startGoogleSignIn,

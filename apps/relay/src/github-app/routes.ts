@@ -56,7 +56,10 @@ const html = (body: string) =>
 
 export function createGitHubAppRoutes(input: {
   db: RelayDb;
-  auth: Pick<RelayAuthService, "resolveSession" | "handler">;
+  auth: Pick<
+    RelayAuthService,
+    "resolveSession" | "handler" | "getProviderAccessToken"
+  >;
   appUrl: string;
   now: () => number;
   authenticateServer: (
@@ -135,13 +138,22 @@ export function createGitHubAppRoutes(input: {
     if (!(await setupLimit.limit({ key: userId })).success)
       throw new GitHubAppError("rate-limited", 429);
     const account = linkedGitHubAccount(db, userId);
-    await client().verifyUser(account.accessToken, account.id);
+
+    const accessToken = input.auth.getProviderAccessToken
+      ? await input.auth.getProviderAccessToken({
+          userId,
+          accountId: account.rowId,
+        })
+      : account.accessToken;
+
+    if (!accessToken) throw new GitHubAppError("github-sign-in-required", 403);
+    await client().verifyUser(accessToken, account.id);
     requireAdministrator(db, serverId, userId);
 
     return {
       userId,
       githubUserId: account.id,
-      accessToken: account.accessToken,
+      accessToken,
     };
   }
 
@@ -512,12 +524,22 @@ export function createGitHubAppRoutes(input: {
         sql`UPDATE github_app_setup SET installation_id = ${installationId.data} WHERE state_hash = ${setup.state_hash} AND consumed_at IS NULL AND expires_at > ${now()}`,
       );
 
-    let connected = bindSetup(
-      db,
-      { ...setup, installation_id: installationId.data },
-      client().config.appId,
-      now(),
-    );
+    let connected = false;
+
+    try {
+      connected = bindSetup(
+        db,
+        { ...setup, installation_id: installationId.data },
+        client().config.appId,
+        now(),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof GitHubAppError) ||
+        error.code !== "github-repository-denied"
+      )
+        throw error;
+    }
 
     if (!connected) {
       const api = client();
