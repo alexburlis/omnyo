@@ -384,6 +384,27 @@ describe("launcher app update controller", () => {
     expect(await controller.finalizeExit()).toBeNull();
   });
 
+  it("supersedes a staged update without recording a terminal result", async () => {
+    const { dataDir, port, shutdowns } = setUp();
+    port.request("apply", applyRequest());
+    await vi.waitFor(() =>
+      expect(port.statuses().at(-1)?.activity.phase).toBe("ready"),
+    );
+    port.request("supersede", {
+      type: "cancel",
+      message: "Superseded by newer Omnyo update.",
+      superseded: true,
+    });
+    await port.response("supersede");
+    await vi.waitFor(() =>
+      expect(port.statuses().at(-1)?.activity.phase).toBe("idle"),
+    );
+    expect((await readAppUpdateState(dataDir)).lastResult).toBeNull();
+    expect(shutdowns).toEqual([]);
+    port.request("replacement", applyRequest());
+    expect(await port.response("replacement")).toMatchObject({ error: null });
+  });
+
   it("waits for an in-flight source check to stop before finalizing shutdown", async () => {
     const dataDir = scratchDir();
     const commands: { aborted: boolean; exit: () => void }[] = [];

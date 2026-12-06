@@ -38,6 +38,7 @@ import {
 } from "../helpers/seed.js";
 import { textInput } from "../helpers/prompt-input.js";
 import { listQueuedThreadCommands } from "../helpers/commands.js";
+import { retireObsoleteQuestionsMatching } from "../../src/services/interactions/question-obsolescence.js";
 
 async function command(
   harness: TestAppHarness,
@@ -68,6 +69,96 @@ const question = threadQuestionInputSchema.parse({
 });
 
 describe("native thread attention", () => {
+  it("keeps web questions open when only the coordinator commit is known", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const commit = "a".repeat(40);
+      harness.deps.config.appCommit = commit;
+
+      const result = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          {
+            ...question,
+            key: "coordinator",
+            obsoleteWhen: [`coordinator-commit:${commit}`],
+          },
+          { ...question, key: "web", obsoleteWhen: [`web-commit:${commit}`] },
+        ],
+      });
+
+      expect(result.status).toBe(200);
+      expect(
+        threadAttentionResultSchema.parse(result.body).questions,
+      ).toMatchObject([
+        { question: { key: "coordinator" }, state: "withdrawn" },
+        { question: { key: "web" }, state: "open" },
+      ]);
+    });
+  });
+
+  it("does not retire a question revised while its obsolete condition is checked", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+
+      const opened = await command(harness, thread.id, {
+        action: "open",
+        questions: [
+          { ...question, obsoleteWhen: ["coordinator-version:99.0.0"] },
+        ],
+      });
+
+      const current = threadAttentionResultSchema.parse(opened.body)
+        .questions[0];
+
+      if (current === undefined) throw new Error("Question missing");
+
+      let finishCheck = (_matched: boolean) => {};
+
+      let markStarted = () => {};
+
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+
+      const checked = new Promise<boolean>((resolve) => {
+        finishCheck = resolve;
+      });
+
+      const retiring = retireObsoleteQuestionsMatching(harness.deps, {
+        matches: () => {
+          markStarted();
+
+          return checked;
+        },
+        now: Date.now(),
+      });
+
+      await started;
+
+      try {
+        const updated = await command(harness, thread.id, {
+          action: "update",
+          id: current.id,
+          revision: current.revision,
+          question: {
+            ...question,
+            prompt: "A revised question still needs an answer",
+          },
+        });
+
+        expect(updated.status).toBe(200);
+      } finally {
+        finishCheck(true);
+        await retiring;
+      }
+
+      expect(
+        listThreadQuestions(harness.deps.db, thread.id, true),
+      ).toMatchObject([{ id: current.id, revision: 2, state: "open" }]);
+    });
+  });
+
   it.each(["required", "optional"])(
     "steers a %s answer into the active turn without sending older queued work",
     async (mode) => {

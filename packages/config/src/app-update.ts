@@ -401,6 +401,7 @@ export const appUpdateLauncherRequestSchema = z.discriminatedUnion("type", [
   z.object({
     errorCode: z.string().min(1).optional(),
     message: z.string().min(1),
+    superseded: z.boolean().optional(),
     type: z.literal("cancel"),
   }),
 ]);

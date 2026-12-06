@@ -187,7 +187,9 @@ describe("plugin update scheduling", () => {
 
       setServerMoveFrozen(frozenDb, false);
       await takeScheduled().onElapsed();
-      expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"]);
+      expect(notifySystem).toHaveBeenCalledWith(["plugins-changed"], {
+        kind: "all",
+      });
       expect(scheduled.map((entry) => entry.delayMs)).toEqual([6 * HOUR]);
     } finally {
       await frozenService.stop();
@@ -1884,7 +1886,7 @@ describe("plugin update service and routes", () => {
     await expect(service.applyUpdate("tagged")).resolves.toEqual({
       ok: false,
       error:
-        "The runtime is restarting or draining for an update. Land plugin changes on main or update after the restart finishes.",
+        "The runtime is restarting or draining for an update. Retry the plugin operation after the restart finishes.",
     });
   });
 });

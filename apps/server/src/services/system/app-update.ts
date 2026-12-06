@@ -119,12 +119,13 @@ interface PendingPrivateUpdate {
   restartDeadline: number | null;
   cancelling: Promise<void> | null;
   drainNewTurns: boolean;
-  keepDrainingOnCancel: boolean;
+  drainTransferToken: symbol | null;
   softDrainAt: number | null;
 }
 
 interface EndPendingOptions {
-  keepDraining?: boolean;
+  drainTransferToken?: symbol | null;
+  superseded?: boolean;
 }
 
 function currentPendingPhase(
@@ -243,6 +244,9 @@ export function createAppUpdateService(
   let restartAttempt: Promise<void> | null = null;
   let retargetAttempt: Promise<boolean> | null = null;
   let retargetAborted = false;
+  let cancellationGeneration = 0;
+  let activeDrainTransfer: symbol | null = null;
+  let retargetActivity: SystemAppUpdateActivity | null = null;
   let newTurnsPaused = false;
   const idleWaiters = new Set<() => void>();
 
@@ -315,7 +319,11 @@ export function createAppUpdateService(
     }
 
     const keepDraining =
-      options?.keepDraining === true || pending.keepDrainingOnCancel;
+      (options?.drainTransferToken !== undefined &&
+        options.drainTransferToken !== null &&
+        options.drainTransferToken === activeDrainTransfer) ||
+      (pending.drainTransferToken !== null &&
+        pending.drainTransferToken === activeDrainTransfer);
 
     pending = null;
     confirmedInterruptingThreads = false;
@@ -409,16 +417,60 @@ export function createAppUpdateService(
       const preserveStartedAt = current.startedAt;
       const preserveStopsRunningChatsAt = current.stopsRunningChatsAt;
 
+      const drainTransfer = keepDrainingDuringTransition
+        ? Symbol("retarget-drain")
+        : null;
+
+      if (drainTransfer !== null) {
+        activeDrainTransfer = drainTransfer;
+      }
+
+      retargetActivity = {
+        output: [],
+        phase: "preparing",
+        startedAt: preserveStartedAt,
+        step: confirmedInterruptingThreads
+          ? "Pausing chats"
+          : keepDrainingDuringTransition
+            ? "Draining for restart"
+            : "Waiting for idle",
+        targetVersion: replacement.manifest.version,
+      };
+      args.notifyChanged();
+
+      const clearTransition = (): void => {
+        if (drainTransfer !== null && activeDrainTransfer === drainTransfer) {
+          activeDrainTransfer = null;
+        }
+
+        if (
+          drainTransfer !== null &&
+          current.drainTransferToken === drainTransfer
+        ) {
+          current.drainTransferToken = null;
+        }
+
+        retargetActivity = null;
+      };
+
       try {
         await cancelPending(
           current,
           "Superseded by newer Omnyo update.",
           undefined,
-          { keepDraining: keepDrainingDuringTransition },
+          {
+            ...(drainTransfer === null
+              ? {}
+              : { drainTransferToken: drainTransfer }),
+            superseded: true,
+          },
         );
         await waitForLauncherIdle();
       } catch {
+        clearTransition();
+
         if (pending === null && keepDrainingDuringTransition) resumeNewTurns();
+        args.notifyChanged();
 
         return false;
       }
@@ -428,7 +480,10 @@ export function createAppUpdateService(
         pending !== null ||
         (launcherStatus !== null && launcherStatus.activity.phase !== "idle")
       ) {
+        clearTransition();
+
         if (pending === null && keepDrainingDuringTransition) resumeNewTurns();
+        args.notifyChanged();
 
         return false;
       }
@@ -452,9 +507,10 @@ export function createAppUpdateService(
         restartDeadline: null,
         cancelling: null,
         drainNewTurns: preserveDrain,
-        keepDrainingOnCancel: false,
+        drainTransferToken: null,
         softDrainAt: preserveSoftDrainAt,
       };
+      clearTransition();
 
       if (preserveDrain) pauseNewTurns();
       args.notifyChanged();
@@ -1139,12 +1195,14 @@ export function createAppUpdateService(
     return {
       activity:
         status === null
-          ? { phase: "idle" }
+          ? (retargetActivity ?? { phase: "idle" })
           : pending !== null &&
               pendingPhase?.kind !== "restarting" &&
               status.activity.phase === "ready"
             ? pendingActivity(pending)
-            : toPublicActivity(status.activity),
+            : pending === null && retargetActivity !== null
+              ? retargetActivity
+              : toPublicActivity(status.activity),
       available,
       blocked:
         pendingPhase?.kind === "recovery"
@@ -1223,27 +1281,85 @@ export function createAppUpdateService(
     confirmInterruptingThreads: boolean,
     drainNewTurns = false,
   ): Promise<SystemAppUpdateStatus> => {
+    const generation = cancellationGeneration;
+
+    const requireNotCancelled = (): void => {
+      if (generation !== cancellationGeneration) {
+        throw new ApiError(
+          409,
+          "app_update_rejected",
+          "The update was cancelled.",
+        );
+      }
+    };
+
     retargetAborted = false;
 
     if (retargetAttempt !== null) {
       await retargetAttempt;
     }
 
-    if (pending !== null) {
-      if (isCancelledPhase(currentPendingPhase(pending)))
+    requireNotCancelled();
+
+    const current = pending;
+
+    if (current !== null && isCancelledPhase(currentPendingPhase(current))) {
+      throw new ApiError(
+        409,
+        "app_update_in_progress",
+        "The update is being cancelled.",
+      );
+    }
+
+    const latest = await readPrivateManifest();
+    requireNotCancelled();
+
+    if (pending !== current) {
+      if (pending === null) {
+        throw new ApiError(
+          409,
+          "app_update_rejected",
+          "The update was cancelled.",
+        );
+      }
+
+      return applyPrivate(launcher, confirmInterruptingThreads, drainNewTurns);
+    }
+
+    let supersededDrainTransfer: symbol | null = null;
+
+    const clearSupersessionTransition = (): void => {
+      if (
+        supersededDrainTransfer !== null &&
+        activeDrainTransfer === supersededDrainTransfer
+      ) {
+        activeDrainTransfer = null;
+      }
+
+      if (
+        current !== null &&
+        supersededDrainTransfer !== null &&
+        current.drainTransferToken === supersededDrainTransfer
+      ) {
+        current.drainTransferToken = null;
+      }
+
+      retargetActivity = null;
+    };
+
+    if (current !== null) {
+      if (isCancelledPhase(currentPendingPhase(current))) {
         throw new ApiError(
           409,
           "app_update_in_progress",
           "The update is being cancelled.",
         );
-
-      const latest = await readPrivateManifest();
+      }
 
       if (
-        pending !== null &&
-        currentPendingPhase(pending).kind === "waiting" &&
+        currentPendingPhase(current).kind === "waiting" &&
         latest.kind === "available" &&
-        semver.gt(latest.manifest.version, pending.targetVersion)
+        semver.gt(latest.manifest.version, current.targetVersion)
       ) {
         try {
           if (args.privateDelivery === undefined)
@@ -1259,25 +1375,81 @@ export function createAppUpdateService(
           throw new ApiError(409, "app_update_blocked", errorMessage(error));
         }
 
+        requireNotCancelled();
+
+        if (pending !== current) {
+          if (pending === null) {
+            throw new ApiError(
+              409,
+              "app_update_rejected",
+              "The update was cancelled.",
+            );
+          }
+
+          return applyPrivate(
+            launcher,
+            confirmInterruptingThreads,
+            drainNewTurns,
+          );
+        }
+
+        if (isCancelledPhase(currentPendingPhase(current))) {
+          throw new ApiError(
+            409,
+            "app_update_in_progress",
+            "The update is being cancelled.",
+          );
+        }
+
         const preserveDrain =
-          pending.drainNewTurns ||
+          current.drainNewTurns ||
           newTurnsPaused ||
           (drainNewTurns && !confirmInterruptingThreads);
+
+        supersededDrainTransfer = preserveDrain
+          ? Symbol("apply-supersede-drain")
+          : null;
+
+        if (supersededDrainTransfer !== null) {
+          activeDrainTransfer = supersededDrainTransfer;
+        }
+
+        retargetActivity = {
+          output: [],
+          phase: "preparing",
+          startedAt: current.startedAt,
+          step: confirmInterruptingThreads
+            ? "Pausing chats"
+            : preserveDrain
+              ? "Draining for restart"
+              : "Waiting for idle",
+          targetVersion: latest.manifest.version,
+        };
+        args.notifyChanged();
 
         let carriedDraining = preserveDrain;
 
         try {
           await cancelPending(
-            pending,
+            current,
             "Superseded by newer Omnyo update.",
             undefined,
-            { keepDraining: preserveDrain },
+            {
+              ...(supersededDrainTransfer === null
+                ? {}
+                : { drainTransferToken: supersededDrainTransfer }),
+              superseded: true,
+            },
           );
           await waitForLauncherIdle();
+          requireNotCancelled();
           drainNewTurns = preserveDrain;
           carriedDraining = preserveDrain;
         } catch (error) {
+          clearSupersessionTransition();
+
           if (carriedDraining && pending === null) resumeNewTurns();
+          args.notifyChanged();
           throw error;
         }
       } else {
@@ -1290,10 +1462,10 @@ export function createAppUpdateService(
 
         if (
           drainNewTurns &&
-          !pending.drainNewTurns &&
+          !current.drainNewTurns &&
           !confirmedInterruptingThreads
         ) {
-          pending.drainNewTurns = true;
+          current.drainNewTurns = true;
           pauseNewTurns();
           changed = true;
         }
@@ -1322,6 +1494,7 @@ export function createAppUpdateService(
       }
 
       const read = await readPrivateManifest();
+      requireNotCancelled();
 
       if (read.kind === "invalid") {
         throw new ApiError(409, "app_update_blocked", read.message);
@@ -1363,6 +1536,8 @@ export function createAppUpdateService(
         throw new ApiError(409, "app_update_blocked", errorMessage(error));
       }
 
+      requireNotCancelled();
+
       if (pending !== null)
         return applyPrivate(
           launcher,
@@ -1398,9 +1573,10 @@ export function createAppUpdateService(
         restartDeadline: null,
         cancelling: null,
         drainNewTurns: drain,
-        keepDrainingOnCancel: false,
+        drainTransferToken: null,
         softDrainAt,
       };
+      clearSupersessionTransition();
       args.notifyChanged();
 
       try {
@@ -1413,6 +1589,8 @@ export function createAppUpdateService(
         endPending();
         throw new ApiError(409, "app_update_rejected", errorMessage(error));
       }
+
+      requireNotCancelled();
 
       if (drain && pending !== null) {
         pauseNewTurns();
@@ -1432,8 +1610,13 @@ export function createAppUpdateService(
             : "Private Omnyo update scheduled; waiting for idle chats without interrupting running work",
       );
     } catch (error) {
-      if (carriedDrainingAfterSupersession && pending === null)
+      clearSupersessionTransition();
+
+      if (carriedDrainingAfterSupersession && pending === null) {
         resumeNewTurns();
+      }
+
+      args.notifyChanged();
       throw error;
     }
 
@@ -1446,8 +1629,11 @@ export function createAppUpdateService(
     errorCode?: string,
     options?: EndPendingOptions,
   ): Promise<void> => {
-    if (options?.keepDraining === true) {
-      current.keepDrainingOnCancel = true;
+    if (
+      options?.drainTransferToken !== undefined &&
+      options.drainTransferToken !== null
+    ) {
+      current.drainTransferToken = options.drainTransferToken;
     }
 
     current.cancelling ??= cancelPendingOnce(
@@ -1503,6 +1689,7 @@ export function createAppUpdateService(
           message,
           type: "cancel",
           ...(errorCode === undefined ? {} : { errorCode }),
+          ...(options?.superseded === true ? { superseded: true } : {}),
         });
         cancelAcknowledged = true;
         current.phase = {
@@ -1686,8 +1873,14 @@ export function createAppUpdateService(
     },
     async cancel() {
       requireLauncher();
+
+      const wasRetargeting =
+        retargetAttempt !== null || retargetActivity !== null;
+
+      cancellationGeneration += 1;
       retargetAborted = true;
-      const wasRetargeting = retargetAttempt !== null;
+      activeDrainTransfer = null;
+      retargetActivity = null;
 
       if (retargetAttempt !== null) {
         await retargetAttempt;
@@ -1708,7 +1901,7 @@ export function createAppUpdateService(
         );
       }
 
-      pending.keepDrainingOnCancel = false;
+      pending.drainTransferToken = null;
       await cancelPending(pending, "The update was cancelled.");
 
       args.logger.info("In-app Omnyo update cancelled");
@@ -1716,6 +1909,7 @@ export function createAppUpdateService(
       return getStatus({ forceRefresh: false });
     },
     dispose() {
+      cancellationGeneration += 1;
       retargetAborted = true;
       stopRestartRecheck();
       unsubscribeStatus();

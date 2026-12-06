@@ -38,7 +38,7 @@ const SERVER_STOPPED_MESSAGE =
 
 type RestartDecision =
   | { kind: "abort" }
-  | { kind: "cancel"; message: string }
+  | { kind: "cancel"; message: string; superseded?: boolean }
   | { errorCode?: string; kind: "failed"; message: string }
   | { kind: "restart" };
 
@@ -320,16 +320,23 @@ export function createLauncherAppUpdateController(
     if (decision.kind === "abort") return;
 
     if (decision.kind === "cancel" || decision.kind === "failed") {
-      await recordPrepareResult(
-        to,
-        decision.kind === "cancel" ? null : "prepare",
-        decision.message,
-        [],
-        decision.kind === "cancel" ? "cancelled" : "failed",
-        decision.kind === "failed"
-          ? (decision.errorCode ?? "app_update_restart_unconfirmed")
-          : null,
-      );
+      if (decision.kind === "cancel" && decision.superseded === true) {
+        args.log(
+          `Superseded staged update to ${targetVersion}: ${decision.message}`,
+        );
+      } else {
+        await recordPrepareResult(
+          to,
+          decision.kind === "cancel" ? null : "prepare",
+          decision.message,
+          [],
+          decision.kind === "cancel" ? "cancelled" : "failed",
+          decision.kind === "failed"
+            ? (decision.errorCode ?? "app_update_restart_unconfirmed")
+            : null,
+        );
+      }
+
       activity = { phase: "idle" };
       pushStatus();
 
@@ -406,7 +413,11 @@ export function createLauncherAppUpdateController(
           request.type === "restart"
             ? { kind: "restart" }
             : request.errorCode === undefined
-              ? { kind: "cancel", message: request.message }
+              ? {
+                  kind: "cancel",
+                  message: request.message,
+                  ...(request.superseded === true ? { superseded: true } : {}),
+                }
               : {
                   kind: "failed",
                   message: request.message,

@@ -419,7 +419,12 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
     console.log("Run omnyo updates app apply to update and restart Omnyo.");
   }
 
-  if (status.lastResult !== null && !status.lastResult.acknowledged) {
+  if (
+    status.lastResult !== null &&
+    !status.lastResult.acknowledged &&
+    (status.lastResult.outcome !== "cancelled" ||
+      status.activity.phase === "idle")
+  ) {
     console.log(describeAppUpdateResult(status.lastResult));
   }
 }
@@ -454,8 +459,10 @@ async function waitForAppUpdate(args: {
     const result = status.lastResult;
 
     if (
-      (result !== null && result.id !== args.previousResultId) ||
-      status.activity.phase === "draining"
+      status.activity.phase === "draining" ||
+      (status.activity.phase === "idle" &&
+        result !== null &&
+        result.id !== args.previousResultId)
     ) {
       return status;
     }

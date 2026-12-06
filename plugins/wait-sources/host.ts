@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { devNull, homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -138,7 +138,7 @@ export async function checkGitContains(
 
   if (!isAbsolute(repoPath)) {
     return {
-      contained: false,
+      status: "problem",
       headCommit: null,
       detail: `Repository path must be absolute: ${repoPath}`,
     };
@@ -146,23 +146,42 @@ export async function checkGitContains(
 
   if (ref.startsWith("-") || /\s/.test(ref) || !GIT_SHA40.test(commit)) {
     return {
-      contained: false,
+      status: "problem",
       headCommit: null,
       detail: `Invalid ref or commit: ${commit}@${ref}`,
     };
   }
 
-  const env = {
-    ...experimental_sanitizeInheritedChildProcessEnv({ env: process.env }),
+  const env = experimental_sanitizeInheritedChildProcessEnv({
+    env: process.env,
+  });
+
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith("GIT_")) delete env[key];
+  }
+
+  Object.assign(env, {
+    GIT_NO_REPLACE_OBJECTS: "1",
     GIT_TERMINAL_PROMPT: "0",
-  };
+    GIT_GRAFT_FILE: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_NO_LAZY_FETCH: "1",
+  });
 
   let headCommit: string;
 
   try {
     const { stdout } = await execFileAsync(
       "git",
-      ["-C", repoPath, "rev-parse", "--verify", `${ref}^{commit}`],
+      [
+        "--no-replace-objects",
+        "-C",
+        repoPath,
+        "rev-parse",
+        "--verify",
+        `${ref}^{commit}`,
+      ],
       { env, signal, timeout: timeoutMs },
     );
 
@@ -171,7 +190,7 @@ export async function checkGitContains(
     if (signal.aborted) throw error;
 
     return {
-      contained: false,
+      status: "problem",
       headCommit: null,
       detail: error instanceof Error ? error.message : String(error),
     };
@@ -179,7 +198,7 @@ export async function checkGitContains(
 
   if (!GIT_SHA40.test(headCommit)) {
     return {
-      contained: false,
+      status: "problem",
       headCommit: null,
       detail: `Could not resolve ${ref} to a commit SHA`,
     };
@@ -187,7 +206,7 @@ export async function checkGitContains(
 
   if (headCommit === commit) {
     return {
-      contained: true,
+      status: "contained",
       headCommit,
       detail: `${ref} is at ${commit.slice(0, 12)}.`,
     };
@@ -196,12 +215,20 @@ export async function checkGitContains(
   try {
     await execFileAsync(
       "git",
-      ["-C", repoPath, "merge-base", "--is-ancestor", commit, headCommit],
+      [
+        "--no-replace-objects",
+        "-C",
+        repoPath,
+        "merge-base",
+        "--is-ancestor",
+        commit,
+        headCommit,
+      ],
       { env, signal, timeout: timeoutMs },
     );
 
     return {
-      contained: true,
+      status: "contained",
       headCommit,
       detail: `${commit.slice(0, 12)} is in ${ref} (${headCommit.slice(0, 12)}).`,
     };
@@ -216,14 +243,14 @@ export async function checkGitContains(
       !("killed" in error && error.killed === true)
     ) {
       return {
-        contained: false,
+        status: "pending",
         headCommit,
         detail: `${commit.slice(0, 12)} is not yet in ${ref} (${headCommit.slice(0, 12)}).`,
       };
     }
 
     return {
-      contained: false,
+      status: "problem",
       headCommit,
       detail: error instanceof Error ? error.message : String(error),
     };

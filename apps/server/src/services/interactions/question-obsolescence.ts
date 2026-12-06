@@ -186,6 +186,7 @@ export async function retireObsoleteQuestionsMatching(
           .where(
             and(
               eq(threadQuestions.id, question.id),
+              eq(threadQuestions.revision, question.revision),
               eq(threadQuestions.state, "open"),
             ),
           )

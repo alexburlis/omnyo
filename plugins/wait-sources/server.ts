@@ -398,7 +398,18 @@ export function createWaitSourcesPlugin(
                     },
                   );
 
-                  return res.contained ? { target, result: res.detail } : null;
+                  if (res.status === "contained") {
+                    return { target, result: res.detail };
+                  }
+
+                  if (res.status === "problem") {
+                    return {
+                      target,
+                      problem: `${parsed.value.hostId} could not check git ancestry: ${res.detail}`,
+                    };
+                  }
+
+                  return null;
                 } catch (error) {
                   if (signal.aborted) throw error;
 

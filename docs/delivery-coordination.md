@@ -13,8 +13,8 @@ Omnyo separates **runtime delivery** (`omnyo-app` + server + daemon + bundled pl
 Web and plugin hot-swaps are blocked once the runtime begins draining or restarting for an update so active sessions do not drift off the approved delivery snapshot:
 
 - `WebUpdateService.begin`, `apply`, and `rollback` reject with `409 app_update_in_progress` when `publicationBlocked()` (`isServerRestartDraining(db)`) is true.
-- `scripts/private-web.mjs` checks `omnyo updates app status --json` before building/uploading and exits early with guidance to land changes on `main` instead.
-- `plugin-updates.ts` rejects `applyUpdate` up front when `isServerRestartDraining(deps.db)` is true (matching `plugin-activation.ts`).
+- `scripts/private-web.mjs` checks `omnyo updates app status --json` before building/uploading and stops if coordinator status is unavailable or a restart is in progress. Retry after restart or verify that a newer approved runtime offer contains the change.
+- `POST /api/v1/plugins/:id/update`, `POST /api/v1/plugins/install`, and `POST /api/v1/plugins/reload` reject up front with `409 app_update_in_progress` when `isServerRestartDraining(deps.db)` is true, while `plugin-updates.ts`, `plugin-service.ts` (`reload`), and `plugin-activation.ts` also enforce the drain guard at the service boundary.
 
 ## Outcome Waits and Question Auto-Retirement
 

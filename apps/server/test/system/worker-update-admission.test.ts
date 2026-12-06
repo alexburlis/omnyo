@@ -2,8 +2,10 @@ import { getThread, listEvents, listQueuedThreadMessages } from "@omnyo/db";
 import { describe, expect, it } from "vitest";
 import {
   isHostUpdateDraining,
+  isServerRestartDraining,
   isServerUpdateDraining,
   reserveHostUpdateDrain,
+  reserveServerUpdateDrain,
   setServerUpdateDraining,
 } from "../../src/services/system/server-update-drain.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
@@ -166,6 +168,29 @@ describe("worker update admission", () => {
       setServerUpdateDraining(harness.db, true);
       expect(isServerUpdateDraining(harness.deps, host.host.id)).toBe(true);
       setServerUpdateDraining(harness.db, false);
+      expect(isServerUpdateDraining(harness.deps, host.host.id)).toBe(false);
+    });
+  });
+
+  it("keeps app-update drain active when server-maintenance releases its own drain reservation", async () => {
+    await withTestHarness({ appVersion: SERVER_VERSION }, async (harness) => {
+      const host = fixture(harness, "host-owner-scoped-drain", SERVER_VERSION);
+      setServerUpdateDraining(harness.db, true, "app-update");
+
+      const releaseMaintenance = reserveServerUpdateDrain(
+        harness.db,
+        "server-maintenance",
+      );
+
+      expect(isServerRestartDraining(harness.db)).toBe(true);
+      expect(isServerUpdateDraining(harness.deps, host.host.id)).toBe(true);
+
+      releaseMaintenance();
+      expect(isServerRestartDraining(harness.db)).toBe(true);
+      expect(isServerUpdateDraining(harness.deps, host.host.id)).toBe(true);
+
+      setServerUpdateDraining(harness.db, false, "app-update");
+      expect(isServerRestartDraining(harness.db)).toBe(false);
       expect(isServerUpdateDraining(harness.deps, host.host.id)).toBe(false);
     });
   });

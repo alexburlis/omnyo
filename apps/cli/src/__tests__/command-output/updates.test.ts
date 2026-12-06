@@ -546,6 +546,90 @@ describe("omnyo updates app command output", () => {
     );
   });
 
+  it("follows a replacement past an older launcher's superseded result", async () => {
+    const superseded = {
+      acknowledged: false,
+      finishedAt: "2026-09-23T00:00:10.000Z",
+      from: { commit: null, version: "0.0.32" },
+      id: "superseded-update",
+      logTail: [],
+      message: "Superseded by newer Omnyo update.",
+      errorCode: null,
+      outcome: "cancelled" as const,
+      phase: null,
+      to: { commit: null, version: "0.0.33" },
+    };
+
+    const statuses = [
+      appUpdateStatus(),
+      appUpdateStatus({
+        activity: {
+          phase: "preparing",
+          code: null,
+          output: [],
+          startedAt: "2026-09-23T00:00:11.000Z",
+          step: "Preparing replacement",
+          targetVersion: "0.0.34",
+        },
+        lastResult: superseded,
+      }),
+      appUpdateStatus({
+        current: { commit: null, version: "0.0.34" },
+        available: null,
+        lastResult: {
+          ...superseded,
+          id: "replacement-update",
+          errorCode: null,
+          outcome: "updated",
+          phase: null,
+          message: null,
+          to: { commit: null, version: "0.0.34" },
+        },
+      }),
+    ];
+
+    const { payloads } = await run(["updates", "app", "apply"], {
+      "v1.system.app-update.$get": () => statuses.shift(),
+      "v1.system.app-update.apply.$post": appUpdateStatus(),
+    });
+
+    expect(payloads()).toEqual([
+      "Updating Omnyo to 0.0.33",
+      "Preparing replacement…",
+      "Updated Omnyo to 0.0.34.",
+    ]);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it("keeps a replacement's status from announcing an obsolete cancellation", async () => {
+    const { payloads } = await run(["updates", "app"], {
+      "v1.system.app-update.$get": appUpdateStatus({
+        activity: {
+          phase: "preparing",
+          code: null,
+          output: [],
+          startedAt: "2026-09-23T00:00:11.000Z",
+          step: "Preparing replacement",
+          targetVersion: "0.0.34",
+        },
+        lastResult: {
+          acknowledged: false,
+          finishedAt: "2026-09-23T00:00:10.000Z",
+          from: { commit: null, version: "0.0.32" },
+          to: { commit: null, version: "0.0.33" },
+          id: "superseded-update",
+          logTail: [],
+          message: "Superseded by newer Omnyo update.",
+          outcome: "cancelled",
+          phase: null,
+        },
+      }),
+    });
+
+    expect(payloads().join("\n")).toContain("Preparing replacement");
+    expect(payloads().join("\n")).not.toContain("cancelled");
+  });
+
   it("omnyo updates app apply refuses to interrupt threads without a terminal or --yes", async () => {
     Object.defineProperty(process.stdin, "isTTY", {
       value: false,

@@ -174,7 +174,10 @@ import {
   PluginSettingsValidationError,
   type PluginSettingsView,
 } from "./plugin-settings.js";
-import { createPluginActivation } from "./plugin-activation.js";
+import {
+  createPluginActivation,
+  pluginRestartConflict,
+} from "./plugin-activation.js";
 import {
   createManagedPluginArtifacts,
   type InstallContext,
@@ -2233,53 +2236,57 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async reload(id) {
-      const rows = listInstalledPlugins(deps.db).filter(
-        (row) => id === undefined || row.id === id,
-      );
+      return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+        const conflict = pluginRestartConflict(deps.db);
 
-      const failures: string[] = [];
+        if (conflict) throw conflict;
 
-      for (const row of rows.sort((a, b) => a.id.localeCompare(b.id))) {
-        if (
-          id !== undefined &&
-          row.sourceKind === "path" &&
-          row.sourcePath !== null &&
-          row.activeArtifactId !== null &&
-          row.rootDir !== row.sourcePath
-        ) {
-          const sourcePath = row.sourcePath;
+        const rows = listInstalledPlugins(deps.db).filter(
+          (row) => id === undefined || row.id === id,
+        );
 
-          try {
-            await withPluginOperationLock(REGISTRATION_MUTATION_KEY, () =>
-              installPathSource(sourcePath, ROOT_PLUGIN_SOURCE_SELECTION),
-            );
-          } catch (error) {
-            failures.push(
-              `plugin "${row.id}" could not load from ${sourcePath}: ${error instanceof Error ? error.message : String(error)}; it keeps running its verified snapshot`,
-            );
+        const failures: string[] = [];
+
+        for (const row of rows.sort((a, b) => a.id.localeCompare(b.id))) {
+          if (
+            id !== undefined &&
+            row.sourceKind === "path" &&
+            row.sourcePath !== null &&
+            row.activeArtifactId !== null &&
+            row.rootDir !== row.sourcePath
+          ) {
+            const sourcePath = row.sourcePath;
+
+            try {
+              await installPathSource(sourcePath, ROOT_PLUGIN_SOURCE_SELECTION);
+            } catch (error) {
+              failures.push(
+                `plugin "${row.id}" could not load from ${sourcePath}: ${error instanceof Error ? error.message : String(error)}; it keeps running its verified snapshot`,
+              );
+            }
+
+            continue;
           }
 
-          continue;
+          const problem = await withLifecycleLock(row.id, () => loadOne(row));
+
+          if (problem !== null) {
+            failures.push(`plugin "${row.id}" reload failed: ${problem}`);
+          } else if (isSuppressedBySafeMode(row)) {
+            failures.push(
+              `plugin "${row.id}" was not reloaded: plugin safe mode is on`,
+            );
+          }
         }
 
-        const problem = await withLifecycleLock(row.id, () => loadOne(row));
+        await syncCliSkill();
+        notifyPluginsChanged();
+        const plugins = list();
 
-        if (problem !== null) {
-          failures.push(`plugin "${row.id}" reload failed: ${problem}`);
-        } else if (isSuppressedBySafeMode(row)) {
-          failures.push(
-            `plugin "${row.id}" was not reloaded: plugin safe mode is on`,
-          );
-        }
-      }
-
-      await syncCliSkill();
-      notifyPluginsChanged();
-      const plugins = list();
-
-      return failures.length === 0
-        ? { ok: true, plugins }
-        : { ok: false, error: failures.join("; "), plugins };
+        return failures.length === 0
+          ? { ok: true, plugins }
+          : { ok: false, error: failures.join("; "), plugins };
+      });
     },
 
     getApi(id) {

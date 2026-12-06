@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
@@ -17,6 +17,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
+  await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 describe("wait sources host entry", () => {
@@ -73,7 +74,30 @@ describe("wait sources host entry", () => {
 
   it("checks git ancestry on a local repository safely", async () => {
     const runGit = async (...args: string[]) =>
-      (await execFileAsync("git", args, { cwd: directory })).stdout.trim();
+      (
+        await execFileAsync(
+          "git",
+          [
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            `core.hooksPath=${devNull}`,
+            ...args,
+          ],
+          {
+            cwd: directory,
+            env: {
+              ...Object.fromEntries(
+                Object.entries(process.env).filter(
+                  ([name]) => !name.toUpperCase().startsWith("GIT_"),
+                ),
+              ),
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: devNull,
+            },
+          },
+        )
+      ).stdout.trim();
 
     await runGit("init", "-q");
     await runGit("config", "user.name", "Test");
@@ -97,7 +121,44 @@ describe("wait sources host entry", () => {
           ref: "HEAD",
           commit: first,
         }),
-      ).resolves.toMatchObject({ contained: true, headCommit: second });
+      ).resolves.toMatchObject({ status: "contained", headCommit: second });
+
+      const unrelated = await runGit(
+        "commit-tree",
+        await runGit("rev-parse", "HEAD^{tree}"),
+        "-m",
+        "unrelated",
+      );
+
+      await expect(
+        harness.experimental_call("gitContains", {
+          repoPath: directory,
+          ref: "HEAD",
+          commit: unrelated,
+        }),
+      ).resolves.toMatchObject({ status: "pending", headCommit: second });
+
+      await runGit("replace", "--graft", second, unrelated);
+      await expect(
+        harness.experimental_call("gitContains", {
+          repoPath: directory,
+          ref: "HEAD",
+          commit: unrelated,
+        }),
+      ).resolves.toMatchObject({ status: "pending", headCommit: second });
+
+      await runGit("replace", "-d", second);
+      await writeFile(
+        join(directory, ".git", "info", "grafts"),
+        `${second} ${unrelated}\n`,
+      );
+      await expect(
+        harness.experimental_call("gitContains", {
+          repoPath: directory,
+          ref: "HEAD",
+          commit: unrelated,
+        }),
+      ).resolves.toMatchObject({ status: "pending", headCommit: second });
 
       await expect(
         harness.experimental_call("gitContains", {
@@ -105,7 +166,23 @@ describe("wait sources host entry", () => {
           ref: "HEAD",
           commit: "f".repeat(40),
         }),
-      ).resolves.toMatchObject({ contained: false, headCommit: second });
+      ).resolves.toMatchObject({ status: "problem", headCommit: second });
+
+      for (const input of [
+        { repoPath: directory, ref: "missing-ref", commit: first },
+        {
+          repoPath: join(directory, "missing-repo"),
+          ref: "HEAD",
+          commit: first,
+        },
+      ]) {
+        await expect(
+          harness.experimental_call("gitContains", input),
+        ).resolves.toMatchObject({
+          status: "problem",
+          headCommit: null,
+        });
+      }
     } finally {
       await harness.experimental_dispose();
     }

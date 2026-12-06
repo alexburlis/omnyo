@@ -14,12 +14,18 @@ import {
 } from "@omnyo/server-contract";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { createServerMaintenance } from "../../src/services/maintenance/server-maintenance.js";
+import * as stopWork from "../../src/services/server-move/stop-work.js";
+import {
+  isServerRestartDraining,
+  setServerUpdateDraining,
+} from "../../src/services/system/server-update-drain.js";
 import { createPluginService } from "../../src/services/plugins/plugin-service.js";
 import {
   isServerMoveFrozen,
   setServerMoveFrozen,
 } from "../../src/services/server-move/freeze-state.js";
 import { createTestAppHarness } from "../helpers/test-app.js";
+import { seedThreadFixture } from "../helpers/seed.js";
 
 async function createFixture() {
   const harness = await createTestAppHarness();
@@ -334,5 +340,29 @@ describe("server maintenance release", () => {
 
     expect(forced.hold.id).toBe("maintenance-forced-acquire");
     expect(fixture.maintenance.isHeld()).toBe(true);
+  });
+
+  it("keeps an updater's drain when forced maintenance fails to pause chats", async () => {
+    await fixture.maintenance.release(fixture.input);
+    seedThreadFixture(fixture, { thread: { status: "active" } });
+    setServerUpdateDraining(fixture.db, true);
+    vi.spyOn(stopWork, "stopRunningWorkForAppUpdate").mockRejectedValue(
+      new Error("Fixture pause failed"),
+    );
+
+    try {
+      await expect(
+        fixture.maintenance.acquire({
+          ...fixture.input,
+          id: "maintenance-forced-failure",
+          expectedRuntimeId: fixture.maintenance.status().runtime.runtimeId,
+          expectedDataDir: fixture.deps.config.dataDir,
+          force: true,
+        }),
+      ).rejects.toMatchObject({ body: { code: "maintenance_busy" } });
+      expect(isServerRestartDraining(fixture.db)).toBe(true);
+    } finally {
+      setServerUpdateDraining(fixture.db, false);
+    }
   });
 });

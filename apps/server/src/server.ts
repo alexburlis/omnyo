@@ -2295,10 +2295,7 @@ export function createApp(
     getLiveWebCommit: async () =>
       deps.getLiveWebCommit !== undefined
         ? deps.getLiveWebCommit()
-        : ((await webUpdate.activeSourceCommit()) ??
-          deps.appUpdate.getCurrentCommit() ??
-          deps.config.appCommit ??
-          null),
+        : webUpdate.activeSourceCommit(),
     get checkCommitAncestor() {
       return deps.checkCommitAncestor;
     },

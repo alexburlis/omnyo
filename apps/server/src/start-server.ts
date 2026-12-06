@@ -533,7 +533,7 @@ async function runServerWithDataDirLock(
     appUpdateRef?.getCurrentCommit() ?? runtimeConfig.appCommit ?? null;
 
   const getLiveWebCommit = async (): Promise<string | null> =>
-    (await webUpdateRef?.activeSourceCommit()) ?? getRunningCoordinatorCommit();
+    webUpdateRef !== null ? webUpdateRef.activeSourceCommit() : null;
 
   const workSessionDeps = {
     config: runtimeConfig,
@@ -592,7 +592,7 @@ async function runServerWithDataDirLock(
     stopRunningThreads: (stopArgs) =>
       stopRunningWorkForAppUpdate(workSessionDeps, stopArgs),
     setDraining: (draining) => {
-      setServerUpdateDraining(db, draining);
+      setServerUpdateDraining(db, draining, "app-update");
 
       if (!draining) {
         requestQueuedMessageDispatch(workSessionDeps, {

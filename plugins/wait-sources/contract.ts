@@ -24,7 +24,7 @@ const commandRunSchema = z
 
 const gitContainsSchema = z
   .object({
-    contained: z.boolean(),
+    status: z.enum(["contained", "pending", "problem"]),
     headCommit: z.string().nullable(),
     detail: z.string(),
   })

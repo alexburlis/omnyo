@@ -34,7 +34,10 @@ import {
   type PluginResolvedUpdateVersion,
   type PluginUpdateResolution,
 } from "./update-resolver.js";
-import { PluginActivationRolledBackError } from "./plugin-activation.js";
+import {
+  pluginRestartConflict,
+  PluginActivationRolledBackError,
+} from "./plugin-activation.js";
 import { createListedRegistryNpmResolverRun } from "./managed-plugin-artifacts.js";
 import { MARKETPLACE_FETCH_TIMEOUT_MS } from "../plugin-catalog/marketplace-http.js";
 import { removeUnusedPluginArtifacts } from "./plugin-artifact-gc.js";
@@ -42,7 +45,6 @@ import {
   SERVER_MOVE_FROZEN_RETRY_MS,
   isServerMoveFrozen,
 } from "../server-move/freeze-state.js";
-import { isServerRestartDraining } from "../system/server-update-drain.js";
 import {
   pluginUpdateCheckEntrySchema,
   type PluginSourceDetail,
@@ -625,12 +627,9 @@ export function createPluginUpdates(
 
     async applyUpdate(id, request = {}) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
-        if (isServerRestartDraining(deps.db))
-          return {
-            ok: false,
-            error:
-              "The runtime is restarting or draining for an update. Land plugin changes on main or update after the restart finishes.",
-          };
+        const conflict = pluginRestartConflict(deps.db);
+
+        if (conflict) return { ok: false, error: conflict.message };
 
         const row = getInstalledPlugin(deps.db, id);
 

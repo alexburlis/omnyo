@@ -75,7 +75,11 @@ export function pendingAppUpdateResult(
 ): SystemAppUpdateResult | null {
   const result = status?.lastResult ?? null;
 
-  return result === null || result.acknowledged ? null : result;
+  return result === null ||
+    result.acknowledged ||
+    (result.outcome === "cancelled" && status?.activity.phase !== "idle")
+    ? null
+    : result;
 }
 
 export function isDesktopOwnedServer(status: SystemAppUpdateStatus): boolean {

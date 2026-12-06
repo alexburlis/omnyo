@@ -46,24 +46,25 @@ async function webStatus() {
 }
 
 async function appUpdateStatus() {
-  try {
-    const { stdout } = await execFileAsync(
-      omnyo,
-      ["updates", "app", "status", "--json"],
-      { cwd: repoRoot },
-    );
+  const { stdout } = await execFileAsync(
+    omnyo,
+    ["updates", "app", "status", "--json"],
+    { cwd: repoRoot },
+  );
 
-    return JSON.parse(stdout);
-  } catch {
-    return null;
-  }
+  return JSON.parse(stdout);
 }
 
 function appDrainingOrRestartingMessage(appStatus) {
-  if (!appStatus || typeof appStatus !== "object") return null;
-
-  const activity = appStatus.activity;
+  const activity = appStatus?.activity;
   const phase = activity?.phase;
+
+  if (!["idle", "preparing", "draining", "restarting"].includes(phase)) {
+    fail(
+      "cannot verify the coordinator update state. Retry after its status is available.",
+    );
+  }
+
   const step = activity?.step;
 
   if (phase === "restarting") {
@@ -125,7 +126,7 @@ if (!prepareOnly) {
 
   if (appDrainMessage !== null)
     fail(
-      `${appDrainMessage}; land your change on main so the incoming runtime release includes it instead of hot-swapping.`,
+      `${appDrainMessage}; retry after restart or verify a new approved runtime offer containing your change.`,
     );
 
   status = await webStatus();

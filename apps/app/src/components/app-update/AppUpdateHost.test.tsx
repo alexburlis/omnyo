@@ -94,6 +94,33 @@ afterEach(() => {
 });
 
 describe("AppUpdateHost", () => {
+  it("does not announce or acknowledge an older launcher's superseded result", async () => {
+    const preparing = status({
+      activity: {
+        phase: "preparing",
+        code: null,
+        output: [],
+        startedAt: "2026-09-23T00:00:00.000Z",
+        step: "Preparing replacement",
+        targetVersion: "1.2.0",
+      },
+      lastResult: result({
+        outcome: "cancelled",
+        message: "Superseded by newer Omnyo update.",
+      }),
+    });
+
+    vi.mocked(sdk.system.appUpdate).mockResolvedValue(preparing);
+    const harness = createQueryClientTestHarness();
+    harness.queryClient.setQueryData(systemAppUpdateQueryKey(), preparing);
+    await act(async () => {
+      render(<AppUpdateHost />, { wrapper: harness.wrapper });
+    });
+    expect(appToast.message).not.toHaveBeenCalled();
+    expect(appToast.error).not.toHaveBeenCalled();
+    expect(sdk.system.acknowledgeAppUpdate).not.toHaveBeenCalled();
+  });
+
   it("keeps checking an idle recovery pause until new turns are admitted", async () => {
     vi.useFakeTimers();
     focusManager.setFocused(true);

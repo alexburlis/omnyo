@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { devNull } from "node:os";
 import { promisify } from "node:util";
 import {
   environments,
@@ -7,6 +8,7 @@ import {
   type DbQueryConnection,
 } from "@omnyo/db";
 import { and, desc, eq, isNull } from "drizzle-orm";
+import { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
 import type { WorkSessionDeps } from "../../types.js";
 import { readPrimaryHostIdFromDataDir } from "../hosts/primary-host-id.js";
 
@@ -21,8 +23,6 @@ const MAX_CACHE_ENTRIES = 500;
 const SHA40_PATTERN = /^[0-9a-f]{40}$/u;
 
 const confirmedAncestorCache = new Map<string, true>();
-
-const nonAncestorCache = new Map<string, false>();
 
 type GitAncestryOutcome = "ancestor" | "not-ancestor" | "unavailable";
 
@@ -40,7 +40,6 @@ function rememberCache<V>(cache: Map<string, V>, key: string, value: V): void {
 
 export function resetCommitAncestryCaches(): void {
   confirmedAncestorCache.clear();
-  nonAncestorCache.clear();
 }
 
 export function resolveCandidateRepoPaths(
@@ -133,13 +132,36 @@ async function execGitIsAncestor(
   targetCommit: string,
   headCommit: string,
 ): Promise<GitAncestryOutcome> {
+  const env = sanitizeInheritedChildProcessEnv({ env: process.env });
+
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith("GIT_")) delete env[key];
+  }
+
+  Object.assign(env, {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_GRAFT_FILE: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_NO_LAZY_FETCH: "1",
+  });
+
   try {
     await execFileAsync(
       "git",
-      ["-C", repoPath, "merge-base", "--is-ancestor", targetCommit, headCommit],
+      [
+        "--no-replace-objects",
+        "-C",
+        repoPath,
+        "merge-base",
+        "--is-ancestor",
+        targetCommit,
+        headCommit,
+      ],
       {
         timeout: GIT_ANCESTRY_TIMEOUT_MS,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        env,
       },
     );
 
@@ -178,10 +200,6 @@ export async function isCommitContainedInHead(
 
   if (targetCommit === headCommit) return true;
 
-  const globalKey = `${targetCommit}:${headCommit}`;
-
-  if (confirmedAncestorCache.get(globalKey) === true) return true;
-
   const candidatePaths = resolveCandidateRepoPaths(
     deps.db,
     deps.config.dataDir,
@@ -192,6 +210,10 @@ export async function isCommitContainedInHead(
     const paths = candidatePaths.length > 0 ? candidatePaths : [""];
 
     for (const repoPath of paths) {
+      const cacheKey = `${repoPath}:${targetCommit}:${headCommit}`;
+
+      if (confirmedAncestorCache.get(cacheKey) === true) return true;
+
       try {
         const contained = await deps.checkCommitAncestor({
           repoPath,
@@ -200,7 +222,7 @@ export async function isCommitContainedInHead(
         });
 
         if (contained) {
-          rememberCache(confirmedAncestorCache, globalKey, true);
+          rememberCache(confirmedAncestorCache, cacheKey, true);
 
           return true;
         }
@@ -213,20 +235,16 @@ export async function isCommitContainedInHead(
   }
 
   for (const repoPath of candidatePaths) {
-    const repoKey = `${repoPath}:${globalKey}`;
+    const cacheKey = `${repoPath}:${targetCommit}:${headCommit}`;
 
-    if (nonAncestorCache.get(repoKey) === false) continue;
+    if (confirmedAncestorCache.get(cacheKey) === true) return true;
 
     const outcome = await execGitIsAncestor(repoPath, targetCommit, headCommit);
 
     if (outcome === "ancestor") {
-      rememberCache(confirmedAncestorCache, globalKey, true);
+      rememberCache(confirmedAncestorCache, cacheKey, true);
 
       return true;
-    }
-
-    if (outcome === "not-ancestor") {
-      rememberCache(nonAncestorCache, repoKey, false);
     }
   }
 

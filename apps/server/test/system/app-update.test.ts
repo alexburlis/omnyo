@@ -535,6 +535,22 @@ describe("private coordinator updates", () => {
     });
   }
 
+  async function replaceApprovedManifest(dataDir: string): Promise<void> {
+    const manifestPath = formatPrivateServerUpdateManifestPath(dataDir);
+    const version = "0.46.21+private.1";
+    await writeFile(manifestPath, manifest(version));
+    await writeFile(
+      join(dirname(manifestPath), "approved-delivery.json"),
+      JSON.stringify({
+        schema: 1,
+        version,
+        sourceCommit: COMMIT_B,
+        runtimeSha256: RUNTIME_SHA256,
+        snapshot: { webStateSha256: null, bundledPlugins: [] },
+      }),
+    );
+  }
+
   function createPrivateService(args: {
     dataDir: string;
     runningThreads: () => number;
@@ -1801,6 +1817,178 @@ describe("private coordinator updates", () => {
       expect(status.installsWhenIdle).toBe(false);
       expect(status.newTurnsPausedForUpdate).toBe(false);
       expect(setDraining.mock.calls.at(-1)).toEqual([false]);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("releases retained draining when a timed-out retarget cancellation later becomes idle", async () => {
+    vi.useFakeTimers();
+    const dataDir = await stageManifest(manifest());
+
+    const { launcher, service, setDraining } = createPrivateService({
+      dataDir,
+      runningThreads: () => 2,
+    });
+
+    launcher.respond = async (request) => {
+      if (request.type === "cancel")
+        throw new Error("Launcher acknowledgement timed out");
+
+      return null;
+    };
+
+    try {
+      await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+      await pushReady(launcher);
+      await replaceApprovedManifest(dataDir);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(async () =>
+        expect(
+          (await service.getStatus({ forceRefresh: false })).blocked?.code,
+        ).toBe("app_update_recovery_required"),
+      );
+      launcher.push({ mode: "private", activity: { phase: "idle" } });
+      expect(await service.getStatus({ forceRefresh: false })).toMatchObject({
+        installsWhenIdle: false,
+        newTurnsPausedForUpdate: false,
+      });
+      expect(setDraining).toHaveBeenLastCalledWith(false);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("rejects an apply that cancellation supersedes during delivery verification", async () => {
+    const dataDir = await stageManifest(manifest());
+    let blockSnapshot = false;
+    let snapshotStarted = () => {};
+
+    let releaseSnapshot = () => {};
+
+    const started = new Promise<void>((resolve) => {
+      snapshotStarted = resolve;
+    });
+
+    const gate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve;
+    });
+
+    const { launcher, service, setDraining } = createPrivateService({
+      dataDir,
+      runningThreads: () => 2,
+      privateDelivery: {
+        snapshot: async () => {
+          if (blockSnapshot) {
+            snapshotStarted();
+            await gate;
+          }
+
+          return { webStateSha256: null, bundledPlugins: [] };
+        },
+        bundledName: async () => null,
+        flush: async () => undefined,
+      },
+    });
+
+    launcher.respond = async (request) => {
+      if (request.type === "cancel")
+        launcher.push({ mode: "private", activity: { phase: "idle" } });
+
+      return null;
+    };
+
+    try {
+      await service.apply({ confirmInterruptingThreads: false });
+      await pushReady(launcher);
+      await replaceApprovedManifest(dataDir);
+      blockSnapshot = true;
+
+      const applying = service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+
+      const rejected = applying.catch((error: unknown) => error);
+      await started;
+      const cancelled = service.cancel();
+      releaseSnapshot();
+      await cancelled;
+      expect(await rejected).toMatchObject({
+        body: { code: "app_update_rejected" },
+      });
+      expect(setDraining).not.toHaveBeenCalled();
+      expect(
+        launcher.requests.filter((request) => request.type === "apply"),
+      ).toHaveLength(1);
+    } finally {
+      releaseSnapshot();
+      service.dispose();
+    }
+  });
+
+  it("honors cancellation while manual supersession waits for launcher idle", async () => {
+    vi.useFakeTimers();
+    const dataDir = await stageManifest(manifest());
+
+    const { launcher, service } = createPrivateService({
+      dataDir,
+      runningThreads: () => 2,
+    });
+
+    const current = {
+      kind: "npm" as const,
+      packageRoot: "/pkg/0.46.19",
+      version: "0.46.19+private.1",
+    };
+
+    try {
+      await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+      launcher.push({
+        mode: "private",
+        current,
+        activity: {
+          phase: "preparing",
+          output: [],
+          startedAt: "2026-10-18T10:05:00.000Z",
+          step: "Preparing runtime",
+          target: {
+            kind: "private",
+            version: "0.46.20+private.1",
+            runtimeSha256: RUNTIME_SHA256,
+          },
+          targetVersion: "0.46.20+private.1",
+        },
+      });
+      await replaceApprovedManifest(dataDir);
+
+      const applying = service
+        .apply({ confirmInterruptingThreads: false })
+        .catch((error: unknown) => error);
+
+      await vi.waitFor(async () =>
+        expect(
+          (await service.getStatus({ forceRefresh: false })).installsWhenIdle,
+        ).toBe(false),
+      );
+      const cancelled = await service.cancel().catch((error: unknown) => error);
+      launcher.push({ mode: "private", current, activity: { phase: "idle" } });
+      expect(await applying).toMatchObject({
+        body: { code: "app_update_rejected" },
+      });
+      expect(cancelled).toMatchObject({
+        installsWhenIdle: false,
+        newTurnsPausedForUpdate: false,
+      });
+      expect(
+        launcher.requests.filter((request) => request.type === "apply"),
+      ).toHaveLength(1);
     } finally {
       service.dispose();
     }
