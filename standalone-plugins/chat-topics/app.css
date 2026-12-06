@@ -2269,8 +2269,9 @@
   );
 }
 .ct-hint {
-  position: absolute;
-  z-index: 30;
+  position: fixed;
+  z-index: 50;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 3px;

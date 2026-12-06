@@ -1,6 +1,7 @@
 import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
 import {
@@ -24,6 +25,7 @@ import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
 import { InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
 import { ListMotion } from "./components/list-motion.tsx";
+import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import { RowAgeSlot, RowRail, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
@@ -274,7 +276,7 @@ interface ChatRowProps {
   expanded: boolean;
   onToggle: (id: string) => void;
   onNavigate: () => void;
-  onHint: (row: HTMLElement, title: string) => void;
+  onHint: (row: HTMLElement, title: string, summary: string | null) => void;
   onHintEnd: () => void;
   shelfDrag: ShelfRowDrag;
   onShelfPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -377,12 +379,11 @@ const ChatRow = memo(function ChatRow({
           aria-current={active ? "page" : undefined}
           aria-label={selected ? `${rowLabel}, selected` : rowLabel}
           aria-description={label}
-          title={`${DOT_LABEL[dot]}: ${label}`}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
             if (isRenaming) return;
 
-            if (event.pointerType === "mouse") onHint(event.currentTarget, title);
+            if (event.pointerType === "mouse") onHint(event.currentTarget, title, summary);
           }}
           onPointerLeave={onHintEnd}
           onClick={(event) => {
@@ -503,34 +504,37 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
   );
 }
 
-interface Hint {
+interface Hint extends HintPlacement {
   title: string;
-  left: number;
-  width: number;
-  top: number;
-  below: boolean;
+  summary: string | null;
 }
 
-const HINT_DELAY = 350;
+const HINT_DELAY = 2000;
 
-const HINT_ROOM = 96;
+function overflows(element: Element | null): boolean {
+  return element !== null && element.scrollWidth > element.clientWidth + 1;
+}
 
 function isClipped(row: HTMLElement): boolean {
-  const title = row.querySelector(".ct-row-title");
-
-  return title !== null && title.scrollWidth > title.clientWidth + 1;
+  return (
+    overflows(row.querySelector(".ct-row-title")) || overflows(row.querySelector(".ct-row-summary"))
+  );
 }
 
 function HoverHint({ hint }: { hint: Hint }) {
-  return (
+  return createPortal(
     <div
       role="tooltip"
       className="ct-hint"
-      data-side={hint.below ? "below" : "above"}
-      style={{ left: hint.left, width: hint.width, top: hint.top }}
+      data-side={hint.side}
+      style={{ left: hint.left, top: hint.top, maxWidth: hint.width }}
     >
       <span className="text-[12.5px] font-semibold leading-[17px]">{hint.title}</span>
-    </div>
+      {hint.summary === null ? null : (
+        <span className="text-xs leading-4 text-muted-foreground">{hint.summary}</span>
+      )}
+    </div>,
+    document.body,
   );
 }
 
@@ -671,23 +675,22 @@ function ChatList(props: PluginThreadListProps) {
     setHint(null);
   }, []);
 
-  const startHint = useCallback((link: HTMLElement, title: string) => {
+  const startHint = useCallback((link: HTMLElement, title: string, summary: string | null) => {
     window.clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => {
       const list = scrollRef.current;
       const row = link.closest<HTMLElement>(".ct-row");
 
       if (list === null || row === null || !row.isConnected || !isClipped(row)) return;
-      const origin = list.getBoundingClientRect();
-      const box = row.getBoundingClientRect();
-      const below = box.bottom + HINT_ROOM < origin.bottom;
 
       setHint({
         title,
-        left: box.left - origin.left,
-        width: box.width,
-        top: (below ? box.bottom + 4 : box.top - 4) - origin.top + list.scrollTop,
-        below,
+        summary,
+        ...placeHint(
+          row.getBoundingClientRect(),
+          list.getBoundingClientRect(),
+          document.documentElement.clientWidth,
+        ),
       });
     }, HINT_DELAY);
   }, []);
@@ -1036,7 +1039,7 @@ function ChatList(props: PluginThreadListProps) {
           data-chat-scope={scopeKey ?? undefined}
           data-chat-total={total}
           data-chat-reachable={reachable}
-          onScroll={hint === null ? undefined : endHint}
+          onScroll={endHint}
         >
           {showToolbar ? (
             <div ref={toolbarRef} className="ct-toolbar">
