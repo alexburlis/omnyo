@@ -1064,9 +1064,11 @@ export default async function plugin(api: PluginApi) {
     },
   });
 
-  async function selectedConnection(): Promise<"app" | "personal"> {
+  async function selectedConnection(
+    knownStatus?: Awaited<ReturnType<GitHubAppAccess["status"]>>,
+  ): Promise<"app" | "personal"> {
     const selector = (await settings.get()).connection;
-    const status = await githubApp.status();
+    const status = knownStatus ?? (await githubApp.status());
 
     if (selector === "personal") {
       if (!status.personalFallbackAllowed)
@@ -1173,7 +1175,7 @@ export default async function plugin(api: PluginApi) {
     if (githubApp) {
       const status = await githubApp.status();
 
-      if ((await selectedConnection()) === "app") {
+      if ((await selectedConnection(status)) === "app") {
         if (!status.connected) throw new Error("GitHub App is not connected");
 
         return githubApp.readGh(args, "workspace-github-read", signal);
@@ -2258,6 +2260,15 @@ export default async function plugin(api: PluginApi) {
 
     const included = repos.filter(({ repo }) => !isExcludedRepo(repo));
 
+    const company =
+      included.length > 0 && githubApp
+        ? await (async () => {
+            const status = await githubApp.status();
+
+            return (await selectedConnection(status)) === "app" && status.connected;
+          })()
+        : false;
+
     for (let offset = 0; offset < included.length; offset += 2) {
       runSignal.throwIfAborted();
 
@@ -2277,9 +2288,7 @@ export default async function plugin(api: PluginApi) {
                 (args) => gh(args, 30_000, runSignal),
                 repo,
                 viewer,
-                githubApp
-                  ? (await selectedConnection()) === "app" && (await githubApp.status()).connected
-                  : false,
+                company,
               ),
             };
           } catch (error) {
@@ -2554,7 +2563,7 @@ export default async function plugin(api: PluginApi) {
     if (githubApp) {
       const status = await githubApp.status();
 
-      if ((await selectedConnection()) === "app" && status.connected && status.appSlug)
+      if ((await selectedConnection(status)) === "app" && status.connected && status.appSlug)
         return `${status.appSlug}[bot]`;
     }
 

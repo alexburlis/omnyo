@@ -130,6 +130,7 @@ export const ACCOUNT_RATE_LIMITS = {
   machineCodeMintPerAccount: { limit: 10, periodMs: MINUTE_MS },
   machineCodeFailurePerIp: { limit: 30, periodMs: MINUTE_MS },
   credentialedApiPerIp: { limit: 60, periodMs: MINUTE_MS },
+  githubAppApiPerIp: { limit: 300, periodMs: MINUTE_MS },
 } as const satisfies Readonly<Record<string, RateLimitRule>>;
 
 function securityTxtResponse(body: string): Response {
@@ -324,6 +325,8 @@ export function createAccountApp(input: AccountAppDeps): Hono {
   const credentialedApiPerIp = limiter(
     ACCOUNT_RATE_LIMITS.credentialedApiPerIp,
   );
+
+  const githubAppApiPerIp = limiter(ACCOUNT_RATE_LIMITS.githubAppApiPerIp);
 
   const app = new Hono();
 
@@ -1346,10 +1349,13 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     return Response.json({ servers });
   });
 
-  async function admitCredentialedApi(c: Context): Promise<Response | null> {
+  async function admitCredentialedApi(
+    c: Context,
+    rateLimiter: RateLimiter = credentialedApiPerIp,
+  ): Promise<Response | null> {
     const ip = clientIp(c) ?? "unknown";
 
-    return (await overLimit([[credentialedApiPerIp, ip]]))
+    return (await overLimit([[rateLimiter, ip]]))
       ? Response.json(
           { error: "rate-limited" },
           {
@@ -1613,8 +1619,11 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     userId: z.string().min(1).optional(),
   });
 
-  async function requireServerCredential(c: Context) {
-    const refused = await admitCredentialedApi(c);
+  async function requireServerCredential(
+    c: Context,
+    rateLimiter: RateLimiter = credentialedApiPerIp,
+  ) {
+    const refused = await admitCredentialedApi(c, rateLimiter);
 
     if (refused !== null) return { response: refused } as const;
 
@@ -1639,7 +1648,7 @@ export function createAccountApp(input: AccountAppDeps): Hono {
       auth,
       appUrl: input.config.appUrl,
       now,
-      authenticateServer: requireServerCredential,
+      authenticateServer: (c) => requireServerCredential(c, githubAppApiPerIp),
     }),
   );
 

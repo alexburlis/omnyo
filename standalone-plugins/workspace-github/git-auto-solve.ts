@@ -139,20 +139,30 @@ export function githubRepoFromRemote(remote: string): string | null {
   }
 }
 
-export function childEnvironment(): NodeJS.ProcessEnv {
+export function childEnvironment(platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {
     GIT_TERMINAL_PROMPT: "0",
     GH_PROMPT_DISABLED: "1",
     GCM_INTERACTIVE: "never",
     GH_HOST: "github.com",
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
   };
 
   for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "PATHEXT"]) {
     if (process.env[key]) result[key] = process.env[key];
+  }
+
+  if (platform === "darwin") {
+    const entries = (result.PATH ?? "").split(":").filter(Boolean);
+
+    for (const dir of ["/opt/homebrew/bin", "/usr/local/bin"]) {
+      if (!entries.includes(dir)) entries.push(dir);
+    }
+
+    result.PATH = entries.join(":");
   }
 
   return result;
