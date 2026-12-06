@@ -244,6 +244,7 @@ export function WorkPage({
   const listHandle = useRef<WorkScrollHandle>(null);
   const restoreRef = useRef<WorkViewSnapshot | null>(null);
   const restoreKeyRef = useRef<string | null>(null);
+  const searchAwaitedRef = useRef<WorkViewSnapshot | null>(null);
   const lastScrollRef = useRef<WorkScrollSnapshot>(EMPTY_SCROLL);
   const inspectorRef = useRef<HTMLDivElement>(null);
   const detailItemRef = useRef(route.itemKey);
@@ -405,10 +406,18 @@ export function WorkPage({
     if (saved === null || data === undefined || ledger.isLoading === true)
       return;
 
+    // INVARIANT: offsets go back after the restored search has rendered its rows, or a list still narrowed by the search on screen would clamp them. One render is enough, so a snapshot never waits longer than that.
+    if (saved.search !== search && searchAwaitedRef.current !== saved) {
+      searchAwaitedRef.current = saved;
+
+      return;
+    }
+
     const handle = (route.layout === "board" ? boardHandle : listHandle)
       .current;
 
     if (!handle) return;
+    searchAwaitedRef.current = null;
     restoreRef.current = null;
     handle.restore(saved);
   });
@@ -423,9 +432,15 @@ export function WorkPage({
     );
 
     if (!panel) return;
-    detailRestoreRef.current = null;
     panel.scrollTop = top;
+
+    // INVARIANT: a panel still loading its content is too short for the offset, so it is tried again on later renders until it is reached or the reader scrolls.
+    if (panel.scrollTop >= top) detailRestoreRef.current = null;
   });
+
+  const stopDetailRestore = () => {
+    detailRestoreRef.current = null;
+  };
 
   const totalCount = groupLanes(stages, allItems).reduce(
     (sum, lane) => sum + lane.items.length,
@@ -867,8 +882,13 @@ export function WorkPage({
             )}
             data-work-inspector=""
             ref={inspectorRef}
+            onWheelCapture={stopDetailRestore}
+            onTouchMoveCapture={stopDetailRestore}
+            onPointerDownCapture={stopDetailRestore}
+            onKeyDownCapture={stopDetailRestore}
             onScrollCapture={(event) => {
               if (
+                detailRestoreRef.current === null &&
                 event.target instanceof HTMLElement &&
                 event.target.hasAttribute("data-work-inspector-scroll")
               )

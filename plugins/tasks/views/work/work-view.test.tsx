@@ -1375,6 +1375,105 @@ describe("Work header and lanes", () => {
     expect(scroller.scrollTop).toBe(900);
   });
 
+  it("reaches a saved item panel offset once the panel has grown tall enough", async () => {
+    let limit = 100;
+    let top = 0;
+
+    const native = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollTop",
+    );
+
+    if (!native) throw new Error("Missing native scrollTop");
+
+    /** A browser never scrolls a panel past the content it has laid out. */
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get(this: Element) {
+        return this.hasAttribute("data-work-inspector-scroll") ? top : 0;
+      },
+      set(this: Element, value: number) {
+        if (this.hasAttribute("data-work-inspector-scroll"))
+          top = Math.min(value, limit);
+      },
+    });
+
+    try {
+      const { slot } = setup({
+        subPath: "work/all?item=ATL-311",
+        savedPosition: { ...boardPosition, tops: {}, detail: 240 },
+      });
+
+      await slot.findByRole("button", { name: "Close" });
+      await settle();
+      expect(top).toBe(100);
+
+      limit = 1000;
+      await act(async () => {
+        slot.lifecycle.rerender(
+          <RouteHarness subPath="work/all?item=ATL-311" />,
+        );
+      });
+
+      expect(top).toBe(240);
+    } finally {
+      Object.defineProperty(Element.prototype, "scrollTop", native);
+    }
+  });
+
+  it("restores the search before the list offset, so a longer list is not clamped", async () => {
+    const { slot } = setup({
+      subPath: "work/all?layout=list&item=ATL-311",
+      savedPosition: {
+        version: 1,
+        search: "",
+        left: 0,
+        tops: { list: 700 },
+        stage: null,
+        shown: {},
+        detail: 0,
+      },
+    });
+
+    await slot.findByRole("button", { name: "Close" });
+
+    const rows = () =>
+      slot.container.querySelectorAll("[data-work-list] [data-work-entry]");
+
+    await waitFor(() => expect(rows().length).toBeGreaterThan(10));
+
+    const list = slot.container.querySelector<HTMLElement>("[data-work-list]");
+
+    if (!list) throw new Error("Missing list");
+    expect(list.scrollTop).toBe(700);
+    let top = 700;
+
+    /** A browser never scrolls past the end of the rows it has laid out. */
+    Object.defineProperty(list, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, rows().length * 100);
+      },
+    });
+
+    fireEvent.change(slot.getByRole("searchbox", { name: "Find work" }), {
+      target: { value: "ATL-311" },
+    });
+    await waitFor(() => expect(rows().length).toBeLessThan(5));
+    list.scrollTop = top;
+    fireEvent.scroll(list);
+    expect(list.scrollTop).toBeLessThan(700);
+
+    await act(async () => {
+      slot.lifecycle.rerender(<RouteHarness subPath="work/all?layout=list" />);
+    });
+    await settle();
+
+    expect(slot.getByRole("searchbox")).toHaveProperty("value", "");
+    expect(list.scrollTop).toBe(700);
+  });
+
   it("saves density per view and starts from the old device-wide sort", async () => {
     window.localStorage.setItem("tasks:work-sort", "recent");
     const { slot } = setup();
