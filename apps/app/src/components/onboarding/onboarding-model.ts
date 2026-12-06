@@ -87,6 +87,7 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "agent-annotations",
       "workflows",
       "automations",
+      "tasks",
       "pursue",
       "state-machines",
       "canvas",

@@ -6,16 +6,18 @@ items, **Needs my review** for GitHub review requests, and **Everyone** for the
 whole team's work. **All tasks** opens the tracker with projects, folders,
 priorities, labels, subtasks, comments, and attachments.
 
-## Install
+## Availability
 
-Install Tasks from the official plugins that Omnyo includes:
+New Omnyo installations enable Tasks by default. You can turn it off under
+**Plugins** during onboarding or in **Settings → Plugins**. Tasks adds the Work
+panel, the owner-only `omnyo tasks` command, and a skill for agents working on
+tracked items.
 
-```sh
-omnyo plugin install tasks
-```
+## Credits
 
-The plugin adds the Work panel, the owner-only `omnyo tasks` command, and a
-skill for agents working on tracked items.
+Omnyo maintains Tasks, which is based on the original Tasks plugin from
+[BB](https://github.com/get-bb/bb). The original copyright and MIT license
+are included in [LICENSE](./LICENSE).
 
 ## How Work tracks progress
 

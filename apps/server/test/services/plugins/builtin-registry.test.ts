@@ -183,12 +183,15 @@ describe("bundled plugin artifact resolution", () => {
   });
 });
 
-it("offers Connect on a fresh installation without enabling Resources", async () => {
+it("enables Connect and Tasks on a fresh installation while leaving Resources off", async () => {
   await withTestHarness(async (harness) => {
     expect(getInstalledPlugin(harness.db, "connect")).toMatchObject({
       enabled: true,
     });
     expect(getInstalledPlugin(harness.db, "thread-list")).toMatchObject({
+      enabled: true,
+    });
+    expect(getInstalledPlugin(harness.db, "tasks")).toMatchObject({
       enabled: true,
     });
     expect(getInstalledPlugin(harness.db, "resources")).toBeUndefined();

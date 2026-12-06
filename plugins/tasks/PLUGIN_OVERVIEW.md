@@ -38,6 +38,10 @@ Link a tracker project to an Omnyo project. Delegation then creates a worker thr
 
 The owner can type `@` in the composer and choose **Tasks** to send a task as context. Agents see a `::task{key="PROD-1"}` card when they reference a task.
 
+## Credits
+
+Omnyo maintains Tasks, which is based on the original MIT-licensed Tasks plugin from [BB](https://github.com/get-bb/bb).
+
 ## For agents
 
 The bundled `tasks` skill shows agents how to read an item and link their

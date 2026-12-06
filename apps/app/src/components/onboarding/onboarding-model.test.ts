@@ -792,6 +792,14 @@ describe("onboardingPluginGroups", () => {
     expect(groups[0]?.plugins[0]?.enabled).toBe(false);
   });
 
+  it("shows Tasks in onboarding and preserves its enabled state", () => {
+    for (const enabled of [true, false]) {
+      expect(onboardingPluginGroups([plugin("tasks", enabled)])).toEqual([
+        { id: "agents", label: "Agents", plugins: [plugin("tasks", enabled)] },
+      ]);
+    }
+  });
+
   it("drops groups with nothing installed", () => {
     expect(onboardingPluginGroups([plugin("provider-claude-code")])).toEqual(
       [],

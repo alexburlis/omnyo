@@ -236,6 +236,11 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       defaultEnabled: false,
     },
     {
+      name: "tasks",
+      pluginId: "tasks",
+      defaultEnabled: true,
+    },
+    {
       name: "canvas",
       pluginId: "canvas",
       defaultEnabled: true,
@@ -358,11 +363,6 @@ export const OFFICIAL_PLUGINS: readonly BundledPluginDefinition[] = (
     {
       name: "memory",
       pluginId: "memory",
-      defaultEnabled: true,
-    },
-    {
-      name: "tasks",
-      pluginId: "tasks",
       defaultEnabled: true,
     },
     {
