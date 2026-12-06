@@ -1189,7 +1189,6 @@ export function startStory(
       stage,
       s5,
       ctaHold: cta.p,
-      arrive,
       morphing,
       footerE: footer.e,
       streamFade: streamRect
@@ -1252,7 +1251,6 @@ export function startStory(
       stage,
       s5,
       ctaHold,
-      arrive,
       footerE,
       streamFade,
       toStage,
@@ -1336,7 +1334,7 @@ export function startStory(
       veil: [vx - view.w / 2, view.h / 2 - vy, vr],
       markA: markFrom(
         heroRect,
-        Math.sin(time * 0.35) * 0.2 + pointer.tilt * 0.5 + arrive * Math.PI * 4,
+        Math.sin(time * 0.35) * 0.2 + pointer.tilt * 0.5,
       ),
       markC: markFrom(
         ctaRect,
