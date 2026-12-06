@@ -305,9 +305,10 @@ web, Windows and Linux, shared right-click menus keep their HTML rendering.
 ### Chat pane
 
 - Chat and plugin-page titles, metadata and actions sit in a 48 px header inside the card. The chat header ends with the companion toolbar, plugin actions, Open in, the thread menu and the inspector toggle.
-- The transcript, pending ask, waiting status, changes tray and composer follow the owner's chat width and share a left edge.
+- The transcript, pending ask, waiting status and composer follow the owner's chat width and share a left edge.
 - A blocking question or command approval appears above the composer in a block with a hairline border. Its transcript row returns when it is answered. File-change approvals keep their transcript row so the diff stays accessible. The line below the ask identifies the waiting provider and, when available, the time.
-- The changes tray sits at the top of the composer and shows uncommitted work or an open pull request.
+- Uncommitted work, an open pull request and the chat's dev servers are status chips in the composer toolbar, ahead of the plugin buttons. They add no row above the editor. Phone widths keep the changes tray at the top of the composer and the dev-server button in the header.
+- A queued message joins the composer as one shape: the composer's top corners turn square while a queue is attached.
 - The inspector spans the height of the card. Info places Changes first, followed by Schedule when the chat has one and then the remaining details. The pending ask stays with the composer.
 
 Secondary text uses `text-muted-foreground` or `text-subtle-foreground` at

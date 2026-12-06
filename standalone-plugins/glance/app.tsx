@@ -89,11 +89,10 @@ export function setupGlance(app: GlanceAppBuilder) {
     experimental_popups: [
       { id: devServersPopupId, label: "Dev servers", component: DevServersPopup },
     ],
-    banners: [
+    actions: [
       {
         id: "dev-servers",
-        chrome: "bare",
-        experimental_placement: "adjacent-to-composer",
+        experimental_placement: "status",
         component: ComposerDevServers,
       },
     ],

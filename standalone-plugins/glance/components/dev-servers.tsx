@@ -99,6 +99,7 @@ function serverGuidance(
 interface ServerView {
   state: ServerState;
   endpoint: string;
+  short: string;
   guidance: ServerGuidance;
 }
 
@@ -108,48 +109,57 @@ function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): Ser
 
   if (label.hostname === "127.0.0.1") label.hostname = "localhost";
 
+  const loopback = label.hostname === "localhost" || label.hostname === "[::1]";
+
   return {
     state,
     endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
+    short: loopback && label.port !== "" ? label.port : label.host,
     guidance: serverGuidance(state, row.status.detail, row.preview.hostName, fresh),
   };
 }
 
-function isQuiet({ state, guidance }: ServerView): boolean {
-  return (
-    state === "online" || (state === "unknown" && guidance.error === null && guidance.hint === null)
-  );
-}
-
 const chipClass =
-  "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground";
+  "inline-flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-function ServerChip({ row, view }: { row: DevServerRow; view: ServerView }) {
-  const { state, endpoint } = view;
-  const title = `${statusLabels[state]} on ${row.preview.hostName} · ${row.preview.url}`;
+function ServerChip({
+  row,
+  view,
+  showDetails,
+}: {
+  row: DevServerRow;
+  view: ServerView;
+  showDetails: () => void;
+}) {
+  const { state, endpoint, short } = view;
+  const title = `${endpoint} · ${statusLabels[state]} on ${row.preview.hostName}`;
 
-  if (state !== "online")
+  if (state === "online")
     return (
-      <span role="listitem" className={chipClass} title={title}>
-        <StatusDot tone={statusTones[state]} />
-        <span className="min-w-0 truncate">{endpoint}</span>
-        <span className="shrink-0 text-xs text-subtle-foreground">{statusLabels[state]}</span>
-      </span>
-    );
-
-  return (
-    <span role="listitem" className="flex min-w-0">
       <UrlLink
         href={new URL(row.preview.remoteUrl, window.location.href).href}
-        className={`${chipClass} transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
+        className={chipClass}
         aria-label={`Open ${endpoint}`}
         title={title}
       >
         <StatusDot tone={statusTones[state]} />
-        <span className="min-w-0 truncate">{endpoint}</span>
+        <span className="min-w-0 truncate tabular-nums">{short}</span>
         <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
       </UrlLink>
-    </span>
+    );
+
+  return (
+    <button
+      type="button"
+      className={chipClass}
+      aria-label={`${endpoint}, ${statusLabels[state]}. Show dev servers`}
+      title={title}
+      onClick={showDetails}
+    >
+      <StatusDot tone={statusTones[state]} />
+      <span className="min-w-0 truncate tabular-nums">{short}</span>
+      <span className={state === "unknown" ? "sr-only" : "shrink-0"}>{statusLabels[state]}</span>
+    </button>
   );
 }
 
@@ -158,13 +168,11 @@ function ServerRow({
   view,
   recent,
   restart,
-  compact,
 }: {
   row: DevServerRow;
   view: ServerView;
   recent: boolean;
   restart: () => void;
-  compact: boolean;
 }) {
   const { state, endpoint, guidance } = view;
   const canRestart = state === "stopped" || state === "error";
@@ -201,7 +209,6 @@ function ServerRow({
   return (
     <StatusRow
       tone={statusTones[state]}
-      className={compact ? "px-2 py-1" : undefined}
       title={<span title={row.preview.url}>{endpoint}</span>}
       status={statusLabels[state]}
       meta={[row.preview.hostName, history]}
@@ -472,67 +479,45 @@ function useDevServers(threadId: string) {
   return { shelf, rows, fresh, error, restarting: state.restarts, restart, refresh };
 }
 
-export function DevServers({
-  threadId,
-  presentation = "shelf",
-}: {
-  threadId: string;
-  presentation?: "shelf" | "popup";
-}) {
-  const { shelf, rows, fresh, error, restarting, restart, refresh } = useDevServers(threadId);
+function useServerViews(threadId: string) {
+  const servers = useDevServers(threadId);
 
-  if (rows.length === 0 && error === null && presentation === "shelf") return null;
-
-  const popup = presentation === "popup";
-
-  const servers = rows.map((row) => ({
-    row,
-    view: serverView(
+  return {
+    ...servers,
+    views: servers.rows.map((row) => ({
       row,
-      fresh && Date.now() - row.status.checkedAt < 15000,
-      restarting.has(row.preview.id),
-    ),
-  }));
+      view: serverView(
+        row,
+        servers.fresh && Date.now() - row.status.checkedAt < 15000,
+        servers.restarting.has(row.preview.id),
+      ),
+    })),
+  };
+}
 
-  if (!popup && error === null && servers.every(({ view }) => isQuiet(view)))
-    return (
-      <section aria-label="Dev servers" className="flex min-w-0 max-w-full">
-        <div role="list" className="flex min-h-8 min-w-0 flex-wrap items-center">
-          {servers.map(({ row, view }) => (
-            <ServerChip key={row.preview.id} row={row} view={view} />
-          ))}
-        </div>
-      </section>
-    );
+export function DevServers({ threadId }: { threadId: string }) {
+  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
 
   return (
-    <section
-      aria-label="Dev servers"
-      className={popup ? "w-full min-w-0 max-w-full p-4" : "w-full min-w-0 max-w-full py-0.5"}
-    >
-      {popup ? (
-        <div className="mb-3">
-          <h3 className="text-sm font-semibold">Dev servers</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Previews this chat started. Open a running one, or restart one that stopped.
-          </p>
-        </div>
-      ) : (
-        <h3 className="sr-only">Dev servers</h3>
-      )}
-      {rows.length === 0 && error === null ? (
+    <section aria-label="Dev servers" className="w-full min-w-0 max-w-full p-4">
+      <div className="mb-3">
+        <h3 className="text-sm font-semibold">Dev servers</h3>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Previews this chat started. Open a running one, or restart one that stopped.
+        </p>
+      </div>
+      {views.length === 0 && error === null ? (
         <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
           This chat hasn't started a dev server yet.
         </p>
       ) : null}
-      {rows.length === 0 ? null : (
-        <StatusList label="Dev servers" variant={popup ? "card" : "plain"}>
-          {servers.map(({ row, view }) => (
+      {views.length === 0 ? null : (
+        <StatusList label="Dev servers">
+          {views.map(({ row, view }) => (
             <ServerRow
               key={row.preview.id}
               row={row}
               view={view}
-              compact={!popup}
               recent={row.preview.id === shelf?.recent?.preview.id}
               restart={() => void restart(row.preview.id)}
             />
@@ -541,7 +526,7 @@ export function DevServers({
       )}
       {error !== null ? (
         <div
-          className={`flex min-h-8 items-center gap-2 rounded-lg bg-surface-recessed py-1 pr-1 pl-2.5 text-xs text-muted-foreground ${popup ? "mt-1.5" : "my-1"}`}
+          className="mt-1.5 flex min-h-8 items-center gap-2 rounded-lg bg-surface-recessed py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
           role="status"
         >
           <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
@@ -555,12 +540,54 @@ export function DevServers({
   );
 }
 
+const MAX_SERVER_CHIPS = 2;
+
+function DevServerChips({ threadId, showDetails }: { threadId: string; showDetails: () => void }) {
+  const { views, error } = useServerViews(threadId);
+
+  if (views.length === 0 && error === null) return null;
+
+  const running = views.filter(({ view }) => view.state === "online").length;
+
+  return (
+    <section aria-label="Dev servers" className="flex min-w-0 items-center">
+      {error !== null || views.length > MAX_SERVER_CHIPS ? (
+        <button
+          type="button"
+          className={chipClass}
+          aria-label={
+            error !== null
+              ? `${error} Show dev servers`
+              : `${running} of ${views.length} dev servers running. Show dev servers`
+          }
+          onClick={showDetails}
+        >
+          <StatusDot
+            tone={error !== null ? "warning" : running === views.length ? "active" : "neutral"}
+          />
+          <span className="min-w-0 truncate">
+            {error !== null ? "Dev servers" : `${views.length} servers`}
+          </span>
+        </button>
+      ) : (
+        views.map(({ row, view }) => (
+          <ServerChip key={row.preview.id} row={row} view={view} showDetails={showDetails} />
+        ))
+      )}
+    </section>
+  );
+}
+
 export function ComposerDevServers() {
   const composer = useComposer();
   const compact = useIsCompactViewport();
 
   return !compact && composer.scope.kind === "thread" ? (
-    <DevServers key={composer.scope.threadId} threadId={composer.scope.threadId} />
+    <DevServerChips
+      key={composer.scope.threadId}
+      threadId={composer.scope.threadId}
+      showDetails={() => composer.experimental_openPopup(devServersPopupId)}
+    />
   ) : null;
 }
 
@@ -568,11 +595,7 @@ export function DevServersPopup() {
   const composer = useComposer();
 
   return composer.scope.kind === "thread" ? (
-    <DevServers
-      key={composer.scope.threadId}
-      threadId={composer.scope.threadId}
-      presentation="popup"
-    />
+    <DevServers key={composer.scope.threadId} threadId={composer.scope.threadId} />
   ) : null;
 }
 

@@ -317,10 +317,12 @@ fresh, and refresh settles after the card and history requests finish.
 
 ## Dev servers
 
-On desktop, a compact shelf above the composer shows this chat's active managed
-previews and one recent stopped server. On mobile, a server button in the chat
+On desktop, the composer toolbar shows this chat's active managed previews and one
+recent stopped server as chips. A running server's chip opens its preview. Any other
+chip opens the dev-server popup, which holds the full controls. More than two servers
+share one chip that shows the count. On mobile, a server button in the chat
 header shows the count and status; tap it to open the same controls in Omnyo's drawer.
-The mobile composer has no server shelf. Each server is a row with a status dot, its
+The mobile composer has no server chips. In the popup and the drawer, each server is a row with a status dot, its
 address, a status badge, its machine and one action; long addresses truncate without
 pushing the action out of view. **Open** opens a running preview, and **Restart** runs
 a stopped or failed server's saved command again on its owning machine. A failed

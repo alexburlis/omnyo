@@ -188,25 +188,43 @@ describe("Dev server shelf", () => {
     );
   });
 
-  it("keeps running servers on one inline strip and expands only when a server needs attention", async () => {
+  it("shows composer servers as toolbar chips and sends anything needing attention to the popup", async () => {
     let shelf: DevServerShelf = { active: [server("first", "online")], recent: null };
 
-    renderDevServers(() => shelf);
+    renderComposerServers(ComposerDevServers, () => shelf);
 
     const link = await screen.findByRole("link", {
       name: "Open localhost:4310/first?fixture=1#ready",
     });
 
-    expect(within(link).getByText("localhost:4310/first?fixture=1#ready")).toBeTruthy();
-    expect(screen.queryByText("Running")).toBeNull();
+    expect(link.textContent).toBe("4310");
     expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
 
     shelf = { active: [server("first", "online")], recent: server("saved", "stopped") };
-    window.dispatchEvent(new Event("focus"));
+    fireEvent.focus(window);
 
-    expect(await screen.findByRole("list", { name: "Dev servers" })).toBeTruthy();
-    expect(screen.getByText("Running")).toBeTruthy();
-    expect(screen.getByText("Stopped")).toBeTruthy();
+    const stopped = await screen.findByRole("button", {
+      name: "localhost:4310/saved?fixture=1#ready, Stopped. Show dev servers",
+    });
+
+    expect(stopped.textContent).toBe("4310Stopped");
+
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
+    fireEvent.click(stopped);
+
+    shelf = {
+      active: [server("first", "online"), server("second", "online"), server("third", "online")],
+      recent: null,
+    };
+    fireEvent.focus(window);
+
+    const summary = await screen.findByRole("button", {
+      name: "3 of 3 dev servers running. Show dev servers",
+    });
+
+    expect(summary.textContent).toBe("3 servers");
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("removes the composer shelf and its polling on mobile, and restores it after resizing", async () => {
@@ -447,7 +465,7 @@ describe("Dev server shelf", () => {
 
   it("omits an empty shelf and refuses an online observation older than the freshness window", async () => {
     let shelf = empty;
-    renderDevServers(() => shelf);
+    renderComposerServers(ComposerDevServers, () => shelf);
     await act(async () => {});
     expect(screen.queryByRole("region", { name: "Dev servers" })).toBeNull();
     const row = server("stale", "online");
