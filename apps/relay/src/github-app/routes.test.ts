@@ -686,4 +686,46 @@ describe("GitHub App relay", () => {
     expect(response.nextCursor).toBe(3);
     expect(response.reconcileRequired).toBe(true);
   });
+
+  it("sends same-origin Referrer-Policy on install pages and no-referrer elsewhere", async () => {
+    const linkedInstall = await hit(
+      "/install?serverId=workspace&repositories=sample-org/project",
+      undefined,
+      "owner",
+    );
+
+    expect(linkedInstall.status).toBe(200);
+    expect(linkedInstall.headers.get("referrer-policy")).toBe("same-origin");
+
+    database.db.run(sql`DELETE FROM account WHERE user_id = 'owner'`);
+
+    const verifyInstall = await hit(
+      "/install?serverId=workspace&repositories=sample-org/project",
+      undefined,
+      "owner",
+    );
+
+    expect(verifyInstall.status).toBe(200);
+    expect(verifyInstall.headers.get("referrer-policy")).toBe("same-origin");
+
+    database.db.run(
+      sql`INSERT INTO account (id, account_id, provider_id, user_id, access_token, created_at, updated_at) VALUES ('owner-2', '101', 'github', 'owner', ${randomBytes(32).toString("hex")}, ${T0}, ${T0})`,
+    );
+
+    const statusResponse = await hit("/status");
+    expect(statusResponse.status).toBe(200);
+    expect(statusResponse.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const state = await setup();
+    expect((await delivery()).status).toBe(202);
+
+    const callbackResponse = await hit(
+      `/callback?state=${state}&installation_id=501`,
+      undefined,
+      "owner",
+    );
+
+    expect(callbackResponse.status).toBe(200);
+    expect(callbackResponse.headers.get("referrer-policy")).toBe("no-referrer");
+  });
 });
