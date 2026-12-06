@@ -266,6 +266,19 @@ describe("live usage in the navigation rail", () => {
     ]);
   });
 
+  it("renders native Claude groups even when poolUnavailable is true", async () => {
+    const mounted = mount(() => ({
+      ...snapshot([group("claude")]),
+      poolUnavailable: true,
+    }));
+
+    const gauge = await mounted.findByRole("img", {
+      name: /claude.*work.*75%/i,
+    });
+
+    expect(within(gauge).getByText("75")).toBeDefined();
+  });
+
   it("shows a pool error visibly", async () => {
     const mounted = mount(() => ({ ...snapshot([]), error: "Pool failed" }));
     await mounted.findByRole("status", { name: /unavailable/i });

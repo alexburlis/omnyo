@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.ts";
-import { snapshotSchema } from "./contract.ts";
-import type { AccountSummary } from "./lib/pool-contracts.ts";
+import { snapshotSchema, USAGE_CHANGED_CHANNEL } from "./contract.ts";
+import {
+  NATIVE_CLAUDE_KIND,
+  type AccountSummary,
+} from "./lib/pool-contracts.ts";
 
 const hosts: ReturnType<typeof createFakePluginHost>[] = [];
 
@@ -133,11 +136,300 @@ describe("native Claude profile usage", () => {
     });
     await expect(harness.callRpc("refresh", null)).resolves.toMatchObject({
       claudeError: "Claude accounts could not be loaded.",
-      groups: [{ providerId: "codex", totalCount: 1 }],
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [{ name: "claude@example.test", remainingPercent: 66 }],
+        },
+        { providerId: "codex", totalCount: 1 },
+      ],
     });
     await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
       claudeError: "Claude accounts could not be loaded.",
-      groups: [{ providerId: "codex", totalCount: 1 }],
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [{ name: "claude@example.test", remainingPercent: 66 }],
+        },
+        { providerId: "codex", totalCount: 1 },
+      ],
+    });
+  });
+
+  it("does not cache empty when primaryHostPlatform is null during host reconnect", async () => {
+    const profileId = "2c678519-c7a7-4272-8126-3c992678940a";
+    const hostId = "host_primary";
+    let platform: "darwin" | null = null;
+
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: ({ method }) =>
+            method === "status.get"
+              ? { ...status, accounts: [{ ...account, provider: "codex" }] }
+              : { switchThreshold: 0.98 },
+        },
+      },
+    });
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: hostId,
+      primaryHostPlatform: platform,
+    }));
+    harness.sdk.stub("providers.claudeProfiles.list", () => ({
+      action: "list",
+      supported: true,
+      profiles: [{ id: profileId, label: "Claude account", status: "ready" }],
+    }));
+    harness.sdk.stub("providers.claudeProfiles.usage", () => ({
+      action: "usage",
+      usage: {
+        status: "ok",
+        accountEmail: "claude@example.test",
+        planLabel: "Max",
+        windows: [{ label: "7D", usedPercent: 25, resetsAt: null }],
+      },
+    }));
+    plugin(api);
+
+    const disconnected = snapshotSchema.parse(
+      await harness.callRpc("snapshot", null),
+    );
+
+    expect(disconnected.claudeError).toBeUndefined();
+    expect(disconnected.groups.map((group) => group.providerId)).toEqual([
+      "codex",
+    ]);
+
+    platform = "darwin";
+
+    const reconnected = snapshotSchema.parse(
+      await harness.callRpc("snapshot", null),
+    );
+
+    expect(reconnected.groups).toMatchObject([
+      {
+        providerId: "claude-code",
+        weeklyBars: [{ name: "claude@example.test", remainingPercent: 75 }],
+      },
+      { providerId: "codex", totalCount: 1 },
+    ]);
+  });
+
+  it("retains Claude accounts without claudeError across unavailableReason host-disconnected and refreshes on reconnect", async () => {
+    const profileId = "2c678519-c7a7-4272-8126-3c992678940a";
+    const hostId = "host_primary";
+    let disconnected = false;
+    let usedPercent = 34;
+
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: ({ method }) =>
+            method === "status.get"
+              ? { ...status, accounts: [{ ...account, provider: "codex" }] }
+              : { switchThreshold: 0.98 },
+        },
+      },
+    });
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: hostId,
+      primaryHostPlatform: "darwin",
+    }));
+    harness.sdk.stub("providers.claudeProfiles.list", () =>
+      disconnected
+        ? {
+            action: "list",
+            supported: false,
+            profiles: [],
+            defaultSelection: { kind: "unprofiled" },
+            unavailableReason: "host-disconnected",
+          }
+        : {
+            action: "list",
+            supported: true,
+            profiles: [
+              { id: profileId, label: "Claude account", status: "ready" },
+            ],
+          },
+    );
+    harness.sdk.stub("providers.claudeProfiles.usage", () => ({
+      action: "usage",
+      usage: {
+        status: "ok",
+        accountEmail: "claude@example.test",
+        planLabel: "Max",
+        windows: [{ label: "7D", usedPercent, resetsAt: null }],
+      },
+    }));
+    plugin(api);
+
+    await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [{ remainingPercent: 66 }],
+        },
+        { providerId: "codex" },
+      ],
+    });
+
+    disconnected = true;
+
+    const retained = snapshotSchema.parse(
+      await harness.callRpc("refresh", null),
+    );
+
+    expect(retained.claudeError).toBeUndefined();
+    expect(retained.groups).toMatchObject([
+      {
+        providerId: "claude-code",
+        weeklyBars: [{ remainingPercent: 66 }],
+      },
+      { providerId: "codex" },
+    ]);
+
+    disconnected = false;
+    usedPercent = 50;
+
+    await expect(harness.callRpc("refresh", null)).resolves.toMatchObject({
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [{ remainingPercent: 50 }],
+        },
+        { providerId: "codex" },
+      ],
+    });
+  });
+
+  it("decouples slow cold Claude probes from Codex and publishes usage-changed when ready", async () => {
+    vi.useFakeTimers();
+    const profileId = "2c678519-c7a7-4272-8126-3c992678940a";
+    const hostId = "host_primary";
+
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: ({ method }) =>
+            method === "status.get"
+              ? { ...status, accounts: [{ ...account, provider: "codex" }] }
+              : { switchThreshold: 0.98 },
+        },
+      },
+    });
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: hostId,
+      primaryHostPlatform: "darwin",
+    }));
+    harness.sdk.stub("providers.claudeProfiles.list", () => ({
+      action: "list",
+      supported: true,
+      profiles: [{ id: profileId, label: "Claude account", status: "ready" }],
+    }));
+    harness.sdk.stub(
+      "providers.claudeProfiles.usage",
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              action: "usage",
+              usage: {
+                status: "ok",
+                accountEmail: "claude@example.test",
+                planLabel: "Max",
+                windows: [{ label: "7D", usedPercent: 40, resetsAt: null }],
+              },
+            });
+          }, 5_000);
+        }),
+    );
+    plugin(api);
+
+    const pending = harness.callRpc("snapshot", null);
+    await vi.advanceTimersByTimeAsync(2_600);
+
+    const first = snapshotSchema.parse(await pending);
+
+    expect(first.groups.map((group) => group.providerId)).toEqual(["codex"]);
+    expect(harness.inspection.realtimeSignals).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(2_500);
+    await vi.waitFor(() =>
+      expect(harness.inspection.realtimeSignals).toContainEqual(
+        expect.objectContaining({ channel: USAGE_CHANGED_CHANNEL }),
+      ),
+    );
+
+    await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [{ remainingPercent: 60 }],
+        },
+        { providerId: "codex" },
+      ],
+    });
+  });
+
+  it("hydrates persisted native Claude accounts from KV while disconnected", async () => {
+    const profileId = "2c678519-c7a7-4272-8126-3c992678940a";
+    const hostId = "host_primary";
+
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: () => {
+            throw new Error("HTTP 503: plugin disabled");
+          },
+        },
+      },
+    });
+
+    await api.storage.kv.set("native-claude-accounts:v1", [
+      {
+        ...account,
+        id: profileId,
+        kind: NATIVE_CLAUDE_KIND,
+        provider: "claude",
+        label: "Work",
+        email: "persisted@example.test",
+        subscriptionType: "Max",
+        priority: 0,
+        sevenDayUtilization: 0.2,
+      },
+    ]);
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: hostId,
+      primaryHostPlatform: "darwin",
+    }));
+    harness.sdk.stub("providers.claudeProfiles.list", () => ({
+      action: "list",
+      supported: false,
+      profiles: [],
+      defaultSelection: { kind: "unprofiled" },
+      unavailableReason: "host-disconnected",
+    }));
+    plugin(api);
+
+    await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
+      error: null,
+      poolUnavailable: true,
+      groups: [
+        {
+          providerId: "claude-code",
+          weeklyBars: [
+            { name: "persisted@example.test", remainingPercent: 80 },
+          ],
+        },
+      ],
     });
   });
 });
@@ -606,5 +898,46 @@ describe("usage snapshot failure visibility", () => {
         ),
       );
     }
+  });
+
+  it("hydrates persisted Codex pool accounts across cold-start failure and clears KV when disabled", async () => {
+    let message = "fetch failed";
+
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: () => {
+            throw new TypeError(message);
+          },
+        },
+      },
+    });
+
+    await api.storage.kv.set("pool-status:v1", {
+      status: {
+        ...status,
+        enabledAccountCount: 1,
+        accounts: [{ ...account, provider: "codex" }],
+      },
+      switchThreshold: 0.98,
+      fetchedAt: 1793782800000,
+    });
+    plugin(api);
+
+    await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
+      fetchedAt: 1793782800000,
+      error: "fetch failed",
+      poolUnavailable: false,
+      groups: [{ providerId: "codex", totalCount: 1 }],
+    });
+
+    message = "HTTP 503: plugin disabled";
+    await expect(harness.callRpc("snapshot", null)).resolves.toMatchObject({
+      error: null,
+      poolUnavailable: true,
+      groups: [],
+    });
+    await expect(api.storage.kv.get("pool-status:v1")).resolves.toBeUndefined();
   });
 });

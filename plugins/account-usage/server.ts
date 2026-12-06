@@ -10,7 +10,11 @@ import {
   type SignInStart,
   type Snapshot,
 } from "./contract.ts";
-import { poolConfigSchema, poolStatusSchema } from "./lib/pool-contracts.ts";
+import {
+  poolConfigSchema,
+  poolStatusSchema,
+  type PoolStatus,
+} from "./lib/pool-contracts.ts";
 import { buildSnapshot, DEFAULT_SWITCH_THRESHOLD } from "./lib/normalise.ts";
 import { createNativeClaudeUsageReader } from "./lib/native-claude-usage.ts";
 import { describePoolReadError } from "./lib/pool-read-error.ts";
@@ -27,6 +31,16 @@ import {
 const ACCOUNT_POOL_PLUGIN_ID = "account-pool";
 
 const POOL_READ_TIMEOUT_MS = 30_000;
+
+const POOL_SNAPSHOT_KV_KEY = "pool-status:v1";
+
+const persistedPoolSchema = z.object({
+  status: poolStatusSchema,
+  switchThreshold: z.number().min(0).max(1),
+  fetchedAt: z.number(),
+});
+
+type PersistedPool = z.infer<typeof persistedPoolSchema>;
 
 const codexLoginStartSchema = z.object({
   sessionId: z.string().uuid(),
@@ -67,16 +81,98 @@ const emptySnapshot = (
 });
 
 export default function accountUsagePlugin(api: PluginApi): void {
-  const readNativeClaude = createNativeClaudeUsageReader(api);
-  let lastSnapshot: Snapshot | null = null;
+  const nudge = (): void => {
+    try {
+      api.realtime.publish(USAGE_CHANGED_CHANNEL, { fetchedAt: Date.now() });
+    } catch {
+      return;
+    }
+  };
+
+  const readNativeClaude = createNativeClaudeUsageReader(api, {
+    onUpdated: nudge,
+  });
+
+  let lastPool: PersistedPool | null | undefined;
+  let poolHydration: Promise<PersistedPool | null> | null = null;
   let pendingSnapshot: Promise<Snapshot> | null = null;
 
-  const failedSnapshot = (
+  const loadPersistedPool = async (): Promise<PersistedPool | null> => {
+    if (lastPool !== undefined) return lastPool;
+
+    poolHydration ??= (async () => {
+      try {
+        const stored = await api.storage.kv.get<unknown>(POOL_SNAPSHOT_KV_KEY);
+
+        if (lastPool !== undefined) return lastPool;
+
+        const parsed =
+          stored === undefined ? null : persistedPoolSchema.safeParse(stored);
+
+        lastPool = parsed !== null && parsed.success ? parsed.data : null;
+
+        return lastPool;
+      } catch {
+        if (lastPool === undefined) lastPool = null;
+
+        return lastPool;
+      } finally {
+        poolHydration = null;
+      }
+    })();
+
+    return poolHydration;
+  };
+
+  const savePersistedPool = async (
+    entry: PersistedPool | null,
+  ): Promise<void> => {
+    lastPool = entry;
+
+    try {
+      if (entry === null) {
+        await api.storage.kv.delete(POOL_SNAPSHOT_KV_KEY);
+      } else {
+        await api.storage.kv.set(POOL_SNAPSHOT_KV_KEY, entry);
+      }
+    } catch {
+      return;
+    }
+  };
+
+  const readPoolStatus = () =>
+    api.sdk.plugins.callRpc({
+      pluginId: ACCOUNT_POOL_PLUGIN_ID,
+      method: "status.get",
+      input: null,
+      outputSchema: poolStatusSchema,
+      signal: AbortSignal.timeout(POOL_READ_TIMEOUT_MS),
+    });
+
+  const buildCombinedSnapshot = (
+    status: PoolStatus,
+    switchThreshold: number,
+    fetchedAt: number,
+    native: Awaited<ReturnType<typeof readNativeClaude>>,
+    options: { error: string | null; poolUnavailable: boolean },
+  ): Snapshot => ({
+    ...buildSnapshot(
+      { ...status, accounts: [...status.accounts, ...native.accounts] },
+      switchThreshold,
+      fetchedAt,
+    ),
+    error: options.error,
+    poolUnavailable: options.poolUnavailable,
+    ...(native.error === undefined ? {} : { claudeError: native.error }),
+  });
+
+  const handlePoolFailure = async (
     operation: "snapshot" | "refresh",
     method: "status.get" | "config.get" | "account.refreshUsage",
     error: unknown,
     startedAt: number,
-  ): Snapshot => {
+    nativeReading: ReturnType<typeof readNativeClaude>,
+  ): Promise<Snapshot> => {
     const message =
       error instanceof Error && error.name === "TimeoutError"
         ? `no answer within ${POOL_READ_TIMEOUT_MS / 1_000} seconds`
@@ -96,60 +192,55 @@ export default function accountUsagePlugin(api: PluginApi): void {
         availability,
       );
 
+    const retainedPool = missing ? null : await loadPersistedPool();
+
     api.log.warn(
       `account-pool read failed: ${JSON.stringify({
         operation,
         method,
         durationMs: Math.round(performance.now() - startedAt),
-        cached: lastSnapshot !== null,
+        cached: retainedPool !== null,
         error: describePoolReadError(error),
       })}`,
     );
 
     if (missing) {
-      lastSnapshot = null;
-
-      return emptySnapshot(null, true);
+      await savePersistedPool(null);
     }
 
-    return lastSnapshot === null
-      ? emptySnapshot(message, false)
-      : { ...lastSnapshot, error: message };
-  };
+    const native = await nativeReading;
 
-  const readPoolStatus = () =>
-    api.sdk.plugins.callRpc({
-      pluginId: ACCOUNT_POOL_PLUGIN_ID,
-      method: "status.get",
-      input: null,
-      outputSchema: poolStatusSchema,
-      signal: AbortSignal.timeout(POOL_READ_TIMEOUT_MS),
-    });
+    if (retainedPool !== null) {
+      return buildCombinedSnapshot(
+        retainedPool.status,
+        retainedPool.switchThreshold,
+        retainedPool.fetchedAt,
+        native,
+        { error: message, poolUnavailable: false },
+      );
+    }
 
-  function includeNativeAfterPoolFailure(
-    snapshot: Snapshot,
-    native: Awaited<ReturnType<typeof readNativeClaude>>,
-  ): Snapshot {
-    if (snapshot.groups.length > 0 || native.accounts.length === 0)
-      return native.error === undefined
-        ? snapshot
-        : { ...snapshot, claudeError: native.error };
-
-    return {
-      ...buildSnapshot(
+    if (native.accounts.length > 0) {
+      return buildCombinedSnapshot(
         {
           accepting: false,
           inFlight: 0,
           enabledAccountCount: native.accounts.length,
           routing: { claude: false, codex: false },
-          accounts: native.accounts,
+          accounts: [],
         },
         DEFAULT_SWITCH_THRESHOLD,
         Date.now(),
-      ),
-      error: snapshot.error,
+        native,
+        { error: missing ? null : message, poolUnavailable: missing },
+      );
+    }
+
+    return {
+      ...emptySnapshot(missing ? null : message, missing),
+      ...(native.error === undefined ? {} : { claudeError: native.error }),
     };
-  }
+  };
 
   const fetchSnapshot = async (
     nativeReading = readNativeClaude(),
@@ -170,24 +261,29 @@ export default function accountUsagePlugin(api: PluginApi): void {
         signal: AbortSignal.timeout(POOL_READ_TIMEOUT_MS),
       });
 
+      const fetchedAt = Date.now();
+      await savePersistedPool({
+        status,
+        switchThreshold: config.switchThreshold,
+        fetchedAt,
+      });
+
       const native = await nativeReading;
 
-      const snapshot = {
-        ...buildSnapshot(
-          { ...status, accounts: [...status.accounts, ...native.accounts] },
-          config.switchThreshold,
-          Date.now(),
-        ),
-        ...(native.error === undefined ? {} : { claudeError: native.error }),
-      };
-
-      lastSnapshot = snapshot;
-
-      return snapshot;
+      return buildCombinedSnapshot(
+        status,
+        config.switchThreshold,
+        fetchedAt,
+        native,
+        { error: null, poolUnavailable: false },
+      );
     } catch (error) {
-      return includeNativeAfterPoolFailure(
-        failedSnapshot("snapshot", method, error, startedAt),
-        await nativeReading,
+      return handlePoolFailure(
+        "snapshot",
+        method,
+        error,
+        startedAt,
+        nativeReading,
       );
     }
   };
@@ -229,9 +325,12 @@ export default function accountUsagePlugin(api: PluginApi): void {
           ),
       );
     } catch (error) {
-      return includeNativeAfterPoolFailure(
-        failedSnapshot("refresh", method, error, startedAt),
-        await nativeReading,
+      return handlePoolFailure(
+        "refresh",
+        method,
+        error,
+        startedAt,
+        nativeReading,
       );
     }
 
@@ -242,10 +341,6 @@ export default function accountUsagePlugin(api: PluginApi): void {
     });
 
     return snapshot;
-  };
-
-  const nudge = (): void => {
-    api.realtime.publish(USAGE_CHANGED_CHANNEL, { fetchedAt: Date.now() });
   };
 
   const refreshAccountUsage = (accountId: string) =>

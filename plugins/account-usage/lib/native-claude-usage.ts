@@ -4,11 +4,21 @@ import {
   type ProviderUsage,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
-import { NATIVE_CLAUDE_KIND, type AccountSummary } from "./pool-contracts.ts";
+import {
+  NATIVE_CLAUDE_KIND,
+  accountSummarySchema,
+  type AccountSummary,
+} from "./pool-contracts.ts";
 
 const PROFILE_USAGE_MAX_AGE_MS = 5 * 60_000;
 
-const PROFILE_USAGE_CONCURRENCY = 3;
+const PROFILE_USAGE_CONCURRENCY = 2;
+
+const COLD_WAIT_MS = 2_500;
+
+const NATIVE_CLAUDE_KV_KEY = "native-claude-accounts:v1";
+
+const persistedNativeAccountsSchema = z.array(accountSummarySchema);
 
 type ClaudeProfiles = PluginApi["sdk"]["providers"]["claudeProfiles"] & {
   usage?: (target: { hostId: string; profileId: string }) => Promise<unknown>;
@@ -124,25 +134,131 @@ async function readProfile(
   }
 }
 
-export function createNativeClaudeUsageReader(api: PluginApi) {
-  let reading: { result: NativeReading; expiresAt: number } | undefined;
-  let pending: Promise<NativeReading> | undefined;
+type FetchOutcome = {
+  reading: NativeReading;
+  notify: boolean;
+};
 
-  async function fetchReading(): Promise<NativeReading> {
+export function createNativeClaudeUsageReader(
+  api: PluginApi,
+  options?: { onUpdated?: () => void; coldWaitMs?: number },
+) {
+  let hydrated = false;
+  let hydrationPending: Promise<void> | undefined;
+  let lastAccounts: AccountSummary[] | null = null;
+  let lastError: string | undefined;
+  let previousCheckTimedOut = false;
+  let freshUntil = 0;
+  let pending: Promise<FetchOutcome> | undefined;
+  let notifyAttached = false;
+
+  async function readPersistedAccounts(): Promise<AccountSummary[] | null> {
+    try {
+      const stored = await api.storage.kv.get<unknown>(NATIVE_CLAUDE_KV_KEY);
+
+      if (stored === undefined) return null;
+      const parsed = persistedNativeAccountsSchema.safeParse(stored);
+
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writePersistedAccounts(
+    accounts: AccountSummary[],
+  ): Promise<void> {
+    try {
+      if (accounts.length > 0) {
+        await api.storage.kv.set(NATIVE_CLAUDE_KV_KEY, accounts);
+      } else {
+        await api.storage.kv.delete(NATIVE_CLAUDE_KV_KEY);
+      }
+    } catch {
+      return;
+    }
+  }
+
+  async function ensureHydrated(): Promise<void> {
+    if (hydrated) return;
+
+    hydrationPending ??= readPersistedAccounts()
+      .then((stored) => {
+        if (stored !== null && stored.length > 0 && lastAccounts === null) {
+          lastAccounts = stored;
+        }
+
+        hydrated = true;
+      })
+      .finally(() => {
+        hydrationPending = undefined;
+      });
+
+    await hydrationPending;
+  }
+
+  function safeOnUpdated(): void {
+    try {
+      options?.onUpdated?.();
+    } catch {
+      return;
+    }
+  }
+
+  function currentReading(): NativeReading {
+    return lastError === undefined
+      ? { accounts: lastAccounts ?? [] }
+      : { accounts: lastAccounts ?? [], error: lastError };
+  }
+
+  async function authoritativeUnsupported(): Promise<FetchOutcome> {
+    const hadState =
+      (lastAccounts !== null && lastAccounts.length > 0) ||
+      lastError !== undefined;
+
+    lastAccounts = [];
+    lastError = undefined;
+    previousCheckTimedOut = false;
+    freshUntil = Date.now() + PROFILE_USAGE_MAX_AGE_MS;
+    await writePersistedAccounts([]);
+
+    return { reading: { accounts: [] }, notify: hadState };
+  }
+
+  function transientDisconnect(): FetchOutcome {
+    lastError = undefined;
+    freshUntil = 0;
+
+    return { reading: { accounts: lastAccounts ?? [] }, notify: false };
+  }
+
+  async function fetchReading(): Promise<FetchOutcome> {
     try {
       const profiles = api.sdk.providers.claudeProfiles;
 
-      if (profiles === undefined) return { accounts: [] };
+      if (profiles === undefined) return await authoritativeUnsupported();
 
       const { primaryHostId, primaryHostPlatform } =
         await api.sdk.system.config();
 
+      if (primaryHostId !== null && primaryHostPlatform === null)
+        return transientDisconnect();
+
       if (primaryHostId === null || primaryHostPlatform !== "darwin")
-        return { accounts: [] };
+        return await authoritativeUnsupported();
 
       const inventory = await profiles.list({ hostId: primaryHostId });
 
-      if (!inventory.supported) return { accounts: [] };
+      if (!inventory.supported) {
+        if (
+          "unavailableReason" in inventory &&
+          inventory.unavailableReason === "host-disconnected"
+        ) {
+          return transientDisconnect();
+        }
+
+        return await authoritativeUnsupported();
+      }
 
       const active = inventory.profiles.filter(
         ({ status }) => status !== "removed",
@@ -164,33 +280,96 @@ export function createNativeClaudeUsageReader(api: PluginApi) {
         );
       }
 
-      return active.some(({ status }) => status === "check-timed-out")
-        ? { accounts, checkTimedOut: true }
-        : { accounts };
+      const checkTimedOut = active.some(
+        ({ status }) => status === "check-timed-out",
+      );
+
+      const hadCheckTimedOut = previousCheckTimedOut;
+      lastAccounts = accounts;
+      lastError = undefined;
+      previousCheckTimedOut = checkTimedOut;
+      freshUntil = checkTimedOut ? 0 : Date.now() + PROFILE_USAGE_MAX_AGE_MS;
+      await writePersistedAccounts(accounts);
+
+      return {
+        reading: checkTimedOut
+          ? { accounts, checkTimedOut: true }
+          : { accounts },
+        notify: !checkTimedOut || !hadCheckTimedOut,
+      };
     } catch {
-      return { accounts: [], error: "Claude accounts could not be loaded." };
+      const nextError = "Claude accounts could not be loaded.";
+      const errorChanged = lastError !== nextError;
+      lastError = nextError;
+      previousCheckTimedOut = false;
+      freshUntil = 0;
+
+      return {
+        reading: { accounts: lastAccounts ?? [], error: nextError },
+        notify: errorChanged,
+      };
     }
   }
 
-  return (force = false): Promise<NativeReading> => {
+  function ensurePending(): Promise<FetchOutcome> {
     if (pending !== undefined) return pending;
 
-    if (!force && reading !== undefined && reading.expiresAt > Date.now())
-      return Promise.resolve(reading.result);
-
-    pending = fetchReading()
-      .then((result) => {
-        reading =
-          result.error === undefined && result.checkTimedOut === undefined
-            ? { result, expiresAt: Date.now() + PROFILE_USAGE_MAX_AGE_MS }
-            : undefined;
-
-        return result;
-      })
-      .finally(() => {
-        pending = undefined;
-      });
+    notifyAttached = false;
+    pending = fetchReading().finally(() => {
+      pending = undefined;
+      notifyAttached = false;
+    });
 
     return pending;
+  }
+
+  function attachBackgroundNotify(inFlight: Promise<FetchOutcome>): void {
+    if (notifyAttached) return;
+    notifyAttached = true;
+    void inFlight.then((outcome) => {
+      if (outcome.notify) safeOnUpdated();
+    });
+  }
+
+  return async (force = false): Promise<NativeReading> => {
+    await ensureHydrated();
+
+    if (!force && lastAccounts !== null && Date.now() < freshUntil) {
+      return currentReading();
+    }
+
+    if (force) {
+      const outcome = await ensurePending();
+
+      return outcome.reading;
+    }
+
+    if (lastAccounts !== null && lastAccounts.length > 0) {
+      const inFlight = ensurePending();
+      attachBackgroundNotify(inFlight);
+
+      return currentReading();
+    }
+
+    const inFlight = ensurePending();
+    const waitMs = options?.coldWaitMs ?? COLD_WAIT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      const outcome = await Promise.race([
+        inFlight,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), waitMs);
+          timer.unref?.();
+        }),
+      ]);
+
+      if (outcome !== null) return outcome.reading;
+      attachBackgroundNotify(inFlight);
+
+      return { accounts: [] };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
 }

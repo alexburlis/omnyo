@@ -248,7 +248,8 @@ export function UsagePanel({
 
   if (
     snapshot !== null &&
-    (snapshot.poolUnavailable || snapshot.groups.length === 0) &&
+    snapshot.groups.length === 0 &&
+    snapshot.error === null &&
     snapshot.claudeError === undefined
   )
     return null;
