@@ -64,6 +64,11 @@ async function setup(creatorUserId: string = PRIYA.userId) {
     color: "blue",
   });
 
+  const milestone = store.tasks.createMilestone({
+    projectId: project.id,
+    name: "Beta",
+  });
+
   const comment = store.tasks.createComment({
     taskId: task.id,
     kind: "user",
@@ -117,6 +122,7 @@ async function setup(creatorUserId: string = PRIYA.userId) {
     folder,
     task,
     label,
+    milestone,
     comment,
     preset,
     attachmentId,
@@ -130,6 +136,7 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
     destination,
     folder,
     label,
+    milestone,
     comment,
     preset,
     attachmentId,
@@ -159,6 +166,11 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
     updateLabel: { labelId: label.id, name: "Renamed" },
     deleteLabel: { labelId: label.id },
     listLabels: { projectId: project.id },
+    createMilestone: { projectId: project.id, name: "Launch" },
+    updateMilestone: { milestoneId: milestone.id, name: "Renamed" },
+    reorderMilestone: { milestoneId: milestone.id },
+    deleteMilestone: { milestoneId: milestone.id },
+    listMilestones: { projectId: project.id },
     createComment: { taskId: task.id, body: comment.body, notify: false },
     listComments: { taskId: task.id },
     listAttachments: { taskId: task.id },
@@ -226,6 +238,7 @@ function snapshot(seed: Awaited<ReturnType<typeof setup>>) {
       "projects",
       "folders",
       "labels",
+      "milestones",
       "comments",
       "presets",
       "attachments",
@@ -248,7 +261,7 @@ describe("Work access through the fake plugin host", () => {
     const inputs = rpcInputs(seed);
     const contracts = { ...tasksRpcContract, ...delegationRpcContract };
 
-    expect(seed.harness.registrations.rpcMethods).toHaveLength(53);
+    expect(seed.harness.registrations.rpcMethods).toHaveLength(58);
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );
@@ -493,6 +506,8 @@ describe("Work access through the fake plugin host", () => {
     "title",
     "description",
     "parent",
+    "milestone",
+    "milestone cleared",
     "board move",
     "project move",
     "attachment delete",
@@ -531,6 +546,16 @@ describe("Work access through the fake plugin host", () => {
         input: { taskId: seed.task.id, parentTaskId: parent.id },
         body: "Parent item changed by Priya Shah",
       },
+      milestone: {
+        method: "updateTask",
+        input: { taskId: seed.task.id, milestoneId: seed.milestone.id },
+        body: "Milestone changed to Beta by Priya Shah",
+      },
+      "milestone cleared": {
+        method: "updateTask",
+        input: { taskId: seed.task.id, milestoneId: null },
+        body: "Milestone removed by Priya Shah",
+      },
       "board move": {
         method: "boardMove",
         input: {
@@ -563,12 +588,68 @@ describe("Work access through the fake plugin host", () => {
 
     if (!(change in writes)) throw new Error(`Missing activity case ${change}`);
     const write = writes[change as keyof typeof writes];
+
+    if (change === "milestone cleared") {
+      seed.store.tasks.updateTask(seed.task.id, {
+        milestoneId: seed.milestone.id,
+      });
+    }
+
     await asUser(seed.harness, PRIYA).call(write.method, write.input);
     expect(seed.store.tasks.listComments(seed.task.id)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "system", body: write.body }),
       ]),
     );
+  });
+
+  it("lets a member assign milestones but keeps managing them with the owner", async () => {
+    const seed = await setup();
+    const priya = asUser(seed.harness, PRIYA);
+
+    const foreign = seed.store.tasks.createMilestone({
+      projectId: seed.destination.id,
+      name: "Elsewhere",
+    });
+
+    await expect(
+      priya.call("updateTask", {
+        taskId: seed.task.id,
+        milestoneId: seed.milestone.id,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      task: { milestone: { id: seed.milestone.id, name: "Beta" } },
+    });
+    await expect(
+      priya.call("updateTask", {
+        taskId: seed.task.id,
+        milestoneId: foreign.id,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "milestone_project_mismatch" },
+    });
+    await expect(
+      priya.call("listMilestones", { projectId: seed.project.id }),
+    ).resolves.toMatchObject({
+      milestones: [{ id: seed.milestone.id, name: "Beta" }],
+    });
+
+    for (const [method, input] of [
+      ["createMilestone", { projectId: seed.project.id, name: "Late" }],
+      ["updateMilestone", { milestoneId: seed.milestone.id, name: "Later" }],
+      ["reorderMilestone", { milestoneId: seed.milestone.id }],
+      ["deleteMilestone", { milestoneId: seed.milestone.id }],
+    ] as const) {
+      await expect(priya.call(method, input), method).rejects.toThrow(
+        "Only the workspace owner can manage milestones.",
+      );
+      await expect(
+        asUser(seed.harness, OWNER).call(method, input),
+        method,
+      ).resolves.toBeDefined();
+    }
   });
 
   it("lets a member remove their own attachment over HTTP", async () => {

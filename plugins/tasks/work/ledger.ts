@@ -27,11 +27,14 @@ type Database = ReturnType<PluginApi["storage"]["database"]>;
 
 type Parameter = string | number | null;
 
-type TaskRow = Task & {
+type TaskRow = Omit<Task, "milestone"> & {
   projectName: string;
   projectColor: string;
   projectPrefix: string;
   appProjectId: string | null;
+  milestoneId: string | null;
+  milestoneName: string | null;
+  inWindow: number;
 };
 
 type PrRow = WorkPullRequestRecord & { taskId: string; approved: number };
@@ -48,10 +51,19 @@ interface ProjectRow {
   setAt: string | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  milestonesJson: string;
+}
+
+interface MilestoneRow {
+  id: string;
+  name: string;
+  targetDate: string | null;
+  position: number;
 }
 
 interface Rows {
   tasks: TaskRow[];
+  milestoneTasks: TaskRow[];
   threads: TaskThread[];
   prs: PrRow[];
   reviews: WorkReviewRequestRecord[];
@@ -72,7 +84,8 @@ t.due_date AS dueDate, t.parent_task_id AS parentTaskId, t.position,
 t.created_at AS createdAt, t.updated_at AS updatedAt, t.owner_user_id AS ownerUserId,
 t.creator_user_id AS creatorUserId, t.status_source AS statusSource,
 t.status_changed_at AS statusChangedAt, p.name AS projectName, p.color AS projectColor,
-p.prefix AS projectPrefix, p.linked_app_project_id AS appProjectId`;
+p.prefix AS projectPrefix, p.linked_app_project_id AS appProjectId,
+t.milestone_id AS milestoneId, m.name AS milestoneName`;
 
 const prColumns = `p.id, p.repo, p.number, p.url, p.title, p.state, p.head_ref AS headRef,
 p.base_ref AS baseRef, p.merge_commit_sha AS mergeCommitSha, p.merged_at AS mergedAt,
@@ -80,21 +93,34 @@ p.checks_state AS checksState, p.checks_failed AS checksFailed, p.checks_total A
 p.review_decision AS reviewDecision, p.gh_updated_at AS ghUpdatedAt,
 p.first_seen_at AS firstSeenAt, p.fetched_at AS fetchedAt, p.fetch_error AS fetchError`;
 
+const taskScope = `t.status <> 'canceled'
+      AND (? IS NULL OR t.project_id = ?) AND (? IS NULL OR p.linked_app_project_id = ?)`;
+
+const taskSource = `FROM tasks t
+      JOIN projects p ON p.id = t.project_id
+      LEFT JOIN milestones m ON m.id = t.milestone_id`;
+
 function readRows(
   db: Database,
-  filters: Pick<WorkLedgerFilters, "projectId" | "appProjectId">,
+  filters: Pick<WorkLedgerFilters, "projectId" | "appProjectId"> & {
+    milestoneId?: string | null | undefined;
+  },
   now: Date,
   taskKey?: string,
+  withMilestoneTasks = false,
 ): Rows {
   const cutoff = new Date(now.getTime() - WEEK_MS).toISOString();
 
   return db.transaction(() => {
-    const params: Parameter[] = [
+    const scope: Parameter[] = [
       filters.projectId,
       filters.projectId,
       filters.appProjectId,
       filters.appProjectId,
     ];
+
+    const milestoneId = filters.milestoneId ?? null;
+    const params: Parameter[] = [...scope, milestoneId, milestoneId];
 
     const keyFilter =
       taskKey === undefined
@@ -126,15 +152,34 @@ function readRows(
 
     if (taskKey !== undefined) params.push(taskKey.trim(), taskKey.trim());
 
-    const candidates = db
-      .prepare<Parameter[], TaskRow>(`SELECT ${taskColumns} FROM tasks t
-      JOIN projects p ON p.id = t.project_id WHERE t.status <> 'canceled'
-      AND (? IS NULL OR t.project_id = ?) AND (? IS NULL OR p.linked_app_project_id = ?)
-      ${keyFilter} ORDER BY ${rank}t.updated_at DESC, t.id LIMIT 501`)
-      .all(...params);
+    const windowed = `SELECT ${taskColumns}, 1 AS inWindow ${taskSource}
+      WHERE ${taskScope} AND (? IS NULL OR t.milestone_id = ?)
+      ${keyFilter} ORDER BY ${rank}t.updated_at DESC, t.id LIMIT 501`;
 
+    const read = withMilestoneTasks
+      ? db
+          .prepare<
+            Parameter[],
+            TaskRow
+          >(`SELECT * FROM (${windowed}) UNION ALL SELECT ${taskColumns}, 0 AS inWindow ${taskSource}
+      WHERE ${taskScope} AND t.milestone_id IS NOT NULL`)
+          .all(...params, ...scope)
+      : db.prepare<Parameter[], TaskRow>(windowed).all(...params);
+
+    const candidates = read.filter((task) => task.inWindow === 1);
     const tasks = candidates.slice(0, 500);
-    const ids = JSON.stringify(tasks.map((task) => task.id));
+
+    const milestoneTasks = [
+      ...new Map(
+        read
+          .filter((task) => task.milestoneId !== null)
+          .map((task) => [task.id, task]),
+      ).values(),
+    ];
+
+    const ids = JSON.stringify([
+      ...new Set([...tasks, ...milestoneTasks].map((task) => task.id)),
+    ]);
 
     const threads = db
       .prepare<
@@ -182,12 +227,16 @@ function readRows(
       >(`SELECT p.id AS projectId, p.name, p.prefix, p.color,
       p.linked_app_project_id AS appProjectId, s.repo AS sourceRepo, s.environment,
       s.set_by_user_id AS setByUserId, s.set_at AS setAt, s.last_checked_at AS lastCheckedAt,
-      s.last_error AS lastError FROM projects p LEFT JOIN work_deploy_sources s ON s.project_id = p.id
+      s.last_error AS lastError, (SELECT json_group_array(json_object('id', ms.id,
+      'name', ms.name, 'targetDate', ms.target_date, 'position', ms.position))
+      FROM milestones ms WHERE ms.project_id = p.id) AS milestonesJson
+      FROM projects p LEFT JOIN work_deploy_sources s ON s.project_id = p.id
       ORDER BY p.name COLLATE NOCASE, p.id`)
       .all();
 
     return {
       tasks,
+      milestoneTasks,
       threads,
       prs,
       reviews,
@@ -281,7 +330,10 @@ interface Assembled {
 }
 
 function assemble(
-  rows: Rows,
+  rows: Pick<
+    Rows,
+    "tasks" | "threads" | "prs" | "reviews" | "deploys" | "projects"
+  >,
   actor: WorkActor,
   roster: readonly WorkMember[],
   loadedAt: string,
@@ -418,6 +470,10 @@ function assemble(
       projectPrefix: task.projectPrefix,
       projectColor: task.projectColor,
       appProjectId: task.appProjectId,
+      milestone:
+        task.milestoneId !== null && task.milestoneName !== null
+          ? { id: task.milestoneId, name: task.milestoneName }
+          : null,
       priority: task.priority,
       status: task.status,
       statusSource: task.statusSource,
@@ -597,6 +653,35 @@ export function buildWorkLedger(
   };
 }
 
+/**
+ * An item is done once Work derives its stage as merged or live; canceled
+ * tasks never reach the stage rules, so they count in neither number.
+ */
+function milestoneProgress(
+  rows: Rows,
+  actor: WorkActor,
+  roster: readonly WorkMember[],
+  loadedAt: string,
+) {
+  const progress = new Map<string, { total: number; done: number }>();
+
+  for (const { item } of assemble(
+    { ...rows, tasks: rows.milestoneTasks },
+    actor,
+    roster,
+    loadedAt,
+  )) {
+    if (item.milestone === null) continue;
+    const entry = progress.get(item.milestone.id) ?? { total: 0, done: 0 };
+    entry.total += 1;
+
+    if (item.stage === "merged" || item.stage === "live") entry.done += 1;
+    progress.set(item.milestone.id, entry);
+  }
+
+  return progress;
+}
+
 export function buildWorkSummary(
   db: Database,
   actor: WorkActor,
@@ -605,15 +690,21 @@ export function buildWorkSummary(
   now: Date,
   options: { loadedAt?: string } = {},
 ): WorkSummary {
+  const loadedAt = options.loadedAt ?? LOADED_AT;
+
   const rows = readRows(
     db,
     { projectId: null, appProjectId: filters.appProjectId },
     now,
+    undefined,
+    true,
   );
 
-  const all = assemble(rows, actor, roster, options.loadedAt ?? LOADED_AT)
+  const all = assemble(rows, actor, roster, loadedAt)
     .map((row) => row.item)
     .filter((item) => recent(item, now));
+
+  const progress = milestoneProgress(rows, actor, roster, loadedAt);
 
   const items = all.filter(
     (item) => filters.who !== "me" || item.owner?.userId === actor.userId,
@@ -645,6 +736,18 @@ export function buildWorkSummary(
       color: project.color,
       count: active.filter((item) => item.projectId === project.projectId)
         .length,
+      milestones: (JSON.parse(project.milestonesJson) as MilestoneRow[])
+        .sort(
+          (left, right) =>
+            left.position - right.position || left.id.localeCompare(right.id),
+        )
+        .map((milestone) => ({
+          id: milestone.id,
+          name: milestone.name,
+          targetDate: milestone.targetDate,
+          total: progress.get(milestone.id)?.total ?? 0,
+          done: progress.get(milestone.id)?.done ?? 0,
+        })),
     })),
   };
 }

@@ -120,6 +120,7 @@ export const workLedgerFiltersSchema = z
     view: z.enum(WORK_VIEWS),
     projectId: z.string().nullable(),
     appProjectId: z.string().nullable(),
+    milestoneId: z.string().nullable().optional(),
     earlierStages: z.boolean(),
   })
   .strict();
@@ -145,6 +146,7 @@ const workItemSchema = z.object({
   projectPrefix: z.string(),
   projectColor: z.string(),
   appProjectId: z.string().nullable(),
+  milestone: z.object({ id: z.string(), name: z.string() }).nullable(),
   priority: z.enum(["urgent", "high", "medium", "low", "none"]),
   status: z.enum([
     "backlog",
@@ -281,6 +283,15 @@ const workSummarySchema = z.object({
       prefix: z.string(),
       color: z.string(),
       count: z.number(),
+      milestones: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          targetDate: z.string().nullable(),
+          total: z.number().int().nonnegative(),
+          done: z.number().int().nonnegative(),
+        }),
+      ),
     }),
   ),
 });

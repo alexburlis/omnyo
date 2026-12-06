@@ -50,6 +50,7 @@ async function cliJson<T = Record<string, any>>(
 
 import { createStore } from "../api";
 import plugin from "../server";
+import { PRIYA, TEAM } from "../test-fixtures";
 import { registerTasksCli } from "./index";
 
 vi.mock("../attachments", async (importOriginal) => {
@@ -2199,6 +2200,7 @@ describe("omnyo tasks CLI", () => {
       "project",
       "folder",
       "label",
+      "milestone",
       "attachment",
       "preset",
     ]) {
@@ -2218,6 +2220,387 @@ describe("omnyo tasks CLI", () => {
     expect(
       (await cliJson(harness, ["preset", "list", "--json"])).presets,
     ).toEqual([]);
+  });
+
+  it("manages project milestones and assigns them to tasks by id or exact name", async () => {
+    const { harness } = await createCliHost();
+
+    for (const [name, prefix] of [
+      ["Milestones", "MIL"],
+      ["Elsewhere", "ELS"],
+    ]) {
+      stdout(
+        await harness.runCli([
+          "project",
+          "create",
+          "--name",
+          name!,
+          "--prefix",
+          prefix!,
+        ]),
+      );
+    }
+
+    const created = await cliJson(harness, [
+      "milestone",
+      "create",
+      "--project",
+      "mil",
+      "--name",
+      "Beta",
+      "--description",
+      "Open to testers",
+      "--target",
+      "2026-12-31",
+      "--json",
+    ]);
+
+    expect(created.milestone).toMatchObject({
+      name: "Beta",
+      description: "Open to testers",
+      targetDate: "2026-12-31",
+    });
+
+    const launch = (
+      await cliJson(harness, [
+        "milestone",
+        "create",
+        "--project",
+        "MIL",
+        "--name",
+        "Launch",
+        "--json",
+      ])
+    ).milestone;
+
+    expect(launch).toMatchObject({ name: "Launch", targetDate: null });
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "create",
+        "--project",
+        "ELS",
+        "--name",
+        "Other project",
+      ]),
+    );
+
+    const duplicate = await harness.runCli([
+      "milestone",
+      "create",
+      "--project",
+      "MIL",
+      "--name",
+      "beta",
+    ]);
+
+    expect(duplicate.exitCode).toBe(1);
+    expect(duplicate.stderr).toContain(
+      "A milestone named beta already exists in this project",
+    );
+
+    const table = stdout(
+      await harness.runCli(["milestone", "list", "--project", "MIL"]),
+    );
+
+    expect(table).toMatch(/NAME\s+TARGET\s+DESCRIPTION\s+ID/);
+    expect(table).toMatch(/Beta\s+2026-12-31\s+Open to testers/);
+    expect(table).toMatch(/Launch\s+-/);
+    expect(table).not.toContain("Other project");
+    expect(
+      (
+        await cliJson(harness, [
+          "milestone",
+          "list",
+          "--project",
+          "MIL",
+          "--json",
+        ])
+      ).milestones.map((milestone: { name: string }) => milestone.name),
+    ).toEqual(["Beta", "Launch"]);
+
+    const task = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "MIL",
+        "--title",
+        "In beta",
+        "--milestone",
+        "BETA",
+        "--json",
+      ])
+    ).task;
+
+    expect(task.milestone).toEqual({ id: created.milestone.id, name: "Beta" });
+
+    const unplaced = (
+      await cliJson(harness, [
+        "create",
+        "--project",
+        "MIL",
+        "--title",
+        "Unplaced",
+        "--milestone",
+        "none",
+        "--json",
+      ])
+    ).task;
+
+    expect(unplaced.milestone).toBeNull();
+
+    const byId = await cliJson(harness, [
+      "update",
+      "MIL-2",
+      "--milestone",
+      launch.id,
+      "--json",
+    ]);
+
+    expect(byId.task.milestone).toEqual({ id: launch.id, name: "Launch" });
+    expect(stdout(await harness.runCli(["show", "MIL-2"]))).toMatch(
+      /Milestone\s+Launch/,
+    );
+
+    const showJson = await cliJson(harness, ["show", "MIL-2", "--json"]);
+    expect(showJson.task.milestone).toEqual({ id: launch.id, name: "Launch" });
+
+    const cleared = await cliJson(harness, [
+      "update",
+      "MIL-2",
+      "--milestone",
+      "none",
+      "--json",
+    ]);
+
+    expect(cleared.task.milestone).toBeNull();
+    expect(
+      (
+        await cliJson(harness, ["list", "--project", "MIL", "--json"])
+      ).tasks.map(
+        (entry: { key: string; milestone: { name: string } | null }) => [
+          entry.key,
+          entry.milestone?.name ?? null,
+        ],
+      ),
+    ).toEqual([
+      ["MIL-1", "Beta"],
+      ["MIL-2", null],
+    ]);
+
+    for (const argv of [
+      ["update", "MIL-1", "--milestone", "Other project"],
+      [
+        "create",
+        "--project",
+        "MIL",
+        "--title",
+        "Nope",
+        "--milestone",
+        "Missing",
+      ],
+    ]) {
+      const result = await harness.runCli(argv);
+      expect(result.exitCode, argv.join(" ")).toBe(1);
+      expect(result.stderr).toMatch(
+        /milestone not found: (Other project|Missing)/,
+      );
+    }
+
+    expect(
+      (
+        await cliJson(harness, [
+          "update",
+          "MIL-1",
+          "--milestone",
+          "Beta",
+          "--status",
+          "todo",
+          "--json",
+        ])
+      ).task,
+    ).toMatchObject({ status: "todo", milestone: { name: "Beta" } });
+
+    const renamed = await cliJson(harness, [
+      "milestone",
+      "update",
+      "Beta",
+      "--project",
+      "MIL",
+      "--name",
+      "Public beta",
+      "--no-target",
+      "--json",
+    ]);
+
+    expect(renamed.milestone).toMatchObject({
+      id: created.milestone.id,
+      name: "Public beta",
+      targetDate: null,
+    });
+    expect(
+      (await cliJson(harness, ["show", "MIL-1", "--json"])).task.milestone,
+    ).toEqual({ id: created.milestone.id, name: "Public beta" });
+
+    const names = async () =>
+      (
+        await cliJson(harness, [
+          "milestone",
+          "list",
+          "--project",
+          "MIL",
+          "--json",
+        ])
+      ).milestones.map((milestone: { name: string }) => milestone.name);
+
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "reorder",
+        "Launch",
+        "--project",
+        "MIL",
+        "--before",
+        "Public beta",
+      ]),
+    );
+    expect(await names()).toEqual(["Launch", "Public beta"]);
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "reorder",
+        "Launch",
+        "--project",
+        "MIL",
+        "--last",
+      ]),
+    );
+    expect(await names()).toEqual(["Public beta", "Launch"]);
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "reorder",
+        "Launch",
+        "--project",
+        "MIL",
+        "--first",
+      ]),
+    );
+    expect(await names()).toEqual(["Launch", "Public beta"]);
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "reorder",
+        "Launch",
+        "--project",
+        "MIL",
+        "--after",
+        "Public beta",
+      ]),
+    );
+    expect(await names()).toEqual(["Public beta", "Launch"]);
+
+    const none = await harness.runCli([
+      "milestone",
+      "reorder",
+      "Launch",
+      "--project",
+      "MIL",
+    ]);
+
+    expect(none.exitCode).toBe(1);
+
+    const deleted = await cliJson(harness, [
+      "milestone",
+      "delete",
+      "Public beta",
+      "--project",
+      "MIL",
+      "--json",
+    ]);
+
+    expect(deleted).toMatchObject({
+      deleted: true,
+      milestone: { name: "Public beta" },
+    });
+    expect(
+      (await cliJson(harness, ["show", "MIL-1", "--json"])).task,
+    ).toMatchObject({ milestone: null, title: "In beta" });
+
+    const missing = await harness.runCli([
+      "milestone",
+      "delete",
+      "Public beta",
+      "--project",
+      "MIL",
+    ]);
+
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toContain("milestone not found: Public beta");
+  });
+
+  it("keeps milestone management with the workspace owner on the CLI", async () => {
+    const { api, harness } = createFakePluginHost({ pluginId: "tasks" });
+    harness.experimental_setTeamMembers(TEAM);
+    await plugin(api);
+    cleanups.add(() => harness.dispose());
+
+    stdout(
+      await harness.runCli([
+        "project",
+        "create",
+        "--name",
+        "Team",
+        "--prefix",
+        "TM",
+      ]),
+    );
+    stdout(
+      await harness.runCli([
+        "milestone",
+        "create",
+        "--project",
+        "TM",
+        "--name",
+        "Beta",
+      ]),
+    );
+
+    const priya = {
+      experimental_callerUser: PRIYA,
+      callerSurface: "cli",
+    } as const;
+
+    for (const argv of [
+      ["milestone", "create", "--project", "TM", "--name", "Late"],
+      ["milestone", "update", "Beta", "--project", "TM", "--name", "Later"],
+      ["milestone", "reorder", "Beta", "--project", "TM", "--last"],
+      ["milestone", "delete", "Beta", "--project", "TM"],
+    ]) {
+      const result = await harness.runCli(argv, priya);
+      expect(result.exitCode, argv.join(" ")).toBe(1);
+      expect(result.stderr).toContain(
+        "Only the workspace owner can manage milestones.",
+      );
+    }
+
+    stdout(
+      await harness.runCli(["milestone", "list", "--project", "TM"], priya),
+    );
+    stdout(
+      await harness.runCli(
+        [
+          "create",
+          "--project",
+          "TM",
+          "--title",
+          "Member task",
+          "--milestone",
+          "Beta",
+        ],
+        priya,
+      ),
+    );
   });
 
   it("rejects unknown flags and stray arguments instead of ignoring them", async () => {
@@ -2371,6 +2754,8 @@ describe("omnyo tasks CLI", () => {
     ["project", "delete"],
     ["folder", "delete"],
     ["label", "create", "--project", "TASK"],
+    ["milestone", "create", "--project", "TASK"],
+    ["milestone", "update", "--project", "TASK"],
     ["comment", "add"],
   ])("rejects invalid CLI invocation: %j", async (...argv) => {
     const { harness } = await createCliHost();

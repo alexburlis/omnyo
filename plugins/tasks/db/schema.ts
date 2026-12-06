@@ -336,6 +336,34 @@ export const MIGRATIONS = [
       CHECK (repo GLOB '?*/?*')
     );
   `,
+  `
+    CREATE TABLE milestones (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL COLLATE NOCASE,
+      description TEXT NOT NULL DEFAULT '',
+      target_date TEXT,
+      position REAL NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (project_id, name),
+      CHECK (target_date IS NULL OR target_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
+    );
+    CREATE INDEX idx_milestones_project_order ON milestones(project_id, position, id);
+
+    ALTER TABLE tasks ADD COLUMN milestone_id TEXT REFERENCES milestones(id) ON DELETE SET NULL;
+    CREATE INDEX idx_tasks_milestone ON tasks(milestone_id) WHERE milestone_id IS NOT NULL;
+
+    CREATE TRIGGER task_list_revision_milestone_names
+    AFTER UPDATE OF name ON milestones
+    WHEN OLD.name <> NEW.name COLLATE BINARY BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_milestone_delete
+    AFTER DELETE ON milestones BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(

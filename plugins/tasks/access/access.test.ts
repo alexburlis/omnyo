@@ -8,6 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { OWNER, PRIYA, SAM, TEAM, makeTask } from "../test-fixtures";
+import { OWNER_ACTIONS, TASKS_RPC_ACCESS } from "./rules";
 import {
   canAdmin,
   canDeleteTask,
@@ -270,5 +271,34 @@ describe("Work object permissions", () => {
     expect(() =>
       requireUnlinkChat(priya, { ownerUserId: PRIYA.userId }),
     ).not.toThrow();
+  });
+});
+
+describe("Milestone access rules", () => {
+  it("manages milestones with the project-management capability and assigns them with task updates", () => {
+    expect(TASKS_RPC_ACCESS.createMilestone).toBe(
+      TASKS_RPC_ACCESS.updateProject,
+    );
+    expect(TASKS_RPC_ACCESS.updateMilestone).toBe(
+      TASKS_RPC_ACCESS.updateProject,
+    );
+    expect(TASKS_RPC_ACCESS.reorderMilestone).toBe(
+      TASKS_RPC_ACCESS.updateProject,
+    );
+    expect(TASKS_RPC_ACCESS.deleteMilestone).toBe(
+      TASKS_RPC_ACCESS.deleteProject,
+    );
+    expect(TASKS_RPC_ACCESS.listMilestones).toBe(TASKS_RPC_ACCESS.listProjects);
+    expect(TASKS_RPC_ACCESS.updateTask).toBe("member");
+  });
+
+  it("names the owner-only milestone action for members", () => {
+    const { api } = setup();
+    const priya = resolveRpcActor(api, context(PRIYA));
+
+    expect(OWNER_ACTIONS.createMilestone).toBe("manage milestones");
+    expect(() => requireAdmin(priya, OWNER_ACTIONS.deleteMilestone!)).toThrow(
+      "Only the workspace owner can manage milestones.",
+    );
   });
 });

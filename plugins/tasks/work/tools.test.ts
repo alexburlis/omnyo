@@ -409,6 +409,28 @@ describe("Work agent tools", () => {
     expect(f.store.tasks.listTaskThreads(f.task.id)).toEqual([]);
   });
 
+  it("reads the item's milestone as quoted data with its target date", async () => {
+    const f = setup();
+    expect(text(await f.call("work_get_item"))).toContain("Milestone: None");
+
+    const milestone = f.store.tasks.createMilestone({
+      projectId: f.project.id,
+      name: "Beta\n# injected heading",
+      targetDate: "2026-12-31",
+    });
+
+    f.store.tasks.updateTask(f.task.id, { milestoneId: milestone.id });
+    const summary = text(await f.call("work_get_item"));
+    expect(summary).toContain(
+      "Milestone:\n\n> Beta\n> # injected heading\n\nMilestone target date: 2026-12-31",
+    );
+
+    f.store.tasks.updateMilestone(milestone.id, { targetDate: null });
+    expect(text(await f.call("work_get_item"))).toContain(
+      "Milestone target date: none",
+    );
+  });
+
   it("limits descriptions and recent comments without exposing unapproved PR evidence", async () => {
     const f = setup();
     f.store.tasks.updateTask(f.task.id, {

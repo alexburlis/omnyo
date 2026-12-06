@@ -52,6 +52,23 @@ export interface Task {
   priority: TaskPriority;
   dueDate: string | null;
   parentTaskId: string | null;
+  milestone: TaskMilestone | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskMilestone {
+  id: string;
+  name: string;
+}
+
+export interface Milestone {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string;
+  targetDate: string | null;
   position: number;
   createdAt: string;
   updatedAt: string;
@@ -169,6 +186,7 @@ export interface CreateTaskInput {
   priority?: TaskPriority;
   dueDate?: string | null;
   parentTaskId?: string | null;
+  milestoneId?: string | null;
 }
 
 export interface UpdateTaskInput {
@@ -180,6 +198,7 @@ export interface UpdateTaskInput {
   priority?: TaskPriority;
   dueDate?: string | null;
   parentTaskId?: string | null;
+  milestoneId?: string | null;
 }
 
 export interface MoveTaskToProjectResult {
@@ -221,6 +240,24 @@ export interface CreateLabelInput {
 export interface UpdateLabelInput {
   name?: string;
   color?: string;
+}
+
+export interface CreateMilestoneInput {
+  projectId: string;
+  name: string;
+  description?: string;
+  targetDate?: string | null;
+}
+
+export interface UpdateMilestoneInput {
+  name?: string;
+  description?: string;
+  targetDate?: string | null;
+}
+
+export interface ReorderMilestoneInput {
+  beforeMilestoneId?: string | null;
+  afterMilestoneId?: string | null;
 }
 
 export interface CreateCommentInput {

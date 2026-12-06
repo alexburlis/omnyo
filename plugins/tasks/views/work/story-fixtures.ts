@@ -122,6 +122,7 @@ export function makeWorkItem(
     projectPrefix: project.prefix,
     projectColor: project.color,
     appProjectId: `proj_${project.prefix.toLowerCase()}`,
+    milestone: null,
     priority: "medium",
     status: merged ? "done" : stage,
     statusSource: "derived",
@@ -396,6 +397,7 @@ export const WORK_SUMMARY: WorkSummary = {
     prefix,
     color,
     count: WORK_ITEMS.filter((item) => item.projectId === projectId).length,
+    milestones: [],
   })),
 };
 

@@ -4,7 +4,7 @@ The Tasks plugin opens **Work**, where the team can see running chats, pull
 requests, recent merges, and releases on a board or a list. Use **Me** for your
 items, **Needs my review** for GitHub review requests, and **Everyone** for the
 whole team's work. **All tasks** opens the tracker with projects, folders,
-priorities, labels, subtasks, comments, and attachments.
+priorities, labels, milestones, subtasks, comments, and attachments.
 
 ## Availability
 
@@ -113,25 +113,26 @@ also accept one comma-separated list. File paths (`--file`, `--attach`,
 inside an agent thread that is the thread's machine, otherwise the server's
 machine; pass `--machine <id-or-name>` to target another enrolled machine.
 
-| Command                                           | Purpose                                                                                                                                        |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `omnyo tasks status`                              | Show the installed Tasks plugin name and version. Task workflow status lives on `omnyo tasks list --status` and `omnyo tasks update --status`. |
-| `omnyo tasks project create\|list\|show\|update`  | Manage tracker projects, folders, colors, prefixes, and Omnyo project links.                                                                   |
-| `omnyo tasks folder create\|list\|update\|delete` | Organize tracker projects into nested folders. Deleting a folder moves its projects and subfolders to the top level; no tasks are deleted.     |
-| `omnyo tasks create`                              | Create a task with description, priority, labels, due date, optional parent, and file attachments (repeatable `--attach <path>`).              |
-| `omnyo tasks list`                                | Page/filter tasks by project, status, priority, label, active agents, or search text; supports `--sort`, `--limit`, and `--cursor`.            |
-| `omnyo tasks show <key-or-id>`                    | Show the complete task record, including comments, attachments, subtasks, and attached threads.                                                |
-| `omnyo tasks update <key-or-id>`                  | Update status, priority, title, description, due date, or labels.                                                                              |
-| `omnyo tasks move <key-or-id>`                    | Move a task and its sub-tasks to `--project`. Moved tasks get new keys; old keys keep resolving, and labels are matched by name.               |
-| `omnyo tasks comment <key-or-id>`                 | Add a Markdown comment from inline text or a file; optionally notify the latest responding task agent.                                         |
-| `omnyo tasks attachment add\|get\|list\|remove`   | Add, fetch, list, or remove attachments. Referenced attachments require `remove --remove-references`.                                          |
-| `omnyo tasks preset list\|create\|update\|delete` | Manage reusable agent execution presets.                                                                                                       |
-| `omnyo tasks delegate <key>`                      | Start and attach a new agent thread using a preset.                                                                                            |
-| `omnyo tasks attach <key-or-id>`                  | Attach the current Omnyo thread to a task when it was not delegated from Tasks.                                                                |
-| `omnyo tasks detach <key-or-id>`                  | Detach the current Omnyo thread (or `--thread <id>`) from a task, for example a dead predecessor after a respawn.                              |
-| `omnyo tasks threads <key>`                       | List the Omnyo threads attached to a task: live threads first, newest first.                                                                   |
-| `omnyo tasks label create\|list\|delete`          | Manage project-scoped labels.                                                                                                                  |
-| `omnyo tasks seed-demo --yes`                     | Create sample folders, projects, labels, tasks, and comments for evaluation.                                                                   |
+| Command                                                       | Purpose                                                                                                                                                      |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `omnyo tasks status`                                          | Show the installed Tasks plugin name and version. Task workflow status lives on `omnyo tasks list --status` and `omnyo tasks update --status`.               |
+| `omnyo tasks project create\|list\|show\|update`              | Manage tracker projects, folders, colors, prefixes, and Omnyo project links.                                                                                 |
+| `omnyo tasks folder create\|list\|update\|delete`             | Organize tracker projects into nested folders. Deleting a folder moves its projects and subfolders to the top level; no tasks are deleted.                   |
+| `omnyo tasks create`                                          | Create a task with description, priority, labels, due date, milestone (`--milestone`), optional parent, and file attachments (repeatable `--attach <path>`). |
+| `omnyo tasks list`                                            | Page/filter tasks by project, status, priority, label, active agents, or search text; supports `--sort`, `--limit`, and `--cursor`.                          |
+| `omnyo tasks show <key-or-id>`                                | Show the complete task record, including comments, attachments, subtasks, and attached threads.                                                              |
+| `omnyo tasks update <key-or-id>`                              | Update status, priority, title, description, due date, labels, or milestone (`--milestone <name-or-id>`; `--milestone none` clears it).                      |
+| `omnyo tasks move <key-or-id>`                                | Move a task and its sub-tasks to `--project`. Moved tasks get new keys; old keys keep resolving, labels are matched by name, and milestones are cleared.     |
+| `omnyo tasks comment <key-or-id>`                             | Add a Markdown comment from inline text or a file; optionally notify the latest responding task agent.                                                       |
+| `omnyo tasks attachment add\|get\|list\|remove`               | Add, fetch, list, or remove attachments. Referenced attachments require `remove --remove-references`.                                                        |
+| `omnyo tasks preset list\|create\|update\|delete`             | Manage reusable agent execution presets.                                                                                                                     |
+| `omnyo tasks delegate <key>`                                  | Start and attach a new agent thread using a preset.                                                                                                          |
+| `omnyo tasks attach <key-or-id>`                              | Attach the current Omnyo thread to a task when it was not delegated from Tasks.                                                                              |
+| `omnyo tasks detach <key-or-id>`                              | Detach the current Omnyo thread (or `--thread <id>`) from a task, for example a dead predecessor after a respawn.                                            |
+| `omnyo tasks threads <key>`                                   | List the Omnyo threads attached to a task: live threads first, newest first.                                                                                 |
+| `omnyo tasks label create\|list\|delete`                      | Manage project-scoped labels.                                                                                                                                |
+| `omnyo tasks milestone create\|list\|update\|reorder\|delete` | Manage project milestones: name, description, target date (`--target YYYY-MM-DD`), and manual order. Deleting a milestone keeps its tasks.                   |
+| `omnyo tasks seed-demo --yes`                                 | Create sample folders, projects, labels, tasks, and comments for evaluation.                                                                                 |
 
 Statuses are `backlog`, `todo`, `in_progress`, `in_review`, `done`, and
 `canceled`. Priorities are `urgent`, `high`, `medium`, `low`, and `none`.
@@ -140,9 +141,21 @@ Task lists default to 100 rows and accept `--limit 1-500`. JSON output is
 `{ tasks, nextCursor, limit }`; human output prints the continuation option
 when another page exists. The cursor is opaque and tied to the filters, sort,
 and current task-list revision. If tasks are added, removed, reordered, or
-updated between requests—or label links/names, active task threads, or project
-prefixes change—the old cursor is rejected. Restart from the first page rather
+updated between requests—or label links/names, milestone assignments, names, or
+deletions, active task threads, or project prefixes change—the old cursor is rejected. Restart from the first page rather
 than traversing an inconsistent snapshot.
+
+## Milestones
+
+A milestone belongs to one tracker project and has a name, an optional plain-text
+description, an optional target date, and a manual order. A task has at most one
+milestone, and it must come from the task's own project. Deleting a milestone
+clears it from its tasks; deleting a project deletes its milestones; moving a task
+to another project clears its milestone. The workspace owner creates, edits,
+reorders, and deletes milestones; any team member can set a task's milestone.
+
+Work shows a milestone's progress as done items out of all items. An item is done
+when its Work stage is Merged or Live. Canceled tasks are not counted.
 
 ## Agents, delegation, and presets
 

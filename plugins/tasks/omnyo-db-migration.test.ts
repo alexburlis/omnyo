@@ -23,6 +23,9 @@ const appliedStatementHashesV9toV11 = [
   "bb55ebc56609cebffd67d96591cba1fd7dba175a8330edfb5b118e75e441f818",
 ];
 
+const appliedStatementHashV12 =
+  "e9afe099fb64ff3732d16997a7fdcd63379410b7784f7a1f1061e3ff3ba599f2";
+
 function legacyStatements() {
   const source = ts.createSourceFile(
     "schema.ts",
@@ -135,7 +138,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 11 });
+    ).toEqual({ count: 12 });
     expect(
       db
         .prepare(
@@ -198,7 +201,13 @@ test("pins statement hashes for v9 through v11", () => {
   ).toEqual(appliedStatementHashesV9toV11);
 });
 
-test("the previous build tolerates schema version 11", async () => {
+test("pins the statement hash for v12", () => {
+  expect(createHash("sha256").update(MIGRATIONS[11]).digest("hex")).toBe(
+    appliedStatementHashV12,
+  );
+});
+
+test("the previous build tolerates schema version 12", async () => {
   const { db, harness } = legacyFixture();
 
   try {
@@ -208,7 +217,7 @@ test("the previous build tolerates schema version 11", async () => {
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 11 });
+    ).toEqual({ count: 12 });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
@@ -366,6 +375,186 @@ test("status changes stamp status_changed_at on every path", async () => {
       status: "in_review",
       statusChangedAt: stamp,
     });
+  } finally {
+    await harness.dispose();
+  }
+});
+
+function milestoneTables(db: ReturnType<typeof legacyFixture>["db"]) {
+  return {
+    milestoneTable: db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'milestones'",
+      )
+      .all(),
+    taskColumn: db
+      .prepare<[], { name: string }>("PRAGMA table_info(tasks)")
+      .all()
+      .some((column) => column.name === "milestone_id"),
+  };
+}
+
+test("v12 adds milestones to a fresh database", async () => {
+  const { api, harness } = createFakePluginHost({
+    pluginId: "tasks-milestone-fresh",
+  });
+
+  try {
+    const db = api.storage.database();
+    initializeTasksSchema(db);
+    expect(milestoneTables(db)).toEqual({
+      milestoneTable: [{ name: "milestones" }],
+      taskColumn: true,
+    });
+    expect(
+      db.prepare("SELECT count(*) AS count FROM schema_version").get(),
+    ).toEqual({ count: 12 });
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("v12 upgrades a populated v11 database without touching its rows", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    initializeTasksSchema(db, MIGRATIONS.slice(0, 11));
+    expect(milestoneTables(db)).toEqual({
+      milestoneTable: [],
+      taskColumn: false,
+    });
+    db.prepare(
+      "UPDATE schema_version SET applied_at = 'v11-applied-time'",
+    ).run();
+
+    const revisionBefore = db
+      .prepare("SELECT revision FROM task_list_revision")
+      .get();
+
+    initializeTasksSchema(db);
+    initializeTasksSchema(db);
+
+    expect(milestoneTables(db)).toEqual({
+      milestoneTable: [{ name: "milestones" }],
+      taskColumn: true,
+    });
+    expect(
+      db.prepare("SELECT version FROM schema_version ORDER BY version").all(),
+    ).toHaveLength(12);
+    expect(
+      db
+        .prepare(
+          "SELECT DISTINCT applied_at FROM schema_version WHERE version <= 11",
+        )
+        .all(),
+    ).toEqual([{ applied_at: "v11-applied-time" }]);
+    expect(
+      db.prepare("SELECT id, title, milestone_id FROM tasks").all(),
+    ).toEqual([
+      { id: "stable-task", title: "Preserved task", milestone_id: null },
+    ]);
+    expect(db.prepare("SELECT revision FROM task_list_revision").get()).toEqual(
+      revisionBefore,
+    );
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("v12 enforces milestone integrity in the database", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    initializeTasksSchema(db);
+
+    const insert = db.prepare(
+      "INSERT INTO milestones (id, project_id, name, description, target_date, position, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, 'c', 'u')",
+    );
+
+    insert.run("m1", "stable-project", "Beta", "2026-12-31", 1);
+    expect(() => insert.run("m2", "stable-project", "BETA", null, 2)).toThrow(
+      /UNIQUE constraint failed: milestones.project_id, milestones.name/,
+    );
+    expect(() =>
+      insert.run("m3", "stable-project", "Late", "31/12/2026", 3),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      insert.run("m4", "missing-project", "Orphan", null, 4),
+    ).toThrow(/FOREIGN KEY constraint failed/);
+
+    db.prepare(
+      "UPDATE tasks SET milestone_id = 'm1' WHERE id = 'stable-task'",
+    ).run();
+    db.prepare("DELETE FROM milestones WHERE id = 'm1'").run();
+    expect(
+      db
+        .prepare("SELECT milestone_id FROM tasks WHERE id = 'stable-task'")
+        .get(),
+    ).toEqual({ milestone_id: null });
+
+    insert.run("m5", "stable-project", "Gone with project", null, 5);
+    db.prepare("DELETE FROM tasks").run();
+    db.prepare("DELETE FROM projects WHERE id = 'stable-project'").run();
+    expect(db.prepare("SELECT id FROM milestones").all()).toEqual([]);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("v12 bumps the task-list revision on assignment, rename and delete but not on edits no list shows", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    initializeTasksSchema(db);
+
+    const revision = () =>
+      db
+        .prepare<[], { revision: number }>(
+          "SELECT revision FROM task_list_revision",
+        )
+        .get()?.revision;
+
+    const insertMilestone = db.prepare(
+      "INSERT INTO milestones (id, project_id, name, description, position, created_at, updated_at) VALUES (?, 'stable-project', ?, '', 1, 'c', 'u')",
+    );
+
+    const expectBump = (label: string, change: () => void) => {
+      const before = revision();
+      change();
+      expect(revision(), label).toBeGreaterThan(before ?? Number.MAX_VALUE);
+    };
+
+    const expectQuiet = (label: string, change: () => void) => {
+      const before = revision();
+      change();
+      expect(revision(), label).toBe(before);
+    };
+
+    expectQuiet("create", () => insertMilestone.run("m1", "Beta"));
+    expectBump("assign", () =>
+      db.prepare("UPDATE tasks SET milestone_id = 'm1'").run(),
+    );
+    expectQuiet("describe", () =>
+      db
+        .prepare(
+          "UPDATE milestones SET description = 'text', target_date = '2026-12-31', position = 5 WHERE id = 'm1'",
+        )
+        .run(),
+    );
+    expectBump("rename", () =>
+      db.prepare("UPDATE milestones SET name = 'Beta 2' WHERE id = 'm1'").run(),
+    );
+    expectBump("recase", () =>
+      db.prepare("UPDATE milestones SET name = 'BETA 2' WHERE id = 'm1'").run(),
+    );
+    expectBump("delete", () =>
+      db.prepare("DELETE FROM milestones WHERE id = 'm1'").run(),
+    );
+    insertMilestone.run("m2", "Unused");
+    expectBump("delete unused", () =>
+      db.prepare("DELETE FROM milestones WHERE id = 'm2'").run(),
+    );
   } finally {
     await harness.dispose();
   }

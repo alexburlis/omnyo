@@ -12,6 +12,7 @@ import {
   createTasksStore,
   type Attachment as StoredAttachment,
   type Comment as StoredComment,
+  type Milestone,
   type Task as StoredTask,
   type TasksStore,
 } from "../db";
@@ -293,6 +294,32 @@ function validateTaskLabels(
         `Task labels must belong to the task project: ${labelId}`,
       );
     }
+  }
+}
+
+function validateTaskMilestone(
+  store: TasksApiStore,
+  projectId: string,
+  milestoneId: string | null,
+): void {
+  if (milestoneId === null) return;
+  const milestone = store.tasks.getMilestone(milestoneId);
+
+  if (!milestone || milestone.projectId !== projectId) {
+    fail(
+      "milestone_project_mismatch",
+      `A task milestone must belong to the task project: ${milestoneId}`,
+    );
+  }
+}
+
+function publishMilestoneTasksChanged(
+  api: PluginApi,
+  store: TasksApiStore,
+  milestone: Pick<Milestone, "id" | "projectId">,
+): void {
+  for (const taskId of store.tasks.listTaskIdsForMilestone(milestone.id)) {
+    publishTasksChanged(api, taskId, milestone.projectId);
   }
 }
 
@@ -758,6 +785,7 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
       try {
         validateTaskParent(store, input.projectId, input.parentTaskId);
         validateTaskLabels(store, input.projectId, input.labelIds);
+        validateTaskMilestone(store, input.projectId, input.milestoneId);
 
         const ownerUserId =
           input.ownerUserId === undefined
@@ -773,6 +801,7 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
             priority: input.priority,
             dueDate: input.dueDate,
             parentTaskId: input.parentTaskId,
+            milestoneId: input.milestoneId,
             ownerUserId,
             creatorUserId: actor.userId,
           });
@@ -817,6 +846,10 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
           validateTaskLabels(store, current.projectId, input.labelIds);
         }
 
+        if (input.milestoneId !== undefined) {
+          validateTaskMilestone(store, current.projectId, input.milestoneId);
+        }
+
         const ownerUserId =
           input.ownerUserId === undefined
             ? undefined
@@ -834,6 +867,7 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
             priority: input.priority,
             dueDate: input.dueDate,
             parentTaskId: input.parentTaskId,
+            milestoneId: input.milestoneId,
             ownerUserId,
             statusSource:
               input.status !== undefined && actor.via === "app"
@@ -869,6 +903,14 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
 
           if (input.labelIds && labelsChanged(beforeLabelIds, input.labelIds)) {
             bodies.push(labelChangeBody(store, current.id, actor.displayName));
+          }
+
+          if (updated.milestone?.id !== current.milestone?.id) {
+            bodies.push(
+              updated.milestone === null
+                ? `Milestone removed by ${actor.displayName}`
+                : `Milestone changed to ${updated.milestone.name} by ${actor.displayName}`,
+            );
           }
 
           if (updated.ownerUserId !== current.ownerUserId) {
@@ -1041,6 +1083,52 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
     },
     listLabels(input) {
       return { labels: store.tasks.listLabels(input.projectId) };
+    },
+    createMilestone(input) {
+      const milestone = store.tasks.createMilestone(input);
+      publishProjectsChanged(api, milestone.projectId);
+
+      return { milestone };
+    },
+    updateMilestone(input) {
+      const { milestoneId, ...changes } = input;
+      const before = store.tasks.getMilestone(milestoneId);
+      const milestone = store.tasks.updateMilestone(milestoneId, changes);
+
+      if (before && before.name !== milestone.name) {
+        publishMilestoneTasksChanged(api, store, milestone);
+      }
+
+      publishProjectsChanged(api, milestone.projectId);
+
+      return { milestone };
+    },
+    reorderMilestone(input) {
+      const { milestoneId, ...neighbors } = input;
+      const milestone = store.tasks.reorderMilestone(milestoneId, neighbors);
+      publishProjectsChanged(api, milestone.projectId);
+
+      return { milestone };
+    },
+    deleteMilestone(input) {
+      const milestone = store.tasks.getMilestone(input.milestoneId);
+
+      if (!milestone) return { deleted: false };
+      const taskIds = store.tasks.listTaskIdsForMilestone(milestone.id);
+      const deleted = store.tasks.deleteMilestone(milestone.id);
+
+      if (deleted) {
+        for (const taskId of taskIds) {
+          publishTasksChanged(api, taskId, milestone.projectId);
+        }
+
+        publishProjectsChanged(api, milestone.projectId);
+      }
+
+      return { deleted };
+    },
+    listMilestones(input) {
+      return { milestones: store.tasks.listMilestones(input.projectId) };
     },
     async createComment(input, actor) {
       const comment = await createComment(

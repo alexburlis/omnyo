@@ -71,7 +71,7 @@ describe("tasks storage", () => {
             "SELECT COUNT(*) AS count FROM schema_version",
           )
           .get()?.count,
-      ).toBe(11);
+      ).toBe(12);
     } finally {
       await harness.dispose();
     }
@@ -948,6 +948,339 @@ describe("tasks storage", () => {
         id: laterId,
         threadId: "thr_later",
       });
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("creates, updates, orders and deletes project milestones", async () => {
+    const { harness, store } = setup();
+
+    try {
+      const project = createProject(store, "MIL");
+      const other = createProject(store, "OTH");
+
+      const beta = store.createMilestone({
+        projectId: project.id,
+        name: "  Beta  ",
+        description: "Open to testers",
+        targetDate: "2026-12-31",
+      });
+
+      const launch = store.createMilestone({
+        projectId: project.id,
+        name: "Launch",
+      });
+
+      expect(beta).toMatchObject({
+        projectId: project.id,
+        name: "Beta",
+        description: "Open to testers",
+        targetDate: "2026-12-31",
+      });
+      expect(launch).toMatchObject({ description: "", targetDate: null });
+      expect(launch.position).toBeGreaterThan(beta.position);
+      expect(store.listMilestones(project.id)).toEqual([beta, launch]);
+      expect(store.listMilestones(other.id)).toEqual([]);
+      expect(store.getMilestone(beta.id)).toEqual(beta);
+      expect(store.getMilestone("missing")).toBeUndefined();
+
+      expect(() =>
+        store.createMilestone({ projectId: project.id, name: "BETA" }),
+      ).toThrow("A milestone named BETA already exists in this project");
+      expect(
+        store.createMilestone({ projectId: other.id, name: "Beta" }),
+      ).toMatchObject({ name: "Beta", projectId: other.id });
+      expect(() =>
+        store.createMilestone({ projectId: project.id, name: "   " }),
+      ).toThrow("Milestone name must not be empty");
+      expect(() =>
+        store.createMilestone({
+          projectId: project.id,
+          name: "Bad date",
+          targetDate: "2026-02-30",
+        }),
+      ).toThrow("targetDate must be a valid calendar date");
+      expect(() =>
+        store.createMilestone({
+          projectId: project.id,
+          name: "Bad format",
+          targetDate: "12/31/2026",
+        }),
+      ).toThrow("targetDate must be an ISO date in YYYY-MM-DD format");
+      expect(() =>
+        store.createMilestone({ projectId: "missing", name: "Orphan" }),
+      ).toThrow("Project not found: missing");
+
+      const updated = store.updateMilestone(beta.id, {
+        name: "Public beta",
+        description: "",
+        targetDate: null,
+      });
+
+      expect(updated).toMatchObject({
+        name: "Public beta",
+        description: "",
+        targetDate: null,
+        position: beta.position,
+      });
+      expect(
+        store.updateMilestone(beta.id, { targetDate: "2027-01-15" }),
+      ).toMatchObject({ name: "Public beta", targetDate: "2027-01-15" });
+      expect(() => store.updateMilestone(beta.id, { name: "launch" })).toThrow(
+        "A milestone named launch already exists in this project",
+      );
+      expect(() => store.updateMilestone("missing", { name: "X" })).toThrow(
+        "Milestone not found: missing",
+      );
+
+      const third = store.createMilestone({
+        projectId: project.id,
+        name: "Third",
+      });
+
+      const names = () =>
+        store.listMilestones(project.id).map((milestone) => milestone.name);
+
+      expect(names()).toEqual(["Public beta", "Launch", "Third"]);
+      store.reorderMilestone(third.id, { afterMilestoneId: beta.id });
+      expect(names()).toEqual(["Third", "Public beta", "Launch"]);
+      store.reorderMilestone(beta.id, { beforeMilestoneId: launch.id });
+      expect(names()).toEqual(["Third", "Launch", "Public beta"]);
+      store.reorderMilestone(launch.id, {
+        beforeMilestoneId: third.id,
+        afterMilestoneId: beta.id,
+      });
+      expect(names()).toEqual(["Third", "Launch", "Public beta"]);
+      store.reorderMilestone(beta.id, {
+        beforeMilestoneId: third.id,
+        afterMilestoneId: launch.id,
+      });
+      expect(names()).toEqual(["Third", "Public beta", "Launch"]);
+      store.reorderMilestone(launch.id, {});
+      expect(names()).toEqual(["Third", "Public beta", "Launch"]);
+      expect(() =>
+        store.reorderMilestone(beta.id, { beforeMilestoneId: beta.id }),
+      ).toThrow("A milestone cannot be its own reorder neighbor");
+      expect(() =>
+        store.reorderMilestone(beta.id, {
+          beforeMilestoneId: store.listMilestones(other.id)[0]?.id ?? "x",
+        }),
+      ).toThrow("Reorder neighbors must be milestones of the same project");
+      expect(() =>
+        store.reorderMilestone(beta.id, {
+          beforeMilestoneId: launch.id,
+          afterMilestoneId: third.id,
+        }),
+      ).toThrow("The before neighbor must sort before the after neighbor");
+
+      for (let index = 0; index < 60; index += 1) {
+        store.reorderMilestone(launch.id, { afterMilestoneId: third.id });
+        store.reorderMilestone(third.id, { afterMilestoneId: launch.id });
+      }
+
+      expect(names()).toEqual(["Third", "Launch", "Public beta"]);
+      expect(store.deleteMilestone(third.id)).toBe(true);
+      expect(store.deleteMilestone(third.id)).toBe(false);
+      expect(names()).toEqual(["Launch", "Public beta"]);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("assigns tasks to milestones of their own project only", async () => {
+    const { harness, store } = setup();
+
+    try {
+      const project = createProject(store, "MIL");
+      const other = createProject(store, "OTH");
+
+      const beta = store.createMilestone({
+        projectId: project.id,
+        name: "Beta",
+      });
+
+      const foreign = store.createMilestone({
+        projectId: other.id,
+        name: "Foreign",
+      });
+
+      const created = store.createTask({
+        projectId: project.id,
+        title: "Born in beta",
+        milestoneId: beta.id,
+      });
+
+      const plain = store.createTask({ projectId: project.id, title: "Plain" });
+
+      expect(created.milestone).toEqual({ id: beta.id, name: "Beta" });
+      expect(plain.milestone).toBeNull();
+      expect(() =>
+        store.createTask({
+          projectId: project.id,
+          title: "Wrong project",
+          milestoneId: foreign.id,
+        }),
+      ).toThrow("A task can only use milestones from its own project");
+      expect(() =>
+        store.createTask({
+          projectId: project.id,
+          title: "Missing",
+          milestoneId: "missing",
+        }),
+      ).toThrow("Milestone not found: missing");
+
+      expect(
+        store.updateTask(plain.id, { milestoneId: beta.id }).milestone,
+      ).toEqual({ id: beta.id, name: "Beta" });
+      expect(
+        store.updateTask(plain.id, { title: "Renamed" }).milestone,
+      ).toEqual({
+        id: beta.id,
+        name: "Beta",
+      });
+      expect(() =>
+        store.updateTask(plain.id, { milestoneId: foreign.id }),
+      ).toThrow("A task can only use milestones from its own project");
+      expect(store.getTask(plain.id)?.milestone?.id).toBe(beta.id);
+      expect(store.getTaskByKey(plain.key)?.milestone?.id).toBe(beta.id);
+      expect(store.listSubtasks(plain.id)).toEqual([]);
+      expect(
+        store
+          .listTasks({ projectId: project.id })
+          .map((task) => task.milestone),
+      ).toEqual([
+        { id: beta.id, name: "Beta" },
+        { id: beta.id, name: "Beta" },
+      ]);
+      expect(store.listTaskIdsForMilestone(beta.id).sort()).toEqual(
+        [created.id, plain.id].sort(),
+      );
+
+      expect(store.updateTask(plain.id, { milestoneId: null }).milestone).toBe(
+        null,
+      );
+      store.updateMilestone(beta.id, { name: "Public beta" });
+      expect(store.getTask(created.id)?.milestone).toEqual({
+        id: beta.id,
+        name: "Public beta",
+      });
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("clears a task's milestone when the milestone is deleted or the task changes project", async () => {
+    const { harness, store } = setup();
+
+    try {
+      const project = createProject(store, "MIL");
+      const other = createProject(store, "OTH");
+
+      const beta = store.createMilestone({
+        projectId: project.id,
+        name: "Beta",
+      });
+
+      const keep = store.createMilestone({
+        projectId: project.id,
+        name: "Keep",
+      });
+
+      const first = store.createTask({
+        projectId: project.id,
+        title: "In beta",
+        milestoneId: beta.id,
+      });
+
+      const child = store.createTask({
+        projectId: project.id,
+        title: "Child in beta",
+        parentTaskId: first.id,
+        milestoneId: beta.id,
+      });
+
+      const stays = store.createTask({
+        projectId: project.id,
+        title: "In keep",
+        milestoneId: keep.id,
+      });
+
+      const moved = store.moveTaskToProject(first.id, other.id);
+      expect(moved.task.milestone).toBeNull();
+      expect(store.getTask(child.id)).toMatchObject({
+        projectId: other.id,
+        milestone: null,
+      });
+      expect(store.getTask(stays.id)?.milestone?.id).toBe(keep.id);
+
+      const again = store.createTask({
+        projectId: project.id,
+        title: "Again",
+        milestoneId: beta.id,
+      });
+
+      expect(store.deleteMilestone(beta.id)).toBe(true);
+      expect(store.getTask(again.id)).toMatchObject({
+        title: "Again",
+        milestone: null,
+      });
+      expect(store.getTask(stays.id)?.milestone?.id).toBe(keep.id);
+
+      store.deleteProject(project.id);
+      expect(store.getMilestone(keep.id)).toBeUndefined();
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("invalidates cursors when a milestone is assigned, renamed or deleted", async () => {
+    const { harness, store } = setup();
+
+    try {
+      const project = createProject(store, "MIL");
+
+      const beta = store.createMilestone({
+        projectId: project.id,
+        name: "Beta",
+      });
+
+      const tasks = Array.from({ length: 3 }, (_, index) =>
+        store.createTask({ projectId: project.id, title: `Task ${index + 1}` }),
+      );
+
+      const firstCursor = () => {
+        const cursor = store.listTasksPage({
+          projectId: project.id,
+          limit: 1,
+        }).nextCursor;
+
+        if (cursor === null) throw new Error("expected another task page");
+
+        return cursor;
+      };
+
+      const expectStale = (cursor: string) => {
+        try {
+          store.listTasksPage({ projectId: project.id, limit: 1, cursor });
+          throw new Error("expected stale cursor failure");
+        } catch (error) {
+          if (!(error instanceof TasksPageCursorError)) throw error;
+          expect(error.code).toBe("stale_cursor");
+        }
+      };
+
+      let cursor = firstCursor();
+      store.updateTask(tasks[2]!.id, { milestoneId: beta.id });
+      expectStale(cursor);
+
+      cursor = firstCursor();
+      store.updateMilestone(beta.id, { name: "BETA" });
+      expectStale(cursor);
+
+      cursor = firstCursor();
+      store.deleteMilestone(beta.id);
+      expectStale(cursor);
     } finally {
       await harness.dispose();
     }

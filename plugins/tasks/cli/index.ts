@@ -11,7 +11,7 @@ import {
   type PluginCliResult,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { cliActor, type WorkActor } from "../access";
+import { cliActor, requireAdmin, type WorkActor } from "../access";
 
 import {
   createComment,
@@ -35,6 +35,7 @@ import {
   type Attachment,
   type Folder,
   type Label,
+  type Milestone,
   type Project,
   type Preset,
   type Task,
@@ -82,6 +83,12 @@ const PROJECT_OPTION = {
 const REQUIRED_PROJECT_OPTION = {
   ...PROJECT_OPTION,
   description: `${PROJECT_OPTION.description} (required)`,
+} as const;
+
+const MILESTONE_POSITIONAL = {
+  name: "name-or-id",
+  description: "Milestone name or its ULID",
+  required: true,
 } as const;
 
 const KEY_POSITIONAL = {
@@ -650,6 +657,59 @@ function resolveLabel(labels: readonly Label[], address: string): Label {
   return label;
 }
 
+async function projectMilestones(
+  domain: TasksDomain,
+  projectId: string,
+): Promise<Milestone[]> {
+  return (await callDomain(domain, "listMilestones", { projectId })).milestones;
+}
+
+function resolveMilestone(
+  milestones: readonly Milestone[],
+  address: string,
+): Milestone {
+  const normalizedId = address.trim().toUpperCase();
+
+  const milestone = milestones.find(
+    (candidate) =>
+      candidate.id === normalizedId ||
+      candidate.name.toLowerCase() === address.trim().toLowerCase(),
+  );
+
+  if (!milestone) {
+    throw new CliError(`milestone not found: ${address}`, {
+      code: "milestone_not_found",
+      hint: "run omnyo tasks milestone list --project <prefix> to see the project's milestones",
+    });
+  }
+
+  return milestone;
+}
+
+/**
+ * `--milestone none` clears the milestone; a milestone literally named none
+ * can only be addressed by its id.
+ */
+async function resolveTaskMilestoneId(
+  domain: TasksDomain,
+  projectId: string,
+  address: string | undefined,
+): Promise<string | null | undefined> {
+  if (address === undefined) return undefined;
+
+  if (address.trim().toLowerCase() === "none") return null;
+
+  return resolveMilestone(await projectMilestones(domain, projectId), address)
+    .id;
+}
+
+const MILESTONE_OPTION = {
+  type: "string",
+  placeholder: "name-or-id",
+  description:
+    "Milestone of the task's project, by exact name or id; none clears it",
+} as const;
+
 function projectTable(
   projects: readonly Project[],
   folders: readonly Folder[],
@@ -781,7 +841,7 @@ export function registerTasksCli(
     defineCli({
       name: "tasks",
       summary:
-        "Create and manage task-tracker projects, tasks, labels, and comments",
+        "Create and manage task-tracker projects, tasks, labels, milestones, and comments",
       description:
         "Tasks are addressed by key (ABC-12) or ULID. --project takes a tracker project prefix or id, never an Omnyo project id (proj_...).",
       commands: {
@@ -1305,6 +1365,7 @@ export function registerTasksCli(
               aliases: ["due-date"],
               description: "Due date as a calendar date, YYYY-MM-DD",
             },
+            milestone: MILESTONE_OPTION,
             parent: {
               type: "string",
               placeholder: "key-or-id",
@@ -1377,6 +1438,12 @@ export function registerTasksCli(
                 (name) => resolveLabel(labels, name).id,
               );
 
+              const milestoneId = await resolveTaskMilestoneId(
+                domain,
+                project.id,
+                input.options.milestone,
+              );
+
               const parentAddress = input.options.parent;
 
               const parent = parentAddress
@@ -1398,6 +1465,7 @@ export function registerTasksCli(
                 dueDate: input.options.due ?? null,
                 parentTaskId: parent?.id ?? null,
                 labelIds,
+                milestoneId: milestoneId ?? null,
               });
 
               const task = unwrapTask(
@@ -1720,6 +1788,7 @@ export function registerTasksCli(
                     "Labels",
                     labels.map((label) => label.name).join(", ") || "-",
                   ],
+                  ["Milestone", task.milestone?.name ?? "-"],
                   ["Created", task.createdAt],
                   ["Updated", task.updatedAt],
                 ]),
@@ -1784,7 +1853,7 @@ export function registerTasksCli(
         }),
 
         update: cliCommand({
-          summary: "Update task fields and labels",
+          summary: "Update task fields, labels, and milestone",
           positionals: [KEY_POSITIONAL],
           options: {
             status: {
@@ -1824,6 +1893,7 @@ export function registerTasksCli(
               description: "New due date as a calendar date, YYYY-MM-DD",
             },
             "no-due": { type: "boolean", description: "Clear the due date" },
+            milestone: MILESTONE_OPTION,
             parent: {
               type: "string",
               placeholder: "key-or-id",
@@ -1917,6 +1987,12 @@ export function registerTasksCli(
                 input.options["add-label"].length > 0 ||
                 input.options["remove-label"].length > 0;
 
+              const milestoneId = await resolveTaskMilestoneId(
+                domain,
+                task.projectId,
+                input.options.milestone,
+              );
+
               if (
                 input.options.status === undefined &&
                 input.options.priority === undefined &&
@@ -1926,7 +2002,8 @@ export function registerTasksCli(
                 !noDue &&
                 parentAddress === undefined &&
                 !noParent &&
-                !labelsChanged
+                !labelsChanged &&
+                milestoneId === undefined
               ) {
                 throw new CliError("no task changes were provided", {
                   code: "no_changes",
@@ -1945,6 +2022,7 @@ export function registerTasksCli(
                     ? undefined
                     : (parent?.id ?? null),
                 labelIds: labelsChanged ? [...nextLabels] : undefined,
+                milestoneId,
                 authorName: taskAuthor(ctx),
               });
 
@@ -1960,7 +2038,7 @@ export function registerTasksCli(
         move: cliCommand({
           summary: "Move a task and its sub-tasks to another project",
           description:
-            "Moved tasks get new keys in the target project; their old keys keep resolving. Labels are matched by name in the target project and created there when missing. A sub-task moved on its own is detached from its parent.",
+            "Moved tasks get new keys in the target project; their old keys keep resolving. Labels are matched by name in the target project and created there when missing; milestones are cleared. A sub-task moved on its own is detached from its parent.",
           positionals: [KEY_POSITIONAL],
           options: {
             project: REQUIRED_PROJECT_OPTION,
@@ -2184,6 +2262,268 @@ export function registerTasksCli(
               return input.options.json
                 ? JSON.stringify({ ...result, label })
                 : `Deleted label ${label.name}`;
+            });
+          },
+        }),
+
+        milestone: groupCommand(
+          "milestone",
+          "Create, list, update, reorder, or delete project milestones",
+          [
+            ["create", "Create a milestone in a project"],
+            ["list", "List a project's milestones"],
+            [
+              "update",
+              "Rename a milestone or change its description or target date",
+            ],
+            ["reorder", "Move a milestone within its project"],
+            ["delete", "Delete a milestone"],
+          ],
+        ),
+        "milestone create": cliCommand({
+          summary: "Create a project milestone",
+          options: {
+            project: REQUIRED_PROJECT_OPTION,
+            name: {
+              type: "string",
+              required: true,
+              description: "Milestone name, unique within the project",
+            },
+            description: {
+              type: "string",
+              description: "Plain-text description",
+            },
+            target: {
+              type: "string",
+              placeholder: "YYYY-MM-DD",
+              aliases: ["target-date"],
+              description: "Target date as a calendar date, YYYY-MM-DD",
+            },
+            json: JSON_OPTION,
+          },
+          unexpectedPositionalHint:
+            "the milestone name belongs in --name <name>.",
+          run(input, ctx) {
+            return guard(async () => {
+              requireAdmin(domain.actor, "manage milestones");
+
+              const project = await requiredProject(
+                domain,
+                ctx,
+                input.options.project,
+              );
+
+              const result = await callDomain(domain, "createMilestone", {
+                projectId: project.id,
+                name: input.options.name,
+                description: input.options.description ?? "",
+                targetDate: input.options.target ?? null,
+              });
+
+              return input.options.json
+                ? JSON.stringify(result)
+                : `Created milestone ${result.milestone.name}  ${result.milestone.id}`;
+            });
+          },
+        }),
+        "milestone list": cliCommand({
+          summary: "List a project's milestones in their manual order",
+          options: { project: REQUIRED_PROJECT_OPTION, json: JSON_OPTION },
+          run(input, ctx) {
+            return guard(async () => {
+              const project = await requiredProject(
+                domain,
+                ctx,
+                input.options.project,
+              );
+
+              const milestones = await projectMilestones(domain, project.id);
+
+              return input.options.json
+                ? JSON.stringify({ milestones })
+                : table(
+                    ["NAME", "TARGET", "DESCRIPTION", "ID"],
+                    milestones.map((milestone) => [
+                      milestone.name,
+                      milestone.targetDate ?? "-",
+                      milestone.description || "-",
+                      milestone.id,
+                    ]),
+                    "No milestones.",
+                  );
+            });
+          },
+        }),
+        "milestone update": cliCommand({
+          summary:
+            "Rename a milestone or change its description or target date",
+          positionals: [MILESTONE_POSITIONAL],
+          options: {
+            project: REQUIRED_PROJECT_OPTION,
+            name: { type: "string", description: "New milestone name" },
+            description: {
+              type: "string",
+              description: "Replacement plain-text description",
+            },
+            target: {
+              type: "string",
+              placeholder: "YYYY-MM-DD",
+              aliases: ["target-date"],
+              description: "New target date as a calendar date, YYYY-MM-DD",
+            },
+            "no-target": {
+              type: "boolean",
+              description: "Clear the target date",
+            },
+            json: JSON_OPTION,
+          },
+          constraints: [
+            { kind: "at-most-one", options: ["target", "no-target"] },
+          ],
+          run(input, ctx) {
+            return guard(async () => {
+              requireAdmin(domain.actor, "manage milestones");
+
+              const project = await requiredProject(
+                domain,
+                ctx,
+                input.options.project,
+              );
+
+              const milestone = resolveMilestone(
+                await projectMilestones(domain, project.id),
+                input.positionals["name-or-id"],
+              );
+
+              if (
+                input.options.name === undefined &&
+                input.options.description === undefined &&
+                input.options.target === undefined &&
+                !input.options["no-target"]
+              ) {
+                throw new CliError("no milestone changes were provided", {
+                  code: "no_changes",
+                });
+              }
+
+              const result = await callDomain(domain, "updateMilestone", {
+                milestoneId: milestone.id,
+                name: input.options.name,
+                description: input.options.description,
+                targetDate: input.options["no-target"]
+                  ? null
+                  : input.options.target,
+              });
+
+              return input.options.json
+                ? JSON.stringify(result)
+                : `Updated milestone ${result.milestone.name}`;
+            });
+          },
+        }),
+        "milestone reorder": cliCommand({
+          summary: "Move a milestone within its project",
+          positionals: [MILESTONE_POSITIONAL],
+          options: {
+            project: REQUIRED_PROJECT_OPTION,
+            before: {
+              type: "string",
+              placeholder: "name-or-id",
+              description: "Place the milestone immediately before this one",
+            },
+            after: {
+              type: "string",
+              placeholder: "name-or-id",
+              description: "Place the milestone immediately after this one",
+            },
+            first: { type: "boolean", description: "Move to the top" },
+            last: { type: "boolean", description: "Move to the bottom" },
+            json: JSON_OPTION,
+          },
+          constraints: [
+            {
+              kind: "exactly-one",
+              options: ["before", "after", "first", "last"],
+            },
+          ],
+          run(input, ctx) {
+            return guard(async () => {
+              requireAdmin(domain.actor, "manage milestones");
+
+              const project = await requiredProject(
+                domain,
+                ctx,
+                input.options.project,
+              );
+
+              const milestones = await projectMilestones(domain, project.id);
+
+              const milestone = resolveMilestone(
+                milestones,
+                input.positionals["name-or-id"],
+              );
+
+              const others = milestones.filter(
+                (candidate) => candidate.id !== milestone.id,
+              );
+
+              const placement =
+                input.options.before !== undefined
+                  ? {
+                      afterMilestoneId: resolveMilestone(
+                        milestones,
+                        input.options.before,
+                      ).id,
+                    }
+                  : input.options.after !== undefined
+                    ? {
+                        beforeMilestoneId: resolveMilestone(
+                          milestones,
+                          input.options.after,
+                        ).id,
+                      }
+                    : input.options.first
+                      ? { afterMilestoneId: others[0]?.id ?? null }
+                      : {};
+
+              const result = await callDomain(domain, "reorderMilestone", {
+                milestoneId: milestone.id,
+                ...placement,
+              });
+
+              return input.options.json
+                ? JSON.stringify(result)
+                : `Moved milestone ${result.milestone.name}`;
+            });
+          },
+        }),
+        "milestone delete": cliCommand({
+          summary:
+            "Delete a project milestone; its tasks stay and lose the milestone",
+          positionals: [MILESTONE_POSITIONAL],
+          options: { project: REQUIRED_PROJECT_OPTION, json: JSON_OPTION },
+          run(input, ctx) {
+            return guard(async () => {
+              requireAdmin(domain.actor, "manage milestones");
+
+              const project = await requiredProject(
+                domain,
+                ctx,
+                input.options.project,
+              );
+
+              const milestone = resolveMilestone(
+                await projectMilestones(domain, project.id),
+                input.positionals["name-or-id"],
+              );
+
+              const result = await callDomain(domain, "deleteMilestone", {
+                milestoneId: milestone.id,
+              });
+
+              return input.options.json
+                ? JSON.stringify({ ...result, milestone })
+                : `Deleted milestone ${milestone.name}`;
             });
           },
         }),

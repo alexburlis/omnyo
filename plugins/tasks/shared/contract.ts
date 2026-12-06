@@ -129,6 +129,10 @@ const projectSchema = z
   })
   .strict();
 
+const taskMilestoneSchema = z
+  .object({ id: idSchema, name: z.string() })
+  .strict();
+
 const taskSchema = z
   .object({
     id: idSchema,
@@ -145,6 +149,7 @@ const taskSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     labelIds: z.array(idSchema),
+    milestone: taskMilestoneSchema.nullable(),
     ownerUserId: z.string().min(1).nullable(),
     creatorUserId: z.string().min(1),
     statusSource: z.enum(["manual", "derived"]),
@@ -158,6 +163,19 @@ const labelSchema = z
     projectId: idSchema,
     name: z.string(),
     color: z.string(),
+  })
+  .strict();
+
+const milestoneSchema = z
+  .object({
+    id: idSchema,
+    projectId: idSchema,
+    name: z.string(),
+    description: z.string(),
+    targetDate: dueDateSchema.nullable(),
+    position: z.number(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
   })
   .strict();
 
@@ -267,6 +285,7 @@ const tasksDomainErrorSchema = z
       "subtask_depth_exceeded",
       "subtask_project_mismatch",
       "label_project_mismatch",
+      "milestone_project_mismatch",
       "project_not_empty",
       "project_prefix_conflict",
       "attachment_referenced",
@@ -326,6 +345,7 @@ const updateTaskInputSchema = z
     dueDate: dueDateSchema.nullable().optional(),
     parentTaskId: idSchema.nullable().optional(),
     labelIds: taskLabelsSchema.optional(),
+    milestoneId: idSchema.nullable().optional(),
     ownerUserId: z.string().min(1).nullable().optional(),
     authorName: nonBlankStringSchema.default("You"),
   })
@@ -339,6 +359,7 @@ const updateTaskInputSchema = z
       input.dueDate !== undefined ||
       input.parentTaskId !== undefined ||
       input.labelIds !== undefined ||
+      input.milestoneId !== undefined ||
       input.ownerUserId !== undefined,
     { message: "at least one task field must be updated" },
   );
@@ -371,6 +392,22 @@ const updateLabelInputSchema = z
   .refine((input) => input.name !== undefined || input.color !== undefined, {
     message: "at least one label field must be updated",
   });
+
+const updateMilestoneInputSchema = z
+  .object({
+    milestoneId: idSchema,
+    name: nonBlankStringSchema.optional(),
+    description: z.string().optional(),
+    targetDate: dueDateSchema.nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (input) =>
+      input.name !== undefined ||
+      input.description !== undefined ||
+      input.targetDate !== undefined,
+    { message: "at least one milestone field must be updated" },
+  );
 
 const updatePresetInputSchema = z
   .object({
@@ -513,6 +550,7 @@ export const tasksRpcContract = defineRpcContract({
         dueDate: dueDateSchema.nullable().default(null),
         parentTaskId: idSchema.nullable().default(null),
         labelIds: taskLabelsSchema.default([]),
+        milestoneId: idSchema.nullable().default(null),
         ownerUserId: z.string().min(1).nullable().optional(),
       })
       .strict(),
@@ -604,6 +642,39 @@ export const tasksRpcContract = defineRpcContract({
   listLabels: {
     input: z.object({ projectId: idSchema }).strict(),
     output: z.object({ labels: z.array(labelSchema) }).strict(),
+  },
+  createMilestone: {
+    input: z
+      .object({
+        projectId: idSchema,
+        name: nonBlankStringSchema,
+        description: z.string().default(""),
+        targetDate: dueDateSchema.nullable().default(null),
+      })
+      .strict(),
+    output: z.object({ milestone: milestoneSchema }).strict(),
+  },
+  updateMilestone: {
+    input: updateMilestoneInputSchema,
+    output: z.object({ milestone: milestoneSchema }).strict(),
+  },
+  reorderMilestone: {
+    input: z
+      .object({
+        milestoneId: idSchema,
+        beforeMilestoneId: idSchema.nullable().optional(),
+        afterMilestoneId: idSchema.nullable().optional(),
+      })
+      .strict(),
+    output: z.object({ milestone: milestoneSchema }).strict(),
+  },
+  deleteMilestone: {
+    input: z.object({ milestoneId: idSchema }).strict(),
+    output: z.object({ deleted: z.boolean() }).strict(),
+  },
+  listMilestones: {
+    input: z.object({ projectId: idSchema }).strict(),
+    output: z.object({ milestones: z.array(milestoneSchema) }).strict(),
   },
   createComment: {
     input: z
@@ -787,6 +858,10 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
 export type Label = z.infer<typeof labelSchema>;
+
+export type Milestone = z.infer<typeof milestoneSchema>;
+
+export type TaskMilestone = z.infer<typeof taskMilestoneSchema>;
 
 export type Comment = z.infer<typeof commentSchema>;
 

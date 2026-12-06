@@ -240,7 +240,7 @@ export function registerWorkTools(
   api.agents.registerTool({
     name: "work_get_item",
     description:
-      "Read a Work item by key, such as OMN-311: its stage, owner, description, pull requests and recent comments.",
+      "Read a Work item by key, such as OMN-311: its stage, owner, milestone, description, pull requests and recent comments.",
     presentation: PRESENTATION,
     parameters: taskInput,
     execute(input, ctx) {
@@ -262,6 +262,10 @@ export function registerWorkTools(
           .listPullRequestsForTasks([task.id])
           .map(({ pr }) => workPullRequestView(store, pr));
 
+        const milestone = task.milestone
+          ? store.tasks.getMilestone(task.milestone.id)
+          : undefined;
+
         const lines = [
           `# ${task.key}`,
           "Title:",
@@ -270,6 +274,13 @@ export function registerWorkTools(
           `Status: ${task.status} (${task.statusSource})`,
           "Owner:",
           quoted(owner),
+          ...(milestone
+            ? [
+                "Milestone:",
+                quoted(milestone.name),
+                `Milestone target date: ${milestone.targetDate ?? "none"}`,
+              ]
+            : ["Milestone: None"]),
           "Pull requests:",
         ];
 

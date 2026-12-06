@@ -410,6 +410,7 @@ function TaskDetail({
       priority: "none",
       dueDate: null,
       parentTaskId: task.id,
+      milestone: null,
       position: (previous?.at(-1)?.position ?? 0) + 1,
       createdAt: now,
       updatedAt: now,

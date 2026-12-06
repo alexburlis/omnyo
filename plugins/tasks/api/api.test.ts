@@ -1280,6 +1280,228 @@ describe("Tasks RPC domain API", () => {
     ).rejects.toMatchObject({ code: "invalid_input" });
   });
 
+  it("manages milestones and their task assignments through the domain API", async () => {
+    const { harness, store } = createApiHost();
+    const owner = asUser(harness, OWNER);
+
+    const project = store.tasks.createProject({
+      name: "Plugin",
+      prefix: "PLUG",
+      color: "blue",
+    });
+
+    const other = store.tasks.createProject({
+      name: "Other",
+      prefix: "OTH",
+      color: "green",
+    });
+
+    const { milestone: beta } = await owner.callParsed(
+      "createMilestone",
+      {
+        projectId: project.id,
+        name: "Beta",
+        description: "Open to testers",
+        targetDate: "2026-12-31",
+      },
+      { schema: tasksRpcContract.createMilestone.output },
+    );
+
+    const { milestone: launch } = await owner.callParsed(
+      "createMilestone",
+      { projectId: project.id, name: "Launch" },
+      { schema: tasksRpcContract.createMilestone.output },
+    );
+
+    expect(beta).toMatchObject({
+      projectId: project.id,
+      name: "Beta",
+      description: "Open to testers",
+      targetDate: "2026-12-31",
+    });
+    expect(launch).toMatchObject({ description: "", targetDate: null });
+    await expect(
+      owner.call("createMilestone", { projectId: project.id, name: "beta" }),
+    ).rejects.toThrow("A milestone named beta already exists in this project");
+    await expect(
+      owner.call("createMilestone", {
+        projectId: project.id,
+        name: "Bad",
+        targetDate: "2026-13-01",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      owner.call("updateMilestone", { milestoneId: beta.id }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+
+    const created = await owner.callParsed(
+      "createTask",
+      { projectId: project.id, title: "In beta", milestoneId: beta.id },
+      { schema: tasksRpcContract.createTask.output },
+    );
+
+    if (!created.ok) throw new Error(created.error.message);
+    expect(created.task.milestone).toEqual({ id: beta.id, name: "Beta" });
+    expect(created.task).not.toHaveProperty("milestoneId");
+
+    const foreign = store.tasks.createMilestone({
+      projectId: other.id,
+      name: "Elsewhere",
+    });
+
+    await expect(
+      owner.callParsed(
+        "createTask",
+        { projectId: project.id, title: "Wrong", milestoneId: foreign.id },
+        { schema: tasksRpcContract.createTask.output },
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "milestone_project_mismatch" },
+    });
+    await expect(
+      owner.callParsed(
+        "updateTask",
+        { taskId: created.task.id, milestoneId: foreign.id },
+        { schema: tasksRpcContract.updateTask.output },
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "milestone_project_mismatch" },
+    });
+    expect(store.tasks.getTask(created.task.id)?.milestone?.id).toBe(beta.id);
+
+    const reassigned = await owner.callParsed(
+      "updateTask",
+      { taskId: created.task.id, milestoneId: launch.id },
+      { schema: tasksRpcContract.updateTask.output },
+    );
+
+    expect(reassigned).toMatchObject({
+      ok: true,
+      task: { milestone: { id: launch.id, name: "Launch" } },
+    });
+
+    const cleared = await owner.callParsed(
+      "updateTask",
+      { taskId: created.task.id, milestoneId: null },
+      { schema: tasksRpcContract.updateTask.output },
+    );
+
+    expect(cleared).toMatchObject({ ok: true, task: { milestone: null } });
+    expect(
+      store.tasks
+        .listComments(created.task.id)
+        .filter((comment) => comment.kind === "system")
+        .map((comment) => comment.body),
+    ).toEqual(
+      expect.arrayContaining([
+        "Milestone changed to Launch by Alex",
+        "Milestone removed by Alex",
+      ]),
+    );
+
+    await owner.call("updateTask", {
+      taskId: created.task.id,
+      milestoneId: beta.id,
+    });
+
+    const listed = await owner.callParsed(
+      "getTask",
+      { taskId: created.task.id },
+      { schema: tasksRpcContract.getTask.output },
+    );
+
+    expect(listed.task?.milestone).toEqual({ id: beta.id, name: "Beta" });
+
+    const renamed = await owner.callParsed(
+      "updateMilestone",
+      {
+        milestoneId: beta.id,
+        name: "Public beta",
+        description: "",
+        targetDate: null,
+      },
+      { schema: tasksRpcContract.updateMilestone.output },
+    );
+
+    expect(renamed.milestone).toMatchObject({
+      name: "Public beta",
+      description: "",
+      targetDate: null,
+    });
+    expect(
+      (
+        await owner.callParsed(
+          "listTasks",
+          { projectId: project.id },
+          { schema: tasksRpcContract.listTasks.output },
+        )
+      ).tasks[0]?.milestone,
+    ).toEqual({ id: beta.id, name: "Public beta" });
+
+    const reordered = await owner.callParsed(
+      "reorderMilestone",
+      { milestoneId: launch.id, afterMilestoneId: beta.id },
+      { schema: tasksRpcContract.reorderMilestone.output },
+    );
+
+    expect(reordered.milestone.id).toBe(launch.id);
+    expect(
+      (
+        await owner.callParsed(
+          "listMilestones",
+          { projectId: project.id },
+          { schema: tasksRpcContract.listMilestones.output },
+        )
+      ).milestones.map((milestone) => milestone.name),
+    ).toEqual(["Launch", "Public beta"]);
+
+    harness.realtimeSignals.length = 0;
+
+    await expect(
+      owner.call("deleteMilestone", { milestoneId: beta.id }),
+    ).resolves.toEqual({ deleted: true });
+    await expect(
+      owner.call("deleteMilestone", { milestoneId: beta.id }),
+    ).resolves.toEqual({ deleted: false });
+    expect(store.tasks.getTask(created.task.id)).toMatchObject({
+      title: "In beta",
+      milestone: null,
+    });
+
+    const audience = TEAM.map((member) => member.userId);
+
+    expect(harness.realtimeSignals).toEqual(
+      expect.arrayContaining([
+        {
+          userIds: audience,
+          channel: "projects:changed",
+          payload: { projectId: project.id },
+        },
+        {
+          userIds: audience,
+          channel: "tasks:changed",
+          payload: { taskId: created.task.id, projectId: project.id },
+        },
+      ]),
+    );
+
+    const inOther = store.tasks.createTask({
+      projectId: project.id,
+      title: "Moves away",
+      milestoneId: launch.id,
+    });
+
+    const moved = await owner.callParsed(
+      "moveTaskToProject",
+      { taskId: inOther.id, projectId: other.id },
+      { schema: tasksRpcContract.moveTaskToProject.output },
+    );
+
+    expect(moved).toMatchObject({ ok: true, task: { milestone: null } });
+  });
+
   it("resolves task keys case-insensitively and degrades bad keys to null", async () => {
     const { harness, store } = createApiHost();
 

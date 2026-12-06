@@ -622,3 +622,211 @@ describe("batched Work ledger reads from SQLite", () => {
     expect(JSON.stringify(result)).not.toContain("Private fetched title");
   });
 });
+
+describe("Work ledger milestones", () => {
+  function addMilestone(
+    seed: Seed,
+    name: string,
+    options: { projectId?: string; targetDate?: string | null } = {},
+  ) {
+    return seed.store.tasks.createMilestone({
+      projectId: options.projectId ?? seed.project.id,
+      name,
+      targetDate: options.targetDate ?? null,
+    });
+  }
+
+  it("carries the milestone on every Work item, in the ledger and in detail", () => {
+    const seed = setup();
+    const beta = addMilestone(seed, "Beta");
+    const inBeta = addTask(seed, { milestoneId: beta.id });
+    const plain = addTask(seed);
+    const byId = new Map(ledger(seed).items.map((item) => [item.id, item]));
+
+    expect(byId.get(inBeta.id)?.milestone).toEqual({
+      id: beta.id,
+      name: "Beta",
+    });
+    expect(byId.get(plain.id)?.milestone).toBeNull();
+    expect(detail(seed, inBeta.key)?.milestone).toEqual({
+      id: beta.id,
+      name: "Beta",
+    });
+    expect(detail(seed, plain.key)?.milestone).toBeNull();
+  });
+
+  it("scopes the item list to one milestone and keeps the 500-item cap inside that scope", () => {
+    const seed = setup();
+    const beta = addMilestone(seed, "Beta");
+    const launch = addMilestone(seed, "Launch");
+    const inBeta = addTask(seed, { milestoneId: beta.id });
+    addTask(seed, { milestoneId: launch.id });
+    addTask(seed);
+
+    expect(
+      ledger(seed, { milestoneId: beta.id }).items.map((item) => item.id),
+    ).toEqual([inBeta.id]);
+    expect(ledger(seed, { milestoneId: null }).items).toHaveLength(3);
+    expect(ledger(seed).items).toHaveLength(3);
+    expect(ledger(seed, { milestoneId: "missing" }).items).toEqual([]);
+
+    for (let index = 0; index < 500; index++)
+      addTask(seed, { milestoneId: launch.id });
+
+    const scoped = ledger(seed, { milestoneId: launch.id });
+    expect(scoped.truncated).toBe(true);
+    expect(scoped.items).toHaveLength(500);
+    expect(ledger(seed, { milestoneId: beta.id })).toMatchObject({
+      truncated: false,
+      total: 1,
+    });
+  });
+
+  it("counts a milestone's Merged and Live items as done with the stage rules, outside the list window", () => {
+    const seed = setup();
+    seed.store.work.setDeploySource(
+      seed.project.id,
+      { repo: REPO, environment: "production" },
+      OWNER.userId,
+      NOW.toISOString(),
+    );
+
+    const later = addMilestone(seed, "Later", { targetDate: "2027-03-01" });
+    const beta = addMilestone(seed, "Beta", { targetDate: "2026-12-31" });
+    const empty = addMilestone(seed, "Empty");
+
+    const age = (task: Task, days: number) =>
+      seed.db
+        .prepare("UPDATE tasks SET status_changed_at = ? WHERE id = ?")
+        .run(daysAgo(days), task.id);
+
+    const inMilestone = (overrides: Partial<CreateTaskInput> = {}) =>
+      addTask(seed, { milestoneId: beta.id, ...overrides });
+
+    inMilestone({ status: "backlog" });
+    inMilestone({ status: "in_progress" });
+    inMilestone({ status: "in_review" });
+    inMilestone({ status: "canceled" });
+    age(inMilestone({ status: "done", statusSource: "manual" }), 10);
+
+    const mergedByEvidence = inMilestone({
+      status: "todo",
+      statusSource: "derived",
+    });
+
+    addPullRequest(seed, mergedByEvidence, {
+      snapshot: {
+        state: "merged",
+        mergeCommitSha: "sha",
+        mergedAt: daysAgo(30),
+      },
+    });
+
+    const liveLongAgo = inMilestone({
+      status: "done",
+      statusSource: "derived",
+    });
+
+    const livePr = addPullRequest(seed, liveLongAgo, {
+      at: daysAgo(40),
+      snapshot: {
+        state: "merged",
+        mergeCommitSha: "live-sha",
+        mergedAt: daysAgo(40),
+      },
+    });
+
+    addDeployment(seed, livePr, daysAgo(35));
+    age(liveLongAgo, 35);
+
+    const unapproved = inMilestone({ status: "todo", statusSource: "derived" });
+    addPullRequest(seed, unapproved, {
+      repo: "example/private",
+      approved: false,
+      snapshot: { state: "merged", mergedAt: daysAgo(1) },
+    });
+
+    inMilestone({ status: "done", statusSource: "manual" });
+    addTask(seed, { milestoneId: later.id, status: "in_progress" });
+
+    expect(
+      ledger(seed, { milestoneId: beta.id })
+        .items.map((item) => item.stage)
+        .sort(),
+    ).toEqual(["in_progress", "in_review", "merged"]);
+
+    const milestones = (appProjectId: string | null = null) =>
+      summary(seed, "everyone", appProjectId).projects.find(
+        (project) => project.projectId === seed.project.id,
+      )?.milestones;
+
+    expect(milestones()).toEqual([
+      {
+        id: later.id,
+        name: "Later",
+        targetDate: "2027-03-01",
+        total: 1,
+        done: 0,
+      },
+      {
+        id: beta.id,
+        name: "Beta",
+        targetDate: "2026-12-31",
+        total: 8,
+        done: 4,
+      },
+      { id: empty.id, name: "Empty", targetDate: null, total: 0, done: 0 },
+    ]);
+    expect(milestones("proj_one")).toHaveLength(3);
+    expect(milestones("proj_two")).toBeUndefined();
+    expect(
+      summary(seed, "me").projects.find(
+        (project) => project.projectId === seed.project.id,
+      )?.milestones,
+    ).toEqual(milestones());
+    expect(
+      summary(seed).projects.find(
+        (project) => project.projectId === seed.otherProject.id,
+      )?.milestones,
+    ).toEqual([]);
+  });
+
+  it("reads milestone progress in the same bounded number of statements as the rest of the summary", () => {
+    const seed = setup();
+    const beta = addMilestone(seed, "Beta");
+
+    const populateMilestone = (count: number) => {
+      for (let index = 0; index < count; index++) {
+        const task = addTask(seed, {
+          milestoneId: beta.id,
+          statusSource: "derived",
+        });
+
+        addThread(seed, task);
+        addPullRequest(seed, task, {
+          at: daysAgo(30),
+          snapshot: {
+            state: "merged",
+            mergeCommitSha: `m-${index}`,
+            mergedAt: daysAgo(30),
+          },
+        });
+      }
+    };
+
+    populateMilestone(3);
+    const small = measured(seed, () => summary(seed));
+    populateMilestone(117);
+    const large = measured(seed, () => summary(seed));
+
+    expect(
+      large.result.projects.find(
+        (project) => project.projectId === seed.project.id,
+      )?.milestones,
+    ).toEqual([
+      expect.objectContaining({ id: beta.id, total: 120, done: 120 }),
+    ]);
+    expect(large.statements).toBe(small.statements);
+    expect(large.statements).toBeLessThanOrEqual(6);
+  });
+});

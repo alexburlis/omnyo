@@ -15,7 +15,7 @@ For task dispatch and execution presets, read
 ## Link your chat to Work
 
 - Call `work_get_item` with `taskKey` to read the item, its owner and stage,
-  recent comments, and pull requests.
+  milestone, recent comments, and pull requests.
 - Call `work_link_chat` with `taskKey` when this chat starts work on the item.
   Call it again with `branch` or `pullRequestUrl` when those exist. Repeated
   calls update the same link.
@@ -30,7 +30,7 @@ For task dispatch and execution presets, read
    omnyo tasks show ABC-12
    ```
 
-   The detail includes the description, status, priority, labels, subtasks,
+   The detail includes the description, status, priority, labels, milestone, subtasks,
    comments, attachments, attached worker threads, and the GitHub pull
    requests those threads produced (from environment metadata, with state
    open/draft/merged/closed). Use
@@ -84,6 +84,11 @@ For task dispatch and execution presets, read
    either a task key or ID for the parent. Promote a subtask to the top level
    with `omnyo tasks update ABC-12 --no-parent`; the two parent flags cannot be
    combined.
+
+   Set a task's milestone with `omnyo tasks update ABC-12 --milestone "Beta"`,
+   using the milestone's exact name or id from the task's own project. Clear it
+   with `--milestone none`. `omnyo tasks milestone list --project ABC` shows a
+   project's milestones; only the workspace owner can create or change them.
 
    Move a task and its sub-tasks to another tracker project with
    `omnyo tasks move ABC-12 --project XYZ`. The task gets a new key in that

@@ -17,6 +17,7 @@ function item(overrides: Partial<WorkItem> = {}): WorkItem {
     projectName: "Omnyo",
     projectPrefix: "OMN",
     projectColor: "blue",
+    milestone: null,
     priority: "high",
     status: "in_review",
     statusSource: "derived",

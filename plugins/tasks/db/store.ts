@@ -21,6 +21,7 @@ import type {
   CreateCommentInput,
   CreateFolderInput,
   CreateLabelInput,
+  CreateMilestoneInput,
   CreatePresetInput,
   CreateProjectInput,
   CreateTaskInput,
@@ -29,10 +30,12 @@ import type {
   Label,
   ListTasksFilters,
   ListTasksPage,
+  Milestone,
   MoveTaskToProjectResult,
   Preset,
   PresetEnvironmentKind,
   Project,
+  ReorderMilestoneInput,
   Task,
   TaskLabel,
   TaskThread,
@@ -41,6 +44,7 @@ import type {
   UpdateCommentInput,
   UpdateFolderInput,
   UpdateLabelInput,
+  UpdateMilestoneInput,
   UpdatePresetInput,
   UpdateProjectInput,
   UpdateTaskInput,
@@ -91,6 +95,8 @@ interface TaskRow {
   priority: Task["priority"];
   due_date: string | null;
   parent_task_id: string | null;
+  milestone_id: string | null;
+  milestone_name: string | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -120,6 +126,17 @@ interface LabelRow {
 interface TaskLabelRow {
   task_id: string;
   label_id: string;
+}
+
+interface MilestoneRow {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  target_date: string | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
 }
 
 interface CommentRow {
@@ -302,23 +319,27 @@ function validatePrefix(prefix: string): string {
   return prefix;
 }
 
-function validateDueDate(dueDate: string | null): string | null {
-  if (dueDate === null) return null;
+function validateIsoDate(value: string | null, field: string): string | null {
+  if (value === null) return null;
 
-  if (!ISO_DATE_PATTERN.test(dueDate)) {
-    throw new Error("dueDate must be an ISO date in YYYY-MM-DD format");
+  if (!ISO_DATE_PATTERN.test(value)) {
+    throw new Error(`${field} must be an ISO date in YYYY-MM-DD format`);
   }
 
-  const parsed = new Date(`${dueDate}T00:00:00.000Z`);
+  const parsed = new Date(`${value}T00:00:00.000Z`);
 
   if (
     Number.isNaN(parsed.valueOf()) ||
-    parsed.toISOString().slice(0, 10) !== dueDate
+    parsed.toISOString().slice(0, 10) !== value
   ) {
-    throw new Error("dueDate must be a valid calendar date");
+    throw new Error(`${field} must be a valid calendar date`);
   }
 
-  return dueDate;
+  return value;
+}
+
+function validateDueDate(dueDate: string | null): string | null {
+  return validateIsoDate(dueDate, "dueDate");
 }
 
 function validateLinkedAppProjectId(id: string | null): string | null {
@@ -396,6 +417,23 @@ function taskFromRow(row: TaskRow): Task {
     priority: row.priority,
     dueDate: row.due_date,
     parentTaskId: row.parent_task_id,
+    milestone:
+      row.milestone_id === null || row.milestone_name === null
+        ? null
+        : { id: row.milestone_id, name: row.milestone_name },
+    position: row.position,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function milestoneFromRow(row: MilestoneRow): Milestone {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    description: row.description,
+    targetDate: row.target_date,
     position: row.position,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -537,9 +575,10 @@ export function createTasksStore(
   );
 
   const taskSelect = `
-    SELECT t.*, p.prefix AS project_prefix
+    SELECT t.*, p.prefix AS project_prefix, m.name AS milestone_name
     FROM tasks t
     JOIN projects p ON p.id = t.project_id
+    LEFT JOIN milestones m ON m.id = t.milestone_id
   `;
 
   const getTaskRow = db.prepare<[string], TaskRow>(
@@ -548,6 +587,10 @@ export function createTasksStore(
 
   const getLabelRow = db.prepare<[string], LabelRow>(
     "SELECT * FROM labels WHERE id = ?",
+  );
+
+  const getMilestoneRow = db.prepare<[string], MilestoneRow>(
+    "SELECT * FROM milestones WHERE id = ?",
   );
 
   const getCommentRow = db.prepare<[string], CommentRow>(
@@ -862,6 +905,18 @@ export function createTasksStore(
     }
   }
 
+  function validateTaskMilestone(
+    projectId: string,
+    milestoneId: string | null,
+  ): void {
+    if (milestoneId === null) return;
+    const milestone = requireMilestone(milestoneId);
+
+    if (milestone.projectId !== projectId) {
+      throw new Error("A task can only use milestones from its own project");
+    }
+  }
+
   const createTaskTransaction = db.transaction(
     (input: CreateTaskInput): Task => {
       const project = requireProject(input.projectId);
@@ -869,6 +924,8 @@ export function createTasksStore(
       const status = input.status ?? "backlog";
       const parentTaskId = input.parentTaskId ?? null;
       validateTaskParent(project.id, parentTaskId, id);
+      const milestoneId = input.milestoneId ?? null;
+      validateTaskMilestone(project.id, milestoneId);
 
       const position =
         db
@@ -916,14 +973,16 @@ export function createTasksStore(
           string,
           Task["statusSource"],
           string,
+          string | null,
         ]
       >(
         `
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
         parent_task_id, position, created_at, updated_at,
-        owner_user_id, creator_user_id, status_source, status_changed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        owner_user_id, creator_user_id, status_source, status_changed_at,
+        milestone_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       ).run(
         id,
@@ -942,6 +1001,7 @@ export function createTasksStore(
         input.creatorUserId ?? "local-owner",
         input.statusSource ?? "derived",
         createdAt,
+        milestoneId,
       );
 
       return requireTask(id);
@@ -1123,6 +1183,7 @@ export function createTasksStore(
               SELECT
                 t.*,
                 p.prefix AS project_prefix,
+                m.name AS milestone_name,
                 CASE t.priority
                   WHEN 'urgent' THEN 0
                   WHEN 'high' THEN 1
@@ -1139,6 +1200,7 @@ export function createTasksStore(
                 t.id AS cursor_id
               FROM tasks t
               JOIN projects p ON p.id = t.project_id
+              LEFT JOIN milestones m ON m.id = t.milestone_id
               ${filteredWhere}
             )
             SELECT *
@@ -1228,6 +1290,13 @@ export function createTasksStore(
 
       validateTaskParent(current.projectId, parentTaskId, id);
 
+      const milestoneId =
+        input.milestoneId === undefined
+          ? (current.milestone?.id ?? null)
+          : input.milestoneId;
+
+      validateTaskMilestone(current.projectId, milestoneId);
+
       let position = current.position;
 
       if (status !== current.status) {
@@ -1257,6 +1326,7 @@ export function createTasksStore(
           string | null,
           Task["statusSource"],
           string | null,
+          string | null,
           string,
         ]
       >(
@@ -1264,7 +1334,8 @@ export function createTasksStore(
         UPDATE tasks SET
           title = ?, description = ?, status = ?, priority = ?, due_date = ?,
           parent_task_id = ?, position = ?, updated_at = ?,
-          owner_user_id = ?, status_source = ?, status_changed_at = ?
+          owner_user_id = ?, status_source = ?, status_changed_at = ?,
+          milestone_id = ?
         WHERE id = ?
       `,
       ).run(
@@ -1285,6 +1356,7 @@ export function createTasksStore(
           : input.ownerUserId,
         input.statusSource ?? current.statusSource,
         status === current.status ? current.statusChangedAt : timestamp,
+        milestoneId,
         id,
       );
 
@@ -1352,7 +1424,7 @@ export function createTasksStore(
         `
         UPDATE tasks
         SET project_id = ?, number = ?, position = ?, parent_task_id = ?,
-          updated_at = ?
+          milestone_id = NULL, updated_at = ?
         WHERE id = ?
       `,
       );
@@ -1647,6 +1719,236 @@ export function createTasksStore(
       )
       .all(taskId)
       .map(labelFromRow);
+  }
+
+  function getMilestone(id: string): Milestone | undefined {
+    const row = getMilestoneRow.get(id);
+
+    return row ? milestoneFromRow(row) : undefined;
+  }
+
+  function requireMilestone(id: string): Milestone {
+    const milestone = getMilestone(id);
+
+    if (!milestone) throw new Error(`Milestone not found: ${id}`);
+
+    return milestone;
+  }
+
+  const milestoneNameTaken = db.prepare<
+    [string, string, string],
+    { id: string }
+  >("SELECT id FROM milestones WHERE project_id = ? AND name = ? AND id <> ?");
+
+  function requireMilestoneName(
+    projectId: string,
+    name: string,
+    ownId: string,
+  ): string {
+    const trimmed = requireNonEmpty(name, "Milestone name");
+
+    if (milestoneNameTaken.get(projectId, trimmed, ownId)) {
+      throw new Error(
+        `A milestone named ${trimmed} already exists in this project`,
+      );
+    }
+
+    return trimmed;
+  }
+
+  function createMilestone(input: CreateMilestoneInput): Milestone {
+    const id = createUlid();
+    requireProject(input.projectId);
+    const name = requireMilestoneName(input.projectId, input.name, id);
+    const targetDate = validateIsoDate(input.targetDate ?? null, "targetDate");
+    const timestamp = nowIso();
+
+    const position =
+      db
+        .prepare<[string], { position: number }>(
+          `
+          SELECT COALESCE(MAX(position), 0) + ${POSITION_STEP} AS position
+          FROM milestones WHERE project_id = ?
+        `,
+        )
+        .get(input.projectId)?.position ?? POSITION_STEP;
+
+    db.prepare<
+      [string, string, string, string, string | null, number, string, string]
+    >(
+      `
+      INSERT INTO milestones (
+        id, project_id, name, description, target_date, position,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+    ).run(
+      id,
+      input.projectId,
+      name,
+      input.description ?? "",
+      targetDate,
+      position,
+      timestamp,
+      timestamp,
+    );
+
+    return requireMilestone(id);
+  }
+
+  function listMilestones(projectId: string): Milestone[] {
+    return db
+      .prepare<[string], MilestoneRow>(
+        "SELECT * FROM milestones WHERE project_id = ? ORDER BY position, id",
+      )
+      .all(projectId)
+      .map(milestoneFromRow);
+  }
+
+  function updateMilestone(id: string, input: UpdateMilestoneInput): Milestone {
+    const current = requireMilestone(id);
+
+    db.prepare<[string, string, string | null, string, string]>(
+      `
+      UPDATE milestones
+      SET name = ?, description = ?, target_date = ?, updated_at = ?
+      WHERE id = ?
+    `,
+    ).run(
+      input.name === undefined
+        ? current.name
+        : requireMilestoneName(current.projectId, input.name, id),
+      input.description ?? current.description,
+      input.targetDate === undefined
+        ? current.targetDate
+        : validateIsoDate(input.targetDate, "targetDate"),
+      nowIso(),
+      id,
+    );
+
+    return requireMilestone(id);
+  }
+
+  const reorderMilestoneTransaction = db.transaction(
+    (id: string, input: ReorderMilestoneInput): Milestone => {
+      const milestone = requireMilestone(id);
+
+      if (input.beforeMilestoneId === id || input.afterMilestoneId === id) {
+        throw new Error("A milestone cannot be its own reorder neighbor");
+      }
+
+      const readOthers = () =>
+        db
+          .prepare<[string, string], MilestoneRow>(
+            `
+            SELECT * FROM milestones
+            WHERE project_id = ? AND id <> ?
+            ORDER BY position, id
+          `,
+          )
+          .all(milestone.projectId, id);
+
+      const resolve = () => {
+        const others = readOthers();
+
+        const neighbor = (neighborId: string | null | undefined) => {
+          if (neighborId == null) return -1;
+          const index = others.findIndex((other) => other.id === neighborId);
+
+          if (index === -1) {
+            throw new Error(
+              "Reorder neighbors must be milestones of the same project",
+            );
+          }
+
+          return index;
+        };
+
+        const beforeIndex = neighbor(input.beforeMilestoneId);
+        const afterIndex = neighbor(input.afterMilestoneId);
+
+        if (
+          beforeIndex !== -1 &&
+          afterIndex !== -1 &&
+          beforeIndex >= afterIndex
+        ) {
+          throw new Error(
+            "The before neighbor must sort before the after neighbor",
+          );
+        }
+
+        const previousIndex =
+          beforeIndex !== -1
+            ? beforeIndex
+            : afterIndex !== -1
+              ? afterIndex - 1
+              : others.length - 1;
+
+        const nextIndex =
+          afterIndex !== -1
+            ? afterIndex
+            : beforeIndex !== -1
+              ? beforeIndex + 1
+              : others.length;
+
+        return {
+          others,
+          previous: others[previousIndex]?.position ?? null,
+          next: others[nextIndex]?.position ?? null,
+        };
+      };
+
+      let { others, previous, next } = resolve();
+
+      if (next !== null && next - (previous ?? 0) <= MIN_POSITION_GAP) {
+        const update = db.prepare<[number, string]>(
+          "UPDATE milestones SET position = ? WHERE id = ?",
+        );
+
+        others.forEach((other, index) =>
+          update.run((index + 1) * POSITION_STEP, other.id),
+        );
+        ({ others, previous, next } = resolve());
+      }
+
+      const position =
+        previous !== null && next !== null
+          ? (previous + next) / 2
+          : previous !== null
+            ? previous + POSITION_STEP
+            : next !== null
+              ? next / 2
+              : POSITION_STEP;
+
+      db.prepare<[number, string, string]>(
+        "UPDATE milestones SET position = ?, updated_at = ? WHERE id = ?",
+      ).run(position, nowIso(), id);
+
+      return requireMilestone(id);
+    },
+  );
+
+  function reorderMilestone(
+    id: string,
+    input: ReorderMilestoneInput,
+  ): Milestone {
+    return reorderMilestoneTransaction(id, input);
+  }
+
+  function deleteMilestone(id: string): boolean {
+    return (
+      db.prepare<[string]>("DELETE FROM milestones WHERE id = ?").run(id)
+        .changes > 0
+    );
+  }
+
+  function listTaskIdsForMilestone(milestoneId: string): string[] {
+    return db
+      .prepare<[string], { id: string }>(
+        "SELECT id FROM tasks WHERE milestone_id = ? ORDER BY id",
+      )
+      .all(milestoneId)
+      .map((row) => row.id);
   }
 
   function getComment(id: string): Comment | undefined {
@@ -2266,6 +2568,13 @@ export function createTasksStore(
     removeTaskLabel,
     listTaskLabels,
     listLabelsForTask,
+    createMilestone,
+    getMilestone,
+    listMilestones,
+    updateMilestone,
+    reorderMilestone,
+    deleteMilestone,
+    listTaskIdsForMilestone,
     createComment,
     getComment,
     listComments,
