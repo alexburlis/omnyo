@@ -160,6 +160,16 @@ describe("publisher isolation", () => {
       expect(env[key]).toBeUndefined();
     expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
   });
+  it("appends Homebrew and local bin directories to macOS PATH without shadowing system paths or duplicating", () => {
+    vi.stubEnv("PATH", "/usr/bin:/bin:/opt/homebrew/bin");
+    expect(childEnvironment("darwin").PATH).toBe("/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin");
+
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    expect(childEnvironment("darwin").PATH).toBe("/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin");
+
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    expect(childEnvironment("linux").PATH).toBe("/usr/bin:/bin");
+  });
   it("requires strictly positive checks", () => {
     expect(hasPositiveCheckRollup([])).toBe(false);
     expect(hasPositiveCheckRollup([{ status: "COMPLETED", conclusion: "NEUTRAL" }])).toBe(false);

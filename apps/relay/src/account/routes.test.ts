@@ -786,6 +786,22 @@ describe("account app: rate limits use the derived client IP", () => {
       expect(limited.headers.get("cache-control")).toBe("no-store");
     }
   });
+
+  it("allows multi-repo GitHub App bursts past the 60/min apex cap", async () => {
+    expect(ACCOUNT_RATE_LIMITS.githubAppApiPerIp.limit).toBe(300);
+
+    const client = browser("203.0.113.99");
+
+    for (
+      let attempt = 0;
+      attempt < ACCOUNT_RATE_LIMITS.credentialedApiPerIp.limit + 15;
+      attempt += 1
+    ) {
+      const response = await send(client, "/api/v1/github-app/status");
+
+      expect(response.status, `github-app/status #${attempt}`).not.toBe(429);
+    }
+  });
 });
 
 it("requires the owning server credential to list paired devices", async () => {
