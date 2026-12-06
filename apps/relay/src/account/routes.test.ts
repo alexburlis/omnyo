@@ -503,6 +503,20 @@ describe("account app: same-origin and framing", () => {
     );
   });
 
+  it("preserves same-origin Referrer-Policy on GitHub App install and no-referrer on status", async () => {
+    const install = await send(
+      browser(),
+      "/api/v1/github-app/install?serverId=test&repositories=owner/repo",
+    );
+
+    expect(install.status).toBe(303);
+    expect(install.headers.get("referrer-policy")).toBe("same-origin");
+
+    const status = await send(browser(), "/api/v1/github-app/status");
+    expect(status.status).toBe(401);
+    expect(status.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
   it("does not accept bearer credentials on the cookie-only servers route", async () => {
     const response = await send(browser(), "/api/connect/servers", {
       headers: { authorization: "Bearer bbcred_nothing" },

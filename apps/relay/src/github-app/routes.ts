@@ -101,7 +101,11 @@ export function createGitHubAppRoutes(input: {
   app.use(`${BASE}/*`, async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
-    c.header("referrer-policy", "no-referrer");
+    // INVARIANT: Same-origin form POSTs from /install need a non-null Origin header.
+    c.header(
+      "referrer-policy",
+      c.req.path === `${BASE}/install` ? "same-origin" : "no-referrer",
+    );
     c.header("x-robots-tag", "noindex, nofollow");
   });
   app.onError((error, c) =>
