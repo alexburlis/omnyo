@@ -454,6 +454,12 @@ export function WorkPage({
     detailRestoreRef.current = null;
   };
 
+  // INVARIANT: once the reader moves the board or list themselves, a position still waiting for a read to finish is dropped. It can then neither pull the view away when the read finishes nor be saved in place of where the reader is.
+  const stopRestore = () => {
+    restoreRef.current = null;
+    searchAwaitedRef.current = null;
+  };
+
   const totalCount = groupLanes(stages, allItems).reduce(
     (sum, lane) => sum + lane.items.length,
     0,
@@ -771,6 +777,10 @@ export function WorkPage({
         "flex min-h-0 min-w-0 flex-1 flex-col",
         boardHidden && "hidden",
       )}
+      onWheelCapture={stopRestore}
+      onTouchMoveCapture={stopRestore}
+      onPointerDownCapture={stopRestore}
+      onKeyDownCapture={stopRestore}
     >
       <WorkRail
         lanes={lanes}

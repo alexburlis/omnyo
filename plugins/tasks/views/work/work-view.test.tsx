@@ -1375,6 +1375,101 @@ describe("Work header and lanes", () => {
     expect(scroller.scrollTop).toBe(900);
   });
 
+  /** A pane from 640 to 1040 px wide shows an open item in place of the board or list. */
+  function mediumPane() {
+    return vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        width: 700,
+        height: 600,
+        top: 0,
+        left: 0,
+        right: 700,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+  }
+
+  it("keeps the board offset when an item covers the board, which then reports the top", async () => {
+    const pane = mediumPane();
+
+    try {
+      const { slot } = setup({ subPath: "work/all" });
+
+      await ready(slot);
+
+      const scroller = slot
+        .getByRole("region", { name: "In progress" })
+        .querySelector<HTMLElement>(":scope > .overflow-y-auto");
+
+      if (!scroller) throw new Error("Missing In progress lane scroller");
+
+      scroller.scrollTop = 900;
+      fireEvent.scroll(scroller);
+      fireEvent.click(slipNamed(slot, "ATL-311"));
+      await followNavigation(slot);
+      await slot.findByRole("button", { name: "Close" });
+
+      scroller.scrollTop = 0;
+      fireEvent.scroll(scroller);
+
+      vi.spyOn(window.history, "back").mockImplementation(() => {
+        slot.lifecycle.rerender(<RouteHarness subPath="work/all" />);
+      });
+      fireEvent.click(slot.getByRole("button", { name: "Close" }));
+      await settle();
+
+      await waitFor(() =>
+        expect(
+          slot.container.querySelector("[data-work-inspector]"),
+        ).toBeNull(),
+      );
+      expect(scroller.scrollTop).toBe(900);
+    } finally {
+      pane.mockRestore();
+    }
+  });
+
+  it("keeps the list offset when an item covers the list, which then reports the top", async () => {
+    const pane = mediumPane();
+
+    try {
+      const { slot } = setup({ subPath: "work/all?layout=list" });
+
+      await ready(slot);
+
+      const list =
+        slot.container.querySelector<HTMLElement>("[data-work-list]");
+
+      if (!list) throw new Error("Missing list");
+      list.scrollTop = 300;
+      fireEvent.scroll(list);
+
+      await act(async () => {
+        slot.lifecycle.rerender(
+          <RouteHarness subPath="work/all?layout=list&item=ATL-311" />,
+        );
+      });
+      await slot.findByRole("button", { name: "Close" });
+
+      list.scrollTop = 0;
+      fireEvent.scroll(list);
+
+      await act(async () => {
+        slot.lifecycle.rerender(
+          <RouteHarness subPath="work/all?layout=list" />,
+        );
+      });
+      await settle();
+
+      expect(list.scrollTop).toBe(300);
+    } finally {
+      pane.mockRestore();
+    }
+  });
+
   it("reaches a saved item panel offset once the panel has grown tall enough", async () => {
     let limit = 100;
     let top = 0;

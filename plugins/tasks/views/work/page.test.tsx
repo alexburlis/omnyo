@@ -14,7 +14,7 @@ import type { WorkLedger } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
 import { EMPTY_FILTERS, slipEvidence, type PaneMode } from "./model";
-import { WorkPage } from "./page";
+import { WorkPage, type WorkViewSnapshot, type WorkViewState } from "./page";
 import {
   defaultWorkViewPreference,
   type WorkViewPreference,
@@ -494,5 +494,233 @@ describe("Work page shortcuts", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("searchbox", { name: "Find work" }),
     );
+  });
+});
+
+/** One history entry of a session: the route it shows and the position slot bound to it. */
+interface Visit {
+  route: WorkRoute;
+  slot: WorkViewState;
+}
+
+/** Position slots as the host hands them out: one object per history entry, each reading and writing only its own entry. */
+function entrySlots() {
+  const saved = new Map<number, WorkViewSnapshot>();
+  let entries = 0;
+
+  const slot = (): WorkViewState => {
+    const entry = entries;
+    entries += 1;
+
+    return {
+      read: () => saved.get(entry) ?? null,
+      readEntry: () => saved.get(entry) ?? null,
+      write: (value) => {
+        saved.set(entry, value);
+      },
+    };
+  };
+
+  return { saved, slot };
+}
+
+/** Work inside a history: a route change by the reader pushes an entry, and `history.back` returns to the one before. */
+function HistoryHarness({
+  mode,
+  route,
+  slots,
+  history,
+}: {
+  mode: PaneMode;
+  route: WorkRoute;
+  slots: ReturnType<typeof entrySlots>;
+  history: { back: () => void };
+}) {
+  const [visits, setVisits] = useState<readonly Visit[]>(() => [
+    { route, slot: slots.slot() },
+  ]);
+
+  const [index, setIndex] = useState(0);
+  const visit = visits[index]!;
+
+  history.back = () => setIndex((current) => Math.max(0, current - 1));
+
+  return (
+    <TooltipProvider>
+      <WorkPage
+        route={visit.route}
+        onRouteChange={(next) => {
+          setVisits([
+            ...visits.slice(0, index + 1),
+            { route: next, slot: slots.slot() },
+          ]);
+          setIndex(index + 1);
+        }}
+        viewState={visit.slot}
+        session={WORK_SESSION}
+        display={{
+          preference: defaultWorkViewPreference(route.view),
+          change: noop,
+          reset: noop,
+        }}
+        milestones={STORY_MILESTONES}
+        ledger={{ data: LEDGER, error: null, refresh: noop }}
+        scopeProject={null}
+        now={STORY_NOW}
+        initialSearch=""
+        modeOverride={mode}
+        actions={{
+          onOpenTaskPage: noop,
+          onMove: noop,
+          onFollowEvidence: noop,
+          onNewItem: noop,
+          onConnectDeploySource: noop,
+          onOpenDeploySource: noop,
+        }}
+        renderInspector={(close) => (
+          <button type="button" onClick={close}>
+            Close inspector
+          </button>
+        )}
+      />
+    </TooltipProvider>
+  );
+}
+
+describe("Work page positions across history entries", () => {
+  it("lets the reader's own scrolling win over a position still waiting for a read to finish", () => {
+    const slots = entrySlots();
+    const slot = slots.slot();
+
+    slot.write({
+      version: 1,
+      search: "",
+      left: 0,
+      tops: { list: 40 },
+      stage: null,
+      shown: {},
+      detail: 0,
+    });
+
+    const page = (isLoading: boolean) => (
+      <TooltipProvider>
+        <WorkPage
+          route={{ ...ROUTE, layout: "list" }}
+          onRouteChange={noop}
+          viewState={slot}
+          session={WORK_SESSION}
+          display={{
+            preference: defaultWorkViewPreference(ROUTE.view),
+            change: noop,
+            reset: noop,
+          }}
+          milestones={STORY_MILESTONES}
+          ledger={{ data: LEDGER, error: null, refresh: noop, isLoading }}
+          scopeProject={null}
+          now={STORY_NOW}
+          initialSearch=""
+          modeOverride="wide"
+          actions={{
+            onOpenTaskPage: noop,
+            onMove: noop,
+            onFollowEvidence: noop,
+            onNewItem: noop,
+            onConnectDeploySource: noop,
+            onOpenDeploySource: noop,
+          }}
+          renderInspector={() => null}
+        />
+      </TooltipProvider>
+    );
+
+    const view = render(page(true));
+    const list = view.container.querySelector<HTMLElement>("[data-work-list]");
+
+    if (!list) throw new Error("Missing list");
+    expect(list.scrollTop).toBe(0);
+
+    fireEvent.wheel(list);
+    list.scrollTop = 300;
+    fireEvent.scroll(list);
+    view.rerender(page(false));
+
+    expect(list.scrollTop).toBe(300);
+
+    view.unmount();
+
+    expect(slots.saved.get(0)?.tops).toEqual({ list: 300 });
+  });
+
+  it("saves the list offset the reader last scrolled to when an item covers the list, and Back returns to it", () => {
+    const slots = entrySlots();
+    const history = { back: noop };
+
+    const view = render(
+      <HistoryHarness
+        mode="medium"
+        route={{ ...ROUTE, layout: "list" }}
+        slots={slots}
+        history={history}
+      />,
+    );
+
+    const list = view.container.querySelector<HTMLElement>("[data-work-list]");
+
+    if (!list) throw new Error("Missing list");
+    list.scrollTop = 300;
+    fireEvent.scroll(list);
+
+    const row = list.querySelector<HTMLElement>("[data-work-entry]");
+
+    if (!row) throw new Error("Missing list row");
+    fireEvent.click(row);
+    screen.getByRole("button", { name: "Close inspector" });
+
+    expect(slots.saved.get(0)?.tops).toEqual({ list: 300 });
+
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    act(() => history.back());
+
+    expect(
+      screen.queryByRole("button", { name: "Close inspector" }),
+    ).toBeNull();
+    expect(list.scrollTop).toBe(300);
+  });
+
+  it("saves the lane offset the reader last scrolled to when an item opens beside the board, and Back returns to it", () => {
+    const slots = entrySlots();
+    const history = { back: noop };
+
+    render(
+      <HistoryHarness
+        mode="wide"
+        route={ROUTE}
+        slots={slots}
+        history={history}
+      />,
+    );
+
+    const lane = screen.getByRole("region", { name: "In progress" });
+
+    const scroller = lane.querySelector<HTMLElement>(
+      ":scope > .overflow-y-auto",
+    );
+
+    const slip = lane.querySelector<HTMLElement>("[data-work-slip]");
+
+    if (!scroller || !slip) throw new Error("Missing In progress lane");
+    scroller.scrollTop = 640;
+    fireEvent.scroll(scroller);
+    fireEvent.click(slip);
+    screen.getByRole("button", { name: "Close inspector" });
+
+    expect(slots.saved.get(0)?.tops).toMatchObject({ in_progress: 640 });
+
+    scroller.scrollTop = 910;
+    fireEvent.scroll(scroller);
+    act(() => history.back());
+
+    expect(scroller.scrollTop).toBe(640);
   });
 });

@@ -1,12 +1,11 @@
 import {
-  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
-  type Ref,
+  type RefObject,
 } from "react";
 import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
 import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
@@ -46,6 +45,7 @@ import {
   useRovingFocus,
   type FocusRequest,
 } from "./roving";
+import { useAttachedHandle } from "./scroll-handle";
 import { MilestoneMark, ProjectMark, SlipDot, WorkOwnerMark } from "./slip";
 
 /** The list's saved-scroll key. */
@@ -69,7 +69,7 @@ export interface WorkListProps {
   onActivate: (item: WorkItem, taskPage: boolean) => void;
   hidden?: boolean;
   focusRequest: FocusRequest | null;
-  handleRef?: Ref<WorkScrollHandle>;
+  handleRef?: RefObject<WorkScrollHandle | null>;
 }
 
 function WorkRow({
@@ -202,24 +202,20 @@ export function WorkList({
   const savedTop = useRef(0);
   const [menuId, setMenuId] = useState<string | null>(null);
 
-  useImperativeHandle(
-    handleRef,
-    () => ({
-      capture: () => ({
-        left: 0,
-        tops: { [LIST_SCROLL]: savedTop.current },
-        stage: null,
-        shown: {},
-      }),
-      restore: (snapshot) => {
-        savedTop.current = snapshot.tops[LIST_SCROLL] ?? 0;
-        const root = rootRef.current;
-
-        if (root && !hidden) root.scrollTop = savedTop.current;
-      },
+  useAttachedHandle(handleRef, {
+    capture: () => ({
+      left: 0,
+      tops: { [LIST_SCROLL]: savedTop.current },
+      stage: null,
+      shown: {},
     }),
-    [hidden],
-  );
+    restore: (snapshot) => {
+      savedTop.current = snapshot.tops[LIST_SCROLL] ?? 0;
+      const root = rootRef.current;
+
+      if (root && !hidden) root.scrollTop = savedTop.current;
+    },
+  });
 
   // INVARIANT: a list that was hidden loses its scroll offset, so the saved one is put back each time it is shown.
   useLayoutEffect(() => {
@@ -393,7 +389,8 @@ export function WorkList({
       onKeyDown={onKeyDown}
       onFocus={roving.onFocus}
       onScroll={(event) => {
-        savedTop.current = event.currentTarget.scrollTop;
+        // INVARIANT: a hidden list reports the top, which is not where the reader left it.
+        if (!hidden) savedTop.current = event.currentTarget.scrollTop;
       }}
       className={cn(
         "min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-4 pt-2",

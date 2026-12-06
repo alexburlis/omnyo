@@ -585,10 +585,15 @@ export function WorkHeader({
         )}
         data-work-header=""
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h1 className="shrink-0 truncate text-sm font-semibold">{title}</h1>
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
           {countLabel === null ? null : (
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            <span
+              className={cn(
+                "shrink-0 text-xs tabular-nums text-muted-foreground",
+                !compact && "hidden @[800px]:inline",
+              )}
+            >
               {countLabel}
             </span>
           )}

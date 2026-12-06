@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -8,7 +7,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
-  type Ref,
+  type RefObject,
 } from "react";
 import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -63,6 +62,7 @@ import {
   type FocusRequest,
   type RovingLane,
 } from "./roving";
+import { useAttachedHandle } from "./scroll-handle";
 import {
   WORK_DRAG_TYPE,
   WORK_LANE_CONTAINER_CLASS,
@@ -142,7 +142,7 @@ export interface WorkBoardProps {
   empty?: ReactNode;
   hidden?: boolean;
   focusRequest: FocusRequest | null;
-  handleRef?: Ref<WorkScrollHandle>;
+  handleRef?: RefObject<WorkScrollHandle | null>;
 }
 
 const moreId = (scope: string) => `more:${scope}`;
@@ -351,38 +351,33 @@ export function WorkBoard({
     // oxlint-disable-next-line react/exhaustive-deps
   }, [shown, hidden]);
 
-  useImperativeHandle(
-    handleRef,
-    () => ({
-      capture: () => ({
-        left: savedLeft.current,
-        tops: Object.fromEntries(savedTops.current),
-        stage: narrow ? narrowStage : null,
-        shown: Object.fromEntries(
-          Object.entries(shownRef.current).filter(
-            (entry): entry is [string, number] => entry[1] !== undefined,
-          ),
+  useAttachedHandle(handleRef, {
+    capture: () => ({
+      left: savedLeft.current,
+      tops: Object.fromEntries(savedTops.current),
+      stage: narrow ? narrowStage : null,
+      shown: Object.fromEntries(
+        Object.entries(shownRef.current).filter(
+          (entry): entry is [string, number] => entry[1] !== undefined,
         ),
-      }),
-      restore: (snapshot) => {
-        savedLeft.current = snapshot.left;
-        savedTops.current = new Map(Object.entries(snapshot.tops));
-        expansionPending.current = true;
-        setShown(snapshot.shown);
-
-        if (
-          narrow &&
-          snapshot.stage !== null &&
-          lanes.some((lane) => lane.stage === snapshot.stage)
-        )
-          setNarrowChoice(snapshot.stage);
-
-        if (!hidden) applyScroll();
-      },
+      ),
     }),
-    // oxlint-disable-next-line react/exhaustive-deps
-    [narrow, narrowStage, lanes, hidden],
-  );
+    restore: (snapshot) => {
+      savedLeft.current = snapshot.left;
+      savedTops.current = new Map(Object.entries(snapshot.tops));
+      expansionPending.current = true;
+      setShown(snapshot.shown);
+
+      if (
+        narrow &&
+        snapshot.stage !== null &&
+        lanes.some((lane) => lane.stage === snapshot.stage)
+      )
+        setNarrowChoice(snapshot.stage);
+
+      if (!hidden) applyScroll();
+    },
+  });
 
   /** Registers a vertical scroller and puts back the offset saved for it. */
   const scroller = (key: string) => (element: HTMLDivElement | null) => {
@@ -398,8 +393,10 @@ export function WorkBoard({
     if (top !== undefined && element.scrollTop !== top) element.scrollTop = top;
   };
 
-  const saveTop = (key: string) => (event: { currentTarget: HTMLElement }) =>
-    savedTops.current.set(key, event.currentTarget.scrollTop);
+  // INVARIANT: a hidden board reports every scroller at its start, which is not where the reader left it.
+  const saveTop = (key: string) => (event: { currentTarget: HTMLElement }) => {
+    if (!hidden) savedTops.current.set(key, event.currentTarget.scrollTop);
+  };
 
   const roving = useRovingFocus({
     rootRef,
@@ -846,6 +843,7 @@ export function WorkBoard({
           scroller(PAGE_SCROLL)(element);
         }}
         onScroll={(event) => {
+          if (hidden) return;
           savedLeft.current = event.currentTarget.scrollLeft;
           savedTops.current.set(PAGE_SCROLL, event.currentTarget.scrollTop);
 
@@ -949,6 +947,7 @@ export function WorkBoard({
       <div
         ref={lanesScrollRef}
         onScroll={(event) => {
+          if (hidden) return;
           savedLeft.current = event.currentTarget.scrollLeft;
 
           if (railScrollRef.current)
