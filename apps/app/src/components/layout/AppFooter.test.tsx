@@ -16,7 +16,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -114,7 +114,7 @@ vi.mock("@/components/sidebar/AppNavRail", async (importOriginal) => {
   };
 });
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_DURATION_MS.drawer;
+const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
 
 const limitsController: {
   current: ExperimentalSidebarFooterDisclosureController | null;

@@ -1877,15 +1877,17 @@
   --omnyo-rail-surface: var(--material-drawer-surface);
 }
 
-/* Drags and the trigger drive this layer's opacity (marked by
-   data-vaul-animate="false"), so the blur fades in and out with it. A closed,
-   idle drawer drops the filter so no full-screen blur sits over the page. */
+/* Drags and the trigger drive this layer's opacity and blur radius (marked by
+   data-vaul-animate="false"), so the page blurs progressively as the drawer
+   opens. The fallback is the open radius and matches
+   SIDEBAR_MOBILE_BACKDROP_BLUR_PX. A closed, idle drawer drops the filter so
+   no full-screen blur sits over the page. */
 [data-sidebar-mobile-backdrop]:is(
   [data-state="open"],
   [data-vaul-animate="false"]
 ) {
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(var(--omnyo-drawer-backdrop-blur, 16px));
+  backdrop-filter: blur(var(--omnyo-drawer-backdrop-blur, 16px));
 }
 
 @media (prefers-reduced-transparency: reduce) {

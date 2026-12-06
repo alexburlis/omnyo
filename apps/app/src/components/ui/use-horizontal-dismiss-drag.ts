@@ -17,16 +17,25 @@ const IGNORED_TARGET_SELECTOR =
 
 export type DragProgress = {
   progress: number;
+  /** Progress when the finger lifted; equals `progress` while tracking. */
+  fromProgress: number;
+  /** Release velocity in px/s, 0 while tracking or after a resting lift. */
+  velocityX: number;
   settling: boolean;
   settleMs: number;
   width: number;
 };
+
+/** A lift after this long without movement carries no momentum. */
+const RELEASE_MAX_IDLE_MS = 100;
 
 type Options = {
   direction: "left" | "right";
   dismissTiming: "immediate" | "settled";
   enabled: boolean;
   getWidth: () => number;
+  /** Overrides the distance-scaled settle, e.g. for a fixed-length spring. */
+  getSettleMs?: () => number;
   onClear: () => void;
   onDismiss: () => void;
   onProgress: (progress: DragProgress) => void;
@@ -45,14 +54,21 @@ export function useHorizontalDismissDrag(options: Options) {
     (progress: number, session: HorizontalSwipeSession, dismiss: boolean) => {
       const current = optionsRef.current;
 
-      const settleMs = getDragSettleMs(
-        Math.abs(progress - session.progress),
-        prefersReducedMotion(),
-        MOTION_DURATION_MS.drawer,
-      );
+      const settleMs =
+        current.getSettleMs?.() ??
+        getDragSettleMs(
+          Math.abs(progress - session.progress),
+          prefersReducedMotion(),
+          MOTION_DURATION_MS.drawer,
+        );
 
       current.onProgress({
         progress,
+        fromProgress: session.progress,
+        velocityX:
+          Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
+            ? session.velocityX
+            : 0,
         settling: true,
         settleMs,
         width: session.width,
@@ -89,6 +105,8 @@ export function useHorizontalDismissDrag(options: Options) {
     onDragMove: (session) => {
       optionsRef.current.onProgress({
         progress: session.progress,
+        fromProgress: session.progress,
+        velocityX: 0,
         settling: false,
         settleMs: 0,
         width: session.width,

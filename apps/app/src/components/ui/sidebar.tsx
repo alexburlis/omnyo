@@ -8,11 +8,11 @@ import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
-  dragSettleTransition,
-  getDragSettleMs,
   LIST_HOVER_TRANSITION,
-  MOTION_DURATION_MS,
+  MOTION_SPRING,
   prefersReducedMotion,
+  projectGestureMomentum,
+  springEasing,
 } from "@omnyo/shared-ui/motion";
 import {
   Tooltip,
@@ -52,19 +52,41 @@ const SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX = 72;
 
 const SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX = 12;
 
+/** Where the projected release point must land for the swipe to open. */
 const SIDEBAR_MOBILE_SWIPE_OPEN_RATIO = 0.33;
 
-const SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MIN_RATIO = 0.12;
-
-const SIDEBAR_MOBILE_SWIPE_OPEN_FLING_VELOCITY_PX_PER_SEC = 450;
-
-const SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MAX_IDLE_MS = 100;
+/** A release after this long without movement carries no momentum. */
+const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 
 const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 1000;
 
-const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = ["translate"] as const;
+/** The panel drifts in this far while it fades, rather than sliding fully. */
+export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 96;
 
-const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = ["opacity"] as const;
+const SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX = 12;
+
+/** Matches the fallback in app.css's backdrop rule. */
+const SIDEBAR_MOBILE_BACKDROP_BLUR_PX = 16;
+
+/** How far the page behind the open drawer zooms out. */
+const SIDEBAR_MOBILE_INSET_SCALE = 0.96;
+
+/** The backdrop blur and page zoom lead; the panel fades in behind them. */
+const SIDEBAR_MOBILE_BACKDROP_LEAD = 0.65;
+
+const SIDEBAR_MOBILE_PANEL_LAG = 0.15;
+
+const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = ["translate", "opacity"];
+
+const SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES = ["filter"];
+
+const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = [
+  "opacity",
+  "backdrop-filter",
+  "-webkit-backdrop-filter",
+];
+
+const SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES = ["scale"];
 
 const SIDEBAR_MOBILE_WHEEL_SWIPE_OPEN_DISTANCE_PX = 90;
 
@@ -107,68 +129,162 @@ function getSidebarMobilePanelWidth(): number {
   );
 }
 
-function getSidebarMobileSettleMs(remainingFraction: number): number {
-  return getDragSettleMs(
-    remainingFraction,
-    prefersReducedMotion(),
-    MOTION_DURATION_MS.drawer,
-  );
+type SidebarMobileSettle = { durationMs: number; easing: string };
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * The spring that carries the drawer from `from` to `to` progress. A
+ * gesture's release velocity (px/s) becomes the spring's initial velocity,
+ * so the drawer keeps the finger's speed instead of restarting from rest.
+ */
+function getSidebarMobileSettle(
+  from: number,
+  to: number,
+  velocityX = 0,
+): SidebarMobileSettle {
+  if (prefersReducedMotion()) {
+    return { durationMs: 0, easing: "" };
+  }
+
+  const distance = to - from;
+
+  const initialVelocity =
+    Math.abs(distance) < 0.01
+      ? 0
+      : velocityX / getSidebarMobilePanelWidth() / distance;
+
+  return {
+    durationMs: MOTION_SPRING.drawer.durationMs,
+    easing: springEasing(MOTION_SPRING.drawer, initialVelocity),
+  };
+}
+
+function sidebarMobileTransition(
+  properties: readonly string[],
+  settle: SidebarMobileSettle | null,
+): string {
+  if (settle === null || settle.durationMs <= 0) return "none";
+
+  return properties
+    .map((property) => `${property} ${settle.durationMs}ms ${settle.easing}`)
+    .join(", ");
 }
 
 function getSidebarMobileMotionNodes(): {
   panel: HTMLElement | null;
+  content: HTMLElement | null;
   backdrop: HTMLElement | null;
+  inset: HTMLElement | null;
 } {
   if (typeof document === "undefined") {
-    return { panel: null, backdrop: null };
+    return { panel: null, content: null, backdrop: null, inset: null };
   }
 
   const panel = document.querySelector(
     '[data-sidebar="panel"][data-vaul-drawer-direction]',
   );
 
+  const content = panel?.querySelector(':scope > [data-sidebar="sidebar"]');
   const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
+  const inset = document.querySelector('[data-sidebar="inset"]');
 
   return {
     panel: panel instanceof HTMLElement ? panel : null,
+    content: content instanceof HTMLElement ? content : null,
     backdrop: backdrop instanceof HTMLElement ? backdrop : null,
+    inset: inset instanceof HTMLElement ? inset : null,
   };
 }
 
+/**
+ * Drives every layer of the compact drawer from one progress value: the page
+ * zooms out under a darkening, blurring backdrop first, then the panel drifts
+ * in and its content sharpens. `settle` null tracks a finger 1:1; otherwise
+ * each layer springs to the target on the compositor. Reduce Motion keeps
+ * only the fades.
+ */
 function applySidebarMobileDragStyles({
   progress,
-  settleMs,
+  settle,
 }: {
   progress: number;
-  settleMs: number;
+  settle: SidebarMobileSettle | null;
 }) {
-  const { panel, backdrop } = getSidebarMobileMotionNodes();
-  const panelTranslate = `${-getSidebarMobilePanelWidth() * (1 - progress)}px`;
+  const { panel, content, backdrop, inset } = getSidebarMobileMotionNodes();
+  const reducedMotion = prefersReducedMotion();
+  const lead = clamp01(progress / SIDEBAR_MOBILE_BACKDROP_LEAD);
+
+  const trail = clamp01(
+    (progress - SIDEBAR_MOBILE_PANEL_LAG) / (1 - SIDEBAR_MOBILE_PANEL_LAG),
+  );
 
   if (panel !== null) {
     panel.setAttribute("data-vaul-animate", "false");
-    panel.style.translate = panelTranslate;
-    panel.style.transition = dragSettleTransition(
+    panel.style.translate = reducedMotion
+      ? "0px"
+      : `${-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - progress)}px`;
+    panel.style.opacity = String(trail);
+    panel.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES,
-      settleMs,
+      settle,
     );
-    panel.style.willChange = "translate";
+    panel.style.willChange = "translate, opacity";
+  }
+
+  if (content !== null) {
+    const blurPx = reducedMotion
+      ? 0
+      : SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX * (1 - trail);
+
+    content.style.filter = blurPx > 0 ? `blur(${blurPx}px)` : "";
+    content.style.transition = sidebarMobileTransition(
+      SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES,
+      settle,
+    );
   }
 
   if (backdrop !== null) {
     backdrop.setAttribute("data-vaul-animate", "false");
-    backdrop.style.opacity = String(progress);
-    backdrop.style.transition = dragSettleTransition(
+    backdrop.style.opacity = String(lead);
+    backdrop.style.setProperty(
+      "--omnyo-drawer-backdrop-blur",
+      `${SIDEBAR_MOBILE_BACKDROP_BLUR_PX * lead}px`,
+    );
+    backdrop.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES,
-      settleMs,
+      settle,
     );
     backdrop.style.willChange = "opacity";
     backdrop.style.pointerEvents = progress > 0 ? "auto" : "";
   }
+
+  if (inset !== null && !reducedMotion) {
+    inset.style.scale = String(1 - (1 - SIDEBAR_MOBILE_INSET_SCALE) * progress);
+    inset.style.transition = sidebarMobileTransition(
+      SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES,
+      settle,
+    );
+    inset.style.willChange = "scale";
+  }
 }
 
+function clearSidebarMobileInsetStyles(inset: HTMLElement | null) {
+  if (inset === null) return;
+
+  inset.style.scale = "";
+  inset.style.transition = "";
+  inset.style.willChange = "";
+}
+
+/**
+ * After the drawer state commits, the panel keeps its final inline values but
+ * the page hands its zoom back to the open or closed state class.
+ */
 function clearSidebarMobileDragAttributes() {
-  const { panel, backdrop } = getSidebarMobileMotionNodes();
+  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
   panel?.removeAttribute("data-vaul-animate");
   backdrop?.removeAttribute("data-vaul-animate");
 
@@ -179,25 +295,50 @@ function clearSidebarMobileDragAttributes() {
   if (backdrop !== null) {
     backdrop.style.willChange = "";
   }
+
+  clearSidebarMobileInsetStyles(inset);
 }
 
 function clearSidebarMobileDragStyles() {
-  const { panel, backdrop } = getSidebarMobileMotionNodes();
+  const { panel, content, backdrop, inset } = getSidebarMobileMotionNodes();
 
   if (panel !== null) {
     panel.removeAttribute("data-vaul-animate");
     panel.style.translate = "";
+    panel.style.opacity = "";
     panel.style.transition = "";
     panel.style.willChange = "";
+  }
+
+  if (content !== null) {
+    content.style.filter = "";
+    content.style.transition = "";
   }
 
   if (backdrop !== null) {
     backdrop.removeAttribute("data-vaul-animate");
     backdrop.style.opacity = "";
+    backdrop.style.removeProperty("--omnyo-drawer-backdrop-blur");
     backdrop.style.transition = "";
     backdrop.style.willChange = "";
     backdrop.style.pointerEvents = "";
   }
+
+  clearSidebarMobileInsetStyles(inset);
+}
+
+/**
+ * Springs the drawer between rest states for a tap, first pinning every layer
+ * at `from` so the panel fades from its drifted start instead of sliding in
+ * from off-screen. Returns when the spring has settled.
+ */
+function springSidebarMobileProgress(from: number, to: number): number {
+  applySidebarMobileDragStyles({ progress: from, settle: null });
+  getSidebarMobileMotionNodes().panel?.getBoundingClientRect();
+  const settle = getSidebarMobileSettle(from, to);
+  applySidebarMobileDragStyles({ progress: to, settle });
+
+  return settle.durationMs;
 }
 
 function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
@@ -207,18 +348,29 @@ function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
   );
 }
 
-function shouldOpenSidebarMobileSwipe(
+/** The release velocity, or none when the finger rested before lifting. */
+function getSidebarMobileReleaseVelocity(
   session: HorizontalSwipeSession,
   releaseTimeMs: number,
+): number {
+  return releaseTimeMs - session.lastTime <= SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS
+    ? session.velocityX
+    : 0;
+}
+
+/**
+ * Opens when the point the drawer would coast to under scroll-view
+ * deceleration passes the threshold, as UIKit projects a flick's momentum
+ * to pick the nearest resting state.
+ */
+function shouldOpenSidebarMobileSwipe(
+  session: HorizontalSwipeSession,
+  releaseVelocityX: number,
 ): boolean {
-  return (
-    session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO ||
-    (session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MIN_RATIO &&
-      session.velocityX >=
-        SIDEBAR_MOBILE_SWIPE_OPEN_FLING_VELOCITY_PX_PER_SEC &&
-      releaseTimeMs - session.lastTime <=
-        SIDEBAR_MOBILE_SWIPE_OPEN_FLING_MAX_IDLE_MS)
-  );
+  const projected =
+    session.progress + projectGestureMomentum(releaseVelocityX) / session.width;
+
+  return projected >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO;
 }
 
 function isInsideHorizontalScrollRegion(target: Element): boolean {
@@ -527,8 +679,7 @@ const SidebarProvider = React.forwardRef<
       }
 
       setIsMobileSidebarClosing(true);
-      const settleMs = getSidebarMobileSettleMs(1);
-      applySidebarMobileDragStyles({ progress: 0, settleMs });
+      const settleMs = springSidebarMobileProgress(1, 0);
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
         pendingClearDragAttributesRef.current = true;
@@ -547,8 +698,7 @@ const SidebarProvider = React.forwardRef<
       React.startTransition(() => {
         realizeMobileSidebar();
       });
-      const settleMs = getSidebarMobileSettleMs(1);
-      applySidebarMobileDragStyles({ progress: 1, settleMs });
+      const settleMs = springSidebarMobileProgress(0, 1);
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
         pendingClearDragAttributesRef.current = true;
@@ -1075,9 +1225,15 @@ const SidebarMobilePanel = React.forwardRef<
       getWidth: getSidebarMobilePanelWidth,
       onClear: clearSidebarMobileDragStyles,
       onDismiss: () => onOpenChange(false),
-      onProgress: ({ progress, settleMs, settling }) => {
+      getSettleMs: () => getSidebarMobileSettle(0, 1).durationMs,
+      onProgress: ({ progress, fromProgress, velocityX, settling }) => {
         if (settling && progress === 0) shellHaptic("impact-light");
-        applySidebarMobileDragStyles({ progress, settleMs });
+        applySidebarMobileDragStyles({
+          progress,
+          settle: settling
+            ? getSidebarMobileSettle(fromProgress, progress, velocityX)
+            : null,
+        });
       },
       resetKey: open ? "open" : "closed",
       suppressClick: true,
@@ -1141,7 +1297,7 @@ const SidebarMobilePanel = React.forwardRef<
           data-vaul-drawer-direction="left"
           className={cn(
             "group fixed inset-y-0 left-0 flex h-(--omnyo-shell-height) w-(--sidebar-width-mobile) touch-pan-y select-none flex-col overflow-hidden rounded-r-2xl bg-sidebar text-sidebar-foreground outline-none",
-            "-translate-x-full data-[state=open]:translate-x-0 data-[state=open]:will-change-[translate]",
+            "-translate-x-full data-[state=closed]:pointer-events-none data-[state=open]:translate-x-0 data-[state=open]:will-change-[translate]",
             SIDEBAR_MOBILE_PANEL_TRANSITION_CLASS,
             className,
           )}
@@ -1235,15 +1391,11 @@ const SidebarInset = React.forwardRef<
   }, []);
 
   const settleMobileSwipe = React.useCallback(
-    (shouldOpen: boolean, fromProgress: number) => {
+    (shouldOpen: boolean, fromProgress: number, velocityX: number) => {
       const target = shouldOpen ? 1 : 0;
-
-      const settleMs = getSidebarMobileSettleMs(
-        Math.abs(target - fromProgress),
-      );
-
-      applySidebarMobileDragStyles({ progress: target, settleMs });
-      scheduleSettleRef.current?.(settleMs, () => {
+      const settle = getSidebarMobileSettle(fromProgress, target, velocityX);
+      applySidebarMobileDragStyles({ progress: target, settle });
+      scheduleSettleRef.current?.(settle.durationMs, () => {
         if (shouldOpen) {
           setSuppressMobileOpenAnimation(true);
           clearSidebarMobileDragStyles();
@@ -1287,11 +1439,19 @@ const SidebarInset = React.forwardRef<
       });
     },
     onDragMove: (session) => {
-      applySidebarMobileDragStyles({ progress: session.progress, settleMs: 0 });
+      applySidebarMobileDragStyles({
+        progress: session.progress,
+        settle: null,
+      });
     },
     onDragEnd: (session, event) => {
-      const shouldOpen = shouldOpenSidebarMobileSwipe(session, event.timeStamp);
-      settleMobileSwipe(shouldOpen, session.progress);
+      const velocityX = getSidebarMobileReleaseVelocity(
+        session,
+        event.timeStamp,
+      );
+
+      const shouldOpen = shouldOpenSidebarMobileSwipe(session, velocityX);
+      settleMobileSwipe(shouldOpen, session.progress, velocityX);
 
       if (
         shouldOpen &&
@@ -1301,8 +1461,13 @@ const SidebarInset = React.forwardRef<
       }
     },
     onDragCancel: (session, event) => {
-      const shouldOpen = shouldOpenSidebarMobileSwipe(session, event.timeStamp);
-      settleMobileSwipe(shouldOpen, session.progress);
+      const velocityX = getSidebarMobileReleaseVelocity(
+        session,
+        event.timeStamp,
+      );
+
+      const shouldOpen = shouldOpenSidebarMobileSwipe(session, velocityX);
+      settleMobileSwipe(shouldOpen, session.progress, velocityX);
     },
     onAbortedBeforeDrag: clearSidebarMobileDragStyles,
     onUnmount: () => {
@@ -1588,6 +1753,7 @@ const SidebarInset = React.forwardRef<
       className={cn(
         "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30",
         SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS,
+        "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
         "data-[panel-shelf=full]:-translate-x-full data-[panel-shelf]:will-change-[translate]",
         isFramed && [
           "overflow-clip rounded-tr-2xl rounded-br-2xl border-r",

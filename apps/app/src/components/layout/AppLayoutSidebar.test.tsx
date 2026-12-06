@@ -9,9 +9,10 @@ import {
 } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
+  SIDEBAR_MOBILE_PANEL_SLIDE_PX,
   SidebarProvider,
   SidebarTrigger,
   useCloseMobileSidebar,
@@ -97,7 +98,7 @@ vi.mock("@/components/tools/ResourceSidebar", () => ({
   ),
 }));
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_DURATION_MS.drawer;
+const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
 
 function settleMobileToggle() {
   act(() => {
@@ -201,7 +202,7 @@ describe("AppLayoutSidebar", () => {
     );
     expect(getAppSidebarBody().hidden).toBe(false);
     expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
-    expect(getDrawerPanelTranslate()).toBe("-360px");
+    expect(getDrawerPanelTranslate()).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
 
     settleMobileToggle();
 
@@ -237,7 +238,7 @@ describe("AppLayoutSidebar", () => {
 
     expect(screen.getByTestId("plugins-sidebar-body")).toBeTruthy();
     expect(getAppSidebarBody().hidden).toBe(true);
-    expect(getDrawerPanelTranslate()).toBe("-360px");
+    expect(getDrawerPanelTranslate()).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
 
     settleMobileToggle();
 

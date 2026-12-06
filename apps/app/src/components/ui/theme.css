@@ -1000,7 +1000,7 @@ html[data-native-platform="ios"] :where(input, textarea, [contenteditable="true"
     var(--sidebar) 74%,
     transparent
   );
-  --material-drawer-scrim: color-mix(in oklab, var(--ink) 16%, transparent);
+  --material-drawer-scrim: color-mix(in oklab, var(--ink) 28%, transparent);
   --material-drawer-border: color-mix(in oklab, var(--ink) 12%, transparent);
   --material-drawer-highlight: color-mix(
     in oklab,
@@ -1308,7 +1308,7 @@ html[data-native-platform="ios"] :where(input, textarea, [contenteditable="true"
     var(--sidebar) 72%,
     transparent
   );
-  --material-drawer-scrim: var(--shadow-color);
+  --material-drawer-scrim: hsl(0 0% 0% / 0.6);
   --material-drawer-border: color-mix(in oklab, var(--ink) 14%, transparent);
   --material-drawer-highlight: color-mix(in oklab, var(--ink) 8%, transparent);
   --material-drawer-shadow:

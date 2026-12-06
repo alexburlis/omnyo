@@ -196,6 +196,111 @@ export function getDragSettleMs(
   );
 }
 
+/**
+ * A damped spring in SwiftUI's terms: `response` is the undamped period in
+ * seconds and `dampingRatio` is SwiftUI's `dampingFraction` (1 − bounce).
+ * `durationMs` is where the spring has settled to within half a percent.
+ */
+export type SpringMotion = {
+  response: number;
+  dampingRatio: number;
+  durationMs: number;
+};
+
+export const MOTION_SPRING = {
+  /**
+   * Compact sidebar drawer: SwiftUI `interactiveSpring`'s 0.86 damping with
+   * a 0.4 s response. Settles without a visible bounce at rest and overshoots
+   * only when a fast flick hands over enough velocity.
+   */
+  drawer: { response: 0.4, dampingRatio: 0.86, durationMs: 450 },
+} as const satisfies Record<string, SpringMotion>;
+
+/** UIScrollView.DecelerationRate.normal. */
+const SCROLL_DECELERATION_RATE = 0.998;
+
+const SPRING_EASING_SAMPLES = 40;
+
+const SPRING_MAX_INITIAL_VELOCITY = 30;
+
+/**
+ * Where a released gesture would coast to under scroll-view deceleration
+ * (WWDC18 "Designing Fluid Interfaces"). Takes and returns the same unit per
+ * second / unit, so pixels per second in gives pixels out.
+ */
+export function projectGestureMomentum(velocityPerSecond: number): number {
+  return (
+    ((velocityPerSecond / 1000) * SCROLL_DECELERATION_RATE) /
+    (1 - SCROLL_DECELERATION_RATE)
+  );
+}
+
+/**
+ * Normalised spring position at `timeSec` travelling from 0 to 1, starting
+ * with `initialVelocity` in distances per second (1 covers the whole travel
+ * in one second, like UISpringTimingParameters' relative velocity).
+ */
+export function springPositionAt(
+  spring: SpringMotion,
+  timeSec: number,
+  initialVelocity = 0,
+): number {
+  const omega = (2 * Math.PI) / spring.response;
+  const zeta = spring.dampingRatio;
+  const offset = -1;
+
+  if (zeta < 1) {
+    const dampedOmega = omega * Math.sqrt(1 - zeta * zeta);
+
+    return (
+      1 +
+      Math.exp(-zeta * omega * timeSec) *
+        (offset * Math.cos(dampedOmega * timeSec) +
+          ((initialVelocity + zeta * omega * offset) / dampedOmega) *
+            Math.sin(dampedOmega * timeSec))
+    );
+  }
+
+  return (
+    1 +
+    Math.exp(-omega * timeSec) *
+      (offset + (initialVelocity + omega * offset) * timeSec)
+  );
+}
+
+/**
+ * The spring as a CSS `linear()` easing over `spring.durationMs`, so a
+ * compositor transition reproduces it, including a gesture's hand-off
+ * velocity.
+ */
+export function springEasing(
+  spring: SpringMotion,
+  initialVelocity = 0,
+): string {
+  const velocity = Math.min(
+    SPRING_MAX_INITIAL_VELOCITY,
+    Math.max(-SPRING_MAX_INITIAL_VELOCITY, initialVelocity),
+  );
+
+  const durationSec = spring.durationMs / 1000;
+  const stops: string[] = [];
+
+  for (let index = 0; index <= SPRING_EASING_SAMPLES; index += 1) {
+    const position =
+      index === SPRING_EASING_SAMPLES
+        ? 1
+        : springPositionAt(
+            spring,
+            (durationSec * index) / SPRING_EASING_SAMPLES,
+            velocity,
+          );
+
+    stops.push(String(Math.round(position * 10000) / 10000));
+  }
+
+  return `linear(${stops.join(", ")})`;
+}
+
 export function dragSettleTransition(
   properties: readonly string[],
   ms: number,

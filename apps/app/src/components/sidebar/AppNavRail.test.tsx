@@ -39,7 +39,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import {
   makeThreadListEntry,
   makeThreadWorkSummary,
@@ -684,11 +684,11 @@ describe("AppNavRail", () => {
     vi.useFakeTimers();
     renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
+    act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
     expect(threadListShowing()).toBe("true");
 
     fireEvent.click(railButton("Agents"));
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
+    act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
     expect(threadListShowing()).toBe("true");
     expect(pathname()).toBe(THREAD_PATH);
@@ -756,16 +756,16 @@ describe("AppNavRail", () => {
     vi.useFakeTimers();
     renderRail(THREAD_PATH, { isCompactViewport: true, useLayout: true });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
+    act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
     fireEvent.click(
       screen.getByRole("link", { name: "Server update available" }),
     );
     expect(pathname()).toBe(`${SETTINGS_ROUTE_PATH}/updates`);
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
+    act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    act(() => vi.advanceTimersByTime(MOTION_DURATION_MS.drawer));
+    act(() => vi.advanceTimersByTime(MOTION_SPRING.drawer.durationMs));
     fireEvent.click(railButton("Agents"));
 
     expect(pathname()).toBe(THREAD_PATH);

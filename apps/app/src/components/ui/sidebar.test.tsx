@@ -11,7 +11,7 @@ import { memo } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   installNativeShellForTest,
@@ -19,6 +19,7 @@ import {
 } from "@/test/native-shell-test-utils";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers";
 import {
+  SIDEBAR_MOBILE_PANEL_SLIDE_PX,
   Sidebar,
   SidebarCollapsibleBody,
   SidebarContent,
@@ -39,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_DURATION_MS.drawer;
+const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
 
 function settleMobileToggle() {
   act(() => {
@@ -567,7 +568,7 @@ function getMobilePanel(): HTMLElement | null {
 
 const DRAWER_OPEN_TRANSLATE = "0px";
 
-const DRAWER_CLOSED_TRANSLATE = "-360px";
+const DRAWER_CLOSED_TRANSLATE = `-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`;
 
 function getDrawerPanelTranslate(): string {
   return getMobilePanel()?.style.translate ?? "";
@@ -780,6 +781,56 @@ describe("mobile sidebar glass overlay stacking", () => {
     expect(inset.style.translate).toBe("");
     expect(backdrop.style.translate).toBe("");
     expect(panel.style.translate).toBe("");
+  });
+
+  it("zooms the page out under a blurring backdrop while the panel fades in on a spring", () => {
+    vi.useFakeTimers();
+    renderCompactSidebarHarness();
+    settleMobileRealization();
+
+    const panel = getMobilePanel();
+    const content = panel?.querySelector('[data-sidebar="sidebar"]');
+    const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
+    const inset = document.querySelector('[data-sidebar="inset"]');
+
+    if (
+      panel === null ||
+      !(content instanceof HTMLElement) ||
+      !(inset instanceof HTMLElement)
+    ) {
+      throw new Error("Expected a compact panel, its content, and an inset");
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+
+    expect(panel.style.translate).toBe("0px");
+    expect(panel.style.opacity).toBe("1");
+    expect(panel.style.transition).toContain(
+      `translate ${MOTION_SPRING.drawer.durationMs}ms linear(`,
+    );
+    expect(content.style.filter).toBe("");
+    expect(content.style.transition).toContain("filter");
+    expect(backdrop.style.opacity).toBe("1");
+    expect(
+      backdrop.style.getPropertyValue("--omnyo-drawer-backdrop-blur"),
+    ).toBe("16px");
+    expect(backdrop.style.transition).toContain("backdrop-filter");
+    expect(inset.style.scale).toBe("0.96");
+
+    settleMobileToggle();
+
+    expect(inset.dataset.sidebarShelf).toBe("open");
+    expect(inset.style.scale).toBe("");
+    expect(inset.className).toContain(
+      "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
+    );
+
+    fireEvent.click(backdrop);
+
+    expect(panel.style.translate).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
+    expect(panel.style.opacity).toBe("0");
+    expect(content.style.filter).toBe("blur(12px)");
+    expect(inset.style.scale).toBe("1");
   });
 
   it("keeps the center pane square for both panels", () => {
