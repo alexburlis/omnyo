@@ -16,6 +16,8 @@ import {
 import { projectFit } from "../components/project-geometry";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { asOwner, ownerProjectAccess } from "./caller";
+import type { JsonValue } from "@omnyo/plugin-sdk";
+import { projectViewSlot } from "../components/project-view-state";
 
 beforeEach(() => {
   localStorage.clear();
@@ -205,6 +207,8 @@ function fixture(
     subPath?: string;
     boardReady?: Promise<void>;
     emptySectionCount?: number;
+    viewState?: Record<string, JsonValue>;
+    viewStateFromUrl?: boolean;
   } = {},
 ) {
   const first = board("sec_first"),
@@ -330,7 +334,14 @@ function fixture(
   const view = renderSlot<{ compact: boolean; subPath?: string }, ReportingContract>(
     { component: Page },
     { compact: false },
-    { pluginId: "canvas", rpc },
+    {
+      pluginId: "canvas",
+      rpc,
+      experimental_viewState: options.viewState ?? {},
+      experimental_viewStateFromUrl: options.viewStateFromUrl
+        ? Object.keys(options.viewState ?? {})
+        : [],
+    },
   );
 
   return {
@@ -676,6 +687,173 @@ it("opens the configured home view from the Canvas row over a remembered camera,
   );
   test.view.rerender(<test.Page compact={false} subPath="proj_reports/v/view_wall" />);
   await waitFor(() => expect(world.style.transform).toBe(framed));
+});
+
+const savedEntry = {
+  projectId: "proj_reports",
+  x: 37,
+  y: 61,
+  zoom: 0.55,
+  selection: { kind: "section", sectionId: "sec_second" },
+} as const;
+
+const savedTransform = "translate(37px, 61px) scale(0.55)";
+
+function worldTransform(test: ReturnType<typeof fixture>) {
+  return test.view.container.querySelector<HTMLElement>(".cnv-project-world .cnv-world")?.style
+    .transform;
+}
+
+async function settledSections(test: ReturnType<typeof fixture>) {
+  await waitFor(() =>
+    expect(
+      test.view.container.querySelector('[data-project-section-id="sec_first"] .cnv-node'),
+    ).not.toBeNull(),
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+}
+
+it("returns Back and Forward to the camera and selection saved for that history entry over its section route", async () => {
+  const test = fixture({ viewState: { [projectViewSlot]: savedEntry } });
+  await settledSections(test);
+
+  expect(worldTransform(test)).toBe(savedTransform);
+  test.view.unmount();
+  expect(test.view.inspection.experimental_viewState.get(projectViewSlot)).toEqual(savedEntry);
+});
+
+it("lets a section link opened without Back or Forward win over the URL's saved camera", async () => {
+  const test = fixture({
+    viewState: { [projectViewSlot]: savedEntry },
+    viewStateFromUrl: true,
+  });
+
+  await settledSections(test);
+
+  expect(worldTransform(test)).not.toBe(savedTransform);
+  expect(worldTransform(test)).not.toBe("translate(40px, 80px) scale(0.8)");
+});
+
+it("ignores a history-entry camera saved for another project", async () => {
+  const test = fixture({
+    viewState: { [projectViewSlot]: { ...savedEntry, projectId: "proj_other" } },
+  });
+
+  await settledSections(test);
+
+  expect(worldTransform(test)).not.toBe(savedTransform);
+  expect(worldTransform(test)).not.toBe("translate(40px, 80px) scale(0.8)");
+});
+
+it("opens the bare project route at the history-entry camera before the per-project camera", async () => {
+  localStorage.setItem(
+    "canvas.project.camera.proj_reports",
+    JSON.stringify({ x: -4200, y: -3100, zoom: 0.4 }),
+  );
+
+  const test = fixture({
+    subPath: "proj_reports",
+    viewState: { [projectViewSlot]: savedEntry },
+    viewStateFromUrl: true,
+  });
+
+  await settledSections(test);
+
+  expect(worldTransform(test)).toBe(savedTransform);
+});
+
+it("reopens a view route at the camera last left on that URL, as when returning from another space", async () => {
+  const home: ProjectView = {
+    id: "view_wall",
+    projectId: "proj_reports",
+    title: "Ops wall",
+    order: 1,
+    anchorKind: "free",
+    regionId: null,
+    anchorId: null,
+    rect: { x: 1400, y: 0, width: 640, height: 180 },
+    createdBy: "human",
+    createdAt: 1,
+  };
+
+  const test = fixture({
+    home,
+    subPath: "proj_reports/v/view_wall",
+    viewState: { [projectViewSlot]: savedEntry },
+    viewStateFromUrl: true,
+  });
+
+  await settledSections(test);
+
+  expect(worldTransform(test)).toBe(savedTransform);
+});
+
+it("keeps the Canvas row's home view over a saved camera even after Back", async () => {
+  const home: ProjectView = {
+    id: "view_wall",
+    projectId: "proj_reports",
+    title: "Ops wall",
+    order: 1,
+    anchorKind: "free",
+    regionId: null,
+    anchorId: null,
+    rect: { x: 1400, y: 0, width: 640, height: 180 },
+    createdBy: "human",
+    createdAt: 1,
+  };
+
+  const test = fixture({
+    home,
+    subPath: "proj_reports/h",
+    viewState: { [projectViewSlot]: savedEntry },
+  });
+
+  await waitFor(() =>
+    expect(test.view.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "p",
+      options: { subPath: "proj_reports/v/view_wall", replace: true },
+    }),
+  );
+  expect(worldTransform(test)).not.toBe(savedTransform);
+  test.view.rerender(<test.Page compact={false} subPath="proj_reports/v/view_wall" />);
+  await waitFor(() => expect(worldTransform(test)).not.toBe("translate(40px, 80px) scale(0.8)"));
+  expect(worldTransform(test)).not.toBe(savedTransform);
+});
+
+it("saves the camera and selection to the history entry on page hide and when the view is left", async () => {
+  const test = fixture();
+  await settledSections(test);
+  const surface = test.view.container.querySelector<HTMLElement>(".cnv-project-world .cnv-board");
+
+  if (!surface) throw new Error("Missing project navigation surface");
+
+  const camera = () => {
+    const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(
+      worldTransform(test) ?? "",
+    );
+
+    if (!match) throw new Error("Missing world transform");
+
+    return { x: Number(match[1]), y: Number(match[2]), zoom: Number(match[3]) };
+  };
+
+  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120, shiftKey: true });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(test.view.inspection.experimental_viewState.get(projectViewSlot)).toEqual({
+    projectId: "proj_reports",
+    ...camera(),
+    selection: { kind: "section", sectionId: "sec_first" },
+  });
+
+  fireEvent.wheel(surface, { deltaX: 300, deltaY: 120, shiftKey: true });
+  const left = camera();
+  test.view.unmount();
+  expect(test.view.inspection.experimental_viewState.get(projectViewSlot)).toEqual({
+    projectId: "proj_reports",
+    ...left,
+    selection: { kind: "section", sectionId: "sec_first" },
+  });
 });
 
 it("fits cold Overview Home to the same loaded bounds as a warm Home visit", async () => {

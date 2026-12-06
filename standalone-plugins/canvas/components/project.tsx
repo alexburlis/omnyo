@@ -22,6 +22,7 @@ import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_usePluginId,
+  experimental_useViewStateSlot,
   ThreadTitle,
   useRealtime,
   type PluginNavPanelProps,
@@ -37,7 +38,6 @@ import {
 import type { SourceState } from "../source-contract";
 import {
   layoutBoard,
-  maxZoom,
   nodeChange,
   nodeEmphases,
   readingGroups,
@@ -63,7 +63,6 @@ import { CanvasUnavailable, ViewOnlyBanner } from "./view-only";
 import {
   fitProjectSurface,
   intersects,
-  projectMinZoom,
   projectSurfaceOptions,
   projectFit,
   projectViewTarget,
@@ -76,16 +75,17 @@ import { useInteractionPause } from "./render-reporting";
 import { useWorkspaceEditor } from "./workspace-data";
 import { useProjectRenderReport } from "./project-render-report";
 import { fetchBoardsBatch, useCanvasCache } from "./canvas-cache";
+import {
+  isProjectViewSnapshot,
+  projectViewSlot,
+  restorableView,
+  storedCamera,
+  type ProjectViewSnapshot,
+} from "./project-view-state";
 
 type NodeWorkspace = import("./node").NodeWorkspace;
 
 const projectSignal = z.object({ projectId: z.string() });
-
-const storedCamera = z.object({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  zoom: z.number().min(projectMinZoom).max(maxZoom),
-});
 
 type Geometry = { board: Board; layer: ProjectLayerModel };
 
@@ -437,7 +437,18 @@ function ProjectCanvasBody({
   const boardsRequestRef = useRef(0);
   const formRequestRef = useRef(0);
   const adoptingRef = useRef(false);
-  const [camera, setCamera] = useState(() => remembered(projectId) ?? { x: 40, y: 80, zoom: 0.8 });
+  const viewSlot = experimental_useViewStateSlot(projectViewSlot, isProjectViewSnapshot);
+
+  const [openedView] = useState(() =>
+    restorableView(viewSlot, { projectId, routeKind, opening: true }),
+  );
+
+  const [camera, setCamera] = useState<Viewport>(() =>
+    openedView
+      ? { x: openedView.x, y: openedView.y, zoom: openedView.zoom }
+      : (remembered(projectId) ?? { x: 40, y: 80, zoom: 0.8 }),
+  );
+
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
   const cameraDetail = useSemanticDetail(camera.zoom);
@@ -507,7 +518,13 @@ function ProjectCanvasBody({
   const [compactMode, setCompactMode] = useState<"outline" | "board">("outline");
   const outlineVisible = compact && compactMode === "outline";
   const [outlineWorkspace, setOutlineWorkspace] = useState<NodeWorkspace>(emptyWorkspace);
-  const [selection, setSelection] = useState<CanvasSelection>({ kind: "none" });
+
+  const [selection, setSelection] = useState<CanvasSelection>(
+    () => openedView?.selection ?? { kind: "none" },
+  );
+
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const selectedSection = selection.kind === "none" ? null : selection.sectionId;
   const selectedNode = selection.kind === "node" ? selection.nodeId : null;
   const selectedIsland = selection.kind === "island" ? selection.islandId : null;
@@ -658,9 +675,14 @@ function ProjectCanvasBody({
   const sectionDragCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => sectionDragCleanupRef.current?.(), []);
 
-  const initialized = useRef(false);
-  const hadRemembered = useRef(remembered(projectId) !== undefined);
-  const lastRoute = useRef("");
+  const routeKey = `${routeKind ?? ""}/${routeId ?? ""}`;
+  const routeKeyRef = useRef(routeKey);
+  routeKeyRef.current = routeKey;
+  const routeKindRef = useRef(routeKind);
+  routeKindRef.current = routeKind;
+  const initialized = useRef(openedView !== null);
+  const hadRemembered = useRef(openedView !== null || remembered(projectId) !== undefined);
+  const lastRoute = useRef(openedView === null ? "" : routeKey);
   const lastCompactRoute = useRef("");
   const [adopted, setAdopted] = useState<string | null>(null);
   const [returnSection, setReturnSection] = useState<ProjectSection | null>(null);
@@ -1333,6 +1355,52 @@ function ProjectCanvasBody({
 
     return true;
   }
+
+  const restoreEntry = useCallback(
+    (snapshot: ProjectViewSnapshot) => {
+      const viewport = { x: snapshot.x, y: snapshot.y, zoom: snapshot.zoom };
+      cancelNavigationFit();
+      setPendingNavigation({ kind: "idle" });
+      setSelection(snapshot.selection);
+      lastRoute.current = routeKeyRef.current;
+      initialized.current = true;
+
+      if (commands.current) commands.current.restore(viewport);
+      else {
+        cameraRef.current = viewport;
+        setCamera(viewport);
+      }
+    },
+    [cancelNavigationFit],
+  );
+
+  const enteredRef = useRef(false);
+
+  useEffect(() => {
+    if (enteredRef.current) {
+      const snapshot = restorableView(viewSlot, {
+        projectId,
+        routeKind: routeKindRef.current,
+        opening: false,
+      });
+
+      if (snapshot) restoreEntry(snapshot);
+    }
+
+    enteredRef.current = true;
+
+    const save = () => {
+      const { x, y, zoom } = cameraRef.current;
+      viewSlot.write({ projectId, x, y, zoom, selection: selectionRef.current });
+    };
+
+    window.addEventListener("pagehide", save);
+
+    return () => {
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [viewSlot, projectId, restoreEntry]);
 
   useEffect(() => {
     if (!compact || !project) return;

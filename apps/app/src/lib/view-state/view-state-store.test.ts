@@ -69,6 +69,17 @@ describe("view state store", () => {
     );
   });
 
+  it("reads only the entry's own snapshot through readEntry", () => {
+    const { store } = storeOver(memoryStorage());
+
+    store.write(chatA1, "timeline", { top: 10 });
+
+    expect(store.readEntry(chatA1, "timeline")).toEqual({ top: 10 });
+    expect(
+      store.readEntry({ key: "fresh", url: chatA1.url }, "timeline"),
+    ).toBeNull();
+  });
+
   it("does not match a reused entry key with a different URL", () => {
     const { store } = storeOver(memoryStorage());
 

@@ -47,7 +47,7 @@ inspection, changes and sources. Its form controls can use dropdowns and tabs.
 
 ## Project canvas
 
-The project canvas and its sidebar tree require Omnyo SDK 0.6.49 or later.
+The project canvas and its sidebar tree require Omnyo SDK 0.6.62 or later.
 
 Open **Canvas** inside a project's sidebar group, including an empty project.
 The page fills the main view while the sidebar stays visible; it has no chat
@@ -66,9 +66,12 @@ Anchored views follow their targets; free views can span sections. Save a view,
 choose a home view, and navigate through Contents. Links reopen a view after
 reload: `/plugins/canvas/p/PROJECT/v/VIEW`. Section and chat links use
 `/plugins/canvas/p/PROJECT/s/SECTION` and `/plugins/canvas/p/PROJECT/c/CHAT`.
-The project root restores the last camera position on that device. The
-project's own **Canvas** sidebar row always opens its home view, even after
-panning (`/plugins/canvas/p/PROJECT/h`). Its tree lists sections, other views and
+The project root restores the last camera position on that device. Back and
+Forward return to the camera position and selection you left on that page, even
+on view, section and chat links. Returning to Canvas from another space reopens
+the view you left at the same position. A section or chat link opened any other
+way goes to its target. The project's own **Canvas** sidebar row always opens its home view,
+even after panning (`/plugins/canvas/p/PROJECT/h`). Its tree lists sections, other views and
 canvas chats, never the home view, a section's own view or a lone view. A canvas
 with a single section shows that section's other views directly under Canvas and
 leaves its chats on the board; the Canvas row counts those waiting for input.

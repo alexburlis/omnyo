@@ -4463,6 +4463,12 @@ export interface ExperimentalActionHistory {
 export interface ExperimentalViewStateSlot<Value extends JsonValue> {
   /** This entry's snapshot, else the newest for the same URL, else null. */
   read(): Value | null;
+  /**
+   * The snapshot saved for exactly this entry, else null. Non-null means the
+   * user came back to this entry (Back, Forward or a reload); null means a
+   * new visit, where a link's own target should win over the last position.
+   */
+  readEntry(): Value | null;
   /** Save this entry's snapshot. Throws for a value over 4,096 JSON characters. */
   write(value: Value): void;
 }

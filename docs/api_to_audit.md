@@ -2347,23 +2347,27 @@ while the user is typing in a focused field.
 
 ## View state per history entry (`experimental_useViewStateSlot`)
 
-**Experimental (2026-12-06).** No plugin consumer yet; the Work board and the
-Canvas camera are the planned first ones. Omnyo's chat timeline uses the same
+**Experimental (2026-12-06).** The Work board and the Canvas camera are the
+first plugin consumers. Omnyo's chat timeline uses the same
 host store for its reading position.
 
 **What it does.** `experimental_useViewStateSlot(slotId, validate)` returns a
 slot bound to the current history entry. `write(value)` saves a JSON snapshot
 of at most 4,096 characters for that entry; `read()` returns that entry's
 snapshot, else the newest one saved for the same URL and slot, else null, and
-runs `validate` on every read. Back and Forward therefore return a page to the
+runs `validate` on every read. `readEntry()` returns only the snapshot saved
+for exactly this entry, so a page can tell a return (Back, Forward, reload)
+from a new visit to the same URL and let a link's own target win on a new
+visit. Back and Forward therefore return a page to the
 exact view it had on that entry, and a fresh entry for the same URL (a space
 tile reopening the page) resumes the last view. Slot ids are namespaced by
 plugin. Snapshots live in the window's session storage, so they survive a
 reload of that window but not other windows; Omnyo keeps the newest 200 across
 all slots and drops the oldest. When session storage is unavailable the store
 keeps snapshots in memory for the session and logs one warning. The frontend
-testing runtime accepts `experimental_viewState` seeds and exposes the last
-writes as `experimental_viewState`.
+testing runtime accepts `experimental_viewState` seeds (list a slot id in
+`experimental_viewStateFromUrl` to seed it as a same-URL snapshot from another
+entry) and exposes the last writes as `experimental_viewState`.
 
 **Audit before stabilizing.**
 

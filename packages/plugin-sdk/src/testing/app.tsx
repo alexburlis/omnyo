@@ -296,6 +296,7 @@ interface SlotEnv {
   appPanel: ExperimentalAppPanel;
   actionHistory: TestActionHistoryStore;
   viewState: Map<string, JsonValue>;
+  viewStateEntrySlots: Set<string>;
   experimental_fixedTabOpenCalls: ExperimentalFixedTabOpenCall[];
   fixedTabTarget: TestFixedTabTargetStore;
   composer: TestComposerStore;
@@ -1593,7 +1594,9 @@ const testPluginSdkApp = {
     slotId: string,
     validate: (value: JsonValue) => value is Value,
   ): ExperimentalViewStateSlot<Value> {
-    const snapshots = useSlotEnv("experimental_useViewStateSlot").viewState;
+    const { viewState: snapshots, viewStateEntrySlots: entrySlots } =
+      useSlotEnv("experimental_useViewStateSlot");
+
     // Latest guard without a new slot object per render, like the host hook.
     const validateRef = useRef(validate);
     useEffect(() => {
@@ -1609,6 +1612,15 @@ const testPluginSdkApp = {
             ? value
             : null;
         },
+        readEntry: () => {
+          const value = entrySlots.has(slotId)
+            ? snapshots.get(slotId)
+            : undefined;
+
+          return value !== undefined && validateRef.current(value)
+            ? value
+            : null;
+        },
         write: (value) => {
           const serialized = JSON.stringify(value);
 
@@ -1619,9 +1631,10 @@ const testPluginSdkApp = {
           }
 
           snapshots.set(slotId, JSON.parse(serialized) as JsonValue);
+          entrySlots.add(slotId);
         },
       }),
-      [slotId, snapshots],
+      [entrySlots, slotId, snapshots],
     );
   },
   experimental_useFixedTabTarget: function useFixedTabTarget<
@@ -2457,6 +2470,12 @@ export interface RenderSlotOptions<
    * saved for the current history entry.
    */
   experimental_viewState?: Readonly<Record<string, JsonValue>>;
+  /**
+   * Slot ids whose seeded snapshot was saved for the same URL on another
+   * history entry: `read()` returns it and `readEntry()` returns null, as on a
+   * new visit to a page seen before.
+   */
+  experimental_viewStateFromUrl?: readonly string[];
   /** Initial session target visible to `experimental_useFixedTabTarget`. */
   experimental_fixedTabTarget?: {
     panelId: string;
@@ -2653,6 +2672,12 @@ export function renderSlot<
 
   const viewState = new Map<string, JsonValue>(
     Object.entries(options.experimental_viewState ?? {}),
+  );
+
+  const viewStateFromUrl = new Set(options.experimental_viewStateFromUrl ?? []);
+
+  const viewStateEntrySlots = new Set(
+    [...viewState.keys()].filter((slotId) => !viewStateFromUrl.has(slotId)),
   );
 
   const fixedTabTargetStore = createSubscribableStore<{
@@ -3199,6 +3224,7 @@ export function renderSlot<
     appPanel,
     actionHistory,
     viewState,
+    viewStateEntrySlots,
     experimental_fixedTabOpenCalls,
     fixedTabTarget,
     composer,

@@ -43,6 +43,12 @@ export interface ViewStateSlot<T> {
    * the same URL and slot, else null. A value `isValue` rejects reads as null.
    */
   read(): T | null;
+  /**
+   * The snapshot saved for exactly this history entry, else null. Non-null
+   * means the reader came back to this entry (Back, Forward or a reload), so
+   * a view can tell that from a new visit to the same URL.
+   */
+  readEntry(): T | null;
   /** Save a JSON snapshot for this history entry. Throws for non-JSON or oversized values. */
   write(value: T): void;
 }
@@ -61,6 +67,11 @@ export function useViewStateSlot<T>(
     return {
       read: () => {
         const value = appViewStateStore().read(entry, slotId);
+
+        return value !== null && isValueRef.current(value) ? value : null;
+      },
+      readEntry: () => {
+        const value = appViewStateStore().readEntry(entry, slotId);
 
         return value !== null && isValueRef.current(value) ? value : null;
       },

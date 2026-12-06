@@ -26,7 +26,10 @@ export interface ViewStateStorage {
 }
 
 export interface ViewStateStore {
+  /** The entry's own snapshot, else the newest one for the same URL and slot. */
   read(entry: ViewStateEntry, slotId: string): unknown;
+  /** The entry's own snapshot only: non-null means the reader returned to this entry. */
+  readEntry(entry: ViewStateEntry, slotId: string): unknown;
   write(entry: ViewStateEntry, slotId: string, value: unknown): void;
 }
 
@@ -152,17 +155,29 @@ export function createViewStateStore({
     }
   };
 
+  const entryIndex = (
+    current: readonly ViewStateRecord[],
+    entry: ViewStateEntry,
+    slotId: string,
+  ) =>
+    findLastIndex(
+      current,
+      (record) =>
+        record.key === entry.key &&
+        record.url === entry.url &&
+        record.slot === slotId,
+    );
+
   return {
+    readEntry(entry, slotId) {
+      const current = load();
+      const index = entryIndex(current, entry, slotId);
+
+      return index < 0 ? null : (JSON.parse(current[index]!.value) as unknown);
+    },
     read(entry, slotId) {
       const current = load();
-
-      let index = findLastIndex(
-        current,
-        (record) =>
-          record.key === entry.key &&
-          record.url === entry.url &&
-          record.slot === slotId,
-      );
+      let index = entryIndex(current, entry, slotId);
 
       if (index < 0) {
         index = findLastIndex(

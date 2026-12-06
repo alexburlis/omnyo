@@ -273,6 +273,39 @@ describe("experimental_useViewStateSlot test runtime", () => {
     });
   });
 
+  it("tells a return to the entry from a new visit to the same URL", () => {
+    function EntryProbe() {
+      const slot = experimental_useViewStateSlot("camera", isCamera);
+
+      return (
+        <p>
+          entry {slot.readEntry()?.zoom ?? "none"}, url{" "}
+          {slot.read()?.zoom ?? "none"}
+        </p>
+      );
+    }
+
+    const returned = renderSlot(
+      { component: EntryProbe },
+      {},
+      { experimental_viewState: { camera: { zoom: 3 } } },
+    );
+
+    expect(returned.getByText("entry 3, url 3")).toBeTruthy();
+    returned.unmount();
+
+    const visited = renderSlot(
+      { component: EntryProbe },
+      {},
+      {
+        experimental_viewState: { camera: { zoom: 3 } },
+        experimental_viewStateFromUrl: ["camera"],
+      },
+    );
+
+    expect(visited.getByText("entry none, url 3")).toBeTruthy();
+  });
+
   it("reads a snapshot its guard rejects as null", () => {
     const slot = renderSlot(
       { component: CameraProbe },
