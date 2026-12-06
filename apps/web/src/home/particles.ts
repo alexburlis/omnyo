@@ -4,17 +4,35 @@ export const RAIN_SPAN = 0.22;
 
 export const STREAM_REACH_SPAN = 42;
 
-const MARK_PATH =
-  "M46.85 12.3a24.7 24.7 0 1 0 5.45 5.45L43.2 26.85a12.15 12.15 0 1 1-6.05-6.05Z";
+export const KIND = {
+  markA: 0,
+  windows: 1,
+  markB: 2,
+  frame: 3,
+  field: 4,
+  stream: 5,
+  markC: 6,
+} as const;
 
-const MARK_CENTER = 32;
-
-const MARK_SPAN = 49.6;
+export type Kind = (typeof KIND)[keyof typeof KIND];
 
 export type Vec4 = [number, number, number, number];
 
+export type Quad = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 export interface ParticleFrame {
-  stage: number;
+  from: Kind;
+  to: Kind;
+  t: number;
   time: number;
   intro: number;
   alpha: number;
@@ -22,12 +40,348 @@ export interface ParticleFrame {
   colOut: [number, number, number];
   veil: [number, number, number];
   markA: Vec4;
+  markB: Vec4;
   markC: Vec4;
+  windows: Vec4[];
   stream: Vec4;
-  frame: Vec4;
+  quad: Quad;
+  quadRadius: number;
   pointer: [number, number];
   pointerOn: number;
 }
+
+export interface Particles {
+  ready: boolean;
+  resize: (width: number, height: number, dpr: number) => void;
+  render: (frame: ParticleFrame) => void;
+  dispose: () => void;
+}
+
+const MARK_PATH =
+  "M46.85 12.3a24.7 24.7 0 1 0 5.45 5.45L43.2 26.85a12.15 12.15 0 1 1-6.05-6.05Z";
+
+const MARK_CENTER = 32;
+
+const MARK_SPAN = 49.6;
+
+const RING_INNER = 12.15 / MARK_SPAN;
+
+const RING_OUTER = 24.7 / MARK_SPAN;
+
+const DOT_X = (49.5 - MARK_CENTER) / MARK_SPAN;
+
+const DOT_Y = -(14.5 - MARK_CENTER) / MARK_SPAN;
+
+const BADGE_SCALE = 34;
+
+const float = (value: number) => value.toFixed(5);
+
+const VERTEX = `
+precision highp float;
+uniform float uFrom;
+uniform float uTo;
+uniform float uT;
+uniform float uTime;
+uniform float uIntro;
+uniform float uSize;
+uniform float uDpr;
+uniform float uAlpha;
+uniform float uPointerOn;
+uniform vec2 uView;
+uniform vec2 uPointer;
+uniform vec4 uMarkA;
+uniform vec4 uMarkB;
+uniform vec4 uMarkC;
+uniform vec4 uWin[${WINDOW_COUNT}];
+uniform vec4 uStream;
+uniform vec2 uQuad[4];
+uniform float uQuadR;
+uniform vec4 uChrome;
+uniform vec3 uColIn;
+uniform vec3 uColOut;
+uniform vec3 uVeil;
+uniform vec3 uAccent;
+attribute vec3 aMark;
+attribute vec4 aWin;
+attribute vec4 aSeed;
+attribute vec3 aShape;
+varying vec3 vColor;
+varying float vAlpha;
+
+const float PI = 3.14159265;
+
+float streamGlow = 1.0;
+float streamHeat = 0.0;
+float qLen0 = 0.0;
+float qLen1 = 0.0;
+float qLen2 = 0.0;
+float qLen3 = 0.0;
+float qTotal = 1.0;
+float qBadge = 0.0;
+
+float ease(float x) {
+  float t = clamp(x, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+bool isKind(float value, float kind) {
+  return abs(value - kind) < 0.5;
+}
+
+vec2 toScene(vec2 s) {
+  return vec2(s.x - uView.x * 0.5, uView.y * 0.5 - s.y);
+}
+
+vec2 markPos(vec4 m) {
+  float c = cos(m.w);
+  float s = sin(m.w);
+  vec3 p = vec3(aMark.x * c + aMark.z * s, aMark.y, -aMark.x * s + aMark.z * c);
+  float persp = 1.0 / (1.0 - p.z * 0.6);
+  vec2 wobble = vec2(
+    sin(uTime * 0.9 + aSeed.x * 40.0),
+    cos(uTime * 0.8 + aSeed.y * 40.0)
+  ) * 0.0022;
+  return m.xy + (p.xy + wobble) * m.z * persp;
+}
+
+vec2 windowPos() {
+  vec4 r = uWin[int(aWin.x + 0.5)];
+  float u = aWin.y;
+  float v = aWin.z;
+  vec2 p;
+  if (aWin.w < 0.5) {
+    float len = 2.0 * (r.z + r.w);
+    float d = u * len;
+    if (d < r.z) p = vec2(r.x + d, r.y);
+    else if (d < r.z + r.w) p = vec2(r.x + r.z, r.y + d - r.z);
+    else if (d < 2.0 * r.z + r.w) p = vec2(r.x + r.z - (d - r.z - r.w), r.y + r.w);
+    else p = vec2(r.x, r.y + r.w - (d - 2.0 * r.z - r.w));
+    vec2 inner = clamp(p, r.xy + uChrome.w, r.xy + r.zw - uChrome.w);
+    vec2 bend = p - inner;
+    float reach = length(bend);
+    if (reach > 0.001) p = inner + bend / reach * uChrome.w;
+    p += (aSeed.zw - 0.5) * 1.4;
+  } else if (aWin.w < 1.5) {
+    p = vec2(r.x + u * r.z, r.y + 30.0 + (v - 0.5) * 1.2);
+  } else if (aWin.w < 2.5) {
+    p = vec2(r.x + uChrome.w + u * (r.z - 2.0 * uChrome.w), r.y + 3.0 + v * 24.0);
+  } else {
+    float light = floor(u * 3.0);
+    float a = fract(u * 3.0) * 2.0 * PI;
+    float rad = sqrt(v) * uChrome.z;
+    p = vec2(
+      r.x + uChrome.x + light * uChrome.y + cos(a) * rad,
+      r.y + 15.0 + sin(a) * rad
+    );
+  }
+  return toScene(p);
+}
+
+vec2 dirTo(vec2 a, vec2 b) {
+  vec2 d = b - a;
+  float l = length(d);
+  return l > 0.0001 ? d / l : vec2(1.0, 0.0);
+}
+
+float cutAt(vec2 prev, vec2 p, vec2 next) {
+  return max(0.0, min(uQuadR, 0.5 * min(length(p - prev), length(next - p))));
+}
+
+float bendLength(float cut, vec2 dIn, vec2 dOut) {
+  return (2.0 * cut * length(dIn + dOut) + 2.0 * cut) / 3.0;
+}
+
+vec4 bendAt(vec2 p, vec2 dIn, vec2 dOut, float cut, float t) {
+  vec2 a = p - dIn * cut;
+  vec2 b = p + dOut * cut;
+  float u = 1.0 - t;
+  vec2 tangent = u * dIn + t * dOut;
+  float l = length(tangent);
+  return vec4(u * u * a + 2.0 * u * t * p + t * t * b, l > 0.0001 ? tangent / l : dIn);
+}
+
+float sideLength(vec2 a, vec2 p, vec2 q, vec2 b) {
+  vec2 d = dirTo(p, q);
+  float cp = cutAt(a, p, q);
+  float cq = cutAt(p, q, b);
+  return 0.5 * bendLength(cp, dirTo(a, p), d)
+    + max(length(q - p) - cp - cq, 0.0)
+    + 0.5 * bendLength(cq, d, dirTo(q, b));
+}
+
+vec4 sidePoint(float s, vec2 a, vec2 p, vec2 q, vec2 b) {
+  vec2 d = dirTo(p, q);
+  float cp = cutAt(a, p, q);
+  float cq = cutAt(p, q, b);
+  float lp = 0.5 * bendLength(cp, dirTo(a, p), d);
+  if (s < lp) return bendAt(p, dirTo(a, p), d, cp, 0.5 + 0.5 * s / max(lp, 0.0001));
+  s -= lp;
+  float straight = max(length(q - p) - cp - cq, 0.0);
+  if (s < straight) return vec4(p + d * (cp + s), d);
+  s -= straight;
+  float lq = 0.5 * bendLength(cq, d, dirTo(q, b));
+  return bendAt(q, d, dirTo(q, b), cq, 0.5 * clamp(s / max(lq, 0.0001), 0.0, 1.0));
+}
+
+void measureQuad() {
+  vec2 tl = uQuad[0];
+  vec2 tr = uQuad[1];
+  vec2 br = uQuad[2];
+  vec2 bl = uQuad[3];
+  qLen0 = sideLength(br, tr, tl, bl);
+  qLen1 = sideLength(tr, tl, bl, br);
+  qLen2 = sideLength(tl, bl, br, tr);
+  qLen3 = sideLength(bl, br, tr, tl);
+  qTotal = max(qLen0 + qLen1 + qLen2 + qLen3, 0.001);
+  qBadge = 0.5 * qLen3 / qTotal;
+}
+
+vec2 frameTarget(float settle) {
+  vec2 tl = uQuad[0];
+  vec2 tr = uQuad[1];
+  vec2 br = uQuad[2];
+  vec2 bl = uQuad[3];
+  if (aShape.x > 0.5) {
+    vec4 corner = bendAt(tr, dirTo(br, tr), dirTo(tr, tl), cutAt(br, tr, tl), 0.5);
+    vec2 outward = vec2(-corner.w, corner.z);
+    vec2 spot = vec2(aMark.x - ${float(DOT_X)}, ${float(DOT_Y)} - aMark.y) * ${float(BADGE_SCALE)};
+    return toScene(corner.xy + outward * 2.83 + spot);
+  }
+  float s = fract(aShape.y - qBadge) * qTotal;
+  vec4 edge;
+  if (s < qLen0) edge = sidePoint(s, br, tr, tl, bl);
+  else if (s < qLen0 + qLen1) edge = sidePoint(s - qLen0, tr, tl, bl, br);
+  else if (s < qLen0 + qLen1 + qLen2) edge = sidePoint(s - qLen0 - qLen1, tl, bl, br, tr);
+  else edge = sidePoint(s - qLen0 - qLen1 - qLen2, bl, br, tr, tl);
+  vec2 outward = vec2(-edge.w, edge.z);
+  return toScene(edge.xy + outward * (3.0 + aShape.z * mix(14.0, 1.0, settle)));
+}
+
+vec2 fieldPos() {
+  vec2 base = (aSeed.xy - 0.5) * uView * 1.12;
+  base += vec2(
+    sin(uTime * 0.13 + aSeed.z * 30.0),
+    cos(uTime * 0.11 + aSeed.w * 30.0)
+  ) * 28.0;
+  return base;
+}
+
+vec2 streamPos() {
+  float w = uStream.y - uStream.x;
+  float reach = clamp(uStream.w / ${STREAM_REACH_SPAN.toFixed(1)}, 0.0, 1.0);
+  float wide = uView.x < 720.0 ? 20.0 : 42.0;
+  float t = fract(aSeed.x + uTime * (0.034 + aSeed.y * 0.05));
+  float ends = smoothstep(0.0, 1.0, min(t, 1.0 - t) * 4.0);
+  float middle = mix(0.4, 1.0, smoothstep(0.0, 1.0, abs(t - 0.5) * 4.0));
+  float feed = smoothstep(0.0, 0.1, reach - t) * 0.85 + 0.15;
+  float open = ends * middle * mix(feed, 1.0, step(0.999, reach));
+  float spread = (aSeed.z + aSeed.w - 1.0) * wide;
+  float y = uStream.z + spread * (0.05 + 0.95 * open)
+    + sin(t * 18.0 + aSeed.w * 6.2831 + uTime * 0.8) * min(4.0, wide * 0.1) * open;
+  vec2 flowing = vec2(uStream.x + t * w, y);
+
+  float head = uStream.x + reach * w;
+  float queued = step(reach, t) * (1.0 - step(0.999, reach));
+  float orbit = aSeed.w * 6.2831 + uTime * (1.1 + aSeed.y * 2.4);
+  float radius = wide * 0.62 * pow(fract(aSeed.x * 7.31 + aSeed.z), 1.7);
+  vec2 core = vec2(
+    head - radius * 0.35 + cos(orbit) * radius * 1.35,
+    uStream.z + sin(orbit) * radius * 0.8
+  );
+  float lead = smoothstep(0.0, 0.04, reach - t) * (1.0 - queued);
+  streamGlow = mix(1.0, step(aSeed.z, 0.16) * 0.95, queued);
+  streamHeat = max(queued, (1.0 - lead) * step(t, reach) * 0.85) * (1.0 - step(0.999, reach));
+  return mix(flowing, core, queued);
+}
+
+vec2 stateAt(float kind) {
+  if (kind < 0.5) return markPos(uMarkA);
+  if (kind < 1.5) return windowPos();
+  if (kind < 2.5) return markPos(uMarkB);
+  if (kind < 3.5) return frameTarget(1.0);
+  if (kind < 4.5) return fieldPos();
+  if (kind < 5.5) return streamPos();
+  return markPos(uMarkC);
+}
+
+void main() {
+  float from = floor(clamp(uFrom, 0.0, 6.0) + 0.5);
+  float to = floor(clamp(uTo, 0.0, 6.0) + 0.5);
+  float leg = clamp(uT, 0.0, 1.0);
+  bool same = from == to;
+  bool outline = isKind(to, 3.0) && (isKind(from, 0.0) || isKind(from, 2.0));
+  if (isKind(from, 3.0) || isKind(to, 3.0)) measureQuad();
+
+  float fp;
+  float swirlScale = same ? 0.0 : 1.0;
+  vec2 pos;
+  if (outline) {
+    float f = fract(aShape.y - qBadge);
+    float away = min(f, 1.0 - f);
+    fp = aShape.x > 0.5
+      ? ease((leg - 0.06 - aSeed.y * 0.04) / 0.42)
+      : ease((leg - 0.06 - away * 0.48 - aSeed.y * 0.06) / 0.46);
+    vec2 base = markPos(from < 0.5 ? uMarkA : uMarkB);
+    if (from < 0.5) base.y -= leg * uView.y * 0.7;
+    vec2 target = frameTarget(fp);
+    vec2 delta = target - base;
+    float reach = max(length(delta), 1.0);
+    float sway = sin(fp * PI) * (aSeed.z - 0.5) * min(90.0, reach * 0.25);
+    pos = mix(base, target, fp) + vec2(-delta.y, delta.x) / reach * sway;
+    swirlScale = 0.12;
+  } else {
+    bool rain = from < 0.5 && isKind(to, 1.0);
+    float order = rain ? (aWin.x / ${WINDOW_COUNT}.0) * 0.85 + aSeed.y * 0.15 : aSeed.y;
+    float span = rain ? ${RAIN_SPAN.toFixed(2)} : 0.55;
+    fp = same ? 0.0 : ease((leg - order * (1.0 - span)) / span);
+    if (fp <= 0.0) pos = stateAt(from);
+    else if (fp >= 1.0) pos = stateAt(to);
+    else pos = mix(stateAt(from), stateAt(to), fp);
+  }
+
+  float swirl = sin(fp * PI) * (30.0 + aSeed.z * 150.0) * swirlScale;
+  float angle = aSeed.w * 6.2831 + fp * 2.6;
+  pos += vec2(cos(angle), sin(angle)) * swirl;
+
+  float ip = clamp((uIntro - aSeed.x * 0.5) / 0.5, 0.0, 1.0);
+  ip = 1.0 - pow(1.0 - ip, 3.0);
+  if (ip < 1.0) pos = mix(fieldPos() * 1.25, pos, ip);
+  pos += vec2(cos(angle), sin(angle)) * sin(ip * PI) * 60.0 * aSeed.z;
+
+  vec2 away = pos - uPointer;
+  float dist = length(away);
+  pos += away / max(dist, 1.0) * uPointerOn * 38.0 * smoothstep(130.0, 0.0, dist);
+
+  float rest = 1.0 - fp;
+  float winWeight = (isKind(from, 1.0) ? rest : 0.0) + (isKind(to, 1.0) ? fp : 0.0);
+  float fieldWeight = (isKind(from, 4.0) ? rest : 0.0) + (isKind(to, 4.0) ? fp : 0.0);
+  float streamWeight = (isKind(from, 5.0) ? rest : 0.0) + (isKind(to, 5.0) ? fp : 0.0);
+  float interior = step(1.5, aWin.w) * step(aWin.w, 2.5);
+
+  gl_Position = vec4(pos / (uView * 0.5), 0.0, 1.0);
+  gl_PointSize = uSize * uDpr * (0.6 + aSeed.w * 0.75) * (1.0 + aShape.x * 0.2) * (1.0 - fieldWeight * 0.25);
+  float inside = 1.0 - smoothstep(uVeil.z - 1.5, uVeil.z + 1.5, length(pos - uVeil.xy));
+  float light = floor(aWin.y * 3.0);
+  vec3 lightColor = light < 0.5
+    ? vec3(1.0, 0.373, 0.341)
+    : (light < 1.5 ? vec3(0.996, 0.737, 0.18) : vec3(0.157, 0.784, 0.251));
+  vec3 accent = mix(uAccent, lightColor, winWeight * step(2.5, aWin.w));
+  vColor = mix(mix(uColOut, uColIn, inside), accent, max(aShape.x, streamHeat * streamWeight));
+  vAlpha = uAlpha * (0.55 + 0.45 * aSeed.z) * mix(1.0, 0.42, interior * winWeight)
+    * mix(1.0, streamGlow, streamWeight);
+  if (vAlpha <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+
+const FRAGMENT = `
+precision mediump float;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  gl_FragColor = vec4(vColor, (1.0 - smoothstep(0.55, 1.0, d)) * vAlpha);
+}
+`;
 
 function sampleMark(count: number, accentShare: number) {
   const canvas = document.createElement("canvas");
@@ -39,7 +393,7 @@ function sampleMark(count: number, accentShare: number) {
   const ring = new Path2D(MARK_PATH);
   const dot = { x: 49.5, y: 14.5, r: 6.5 };
   const marks = new Float32Array(count * 3);
-  const accents = new Float32Array(count);
+  const accents = new Uint8Array(count);
   const accentCount = Math.round(count * accentShare);
 
   const store = (index: number, x: number, y: number) => {
@@ -92,247 +446,239 @@ function sampleMark(count: number, accentShare: number) {
   return { marks, accents };
 }
 
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const STRIDE = 14;
 
-const ease = (value: number) => {
-  const t = Math.max(0, Math.min(1, value));
+function buildDots(count: number) {
+  const { marks, accents } = sampleMark(count, 0.1);
+  const data = new Float32Array(count * STRIDE);
+  const ring: { index: number; angle: number }[] = [];
 
-  return t * t * (3 - 2 * t);
-};
+  for (let i = 0; i < count; i++) {
+    const roll = Math.random();
+    const accent = accents[i] === 1;
+    const x = marks[i * 3] ?? 0;
+    const y = marks[i * 3 + 1] ?? 0;
+    const o = i * STRIDE;
+    const angle = (Math.atan2(y, x) / (Math.PI * 2) + 1) % 1;
+    data[o] = x;
+    data[o + 1] = y;
+    data[o + 2] = marks[i * 3 + 2] ?? 0;
+    data[o + 3] = accent
+      ? i % WINDOW_COUNT
+      : Math.floor(Math.random() * WINDOW_COUNT);
+    data[o + 4] = Math.random();
+    data[o + 5] = Math.random();
+    data[o + 6] = accent ? 3 : roll < 0.6 ? 0 : roll < 0.7 ? 1 : 2;
+    data[o + 7] = Math.random();
+    data[o + 8] = Math.random();
+    data[o + 9] = Math.random();
+    data[o + 10] = Math.random();
+    data[o + 11] = accent ? 1 : 0;
+    data[o + 12] = angle;
+    data[o + 13] =
+      (Math.hypot(x, y) - RING_INNER) / (RING_OUTER - RING_INNER) - 0.5;
 
-const RING_INNER = 12.15 / MARK_SPAN;
-
-const RING_OUTER = 24.7 / MARK_SPAN;
-
-const DOT_X = (49.5 - MARK_CENTER) / MARK_SPAN;
-
-const DOT_Y = -(14.5 - MARK_CENTER) / MARK_SPAN;
-
-const FRAME_RADIUS = 12;
-
-const BADGE_SCALE = 34;
-
-const CORNER_X = [1, -1, -1, 1] as const;
-
-const CORNER_Y = [-1, -1, 1, 1] as const;
-
-const edgePoint = (
-  u: number,
-  [left, top, w, h]: Vec4,
-): [number, number, number, number] => {
-  const r = Math.min(FRAME_RADIUS, w / 2, h / 2);
-  const sw = w - 2 * r;
-  const sh = h - 2 * r;
-  const arc = (Math.PI * r) / 2;
-  const cx = left + w / 2;
-  const cy = top + h / 2;
-  let s = (u * (2 * (sw + sh) + 4 * arc) + sh / 2) % (2 * (sw + sh) + 4 * arc);
-
-  for (let k = 0; k < 4; k++) {
-    const phi = (k * Math.PI) / 2;
-    const nx = Math.cos(phi);
-    const ny = -Math.sin(phi);
-    const edge = k % 2 === 0 ? sh : sw;
-    const prev = (k + 3) % 4;
-
-    if (s <= edge) {
-      return [
-        cx + (CORNER_X[prev] * sw) / 2 + r * nx + ny * s,
-        cy + (CORNER_Y[prev] * sh) / 2 + r * ny - nx * s,
-        nx,
-        ny,
-      ];
-    }
-
-    s -= edge;
-
-    if (s <= arc && r > 0) {
-      const a = phi + s / r;
-
-      return [
-        cx + (CORNER_X[k] * sw) / 2 + r * Math.cos(a),
-        cy + (CORNER_Y[k] * sh) / 2 - r * Math.sin(a),
-        Math.cos(a),
-        -Math.sin(a),
-      ];
-    }
-
-    s -= arc;
+    if (!accent) ring.push({ index: i, angle });
   }
 
-  return [left + w, cy, 1, 0];
-};
-
-export function createParticles(canvas: HTMLCanvasElement, count: number) {
-  const ctx = canvas.getContext("2d");
-
-  if (!ctx) throw new Error("Particle canvas unavailable");
-  const { marks, accents } = sampleMark(count, 0.1);
-
-  const dots = Array.from({ length: count }, (_, i) => {
-    const x = marks[3 * i] ?? 0;
-    const y = marks[3 * i + 1] ?? 0;
-
-    return {
-      x,
-      y,
-      z: marks[3 * i + 2] ?? 0,
-      accent: accents[i] === 1,
-      a: Math.random(),
-      b: Math.random(),
-      c: Math.random(),
-      u: (Math.atan2(y, x) / (Math.PI * 2) + 1) % 1,
-      band: (Math.hypot(x, y) - RING_INNER) / (RING_OUTER - RING_INNER) - 0.5,
-    };
-  });
-
-  // INVARIANT: ring dots spread evenly by angle so the mark's notch closes into an unbroken window edge.
-  dots
-    .filter((dot) => !dot.accent)
-    .sort((first, second) => first.u - second.u)
-    .forEach((dot, rank, ring) => {
-      dot.u = (rank + 0.5) / ring.length;
+  // INVARIANT: ring dots spread evenly by angle rank so the mark's notch closes into an unbroken outline.
+  ring
+    .sort((first, second) => first.angle - second.angle)
+    .forEach((dot, rank) => {
+      data[dot.index * STRIDE + 12] = (rank + 0.5) / ring.length;
     });
 
-  let width = 0,
-    height = 0;
+  return data;
+}
 
-  const resize = (w: number, h: number, dpr: number) => {
-    width = w;
-    height = h;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+const UNIFORMS = [
+  "uFrom",
+  "uTo",
+  "uT",
+  "uTime",
+  "uIntro",
+  "uSize",
+  "uDpr",
+  "uAlpha",
+  "uPointerOn",
+  "uView",
+  "uPointer",
+  "uMarkA",
+  "uMarkB",
+  "uMarkC",
+  "uWin",
+  "uStream",
+  "uQuad",
+  "uQuadR",
+  "uChrome",
+  "uColIn",
+  "uColOut",
+  "uVeil",
+  "uAccent",
+] as const;
+
+type UniformName = (typeof UNIFORMS)[number];
+
+const idle: Particles = {
+  ready: false,
+  resize: () => {},
+  render: () => {},
+  dispose: () => {},
+};
+
+export function createParticles(
+  canvas: HTMLCanvasElement,
+  count: number,
+): Particles {
+  const gl = canvas.getContext("webgl", {
+    alpha: true,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: false,
+    powerPreference: "high-performance",
+  });
+
+  if (!gl) {
+    console.error("Particle field: WebGL is unavailable");
+
+    return idle;
+  }
+
+  const shaders: WebGLShader[] = [];
+
+  const compile = (type: number, source: string) => {
+    const shader = gl.createShader(type);
+
+    if (!shader) return null;
+    shaders.push(shader);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+
+    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+    console.error("Particle field: shader failed", gl.getShaderInfoLog(shader));
+
+    return null;
   };
 
-  const render = (f: ParticleFrame) => {
-    ctx.clearRect(0, 0, width, height);
+  const vertex = compile(gl.VERTEX_SHADER, VERTEX);
+  const fragment = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+  const program = gl.createProgram();
 
-    if (f.alpha <= 0) return;
-    const [left, top, w, h] = f.frame;
-    const [mx, my, size, angle] = f.stage < 3 ? f.markA : f.markC;
+  const release = () => {
+    gl.deleteProgram(program);
 
-    const cos = Math.cos(angle),
-      sin = Math.sin(angle);
-
-    const rgb = (channels: readonly number[]) =>
-      "rgb(" + channels.map((n) => Math.round(n * 255)).join(" ") + ")";
-
-    const inside = rgb(f.colIn),
-      outside = rgb(f.colOut);
-
-    const [vx, vy, vr] = f.veil;
-    const round = Math.min(FRAME_RADIUS, w / 2, h / 2);
-    const cornerInset = round * (1 - Math.SQRT1_2);
-    const lap = 2 * (w + h) - 8 * round + 2 * Math.PI * round;
-
-    // INVARIANT: the outline draws outward from the corner where the mark's dot lands.
-    const badgeU = lap > 0 ? (h / 2 - round + (Math.PI * round) / 4) / lap : 0;
-
-    ctx.globalAlpha = f.alpha * 0.87;
-
-    for (const d of dots) {
-      const enter = ease((f.intro - d.b * 0.45) / 0.55);
-
-      const spreadX = (d.a - 0.5) * width,
-        spreadY = (d.b - 0.5) * height;
-
-      let x = mx + (d.x * cos + d.z * sin) * size,
-        y = my + d.y * size;
-
-      if (f.stage < 3) {
-        const fade = 1 - ease((f.stage - 0.84 - d.c * 0.06) / 0.1);
-
-        if (fade <= 0) continue;
-
-        const away = Math.abs(d.u - badgeU);
-
-        const t =
-          w <= 0
-            ? 0
-            : d.accent
-              ? ease((f.stage - 0.06 - d.b * 0.04) / 0.42)
-              : ease(
-                  (f.stage -
-                    0.06 -
-                    Math.min(away, 1 - away) * 0.48 -
-                    d.b * 0.06) /
-                    0.46,
-                );
-
-        y -= Math.min(1, f.stage) * height * 0.7;
-
-        if (t > 0) {
-          let tx: number, ty: number;
-
-          if (d.accent) {
-            tx = left + w - cornerInset + 2 + (d.x - DOT_X) * BADGE_SCALE;
-            ty = top + cornerInset - 2 - (d.y - DOT_Y) * BADGE_SCALE;
-          } else {
-            const [ex, ey, nx, ny] = edgePoint(d.u, f.frame);
-            const offset = 3 + d.band * mix(14, 1, t);
-            tx = ex + nx * offset;
-            ty = ey + ny * offset;
-          }
-
-          const targetX = tx - width / 2,
-            targetY = height / 2 - ty;
-
-          const dx = targetX - x,
-            dy = targetY - y,
-            reach = Math.hypot(dx, dy) || 1;
-
-          const sway =
-            Math.sin(t * Math.PI) * (d.c - 0.5) * Math.min(90, reach * 0.25);
-
-          x = mix(x, targetX, t) - (dy / reach) * sway;
-          y = mix(y, targetY, t) + (dx / reach) * sway;
-        }
-
-        ctx.globalAlpha = f.alpha * 0.87 * fade;
-      } else {
-        const t = (d.a + f.time * (0.03 + d.c * 0.045)) % 1;
-        const streamX = mix(f.stream[0], f.stream[1], t);
-
-        const streamY =
-          f.stream[2] +
-          (d.b - 0.5) * Math.min(f.stream[3], 36) * Math.sin(t * Math.PI);
-
-        if (f.stage <= 4) {
-          x = mix(spreadX, streamX, ease(f.stage - 3));
-          y = mix(spreadY, streamY, ease(f.stage - 3));
-        } else {
-          x = mix(streamX, x, ease(f.stage - 4));
-          y = mix(streamY, y, ease(f.stage - 4));
-        }
-      }
-
-      x = mix(spreadX, x, enter);
-      y = mix(spreadY, y, enter);
-
-      if (f.pointerOn > 0.01) {
-        const dx = x - f.pointer[0],
-          dy = y - f.pointer[1],
-          dist = Math.hypot(dx, dy);
-
-        const push =
-          (f.pointerOn * 30 * ease(1 - dist / 120)) / Math.max(1, dist);
-
-        x += dx * push;
-        y += dy * push;
-      }
-
-      ctx.fillStyle = d.accent
-        ? "#ff521a"
-        : (x - vx) ** 2 + (y - vy) ** 2 < vr * vr
-          ? inside
-          : outside;
-      const radius = 0.65 + d.c * 0.65;
-      ctx.beginPath();
-      ctx.arc(width / 2 + x, height / 2 - y, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    for (const shader of shaders) gl.deleteShader(shader);
   };
 
-  return { resize, render };
+  if (!vertex || !fragment || !program) {
+    release();
+
+    return idle;
+  }
+
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
+  gl.linkProgram(program);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error(
+      "Particle field: program failed",
+      gl.getProgramInfoLog(program),
+    );
+    release();
+
+    return idle;
+  }
+
+  gl.useProgram(program);
+
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, buildDots(count), gl.STATIC_DRAW);
+
+  const attribute = (name: string, size: number, offset: number) => {
+    const location = gl.getAttribLocation(program, name);
+
+    if (location < 0) return;
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(
+      location,
+      size,
+      gl.FLOAT,
+      false,
+      STRIDE * 4,
+      offset * 4,
+    );
+  };
+
+  attribute("aMark", 3, 0);
+  attribute("aWin", 4, 3);
+  attribute("aSeed", 4, 7);
+  attribute("aShape", 3, 11);
+
+  const at = Object.fromEntries(
+    UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]),
+  ) as Record<UniformName, WebGLUniformLocation | null>;
+
+  const windows = new Float32Array(WINDOW_COUNT * 4);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(
+    gl.SRC_ALPHA,
+    gl.ONE_MINUS_SRC_ALPHA,
+    gl.ONE,
+    gl.ONE_MINUS_SRC_ALPHA,
+  );
+  gl.clearColor(0, 0, 0, 0);
+  gl.uniform3f(at.uAccent, 1, 0.32, 0.1);
+
+  const resize = (width: number, height: number, dpr: number) => {
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(at.uView, width, height);
+    gl.uniform1f(at.uDpr, dpr);
+    gl.uniform1f(at.uSize, width < 720 ? 1.7 : 2.1);
+
+    if (width <= 820) gl.uniform4f(at.uChrome, 13, 13, 3, 8);
+    else gl.uniform4f(at.uChrome, 15, 16, 3.8, 10);
+  };
+
+  const render = (frame: ParticleFrame) => {
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (frame.alpha <= 0) return;
+    gl.uniform1f(at.uFrom, frame.from);
+    gl.uniform1f(at.uTo, frame.to);
+    gl.uniform1f(at.uT, frame.t);
+    gl.uniform1f(at.uTime, frame.time);
+    gl.uniform1f(at.uIntro, frame.intro);
+    gl.uniform1f(at.uAlpha, frame.alpha);
+    gl.uniform3fv(at.uColIn, frame.colIn);
+    gl.uniform3fv(at.uColOut, frame.colOut);
+    gl.uniform3fv(at.uVeil, frame.veil);
+    gl.uniform4fv(at.uMarkA, frame.markA);
+    gl.uniform4fv(at.uMarkB, frame.markB);
+    gl.uniform4fv(at.uMarkC, frame.markC);
+    frame.windows
+      .slice(0, WINDOW_COUNT)
+      .forEach((rect, index) => windows.set(rect, index * 4));
+    gl.uniform4fv(at.uWin, windows);
+    gl.uniform4fv(at.uStream, frame.stream);
+    gl.uniform2fv(at.uQuad, frame.quad);
+    gl.uniform1f(at.uQuadR, frame.quadRadius);
+    gl.uniform2fv(at.uPointer, frame.pointer);
+    gl.uniform1f(at.uPointerOn, frame.pointerOn);
+    gl.drawArrays(gl.POINTS, 0, count);
+  };
+
+  const dispose = () => {
+    gl.deleteBuffer(buffer);
+    release();
+  };
+
+  return { ready: true, resize, render, dispose };
 }

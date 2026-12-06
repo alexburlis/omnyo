@@ -13,6 +13,8 @@ import {
   wipeRadius,
 } from "./disc-frames";
 import {
+  KIND,
+  type Kind,
   RAIN_SPAN,
   WINDOW_COUNT,
   createParticles,
@@ -43,9 +45,9 @@ const MAX_DPR = 2;
 
 const MAX_PHONE_DPR = 1.5;
 
-const PHONE_PARTICLES = 1000;
+const PHONE_PARTICLES = 6000;
 
-const DESKTOP_PARTICLES = 2100;
+const DESKTOP_PARTICLES = 12000;
 
 const STREAM_MARGIN = 64;
 
@@ -90,6 +92,14 @@ const STORY_VH = {
   rise: [96, 64],
   leave: [172, 14],
 } as const;
+
+const MAC_TILT = [0.08, 1.06] as const;
+
+const MAC_EASE_MS = 460;
+
+const MAC_LANDED = 0.9;
+
+const QUAD_RADIUS = 18;
 
 const MORPH_VH = {
   leave: [150, 14],
@@ -229,7 +239,15 @@ export function startStory(
   const productFrame = productMorph ? anchor("product-frame") : null;
   const productPin = productFrame?.closest<HTMLElement>(".pin") ?? null;
   const productSurface = productFrame?.firstElementChild ?? null;
-  const frameRect: Vec4 = [0, 0, 0, 0];
+  const mac = anchor("mac");
+  const corners = mac ? [...mac.querySelectorAll<HTMLElement>(".mac-q")] : [];
+  const quad: ParticleFrame["quad"] = [0, 0, 0, 0, 0, 0, 0, 0];
+
+  const storyFirst = Boolean(
+    scenes.story &&
+    scenes.app &&
+    scenes.story.compareDocumentPosition(scenes.app) & FOLLOWS,
+  );
 
   const veil = root.querySelector<HTMLElement>("[data-veil]");
 
@@ -464,12 +482,20 @@ export function startStory(
     console.error("Particle field failed to start", error);
   }
 
+  if (particles && !particles.ready) {
+    particles.dispose();
+    particles = null;
+  }
+
   const morphReady = productMorph && particles !== null && productPin !== null;
 
   if (morphReady) root.dataset.morph = "";
 
   let layoutKey = "";
   let drawn = true;
+  let macTilt = 0;
+  let macAt = 0;
+  let macMoving = false;
   const view = { w: window.innerWidth, h: window.innerHeight };
   const pointerTarget = { x: -9999, y: -9999, inside: false };
   const pointer = { x: -9999, y: -9999, on: 0, tilt: 0 };
@@ -683,18 +709,57 @@ export function startStory(
     const s1 =
       ramp(story.e, 0.4, 0.6) * 0.3 + ramp(storyY, 0, STORY_VH.rain) * 0.7;
 
+    const s2 = during(STORY_VH.flow);
     const arrive = smooth(app.e);
-    const fall = app.rect ? clamp01((vh - app.rect.bottom) / vh) : 0;
     const s4 = ramp(yours.e, 0.25, 0.6);
     const s5 = ramp(cta.e, 0.2, 0.7);
-    const stage = fall < 1 ? arrive + fall : 3 + s4 + s5;
 
-    if (surfaceRect) {
-      frameRect[0] = surfaceRect.left;
-      frameRect[1] = surfaceRect.top;
-      frameRect[2] = surfaceRect.width;
-      frameRect[3] = surfaceRect.height;
-    }
+    const legs: [Kind, Kind, number][] = storyFirst
+      ? [
+          [KIND.markA, KIND.windows, s1],
+          [KIND.windows, KIND.markB, s2],
+          [KIND.markB, KIND.frame, arrive],
+          [KIND.field, KIND.stream, s4],
+          [KIND.stream, KIND.markC, s5],
+        ]
+      : [
+          [KIND.markA, KIND.frame, arrive],
+          [KIND.field, KIND.windows, s1],
+          [KIND.windows, KIND.markB, s2],
+          [KIND.markB, KIND.stream, s4],
+          [KIND.stream, KIND.markC, s5],
+        ];
+
+    let leg = 0;
+    legs.forEach(([, , progress], index) => {
+      if (progress > 0) leg = index;
+    });
+    const [from, to, t] = legs[leg] ?? legs[0] ?? [KIND.markA, KIND.markA, 0];
+
+    const climb = app.rect && app.rect.top > 0 ? app.e : 1 + app.p;
+
+    const tiltTarget = smooth(
+      clamp01((climb - MAC_TILT[0]) / (MAC_TILT[1] - MAC_TILT[0])),
+    );
+
+    const tiltAt = performance.now();
+    macTilt =
+      macAt === 0
+        ? tiltTarget
+        : macTilt +
+          (tiltTarget - macTilt) *
+            (1 - Math.exp(-(tiltAt - macAt) / MAC_EASE_MS));
+    macAt = tiltAt;
+    macMoving = Math.abs(tiltTarget - macTilt) > 0.002;
+
+    if (!macMoving) macTilt = tiltTarget;
+    const tilt = macTilt;
+
+    corners.forEach((corner, index) => {
+      const rect = corner.getBoundingClientRect();
+      quad[index * 2] = rect.left;
+      quad[index * 2 + 1] = rect.top;
+    });
 
     const heroCenter = centerOf(heroRect, vw, vh);
     const storyCenter = centerOf(storyRect, vw, vh);
@@ -1175,20 +1240,28 @@ export function startStory(
 
     if (productFrame) setNumber(productFrame, "--arrive", arrive);
 
+    if (mac) setNumber(mac, "--mac", tilt);
+
     if (productPin) {
       flag(
         productPin,
         "arriving",
         morphing && arrive < MORPH_VH.reveal ? "" : null,
       );
+      flag(productPin, "landed", tilt >= MAC_LANDED ? "" : null);
     }
 
     onProductProgress?.(app.rect && app.rect.top <= 0 ? app.p : 0);
     placeCanvas(place);
 
     return {
-      stage,
+      from,
+      to,
+      t,
+      leg,
+      s2,
       s5,
+      layerRect,
       ctaHold: cta.p,
       morphing,
       footerE: footer.e,
@@ -1207,6 +1280,15 @@ export function startStory(
       streamRect,
     };
   };
+
+  const onScreen = (rect: DOMRect | undefined, margin = 0) =>
+    Boolean(
+      rect &&
+      rect.bottom > -margin &&
+      rect.top < view.h + margin &&
+      rect.right > -margin &&
+      rect.left < view.w + margin,
+    );
 
   let state: ReturnType<typeof updateDom> | null = null;
   let lastScroll = -1;
@@ -1238,6 +1320,7 @@ export function startStory(
     if (
       !state ||
       layoutDirty ||
+      macMoving ||
       !settled ||
       still < 3 ||
       still % REFRESH_FRAMES === 0
@@ -1249,8 +1332,13 @@ export function startStory(
     }
 
     const {
-      stage,
+      from,
+      to,
+      t,
+      leg,
+      s2,
       s5,
+      layerRect,
       ctaHold,
       footerE,
       streamFade,
@@ -1261,12 +1349,13 @@ export function startStory(
       vy,
       vr,
       heroRect,
+      storyRect,
       ctaRect,
       streamRect,
     } = state;
 
     if (!particles || !canvas) {
-      if (!settled || still < 3) schedule();
+      if (macMoving || !settled || still < 3) schedule();
 
       return;
     }
@@ -1285,7 +1374,7 @@ export function startStory(
     }
 
     const follow = 1 - 0.9 ** (dt / 16.7);
-    const pointerWanted = pointerTarget.inside && stage < 0.35 ? 1 : 0;
+    const pointerWanted = pointerTarget.inside && leg === 0 && t < 0.35 ? 1 : 0;
     pointer.on += (pointerWanted - pointer.on) * follow * 0.5;
 
     if (pointerTarget.inside) {
@@ -1298,27 +1387,31 @@ export function startStory(
       follow *
       0.4;
 
+    const seen = (kind: Kind) => {
+      if (kind === KIND.markA) return onScreen(heroRect);
+
+      if (kind === KIND.markB) return onScreen(storyRect);
+
+      if (kind === KIND.windows) return onScreen(layerRect);
+
+      if (kind === KIND.stream) return onScreen(streamRect, STREAM_MARGIN);
+
+      if (kind === KIND.markC) return onScreen(ctaRect);
+
+      return true;
+    };
+
     let alpha = 1;
 
-    if (stage >= 1 && stage < 3) alpha = 1 - clamp01(stage - 1);
-    else if (stage === 3) {
-      alpha = 0;
-    } else if (stage > 3 && stage <= 4)
-      alpha = Math.max(0, (stage - 3.1) / 0.9);
-    else if (stage > 4 && stage < 5) alpha = Math.max(streamFade, stage - 4);
+    if (to === KIND.frame) alpha = 1 - ramp(t, 0.84, 0.16);
+    else if (from === KIND.field) alpha = clamp01((t - 0.03) / 0.35);
+    else if (to === KIND.markC && t < 1) alpha = Math.max(streamFade, t);
+
+    if ((t <= 0 && !seen(from)) || (t >= 1 && !seen(to))) alpha = 0;
     alpha *= 1 - ramp(footerE, 0, 0.7);
 
-    if (
-      stage === 4 &&
-      streamRect &&
-      (streamRect.bottom < -STREAM_MARGIN ||
-        streamRect.top > view.h + STREAM_MARGIN)
-    ) {
-      alpha = 0;
-    }
-
     if (alpha <= 0 && !drawn) {
-      if (!settled || still < 3) schedule();
+      if (macMoving || !settled || still < 3) schedule();
 
       return;
     }
@@ -1326,7 +1419,9 @@ export function startStory(
     drawn = alpha > 0;
 
     const particleFrame: ParticleFrame = {
-      stage,
+      from,
+      to,
+      t,
       time,
       intro: clamp01((now - startedAt - 200) / INTRO_MS),
       alpha,
@@ -1337,6 +1432,7 @@ export function startStory(
         heroRect,
         Math.sin(time * 0.35) * 0.2 + pointer.tilt * 0.5,
       ),
+      markB: markFrom(storyRect, (1 - s2) * 1.5 + Math.sin(time * 0.3) * 0.1),
       markC: markFrom(
         ctaRect,
         (1 - s5) * -1.4 + ctaHold * 0.55 + Math.sin(time * 0.32) * 0.14,
@@ -1349,14 +1445,16 @@ export function startStory(
             streamRect.height / 2,
           ]
         : [0, 0, 0, 0],
-      frame: frameRect,
+      windows: windowRects,
+      quad,
+      quadRadius: QUAD_RADIUS,
       pointer: [pointer.x, pointer.y],
       pointerOn: pointer.on,
     };
 
     particles.render(particleFrame);
 
-    if (drawn || !settled || still < 3) schedule();
+    if (drawn || macMoving || !settled || still < 3) schedule();
   };
 
   const refreshLayout = () => {
@@ -1412,6 +1510,7 @@ export function startStory(
   return () => {
     stopTheme();
     cancelAnimationFrame(raf);
+    particles?.dispose();
     revealer.disconnect();
     resize.disconnect();
     stopDiscs();

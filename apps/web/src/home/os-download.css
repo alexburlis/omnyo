@@ -1,0 +1,214 @@
+.osd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.osd-btn,
+.osd-also {
+  display: none;
+}
+
+/* The inline device script sets data-os before paint; an unknown system gets the Mac build, the one public download. */
+html[data-os="windows"] .osd-btn.osd-for--windows,
+html[data-os="linux"] .osd-btn.osd-for--linux,
+html[data-os="ios"] .osd-btn.osd-for--ios,
+html[data-os="android"] .osd-btn.osd-for--android,
+html:not(
+    [data-os="windows"],
+    [data-os="linux"],
+    [data-os="ios"],
+    [data-os="android"]
+  )
+  .osd-btn.osd-for--mac {
+  display: inline-flex;
+}
+
+html[data-os="windows"] .osd-also.osd-for--windows,
+html[data-os="linux"] .osd-also.osd-for--linux,
+html[data-os="ios"] .osd-also.osd-for--ios,
+html[data-os="android"] .osd-also.osd-for--android,
+html:not(
+    [data-os="windows"],
+    [data-os="linux"],
+    [data-os="ios"],
+    [data-os="android"]
+  )
+  .osd-also.osd-for--mac {
+  display: block;
+}
+
+/* Two classes outrank the shell's link reset, which would otherwise paint the label in the pill's own colour. */
+.osd .osd-btn {
+  --osd-spring: cubic-bezier(0.34, 1.45, 0.5, 1);
+  --osd-glide: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: center;
+  gap: 12px;
+  height: 54px;
+  padding: 0 30px 0 22px;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  font-family: var(--sans);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--bg) 22%, transparent),
+    0 1px 2px color-mix(in oklab, black 30%, transparent),
+    0 16px 36px -16px color-mix(in oklab, var(--accent) 70%, transparent);
+  transition:
+    color 0.45s var(--osd-glide),
+    transform 0.45s var(--osd-glide),
+    box-shadow 0.45s var(--osd-glide);
+}
+
+/* The brand colour floods out from the logo, so the button turns into the download itself. */
+.osd-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(
+      120% 160% at 18% 0%,
+      color-mix(in oklab, var(--accent) 78%, white) 0%,
+      transparent 55%
+    ),
+    var(--accent-text);
+  clip-path: circle(0 at 33px 50%);
+  transition: clip-path 0.65s var(--osd-glide);
+}
+
+.osd-btn:hover,
+.osd-btn:focus-visible {
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 28%, transparent),
+    0 1px 2px color-mix(in oklab, black 30%, transparent),
+    0 22px 44px -16px color-mix(in oklab, var(--accent) 90%, transparent);
+}
+
+.osd-btn:hover::before,
+.osd-btn:focus-visible::before {
+  clip-path: circle(160% at 33px 50%);
+}
+
+.osd-btn:active {
+  transform: scale(0.98);
+}
+
+.osd-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.osd-icon {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.osd-mark,
+.osd-arrow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transition:
+    transform 0.55s var(--osd-spring),
+    opacity 0.3s ease,
+    filter 0.35s ease;
+}
+
+.osd-mark--apple {
+  translate: 0 -1px;
+}
+
+.osd-arrow {
+  opacity: 0;
+  filter: blur(3px);
+  transform: translateY(-10px) scale(0.6);
+}
+
+.osd-arrow-tray {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset 0.45s 0.12s var(--osd-glide);
+}
+
+.osd-btn:hover .osd-mark,
+.osd-btn:focus-visible .osd-mark {
+  opacity: 0;
+  filter: blur(4px);
+  transform: translateY(9px) scale(0.45) rotate(-12deg);
+}
+
+.osd-btn:hover .osd-arrow,
+.osd-btn:focus-visible .osd-arrow {
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+.osd-btn:hover .osd-arrow-tray,
+.osd-btn:focus-visible .osd-arrow-tray {
+  stroke-dashoffset: 0;
+}
+
+.osd-btn:hover .osd-arrow-stem {
+  animation: osd-nudge 1.3s 0.6s var(--osd-glide) infinite;
+}
+
+@keyframes osd-nudge {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: translateY(2.5px);
+  }
+}
+
+.osd-also {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.osd .osd-also a {
+  color: var(--fg);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.osd-also a:hover {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .osd-btn,
+  .osd-btn::before,
+  .osd-mark,
+  .osd-arrow,
+  .osd-arrow-tray {
+    transition: none;
+  }
+
+  .osd-btn:hover .osd-arrow-stem {
+    animation: none;
+  }
+}

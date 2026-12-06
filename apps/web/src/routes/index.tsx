@@ -1,4 +1,4 @@
-import { getWeeklyCommits } from "../home/weekly-commits";
+import { getRecentCommits } from "../home/recent-commits";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { getPublicMacDownload } from "../landing/mac-download";
@@ -15,7 +15,7 @@ import {
   QUESTIONS,
   SHARE_IMAGE,
 } from "../home/content";
-import LandingPage from "../home/page";
+import LandingPage, { type StoryOrder } from "../home/page";
 
 const structuredData = (macDownload?: PublicMacDownload | null) =>
   JSON.stringify([
@@ -55,13 +55,15 @@ const structuredData = (macDownload?: PublicMacDownload | null) =>
   ]).replace(/</g, "\\u003c");
 
 export const Route = createFileRoute("/")({
+  validateSearch: (search: Record<string, unknown>): { order?: StoryOrder } =>
+    search.order === "story" ? { order: "story" } : {},
   loader: async () => {
-    const [macDownload, weeklyCommits] = await Promise.all([
+    const [macDownload, recentCommits] = await Promise.all([
       getPublicMacDownload(),
-      getWeeklyCommits(),
+      getRecentCommits(),
     ]);
 
-    return { macDownload, weeklyCommits };
+    return { macDownload, recentCommits };
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -80,5 +82,7 @@ export const Route = createFileRoute("/")({
 });
 
 function LandingRoute() {
-  return <LandingPage {...Route.useLoaderData()} />;
+  const { order } = Route.useSearch();
+
+  return <LandingPage {...Route.useLoaderData()} order={order} />;
 }

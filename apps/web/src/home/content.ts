@@ -15,29 +15,87 @@ export const SHARE_IMAGE = {
 
 export const HERO = {
   eyebrow: "Free and open-source",
-  title: [
-    "Your coding agents,",
-    "team chat and",
-    "task board,",
-    "in one app you run",
-  ],
-  sub: {
-    lead: "Omnyo is a free, open-source ",
-    link: { text: "Claude Code GUI", href: "/features/claude-code-gui" },
-    rest: " that also runs Codex, Cursor, opencode and Pi on the sign-ins you already have. Your team's chat, a task board, GitHub and Sentry sit in the same app, on a machine you own.",
-  },
+  title: ["Everything your", "team needs", "in one app"],
+  sub: "All coding agents, team chat, tasks, dashboards, GitHub and Sentry in one place. Run it on your own hardware. Free and open-source.",
   checks: [
-    "Bring over your agent chats and your Slack workspace",
-    "Every command an agent runs shows in the chat, with its output",
-    "Free and open-source under the MIT licence",
+    "Easy import of all your agent chats, Slack workspace and Linear boards",
+    "Directly drives your CLIs, just as you would",
+    "Connect all your machines together",
   ],
   note: "Used alone, it needs no account. Apple Silicon, macOS 13 or later.",
+} as const;
+
+export const STORY_LINES = [
+  "Claude Code in one terminal.",
+  "Codex in another.",
+  "A dev server in a third.",
+  "One of them is waiting on you.",
+] as const;
+
+export const WINDOWS: readonly {
+  title: string;
+  lines: readonly string[];
+  wait?: string;
+}[] = [
+  {
+    title: "claude — harbor-ledger",
+    lines: [
+      "› add a CSV export to invoices",
+      "Reading InvoiceTable.tsx",
+      "Editing export.ts…",
+    ],
+  },
+  {
+    title: "codex — review",
+    lines: ["› review feat/csv-export"],
+    wait: "Waiting for you · 18 min",
+  },
+  {
+    title: "codex — harbor-ledger",
+    lines: [
+      "› cover European date formats",
+      "Plan: 9 test cases",
+      "✓ dd.mm.yyyy",
+    ],
+  },
+  {
+    title: "codex — atlas-notes",
+    lines: ["› triage new issues", "Reading 23 issues…"],
+  },
+  {
+    title: "npm run dev — harbor-ledger",
+    lines: ["$ npm run dev", "Port 5174 is in use", "Trying another one…"],
+  },
+  {
+    title: "git — harbor-ledger",
+    lines: ["$ git status", "On branch feat/csv-export", "4 files changed"],
+  },
+  {
+    title: "notes.md",
+    lines: [
+      "- which tab was the review?",
+      "- restart the preview",
+      "- triage before standup",
+    ],
+  },
+];
+
+export const STORY = {
+  before: "Before Omnyo",
+  after: "With Omnyo",
+  title: [
+    ["One", "window."],
+    ["Every", "agent", "in", "sight"],
+  ],
+  sub: "Claude Code, Codex, your team's chat and its task board, side by side in one app. Here is what that fixes.",
 } as const;
 
 export const STEPS = [
   {
     id: "import",
     label: "Import",
+    problem:
+      "A terminal tab for every agent, plus a window for everything else.",
     title: "Pick up a chat you already started.",
     detail:
       "Bring your recent Claude Code and Codex sessions into Omnyo. Your terminal history stays intact.",
@@ -45,6 +103,7 @@ export const STEPS = [
   {
     id: "answer",
     label: "Answer",
+    problem: "An agent sits idle for hours because nobody saw its question.",
     title: "See who needs an answer.",
     detail:
       "When an agent has a question, its chat rises to the top of your inbox. Answer there and the agent carries on.",
@@ -52,6 +111,7 @@ export const STEPS = [
   {
     id: "check",
     label: "Check",
+    problem: "Work an agent called done goes out unchecked.",
     title: "Read the test run yourself.",
     detail:
       "Open a command in the chat to see what ran, what it printed and how it exited.",
@@ -59,6 +119,7 @@ export const STEPS = [
   {
     id: "board",
     label: "Share",
+    problem: "The team talks about the work where the agents can't take part.",
     title: "Follow the work back to its chat.",
     detail:
       "A task on the board links to the agent session behind it. Your team can discuss the result in the project channel.",
