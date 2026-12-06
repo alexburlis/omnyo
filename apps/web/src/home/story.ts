@@ -101,14 +101,6 @@ const MAC_LANDED = 0.9;
 
 const QUAD_RADIUS = 18;
 
-const MORPH_VH = {
-  leave: [150, 14],
-  morph: [156, 54],
-  wipe: [156, 40],
-  arrive: 10,
-  reveal: 0.35,
-} as const;
-
 const progressVar = (element: HTMLElement) =>
   element.dataset.progress === "local" ? "--sp" : "--p";
 
@@ -1155,11 +1147,7 @@ export function startStory(
       setNumber(storyPin, "--orbit", smooth(during(STORY_VH.orbit)));
       setNumber(storyPin, "--rise", during(STORY_VH.rise));
       setNumber(storyPin, "--with", during(STORY_VH.with));
-      setNumber(
-        storyPin,
-        "--leave",
-        during(morphing ? MORPH_VH.leave : STORY_VH.leave),
-      );
+      setNumber(storyPin, "--leave", during(STORY_VH.leave));
 
       const lit = titleRect
         ? smooth(during(STORY_VH.light)) *
@@ -1228,14 +1216,7 @@ export function startStory(
 
     if (mac) setNumber(mac, "--mac", tilt);
 
-    if (productPin) {
-      flag(
-        productPin,
-        "arriving",
-        morphing && arrive < MORPH_VH.reveal ? "" : null,
-      );
-      flag(productPin, "landed", tilt >= MAC_LANDED ? "" : null);
-    }
+    if (productPin) flag(productPin, "landed", tilt >= MAC_LANDED ? "" : null);
 
     onProductProgress?.(app.rect && app.rect.top <= 0 ? app.p : 0);
     placeCanvas(place);

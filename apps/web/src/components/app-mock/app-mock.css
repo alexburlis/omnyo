@@ -173,6 +173,11 @@
   white-space: nowrap;
 }
 
+.am-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .am-title b {
   color: var(--am-text);
   font-size: 13px;

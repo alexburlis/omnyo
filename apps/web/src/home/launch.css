@@ -289,8 +289,13 @@
       rgb(150 160 190 / 0.1),
       transparent 72%
     );
-  -webkit-mask-image: linear-gradient(transparent, #000 22%);
-  mask-image: linear-gradient(transparent, #000 22%);
+  -webkit-mask-image: linear-gradient(
+    transparent,
+    #000 22%,
+    #000 86%,
+    transparent
+  );
+  mask-image: linear-gradient(transparent, #000 22%, #000 86%, transparent);
 }
 .walk-sky::before {
   content: "";
@@ -716,7 +721,7 @@ html:not(.dark) .walk-menubar {
 }
 @media (max-width: 820px) {
   .lab-launch .walkthrough {
-    --mac-w: calc(100vw - 20px);
+    --mac-w: 100%;
 
     grid-template-rows: auto minmax(0, 1fr) auto;
     padding: 70px max(16px, 4vw) 18px;
