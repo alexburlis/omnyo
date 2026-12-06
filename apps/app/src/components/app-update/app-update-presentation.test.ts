@@ -49,6 +49,20 @@ describe("app update presentation", () => {
     };
 
     expect(appUpdateProgressLabel(pending)).toBe("Waiting for idle");
+    expect(
+      appUpdateProgressLabel({
+        ...pending,
+        activity: {
+          ...pending.activity,
+          phase: "preparing",
+          step: "Draining for restart",
+          code: null,
+          output: [],
+          startedAt: "2026-11-03T12:00:00Z",
+          targetVersion: "0.46.244+private.1",
+        },
+      }),
+    ).toBe("Draining for restart");
     expect(omnyoUpdateNowState(pending)).toBe("offer");
     expect(omnyoUpdateNowState({ ...pending, installsWhenIdle: false })).toBe(
       "updating",

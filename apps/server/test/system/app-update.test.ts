@@ -643,15 +643,17 @@ describe("private coordinator updates", () => {
 
     await service.apply({ confirmInterruptingThreads: false });
     await pushReady(launcher);
-    await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
-    expect(stopRunningThreads).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
     expect(setDraining).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(16 * 60 * 1000);
+    expect(stopRunningThreads).not.toHaveBeenCalled();
+    expect(setDraining.mock.calls).toEqual([[true]]);
     expect(
       launcher.requests.some((request) => request.type === "restart"),
     ).toBe(false);
     expect(
       (await service.getStatus({ forceRefresh: false })).activity,
-    ).toMatchObject({ phase: "preparing", step: "Waiting for idle" });
+    ).toMatchObject({ phase: "preparing", step: "Draining for restart" });
     await service.apply({ confirmInterruptingThreads: true });
     await vi.waitFor(() =>
       expect(launcher.requests.at(-1)).toEqual({ type: "restart" }),
@@ -1185,10 +1187,13 @@ describe("private coordinator updates", () => {
       step: "Waiting for idle",
     });
 
-    await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+    expect(setDraining).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
     expect(stopRunningThreads).not.toHaveBeenCalled();
     expect(launcher.requests.some((r) => r.type === "restart")).toBe(false);
-    expect(setDraining).not.toHaveBeenCalled();
+    expect(setDraining.mock.calls).toEqual([[true]]);
 
     runningThreads = 0;
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1616,6 +1621,186 @@ describe("private coordinator updates", () => {
         type: "apply",
         targetVersion: "0.46.21+private.1",
       });
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("supports explicit drainNewTurns without stopping running chats", async () => {
+    vi.useFakeTimers();
+    let runningThreads = 2;
+    const stopRunningThreads = vi.fn(async () => undefined);
+    const dataDir = await stageManifest(manifest("0.46.20+private.1"));
+
+    const { launcher, service, setDraining } = createPrivateService({
+      dataDir,
+      runningThreads: () => runningThreads,
+      stopRunningThreads,
+    });
+
+    const initial = await service.apply({
+      confirmInterruptingThreads: false,
+      drainNewTurns: true,
+    });
+
+    expect(initial.newTurnsPausedForUpdate).toBe(true);
+    expect(setDraining.mock.calls).toEqual([[true]]);
+    await pushReady(launcher);
+    expect(
+      (await service.getStatus({ forceRefresh: false })).activity,
+    ).toMatchObject({ phase: "preparing", step: "Draining for restart" });
+    expect(stopRunningThreads).not.toHaveBeenCalled();
+
+    runningThreads = 0;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() =>
+      expect(launcher.requests.at(-1)).toEqual({ type: "restart" }),
+    );
+    service.dispose();
+  });
+
+  it("auto-retargets waiting updates to strictly newer approved manifests while keeping drainNewTurns", async () => {
+    vi.useFakeTimers();
+    const runningThreads = 2;
+    const dataDir = await stageManifest(manifest("0.46.20+private.1"));
+
+    const { launcher, service, setDraining } = createPrivateService({
+      dataDir,
+      runningThreads: () => runningThreads,
+    });
+
+    launcher.respond = async (request) => {
+      if (request.type === "cancel") {
+        launcher.push({
+          current: {
+            kind: "npm",
+            packageRoot: "/pkg/0.46.19",
+            version: "0.46.19+private.1",
+            commit: COMMIT_A,
+          },
+          mode: "private",
+          activity: { phase: "idle" },
+        });
+      }
+
+      return null;
+    };
+
+    try {
+      await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+      await pushReady(launcher);
+      expect(setDraining.mock.calls).toEqual([[true]]);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(
+        launcher.requests.some((request) => request.type === "cancel"),
+      ).toBe(false);
+
+      const manifestPath = formatPrivateServerUpdateManifestPath(dataDir);
+      await writeFile(manifestPath, manifest("0.46.21+private.1"));
+      await writeFile(
+        join(dirname(manifestPath), "approved-delivery.json"),
+        JSON.stringify({
+          schema: 1,
+          version: "0.46.21+private.1",
+          sourceCommit: COMMIT_B,
+          runtimeSha256: RUNTIME_SHA256,
+          snapshot: { webStateSha256: null, bundledPlugins: [] },
+        }),
+      );
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await vi.waitFor(() =>
+        expect(launcher.requests).toContainEqual({
+          type: "apply",
+          targetVersion: "0.46.21+private.1",
+          target: {
+            kind: "private",
+            runtimeSha256: RUNTIME_SHA256,
+            version: "0.46.21+private.1",
+          },
+        }),
+      );
+
+      const status = await service.getStatus({ forceRefresh: false });
+      expect(status.newTurnsPausedForUpdate).toBe(true);
+      expect(status.current.commit).toBe(COMMIT_A);
+      expect(service.getCurrentCommit()).toBe(COMMIT_A);
+      expect(setDraining.mock.calls).toEqual([[true]]);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("cancels cleanly during an in-flight retarget and resumes new turns", async () => {
+    vi.useFakeTimers();
+    const dataDir = await stageManifest(manifest("0.46.20+private.1"));
+
+    const { launcher, service, setDraining } = createPrivateService({
+      dataDir,
+      runningThreads: () => 2,
+    });
+
+    let releaseCancel!: () => void;
+
+    const cancelGate = new Promise<void>((resolve) => {
+      releaseCancel = resolve;
+    });
+
+    launcher.respond = async (request) => {
+      if (request.type === "cancel") {
+        await cancelGate;
+        launcher.push({
+          current: {
+            kind: "npm",
+            packageRoot: "/pkg/0.46.19",
+            version: "0.46.19+private.1",
+          },
+          mode: "private",
+          activity: { phase: "idle" },
+        });
+      }
+
+      return null;
+    };
+
+    try {
+      await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+      await pushReady(launcher);
+
+      const manifestPath = formatPrivateServerUpdateManifestPath(dataDir);
+      await writeFile(manifestPath, manifest("0.46.21+private.1"));
+      await writeFile(
+        join(dirname(manifestPath), "approved-delivery.json"),
+        JSON.stringify({
+          schema: 1,
+          version: "0.46.21+private.1",
+          sourceCommit: COMMIT_B,
+          runtimeSha256: RUNTIME_SHA256,
+          snapshot: { webStateSha256: null, bundledPlugins: [] },
+        }),
+      );
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await vi.waitFor(() =>
+        expect(launcher.requests.some((r) => r.type === "cancel")).toBe(true),
+      );
+
+      const cancelling = service.cancel();
+      releaseCancel();
+      const status = await cancelling;
+
+      expect(status.installsWhenIdle).toBe(false);
+      expect(status.newTurnsPausedForUpdate).toBe(false);
+      expect(setDraining.mock.calls.at(-1)).toEqual([false]);
     } finally {
       service.dispose();
     }

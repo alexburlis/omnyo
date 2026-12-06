@@ -15,8 +15,10 @@ import {
 import { inboxRootOf } from "./family.js";
 import {
   runInboxDueSweep,
+  sweepCoordinatorCommit,
   sweepCoordinatorVersion,
   sweepStalledSources,
+  sweepWebCommit,
 } from "./waits.js";
 
 export function returnTellsToArchivedChats(
@@ -88,6 +90,11 @@ export async function runInboxSweep(
 
   for (const waitId of await sweepCoordinatorVersion(deps, now))
     changed.add(waitId);
+
+  for (const waitId of await sweepCoordinatorCommit(deps, now))
+    changed.add(waitId);
+
+  for (const waitId of await sweepWebCommit(deps, now)) changed.add(waitId);
 
   const notify = new Set<string>();
 

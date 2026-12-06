@@ -113,6 +113,7 @@ describe("/api/v1/system/app-update", () => {
           apply: async () => status,
           cancel: async () => status,
           dispose: () => undefined,
+          getCurrentCommit: () => null,
           getStatus: async ({ forceRefresh }) => {
             forced.push(forceRefresh);
 

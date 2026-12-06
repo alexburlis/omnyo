@@ -5,6 +5,7 @@ import {
   fileResult,
   httpResult,
   parseFileTarget,
+  parseGitContainsTarget,
   parseHostTarget,
   parseHttpTarget,
 } from "./sources.js";
@@ -159,5 +160,47 @@ describe("command outcomes", () => {
     expect(
       commandOutcome(target, { exitCode: null, stdout: "", timedOut: true }),
     ).toEqual({ kind: "problem", problem: "the command timed out" });
+  });
+});
+
+describe("git-contains targets", () => {
+  const sha = "a".repeat(40);
+
+  it("parses Unix and Windows paths cleanly", () => {
+    expect(
+      parseGitContainsTarget(
+        `host_1:${sha}@origin/main:/Users/alex/projects/omnyo`,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        hostId: "host_1",
+        commit: sha,
+        ref: "origin/main",
+        repoPath: "/Users/alex/projects/omnyo",
+      },
+    });
+    expect(
+      parseGitContainsTarget(`host_win:${sha}@main:C:\\repos\\omnyo`),
+    ).toEqual({
+      ok: true,
+      value: {
+        hostId: "host_win",
+        commit: sha,
+        ref: "main",
+        repoPath: "C:\\repos\\omnyo",
+      },
+    });
+  });
+
+  it("rejects unsafe refs, bad SHAs, and relative repo paths", () => {
+    expect(parseGitContainsTarget(`host_1:bad@${"origin/main"}:/repo`).ok).toBe(
+      false,
+    );
+    expect(parseGitContainsTarget(`host_1:${sha}@-bad:/repo`).ok).toBe(false);
+    expect(parseGitContainsTarget(`host_1:${sha}@a..b:/repo`).ok).toBe(false);
+    expect(parseGitContainsTarget(`host_1:${sha}@main:relative/repo`).ok).toBe(
+      false,
+    );
   });
 });

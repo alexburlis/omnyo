@@ -26,6 +26,7 @@ import {
 } from "./event-sources.js";
 import { inboxRootOf } from "./family.js";
 import { reportEvent } from "./waits.js";
+import { listAutoPollableQuestionObsoleteKeys } from "../interactions/question-obsolescence.js";
 
 const CHECK_TIMEOUT_MS = 30_000;
 
@@ -265,11 +266,12 @@ async function pollFamily(
   args: {
     family: string;
     members: readonly PendingEventCondition[];
+    extraTargets?: ReadonlySet<string>;
     now: number;
     changed: Set<string>;
   },
 ): Promise<void> {
-  const { family, members, now, changed } = args;
+  const { family, members, extraTargets, now, changed } = args;
   const state = eventSourceHealth(family);
 
   if (state.nextPollAt > now) return;
@@ -318,7 +320,13 @@ async function pollFamily(
     return;
   }
 
-  const targets = [...new Set(members.map((member) => member.target))];
+  const targets = [
+    ...new Set([
+      ...members.map((member) => member.target),
+      ...(extraTargets ?? []),
+    ]),
+  ].sort();
+
   const checked = await runCheck(source, `${family} check`, targets);
 
   if (!checked.ok) {
@@ -382,10 +390,30 @@ export async function pollEventSources(
   for (const row of listPendingEventConditions(deps.db))
     byFamily.set(row.family, [...(byFamily.get(row.family) ?? []), row]);
 
+  const extraTargetsByFamily = new Map<string, Set<string>>();
+
+  for (const item of listAutoPollableQuestionObsoleteKeys(deps.db)) {
+    const existing = extraTargetsByFamily.get(item.family) ?? new Set<string>();
+    existing.add(item.target);
+    extraTargetsByFamily.set(item.family, existing);
+  }
+
+  const families = new Set([
+    ...byFamily.keys(),
+    ...extraTargetsByFamily.keys(),
+  ]);
+
   const changed = new Set<string>();
 
-  for (const [family, members] of byFamily)
-    await pollFamily(deps, { family, members, now, changed });
+  for (const family of families) {
+    await pollFamily(deps, {
+      family,
+      members: byFamily.get(family) ?? [],
+      extraTargets: extraTargetsByFamily.get(family),
+      now,
+      changed,
+    });
+  }
 
   return [...changed];
 }

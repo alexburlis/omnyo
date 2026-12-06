@@ -807,4 +807,56 @@ describe("omnyo updates app command output", () => {
       "Codex on workstation: skipped (running chats active). Run with --force to pause chats and update now.",
     );
   });
+
+  it("omnyo updates app apply --drain requests drainNewTurns and prints draining instructions", async () => {
+    const apply = vi.fn(async () =>
+      appUpdateStatus({
+        ...privateUpdate,
+        activity: {
+          code: null,
+          output: [],
+          phase: "preparing",
+          startedAt: "2026-11-27T14:26:27.312Z",
+          step: "Draining for restart",
+          targetVersion: "0.46.20+private.1",
+        },
+        installsWhenIdle: true,
+        newTurnsPausedForUpdate: true,
+        runningThreadCount: 1,
+      }),
+    );
+
+    stubServerApi({
+      "v1.system.app-update.$get": vi.fn(async () =>
+        appUpdateStatus({
+          ...privateUpdate,
+          activity: {
+            code: null,
+            output: [],
+            phase: "preparing",
+            startedAt: "2026-11-27T14:26:27.312Z",
+            step: "Draining for restart",
+            targetVersion: "0.46.20+private.1",
+          },
+          installsWhenIdle: true,
+          newTurnsPausedForUpdate: true,
+          runningThreadCount: 1,
+        }),
+      ),
+      "v1.system.app-update.apply.$post": apply,
+    });
+
+    await runCommand(
+      ["updates", "app", "apply", "--drain", "--no-wait"],
+      register,
+    );
+    expect(apply).toHaveBeenCalledWith({
+      json: { confirmInterruptingThreads: false, drainNewTurns: true },
+    });
+
+    await runCommand(["updates", "app"], register);
+    expect(collectLogPayloads(vi.mocked(console.log))).toContain(
+      "Draining: new turns are paused while running chats finish. Run omnyo updates app apply --force to restart immediately, or omnyo updates app cancel to stop.",
+    );
+  });
 });

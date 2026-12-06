@@ -59,7 +59,12 @@ withdraw it using the id and current revision from omnyo question list --self --
 
 Withdrawal clears Needs you and rejects late answers without sending a message.
 Continuing independent work alone does not invalidate a question that still needs
-an answer. Provider-native questions and approvals keep their existing
+an answer. Questions also accept optional `obsoleteWhen: [<eventKey>, ...]`
+(up to 5 approval-free `approval: "none"` event keys such as
+`coordinator-commit:<sha>` or `web-commit:<sha>`): Omnyo suppresses opening a
+question whose `obsoleteWhen` key is already satisfied, and auto-withdraws open
+ones as soon as any matching key fires. Provider-native questions and approvals
+keep their existing
 omnyo thread interactions resolution path; Claude Code uses them for questions
 only in plan mode or when the ask-user-question plugin is disabled.
 
@@ -139,9 +144,11 @@ changed), omnyo wait met (one condition of a joined wait) or omnyo wait done (th
 owner's message reports the event). Wait commands default to OMNYO_THREAD_ID.
 Event keys look like <family>:<target>. omnyo wait sources lists every installed
 family with its key format, an example and its health: Omnyo's own
-host-reconnect:<hostId>, coordinator-version:<version> and
+host-reconnect:<hostId>, coordinator-version:<version>,
+coordinator-commit:<sha40>, web-commit:<sha40> and
 automation-run:<automationId>, plus plugin families such as
-github-pr:<owner>/<repo>#<number> and github-checks:<owner>/<repo>#<number>.
+github-pr:<owner>/<repo>#<number>, github-checks:<owner>/<repo>#<number>, and
+git-contains:<hostId>:<sha40>@<ref>:<absolute-repo-path>.
 omnyo wait check <key> validates a key and runs its source once without
 registering a wait; it exits 1 when the key is invalid or the check fails. An
 agent's wait on a family marked "asks the owner" becomes a proposal. Plugins add

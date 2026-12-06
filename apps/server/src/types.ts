@@ -27,6 +27,7 @@ export type ServerLogger = Pick<Logger, "debug" | "error" | "info" | "warn">;
 
 export interface ServerRuntimeConfig {
   appAliasOrigins: string[];
+  appCommit?: string | null;
   appVersion: string;
   builtinSkillsRootPath: string;
   customModels: CustomProviderModel[];
@@ -66,6 +67,13 @@ export interface AppDeps {
   watchInterests: WatchInterestCoordinator;
   sharedPorts: HostSharedPortCoordinator;
   workspaceReadCaches: WorkspaceReadCaches;
+  getRunningCoordinatorCommit?: () => string | null;
+  getLiveWebCommit?: () => Promise<string | null>;
+  checkCommitAncestor?: (args: {
+    repoPath: string;
+    targetCommit: string;
+    headCommit: string;
+  }) => Promise<boolean>;
 }
 
 export interface ServerAppDeps extends AppDeps {
@@ -88,6 +96,9 @@ export type WorkSessionDeps = Pick<
   | "skillTreeRegistry"
   | "telemetry"
   | "vault"
+  | "getRunningCoordinatorCommit"
+  | "getLiveWebCommit"
+  | "checkCommitAncestor"
 >;
 
 export type LoggedWorkSessionDeps = WorkSessionDeps & Pick<AppDeps, "logger">;

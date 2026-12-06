@@ -28,12 +28,35 @@ const packageJsonSchema = z
   .object({ version: z.string().min(1) })
   .passthrough();
 
+const webBuildCommitSchema = z.object({
+  sourceCommit: z.string().regex(/^[0-9a-f]{40}$/u),
+});
+
 export const NPM_REVISION_REQUIRED_FILES = [
   join("dist", "omnyo-app.js"),
   join("server", "dist", "index.js"),
   join("host-daemon", "dist", "daemon-bundle.mjs"),
   join("app", "dist", "index.html"),
 ] as const;
+
+export function readNpmRevisionSourceCommit(
+  packageRoot: string,
+): string | null {
+  try {
+    const parsed = webBuildCommitSchema.safeParse(
+      JSON.parse(
+        readFileSync(
+          join(packageRoot, "app", "dist", "web-build.json"),
+          "utf8",
+        ),
+      ),
+    );
+
+    return parsed.success ? parsed.data.sourceCommit : null;
+  } catch {
+    return null;
+  }
+}
 
 export function readPackageVersion(packageRoot: string): string | null {
   try {

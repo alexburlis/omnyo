@@ -1,4 +1,9 @@
-import { threadReceipts, threadWaitConditions, threadWaits } from "@omnyo/db";
+import {
+  threadQuestions,
+  threadReceipts,
+  threadWaitConditions,
+  threadWaits,
+} from "@omnyo/db";
 import {
   INBOX_CALLER_PLUGIN_HEADER,
   inboxEventCheckResponseSchema,
@@ -14,6 +19,11 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runEventSourcePoll } from "../../src/services/inbox/event-source-runner.js";
 import { resetEventSourceHealth } from "../../src/services/inbox/event-sources.js";
+import { resetCommitAncestryCaches } from "../../src/services/inbox/commit-ancestry.js";
+import {
+  sweepCoordinatorCommit,
+  sweepWebCommit,
+} from "../../src/services/inbox/waits.js";
 import { setPluginEventSourceBridge } from "../../src/services/plugins/plugin-event-source-registry.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -172,7 +182,7 @@ describe("event sources registered by plugins", () => {
 
       expect(unknown.status).toBe(400);
       expect(JSON.stringify(await unknown.json())).toContain(
-        "Installed: host-reconnect, coordinator-version, automation-run, tracker",
+        "Installed: host-reconnect, coordinator-version, coordinator-commit, web-commit, automation-run, tracker",
       );
 
       const malformed = await agentWait(world, chat, "b", ["tracker:42"]);
@@ -489,6 +499,97 @@ describe("source proofs and owner approval", () => {
         waitsOf(world, chat).find((wait) => wait.key === "owner-ticket")
           ?.status,
       ).toBe("live");
+    });
+  });
+
+  it("wakes coordinator-commit and web-commit waits when satisfied and retires approval-free obsoleteWhen questions on poll", async () => {
+    resetCommitAncestryCaches();
+
+    await withTestHarness(async (harness) => {
+      const check = vi.fn(async (targets: readonly string[]) =>
+        targets.map((target) => ({ target, result: `${target} closed.` })),
+      );
+
+      install(trackerSource(check, { approval: "none" }));
+
+      const commitA = "a".repeat(40);
+      const commitB = "b".repeat(40);
+      const commitC = "c".repeat(40);
+
+      let liveCoord = commitA;
+      let liveWeb = commitA;
+
+      harness.deps.getRunningCoordinatorCommit = () => liveCoord;
+      harness.deps.getLiveWebCommit = async () => liveWeb;
+      harness.deps.checkCommitAncestor = async ({ targetCommit, headCommit }) =>
+        targetCommit === headCommit ||
+        (headCommit === commitB && targetCommit === commitA) ||
+        (headCommit === commitC && targetCommit === commitB);
+
+      const world = seedInboxWorld(harness, "host-es-commits");
+      const chatImmediate = seedChat(world);
+
+      await ownerSend(world, chatImmediate.id, "Check immediate commit");
+      const turnImmediate = await startSubmittedTurn(world, chatImmediate.id);
+
+      const immediateRes = await agentWait(world, chatImmediate, "coord-imm", [
+        `coordinator-commit:${commitA}`,
+      ]);
+
+      expect(immediateRes.status).toBe(200);
+      expect(await immediateRes.json()).toMatchObject({
+        wait: { status: "dispatched" },
+      });
+      await endTurn(world, turnImmediate, "completed");
+
+      const chat = await waitingChat(world, [`web-commit:${commitC}`]);
+
+      expect(waitsOf(world, chat)[0]?.status).toBe("live");
+      await sweepWebCommit(harness.deps, Date.now());
+      expect(waitsOf(world, chat)[0]?.status).toBe("live");
+
+      liveWeb = commitC;
+      await sweepWebCommit(harness.deps, Date.now());
+      expect(waitsOf(world, chat)[0]?.status).not.toBe("live");
+
+      liveCoord = commitB;
+      await sweepCoordinatorCommit(harness.deps, Date.now());
+
+      const qRes = await harness.app.request(
+        `/api/v1/threads/${chat.id}/attention`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "open",
+            questions: [
+              {
+                key: "q-poll",
+                prompt: "Close tracker first?",
+                mode: "optional",
+                obsoleteWhen: ["tracker:T-42"],
+                options: [
+                  { value: "a", label: "Yes" },
+                  { value: "b", label: "No" },
+                ],
+              },
+            ],
+          }),
+        },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+      );
+
+      expect(qRes.status).toBe(200);
+      await poll(world, MINUTE);
+      expect(check).toHaveBeenCalledWith(["T-42"]);
+
+      const row = world.harness.db
+        .select()
+        .from(threadQuestions)
+        .where(eq(threadQuestions.threadId, chat.id))
+        .get();
+
+      expect(row?.state).toBe("withdrawn");
     });
   });
 });

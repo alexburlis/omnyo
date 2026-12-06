@@ -1,13 +1,5 @@
 #!/usr/bin/env node
 
-
-
-
-
-
-
-
-
 import { execFile, spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +45,46 @@ async function webStatus() {
   return JSON.parse(stdout);
 }
 
+async function appUpdateStatus() {
+  try {
+    const { stdout } = await execFileAsync(
+      omnyo,
+      ["updates", "app", "status", "--json"],
+      { cwd: repoRoot },
+    );
+
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+function appDrainingOrRestartingMessage(appStatus) {
+  if (!appStatus || typeof appStatus !== "object") return null;
+
+  const activity = appStatus.activity;
+  const phase = activity?.phase;
+  const step = activity?.step;
+
+  if (phase === "restarting") {
+    return "the server is restarting into an Omnyo release";
+  }
+
+  if (
+    phase === "draining" ||
+    appStatus.newTurnsPausedForUpdate === true ||
+    step === "Draining for restart" ||
+    step === "Restarting Omnyo" ||
+    step === "Pausing chats" ||
+    step === "Stopping running chats" ||
+    step === "Restarting"
+  ) {
+    return "the server is draining for an Omnyo release";
+  }
+
+  return null;
+}
+
 async function isAncestor(ancestor, commit) {
   try {
     await execFileAsync(
@@ -87,6 +119,15 @@ if (uncommitted.length > 0)
 let status = null;
 
 if (!prepareOnly) {
+  const appDrainMessage = appDrainingOrRestartingMessage(
+    await appUpdateStatus(),
+  );
+
+  if (appDrainMessage !== null)
+    fail(
+      `${appDrainMessage}; land your change on main so the incoming runtime release includes it instead of hot-swapping.`,
+    );
+
   status = await webStatus();
 
   if (!status.supported)
@@ -109,8 +150,6 @@ if (!prepareOnly) {
       `the active web update (${status.active.sourceCommit}) is not part of ${commit}. Rebase onto it before publishing.`,
     );
 }
-
-
 
 await run("pnpm", ["exec", "turbo", "run", "build", "--filter=@omnyo/app^..."]);
 

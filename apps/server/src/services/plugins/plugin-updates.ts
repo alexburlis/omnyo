@@ -42,6 +42,7 @@ import {
   SERVER_MOVE_FROZEN_RETRY_MS,
   isServerMoveFrozen,
 } from "../server-move/freeze-state.js";
+import { isServerRestartDraining } from "../system/server-update-drain.js";
 import {
   pluginUpdateCheckEntrySchema,
   type PluginSourceDetail,
@@ -624,6 +625,13 @@ export function createPluginUpdates(
 
     async applyUpdate(id, request = {}) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+        if (isServerRestartDraining(deps.db))
+          return {
+            ok: false,
+            error:
+              "The runtime is restarting or draining for an update. Land plugin changes on main or update after the restart finishes.",
+          };
+
         const row = getInstalledPlugin(deps.db, id);
 
         if (!row) return { ok: false, error: `unknown plugin "${id}"` };

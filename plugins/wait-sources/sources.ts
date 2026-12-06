@@ -25,6 +25,13 @@ export interface HostTarget {
   value: string;
 }
 
+export interface GitContainsTarget {
+  hostId: string;
+  commit: string;
+  ref: string;
+  repoPath: string;
+}
+
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function clip(text: string, max: number): string {
@@ -314,6 +321,57 @@ export function parseFileTarget(target: string): Parsed<HostTarget> {
     WINDOWS_ABSOLUTE.test(parsed.value.value)
     ? parsed
     : failed("the path must be absolute");
+}
+
+const GIT_SHA40 = /^[0-9a-f]{40}$/u;
+
+export function parseGitContainsTarget(
+  target: string,
+): Parsed<GitContainsTarget> {
+  if (hasLineBreak(target) || target.length > TARGET_MAX)
+    return failed(`expected one line of at most ${TARGET_MAX} characters`);
+
+  const colon = target.indexOf(":");
+  const hostId = colon === -1 ? "" : target.slice(0, colon);
+  const rest = colon === -1 ? "" : target.slice(colon + 1);
+
+  if (!HOST_ID.test(hostId))
+    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+
+  const at = rest.indexOf("@");
+
+  if (at === -1)
+    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+
+  const commit = rest.slice(0, at);
+
+  if (!GIT_SHA40.test(commit))
+    return failed("expected a 40-character lowercase git commit SHA before @");
+
+  const refAndPath = rest.slice(at + 1);
+  const pathColon = refAndPath.indexOf(":");
+
+  if (pathColon === -1)
+    return failed("expected <hostId>:<40-char-sha>@<ref>:<absolute-repo-path>");
+
+  const ref = refAndPath.slice(0, pathColon);
+  const repoPath = refAndPath.slice(pathColon + 1);
+
+  if (
+    ref === "" ||
+    ref.startsWith("-") ||
+    /\s/.test(ref) ||
+    ref.includes("..") ||
+    ref.includes("~") ||
+    ref.includes("^") ||
+    ref.endsWith(".lock")
+  )
+    return failed(`invalid git ref "${ref}"`);
+
+  if (!repoPath.startsWith("/") && !WINDOWS_ABSOLUTE.test(repoPath))
+    return failed("the repository path must be absolute");
+
+  return { ok: true, value: { hostId, commit, ref, repoPath } };
 }
 
 export function describeHttp(target: HttpTarget): string {

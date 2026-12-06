@@ -730,6 +730,7 @@ export type SystemAppUpdateQuery = z.infer<typeof systemAppUpdateQuerySchema>;
 
 export const systemAppUpdateApplyRequestSchema = z.object({
   confirmInterruptingThreads: z.boolean(),
+  drainNewTurns: z.boolean().optional(),
 });
 
 export type SystemAppUpdateApplyRequest = z.infer<

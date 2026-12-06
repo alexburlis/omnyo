@@ -44,6 +44,7 @@ interface AppUpdateStatusOptions {
 }
 
 interface AppUpdateApplyOptions {
+  drain?: boolean;
   force?: boolean;
   json?: boolean;
   wait: boolean;
@@ -362,9 +363,15 @@ function printAppUpdateStatus(status: SystemAppUpdateStatus): void {
     }
 
     if (status.installsWhenIdle) {
-      console.log(
-        "Run omnyo updates app apply --force to update now, or omnyo updates app cancel to stop.",
-      );
+      if (status.newTurnsPausedForUpdate) {
+        console.log(
+          "Draining: new turns are paused while running chats finish. Run omnyo updates app apply --force to restart immediately, or omnyo updates app cancel to stop.",
+        );
+      } else {
+        console.log(
+          "Run omnyo updates app apply --force to update now, or omnyo updates app cancel to stop.",
+        );
+      }
     }
 
     if (status.activity.code) {
@@ -497,6 +504,10 @@ function registerAppUpdateCommands(
       "-f, --force",
       "Force update now: pause running chats, restart Omnyo, and resume them afterward",
     )
+    .option(
+      "--drain",
+      "Pause new turns and restart as soon as running chats finish",
+    )
     .option("--yes", "Alias for --force")
     .option(
       "--no-wait",
@@ -549,6 +560,7 @@ function registerAppUpdateCommands(
 
         const started = await sdk.system.applyAppUpdate({
           confirmInterruptingThreads,
+          ...(opts.drain === true ? { drainNewTurns: true } : {}),
         });
 
         if (!opts.wait) {

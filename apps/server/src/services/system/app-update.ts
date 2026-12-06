@@ -10,6 +10,7 @@ import {
   type AppUpdateResult,
   type AppUpdateTarget,
   type LauncherAppUpdateStatus,
+  type PrivateServerUpdateManifest,
   type SourceUpdateCheck,
 } from "@omnyo/config/app-update";
 import type { AppSurface } from "@omnyo/config/app-surface";
@@ -45,13 +46,17 @@ const RESTART_AFTER_STOP_TIMEOUT_MS = 2 * 60 * 1000;
 
 const PRIVATE_IDLE_WAIT_MS = 10 * 60 * 1000;
 
+const DEFAULT_PRIVATE_SOFT_DRAIN_AFTER_MS = 5 * 60 * 1000;
+
 export interface AppUpdateService {
   acknowledgeResult(args: { id: string }): Promise<SystemAppUpdateStatus>;
   apply(args: {
     confirmInterruptingThreads: boolean;
+    drainNewTurns?: boolean;
   }): Promise<SystemAppUpdateStatus>;
   cancel(): Promise<SystemAppUpdateStatus>;
   dispose(): void;
+  getCurrentCommit(): string | null;
   getStatus(args: { forceRefresh: boolean }): Promise<SystemAppUpdateStatus>;
 }
 
@@ -73,6 +78,7 @@ interface CreateAppUpdateServiceArgs {
   now?: () => number;
   privateDelivery?: PrivateDeliveryGuard;
   setDraining: (draining: boolean) => void;
+  softDrainAfterMs?: number | null;
   sourceCheckTtlMs?: number;
   stopRunningThreads: (args: {
     shouldContinue: () => boolean;
@@ -112,6 +118,13 @@ interface PendingPrivateUpdate {
   phase: PrivateUpdatePhase;
   restartDeadline: number | null;
   cancelling: Promise<void> | null;
+  drainNewTurns: boolean;
+  keepDrainingOnCancel: boolean;
+  softDrainAt: number | null;
+}
+
+interface EndPendingOptions {
+  keepDraining?: boolean;
 }
 
 function currentPendingPhase(
@@ -127,9 +140,12 @@ function isCancelledPhase(phase: PrivateUpdatePhase): boolean {
   );
 }
 
-function toPublicRevision(revision: AppRevision): SystemAppUpdateRevision {
+function toPublicRevision(
+  revision: AppRevision,
+  fallbackCommit: string | null = null,
+): SystemAppUpdateRevision {
   return revision.kind === "npm"
-    ? { commit: null, version: revision.version }
+    ? { commit: revision.commit ?? fallbackCommit, version: revision.version }
     : { commit: revision.commit, version: revision.version };
 }
 
@@ -203,6 +219,12 @@ export function createAppUpdateService(
 ): AppUpdateService {
   const now = args.now ?? Date.now;
   const sourceCheckTtlMs = args.sourceCheckTtlMs ?? SOURCE_CHECK_TTL_MS;
+
+  const softDrainAfterMs =
+    args.softDrainAfterMs === undefined
+      ? DEFAULT_PRIVATE_SOFT_DRAIN_AFTER_MS
+      : args.softDrainAfterMs;
+
   let launcherStatus: LauncherAppUpdateStatus | null = null;
   let resolveFirstStatus: (() => void) | null = null;
 
@@ -219,6 +241,8 @@ export function createAppUpdateService(
   let pending: PendingPrivateUpdate | null = null;
   let restartRecheck: ReturnType<typeof setInterval> | null = null;
   let restartAttempt: Promise<void> | null = null;
+  let retargetAttempt: Promise<boolean> | null = null;
+  let retargetAborted = false;
   let newTurnsPaused = false;
   const idleWaiters = new Set<() => void>();
 
@@ -258,7 +282,7 @@ export function createAppUpdateService(
     restartRecheck = null;
   };
 
-  const endPending = (): void => {
+  const endPending = (options?: EndPendingOptions): void => {
     stopRestartRecheck();
 
     if (pending === null) return;
@@ -290,9 +314,13 @@ export function createAppUpdateService(
       return;
     }
 
+    const keepDraining =
+      options?.keepDraining === true || pending.keepDrainingOnCancel;
+
     pending = null;
     confirmedInterruptingThreads = false;
-    resumeNewTurns();
+
+    if (!keepDraining) resumeNewTurns();
     args.notifyChanged();
   };
 
@@ -323,21 +351,211 @@ export function createAppUpdateService(
     );
   };
 
+  const findNewerApprovedUpdate = async (
+    targetVersion: string,
+  ): Promise<{
+    manifest: PrivateServerUpdateManifest;
+    deliveryApproval: PrivateDeliveryApproval;
+  } | null> => {
+    const latest = await readPrivateManifest();
+
+    if (
+      latest.kind !== "available" ||
+      !semver.gt(latest.manifest.version, targetVersion) ||
+      args.privateDelivery === undefined
+    )
+      return null;
+
+    try {
+      const deliveryApproval = await verifyPrivateDeliveryApproval({
+        dataDir: args.dataDir,
+        manifest: latest.manifest,
+        guard: args.privateDelivery,
+      });
+
+      return { manifest: latest.manifest, deliveryApproval };
+    } catch {
+      return null;
+    }
+  };
+
+  const retargetPendingTo = (
+    launcher: LauncherChannel,
+    current: PendingPrivateUpdate,
+    replacement: {
+      manifest: PrivateServerUpdateManifest;
+      deliveryApproval: PrivateDeliveryApproval;
+    },
+    holdDrainingWhileApplying = false,
+  ): Promise<boolean> => {
+    if (retargetAttempt !== null) return retargetAttempt;
+
+    const run = async (): Promise<boolean> => {
+      if (
+        retargetAborted ||
+        pending !== current ||
+        restartAttempt !== null ||
+        currentPendingPhase(current).kind !== "waiting"
+      )
+        return false;
+
+      const preserveInterrupting = confirmedInterruptingThreads;
+      const preserveDrain = current.drainNewTurns;
+
+      const keepDrainingDuringTransition =
+        preserveDrain || holdDrainingWhileApplying;
+
+      const preserveSoftDrainAt = current.softDrainAt;
+      const preserveStartedAt = current.startedAt;
+      const preserveStopsRunningChatsAt = current.stopsRunningChatsAt;
+
+      try {
+        await cancelPending(
+          current,
+          "Superseded by newer Omnyo update.",
+          undefined,
+          { keepDraining: keepDrainingDuringTransition },
+        );
+        await waitForLauncherIdle();
+      } catch {
+        if (pending === null && keepDrainingDuringTransition) resumeNewTurns();
+
+        return false;
+      }
+
+      if (
+        retargetAborted ||
+        pending !== null ||
+        (launcherStatus !== null && launcherStatus.activity.phase !== "idle")
+      ) {
+        if (pending === null && keepDrainingDuringTransition) resumeNewTurns();
+
+        return false;
+      }
+
+      const target: AppUpdateTarget = {
+        kind: "private",
+        runtimeSha256: replacement.manifest.runtimeSha256,
+        version: replacement.manifest.version,
+      };
+
+      confirmedInterruptingThreads = preserveInterrupting;
+      decidedReadyAt = null;
+      pending = {
+        waitsIndefinitely: true,
+        deliveryApproval: replacement.deliveryApproval,
+        startedAt: preserveStartedAt,
+        stopsRunningChatsAt: preserveStopsRunningChatsAt,
+        targetVersion: replacement.manifest.version,
+        holdOwnerId: null,
+        phase: { kind: "waiting", idleWaitReason: null },
+        restartDeadline: null,
+        cancelling: null,
+        drainNewTurns: preserveDrain,
+        keepDrainingOnCancel: false,
+        softDrainAt: preserveSoftDrainAt,
+      };
+
+      if (preserveDrain) pauseNewTurns();
+      args.notifyChanged();
+
+      try {
+        await launcher.request({
+          target,
+          targetVersion: replacement.manifest.version,
+          type: "apply",
+        });
+      } catch (error) {
+        endPending();
+        args.logger.warn(
+          {
+            error: errorMessage(error),
+            targetVersion: replacement.manifest.version,
+          },
+          "Superseded private Omnyo update failed to stage",
+        );
+
+        return false;
+      }
+
+      if (
+        !preserveDrain &&
+        keepDrainingDuringTransition &&
+        args.countRunningThreads() > 0 &&
+        !confirmedInterruptingThreads
+      ) {
+        resumeNewTurns();
+      }
+
+      args.logger.info(
+        {
+          previousVersion: current.targetVersion,
+          targetVersion: replacement.manifest.version,
+          targetCommit: replacement.manifest.sourceCommit,
+        },
+        "Retargeted pending private Omnyo update to newer approved release",
+      );
+
+      return true;
+    };
+
+    const active = run().finally(() => {
+      if (retargetAttempt === active) retargetAttempt = null;
+    });
+
+    retargetAttempt = active;
+
+    return active;
+  };
+
   const restartWhenReady = (launcher: LauncherChannel): void => {
     const current = pending;
 
     if (current === null) return;
     const initialPhase = currentPendingPhase(current);
 
-    if (initialPhase.kind !== "waiting" || restartAttempt !== null) return;
+    if (
+      initialPhase.kind !== "waiting" ||
+      restartAttempt !== null ||
+      retargetAttempt !== null
+    )
+      return;
 
     const runningThreadCount = args.countRunningThreads();
     const interrupting = confirmedInterruptingThreads;
 
     if (!interrupting && runningThreadCount !== 0) {
+      let changed = false;
+
       if (initialPhase.idleWaitReason !== null) {
         current.phase = { kind: "waiting", idleWaitReason: null };
-        args.notifyChanged();
+        changed = true;
+      }
+
+      if (
+        !current.drainNewTurns &&
+        current.softDrainAt !== null &&
+        now() >= current.softDrainAt
+      ) {
+        current.drainNewTurns = true;
+        pauseNewTurns();
+        changed = true;
+      }
+
+      if (changed) args.notifyChanged();
+
+      if (!retargetAborted) {
+        void findNewerApprovedUpdate(current.targetVersion).then((newer) => {
+          if (
+            newer !== null &&
+            pending === current &&
+            restartAttempt === null &&
+            retargetAttempt === null &&
+            !retargetAborted
+          ) {
+            void retargetPendingTo(launcher, current, newer);
+          }
+        });
       }
 
       return;
@@ -375,17 +593,53 @@ export function createAppUpdateService(
       }
     };
 
-    const attempt = async (): Promise<UpdateIssue | null> => {
-      pauseNewTurns();
-      const initialDeliveryIssue = await deliveryIssue();
+    type AttemptOutcome =
+      | { kind: "done" }
+      | { kind: "abandon"; issue: UpdateIssue }
+      | {
+          kind: "retarget";
+          replacement: {
+            manifest: PrivateServerUpdateManifest;
+            deliveryApproval: PrivateDeliveryApproval;
+          };
+        };
 
-      if (initialDeliveryIssue !== null) return initialDeliveryIssue;
+    const attempt = async (): Promise<AttemptOutcome> => {
+      const preflightReplacement = retargetAborted
+        ? null
+        : await findNewerApprovedUpdate(current.targetVersion);
+
+      if (preflightReplacement !== null) {
+        return { kind: "retarget", replacement: preflightReplacement };
+      }
 
       if (
         isCancelledPhase(currentPendingPhase(current)) ||
         pending !== current
       ) {
-        return null;
+        return { kind: "done" };
+      }
+
+      pauseNewTurns();
+      const initialDeliveryIssue = await deliveryIssue();
+
+      if (initialDeliveryIssue !== null) {
+        const replacement = retargetAborted
+          ? null
+          : await findNewerApprovedUpdate(current.targetVersion);
+
+        if (replacement !== null) {
+          return { kind: "retarget", replacement };
+        }
+
+        return { kind: "abandon", issue: initialDeliveryIssue };
+      }
+
+      if (
+        isCancelledPhase(currentPendingPhase(current)) ||
+        pending !== current
+      ) {
+        return { kind: "done" };
       }
 
       if (interrupting) {
@@ -401,8 +655,11 @@ export function createAppUpdateService(
           });
         } catch (error) {
           return {
-            code: "app_update_pause_failed",
-            message: `Chats could not all be paused. Omnyo kept its current version and resumed them. ${errorMessage(error)}`,
+            kind: "abandon",
+            issue: {
+              code: "app_update_pause_failed",
+              message: `Chats could not all be paused. Omnyo kept its current version and resumed them. ${errorMessage(error)}`,
+            },
           };
         } finally {
           if (currentPendingPhase(current).kind === "stopping-threads") {
@@ -418,7 +675,7 @@ export function createAppUpdateService(
         pending !== current ||
         args.countRunningThreads() !== 0
       )
-        return null;
+        return { kind: "done" };
 
       if (!interrupting) {
         const ownerId = randomUUID();
@@ -446,7 +703,7 @@ export function createAppUpdateService(
               };
             }
 
-            return null;
+            return { kind: "done" };
           }
 
           throw error;
@@ -463,7 +720,7 @@ export function createAppUpdateService(
       ) {
         await releaseHold();
 
-        return null;
+        return { kind: "done" };
       }
 
       const finalDeliveryIssue = await deliveryIssue();
@@ -471,7 +728,15 @@ export function createAppUpdateService(
       if (finalDeliveryIssue !== null) {
         await releaseHold();
 
-        return finalDeliveryIssue;
+        const replacement = retargetAborted
+          ? null
+          : await findNewerApprovedUpdate(current.targetVersion);
+
+        if (replacement !== null) {
+          return { kind: "retarget", replacement };
+        }
+
+        return { kind: "abandon", issue: finalDeliveryIssue };
       }
 
       if (
@@ -480,7 +745,7 @@ export function createAppUpdateService(
       ) {
         await releaseHold();
 
-        return null;
+        return { kind: "done" };
       }
 
       current.phase = { kind: "restarting" };
@@ -502,14 +767,14 @@ export function createAppUpdateService(
         );
       }
 
-      return null;
+      return { kind: "done" };
     };
 
-    let abandonIssue: UpdateIssue | null = null;
+    let outcome: AttemptOutcome = { kind: "done" };
 
     restartAttempt = attempt()
-      .then((message) => {
-        abandonIssue = message;
+      .then((result) => {
+        outcome = result;
       })
       .catch((error: unknown) => {
         stopRestartRecheck();
@@ -543,6 +808,20 @@ export function createAppUpdateService(
           phaseAfter.kind === "waiting" &&
           current.holdOwnerId === null;
 
+        let abandonIssue = outcome.kind === "abandon" ? outcome.issue : null;
+
+        if (waiting && outcome.kind === "retarget" && !retargetAborted) {
+          void retargetPendingTo(
+            launcher,
+            current,
+            outcome.replacement,
+            newTurnsPaused,
+          );
+          args.notifyChanged();
+
+          return;
+        }
+
         if (
           waiting &&
           abandonIssue === null &&
@@ -560,7 +839,11 @@ export function createAppUpdateService(
         } else if (waiting && !interrupting && confirmedInterruptingThreads) {
           restartWhenReady(launcher);
         } else if (waiting) {
-          if (current.restartDeadline === null && !confirmedInterruptingThreads)
+          if (
+            !current.drainNewTurns &&
+            current.restartDeadline === null &&
+            !confirmedInterruptingThreads
+          )
             resumeNewTurns();
           watchRestart(launcher);
         }
@@ -874,7 +1157,7 @@ export function createAppUpdateService(
       current:
         status === null
           ? { commit: args.currentCommit, version: args.config.appVersion }
-          : toPublicRevision(status.current),
+          : toPublicRevision(status.current, args.currentCommit),
       lastResult:
         status?.lastResult === null || status?.lastResult === undefined
           ? null
@@ -908,28 +1191,44 @@ export function createAppUpdateService(
               : "Restarting Omnyo",
           targetVersion: current.targetVersion,
         }
-      : current.waitsIndefinitely
+      : current.drainNewTurns || newTurnsPaused
         ? {
             code: null,
             output: [],
             phase: "preparing",
             startedAt: current.startedAt,
-            step: "Waiting for idle",
+            step: "Draining for restart",
             targetVersion: current.targetVersion,
           }
-        : {
-            phase: "draining",
-            startedAt: current.startedAt,
-            stopsRunningChatsAt: new Date(
-              current.stopsRunningChatsAt,
-            ).toISOString(),
-            targetVersion: current.targetVersion,
-          };
+        : current.waitsIndefinitely
+          ? {
+              code: null,
+              output: [],
+              phase: "preparing",
+              startedAt: current.startedAt,
+              step: "Waiting for idle",
+              targetVersion: current.targetVersion,
+            }
+          : {
+              phase: "draining",
+              startedAt: current.startedAt,
+              stopsRunningChatsAt: new Date(
+                current.stopsRunningChatsAt,
+              ).toISOString(),
+              targetVersion: current.targetVersion,
+            };
 
   const applyPrivate = async (
     launcher: LauncherChannel,
     confirmInterruptingThreads: boolean,
+    drainNewTurns = false,
   ): Promise<SystemAppUpdateStatus> => {
+    retargetAborted = false;
+
+    if (retargetAttempt !== null) {
+      await retargetAttempt;
+    }
+
     if (pending !== null) {
       if (isCancelledPhase(currentPendingPhase(pending)))
         throw new ApiError(
@@ -960,11 +1259,46 @@ export function createAppUpdateService(
           throw new ApiError(409, "app_update_blocked", errorMessage(error));
         }
 
-        await cancelPending(pending, "Superseded by newer Omnyo update.");
-        await waitForLauncherIdle();
+        const preserveDrain =
+          pending.drainNewTurns ||
+          newTurnsPaused ||
+          (drainNewTurns && !confirmInterruptingThreads);
+
+        let carriedDraining = preserveDrain;
+
+        try {
+          await cancelPending(
+            pending,
+            "Superseded by newer Omnyo update.",
+            undefined,
+            { keepDraining: preserveDrain },
+          );
+          await waitForLauncherIdle();
+          drainNewTurns = preserveDrain;
+          carriedDraining = preserveDrain;
+        } catch (error) {
+          if (carriedDraining && pending === null) resumeNewTurns();
+          throw error;
+        }
       } else {
+        let changed = false;
+
         if (confirmInterruptingThreads && !confirmedInterruptingThreads) {
           confirmedInterruptingThreads = true;
+          changed = true;
+        }
+
+        if (
+          drainNewTurns &&
+          !pending.drainNewTurns &&
+          !confirmedInterruptingThreads
+        ) {
+          pending.drainNewTurns = true;
+          pauseNewTurns();
+          changed = true;
+        }
+
+        if (changed) {
           args.notifyChanged();
 
           if (launcherStatus?.activity.phase === "ready") {
@@ -976,97 +1310,132 @@ export function createAppUpdateService(
       }
     }
 
-    if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {
-      throw new ApiError(
-        409,
-        "app_update_in_progress",
-        "An update is already in progress.",
-      );
-    }
-
-    const read = await readPrivateManifest();
-
-    if (read.kind === "invalid") {
-      throw new ApiError(409, "app_update_blocked", read.message);
-    }
-
-    if (
-      read.kind === "none" ||
-      !semver.gt(read.manifest.version, currentVersion())
-    ) {
-      throw new ApiError(
-        409,
-        "app_update_unavailable",
-        "Omnyo is already up to date.",
-      );
-    }
-
-    if (pending !== null)
-      return applyPrivate(launcher, confirmInterruptingThreads);
-
-    const waitsIndefinitely = true;
-
-    let deliveryApproval: PrivateDeliveryApproval;
+    const carriedDrainingAfterSupersession = newTurnsPaused && pending === null;
 
     try {
-      if (args.privateDelivery === undefined)
-        throw new Error(
-          "Private runtime delivery verification is unavailable.",
+      if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {
+        throw new ApiError(
+          409,
+          "app_update_in_progress",
+          "An update is already in progress.",
         );
-      deliveryApproval = await verifyPrivateDeliveryApproval({
-        dataDir: args.dataDir,
-        manifest: read.manifest,
-        guard: args.privateDelivery,
-      });
-    } catch (error) {
-      throw new ApiError(409, "app_update_blocked", errorMessage(error));
-    }
+      }
 
-    if (pending !== null)
-      return applyPrivate(launcher, confirmInterruptingThreads);
+      const read = await readPrivateManifest();
 
-    const target: AppUpdateTarget = {
-      kind: "private",
-      runtimeSha256: read.manifest.runtimeSha256,
-      version: read.manifest.version,
-    };
+      if (read.kind === "invalid") {
+        throw new ApiError(409, "app_update_blocked", read.message);
+      }
 
-    const appliedAt = now();
-    confirmedInterruptingThreads = confirmInterruptingThreads;
-    pending = {
-      waitsIndefinitely,
-      deliveryApproval,
-      startedAt: new Date(appliedAt).toISOString(),
-      stopsRunningChatsAt: appliedAt + PRIVATE_IDLE_WAIT_MS,
-      targetVersion: read.manifest.version,
-      holdOwnerId: null,
-      phase: { kind: "waiting", idleWaitReason: null },
-      restartDeadline: null,
-      cancelling: null,
-    };
-    args.notifyChanged();
+      if (
+        read.kind === "none" ||
+        !semver.gt(read.manifest.version, currentVersion())
+      ) {
+        throw new ApiError(
+          409,
+          "app_update_unavailable",
+          "Omnyo is already up to date.",
+        );
+      }
 
-    try {
-      await launcher.request({
-        target,
+      if (pending !== null)
+        return applyPrivate(
+          launcher,
+          confirmInterruptingThreads,
+          drainNewTurns,
+        );
+
+      const waitsIndefinitely = true;
+
+      let deliveryApproval: PrivateDeliveryApproval;
+
+      try {
+        if (args.privateDelivery === undefined)
+          throw new Error(
+            "Private runtime delivery verification is unavailable.",
+          );
+        deliveryApproval = await verifyPrivateDeliveryApproval({
+          dataDir: args.dataDir,
+          manifest: read.manifest,
+          guard: args.privateDelivery,
+        });
+      } catch (error) {
+        throw new ApiError(409, "app_update_blocked", errorMessage(error));
+      }
+
+      if (pending !== null)
+        return applyPrivate(
+          launcher,
+          confirmInterruptingThreads,
+          drainNewTurns,
+        );
+
+      const target: AppUpdateTarget = {
+        kind: "private",
+        runtimeSha256: read.manifest.runtimeSha256,
+        version: read.manifest.version,
+      };
+
+      const appliedAt = now();
+      const drain = Boolean(drainNewTurns) && !confirmInterruptingThreads;
+
+      const softDrainAt = drain
+        ? appliedAt
+        : softDrainAfterMs === null
+          ? null
+          : appliedAt + softDrainAfterMs;
+
+      confirmedInterruptingThreads = confirmInterruptingThreads;
+      decidedReadyAt = null;
+      pending = {
+        waitsIndefinitely,
+        deliveryApproval,
+        startedAt: new Date(appliedAt).toISOString(),
+        stopsRunningChatsAt: appliedAt + PRIVATE_IDLE_WAIT_MS,
         targetVersion: read.manifest.version,
-        type: "apply",
-      });
-    } catch (error) {
-      endPending();
-      throw new ApiError(409, "app_update_rejected", errorMessage(error));
-    }
+        holdOwnerId: null,
+        phase: { kind: "waiting", idleWaitReason: null },
+        restartDeadline: null,
+        cancelling: null,
+        drainNewTurns: drain,
+        keepDrainingOnCancel: false,
+        softDrainAt,
+      };
+      args.notifyChanged();
 
-    args.logger.info(
-      {
-        targetVersion: read.manifest.version,
-        targetCommit: read.manifest.sourceCommit,
-        stopsRunningThreads: confirmInterruptingThreads,
-      },
-      confirmInterruptingThreads
-        ? "Private Omnyo update forced; running chats pause and resume after the restart"
-        : "Private Omnyo update scheduled; waiting for idle chats without interrupting running work",
-    );
+      try {
+        await launcher.request({
+          target,
+          targetVersion: read.manifest.version,
+          type: "apply",
+        });
+      } catch (error) {
+        endPending();
+        throw new ApiError(409, "app_update_rejected", errorMessage(error));
+      }
+
+      if (drain && pending !== null) {
+        pauseNewTurns();
+      }
+
+      args.logger.info(
+        {
+          targetVersion: read.manifest.version,
+          targetCommit: read.manifest.sourceCommit,
+          stopsRunningThreads: confirmInterruptingThreads,
+          drainNewTurns: drain,
+        },
+        confirmInterruptingThreads
+          ? "Private Omnyo update forced; running chats pause and resume after the restart"
+          : drain
+            ? "Private Omnyo update draining; new turns paused while running chats finish"
+            : "Private Omnyo update scheduled; waiting for idle chats without interrupting running work",
+      );
+    } catch (error) {
+      if (carriedDrainingAfterSupersession && pending === null)
+        resumeNewTurns();
+      throw error;
+    }
 
     return getStatus({ forceRefresh: false });
   };
@@ -1075,11 +1444,17 @@ export function createAppUpdateService(
     current: PendingPrivateUpdate,
     message: string,
     errorCode?: string,
+    options?: EndPendingOptions,
   ): Promise<void> => {
+    if (options?.keepDraining === true) {
+      current.keepDrainingOnCancel = true;
+    }
+
     current.cancelling ??= cancelPendingOnce(
       current,
       message,
       errorCode,
+      options,
     ).finally(() => {
       current.cancelling = null;
     });
@@ -1091,6 +1466,7 @@ export function createAppUpdateService(
     current: PendingPrivateUpdate,
     message: string,
     errorCode?: string,
+    options?: EndPendingOptions,
   ): Promise<void> => {
     const launcher = requireLauncher();
     const initialPhase = currentPendingPhase(current);
@@ -1176,7 +1552,7 @@ export function createAppUpdateService(
       current.phase = { kind: "waiting", idleWaitReason: null };
     }
 
-    endPending();
+    endPending(options);
   };
 
   const abandonPending = async (
@@ -1223,11 +1599,15 @@ export function createAppUpdateService(
 
       return getStatus({ forceRefresh: false });
     },
-    async apply({ confirmInterruptingThreads }) {
+    async apply({ confirmInterruptingThreads, drainNewTurns }) {
       const launcher = requireLauncher();
 
       if (args.mode === "private") {
-        return applyPrivate(launcher, confirmInterruptingThreads);
+        return applyPrivate(
+          launcher,
+          confirmInterruptingThreads,
+          drainNewTurns,
+        );
       }
 
       if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {
@@ -1306,8 +1686,21 @@ export function createAppUpdateService(
     },
     async cancel() {
       requireLauncher();
+      retargetAborted = true;
+      const wasRetargeting = retargetAttempt !== null;
+
+      if (retargetAttempt !== null) {
+        await retargetAttempt;
+      }
 
       if (pending === null) {
+        if (wasRetargeting) {
+          resumeNewTurns();
+          args.logger.info("In-app Omnyo update cancelled");
+
+          return getStatus({ forceRefresh: false });
+        }
+
         throw new ApiError(
           409,
           "app_update_not_draining",
@@ -1315,6 +1708,7 @@ export function createAppUpdateService(
         );
       }
 
+      pending.keepDrainingOnCancel = false;
       await cancelPending(pending, "The update was cancelled.");
 
       args.logger.info("In-app Omnyo update cancelled");
@@ -1322,10 +1716,18 @@ export function createAppUpdateService(
       return getStatus({ forceRefresh: false });
     },
     dispose() {
+      retargetAborted = true;
       stopRestartRecheck();
       unsubscribeStatus();
       unsubscribeDisconnect();
       args.launcher?.dispose();
+    },
+    getCurrentCommit() {
+      if (launcherStatus === null) return args.currentCommit;
+
+      return launcherStatus.current.kind === "source"
+        ? launcherStatus.current.commit
+        : (launcherStatus.current.commit ?? args.currentCommit);
     },
     getStatus,
   };

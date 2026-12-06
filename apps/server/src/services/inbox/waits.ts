@@ -74,7 +74,12 @@ import {
   validateEventKey,
 } from "./event-sources.js";
 import type { InboxActor } from "./actor.js";
+import { isCommitContainedInHead } from "./commit-ancestry.js";
 import { lastOwnerTouchAt } from "./touch.js";
+import {
+  retireObsoleteQuestionsByEventKey,
+  retireObsoleteQuestionsMatching,
+} from "../interactions/question-obsolescence.js";
 
 export interface RegisterWaitArgs {
   threadId: string;
@@ -94,9 +99,17 @@ const HOST_RECONNECT_PREFIX = "host-reconnect:";
 
 const COORDINATOR_VERSION_PREFIX = "coordinator-version:";
 
-function meetEventConditions(
+const COORDINATOR_COMMIT_PREFIX = "coordinator-commit:";
+
+const WEB_COMMIT_PREFIX = "web-commit:";
+
+function markEventConditionsMet(
   db: DbConnection,
-  args: { matches: (target: string) => boolean; result: string; now: number },
+  args: {
+    matches: (condition: ConditionRow, wait: WaitRow) => boolean;
+    result: string;
+    now: number;
+  },
 ): string[] {
   return db.transaction(
     (tx) => {
@@ -114,10 +127,7 @@ function meetEventConditions(
           ),
         )
         .all()
-        .filter(
-          ({ condition }) =>
-            condition.target !== null && args.matches(condition.target),
-        );
+        .filter(({ condition, wait }) => args.matches(condition, wait));
 
       for (const { condition, wait } of rows) {
         setCondition(tx, {
@@ -135,6 +145,18 @@ function meetEventConditions(
     },
     { behavior: "immediate" },
   );
+}
+
+function meetEventConditions(
+  db: DbConnection,
+  args: { matches: (target: string) => boolean; result: string; now: number },
+): string[] {
+  return markEventConditionsMet(db, {
+    matches: (condition) =>
+      condition.target !== null && args.matches(condition.target),
+    result: args.result,
+    now: args.now,
+  });
 }
 
 export function listPendingEventKeys(
@@ -185,6 +207,11 @@ export async function reportEvent(
     now: args.now,
   });
 
+  await retireObsoleteQuestionsByEventKey(deps, {
+    key: args.key,
+    now: args.now,
+  });
+
   return ready.length;
 }
 
@@ -192,11 +219,15 @@ export async function onHostReconnected(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: { hostId: string; now: number },
 ): Promise<void> {
+  const key = `${HOST_RECONNECT_PREFIX}${args.hostId}`;
+
   await dispatchEventConditionWakes(deps, {
-    matches: (target) => target === `${HOST_RECONNECT_PREFIX}${args.hostId}`,
+    matches: (target) => target === key,
     result: "The machine reconnected.",
     now: args.now,
   });
+
+  await retireObsoleteQuestionsByEventKey(deps, { key, now: args.now });
 }
 
 export async function sweepCoordinatorVersion(
@@ -207,17 +238,144 @@ export async function sweepCoordinatorVersion(
 
   if (running === null) return [];
 
-  return dispatchEventConditionWakes(deps, {
-    matches: (target) => {
-      if (!target.startsWith(COORDINATOR_VERSION_PREFIX)) return false;
+  const versionMatches = (target: string): boolean => {
+    if (!target.startsWith(COORDINATOR_VERSION_PREFIX)) return false;
 
-      const wanted = semverCoerce(
-        target.slice(COORDINATOR_VERSION_PREFIX.length),
-      );
+    const wanted = semverCoerce(
+      target.slice(COORDINATOR_VERSION_PREFIX.length),
+    );
 
-      return wanted !== null && semverGte(running, wanted);
-    },
+    return wanted !== null && semverGte(running, wanted);
+  };
+
+  const ready = await dispatchEventConditionWakes(deps, {
+    matches: versionMatches,
     result: `The coordinator runs ${deps.config.appVersion}.`,
+    now,
+  });
+
+  const retired = await retireObsoleteQuestionsMatching(deps, {
+    matches: (question) =>
+      (question.question.obsoleteWhen ?? []).some(versionMatches),
+    now,
+  });
+
+  return [...new Set([...ready, ...retired])];
+}
+
+async function sweepCommitConditions(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  args: {
+    prefix: string;
+    headCommit: string | null;
+    label: string;
+    now: number;
+  },
+): Promise<string[]> {
+  if (args.headCommit === null) return [];
+
+  const rows = deps.db
+    .select({ condition: threadWaitConditions, wait: threadWaits })
+    .from(threadWaitConditions)
+    .innerJoin(threadWaits, eq(threadWaits.id, threadWaitConditions.waitId))
+    .where(
+      and(
+        eq(threadWaitConditions.kind, "event"),
+        eq(threadWaitConditions.state, "pending"),
+        eq(threadWaits.status, "live"),
+      ),
+    )
+    .all()
+    .filter(
+      ({ condition }) =>
+        condition.target !== null && condition.target.startsWith(args.prefix),
+    );
+
+  const matched = new Set<string>();
+  const checks = new Map<string, Promise<boolean>>();
+
+  for (const { condition, wait } of rows) {
+    if (condition.target === null) continue;
+    const targetCommit = condition.target.slice(args.prefix.length);
+    const cacheKey = `${wait.threadId}\0${targetCommit}`;
+
+    let check = checks.get(cacheKey);
+
+    if (check === undefined) {
+      check = isCommitContainedInHead(deps, {
+        threadId: wait.threadId,
+        targetCommit,
+        headCommit: args.headCommit,
+      });
+      checks.set(cacheKey, check);
+    }
+
+    if (await check) matched.add(`${wait.id}\0${condition.conditionKey}`);
+  }
+
+  const ready =
+    matched.size === 0
+      ? []
+      : markEventConditionsMet(deps.db, {
+          matches: (condition, wait) =>
+            matched.has(`${wait.id}\0${condition.conditionKey}`),
+          result: `${args.label} includes ${args.headCommit.slice(0, 12)}.`,
+          now: args.now,
+        });
+
+  for (const waitId of ready) {
+    await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
+  }
+
+  const retired = await retireObsoleteQuestionsMatching(deps, {
+    matches: async (question) => {
+      for (const key of question.question.obsoleteWhen ?? []) {
+        if (!key.startsWith(args.prefix)) continue;
+
+        if (
+          await isCommitContainedInHead(deps, {
+            threadId: question.threadId,
+            targetCommit: key.slice(args.prefix.length),
+            headCommit: args.headCommit,
+          })
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    now: args.now,
+  });
+
+  return [...new Set([...ready, ...retired])];
+}
+
+export async function sweepCoordinatorCommit(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  now: number,
+): Promise<string[]> {
+  const headCommit =
+    deps.getRunningCoordinatorCommit?.() ?? deps.config.appCommit ?? null;
+
+  return sweepCommitConditions(deps, {
+    prefix: COORDINATOR_COMMIT_PREFIX,
+    headCommit,
+    label: "The coordinator",
+    now,
+  });
+}
+
+export async function sweepWebCommit(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  now: number,
+): Promise<string[]> {
+  const headCommit = (await deps.getLiveWebCommit?.()) ?? null;
+
+  return sweepCommitConditions(deps, {
+    prefix: WEB_COMMIT_PREFIX,
+    headCommit,
+    label: "The web interface",
     now,
   });
 }

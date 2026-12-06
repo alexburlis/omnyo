@@ -11,6 +11,7 @@ import {
   adoptPrivateRevision,
   isPrivateServerUpdateEnabled,
 } from "../src/app-update/private-revision.js";
+import { readNpmRevisionSourceCommit } from "../src/app-update/npm-revision.js";
 
 const VERSION = "1.1.0+private.2";
 
@@ -121,6 +122,25 @@ describe("adoptPrivateRevision", () => {
     expect(() => adopt(dataDir, "b".repeat(64))).toThrow(
       "does not match the approved digest",
     );
+  });
+
+  it("adopts a staged runtime and attaches sourceCommit from web-build.json when present", () => {
+    const dataDir = scratchDir();
+    const packageRoot = stageRuntime({ dataDir });
+    const commit = "e".repeat(40);
+
+    writeFileSync(
+      join(packageRoot, "app", "dist", "web-build.json"),
+      JSON.stringify({ sourceCommit: commit }),
+    );
+
+    expect(readNpmRevisionSourceCommit(packageRoot)).toBe(commit);
+    expect(adopt(dataDir)).toEqual({
+      kind: "npm",
+      packageRoot,
+      version: VERSION,
+      commit,
+    });
   });
 });
 

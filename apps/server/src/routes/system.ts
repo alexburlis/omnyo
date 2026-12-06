@@ -1142,6 +1142,9 @@ export function registerSystemRoutes(
     return context.json(
       await deps.appUpdate.apply({
         confirmInterruptingThreads: body.confirmInterruptingThreads,
+        ...(body.drainNewTurns === undefined
+          ? {}
+          : { drainNewTurns: body.drainNewTurns }),
       }),
     );
   });
