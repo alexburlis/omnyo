@@ -1,30 +1,11 @@
-import { escapeHtml } from "../account/html.js";
-
-const GATE_STYLE = `
-  :root{--canvas:oklch(0.997 0.002 268);--ink:oklch(0.3211 0.012 268);
-    --muted:color-mix(in oklch,var(--ink) 55%,var(--canvas));
-    --subtle:color-mix(in oklch,var(--ink) 40%,var(--canvas));
-    --border:color-mix(in oklch,var(--ink) 14%,var(--canvas));
-    --card:color-mix(in oklch,var(--ink) 2%,var(--canvas));
-    --warn:oklch(0.72 0.15 66);
-    --warn-bg:color-mix(in oklch,var(--warn) 14%,var(--canvas));
-    --warn-border:color-mix(in oklch,var(--warn) 38%,var(--canvas));}
-  @media (prefers-color-scheme:dark){:root{--canvas:oklch(0.178 0.011 268);--ink:oklch(0.897 0.01 267)}}
-  *{box-sizing:border-box}
-  body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;
-    background:var(--canvas);color:var(--ink);
-    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  .wrap{width:100%;max-width:420px;padding:24px 16px}
-  .brand{margin-bottom:18px;font-weight:600;font-size:15px;letter-spacing:-.01em}
-  .card{border:1px solid var(--border);background:var(--card);border-radius:12px;padding:22px 24px}
-  h1{margin:0 0 4px;font-size:18px;font-weight:600;letter-spacing:-.01em}
-  p{margin:0 0 16px;color:var(--muted);font-size:14px}
-  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
-  .btn{display:flex;align-items:center;justify-content:center;width:100%;padding:11px 16px;
-    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
-    font:500 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;text-decoration:none;cursor:pointer}
-  .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--canvas)}
-`;
+import {
+  brandTile,
+  escapeHtml,
+  eyebrow,
+  htmlPageResponse,
+  LOCK_MARK,
+  page,
+} from "../account/html.js";
 
 export interface GatePageOptions {
   status: number;
@@ -32,31 +13,29 @@ export interface GatePageOptions {
   headers?: Record<string, string>;
 }
 
-export function gatePage(cardBody: string, options: GatePageOptions): Response {
-  const refresh =
+/** Tenant-host pages share the account site's card and stylesheet. */
+export function gatePage(
+  title: string,
+  cardBody: string,
+  options: GatePageOptions,
+): Response {
+  const document = page(
+    title,
+    `<div class="auth-card">${brandTile()}${cardBody}</div>`,
+    "auth",
     options.refreshSeconds === undefined
-      ? ""
-      : `<meta http-equiv="refresh" content="${options.refreshSeconds}">`;
-
-  return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-${refresh}<title>Omnyo</title><style>${GATE_STYLE}</style></head>
-<body><div class="wrap"><div class="brand">Omnyo</div><div class="card">${cardBody}</div></div></body></html>`,
-    {
-      status: options.status,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        "x-frame-options": "DENY",
-        "referrer-policy": "strict-origin-when-cross-origin",
-        ...options.headers,
-      },
-    },
+      ? {}
+      : { refreshSeconds: options.refreshSeconds },
   );
+
+  return htmlPageResponse(document, options.status, {
+    "cache-control": "no-store",
+    "content-security-policy":
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    ...options.headers,
+  });
 }
 
 export function relativeTime(date: Date, now: number): string {
@@ -85,11 +64,15 @@ export function offlinePage(
     kind === "machine" ? "This machine is offline" : "Team server is offline";
 
   const lastSeen =
-    lastSeenAt === null ? "" : `Last seen ${relativeTime(lastSeenAt, now)}. `;
+    lastSeenAt === null
+      ? ""
+      : `<div class="meta-card"><div class="meta-row"><span class="meta-label">Last seen</span><span class="meta-value">${escapeHtml(relativeTime(lastSeenAt, now))}</span></div></div>`;
 
   return gatePage(
-    `<h1>${heading}</h1>
-<p>${lastSeen}The computer running this Omnyo server may be asleep or disconnected. This page retries on its own.</p>`,
+    heading,
+    `${eyebrow("Retrying every 10s", "live")}<h1>${heading}</h1>
+<p class="lede">The computer running this Omnyo server may be asleep or disconnected. This page retries on its own.</p>
+${lastSeen}`,
     { status: 503, refreshSeconds: 10, headers },
   );
 }
@@ -101,11 +84,12 @@ export function notYourServerPage(
   const action =
     dashboardUrl === undefined
       ? ""
-      : `\n<a class="btn primary" href="${escapeHtml(dashboardUrl)}">Switch account</a>`;
+      : `\n<a class="button wide primary" href="${escapeHtml(dashboardUrl)}">Switch account</a>`;
 
   return gatePage(
-    `<h1>You don't have access</h1>
-<p><code>${escapeHtml(label)}</code> isn't available to this GitHub account. Sign in with the account that owns or joined it.</p>${action}`,
+    "You don't have access",
+    `${eyebrow("Access restricted", "warn", LOCK_MARK)}<h1>You don't have access</h1>
+<p class="lede"><code>${escapeHtml(label)}</code> isn't available to this GitHub account. Sign in with the account that owns or joined it.</p>${action}`,
     { status: 403 },
   );
 }
@@ -116,9 +100,11 @@ export function machinePage(
   baseHost: string,
 ): Response {
   return gatePage(
-    `<h1><code>${escapeHtml(label)}</code> is a machine</h1>
-<p>Its shares open at <code>${escapeHtml(label)}--&lt;port&gt;.${escapeHtml(baseHost)}</code>.</p>
-<a class="btn primary" href="${escapeHtml(accountOrigin)}">Open your account</a>`,
+    `${label} is a machine`,
+    `${eyebrow("Machine", "neutral")}<h1><code>${escapeHtml(label)}</code> is a machine</h1>
+<p class="lede">Its shares open at their own addresses.</p>
+<div class="meta-card"><span class="meta-label">Share address</span><code>${escapeHtml(label)}--&lt;port&gt;.${escapeHtml(baseHost)}</code></div>
+<a class="button wide primary" href="${escapeHtml(accountOrigin)}">Open your account</a>`,
     { status: 200 },
   );
 }
@@ -137,8 +123,10 @@ export function egressCapPage(
   });
 
   return gatePage(
-    `<h1>Monthly relay traffic used up</h1>
-<p>This account has used its ${gigabytes} GB for this month. Access returns on ${escapeHtml(resets)}.</p>`,
+    "Monthly relay traffic used up",
+    `${eyebrow("Monthly quota reached", "warn")}<h1>Monthly relay traffic used up</h1>
+<p class="lede">This account has used its ${gigabytes} GB for this month. Access returns on ${escapeHtml(resets)}.</p>
+<div class="meta-card"><div class="meta-row"><span class="meta-label">Monthly allowance</span><span class="meta-value">${gigabytes} GB</span></div><div class="meta-row"><span class="meta-label">Access returns</span><span class="meta-value">${escapeHtml(resets)}</span></div></div>`,
     {
       status: 429,
       headers: {
@@ -152,16 +140,18 @@ export function egressCapPage(
 
 export function signInLinkExpiredPage(): Response {
   return gatePage(
-    `<h1>This sign-in link has expired</h1>
-<p>Open your server's address again to sign in.</p>`,
+    "Sign-in link expired",
+    `${eyebrow("Link expired", "warn")}<h1>This sign-in link has expired</h1>
+<p class="lede">Open your server's address again to sign in.</p>`,
     { status: 400 },
   );
 }
 
 export function gateErrorPage(): Response {
   return gatePage(
-    `<h1>The relay hit a temporary problem</h1>
-<p>This page retries in a few seconds.</p>`,
+    "Temporary problem",
+    `${eyebrow("Retrying in 5s", "live")}<h1>The relay hit a temporary problem</h1>
+<p class="lede">This page retries in a few seconds.</p>`,
     { status: 502, refreshSeconds: 5 },
   );
 }

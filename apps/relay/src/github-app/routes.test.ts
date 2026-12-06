@@ -801,4 +801,129 @@ describe("GitHub App relay", () => {
       repositories: ["sample-org/project"],
     });
   });
+
+  function browse(path: string, user?: string) {
+    return app.request(`${ORIGIN}${BASE}${path}`, {
+      headers: {
+        accept: "text/html,application/xhtml+xml",
+        ...(user ? { "x-test-user": user } : {}),
+      },
+    });
+  }
+
+  it("renders the install pages with a same-origin referrer meta and a scrollable repository list", async () => {
+    const repositories = [
+      "sample-org/project",
+      "sample-org/api",
+      "sample-org/web",
+    ];
+
+    const install = await browse(
+      `/install?serverId=workspace&repositories=${repositories.join(",")}`,
+      "owner",
+    );
+
+    expect(install.status).toBe(200);
+    expect(install.headers.get("referrer-policy")).toBe("same-origin");
+    const html = await install.text();
+    expect(html).toContain('<meta name="referrer" content="same-origin">');
+    expect(html).toContain("<h1>Connect GitHub App</h1>");
+    expect(html).toContain('<span class="count">3 repositories</span>');
+    expect(html).toContain('<ul class="repo-list" tabindex="0"');
+    expect(html).toContain(
+      '<span class="repo-owner">sample-org/</span><span class="repo-repo">api</span>',
+    );
+    expect(html).toContain('action="/api/v1/github-app/install/start"');
+    expect(html).toContain(
+      'name="repositories" value="sample-org/api,sample-org/project,sample-org/web"',
+    );
+
+    database.db.run(sql`DELETE FROM account WHERE user_id = 'owner'`);
+
+    const verify = await browse(
+      "/install?serverId=workspace&repositories=sample-org/project",
+      "owner",
+    );
+
+    expect(verify.status).toBe(200);
+    expect(verify.headers.get("referrer-policy")).toBe("same-origin");
+    const verifyHtml = await verify.text();
+    expect(verifyHtml).toContain(
+      '<meta name="referrer" content="same-origin">',
+    );
+    expect(verifyHtml).toContain("Verify with GitHub");
+    expect(verifyHtml).toContain('action="/api/v1/github-app/identity/start"');
+  });
+
+  it("renders the connected callback page with a no-referrer meta", async () => {
+    const state = await setup();
+    expect((await delivery()).status).toBe(202);
+
+    const callback = await browse(
+      `/callback?state=${state}&installation_id=501`,
+      "owner",
+    );
+
+    expect(callback.status).toBe(200);
+    expect(callback.headers.get("referrer-policy")).toBe("no-referrer");
+    const html = await callback.text();
+    expect(html).toContain('<meta name="referrer" content="no-referrer">');
+    expect(html).toContain("GitHub App connected");
+    expect(html).toContain('href="/dashboard"');
+  });
+
+  it("answers browser visits to failed pages with an HTML page and API callers with JSON", async () => {
+    const invalid = await browse("/install?serverId=workspace", "owner");
+
+    expect(invalid.status).toBe(400);
+    expect(invalid.headers.get("content-type")).toContain("text/html");
+    expect(invalid.headers.get("referrer-policy")).toBe("same-origin");
+    expect(invalid.headers.get("cache-control")).toBe("no-store");
+    const invalidHtml = await invalid.text();
+    expect(invalidHtml).toContain(
+      '<meta name="referrer" content="same-origin">',
+    );
+    expect(invalidHtml).toContain("This setup link is incomplete");
+    expect(invalidHtml).toContain('href="/dashboard"');
+
+    const signedOut = await browse("/callback?state=abc&installation_id=501");
+
+    expect(signedOut.status).toBe(401);
+    expect(signedOut.headers.get("referrer-policy")).toBe("no-referrer");
+    const signedOutHtml = await signedOut.text();
+    expect(signedOutHtml).toContain(
+      '<meta name="referrer" content="no-referrer">',
+    );
+    expect(signedOutHtml).toContain("Sign in to continue");
+
+    const staleState = await browse(
+      "/callback?state=unknown&installation_id=501",
+      "owner",
+    );
+
+    expect(staleState.status).toBe(400);
+    expect(await staleState.text()).toContain("<!doctype html>");
+
+    const api = await hit("/install?serverId=workspace", undefined, "owner");
+
+    expect(api.status).toBe(400);
+    expect(await api.json()).toEqual({ error: "invalid-request" });
+
+    const post = await app.request(`${ORIGIN}${BASE}/install/start`, {
+      method: "POST",
+      headers: {
+        accept: "text/html",
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "x-test-user": "member",
+      },
+      body: JSON.stringify({
+        serverId: "workspace",
+        repositories: ["sample-org/project"],
+      }),
+    });
+
+    expect(post.status).toBe(403);
+    expect(await post.json()).toEqual({ error: "forbidden" });
+  });
 });

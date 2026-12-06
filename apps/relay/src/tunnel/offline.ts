@@ -1,4 +1,5 @@
 import type { HeaderPair } from "@omnyo/tunnel-contract";
+import { brandTile, eyebrow, page } from "../account/html.js";
 import { TUNNEL_OFFLINE_HEADER } from "../gate/protocol-headers.js";
 
 export const OFFLINE_REFRESH_SECONDS = 10;
@@ -6,31 +7,13 @@ export const OFFLINE_REFRESH_SECONDS = 10;
 const OFFLINE_TEXT =
   "omnyo relay: this server is offline (no tunnel connected)\n";
 
-const OFFLINE_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="${OFFLINE_REFRESH_SECONDS}">
-<meta name="robots" content="noindex">
-<title>Server offline</title>
-<style>
-:root { color-scheme: light dark; --canvas: #f7f7f5; --ink: #1c1c1a; --muted: #5f5f5a; }
-@media (prefers-color-scheme: dark) { :root { --canvas: #0f1116; --ink: #ececea; --muted: #a3a39e; } }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 28rem; padding: 0 16px; text-align: center; }
-h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
-p { margin: 0; color: var(--muted); }
-</style>
-</head>
-<body>
-<main>
-<h1>This server is offline</h1>
-<p>Start Omnyo on that computer. This page checks again every ${OFFLINE_REFRESH_SECONDS} seconds.</p>
-</main>
-</body>
-</html>
-`;
+const OFFLINE_PAGE = page(
+  "Server offline",
+  `<div class="auth-card">${brandTile()}${eyebrow(`Retrying every ${OFFLINE_REFRESH_SECONDS}s`, "live")}<h1>This server is offline</h1>
+<p class="lede">Start Omnyo on that computer. This page checks again every ${OFFLINE_REFRESH_SECONDS} seconds.</p></div>`,
+  "auth",
+  { refreshSeconds: OFFLINE_REFRESH_SECONDS, noindex: true },
+);
 
 function acceptsHtml(headers: readonly HeaderPair[]): boolean {
   return headers.some(
@@ -62,30 +45,13 @@ export function tunnelOfflineResponse(
 export const TEAM_SERVER_TOO_OLD_TEXT =
   "omnyo relay: team server needs an update before team members can connect\n";
 
-const TEAM_SERVER_TOO_OLD_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Team server needs an update</title>
-<style>
-:root { color-scheme: light dark; --canvas: #f7f7f5; --ink: #1c1c1a; --muted: #5f5f5a; }
-@media (prefers-color-scheme: dark) { :root { --canvas: #0f1116; --ink: #ececea; --muted: #a3a39e; } }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 28rem; padding: 0 16px; text-align: center; }
-h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
-p { margin: 0; color: var(--muted); }
-</style>
-</head>
-<body>
-<main>
-<h1>Team server needs an update</h1>
-<p>The server owner needs to update Omnyo on the host machine before team members can connect.</p>
-</main>
-</body>
-</html>
-`;
+const TEAM_SERVER_TOO_OLD_PAGE = page(
+  "Team server needs an update",
+  `<div class="auth-card">${brandTile()}${eyebrow("Update required", "warn")}<h1>Team server needs an update</h1>
+<p class="lede">The server owner needs to update Omnyo on the host machine before team members can connect.</p></div>`,
+  "auth",
+  { noindex: true },
+);
 
 export function teamServerUpdateRequiredResponse(
   requestHeaders: readonly HeaderPair[],

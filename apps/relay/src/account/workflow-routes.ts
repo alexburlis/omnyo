@@ -4,7 +4,7 @@ import type { RelayAuthService } from "../auth/auth-service.js";
 import type { RevocationJournalInput } from "../gate/revocation.js";
 import { createTokenBucketRateLimiter } from "../rate-limit.js";
 import { linkRequestOrigin } from "./account.js";
-import { escapeHtml } from "./html.js";
+import { workflowLinksPage } from "./html.js";
 import {
   weeklyCatalogShareId,
   readPublishedWeeklyFeed,
@@ -135,15 +135,11 @@ export function createWorkflowShareApp(input: {
     if (!shareOwnerAllowed(input.db, session.user.id))
       return c.json({ error: "verified-account-required" }, 403);
 
-    const rows = listWorkflowShares(input.db, session.user.id, input.now())
-      .map(
-        (share) =>
-          `<li><a href="https://omnyohq.com/w/${share.id}">${escapeHtml(share.title)}</a> — expires ${new Date(share.expiresAt).toISOString().slice(0, 10)}<form method="post" action="/dashboard/workflows/${share.id}/revoke"><button>Revoke link</button></form></li>`,
-      )
-      .join("");
-
     return c.html(
-      `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Workflow links — Omnyo</title></head><body><main><a href="/dashboard">Account</a><h1>Existing workflow links</h1><p>Revoke any links you no longer want to use.</p><ul>${rows}</ul><a href="https://omnyohq.com/privacy">Privacy</a></main></body></html>`,
+      workflowLinksPage(
+        listWorkflowShares(input.db, session.user.id, input.now()),
+      ),
+      200,
     );
   });
   app.post("/dashboard/workflows/:id/revoke", async (c) => {

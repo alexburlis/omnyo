@@ -751,6 +751,25 @@ function expectApexHeaders(response: Response, label: string): void {
 }
 
 describe("account site responses", () => {
+  it("keeps the GitHub App routes' own referrer policy behind the apex headers", async () => {
+    const install = await hit("/api/v1/github-app/install?serverId=workspace", {
+      headers: { accept: "text/html" },
+    });
+
+    expect(install.status).toBe(400);
+    expect(install.headers.get("referrer-policy")).toBe("same-origin");
+    expect(await install.text()).toContain(
+      '<meta name="referrer" content="same-origin">',
+    );
+
+    const status = await hit("/api/v1/github-app/status");
+
+    expect(status.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(status.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
+    );
+  });
+
   it("puts the anti-framing, referrer and nosniff headers on every response", async () => {
     const { cookie } = await signIn();
 

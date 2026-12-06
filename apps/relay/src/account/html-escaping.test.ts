@@ -4,12 +4,37 @@ import {
   notYourServerPage,
   offlinePage,
   egressCapPage,
+  gateErrorPage,
+  signInLinkExpiredPage,
 } from "../gate/pages.js";
+import {
+  gitHubAppErrorPage,
+  gitHubConnectedPage,
+  gitHubConnectPage,
+  gitHubPendingPage,
+  gitHubVerifyIdentityPage,
+} from "../github-app/html.js";
+import {
+  teamServerUpdateRequiredResponse,
+  tunnelOfflineResponse,
+} from "../tunnel/offline.js";
 import type { LinkRequestView } from "./account.js";
 import type { AccountState, ServerSummary } from "./api.js";
 import {
   ALERT_MARK,
+  ARROW_LEFT_MARK,
+  BLOCK_MARK,
+  BRANCH_MARK,
+  CHECK_MARK,
+  CHEVRON_MARK,
+  CLOCK_MARK,
   dashboardPage,
+  EYE_MARK,
+  LINK_MARK,
+  LOCK_MARK,
+  REFRESH_MARK,
+  REPO_MARK,
+  workflowLinksPage,
   errorPage,
   GITHUB_MARK,
   GOOGLE_MARK,
@@ -55,15 +80,34 @@ const ALLOWED_TAGS = new Set([
   "code",
   "details",
   "summary",
+  "section",
+  "nav",
 ]);
 
+const MARKS = [
+  OMNYO_MARK,
+  GITHUB_MARK,
+  GOOGLE_MARK,
+  MAIL_MARK,
+  ALERT_MARK,
+  CHECK_MARK,
+  CLOCK_MARK,
+  REFRESH_MARK,
+  LOCK_MARK,
+  REPO_MARK,
+  EYE_MARK,
+  BRANCH_MARK,
+  BLOCK_MARK,
+  LINK_MARK,
+  CHEVRON_MARK,
+  ARROW_LEFT_MARK,
+];
+
 function expectInert(rendered: string): void {
-  const html = rendered
-    .replaceAll(OMNYO_MARK, "")
-    .replaceAll(GITHUB_MARK, "")
-    .replaceAll(GOOGLE_MARK, "")
-    .replaceAll(MAIL_MARK, "")
-    .replaceAll(ALERT_MARK, "");
+  const html = MARKS.reduce(
+    (text, mark) => text.replaceAll(mark, ""),
+    rendered,
+  );
 
   const tags = [...html.matchAll(/<\s*([a-zA-Z][a-zA-Z0-9-]*)/gu)].map(
     (match) => (match[1] ?? "").toLowerCase(),
@@ -211,7 +255,7 @@ describe("account site output escaping with hostile values", () => {
       );
     }
 
-    for (const status of [400, 403, 404, 429, 500]) {
+    for (const status of [400, 403, 404, 429, 500, 503]) {
       expectInert(errorPage(status));
     }
   });
@@ -444,10 +488,13 @@ describe("account site output escaping with hostile values", () => {
   it("renders gate pages inert for a hostile label and origin", async () => {
     const pages = [
       notYourServerPage(HOSTILE),
+      notYourServerPage(HOSTILE, "https://relay.test/dashboard"),
       machinePage(HOSTILE, "https://relay.test", HOSTILE),
       offlinePage(new Date(0), "server", 1_000, {}),
       offlinePage(null, "machine", 1_000, {}),
       egressCapPage(100_000_000_000, new Date(Date.UTC(2026, 11, 1)), 0),
+      signInLinkExpiredPage(),
+      gateErrorPage(),
     ];
 
     for (const response of pages) {
@@ -459,6 +506,76 @@ describe("account site output escaping with hostile values", () => {
       expect(response.headers.get("content-type")).toBe(
         "text/html; charset=utf-8",
       );
+      expect(response.headers.get("cache-control")).toBe("no-store");
     }
+
+    expect(await offlinePage(null, "server", 0, {}).text()).toContain(
+      '<meta http-equiv="refresh" content="10">',
+    );
+    expect(await gateErrorPage().text()).toContain(
+      '<meta http-equiv="refresh" content="5">',
+    );
+  });
+
+  it("renders every GitHub App page inert for hostile setup values", () => {
+    const repositories = [HOSTILE, `${HOSTILE}/${HOSTILE}`, "acme/api"];
+
+    expectInert(gitHubVerifyIdentityPage(HOSTILE, repositories));
+    expectInert(gitHubConnectPage(HOSTILE, repositories));
+    expectInert(gitHubConnectedPage());
+    expectInert(
+      gitHubPendingPage(`/api/v1/github-app/callback?state=${HOSTILE}`),
+    );
+
+    for (const code of [HOSTILE, "__proto__", "forbidden", "rate-limited"]) {
+      expectInert(gitHubAppErrorPage(code, 403, "no-referrer"));
+    }
+
+    expect(gitHubAppErrorPage("__proto__", 403, "same-origin")).toContain(
+      "GitHub App setup didn&#39;t finish",
+    );
+  });
+
+  it("renders the workflow links page inert, empty and with hostile shares", () => {
+    const empty = workflowLinksPage([]);
+
+    expectInert(empty);
+    expect(empty).toContain("No active workflow links");
+
+    const listed = workflowLinksPage([
+      { id: HOSTILE, title: HOSTILE, expiresAt: Date.UTC(2026, 11, 31) },
+    ]);
+
+    expectInert(listed);
+    expect(listed).toContain('<meta name="referrer" content="no-referrer">');
+    expect(listed).toContain("Expires 2026-12-31");
+    expect(listed).toContain('href="https://omnyohq.com/privacy"');
+    expect(listed).not.toContain('type="file"');
+  });
+
+  it("renders the tunnel fallback pages inert and keeps the plain-text fallback", async () => {
+    const html: Array<[string, string]> = [["accept", "text/html"]];
+
+    const offline = tunnelOfflineResponse(html);
+    const offlineHtml = await offline.text();
+
+    expectInert(offlineHtml);
+    expect(offline.status).toBe(503);
+    expect(offlineHtml).toContain('<meta http-equiv="refresh" content="10">');
+    expect(offlineHtml).toContain('<meta name="robots" content="noindex">');
+    expect(offlineHtml).toContain("This server is offline");
+
+    const outdated = teamServerUpdateRequiredResponse(html);
+    const outdatedHtml = await outdated.text();
+
+    expectInert(outdatedHtml);
+    expect(outdated.status).toBe(502);
+    expect(outdatedHtml).toContain('<meta name="robots" content="noindex">');
+    expect(outdatedHtml).toContain("Team server needs an update");
+
+    expect(await tunnelOfflineResponse([]).text()).not.toContain("<");
+    expect(await teamServerUpdateRequiredResponse([]).text()).not.toContain(
+      "<",
+    );
   });
 });

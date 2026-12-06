@@ -7,9 +7,17 @@ import { createTokenBucketRateLimiter } from "../rate-limit.js";
 import { gitHubAppTokenRequestSchema as tokenRequestSchema } from "@omnyo/server-contract/github-app";
 import type { RelayAuthService } from "../auth/auth-service.js";
 import { findServerByCredential } from "../account/api.js";
+import { htmlPageResponse } from "../account/html.js";
 import { serverCredentialFromHeaders } from "../connect-db/index.js";
 import type { RelayDb } from "../db.js";
 import { accountSameOriginViolation } from "../gate/same-origin.js";
+import {
+  gitHubAppErrorPage,
+  gitHubConnectedPage,
+  gitHubConnectPage,
+  gitHubPendingPage,
+  gitHubVerifyIdentityPage,
+} from "./html.js";
 import {
   GitHubAppClient,
   GitHubAppError,
@@ -38,21 +46,6 @@ const setupSchema = z.object({
 });
 
 const numericId = z.coerce.number().int().positive().safe();
-
-const escape = (value: string) =>
-  value.replace(
-    /[&<>"']/gu,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        char
-      ] ?? char,
-  );
-
-const html = (body: string) =>
-  new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect GitHub App</title><body>${body}</body></html>`,
-    { headers: { "content-type": "text/html; charset=utf-8" } },
-  );
 
 export function createGitHubAppRoutes(input: {
   db: RelayDb;
@@ -111,17 +104,29 @@ export function createGitHubAppRoutes(input: {
     );
     c.header("x-robots-tag", "noindex, nofollow");
   });
-  app.onError((error, c) =>
-    c.json(
-      {
-        error:
-          error instanceof GitHubAppError
-            ? error.code
-            : "github-app-unavailable",
-      },
-      error instanceof GitHubAppError ? error.status : 502,
-    ),
-  );
+  app.onError((error, c) => {
+    const code =
+      error instanceof GitHubAppError ? error.code : "github-app-unavailable";
+
+    const status = error instanceof GitHubAppError ? error.status : 502;
+
+    // INVARIANT: Only browser GETs of the two page routes get HTML; every API caller keeps JSON.
+    if (
+      c.req.method === "GET" &&
+      (c.req.path === `${BASE}/install` || c.req.path === `${BASE}/callback`) &&
+      (c.req.header("accept") ?? "").includes("text/html")
+    )
+      return htmlPageResponse(
+        gitHubAppErrorPage(
+          code,
+          status,
+          c.req.path === `${BASE}/install` ? "same-origin" : "no-referrer",
+        ),
+        status,
+      );
+
+    return c.json({ error: code }, status);
+  });
 
   async function human(c: Context) {
     const session = await input.auth.resolveSession(c.req.raw.headers);
@@ -400,12 +405,15 @@ export function createGitHubAppRoutes(input: {
     }
 
     if (!hasGitHubIdentity)
-      return html(
-        `<h1>Verify your GitHub identity</h1><p>Link your GitHub account to authorize an installation for this workspace.</p><form method="post" action="${BASE}/identity/start"><input type="hidden" name="serverId" value="${escape(parsed.data.serverId)}"><input type="hidden" name="repositories" value="${escape(parsed.data.repositories.join(","))}"><button type="submit">Verify with GitHub</button></form>`,
+      return htmlPageResponse(
+        gitHubVerifyIdentityPage(
+          parsed.data.serverId,
+          parsed.data.repositories,
+        ),
       );
 
-    return html(
-      `<h1>Connect GitHub App</h1><p>Authorize these repositories for this workspace:</p><ul>${parsed.data.repositories.map((repo) => `<li>${escape(repo)}</li>`).join("")}</ul><p>The app can read code, issues, pull requests, checks and deployments. Approved workflows can publish branches and pull requests or merge changes. Workflow and repository settings are excluded.</p><form method="post" action="${BASE}/install/start"><input type="hidden" name="serverId" value="${escape(parsed.data.serverId)}"><input type="hidden" name="repositories" value="${escape(parsed.data.repositories.join(","))}"><button type="submit">Continue to GitHub</button></form>`,
+    return htmlPageResponse(
+      gitHubConnectPage(parsed.data.serverId, parsed.data.repositories),
     );
   });
 
@@ -585,10 +593,12 @@ export function createGitHubAppRoutes(input: {
       );
     }
 
-    return html(
+    const self = new URL(c.req.url);
+
+    return htmlPageResponse(
       connected
-        ? "<h1>GitHub App connected</h1><p>Return to Omnyo to refresh the connection.</p>"
-        : `<h1>Confirming GitHub installation</h1><p>The signed installation event has not arrived yet.</p><a href="${escape(c.req.url)}">Check again</a>`,
+        ? gitHubConnectedPage()
+        : gitHubPendingPage(self.pathname + self.search),
     );
   });
 
