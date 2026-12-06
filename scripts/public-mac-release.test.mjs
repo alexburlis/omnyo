@@ -43,6 +43,7 @@ function createEffects({
   versions,
   feed = publishedFeed("0.46.365+private.1"),
   uploadVisibilityDelay = 0,
+  staleReadsAfterUpload = 0,
 } = {}) {
   const files = new Map([
     [
@@ -68,6 +69,7 @@ function createEffects({
   const hashes = new Map();
   const uploads = new Map();
   const hiddenReads = new Map();
+  const staleReads = new Map();
 
   const effects = {
     calls,
@@ -125,6 +127,10 @@ function createEffects({
 
       if ((hiddenReads.get(url) ?? 0) > 0) {
         hiddenReads.set(url, hiddenReads.get(url) - 1);
+      } else if ((staleReads.get(url) ?? 0) > 0) {
+        staleReads.set(url, staleReads.get(url) - 1);
+
+        return "previous-bytes";
       } else if (uploads.has(url)) return uploads.get(url);
 
       if (allowMissing) return null;
@@ -161,6 +167,7 @@ function createEffects({
         const url = `https://github.com/${repository}/releases/download/macos/${basename(file)}`;
         uploads.set(url, digest(files.get(file)));
         hiddenReads.set(url, uploadVisibilityDelay);
+        staleReads.set(url, staleReadsAfterUpload);
       }
 
       return { code: allowFailure && effects.releaseMissing ? 1 : 0 };
@@ -628,6 +635,19 @@ test("waits for a just-uploaded asset that GitHub still answers with 404", async
     effects.calls.filter(([kind, url]) => kind === "probe" && url === zipUrl)
       .length >= 4,
   );
+  assert.ok(effects.calls.some(([kind]) => kind === "sleep"));
+  assert.ok(
+    effects.calls.some(
+      (call) => call.includes(`/out/${FEED_NAME}`) && call.includes("upload"),
+    ),
+  );
+});
+
+test("waits while a replaced asset still serves its previous bytes", async () => {
+  const effects = createEffects({ staleReadsAfterUpload: 2 });
+
+  await run([], effects);
+
   assert.ok(effects.calls.some(([kind]) => kind === "sleep"));
   assert.ok(
     effects.calls.some(
