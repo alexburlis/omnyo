@@ -19,6 +19,7 @@ import {
   parseSetCookie,
 } from "../../test/github-oauth-stub.js";
 import { createRelayAuth } from "../auth/index.js";
+import type { RelayAuthService } from "../auth/auth-service.js";
 import { OWNER_REVOKED_CLOSE_REASON } from "./deps.js";
 import { ACCOUNT_RATE_LIMITS, createAccountApp } from "./routes.js";
 import { weeklyCatalogShareId } from "./catalog-workflow.js";
@@ -40,6 +41,8 @@ let database: RelayDatabase;
 let github: GitHubOAuthStub;
 
 let app: ReturnType<typeof createAccountApp>;
+
+let authService: RelayAuthService;
 
 let connected: Set<string>;
 
@@ -71,6 +74,8 @@ beforeEach(() => {
     },
     database,
   );
+
+  authService = relayAuth.service;
 
   const capture =
     (level: string) =>
@@ -515,6 +520,32 @@ describe("account app: same-origin and framing", () => {
     const status = await send(browser(), "/api/v1/github-app/status");
     expect(status.status).toBe(401);
     expect(status.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
+  it("decrypts encrypted GitHub OAuth access tokens via auth service", async () => {
+    const owner = browser();
+    await signIn(owner);
+
+    const row = database.db.get<{
+      id: string;
+      user_id: string;
+      access_token: string | null;
+    }>(
+      sql`SELECT id, user_id, access_token FROM account WHERE provider_id = 'github' LIMIT 1`,
+    );
+
+    expect(row).toBeDefined();
+    expect(row?.access_token).toBeTruthy();
+    expect(row?.access_token?.startsWith("stub-access-")).toBe(false);
+
+    if (!row) throw new Error("Expected GitHub account row.");
+
+    const decrypted = await authService.getProviderAccessToken?.({
+      userId: row.user_id,
+      accountId: row.id,
+    });
+
+    expect(decrypted).toBe("stub-access-stub-code-1");
   });
 
   it("does not accept bearer credentials on the cookie-only servers route", async () => {

@@ -61,6 +61,12 @@ let organizationAdmin: boolean;
 
 let personalInstallation: boolean;
 
+let userVerifyAuthorization: string | undefined;
+
+let tokenResolver:
+  | ((input: { userId: string; accountId: string }) => Promise<string | null>)
+  | undefined;
+
 let minted: Array<{
   repositories: string[];
   permissions: Record<string, string>;
@@ -88,6 +94,8 @@ beforeEach(() => {
   deniedStatus = undefined;
   organizationAdmin = false;
   personalInstallation = false;
+  userVerifyAuthorization = undefined;
+  tokenResolver = undefined;
   minted = [];
 
   for (const user of ["owner", "admin", "member"]) {
@@ -113,6 +121,15 @@ beforeEach(() => {
     auth: {
       handler: async () =>
         Response.json({ url: "https://github.com/login/oauth/authorize" }),
+      getProviderAccessToken: async (accountInput) => {
+        if (tokenResolver) return tokenResolver(accountInput);
+
+        return (
+          database.db.get<{ access_token: string | null }>(
+            sql`SELECT access_token FROM account WHERE id = ${accountInput.accountId} AND user_id = ${accountInput.userId}`,
+          )?.access_token ?? null
+        );
+      },
       resolveSession: async (headers) => {
         const user = headers.get("x-test-user");
 
@@ -164,6 +181,8 @@ beforeEach(() => {
       };
 
       if (path === "/user") {
+        userVerifyAuthorization =
+          new Headers(init?.headers).get("authorization") ?? undefined;
         await beforeVerify?.();
 
         return Response.json({ id: 101 });
@@ -727,5 +746,59 @@ describe("GitHub App relay", () => {
 
     expect(callbackResponse.status).toBe(200);
     expect(callbackResponse.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
+  it("decrypts Better Auth OAuth tokens via getProviderAccessToken during install setup", async () => {
+    database.db.run(
+      sql`UPDATE account SET access_token = 'encrypted-ciphertext' WHERE user_id = 'owner'`,
+    );
+
+    const calls: Array<{ userId: string; accountId: string }> = [];
+
+    tokenResolver = async (accountInput) => {
+      calls.push(accountInput);
+
+      return "decrypted-github-token";
+    };
+
+    const response = await hit(
+      "/install/start",
+      { serverId: "workspace", repositories: ["sample-org/project"] },
+      "owner",
+    );
+
+    expect(response.status).toBe(200);
+    expect(calls).toEqual([{ userId: "owner", accountId: "owner" }]);
+    expect(userVerifyAuthorization).toBe("Bearer decrypted-github-token");
+  });
+
+  it("falls back to GitHub API verification when installation webhook has empty repositories", async () => {
+    personalInstallation = true;
+    const state = await setup();
+    expect(
+      (
+        await delivery("installation", {
+          installation: {
+            id: 501,
+            app_id: 7,
+            account: { id: 101, login: "sample-org" },
+            created_at: new Date(clock).toISOString(),
+          },
+          repositories: [],
+        })
+      ).status,
+    ).toBe(202);
+
+    const callbackResponse = await hit(
+      `/callback?state=${state}&installation_id=501`,
+      undefined,
+      "owner",
+    );
+
+    expect(callbackResponse.status).toBe(200);
+    expect(await (await hit("/status")).json()).toMatchObject({
+      connected: true,
+      repositories: ["sample-org/project"],
+    });
   });
 });

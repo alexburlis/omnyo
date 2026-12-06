@@ -41,9 +41,9 @@ export function requireAdministrator(
 
 export function linkedGitHubAccount(db: Db, userId: string) {
   const row = db.get<
-    { account_id: string; access_token: string | null } | undefined
+    { id: string; account_id: string; access_token: string | null } | undefined
   >(
-    sql`SELECT account_id, access_token FROM account WHERE user_id = ${userId} AND provider_id = 'github' ORDER BY created_at LIMIT 1`,
+    sql`SELECT id, account_id, access_token FROM account WHERE user_id = ${userId} AND provider_id = 'github' ORDER BY created_at LIMIT 1`,
   );
 
   const id = row === undefined ? NaN : Number(row.account_id);
@@ -51,7 +51,7 @@ export function linkedGitHubAccount(db: Db, userId: string) {
   if (!Number.isSafeInteger(id) || id <= 0 || !row?.access_token)
     throw new GitHubAppError("github-sign-in-required", 403);
 
-  return { id, accessToken: row.access_token };
+  return { rowId: row.id, id, accessToken: row.access_token };
 }
 
 export function createSetup(
