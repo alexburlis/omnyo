@@ -5,6 +5,8 @@ import { REPO_URL } from "../landing/site";
 
 const REFRESH_MS = 300000;
 
+const RETRY_MS = 30000;
+
 const WINDOW_DAYS = 30;
 
 const AUTHOR = "alexburlis";
@@ -19,7 +21,7 @@ let latest: RecentCommits | null = null;
 
 let expires = 0;
 
-let pending: Promise<void> | null = null;
+let refreshing = false;
 
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 
@@ -73,23 +75,21 @@ async function countRecent(now: number): Promise<RecentCommits | null> {
   }
 }
 
+// INVARIANT: renders never await GitHub; the release image is tested without network, where this request hangs until it times out.
 const refresh = (now: number) => {
-  if (pending || expires > now) return pending;
+  if (refreshing || expires > now) return;
+  refreshing = true;
 
-  pending = countRecent(now).then((result) => {
-    latest = result;
-    expires = Date.now() + REFRESH_MS;
-    pending = null;
+  void countRecent(now).then((result) => {
+    latest = result ?? latest;
+    expires = Date.now() + (result ? REFRESH_MS : RETRY_MS);
+    refreshing = false;
   });
-
-  return pending;
 };
 
 export const getRecentCommits = createServerFn({ method: "GET" }).handler(
-  async () => {
-    const update = refresh(Date.now());
-
-    if (!latest && update) await update;
+  () => {
+    refresh(Date.now());
 
     return latest;
   },
