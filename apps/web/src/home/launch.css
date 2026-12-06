@@ -40,11 +40,6 @@
   font-size: 13px;
 }
 
-.lab-open-5.lab-combined-a-v2.lab-launch .hero-meta .hero-note {
-  color: var(--fg);
-  font-weight: 550;
-}
-
 @media (max-height: 800px) and (min-width: 821px) {
   .lab-launch .hero-checks {
     display: none;

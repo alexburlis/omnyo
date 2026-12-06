@@ -100,6 +100,19 @@ html:not([data-os="mac"]) .get-pick--other {
   height: 23px;
 }
 
+/* The Apple mark takes the label colour, so it reads white on the dark button. */
+.get-apple {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  translate: 0 -1px;
+}
+
+.get-btn--lg .get-apple {
+  width: 20px;
+  height: 20px;
+}
+
 .get-arrow {
   flex: none;
   width: 15px;

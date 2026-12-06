@@ -71,15 +71,12 @@ function Hero({ macDownload, weeklyCommits }: LandingPageProps) {
           <DownloadButton macDownload={resolved} />
           <GitHubButton href={REPO_URL} label="Star on GitHub" short="GitHub" />
         </div>
-        <p className="hero-meta hero-in" style={order(7)}>
-          <span className="hero-note">{HERO.note}</span>
-          {weeklyCommits != null && (
-            <span>
-              {weeklyCommits} {weeklyCommits === 1 ? "commit" : "commits"} by
-              Alex Burlis in the last 7 days
-            </span>
-          )}
-        </p>
+        {weeklyCommits != null && (
+          <p className="hero-meta hero-in" style={order(7)}>
+            {weeklyCommits} {weeklyCommits === 1 ? "commit" : "commits"} to
+            Omnyo in the last 7 days
+          </p>
+        )}
       </div>
       <div className="hero-stage" aria-hidden="true">
         <div className="hero-mark" data-anchor="hero-mark">
