@@ -40,10 +40,8 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     commands: RAIL_JUMP_APP_COMMAND_IDS.map((id, index) =>
       paletteHiddenCommand(
         id,
-        index === 0 ? "All projects" : `Open project ${index}`,
-        index === 0
-          ? "Show all projects in the sidebar."
-          : `Show project ${index} in displayed rail order.`,
+        `Open project ${index + 1}`,
+        `Show project ${index + 1} in displayed rail order.`,
       ),
     ),
   },

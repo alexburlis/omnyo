@@ -387,7 +387,7 @@ export function Spaces() {
     <SidebarShellStory
       scope={INBOX_SIDEBAR_SCOPE}
       routePath={getRootComposeRoutePath()}
-      note="Agents shows all projects. Use a project tile to scope the list or All projects to clear it. Team, Work and Canvas open their pages; the Tools launcher holds unpinned pages. At 390 wide, open the sidebar to see the drawer."
+      note="Agents shows all projects. Use a project tile to scope the list; click the selected project again, click Agents again, or clear the scope chip to return to all projects. Team, Work and Canvas open their pages; the Tools launcher holds unpinned pages. At 390 wide, open the sidebar to see the drawer."
     />
   );
 }

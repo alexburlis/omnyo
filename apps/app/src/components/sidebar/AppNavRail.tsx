@@ -58,10 +58,11 @@ import {
   FRAMED_RAIL_BOTTOM_SPACING_CLASS,
   NAV_RAIL_WIDTH_CLASS,
 } from "./navRailWidth";
-import { AllProjectsRailTile, ProjectRailTiles } from "./ProjectRail";
+import { ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
 import {
+  INBOX_SIDEBAR_SCOPE,
   SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
   useLocationProject,
   useSetSidebarScope,
@@ -496,6 +497,21 @@ export function AppNavRail({
       void navigate(route, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
   };
 
+  const handleOpenSpace = (space: SidebarSpace) => {
+    if (
+      space === "agents" &&
+      isHomeActive &&
+      isThreadListShowing &&
+      sidebarScope.kind !== "inbox"
+    ) {
+      setSidebarScope(INBOX_SIDEBAR_SCOPE);
+
+      return;
+    }
+
+    openSpace(space);
+  };
+
   const selectScope = (scope: SidebarScope) => {
     setSidebarScope(scope);
     const activeSpace = sidebarSpaceForPath(location.pathname);
@@ -626,7 +642,7 @@ export function AppNavRail({
                       ? badges.get("team-chat/chat")
                       : undefined
                 }
-                onOpenSpace={openSpace}
+                onOpenSpace={handleOpenSpace}
                 rememberedRoute={sidebarSpaceRoute(
                   space.id,
                   spaceRoutes,
@@ -636,7 +652,11 @@ export function AppNavRail({
             ))}
           </div>
           {!isChatOnlyMember ? (
-            <div aria-hidden="true" className={RAIL_SEPARATOR_CLASS} />
+            <div
+              aria-hidden="true"
+              data-testid="nav-rail-projects-separator"
+              className={RAIL_SEPARATOR_CLASS}
+            />
           ) : null}
           {isChatOnlyMember ? (
             <div className="flex-1" />
@@ -650,21 +670,14 @@ export function AppNavRail({
               className={cn(RAIL_SCROLL_CLASS, "flex-1")}
               style={railFadeMaskStyle(projectFades)}
             >
-              <div ref={projectListRef} className="flex flex-col items-center">
-                <AllProjectsRailTile
-                  counts={catalog.inbox}
-                  attentionRoots={catalog.attentionRoots}
-                  triage={catalog.triage}
-                  scope={sidebarScope}
-                  onSelectScope={selectScope}
-                />
-                <ProjectRailTiles
-                  entries={catalog.entries}
-                  scope={sidebarScope}
-                  currentProjectId={locationProject?.projectId ?? null}
-                  onSelectScope={selectScope}
-                />
-              </div>
+              <ProjectRailTiles
+                ref={projectListRef}
+                entries={catalog.entries}
+                scope={sidebarScope}
+                currentProjectId={locationProject?.projectId ?? null}
+                canToggleOff={isAppMode && isThreadListShowing}
+                onSelectScope={selectScope}
+              />
             </div>
           )}
           {!isChatOnlyMember ? (

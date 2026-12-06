@@ -52,8 +52,10 @@ export function useRailToolFold({
 
       const tiles = scroller.querySelectorAll("[data-rail-scope-target]");
 
+      if (tiles.length === 0) return;
+
       const lastRequiredTile = tiles.item(
-        Math.min(PROJECT_TILES_TO_KEEP, projectCount),
+        Math.min(PROJECT_TILES_TO_KEEP, tiles.length) - 1,
       );
 
       if (lastRequiredTile === null) return;
