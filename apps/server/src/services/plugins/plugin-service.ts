@@ -146,6 +146,7 @@ import {
 } from "./builtin-registry.js";
 import {
   runWithPluginSdkCaller,
+  runWithoutPluginSdkCaller,
   type PluginApi,
   type PluginAgentConfigurationContext,
   type PluginAgentToolContext,
@@ -2667,42 +2668,53 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           : { userId: resolvedUser.userId, role: resolvedUser.role };
 
       const surface = caller.kind === "plugin" ? "plugin" : callerSurface;
-      const sdkCaller = callerContext(user, surface);
+
+      const unattendedOwnerPlugin =
+        caller.kind === "plugin" &&
+        user === null &&
+        callerUser?.userId === "local-owner" &&
+        callerUser.role === "owner";
+
+      const sdkCaller = unattendedOwnerPlugin
+        ? null
+        : callerContext(user, surface);
 
       const outcome = await invokeWrapped(
         owner,
         `rpc ${method}`,
-        async (invocationSignal) =>
-          runWithPluginSdkCaller(
-            { ...sdkCaller, signal: invocationSignal },
-            async () => {
-              const parsedInput = await validateRpcValue(
-                handler.inputSchema,
-                input,
-                "input",
-                throwRpcBoundaryError,
-              );
+        async (invocationSignal) => {
+          const runHandler = async () => {
+            const parsedInput = await validateRpcValue(
+              handler.inputSchema,
+              input,
+              "input",
+              throwRpcBoundaryError,
+            );
 
-              const result = await handler.handler(parsedInput, {
-                experimental_caller: caller,
-                callerSurface: surface,
-                experimental_callerUser: user,
-                experimental_signal: invocationSignal,
-              });
+            const result = await handler.handler(parsedInput, {
+              experimental_caller: caller,
+              callerSurface: surface,
+              experimental_callerUser: user,
+              experimental_signal: invocationSignal,
+            });
 
-              const parsedOutput = await validateRpcValue(
-                handler.outputSchema,
-                result,
-                "output",
-                throwRpcBoundaryError,
-              );
+            const parsedOutput = await validateRpcValue(
+              handler.outputSchema,
+              result,
+              "output",
+              throwRpcBoundaryError,
+            );
 
-              return normalizeRpcJsonResult(
-                parsedOutput,
-                throwRpcBoundaryError,
+            return normalizeRpcJsonResult(parsedOutput, throwRpcBoundaryError);
+          };
+
+          return sdkCaller === null
+            ? runWithoutPluginSdkCaller(runHandler)
+            : runWithPluginSdkCaller(
+                { ...sdkCaller, signal: invocationSignal },
+                runHandler,
               );
-            },
-          ),
+        },
         signal ?? undefined,
       );
 

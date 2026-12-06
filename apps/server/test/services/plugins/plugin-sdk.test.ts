@@ -10,6 +10,8 @@ import {
   getThread,
   insertThreadPluginMetadata,
   migrate,
+  noopNotifier,
+  upsertHost,
   upsertTeamMember,
   type DbConnection,
 } from "@omnyo/db";
@@ -50,6 +52,7 @@ import {
   deriveLocalSessionCookieValue,
   deriveLocalCliAuthToken,
   LOCAL_AUTH_COOKIE_NAME,
+  LOCAL_AUTH_TOKEN_HEADER,
 } from "@omnyo/config/local-auth";
 import { z } from "zod";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
@@ -481,6 +484,237 @@ describe("plugin api.sdk bind gate", () => {
       ).rejects.toThrow(/authenticated host owner/);
       expect(callPluginHost).not.toHaveBeenCalled();
     });
+  });
+
+  it("allows unattended local-owner plugin RPC SDK and host calls while keeping non-owner and delegated callers restricted", async () => {
+    upsertHost(db, noopNotifier, {
+      id: "owner-host",
+      name: "Owner host",
+    });
+
+    const rootDir = await writePlugin(workDir, {
+      name: "omnyo-plugin-caller-scope",
+      serverSource: `export default function plugin() {}`,
+      hostSource: identityHostSource,
+      multiUser: true,
+    });
+
+    await service.installPath(rootDir);
+    service.bindSdk({
+      baseUrl: "http://127.0.0.1:9",
+      localAuthToken: "test-local-auth-token",
+    });
+
+    const api = requireApi(service, "caller-scope");
+
+    const hostClient = api.hosts.experimental_client({
+      contract: { ping: { input: z.null(), output: z.unknown() } },
+    });
+
+    const seenSdkHeaders: Headers[] = [];
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const target = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+
+        const requestHeaders = new Headers(init?.headers);
+
+        if (target.pathname === "/api/v1/projects") {
+          seenSdkHeaders.push(requestHeaders);
+
+          return Response.json({ projects: [] });
+        }
+
+        const token = requestHeaders.get(PLUGIN_RPC_CALLER_HEADER) ?? undefined;
+        const resolution = service.resolveRpcCaller(token);
+
+        if (!resolution.ok) throw new Error("Expected valid delegated caller");
+
+        const targetRoute = service.getRpcHandler(
+          "caller-scope",
+          "checkDelegated",
+        );
+
+        if (targetRoute.outcome !== "found")
+          throw new Error("Missing checkDelegated route");
+
+        const rpcOutcome = await service.invokeRpcHandler(
+          targetRoute.owner,
+          "checkDelegated",
+          targetRoute.value,
+          null,
+          resolution.caller,
+          null,
+          memberCaller,
+          "plugin",
+        );
+
+        return Response.json(rpcOutcome);
+      });
+
+    api.rpc.register(
+      {
+        probe: { input: z.null(), output: z.unknown() },
+        probeHost: { input: z.null(), output: z.unknown() },
+        checkDelegated: { input: z.null(), output: z.unknown() },
+      },
+      {
+        probe: async (_input, context) => {
+          await api.sdk.projects.list();
+
+          const hostPong = await hostClient.call("ping", null, {
+            hostId: "owner-host",
+          });
+
+          let forCallerError: string | null = null;
+
+          try {
+            api.sdk.forCaller({
+              userId: LOCAL_OWNER_USER_ID,
+              role: "owner",
+            });
+          } catch (error) {
+            forCallerError =
+              error instanceof Error ? error.message : String(error);
+          }
+
+          return {
+            callerUser: context.experimental_callerUser,
+            callerSurface: context.callerSurface,
+            hostPong,
+            forCallerError,
+          };
+        },
+        probeHost: () =>
+          hostClient.call("ping", null, { hostId: "owner-host" }),
+        checkDelegated: async (_input, context) => {
+          let hostError: string | null = null;
+
+          try {
+            await hostClient.call("ping", null, { hostId: "owner-host" });
+          } catch (error) {
+            hostError = error instanceof Error ? error.message : String(error);
+          }
+
+          return {
+            callerUser: context.experimental_callerUser,
+            callerSurface: context.callerSurface,
+            hostError,
+          };
+        },
+      },
+    );
+
+    const route = service.getRpcHandler("caller-scope", "probe");
+
+    if (route.outcome !== "found") throw new Error("Missing probe route");
+
+    const ownerResult = await runWithPluginSdkCaller(memberScope(), () =>
+      service.invokeRpcHandler(
+        route.owner,
+        "probe",
+        route.value,
+        null,
+        { kind: "plugin", pluginId: "state-machines" },
+        null,
+        { userId: LOCAL_OWNER_USER_ID, role: "owner" },
+        "plugin",
+      ),
+    );
+
+    expect(ownerResult).toEqual({
+      ok: true,
+      result: {
+        callerUser: null,
+        callerSurface: "plugin",
+        hostPong: { pong: true },
+        forCallerError: "forCaller requires the active authenticated caller",
+      },
+    });
+    expect(callPluginHost).toHaveBeenCalledTimes(1);
+    expect(seenSdkHeaders).toHaveLength(1);
+    expect(seenSdkHeaders[0]?.get(LOCAL_AUTH_TOKEN_HEADER)).toBe(
+      deriveLocalCliAuthToken("test-local-auth-token"),
+    );
+    expect(seenSdkHeaders[0]?.has("x-omnyo-gate-user-id")).toBe(false);
+    expect(seenSdkHeaders[0]?.has("x-omnyo-gate-user-role")).toBe(false);
+
+    const hostRoute = service.getRpcHandler("caller-scope", "probeHost");
+
+    if (hostRoute.outcome !== "found")
+      throw new Error("Missing probeHost route");
+
+    callPluginHost.mockClear();
+
+    for (const principal of [null, memberCaller]) {
+      const deniedSdk = await service.invokeRpcHandler(
+        route.owner,
+        "probe",
+        route.value,
+        null,
+        { kind: "plugin", pluginId: "state-machines" },
+        null,
+        principal,
+        "plugin",
+      );
+
+      expect(deniedSdk).toMatchObject({
+        ok: false,
+        error: {
+          code: "handler_error",
+          message: expect.stringMatching(/authenticated caller/),
+        },
+      });
+
+      const deniedHost = await service.invokeRpcHandler(
+        hostRoute.owner,
+        "probeHost",
+        hostRoute.value,
+        null,
+        { kind: "plugin", pluginId: "state-machines" },
+        null,
+        principal,
+        "plugin",
+      );
+
+      expect(deniedHost).toMatchObject({
+        ok: false,
+        error: {
+          code: "handler_error",
+          message: expect.stringMatching(/authenticated host owner/),
+        },
+      });
+      expect(callPluginHost).not.toHaveBeenCalled();
+    }
+
+    const unregister = registerTunnelProof(
+      "http://127.0.0.1:9",
+      "sdk-test-proof",
+    );
+
+    try {
+      const delegatedResult = await runWithPluginSdkCaller(memberScope(), () =>
+        api.sdk.plugins.callRpc({
+          pluginId: "caller-scope",
+          method: "checkDelegated",
+          input: null,
+          outputSchema: z.unknown(),
+        }),
+      );
+
+      expect(delegatedResult).toEqual({
+        callerUser: memberCaller,
+        callerSurface: "plugin",
+        hostError: "Plugin host RPC requires the authenticated host owner",
+      });
+      expect(callPluginHost).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
   });
 
   it("fails closed without proof, on redirects, and for scoped subscriptions", async () => {
