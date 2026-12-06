@@ -1,14 +1,13 @@
+import { execFileSync } from "node:child_process";
 import {
-  closeSync,
   existsSync,
   mkdtempSync,
-  openSync,
-  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -75,17 +74,25 @@ function fixture() {
   return { dir, path };
 }
 
+function readWalHeaderState(path: string): {
+  mxFrame: number;
+  backfill: number;
+} {
+  const output = execFileSync(
+    process.execPath,
+    [
+      "-e",
+      `const fs = require("node:fs"); const fd = fs.openSync(process.argv[1], "r"); const buf = Buffer.alloc(100); try { fs.readSync(fd, buf, 0, 100, 0); } finally { fs.closeSync(fd); } console.log(JSON.stringify({ mxFrame: buf.readUInt32LE(16), backfill: buf.readUInt32LE(96) }));`,
+      `${path}-shm`,
+    ],
+    { encoding: "utf8" },
+  );
+
+  return JSON.parse(output.trim()) as { mxFrame: number; backfill: number };
+}
+
 function readWalBackfillFrames(path: string): number {
-  const header = Buffer.alloc(100);
-  const fd = openSync(`${path}-shm`, "r");
-
-  try {
-    readSync(fd, header, 0, header.length, 0);
-  } finally {
-    closeSync(fd);
-  }
-
-  return header.readUInt32LE(96);
+  return readWalHeaderState(path).backfill;
 }
 
 it("leaves a WAL alone until it holds a thousand frames the database lacks", async () => {
@@ -461,6 +468,115 @@ it("emits throttled passive WAL stall warnings without truncating while a reader
   } finally {
     reader.close();
 
+    if (db.open) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("preserves POSIX WAL locks on -shm when an external process reads the database", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+
+  const db = createConnection(path, {
+    backgroundCheckpoint: {
+      intervalMs: 40,
+      onError: (error) => errors.push(error),
+    },
+  }).$client;
+
+  try {
+    await until(() => db.pragma("wal_autocheckpoint", { simple: true }) === 0);
+    db.exec("CREATE TABLE lock_preservation_test (value INTEGER)");
+    db.prepare("INSERT INTO lock_preservation_test VALUES (?)").run(1);
+
+    await setTimeout(200);
+
+    const shmBefore = statSync(`${path}-shm`);
+
+    const sqliteModule = createRequire(import.meta.url).resolve(
+      "better-sqlite3",
+    );
+
+    const externalCount = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `const Database = require(process.argv[1]); const ext = new Database(process.argv[2], { readonly: true }); try { const row = ext.prepare("SELECT count(*) AS count FROM lock_preservation_test").get(); console.log(row.count); } finally { ext.close(); }`,
+        sqliteModule,
+        path,
+      ],
+      { encoding: "utf8" },
+    );
+
+    expect(Number.parseInt(externalCount.trim(), 10)).toBe(1);
+    expect(existsSync(`${path}-shm`)).toBe(true);
+
+    const shmAfter = statSync(`${path}-shm`);
+    expect(shmAfter.ino).toBe(shmBefore.ino);
+    expect(shmAfter.mtimeMs).toBe(shmBefore.mtimeMs);
+
+    db.prepare("INSERT INTO lock_preservation_test VALUES (?)").run(2);
+    expect(
+      db.prepare("SELECT count(*) AS count FROM lock_preservation_test").get(),
+    ).toEqual({ count: 2 });
+    expect(errors).toEqual([]);
+  } finally {
+    if (db.open) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("tracks INSERT ... RETURNING writes even after a prior passive checkpoint leaves -wal allocated", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+
+  const db = createConnection(path, {
+    backgroundCheckpoint: {
+      intervalMs: 40,
+      warnThresholdPages: 16,
+      onError: (error) => errors.push(error),
+    },
+  }).$client;
+
+  try {
+    await until(() => db.pragma("wal_autocheckpoint", { simple: true }) === 0);
+    db.exec(
+      "CREATE TABLE checkpoint_returning (id INTEGER PRIMARY KEY, value BLOB)",
+    );
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    const initialSize = statSync(path).size;
+
+    db.prepare("INSERT INTO checkpoint_returning (value) VALUES (?)").run(
+      Buffer.alloc(2 * 1024 * 1024, 1),
+    );
+    await until(() => {
+      const state = readWalHeaderState(path);
+
+      return state.mxFrame > 0 && state.backfill === state.mxFrame;
+    });
+
+    const sizeAfterFirst = statSync(path).size;
+    expect(sizeAfterFirst).toBeGreaterThan(initialSize);
+    const walSizeBefore = statSync(`${path}-wal`).size;
+
+    const inserted = db
+      .prepare(
+        "INSERT INTO checkpoint_returning (value) VALUES (?) RETURNING id",
+      )
+      .get(Buffer.alloc(512 * 1024, 2)) as { id: number };
+
+    expect(inserted.id).toBe(2);
+    expect(statSync(`${path}-wal`).size).toBe(walSizeBefore);
+
+    const deadline = Date.now() + 2_000;
+
+    while (statSync(path).size === sizeAfterFirst && Date.now() < deadline) {
+      await setTimeout(20);
+    }
+
+    expect(statSync(path).size).toBeGreaterThan(sizeAfterFirst);
+    expect(errors).toEqual([]);
+  } finally {
     if (db.open) db.close();
     rmSync(dir, { recursive: true, force: true });
   }

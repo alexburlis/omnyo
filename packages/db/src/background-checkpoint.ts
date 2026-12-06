@@ -9,13 +9,21 @@ const RUNNING = 1;
 
 const CLOSED = 2;
 
+const LIFECYCLE_INDEX = 0;
+
+const PENDING_FRAMES_INDEX = 1;
+
+const MAX_RECORDED_PENDING_FRAMES = 0x3fffffff;
+
 const CLOSE_TIMEOUT_MS = 30_000;
 
 const WAL_CHECKPOINT_PENDING_FRAMES = 1_000;
 
-const WAL_INDEX_VERSION = 3007000;
+const EXTERNAL_WRITE_CHECKPOINT_DELAY_MS = 10_000;
 
-const WAL_INDEX_BYTES_THROUGH_BACKFILL = 100;
+const WAL_HEADER_BYTES = 32;
+
+const WAL_FRAME_HEADER_BYTES = 24;
 
 const DEFAULT_CHECKPOINT_INTERVAL_MS = 1_000;
 
@@ -41,6 +49,11 @@ export interface BackgroundCheckpointOptions {
   warnThrottleMs?: number;
 }
 
+export interface BackgroundCheckpointController {
+  stop: () => void;
+  recordWrite: (estimatedFrames: number) => void;
+}
+
 function isWalCheckpointWarningMessage(
   value: unknown,
 ): value is WalCheckpointWarning & { type: "wal-warning" } {
@@ -58,41 +71,37 @@ function isWalCheckpointWarningMessage(
 }
 
 const workerSource = `
-const { closeSync, openSync, readSync } = require("node:fs");
+const { statSync } = require("node:fs");
 const { parentPort, workerData } = require("node:worker_threads");
-const lifecycle = new Int32Array(workerData.lifecycle);
-const walIndexPath = workerData.databasePath + "-shm";
-function pendingFrames() {
-  let fd;
+const shared = new Int32Array(workerData.lifecycle);
+const walPath = workerData.databasePath + "-wal";
+function statWal() {
   try {
-    fd = openSync(walIndexPath, "r");
-    const header = new Uint32Array(${WAL_INDEX_BYTES_THROUGH_BACKFILL / 4});
-    if (
-      readSync(fd, header, 0, ${WAL_INDEX_BYTES_THROUGH_BACKFILL}, 0) <
-      ${WAL_INDEX_BYTES_THROUGH_BACKFILL}
-    ) {
-      return null;
-    }
-    if (header[0] !== ${WAL_INDEX_VERSION}) return null;
-    return header[4] - header[24];
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {}
+    return statSync(walPath);
+  } catch (error) {
+    if (error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+function consumePendingEstimate(consumed) {
+  if (consumed <= 0) return;
+  while (true) {
+    const current = Atomics.load(shared, ${PENDING_FRAMES_INDEX});
+    if (current <= 0) return;
+    const next = Math.max(0, current - consumed);
+    if (Atomics.compareExchange(shared, ${PENDING_FRAMES_INDEX}, current, next) === current) {
+      return;
     }
   }
 }
-if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}) {
+if (Atomics.compareExchange(shared, ${LIFECYCLE_INDEX}, ${PENDING}, ${RUNNING}) === ${PENDING}) {
   let db;
   let timer;
   const close = () => {
     clearInterval(timer);
     if (db?.open) db.close();
-    Atomics.store(lifecycle, 0, ${CLOSED});
-    Atomics.notify(lifecycle, 0);
+    Atomics.store(shared, ${LIFECYCLE_INDEX}, ${CLOSED});
+    Atomics.notify(shared, ${LIFECYCLE_INDEX});
     parentPort.close();
   };
   try {
@@ -100,6 +109,15 @@ if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}
     db = new Database(workerData.databasePath, { fileMustExist: true, timeout: 0 });
     db.pragma("synchronous = NORMAL");
     db.pragma("wal_autocheckpoint = 0");
+    const pageSize = Number(db.pragma("page_size", { simple: true })) || 4096;
+    const walFrameBytes = ${WAL_FRAME_HEADER_BYTES} + pageSize;
+    let lastUncheckpointed = 0;
+    let lastWalIno = null;
+    let lastWalSize = 0;
+    let lastWalMtimeMs = null;
+    let lastSeenEstimate = 0;
+    let fileGrownFrames = 0;
+    let externalWriteDeadlineMs = null;
     let stalledSince = null;
     let lastWarnAt = null;
     timer = setInterval(() => {
@@ -108,19 +126,79 @@ if (Atomics.compareExchange(lifecycle, 0, ${PENDING}, ${RUNNING}) === ${PENDING}
           ${WAL_CHECKPOINT_PENDING_FRAMES},
           workerData.warnThresholdPages,
         );
-        const pending = pendingFrames();
-        if (pending !== null && pending < minPendingFrames) {
+        const walStat = statWal();
+        if (walStat === null || walStat.size <= ${WAL_HEADER_BYTES}) {
+          Atomics.store(shared, ${PENDING_FRAMES_INDEX}, 0);
+          lastUncheckpointed = 0;
+          fileGrownFrames = 0;
+          lastWalIno = walStat === null ? null : walStat.ino;
+          lastWalSize = walStat === null ? 0 : walStat.size;
+          lastWalMtimeMs = walStat === null ? null : walStat.mtimeMs;
+          lastSeenEstimate = 0;
+          externalWriteDeadlineMs = null;
           stalledSince = null;
           return;
         }
+        if (lastWalIno === null) {
+          fileGrownFrames = Math.floor((walStat.size - ${WAL_HEADER_BYTES}) / walFrameBytes);
+          lastWalIno = walStat.ino;
+          lastWalSize = walStat.size;
+          lastWalMtimeMs = walStat.mtimeMs;
+        } else if (walStat.ino !== lastWalIno || walStat.size < lastWalSize) {
+          fileGrownFrames += Math.floor((walStat.size - ${WAL_HEADER_BYTES}) / walFrameBytes);
+          lastWalIno = walStat.ino;
+          lastWalSize = walStat.size;
+        } else if (walStat.size > lastWalSize) {
+          fileGrownFrames += Math.floor((walStat.size - lastWalSize) / walFrameBytes);
+          lastWalSize = walStat.size;
+        }
+        const estimatedFrames = Math.max(0, Atomics.load(shared, ${PENDING_FRAMES_INDEX}));
+        if (estimatedFrames !== lastSeenEstimate) {
+          lastSeenEstimate = estimatedFrames;
+          lastWalMtimeMs = walStat.mtimeMs;
+        }
+        const mtimeChangedWithoutGrowth =
+          lastWalMtimeMs !== null &&
+          walStat.mtimeMs !== lastWalMtimeMs &&
+          estimatedFrames === lastSeenEstimate;
+        if (mtimeChangedWithoutGrowth) {
+          lastWalMtimeMs = walStat.mtimeMs;
+          if (externalWriteDeadlineMs === null) {
+            externalWriteDeadlineMs = Date.now() + ${EXTERNAL_WRITE_CHECKPOINT_DELAY_MS};
+          }
+        }
+        const shouldCheckpoint =
+          lastUncheckpointed >= minPendingFrames ||
+          fileGrownFrames >= minPendingFrames ||
+          estimatedFrames >= minPendingFrames ||
+          (externalWriteDeadlineMs !== null && Date.now() >= externalWriteDeadlineMs);
+        if (!shouldCheckpoint) {
+          stalledSince = null;
+          return;
+        }
+        const beforeEstimate = Math.max(0, Atomics.load(shared, ${PENDING_FRAMES_INDEX}));
         const rows = db.pragma("wal_checkpoint(PASSIVE)");
         const row = Array.isArray(rows) ? rows[0] : undefined;
+        const postStat = statWal();
+        lastWalIno = postStat === null ? null : postStat.ino;
+        lastWalSize = postStat === null ? 0 : postStat.size;
+        lastWalMtimeMs = postStat === null ? null : postStat.mtimeMs;
+        externalWriteDeadlineMs = null;
         if (row && typeof row.log === "number" && typeof row.checkpointed === "number") {
           const busy = typeof row.busy === "number" ? row.busy : 0;
           const uncheckpointedPages =
             row.log >= 0 && row.checkpointed >= 0
               ? Math.max(0, row.log - row.checkpointed)
               : 0;
+          lastUncheckpointed = uncheckpointedPages;
+          if (
+            uncheckpointedPages === 0 &&
+            !(row.log === 0 && postStat !== null && postStat.size > ${WAL_HEADER_BYTES})
+          ) {
+            fileGrownFrames = 0;
+            consumePendingEstimate(beforeEstimate);
+            lastSeenEstimate = Math.max(0, Atomics.load(shared, ${PENDING_FRAMES_INDEX}));
+          }
           if (uncheckpointedPages > workerData.warnThresholdPages) {
             const now = Date.now();
             if (stalledSince === null) {
@@ -165,8 +243,10 @@ export function startBackgroundCheckpoint(
   sqlite: Database.Database,
   onError: (error: Error) => void,
   options?: BackgroundCheckpointOptions,
-): () => void {
-  if (sqlite.memory || sqlite.name === "") return () => {};
+): BackgroundCheckpointController {
+  if (sqlite.memory || sqlite.name === "") {
+    return { stop: () => {}, recordWrite: () => {} };
+  }
 
   const autoCheckpoint: unknown = sqlite.pragma("wal_autocheckpoint", {
     simple: true,
@@ -188,11 +268,31 @@ export function startBackgroundCheckpoint(
     if (sqlite.open) sqlite.pragma(`wal_autocheckpoint = ${autoCheckpoint}`);
   };
 
-  const lifecycle = new Int32Array(new SharedArrayBuffer(4));
+  const shared = new Int32Array(new SharedArrayBuffer(8));
   let worker: Worker;
 
+  const recordWrite = (estimatedFrames: number) => {
+    const increment = Math.max(1, Math.trunc(estimatedFrames));
+
+    while (true) {
+      const current = Atomics.load(shared, PENDING_FRAMES_INDEX);
+      const next = Math.min(MAX_RECORDED_PENDING_FRAMES, current + increment);
+
+      if (next === current) return;
+
+      if (
+        Atomics.compareExchange(shared, PENDING_FRAMES_INDEX, current, next) ===
+        current
+      )
+        return;
+    }
+  };
+
   const requestWorkerClose = () => {
-    if (Atomics.compareExchange(lifecycle, 0, PENDING, CLOSED) === RUNNING) {
+    if (
+      Atomics.compareExchange(shared, LIFECYCLE_INDEX, PENDING, CLOSED) ===
+      RUNNING
+    ) {
       worker.postMessage("close");
     }
   };
@@ -219,7 +319,7 @@ export function startBackgroundCheckpoint(
       eval: true,
       env: {},
       workerData: {
-        lifecycle: lifecycle.buffer,
+        lifecycle: shared.buffer,
         modulePath: createRequire(import.meta.url).resolve("better-sqlite3"),
         databasePath: resolve(sqlite.name),
         intervalMs: options?.intervalMs ?? DEFAULT_CHECKPOINT_INTERVAL_MS,
@@ -232,7 +332,7 @@ export function startBackgroundCheckpoint(
   } catch (error) {
     fail(error instanceof Error ? error : new Error(String(error)));
 
-    return () => {};
+    return { stop: () => {}, recordWrite: () => {} };
   }
 
   worker.on("message", (message: unknown) => {
@@ -264,30 +364,33 @@ export function startBackgroundCheckpoint(
   });
   worker.once("error", fail);
   worker.once("exit", (code) => {
-    Atomics.store(lifecycle, 0, CLOSED);
-    Atomics.notify(lifecycle, 0);
+    Atomics.store(shared, LIFECYCLE_INDEX, CLOSED);
+    Atomics.notify(shared, LIFECYCLE_INDEX);
     fail(new Error(`SQLite checkpoint worker exited (${code})`));
   });
   worker.unref();
 
-  return () => {
-    if (state.kind === "stopped") return;
-    state = { kind: "stopped" };
+  return {
+    recordWrite,
+    stop: () => {
+      if (state.kind === "stopped") return;
+      state = { kind: "stopped" };
 
-    try {
-      requestWorkerClose();
+      try {
+        requestWorkerClose();
 
-      if (Atomics.load(lifecycle, 0) === RUNNING) {
-        Atomics.wait(lifecycle, 0, RUNNING, CLOSE_TIMEOUT_MS);
+        if (Atomics.load(shared, LIFECYCLE_INDEX) === RUNNING) {
+          Atomics.wait(shared, LIFECYCLE_INDEX, RUNNING, CLOSE_TIMEOUT_MS);
 
-        if (Atomics.load(lifecycle, 0) !== CLOSED) {
-          throw new Error(
-            "Timed out waiting for SQLite checkpoint worker to close",
-          );
+          if (Atomics.load(shared, LIFECYCLE_INDEX) !== CLOSED) {
+            throw new Error(
+              "Timed out waiting for SQLite checkpoint worker to close",
+            );
+          }
         }
+      } finally {
+        restoreAutoCheckpoint();
       }
-    } finally {
-      restoreAutoCheckpoint();
-    }
+    },
   };
 }
