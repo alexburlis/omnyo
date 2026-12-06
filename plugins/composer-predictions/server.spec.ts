@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -53,6 +54,7 @@ const cleanups = createCleanupStack();
 
 async function setup(
   savedSettings: Record<string, string> = { provider: "codex" },
+  options: { wrapApi?: (api: PluginApi) => PluginApi } = {},
 ) {
   const pending = pendingPrediction();
 
@@ -371,7 +373,7 @@ async function setup(
   });
 
   cleanups.add(() => host.harness.dispose());
-  await plugin(host.api);
+  await plugin(options.wrapApi ? options.wrapApi(host.api) : host.api);
 
   const state = async () =>
     predictionSchema.parse(
@@ -3988,6 +3990,269 @@ describe("prediction server public boundaries", () => {
         }),
       );
       expect(test.source.suggested).toEqual([]);
+    });
+
+    it("detaches post-inference, tag suggestion, and settings seed work from expired RPC caller scopes", async () => {
+      const callerScope = new AsyncLocalStorage<{ active: boolean }>();
+      let pendingResolved = false;
+      let failNextSdkAccess = false;
+
+      let observedPredictScope: { active: boolean } | undefined = {
+        active: true,
+      };
+
+      let observedSuggestScope: { active: boolean } | undefined = {
+        active: true,
+      };
+
+      let observedPublishScope: { active: boolean } | undefined = {
+        active: true,
+      };
+
+      let observedSeedListScope: { active: boolean } | undefined;
+      let trackSeedList = false;
+
+      const test = await setup(
+        { provider: "codex" },
+        {
+          wrapApi: (api) => {
+            const baseSdk = api.sdk;
+            const baseRealtime = api.realtime;
+
+            const sdkProxy = new Proxy(baseSdk, {
+              get(target, prop, receiver) {
+                const token = callerScope.getStore();
+
+                if (token && !token.active)
+                  throw new Error("Caller-scoped SDK invocation has ended");
+
+                return Reflect.get(target, prop, receiver);
+              },
+            });
+
+            const wrappedRealtime = {
+              ...baseRealtime,
+              publish(channel: string, payload: unknown) {
+                if (
+                  pendingResolved &&
+                  channel === "predictions-changed" &&
+                  typeof payload === "object" &&
+                  payload !== null &&
+                  "status" in payload &&
+                  payload.status === "ready"
+                )
+                  failNextSdkAccess = true;
+
+                return baseRealtime.publish(channel, payload);
+              },
+            };
+
+            return Object.create(api, {
+              realtime: {
+                enumerable: true,
+                value: wrappedRealtime,
+              },
+              sdk: {
+                enumerable: true,
+                get() {
+                  const token = callerScope.getStore();
+
+                  if (token && !token.active)
+                    throw new Error("Caller-scoped SDK invocation has ended");
+
+                  if (failNextSdkAccess) {
+                    failNextSdkAccess = false;
+                    throw new Error("Transient SDK getter failure");
+                  }
+
+                  return sdkProxy;
+                },
+              },
+            }) as PluginApi;
+          },
+        },
+      );
+
+      test.source.chatTopics = { enabled: true, tags: [buildTag] };
+
+      const stubRpc = (deferred: ReturnType<typeof pendingPrediction>) => {
+        test.harness.sdk.stub("plugins.callRpc", async (input) => {
+          const parsed = z
+            .object({
+              method: z.string(),
+              input: z.unknown().optional(),
+            })
+            .parse(input);
+
+          if (parsed.method === "tags.list") return { tags: [buildTag] };
+
+          if (parsed.method === "tag.suggest") {
+            observedSuggestScope = callerScope.getStore();
+            test.source.suggested.push(parsed.input);
+
+            return { applied: true };
+          }
+
+          if (parsed.method === "callbacks.list") return { waits: [] };
+
+          if (parsed.method === "open_index") return { threads: [] };
+
+          if (parsed.method === "worker-activity.list")
+            return { ownerThreadIds: [] };
+
+          if (parsed.method === "thread_work")
+            return { complete: true, jobs: [] };
+
+          if (parsed.method.endsWith(".predict")) {
+            observedPredictScope = callerScope.getStore();
+
+            return deferred.promise.then((result) =>
+              poolPredictionSchema.parse(result),
+            );
+          }
+
+          return { cancelled: true };
+        });
+      };
+
+      test.harness.sdk.stub("threads.experimental_publishWork", (input) => {
+        const parsed = z
+          .object({
+            contribution: z.object({
+              kind: z.literal("assessment"),
+              assessment: z.object({
+                basis: z.string(),
+                availability: z.string(),
+              }),
+            }),
+          })
+          .parse(input);
+
+        if (parsed.contribution.assessment.availability === "available")
+          observedPublishScope = callerScope.getStore();
+
+        return test.source.thread.work;
+      });
+
+      test.harness.sdk.stub("threads.list", (input) => {
+        if (trackSeedList) observedSeedListScope = callerScope.getStore();
+
+        const hasParent = z
+          .object({ hasParent: z.boolean().optional() })
+          .parse(input ?? {}).hasParent;
+
+        return [
+          {
+            ...test.source.thread,
+            activity: test.source.activity,
+            hasPendingInteraction: false,
+            queuedWork: "none",
+            attention: {
+              kind: "none",
+              requiredCount: 0,
+              optionalCount: 0,
+              callback: null,
+            },
+          },
+        ].filter(
+          (thread) =>
+            hasParent === undefined ||
+            hasParent === (thread.parentThreadId !== null),
+        );
+      });
+
+      stubRpc(test.pending);
+
+      const requestToken = { active: true };
+
+      const initialState = await callerScope.run(requestToken, async () => {
+        try {
+          return await test.request();
+        } finally {
+          requestToken.active = false;
+        }
+      });
+
+      expect(initialState.status).toBe("predicting");
+      expect(observedPredictScope).toBeUndefined();
+
+      pendingResolved = true;
+      test.pending.resolve({
+        text: "Ship the fix.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: { ready: true, reason: "Verified." },
+        tag: "build",
+      });
+
+      await vi.waitFor(async () =>
+        expect(await test.state()).toMatchObject({
+          status: "ready",
+          text: "Ship the fix.",
+          archiveReadiness: { ready: true, reason: "Verified." },
+        }),
+      );
+      await delay(0);
+
+      expect(observedPublishScope).toBeUndefined();
+      expect(test.harness.logEntries).toContainEqual({
+        level: "warn",
+        message: "The predicted chat tag could not be suggested.",
+      });
+      expect(test.harness.logEntries).not.toContainEqual(
+        expect.objectContaining({
+          message: "The chat work assessment could not be published.",
+        }),
+      );
+
+      pendingResolved = false;
+      observedPredictScope = { active: true };
+      observedSuggestScope = { active: true };
+      const retryDeferred = pendingPrediction();
+      stubRpc(retryDeferred);
+
+      const secondToken = { active: true };
+      await callerScope.run(secondToken, async () => {
+        try {
+          return await test.harness.callRpc("request", {
+            threadId: "thr_one",
+            fresh: true,
+          });
+        } finally {
+          secondToken.active = false;
+        }
+      });
+
+      retryDeferred.resolve({
+        text: "Verify the tag suggestion.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: { ready: true, reason: "Checked." },
+        tag: "build",
+      });
+
+      await vi.waitFor(() =>
+        expect(test.source.suggested).toEqual([
+          { threadId: "thr_one", tagId: "build" },
+        ]),
+      );
+      expect(observedPredictScope).toBeUndefined();
+      expect(observedSuggestScope).toBeUndefined();
+
+      test.harness.runService("prewarm");
+      await delay(0);
+      await test.harness.setSettings({ enabled: false });
+      trackSeedList = true;
+      observedSeedListScope = { active: true };
+
+      const settingsToken = { active: true };
+      await callerScope.run(settingsToken, async () => {
+        try {
+          await test.harness.setSettings({ enabled: true });
+        } finally {
+          settingsToken.active = false;
+        }
+      });
+
+      await vi.waitFor(() => expect(observedSeedListScope).toBeUndefined());
     });
   });
 });

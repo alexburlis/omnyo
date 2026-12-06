@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -343,6 +344,8 @@ const predictionModelSchema = z
 const predictionProviderSchema = z.enum(["same-chat", "codex"]);
 
 export default async function plugin(api: PluginApi) {
+  const detachCaller = AsyncLocalStorage.snapshot();
+
   const settings = api.settings.define({
     enabled: { type: "boolean", label: "Composer predictions", default: true },
     provider: {
@@ -832,7 +835,7 @@ export default async function plugin(api: PluginApi) {
 
     if (existing) return existing;
 
-    const pending = readCache(entry).catch(() => {
+    const pending = detachCaller(() => readCache(entry)).catch(() => {
       api.log.warn("Prediction cache could not be restored.");
     });
 
@@ -911,26 +914,44 @@ export default async function plugin(api: PluginApi) {
   let seeding: Promise<Set<string>> | null = null;
   let started = false;
 
-  function cancelPool(threadId: string, requestId: string): void {
-    const pending = api.sdk.plugins
-      .callRpc({
-        pluginId: "account-pool",
-        method: "experimental_composer-predictions.v1.cancel",
-        input: { threadId, requestId },
-        outputSchema: z.object({ cancelled: z.boolean() }).strict(),
-        signal: AbortSignal.timeout(5_000),
-      })
+  function runDetachedRpc(
+    task: () => Promise<unknown>,
+    warnMessage: string,
+    tracking: Set<Promise<void>>,
+  ): void {
+    const start = () => {
+      try {
+        return Promise.resolve(task());
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+
+    const pending = detachCaller(start)
       .then(() => {})
       .catch(() => {
-        api.log.warn(
-          "Account Pooler prediction cancellation could not be confirmed.",
-        );
+        api.log.warn(warnMessage);
       })
       .finally(() => {
-        cancellations.delete(pending);
+        tracking.delete(pending);
       });
 
-    cancellations.add(pending);
+    tracking.add(pending);
+  }
+
+  function cancelPool(threadId: string, requestId: string): void {
+    runDetachedRpc(
+      () =>
+        api.sdk.plugins.callRpc({
+          pluginId: "account-pool",
+          method: "experimental_composer-predictions.v1.cancel",
+          input: { threadId, requestId },
+          outputSchema: z.object({ cancelled: z.boolean() }).strict(),
+          signal: AbortSignal.timeout(5_000),
+        }),
+      "Account Pooler prediction cancellation could not be confirmed.",
+      cancellations,
+    );
   }
 
   async function chatTags(): Promise<z.infer<typeof chatTagsSchema>["tags"]> {
@@ -960,23 +981,18 @@ export default async function plugin(api: PluginApi) {
   }
 
   function suggestTag(threadId: string, tagId: string): void {
-    const pending = api.sdk.plugins
-      .callRpc({
-        pluginId: "chat-topics",
-        method: "tag.suggest",
-        input: { threadId, tagId },
-        outputSchema: z.object({ applied: z.boolean() }),
-        signal: AbortSignal.timeout(TAG_TIMEOUT_MS),
-      })
-      .then(() => {})
-      .catch(() => {
-        api.log.warn("The predicted chat tag could not be suggested.");
-      })
-      .finally(() => {
-        suggestions.delete(pending);
-      });
-
-    suggestions.add(pending);
+    runDetachedRpc(
+      () =>
+        api.sdk.plugins.callRpc({
+          pluginId: "chat-topics",
+          method: "tag.suggest",
+          input: { threadId, tagId },
+          outputSchema: z.object({ applied: z.boolean() }),
+          signal: AbortSignal.timeout(TAG_TIMEOUT_MS),
+        }),
+      "The predicted chat tag could not be suggested.",
+      suggestions,
+    );
   }
 
   function prediction(threadId: string): Prediction {
@@ -1103,9 +1119,11 @@ export default async function plugin(api: PluginApi) {
     sourceSeq: number | null,
   ): void {
     const published = { ...state };
-    publishingWork = publishingWork
-      .catch(() => {})
-      .then(() => publishWork(published, sourceSeq));
+    publishingWork = detachCaller(() =>
+      publishingWork
+        .catch(() => {})
+        .then(() => publishWork(published, sourceSeq)),
+    );
     void publishingWork.catch(() =>
       api.log.warn("The chat work assessment could not be published."),
     );
@@ -1134,10 +1152,12 @@ export default async function plugin(api: PluginApi) {
     if (delay === null || disposed) return;
     const threadId = entry.state.threadId;
     entry.retryAt = Date.now() + delay;
-    entry.retryTimer = setTimeout(() => {
-      entry.retryTimer = null;
-      warm(threadId);
-    }, delay);
+    entry.retryTimer = detachCaller(() =>
+      setTimeout(() => {
+        entry.retryTimer = null;
+        warm(threadId);
+      }, delay),
+    );
     entry.retryTimer.unref?.();
   }
 
@@ -1657,99 +1677,112 @@ export default async function plugin(api: PluginApi) {
         return requestPrediction().then(onPrediction);
       };
 
-      entry.task = (
-        slot === null
-          ? Promise.resolve(infer())
+      const startInference = () => {
+        try {
+          return Promise.resolve(infer());
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      };
+
+      entry.task = detachCaller(() =>
+        (slot === null
+          ? startInference()
           : slot.then((release) => {
               releaseSlot = release;
 
               return infer();
             })
-      )
-        .catch(async (error) => {
-          const timedOut = deadline.signal.aborted;
+        )
+          .catch(async (error) => {
+            const timedOut = deadline.signal.aborted;
 
-          if (
-            disposed ||
-            controller.signal.aborted ||
-            entry.state.generation !== generation
-          )
-            return;
+            if (
+              disposed ||
+              controller.signal.aborted ||
+              entry.state.generation !== generation
+            )
+              return;
 
-          const reported = timedOut
-            ? TIMED_OUT_MESSAGE
-            : run === "forced" && refusedForce(error)
-              ? FORCE_UNAVAILABLE_MESSAGE
-              : predictionFailureMessage(
-                  error instanceof Error ? error.message : "",
-                );
+            const reported = timedOut
+              ? TIMED_OUT_MESSAGE
+              : run === "forced" && refusedForce(error)
+                ? FORCE_UNAVAILABLE_MESSAGE
+                : predictionFailureMessage(
+                    error instanceof Error ? error.message : "",
+                  );
 
-          const message =
-            retryDelay(reported, 1) === null ||
-            (await machineAvailable(environment.hostId))
-              ? reported
-              : MACHINE_UNAVAILABLE_MESSAGE;
+            const message =
+              retryDelay(reported, 1) === null ||
+              (await machineAvailable(environment.hostId))
+                ? reported
+                : MACHINE_UNAVAILABLE_MESSAGE;
 
-          if (
-            disposed ||
-            controller.signal.aborted ||
-            entry.state.generation !== generation
-          )
-            return;
+            if (
+              disposed ||
+              controller.signal.aborted ||
+              entry.state.generation !== generation
+            )
+              return;
 
-          const settled =
-            run !== "forced" && message.startsWith(ALLOWANCE_UNAVAILABLE)
-              ? await settleWithoutAllowance(
-                  threadId,
-                  source,
-                  basis,
-                  message,
-                ).catch(() => null)
-              : null;
+            const settled =
+              run !== "forced" && message.startsWith(ALLOWANCE_UNAVAILABLE)
+                ? await settleWithoutAllowance(
+                    threadId,
+                    source,
+                    basis,
+                    message,
+                  ).catch(() => null)
+                : null;
 
-          if (
-            disposed ||
-            controller.signal.aborted ||
-            entry.state.generation !== generation
-          )
-            return;
+            if (
+              disposed ||
+              controller.signal.aborted ||
+              entry.state.generation !== generation
+            )
+              return;
 
-          if (machineFailures.has(message)) entry.sourceSeq = null;
-          entry.state = {
-            threadId,
-            generation,
-            basis,
-            status: "failed",
-            text: null,
-            noSuggestionReason: null,
-            message,
-            archiveReadiness: null,
-            ...(run === "forced" ? { forced: true } : {}),
-          };
+            if (machineFailures.has(message)) entry.sourceSeq = null;
+            entry.state = {
+              threadId,
+              generation,
+              basis,
+              status: "failed",
+              text: null,
+              noSuggestionReason: null,
+              message,
+              archiveReadiness: null,
+              ...(run === "forced" ? { forced: true } : {}),
+            };
 
-          if (settled === null) scheduleRetry(entry, message);
-          else clearRetry(entry);
-          recordFailure(entry, error, timedOut ? PREDICTION_TIMEOUT_MS : null);
+            if (settled === null) scheduleRetry(entry, message);
+            else clearRetry(entry);
+            recordFailure(
+              entry,
+              error,
+              timedOut ? PREDICTION_TIMEOUT_MS : null,
+            );
 
-          if (settled !== null) {
-            entry.attempts = 0;
-            entry.state = { ...settled, generation };
-          }
+            if (settled !== null) {
+              entry.attempts = 0;
+              entry.state = { ...settled, generation };
+            }
 
-          persistTransition(entry);
-          publish(entry);
-        })
-        .finally(() => {
-          releaseSlot();
-          clearTimeout(deadlineTimer);
-          controller.signal.removeEventListener("abort", onAbort);
-          deadline.signal.removeEventListener("abort", onAbort);
+            persistTransition(entry);
+            publish(entry);
+          })
+          .finally(() => {
+            releaseSlot();
+            clearTimeout(deadlineTimer);
+            controller.signal.removeEventListener("abort", onAbort);
+            deadline.signal.removeEventListener("abort", onAbort);
 
-          if (entry.controller !== controller) return;
-          entry.controller = null;
-          entry.task = null;
-          entry.activeRequest = null;
-        });
+            if (entry.controller !== controller) return;
+            entry.controller = null;
+            entry.task = null;
+            entry.activeRequest = null;
+          }),
+      );
 
       return entry.state;
     } catch (error) {
@@ -1891,7 +1924,7 @@ export default async function plugin(api: PluginApi) {
     if (!prioritize) {
       if (warmQueue.has(threadId)) return;
       backlogQueue.add(threadId);
-      void drainBacklog();
+      void detachCaller(() => drainBacklog());
 
       return;
     }
@@ -1905,7 +1938,7 @@ export default async function plugin(api: PluginApi) {
     warmQueue.add(threadId);
 
     for (const queued of waiting) warmQueue.add(queued);
-    void drainWarmQueue();
+    void detachCaller(() => drainWarmQueue());
   }
 
   async function restoreCached(threadIds: string[]): Promise<void> {
@@ -2011,11 +2044,11 @@ export default async function plugin(api: PluginApi) {
   }
 
   function seed(hostId?: string): Promise<Set<string>> {
-    if (hostId !== undefined) return seedThreads(hostId);
+    if (hostId !== undefined) return detachCaller(() => seedThreads(hostId));
 
     if (seeding) return seeding;
 
-    const pending = seedThreads().finally(() => {
+    const pending = detachCaller(() => seedThreads()).finally(() => {
       if (seeding === pending) seeding = null;
     });
 

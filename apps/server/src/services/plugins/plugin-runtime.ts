@@ -113,6 +113,7 @@ import {
   createPluginApi,
   isNeedsConfigurationError,
   PluginContextStaleError,
+  runWithoutPluginSdkCaller,
   type PluginApi,
   type PluginThreadEventName,
   type PluginThreadEventPayloads,
@@ -1778,7 +1779,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     api: PluginApi,
   ): Promise<void> {
     await raceTimeout(
-      Promise.resolve().then(() => factory(api)),
+      Promise.resolve().then(() =>
+        runWithoutPluginSdkCaller(() => factory(api)),
+      ),
       loadTimeoutMs,
       `load timed out after ${loadTimeoutMs}ms`,
     );

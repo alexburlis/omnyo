@@ -2452,4 +2452,189 @@ describe("plugin api.sdk against a running server", () => {
       await server.close();
     }
   });
+
+  it("allows unattended background plugin RPCs and isolates plugin factories while keeping delegated member calls scoped", async () => {
+    const server = await startTestServer();
+
+    const workDir = await mkdtemp(
+      join(tmpdir(), "omnyo-plugin-bg-rpc-scoping-"),
+    );
+
+    try {
+      const { host } = seedHostSession(server.deps);
+      seedPrimaryHost(server.deps, host.id);
+
+      const { project } = seedProjectWithSource(server.deps, {
+        hostId: host.id,
+        path: "/tmp/plugin-sdk-bg-rpc-source",
+      });
+
+      const environment = seedEnvironment(server.deps, {
+        hostId: host.id,
+        projectId: project.id,
+        path: "/tmp/plugin-sdk-bg-rpc-source",
+      });
+
+      const ownerThread = createThread(server.db, server.deps.hub, {
+        projectId: project.id,
+        environmentId: environment.id,
+        providerId: "codex",
+        status: "idle",
+      });
+
+      upsertTeamMember(server.db, {
+        userId: "sdk-member",
+        role: "member",
+        membershipGeneration: 7,
+        displayName: "SDK member",
+        handle: "sdk-member",
+      });
+
+      const memberThread = createThread(server.db, server.deps.hub, {
+        projectId: project.id,
+        environmentId: environment.id,
+        ownerUserId: "sdk-member",
+        providerId: "codex",
+        status: "idle",
+      });
+
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+
+      for (const spec of [
+        { name: "bg-caller", multiUser: false },
+        { name: "multi-caller", multiUser: true },
+        { name: "worker", multiUser: false },
+        { name: "shared", multiUser: true },
+      ]) {
+        const rootDir = await writePlugin(workDir, {
+          name: `omnyo-plugin-${spec.name}`,
+          multiUser: spec.multiUser,
+          serverSource: `export default function plugin() {}`,
+        });
+
+        expect((await server.pluginService.installPath(rootDir)).status).toBe(
+          "running",
+        );
+      }
+
+      const factoryProbeDir = await writePlugin(workDir, {
+        name: "omnyo-plugin-factory-probe",
+        serverSource: `
+          export default async function plugin(api) {
+            await api.sdk.projects.list();
+          }
+        `,
+      });
+
+      const factoryEntry = await runWithPluginSdkCaller(
+        { user: null, surface: "plugin", membershipGeneration: null },
+        () => server.pluginService.installPath(factoryProbeDir),
+      );
+
+      expect(factoryEntry.status).toBe("running");
+
+      const readThreadResultSchema = z.object({
+        id: z.string(),
+        caller: z.unknown(),
+        callerUser: z.unknown(),
+      });
+
+      const readThreadContract = defineRpcContract({
+        readThread: {
+          input: z.object({ threadId: z.string() }),
+          output: readThreadResultSchema,
+        },
+      });
+
+      for (const targetId of ["worker", "shared"] as const) {
+        const targetApi = requireApi(server.pluginService, targetId);
+        targetApi.rpc.register(readThreadContract, {
+          readThread: async ({ threadId }, context) => {
+            const thread = await targetApi.sdk.threads.get({ threadId });
+
+            return {
+              id: thread.id,
+              caller: context.experimental_caller,
+              callerUser: context.experimental_callerUser,
+            };
+          },
+        });
+      }
+
+      const bgCallerApi = requireApi(server.pluginService, "bg-caller");
+
+      await expect(
+        bgCallerApi.sdk.plugins.callRpc({
+          pluginId: "worker",
+          method: "readThread",
+          input: { threadId: ownerThread.id },
+          outputSchema: readThreadResultSchema,
+        }),
+      ).resolves.toEqual({
+        id: ownerThread.id,
+        caller: { kind: "plugin", pluginId: "bg-caller" },
+        callerUser: null,
+      });
+
+      await expect(
+        bgCallerApi.sdk.plugins.callRpc({
+          pluginId: "shared",
+          method: "readThread",
+          input: { threadId: ownerThread.id },
+          outputSchema: readThreadResultSchema,
+        }),
+      ).resolves.toEqual({
+        id: ownerThread.id,
+        caller: { kind: "plugin", pluginId: "bg-caller" },
+        callerUser: null,
+      });
+
+      const multiCallerApi = requireApi(server.pluginService, "multi-caller");
+      const memberCaller = { userId: "sdk-member", role: "member" } as const;
+
+      await runWithPluginSdkCaller(
+        {
+          user: memberCaller,
+          surface: "app",
+          membershipGeneration: 7,
+        },
+        async () => {
+          await expect(
+            multiCallerApi.sdk.plugins.callRpc({
+              pluginId: "shared",
+              method: "readThread",
+              input: { threadId: memberThread.id },
+              outputSchema: readThreadResultSchema,
+            }),
+          ).resolves.toEqual({
+            id: memberThread.id,
+            caller: { kind: "plugin", pluginId: "multi-caller" },
+            callerUser: memberCaller,
+          });
+
+          await expect(
+            multiCallerApi.sdk.plugins.callRpc({
+              pluginId: "shared",
+              method: "readThread",
+              input: { threadId: ownerThread.id },
+              outputSchema: readThreadResultSchema,
+            }),
+          ).rejects.toThrow(/Thread not found/);
+
+          await expect(
+            multiCallerApi.sdk.plugins.callRpc({
+              pluginId: "worker",
+              method: "readThread",
+              input: { threadId: memberThread.id },
+              outputSchema: readThreadResultSchema,
+            }),
+          ).rejects.toThrow(/HTTP 403:/);
+        },
+      );
+    } finally {
+      await server.pluginService.stop();
+      await rm(workDir, { recursive: true, force: true });
+      await server.close();
+    }
+  });
 });
