@@ -25,6 +25,7 @@ import {
   EMPTY_FILTERS,
   NO_MILESTONE,
   NO_OWNER,
+  WORK_SEARCH_LIMIT,
   WORK_SIGNAL_FILTERS,
   activeFilterCount,
   toggleValue,
@@ -517,6 +518,7 @@ function SearchField({
         value={value}
         aria-label={WORK_COPY.searchLabel}
         aria-keyshortcuts="/"
+        maxLength={WORK_SEARCH_LIMIT}
         autoFocus={autoFocus}
         placeholder={WORK_COPY.search}
         onChange={(event) => onChange(event.target.value)}

@@ -14,7 +14,7 @@ import type { WorkLedger } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
 import { EMPTY_FILTERS, slipEvidence, type PaneMode } from "./model";
-import { WorkPage } from "./page";
+import { WorkPage, fitWorkViewSnapshot, isWorkViewSnapshot } from "./page";
 import {
   defaultWorkViewPreference,
   type WorkViewPreference,
@@ -494,5 +494,50 @@ describe("Work page shortcuts", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("searchbox", { name: "Find work" }),
     );
+  });
+});
+
+describe("the saved Work position", () => {
+  const lanes = (count: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `01HZZZZZZZZZZZZZZZZZZZZ${String(index).padStart(3, "0")}:in_progress`,
+        1200 + index,
+      ]),
+    );
+
+  it("is saved whole when it fits", () => {
+    const snapshot = {
+      version: 1 as const,
+      search: "x".repeat(500),
+      left: 40,
+      tops: lanes(12),
+      stage: null,
+      shown: lanes(4),
+      detail: 240,
+    };
+
+    expect(fitWorkViewSnapshot(snapshot)).toEqual(snapshot);
+  });
+
+  it("drops the lanes touched first when a huge board outgrows the host's limit", () => {
+    const fitted = fitWorkViewSnapshot({
+      version: 1,
+      search: "x".repeat(500),
+      left: 40,
+      tops: lanes(200),
+      stage: null,
+      shown: {},
+      detail: 240,
+    });
+
+    expect(JSON.stringify(fitted).length).toBeLessThanOrEqual(4_096);
+    expect(isWorkViewSnapshot(fitted)).toBe(true);
+    expect(fitted.search).toBe("x".repeat(500));
+    expect(fitted.detail).toBe(240);
+    expect(Object.keys(fitted.tops).at(-1)).toBe(
+      "01HZZZZZZZZZZZZZZZZZZZZ199:in_progress",
+    );
+    expect(Object.keys(fitted.tops).length).toBeGreaterThan(40);
   });
 });

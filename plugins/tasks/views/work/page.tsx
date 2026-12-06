@@ -59,15 +59,13 @@ import {
   matchesSearch,
   paneMode,
   sortWorkItems,
+  WORK_SEARCH_LIMIT,
   type PaneMode,
   type WorkMilestoneInfo,
 } from "./model";
 import { toggleStage, type WorkViewPreferenceState } from "./preferences";
 import { WorkRail } from "./rail";
 import type { FocusRequest } from "./roving";
-
-/** Search text saved with the view position is capped so the snapshot stays under the host's 4,096-character limit. */
-const SNAPSHOT_SEARCH_LIMIT = 500;
 
 /** The Work view's position for one history entry. */
 export interface WorkViewSnapshot {
@@ -116,6 +114,34 @@ export function isWorkViewSnapshot(
 }
 
 export type WorkViewState = ExperimentalViewStateSlot<WorkViewSnapshot>;
+
+/** Room for one snapshot: the host stores at most 4,096 characters and throws beyond that. */
+const SNAPSHOT_BUDGET = 3_800;
+
+function withoutFirstKey(record: Record<string, number>) {
+  return Object.fromEntries(Object.entries(record).slice(1));
+}
+
+/**
+ * The snapshot trimmed to what the host can store. Only a board with a great
+ * many scrolled or expanded lanes outgrows it; the lanes touched first lose
+ * their offset, then their expansion, and the search and the rest are kept.
+ */
+export function fitWorkViewSnapshot(
+  snapshot: WorkViewSnapshot,
+): WorkViewSnapshot {
+  let fitted = snapshot;
+
+  while (JSON.stringify(fitted).length > SNAPSHOT_BUDGET) {
+    if (Object.keys(fitted.tops).length > 0)
+      fitted = { ...fitted, tops: withoutFirstKey(fitted.tops) };
+    else if (Object.keys(fitted.shown).length > 0)
+      fitted = { ...fitted, shown: withoutFirstKey(fitted.shown) };
+    else break;
+  }
+
+  return fitted;
+}
 
 const EMPTY_SCROLL: WorkScrollSnapshot = {
   left: 0,
@@ -258,7 +284,7 @@ export function WorkPage({
     restoreRef.current = saved;
     detailTopRef.current = saved?.detail ?? 0;
 
-    return saved?.search ?? initialSearch;
+    return (saved?.search ?? initialSearch).slice(0, WORK_SEARCH_LIMIT);
   });
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -348,12 +374,14 @@ export function WorkPage({
     if (!viewState) return;
 
     const save = () =>
-      viewState.write({
-        version: 1,
-        search: searchValueRef.current.slice(0, SNAPSHOT_SEARCH_LIMIT),
-        ...captureRef.current(),
-        detail: detailTopRef.current,
-      });
+      viewState.write(
+        fitWorkViewSnapshot({
+          version: 1,
+          search: searchValueRef.current,
+          ...captureRef.current(),
+          detail: detailTopRef.current,
+        }),
+      );
 
     const onHidden = () => {
       if (document.visibilityState === "hidden") save();
@@ -823,7 +851,7 @@ export function WorkPage({
         countLabel={countLabel}
         chips={chips}
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => setSearch(value.slice(0, WORK_SEARCH_LIMIT))}
         searchRef={searchRef}
         searchOpen={searchOpen}
         onSearchOpenChange={(open) => {

@@ -1474,6 +1474,22 @@ describe("Work header and lanes", () => {
     expect(list.scrollTop).toBe(700);
   });
 
+  it("caps a search at the length it saves, so Back restores the same query", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const box = slot.getByRole("searchbox", { name: "Find work" });
+
+    expect(box).toHaveProperty("maxLength", 500);
+    fireEvent.change(box, { target: { value: "x".repeat(600) } });
+    await settle();
+    expect(box).toHaveProperty("value", "x".repeat(500));
+    slot.unmount();
+
+    expect(slot.inspection.experimental_viewState.get("work")).toMatchObject({
+      search: "x".repeat(500),
+    });
+  });
+
   it("saves density per view and starts from the old device-wide sort", async () => {
     window.localStorage.setItem("tasks:work-sort", "recent");
     const { slot } = setup();
