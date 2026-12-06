@@ -21,6 +21,10 @@ import {
 import {
   absoluteTime,
   errorText,
+  escapeCssValue,
+  issueModels,
+  itemModels,
+  linksModels,
   pullModels,
   relativeTime,
   statusModels,
@@ -42,7 +46,6 @@ import {
 import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { useGithubNeedsYouItems } from "./needs-you.js";
-import { ReadModels } from "./read-models.js";
 import { EmptyState } from "./components/empty-state.js";
 import {
   GitHubAppDisconnectedBanner,
@@ -193,9 +196,9 @@ function PanelHeader() {
     status.lastSyncedAt !== null;
 
   const label =
-    statusError !== null
+    statusError !== null && status === null
       ? "Sync status unavailable"
-      : failure !== null
+      : failure !== null && status === null
         ? "Refresh failed"
         : status === null
           ? "Loading…"
@@ -451,8 +454,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const { projectId } = experimental_useScope();
   const [route, navigate] = useSubPathRoute(subPath);
   const { status, error: statusError } = useStatus();
-  const [itemModels] = useState(() => new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000));
-  const { items, error: itemsError, reload } = useItems(itemModels);
+  const { items, error: itemsError, reload } = useItems();
   const { login: viewer, failed: viewerFailed } = useViewer();
   const { links, failed: linksFailed } = useLinks();
 
@@ -636,7 +638,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
     requestAnimationFrame(() => {
       const header = listRef.current?.querySelector<HTMLButtonElement>(
-        `#wgh-group-${CSS.escape(target.id)} button`,
+        `#wgh-group-${escapeCssValue(target.id)} button`,
       );
 
       header?.scrollIntoView({ block: "start" });
@@ -695,7 +697,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     requestAnimationFrame(() => {
       if (activeKey === null) return;
       listRef.current
-        ?.querySelector<HTMLButtonElement>(`[data-row-key="${CSS.escape(activeKey)}"]`)
+        ?.querySelector<HTMLButtonElement>(`[data-row-key="${escapeCssValue(activeKey)}"]`)
         ?.focus();
     });
   }, [navigate, activeKey]);
@@ -1228,10 +1230,9 @@ function PullPicker({
   projectRepos: string[];
   onPick: (repo: string, number: number) => void;
 }) {
-  const [model] = useState(() => new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000));
-  const { items, error } = useItems(model);
+  const { items, error } = useItems();
 
-  if (error !== null) return <EmptyState message={error} />;
+  if (items === null && error !== null) return <EmptyState message={error} />;
 
   if (items === null) return <ListLoading />;
 
@@ -1386,7 +1387,12 @@ function PullPanelTab({ threadId }: PluginThreadPanelProps) {
 function NavigationCounts() {
   useRealtime("data-changed", () => {
     pullModels.invalidate();
+    issueModels.invalidate();
     statusModels.invalidate();
+    itemModels.invalidate();
+  });
+  useRealtime("links-changed", () => {
+    linksModels.invalidate();
   });
 
   return <GithubNavCounts />;

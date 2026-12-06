@@ -10,7 +10,7 @@ import type {
   PluginSourceDetail as SdkPluginSourceDetail,
   PluginUpdateCheckEntry,
 } from "@omnyo/server-contract";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidatePluginList } from "../cache-owners/plugin-cache-owner";
 import { createPluginsClient } from "./plugin-client";
 import { toEpochMs } from "./plugin-settings-queries";
@@ -126,13 +126,17 @@ export async function refreshPluginMarketplaces(
   );
 }
 
-export function usePluginMarketplaces(options: { enabled: boolean }) {
-  return useQuery({
+export function pluginMarketplacesQueryOptions(enabled = true) {
+  return queryOptions({
     queryKey: pluginMarketplacesQueryKey(),
     queryFn: () => listPluginMarketplaces(fetch),
-    enabled: options.enabled,
+    enabled,
     staleTime: 5 * 60_000,
   });
+}
+
+export function usePluginMarketplaces(options: { enabled: boolean }) {
+  return useQuery(pluginMarketplacesQueryOptions(options.enabled));
 }
 
 interface PluginResolvedVersion {
@@ -316,16 +320,22 @@ export async function searchPluginCatalog(
 
 const PLUGIN_CATALOG_STALE_TIME_MS = 30 * 60_000;
 
+export function pluginCatalogSearchQueryOptions(query: string, enabled = true) {
+  return queryOptions({
+    queryKey: pluginCatalogSearchQueryKey(query),
+    queryFn: () => searchPluginCatalog(fetch, query),
+    enabled,
+    staleTime: PLUGIN_CATALOG_STALE_TIME_MS,
+  });
+}
+
 export function usePluginCatalogSearch(
   query: string,
   options: { enabled: boolean },
 ) {
   return useQuery({
-    queryKey: pluginCatalogSearchQueryKey(query),
-    queryFn: () => searchPluginCatalog(fetch, query),
-    enabled: options.enabled,
+    ...pluginCatalogSearchQueryOptions(query, options.enabled),
     refetchOnWindowFocus: false,
-    staleTime: PLUGIN_CATALOG_STALE_TIME_MS,
     placeholderData: (previousData) => previousData,
   });
 }

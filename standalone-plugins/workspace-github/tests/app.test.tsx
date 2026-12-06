@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, fireEvent, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { resetGithubReadModelsForTest } from "../data";
 
 type FixtureItem = {
   repo: string;
@@ -165,6 +166,13 @@ function groupToggle(slot: ReturnType<typeof renderSlot>, label: RegExp) {
   return slot.getByRole("button", { name: label, expanded: true });
 }
 
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  resetGithubReadModelsForTest();
+});
+
 async function withPanel(
   subPath: string,
   overrides: RpcHandlers,
@@ -174,6 +182,7 @@ async function withPanel(
   ) => Promise<void>,
 ) {
   window.localStorage.clear();
+  resetGithubReadModelsForTest();
   const app = await loadPluginApp(() => import("../app"));
   const Panel = app.navPanels[0]!.component;
   const slot = renderSlot(app.navPanels[0]!, { subPath }, { rpc: rpc(overrides) });
@@ -183,6 +192,7 @@ async function withPanel(
   } finally {
     slot.lifecycle.unmount();
     window.sessionStorage.clear();
+    resetGithubReadModelsForTest();
   }
 }
 
@@ -756,3 +766,88 @@ it("shows an actionable Team settings banner when the team GitHub App is disconn
     vi.unstubAllGlobals();
   }
 }, 30_000);
+
+it("renders shared cached items immediately on mount while background refresh settles", async () => {
+  window.localStorage.clear();
+  resetGithubReadModelsForTest();
+
+  const app = await loadPluginApp(() => import("../app"));
+  const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
+  const navPanel = app.navPanels[0];
+
+  if (!source || !navPanel) throw new Error("Missing plugin slots");
+
+  const useSourceItems = source.useItems;
+
+  const cachedReview = {
+    ...item({
+      repo: "acme/widgets",
+      number: 11,
+      kind: "pr",
+      title: "Warm cache review PR",
+      state: "OPEN",
+      updatedAt: "2026-11-22T00:00:00Z",
+    }),
+    reviewers: [{ login: "octocat", state: "requested" }],
+  };
+
+  function NeedsYouWarmup() {
+    const itemsList = useSourceItems();
+
+    return <output aria-label="Warmup count">{itemsList.length}</output>;
+  }
+
+  const warmup = renderSlot(
+    { component: NeedsYouWarmup },
+    {},
+    {
+      rpc: rpc({
+        listItems: () => ({ items: [cachedReview] }),
+      }),
+    },
+  );
+
+  await waitFor(() => expect(warmup.getByLabelText("Warmup count").textContent).toBe("1"));
+  warmup.lifecycle.unmount();
+
+  let resolveRefresh!: (value: { items: typeof items }) => void;
+
+  const refreshedPromise = new Promise<{ items: typeof items }>((resolve) => {
+    resolveRefresh = resolve;
+  });
+
+  const panelSlot = renderSlot(
+    navPanel,
+    { subPath: "pulls" },
+    {
+      rpc: rpc({
+        listItems: () => refreshedPromise,
+      }),
+    },
+  );
+
+  expect(panelSlot.getByText("Warm cache review PR")).toBeTruthy();
+
+  await panelSlot.behavior.emitRealtime("data-changed", {});
+
+  expect(panelSlot.getByText("Warm cache review PR")).toBeTruthy();
+
+  await act(async () => {
+    resolveRefresh({
+      items: [
+        cachedReview,
+        item({
+          repo: "acme/widgets",
+          number: 12,
+          kind: "pr",
+          title: "Freshly refreshed PR",
+          state: "OPEN",
+        }),
+      ],
+    });
+    await Promise.resolve();
+  });
+
+  expect(await panelSlot.findByText("Freshly refreshed PR")).toBeTruthy();
+  panelSlot.lifecycle.unmount();
+});

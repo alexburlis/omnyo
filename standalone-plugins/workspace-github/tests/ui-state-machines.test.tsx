@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
-import { act, fireEvent, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { useState } from "react";
 import { BulkMergeDialog } from "../components/bulk-merge";
 import { ItemActions } from "../components/item-actions";
-import { useViewer } from "../data";
+import { resetGithubReadModelsForTest, useViewer } from "../data";
 import type { Item } from "../app-logic";
 
 if (Element.prototype.scrollIntoView === undefined) {
   Element.prototype.scrollIntoView = () => {};
 }
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  resetGithubReadModelsForTest();
+});
 
 function deferred<Value>() {
   let resolve: (value: Value) => void = () => {};

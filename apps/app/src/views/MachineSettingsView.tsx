@@ -58,6 +58,7 @@ import { useHosts } from "@/hooks/queries/host-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
 import { useTeamMe, useTeamMembers } from "@/lib/team";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
   useHostProviderCliStatus,
@@ -328,6 +329,12 @@ export function MachineSettingsView() {
   );
 
   const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
+  usePageBackgroundRefresh(
+    `machine-settings:${hostId ?? ""}`,
+    hostsQuery.isFetching ||
+      teamMembersQuery.isFetching ||
+      serverMoveStatus.isFetching,
+  );
   const [renameOpen, setRenameOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [moveServerOpen, setMoveServerOpen] = useState(false);

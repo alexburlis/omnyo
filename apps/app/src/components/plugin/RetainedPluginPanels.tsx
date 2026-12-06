@@ -19,7 +19,7 @@ import {
 
 type Panel = Extract<PaneContent, { kind: "plugin-panel" }>;
 
-const panelLimit = 4;
+const panelLimit = 8;
 
 function registeredPanel(
   content: Panel,

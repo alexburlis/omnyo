@@ -27,6 +27,10 @@ import {
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { scrollPageToTop } from "@/lib/page-scroll-to-top";
+import {
+  PageUpdatingBadge,
+  PageUpdatingBar,
+} from "@/components/ui/page-updating-indicator";
 
 export const HEADER_ICON_BUTTON_CLASS = COARSE_POINTER_HEADER_ICON_BUTTON_CLASS;
 
@@ -163,6 +167,7 @@ export function AppPageHeader({
         ) : (
           <div className="min-w-0 flex-1" />
         )}
+        <PageUpdatingBadge />
         {actions ? (
           <div
             className={cn(
@@ -174,6 +179,7 @@ export function AppPageHeader({
           </div>
         ) : null}
       </div>
+      <PageUpdatingBar />
     </header>
   );
 }

@@ -36,14 +36,27 @@ export const issueModels = new ReadModels<IssueDetail>(32, 2 * 1024 * 1024, 30_0
 
 export const statusModels = new ReadModels<Status>(1, 256 * 1024);
 
+export const itemModels = new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000);
+
+export const linksModels = new ReadModels<LinksMap>(1, 512 * 1024, 30_000);
+
+export const viewerModels = new ReadModels<string>(1, 64 * 1024, 5 * 60_000);
+
+const EMPTY_LINKS: LinksMap = {};
+
 export const errorText = z
   .unknown()
   .transform((error) => (error instanceof Error ? error.message : String(error))).parse;
+
+export function escapeCssValue(value: string): string {
+  return window.CSS?.escape?.(value) ?? value.replace(/["\\]/g, "\\$&");
+}
 
 export function useReadModel<Value>(
   models: ReadModels<Value>,
   key: string,
   load: () => Promise<Value>,
+  realtimeChannel: string | null = "data-changed",
 ) {
   const subscribe = useCallback(
     (listener: () => void) => models.subscribe(key, listener),
@@ -55,10 +68,18 @@ export function useReadModel<Value>(
   useEffect(() => {
     void models.refresh(key, load);
   }, [models, key, load]);
-  const invalidate = useCallback(() => models.invalidate(key), [models, key]);
-  useRealtime("data-changed", invalidate);
 
-  return { ...snapshot, reload: invalidate };
+  const handleRealtime = useCallback(() => {
+    if (realtimeChannel !== null) {
+      models.invalidate(key);
+    }
+  }, [models, key, realtimeChannel]);
+
+  useRealtime(realtimeChannel ?? "data-changed", handleRealtime);
+
+  const reload = useCallback(() => models.invalidate(key), [models, key]);
+
+  return { ...snapshot, reload };
 }
 
 export function relativeTime(iso: string): string {
@@ -85,7 +106,7 @@ export function absoluteTime(iso: string): string {
   });
 }
 
-export function useItems(model: ReadModels<Item[]>) {
+export function useItems(model: ReadModels<Item[]> = itemModels) {
   const rpc = useRpc<typeof githubRpcContract>();
 
   const load = useCallback(
@@ -93,46 +114,28 @@ export function useItems(model: ReadModels<Item[]>) {
     [rpc],
   );
 
-  const { value, error, reload } = useReadModel(model, "all", load);
+  const { value, error, refreshing, reload } = useReadModel(model, "all", load);
 
-  return { items: value, error, reload };
+  return { items: value, error, refreshing, reload };
 }
-
-type LinksState =
-  | { kind: "loading"; links: LinksMap }
-  | { kind: "ready"; links: LinksMap }
-  | { kind: "failed"; links: LinksMap };
 
 export function useLinks() {
   const rpc = useRpc<typeof githubRpcContract>();
-  const [state, setState] = useState<LinksState>({ kind: "loading", links: {} });
-  const requestSeqRef = useRef(0);
 
-  const refetch = useCallback(() => {
-    const requestId = ++requestSeqRef.current;
+  const fetchLinks = useCallback(async () => (await rpc.call("listLinks")).links, [rpc]);
 
-    rpc.call("listLinks").then(
-      (result) => {
-        if (requestSeqRef.current !== requestId) return;
-        setState({ kind: "ready", links: result.links });
-      },
-      () => {
-        if (requestSeqRef.current !== requestId) return;
-        setState((prev) => ({ kind: "failed", links: prev.links }));
-      },
-    );
-  }, [rpc]);
+  const { value, error, refreshing } = useReadModel(
+    linksModels,
+    "links",
+    fetchLinks,
+    "links-changed",
+  );
 
-  useEffect(() => {
-    refetch();
-
-    return () => {
-      requestSeqRef.current++;
-    };
-  }, [refetch]);
-  useRealtime("links-changed", refetch);
-
-  return { links: state.links, failed: state.kind === "failed" };
+  return {
+    links: value ?? EMPTY_LINKS,
+    failed: error !== null,
+    refreshing,
+  };
 }
 
 export function useSpawn() {
@@ -173,91 +176,22 @@ export function useSpawn() {
   return { spawn, spawningKey };
 }
 
-type RpcClient = ReturnType<typeof useRpc<typeof githubRpcContract>>;
-
-type ViewerState =
-  | { kind: "idle" }
-  | { kind: "loading"; promise: Promise<void> }
-  | { kind: "ready"; login: string }
-  | { kind: "failed" };
-
-type ViewerStore = {
-  state: ViewerState;
-  listeners: Set<() => void>;
-};
-
-const viewerStores = new WeakMap<RpcClient, ViewerStore>();
-
-function getViewerStore(rpc: RpcClient): ViewerStore {
-  let store = viewerStores.get(rpc);
-
-  if (store === undefined) {
-    store = { state: { kind: "idle" }, listeners: new Set() };
-    viewerStores.set(rpc, store);
-  }
-
-  return store;
-}
-
-function setViewerState(store: ViewerStore, next: ViewerState): void {
-  store.state = next;
-
-  for (const listener of store.listeners) listener();
-}
-
-function loadViewer(rpc: RpcClient, store: ViewerStore): void {
-  if (store.state.kind === "loading" || store.state.kind === "ready") return;
-
-  const promise = rpc.call("viewer").then(
-    (result) => {
-      setViewerState(store, { kind: "ready", login: result.login });
-    },
-    () => {
-      setViewerState(store, { kind: "failed" });
-    },
-  );
-
-  setViewerState(store, { kind: "loading", promise });
-}
-
 export function useViewer() {
   const rpc = useRpc<typeof githubRpcContract>();
-  const store = getViewerStore(rpc);
 
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      store.listeners.add(listener);
+  const fetchViewer = useCallback(async () => (await rpc.call("viewer")).login, [rpc]);
 
-      return () => store.listeners.delete(listener);
-    },
-    [store],
-  );
+  const { value, error } = useReadModel(viewerModels, "viewer", fetchViewer, null);
 
-  const state = useSyncExternalStore(subscribe, () => store.state);
-
-  useEffect(() => {
-    loadViewer(rpc, store);
-  }, [rpc, store]);
-
-  switch (state.kind) {
-    case "idle":
-    case "loading":
-      return { login: null, failed: false };
-    case "ready":
-      return { login: state.login, failed: false };
-    case "failed":
-      return { login: null, failed: true };
-    default:
-      return assertNever(state);
-  }
+  return { login: value, failed: value === null && error !== null };
 }
 
 export function useStatus() {
   const rpc = useRpc<typeof githubRpcContract>();
   const fetchStatus = useCallback(() => rpc.call("status"), [rpc]);
-  const { value: status, error } = useReadModel(statusModels, "status", fetchStatus);
+  const { value: status, error, refreshing } = useReadModel(statusModels, "status", fetchStatus);
 
-  return { status, error };
+  return { status, error, refreshing };
 }
 
 export function useIssueMutations() {
@@ -322,7 +256,10 @@ export function useGithubRefresh() {
       .call("refresh")
       .then(() => {
         pullModels.invalidate();
+        issueModels.invalidate();
         statusModels.invalidate();
+        itemModels.invalidate();
+        linksModels.invalidate();
         setRefreshState({ kind: "idle" });
       })
       .catch((error) => {
@@ -333,4 +270,14 @@ export function useGithubRefresh() {
   }, [rpc]);
 
   return { ...projectRefresh(state), refresh };
+}
+
+export function resetGithubReadModelsForTest(): void {
+  pullModels.clear();
+  issueModels.clear();
+  statusModels.clear();
+  itemModels.clear();
+  linksModels.clear();
+  viewerModels.clear();
+  setRefreshState({ kind: "idle" });
 }

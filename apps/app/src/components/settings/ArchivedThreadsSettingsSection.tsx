@@ -26,6 +26,7 @@ import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import type { ArchivedThreadsKindFilter } from "@/hooks/queries/query-keys";
 import { getThreadRoutePath } from "@/lib/route-paths";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import {
   ThreadTitle,
@@ -132,6 +133,11 @@ export function ArchivedThreadsSettingsSection() {
     limitPerGroup: ARCHIVED_THREAD_SEARCH_LIMIT,
     query: search,
   });
+
+  usePageBackgroundRefresh(
+    "settings-archived-threads",
+    archivedThreadsQuery.isFetching || threadSearch.isFetching,
+  );
 
   const unarchiveThread = useUnarchiveThread();
   const resolveTitle = useResolveThreadTitle();

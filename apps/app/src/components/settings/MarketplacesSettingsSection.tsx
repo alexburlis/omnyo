@@ -5,6 +5,7 @@ import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
 import { Input } from "@omnyo/shared-ui/input";
 import { SettingsSection } from "@/components/ui/settings-section";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { appToast } from "@/components/ui/app-toast";
 import {
   ConfirmDeleteDialog,
@@ -49,6 +50,10 @@ export function MarketplacesSettingsSection() {
   const isGitSource = source.trimStart().startsWith("git:");
   const [removing, setRemoving] = useState<PluginMarketplace | null>(null);
   const marketplacesQuery = usePluginMarketplaces({ enabled: true });
+  usePageBackgroundRefresh(
+    "settings-marketplaces",
+    marketplacesQuery.isFetching,
+  );
   const marketplaces = marketplacesQuery.data ?? [];
 
   const invalidate = () => invalidatePluginMarketplaces({ queryClient });

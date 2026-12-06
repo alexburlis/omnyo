@@ -44,6 +44,7 @@ import {
 } from "@/hooks/cache-owners/team-cache-owner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { GitHubAppSettingsSection } from "@/components/settings/GitHubAppSettingsSection";
 import {
   TEAM_CHAT_PLUGIN_ID,
@@ -315,6 +316,12 @@ export function TeamSettingsPage() {
   const teamMembersQuery = useTeamMembers();
   const operations = useTeamOperations();
   const pluginsQuery = usePluginList({ enabled: true, full: true });
+  usePageBackgroundRefresh(
+    "settings-team",
+    teamMeQuery.isFetching ||
+      teamMembersQuery.isFetching ||
+      pluginsQuery.isFetching,
+  );
   const setPluginEnabled = useSetPluginEnabled();
   const updateTeamMe = useUpdateTeamMe();
   const updateWorkspace = useUpdateWorkspaceName();

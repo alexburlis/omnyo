@@ -601,6 +601,7 @@ const SidebarProvider = React.forwardRef<
     width?: string;
     collapsedRailWidth?: string;
     framed?: boolean;
+    instantTransition?: boolean;
   }
 >(
   (
@@ -612,6 +613,7 @@ const SidebarProvider = React.forwardRef<
       width = SIDEBAR_WIDTH,
       collapsedRailWidth,
       framed = false,
+      instantTransition = false,
       className,
       style,
       children,
@@ -828,6 +830,7 @@ const SidebarProvider = React.forwardRef<
                 {}
                 <div
                   data-framed={isFramed ? "" : undefined}
+                  data-sidebar-instant={instantTransition ? "" : undefined}
                   style={
                     {
                       ...sidebarMobileWidthStyle,
@@ -967,7 +970,7 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
         <div
           data-sidebar="panel"
           className={cn(
-            "fixed inset-y-0 left-0 z-10 flex h-[calc(var(--omnyo-shell-height)_-_var(--omnyo-app-footer-height))] w-(--sidebar-width) translate-x-0 select-none flex-col bg-(--material-chrome) text-sidebar-foreground [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_0s,visibility_0s_linear_0s] motion-reduce:transition-none!",
+            "fixed inset-y-0 left-0 z-10 flex h-[calc(var(--omnyo-shell-height)_-_var(--omnyo-app-footer-height))] w-(--sidebar-width) translate-x-0 select-none flex-col bg-(--material-chrome) text-sidebar-foreground [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_0s,visibility_0s_linear_0s] motion-reduce:transition-none! group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
             "group-data-[collapsible=offcanvas]:invisible group-data-[collapsible=offcanvas]:-translate-x-full group-data-[collapsible=offcanvas]:[transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_0s,visibility_0s_linear_var(--motion-duration-sidebar)]",
             "group-data-[collapsible=rail]:w-(--sidebar-rail-width) group-data-[collapsible=rail]:[transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_var(--motion-duration-sidebar),visibility_0s_linear_0s]",
             "border-(--material-line) group-data-[side=left]:border-r-[0.5px]",
@@ -1006,7 +1009,7 @@ const SidebarCollapsibleBody = React.forwardRef<
       data-sidebar="collapsible-body"
       inert={collapsedRailWidth !== null && !open ? true : undefined}
       className={cn(
-        "relative min-w-0 flex-1 [transition:visibility_0s_linear_0s]",
+        "relative min-w-0 flex-1 [transition:visibility_0s_linear_0s] group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
         "group-data-[collapsible=rail]:invisible group-data-[collapsible=rail]:[transition:visibility_0s_linear_var(--motion-duration-sidebar)]",
         isFramed
           ? [
@@ -1020,7 +1023,7 @@ const SidebarCollapsibleBody = React.forwardRef<
     >
       <div
         className={cn(
-          "flex translate-x-0 [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth)] motion-reduce:transition-none! group-data-[collapsible=rail]:-translate-x-full group-data-[collapsible=rail]:bg-(--omnyo-sidebar-shield)",
+          "flex translate-x-0 [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth)] motion-reduce:transition-none! group-data-[sidebar-instant]/sidebar-wrapper:transition-none! group-data-[collapsible=rail]:-translate-x-full group-data-[collapsible=rail]:bg-(--omnyo-sidebar-shield)",
           contentInFlow ? "relative h-full" : "absolute inset-y-0 right-0",
         )}
         style={{
@@ -1751,7 +1754,7 @@ const SidebarInset = React.forwardRef<
       data-sidebar-shelf={shelfState}
       data-panel-shelf={panelShelfState}
       className={cn(
-        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30",
+        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:z-30 group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
         SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS,
         "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
         "data-[panel-shelf=full]:-translate-x-full data-[panel-shelf]:will-change-[translate]",

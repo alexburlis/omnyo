@@ -184,6 +184,7 @@ function PluginFixedTabContent({
   return (
     <PluginPageLoad
       key={`${pluginId}/${panelId}/${registration.id}/${panelGeneration}`}
+      pluginId={pluginId}
     >
       <PluginSlotMount
         pluginId={pluginId}

@@ -57,8 +57,10 @@ function PluginSettingsSectionList({
     sections.map(({ pluginId, id, generation }) => [pluginId, id, generation]),
   );
 
+  const pluginIds = [...new Set(sections.map((section) => section.pluginId))];
+
   return (
-    <PluginPageLoad key={generationKey} inline={embedded}>
+    <PluginPageLoad key={generationKey} inline={embedded} pluginIds={pluginIds}>
       <div className="space-y-6" data-testid="plugin-settings-sections">
         {sections.map((section) => {
           const key = `${section.pluginId}/${section.id}/${section.generation}`;

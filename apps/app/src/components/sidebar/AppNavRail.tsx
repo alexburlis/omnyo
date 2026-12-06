@@ -96,6 +96,11 @@ import {
 } from "./useRailOverflow";
 import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
+import {
+  composeEventHandlers,
+  getPluginPanelRouteIntent,
+  getPluginsRouteIntent,
+} from "@/lib/route-intent-preload";
 import { useIsChatOnlyMember } from "@/lib/team";
 import { useAtom } from "jotai";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
@@ -204,6 +209,13 @@ function RailItem({
   const [disablePending, setDisablePending] = useState(false);
   const isPluginItem = item.pluginId !== null;
 
+  const intent =
+    item.pluginId !== null
+      ? getPluginPanelRouteIntent(item.pluginId)
+      : item.id === PLUGINS_NAVIGATION_ITEM_ID
+        ? getPluginsRouteIntent()
+        : {};
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -222,6 +234,12 @@ function RailItem({
               item.isLoading && "opacity-60",
             )}
             {...split.splitProps}
+            onPointerEnter={intent.onPointerEnter}
+            onFocus={intent.onFocus}
+            onPointerDown={composeEventHandlers(
+              split.splitProps.onPointerDown,
+              intent.onPointerDown,
+            )}
             onClick={(event) =>
               actions.activate(item.id, {
                 openInSplit: event.metaKey || event.ctrlKey,

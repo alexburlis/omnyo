@@ -15,7 +15,10 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
-import { usePluginPageSidebar } from "./usePluginPageSidebar";
+import {
+  usePluginPageSidebar,
+  usePluginPageSidebarState,
+} from "./usePluginPageSidebar";
 
 const routes = [
   "/",
@@ -155,5 +158,79 @@ describe("plugin page sidebar", () => {
       screen.getByRole("link", { name: "/plugins/team-chat/chat/c/random" }),
     );
     expect(state()).toBe("visible");
+  });
+});
+
+function InstantTransitionProbe({
+  appOpen,
+  onAppOpenChange,
+}: {
+  appOpen: boolean;
+  onAppOpenChange: (open: boolean) => void;
+}) {
+  const { open, setOpen, instantTransition } = usePluginPageSidebarState(
+    appOpen,
+    onAppOpenChange,
+  );
+
+  return (
+    <>
+      <output aria-label="Sidebar open">{String(open)}</output>
+      <output aria-label="Sidebar instant">{String(instantTransition)}</output>
+      <button onClick={() => setOpen(!open)}>Toggle user</button>
+      <button onClick={() => onAppOpenChange(!appOpen)}>Toggle external</button>
+      {routes.map((route) => (
+        <Link key={route} to={route}>
+          {route}
+        </Link>
+      ))}
+    </>
+  );
+}
+
+describe("usePluginPageSidebarState", () => {
+  it("uses instant transitions on route changes and smooth transitions on user toggles", () => {
+    function Harness() {
+      const [appOpen, setAppOpen] = useState(true);
+
+      return (
+        <MemoryRouter>
+          <InstantTransitionProbe
+            appOpen={appOpen}
+            onAppOpenChange={setAppOpen}
+          />
+        </MemoryRouter>
+      );
+    }
+
+    render(<Harness />);
+
+    const instant = () => screen.getByLabelText("Sidebar instant").textContent;
+    const isOpen = () => screen.getByLabelText("Sidebar open").textContent;
+
+    expect(isOpen()).toBe("true");
+    expect(instant()).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle user" }));
+    expect(isOpen()).toBe("false");
+    expect(instant()).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle external" }));
+    expect(isOpen()).toBe("true");
+    expect(instant()).toBe("false");
+
+    fireEvent.click(
+      screen.getByRole("link", { name: "/plugins/sentry/inbox" }),
+    );
+    expect(isOpen()).toBe("false");
+    expect(instant()).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle user" }));
+    expect(isOpen()).toBe("true");
+    expect(instant()).toBe("false");
+
+    fireEvent.click(screen.getByRole("link", { name: "/" }));
+    expect(isOpen()).toBe("true");
+    expect(instant()).toBe("true");
   });
 });

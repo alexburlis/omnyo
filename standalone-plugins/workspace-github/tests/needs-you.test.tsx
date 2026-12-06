@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import type { Item } from "../app-logic";
-import { statusModels } from "../data";
+import { resetGithubReadModelsForTest } from "../data";
 
 function pull(number: number, repo: string, reviewer = "octocat"): Item {
   return {
@@ -44,7 +44,7 @@ const status = {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
-  statusModels.invalidate();
+  resetGithubReadModelsForTest();
 });
 
 it("contributes only the owner's requested reviews globally, with local Archive and Undo", async () => {
@@ -172,12 +172,13 @@ it("retains a local archive across mounts and resurfaces a changed review reques
   const next = renderSlot({ component: Source }, {}, options);
 
   try {
+    expect(current).toHaveLength(0);
+    expect(next.inspection.rpcCalls.some((call) => call.method === "listItems")).toBe(false);
+    requested = { ...requested, updatedAt: "2026-11-21T00:00:00Z" };
+    await next.behavior.emitRealtime("data-changed", {});
     await waitFor(() =>
       expect(next.inspection.rpcCalls.some((call) => call.method === "listItems")).toBe(true),
     );
-    expect(current).toHaveLength(0);
-    requested = { ...requested, updatedAt: "2026-11-21T00:00:00Z" };
-    await next.behavior.emitRealtime("data-changed", {});
     await waitFor(() => expect(current).toHaveLength(1));
   } finally {
     next.lifecycle.unmount();

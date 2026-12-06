@@ -141,6 +141,10 @@ import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayo
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { listPanes } from "@/lib/split-layout";
+import {
+  paneContentForPathname,
+  reconcileLayoutForContent,
+} from "@/views/thread-detail/splitThreadNavigation";
 import { PrimaryPluginNavUnreadDot } from "@/components/sidebar/AppNavRail";
 import { NewChatLauncherOverlay } from "@/components/new-chat-launcher/NewChatLauncherOverlay";
 import {
@@ -160,7 +164,8 @@ import { BackToAppCommandHandler } from "./BackToAppCommandHandler";
 import { HistoryCommandHandlers } from "./HistoryCommandHandlers";
 import { ActionHistoryProvider } from "./ActionHistoryProvider";
 import { ActionHistoryCommandHandlers } from "./ActionHistoryCommandHandlers";
-import { usePluginPageSidebar } from "./usePluginPageSidebar";
+import { usePluginPageSidebarState } from "./usePluginPageSidebar";
+import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
 
 const SIDEBAR_WIDTH_KEY = "omnyo.sidebar.width";
 
@@ -245,7 +250,12 @@ function SidebarStateBridge({
   children,
 }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
-  const [open, setOpen] = usePluginPageSidebar(appOpen, setAppOpen);
+
+  const { open, setOpen, instantTransition } = usePluginPageSidebarState(
+    appOpen,
+    setAppOpen,
+  );
+
   const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const sidebarLiveWidth = useAtomValue(sidebarLiveWidthAtom);
   const isCompactViewport = useIsCompactViewport();
@@ -288,6 +298,7 @@ function SidebarStateBridge({
       data-testid="app-layout-root"
       defaultOpenMobile={launchesIntoInbox}
       open={open}
+      instantTransition={instantTransition}
       onOpenChange={handleOpenChange}
     >
       {children}
@@ -795,10 +806,17 @@ export function AppLayout({ children }: AppLayoutProps) {
   const splitLayout = useAtomValue(splitLayoutAtom);
 
   const activePluginSidebar = useMemo(() => {
+    const routePaneContent = paneContentForPathname(location.pathname);
+
+    const reconciledSplitLayout =
+      routePaneContent !== null
+        ? reconcileLayoutForContent(splitLayout, routePaneContent)
+        : splitLayout;
+
     const focusedPane =
-      splitLayout !== null
-        ? (listPanes(splitLayout.root).find(
-            (pane) => pane.paneId === splitLayout.focusedPaneId,
+      reconciledSplitLayout !== null
+        ? (listPanes(reconciledSplitLayout.root).find(
+            (pane) => pane.paneId === reconciledSplitLayout.focusedPaneId,
           ) ?? null)
         : null;
 
@@ -1194,27 +1212,29 @@ export function AppLayout({ children }: AppLayoutProps) {
                     }
                   >
                     <ToolbarScrollEdgeContext.Provider value={toolbarScrolled}>
-                      <div
-                        ref={setContentShell}
-                        data-testid="app-layout-content-shell"
-                        data-app-content-shell=""
-                        className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                      >
-                        {showHeader ? (
-                          <AppHeader
-                            usesDesktopChrome={usesDesktopChrome}
-                            usesProjectChromeStyle={
-                              isRootView || isArchivedView
-                            }
-                            projectId={projectId}
-                            project={project}
-                            meta={meta}
-                          />
-                        ) : null}
-                        <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                          {children}
-                        </main>
-                      </div>
+                      <PageRefreshActivityProvider>
+                        <div
+                          ref={setContentShell}
+                          data-testid="app-layout-content-shell"
+                          data-app-content-shell=""
+                          className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
+                        >
+                          {showHeader ? (
+                            <AppHeader
+                              usesDesktopChrome={usesDesktopChrome}
+                              usesProjectChromeStyle={
+                                isRootView || isArchivedView
+                              }
+                              projectId={projectId}
+                              project={project}
+                              meta={meta}
+                            />
+                          ) : null}
+                          <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                            {children}
+                          </main>
+                        </div>
+                      </PageRefreshActivityProvider>
                     </ToolbarScrollEdgeContext.Provider>
                   </AppShellFrame>
                   <SidebarTriggerOverlay

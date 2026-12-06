@@ -70,7 +70,10 @@ import {
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
 import { SplitThreadArea } from "./SplitThreadArea";
-import { applyThreadOpenToLayout } from "./splitThreadNavigation";
+import {
+  applyThreadOpenToLayout,
+  paneContentForPathname,
+} from "./splitThreadNavigation";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 
 const threadStore = vi.hoisted(
@@ -3443,5 +3446,45 @@ describe("SplitThreadArea", () => {
         threadPath("thr-a"),
       );
     });
+  });
+
+  it("reconciles route transitions to a plugin panel synchronously without a stale thread frame", async () => {
+    registerDocsPanel();
+    const layout = twoPaneLayout("pane-1");
+    const renderedPanes: string[] = [];
+
+    function SyncRouteProbe() {
+      const routeContent = paneContentForPathname(useLocation().pathname);
+
+      if (routeContent !== null) {
+        renderedPanes.push(routeContent.kind);
+      }
+
+      return <SplitThreadArea routeContent={routeContent ?? undefined} />;
+    }
+
+    const store = createStore();
+    store.set(splitLayoutAtom, layout);
+
+    renderWithProviders(
+      <RouteNavigationProvider>
+        <SyncRouteProbe />
+        <ExternalNav to="/plugins/docs/docs" />
+      </RouteNavigationProvider>,
+      {
+        queryClient,
+        router: { initialEntries: [threadPath("thr-a")] },
+        store,
+        tooltip: true,
+      },
+    );
+
+    expect(await screen.findByTestId("pane-thr-a")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("external-nav"));
+
+    expect(renderedPanes.at(-1)).toBe("plugin-panel");
+    expect(await screen.findByTestId("plugin-browser-host")).toBeTruthy();
+    expect(screen.queryByTestId("pane-thr-a")).toBeNull();
   });
 });

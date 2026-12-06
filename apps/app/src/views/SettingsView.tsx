@@ -20,10 +20,12 @@ import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesS
 import { TeamSettingsPage } from "@/components/settings/TeamSettingsPage";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import type { CoreSettingsSectionId } from "@/components/settings/settings-route";
 
 function ProvidersSettingsPage() {
   const systemConfigQuery = useSystemConfig();
+  usePageBackgroundRefresh("settings-providers", systemConfigQuery.isFetching);
   const updateGeneralSettingsMutation = useUpdateGeneralSettings();
 
   return (

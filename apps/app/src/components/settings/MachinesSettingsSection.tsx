@@ -103,6 +103,7 @@ import {
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 
 const PERMISSION_MODE_PRESENTATION: Record<
   PermissionMode,
@@ -1002,6 +1003,12 @@ export function MachinesSettingsSection() {
   const setHostAvailability = useSetHostAvailability();
   const updateHostPermissionCeiling = useUpdateHostPermissionCeiling();
   const serverMoveStatus = useServerMoveStatus({ enabled: isOwner });
+  usePageBackgroundRefresh(
+    "settings-machines",
+    hostsQuery.isFetching ||
+      providerRosterQuery.isFetching ||
+      serverMoveStatus.isFetching,
+  );
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [showOfflineMachines, setShowOfflineMachines] = useState(false);
   const [showSandboxes, setShowSandboxes] = useState(false);

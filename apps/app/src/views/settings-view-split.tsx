@@ -7,7 +7,18 @@ import {
   resolveSettingsRoute,
   type CoreSettingsSectionId,
 } from "@/components/settings/settings-route";
+import { hostsQueryOptions } from "@/hooks/queries/host-queries";
+import {
+  pluginCatalogSearchQueryOptions,
+  pluginMarketplacesQueryOptions,
+} from "@/hooks/queries/plugin-catalog-queries";
+import {
+  pluginListQueryOptions,
+  pluginSettingsViewQueryOptions,
+} from "@/hooks/queries/plugin-settings-queries";
+import { appQueryClient } from "@/lib/app-query-client";
 import { defineSplit } from "@/lib/define-split";
+import { warmPluginCss } from "@/lib/plugin-css";
 import { getSettingsRoutePath, SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import { isMemberAllowedSettingsSection, useTeamMe } from "@/lib/team";
 import { LazyPluginDetailPaneView } from "./ToolsViewSplits";
@@ -85,8 +96,44 @@ export function preloadSettingsRoute(location: {
 }) {
   const route = resolveSettingsRoute(location);
 
-  if (route !== null && route.kind !== "unknown")
-    return settingsSplits[route.kind].preload();
+  if (route === null || route.kind === "unknown") {
+    return undefined;
+  }
+
+  if (typeof window !== "undefined") {
+    if (route.kind === "plugin") {
+      warmPluginCss(route.pluginId);
+      void appQueryClient
+        .prefetchQuery(pluginSettingsViewQueryOptions(route.pluginId, true))
+        .catch(() => {});
+    } else if (
+      route.kind === "installed" ||
+      route.kind === "installed-detail"
+    ) {
+      void appQueryClient
+        .prefetchQuery(pluginListQueryOptions({ enabled: true }))
+        .catch(() => {});
+      void appQueryClient
+        .prefetchQuery(pluginCatalogSearchQueryOptions("", true))
+        .catch(() => {});
+    } else if (route.kind === "machine" || route.kind === "project") {
+      void appQueryClient
+        .prefetchQuery(hostsQueryOptions(false))
+        .catch(() => {});
+    } else if (route.kind === "core") {
+      if (route.section === "machines" || route.section === "projects") {
+        void appQueryClient
+          .prefetchQuery(hostsQueryOptions(route.section === "machines"))
+          .catch(() => {});
+      } else if (route.section === "marketplaces") {
+        void appQueryClient
+          .prefetchQuery(pluginMarketplacesQueryOptions(true))
+          .catch(() => {});
+      }
+    }
+  }
+
+  return settingsSplits[route.kind].preload();
 }
 
 export function getSettingsRouteIntent(to: string) {

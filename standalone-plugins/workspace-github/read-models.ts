@@ -128,6 +128,15 @@ export class ReadModels<Value> {
     private freshForMs = 0,
   ) {}
 
+  clear(): void {
+    for (const entry of this.entries.values()) {
+      entry.revision++;
+      entry.load = null;
+    }
+
+    this.entries.clear();
+  }
+
   private ensureEntry(key: string): Entry<Value> {
     let entry = this.entries.get(key);
 

@@ -15,6 +15,7 @@ import {
   type ExperimentalSidebarEntrySlot,
   type PluginNavPanelSlot,
 } from "@/lib/plugin-slots";
+import { getPluginPanelRouteIntent } from "@/lib/route-intent-preload";
 import { getPluginPanelRoutePath } from "@/lib/route-paths";
 import { PluginIcon } from "./PluginIcon";
 import { PluginSlotMount } from "./PluginSlotMount";
@@ -76,6 +77,7 @@ function SidebarEntryRow({
         >
           <Link
             to={to}
+            {...getPluginPanelRouteIntent(entry.pluginId)}
             onClick={closeOnMobile}
             aria-current={active ? "page" : undefined}
             aria-label={`${entry.title}. ${tooltip}`}

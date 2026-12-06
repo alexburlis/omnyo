@@ -14,7 +14,7 @@ const SUPPORTING_DATA_WAIT_MS = 1_000;
 
 const HANDOFF_ENTRANCE_MS = MOTION_DURATION_MS.base + MOTION_DURATION_MS.fast;
 
-function createInitialLoad(initiallyReady = false) {
+function createInitialLoad(initiallyReady = false, blocksData = true) {
   const listeners = new Set<() => void>();
   let conversation = 0;
   let supporting = 0;
@@ -29,6 +29,7 @@ function createInitialLoad(initiallyReady = false) {
   const blocking = () => conversation + (supportingExpired ? 0 : supporting);
 
   return {
+    blocksData,
     subscribe(listener: () => void) {
       listeners.add(listener);
 
@@ -121,7 +122,10 @@ export function useThreadInitialLoadPending(
 ) {
   const load = useThreadInitialLoad();
   useLayoutEffect(
-    () => (pending ? load?.begin(holdsConversation) : undefined),
+    () =>
+      pending && load?.blocksData !== false
+        ? load?.begin(holdsConversation)
+        : undefined,
     [holdsConversation, load, pending],
   );
 }
@@ -131,13 +135,15 @@ export function InitialLoadSurface({
   children,
   fallback,
   initiallyReady = false,
+  blocksData = true,
 }: {
   threadId?: string;
   children: ReactNode;
   fallback: ReactNode;
   initiallyReady?: boolean;
+  blocksData?: boolean;
 }) {
-  const [load] = useState(() => createInitialLoad(initiallyReady));
+  const [load] = useState(() => createInitialLoad(initiallyReady, blocksData));
   const pending = useSyncExternalStore(load.subscribe, load.snapshot);
   const [revealed, setRevealed] = useState(initiallyReady);
 

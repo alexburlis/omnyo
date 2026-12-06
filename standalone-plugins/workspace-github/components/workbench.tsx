@@ -5,6 +5,7 @@ import { buildSuggestions, type Item, type Suggestion } from "../app-logic.js";
 import {
   absoluteTime,
   errorText,
+  escapeCssValue,
   relativeTime,
   useIssueMutations,
   useSpawn,
@@ -593,7 +594,7 @@ export function WorkList({
     (key: string) => {
       requestAnimationFrame(() => {
         listRef.current
-          ?.querySelector<HTMLButtonElement>(`[data-row-key="${CSS.escape(key)}"]`)
+          ?.querySelector<HTMLButtonElement>(`[data-row-key="${escapeCssValue(key)}"]`)
           ?.focus({ preventScroll: false });
       });
     },

@@ -408,6 +408,41 @@ describe("framed desktop sidebar", () => {
     expect(inset.classList.contains("rounded-bl-2xl")).toBe(true);
   });
 
+  it("marks instant route transitions to suppress sidebar slide delays", () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        <SidebarProvider
+          framed
+          collapsedRailWidth="52px"
+          data-testid="wrapper"
+          open={false}
+          instantTransition
+        >
+          <Sidebar data-testid="panel">
+            <SidebarCollapsibleBody data-testid="body">
+              Sidebar content
+            </SidebarCollapsibleBody>
+          </Sidebar>
+          <SidebarInset data-testid="inset" />
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    const wrapper = screen.getByTestId("wrapper");
+    const panel = document.querySelector('[data-sidebar="panel"]')!;
+    const body = screen.getByTestId("body");
+    const slidingInner = body.firstElementChild as HTMLElement;
+    const inset = screen.getByTestId("inset");
+
+    expect(wrapper.dataset.sidebarInstant).toBe("");
+
+    for (const element of [panel, body, slidingInner, inset]) {
+      expect(element.className).toContain(
+        "group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
+      );
+    }
+  });
+
   it("keeps a lip of window frame beside the card, the app footer below it and both clear of the safe area", () => {
     render(
       <CompactViewportOverrideProvider isCompactViewport={false}>

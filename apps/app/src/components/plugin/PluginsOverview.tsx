@@ -5,6 +5,7 @@ import {
 import { usePluginCollectionParams } from "./management/usePluginCollectionParams";
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { LazyPluginDetailPaneView } from "@/views/ToolsViewSplits";
 import {
   ResourceInfiniteScrollSentinel,
@@ -89,6 +90,11 @@ export function PluginsOverview({
   const catalogQuery = usePluginCatalogSearch("", {
     enabled: activeMode === "installed",
   });
+
+  usePageBackgroundRefresh(
+    "plugins-overview",
+    listQuery.isFetching || catalogQuery.isFetching,
+  );
 
   const installedEntries = useMemo(
     () =>

@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { ProviderInfo } from "@omnyo/domain";
 import type { ProviderCliInstallPhase } from "@omnyo/host-daemon-contract";
@@ -1980,6 +1981,13 @@ export function UpdatesSettingsSection() {
   const isChecking = useSyncExternalStore(
     subscribeAppUpdateCheck,
     getAppUpdateCheckSnapshot,
+  );
+
+  usePageBackgroundRefresh(
+    "settings-updates",
+    inventory.isLoading ||
+      isChecking ||
+      inventory.machines.some((machine) => machine.statusFetching),
   );
 
   const now = useNow(30_000);

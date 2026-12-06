@@ -2,6 +2,12 @@ import type { ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { InitialLoadSurface } from "@/components/thread/ThreadInitialLoad";
+import { PageUpdatingBar } from "@/components/ui/page-updating-indicator";
+import {
+  PageRefreshActivityProvider,
+  usePageRefreshActivity,
+} from "@/lib/page-refresh-activity";
+import { isPluginCssLoading } from "@/lib/plugin-css";
 
 export function PluginPanelLoading() {
   return <PanelLoadingSkeleton inline={false} />;
@@ -32,13 +38,34 @@ function PanelLoadingSkeleton({ inline }: { inline: boolean }) {
 export function PluginPageLoad({
   children,
   inline = false,
+  pluginId,
+  pluginIds,
 }: {
   children: ReactNode;
   inline?: boolean;
+  pluginId?: string | null;
+  pluginIds?: readonly string[];
 }) {
-  return (
-    <InitialLoadSurface fallback={<PanelLoadingSkeleton inline={inline} />}>
+  const outerActivity = usePageRefreshActivity();
+
+  const cssPending =
+    (pluginId != null && isPluginCssLoading(pluginId)) ||
+    (pluginIds?.some((id) => isPluginCssLoading(id)) ?? false);
+
+  const surface = (
+    <InitialLoadSurface
+      fallback={<PanelLoadingSkeleton inline={inline} />}
+      initiallyReady={!cssPending}
+      blocksData={false}
+    >
+      {outerActivity ? null : <PageUpdatingBar className="top-0 bottom-auto" />}
       {children}
     </InitialLoadSurface>
   );
+
+  if (outerActivity !== null) {
+    return surface;
+  }
+
+  return <PageRefreshActivityProvider>{surface}</PageRefreshActivityProvider>;
 }

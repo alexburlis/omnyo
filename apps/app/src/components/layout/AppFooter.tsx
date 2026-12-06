@@ -42,6 +42,7 @@ import {
 import { useConnectionProblem } from "@/hooks/useConnectionProblem";
 import { useTeamMe } from "@/lib/team";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { getNeedsYouRouteIntent } from "@/lib/route-intent-preload";
 
 function noop(): void {}
 
@@ -376,6 +377,7 @@ function StatusBarNotificationBell() {
           aria-label={label}
           aria-pressed={pageOpen}
           className={cn(APP_FOOTER_ACTION_CLASS, "relative")}
+          {...getNeedsYouRouteIntent()}
           onClick={openPage}
         >
           <Icon name="Bell" className="size-4" />

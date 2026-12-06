@@ -27,6 +27,7 @@ import {
   invalidateSystemConfig,
 } from "@/hooks/cache-owners/system-cache-effects";
 import { machineEnvironmentQueryKey } from "@/hooks/queries/query-keys";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 
 const GLOBAL_SCOPE = "global";
 
@@ -93,6 +94,11 @@ export function ScopedMachineEnvironmentSettings({
         : sdk.projects.machineEnvironment({ projectId }),
     staleTime: 60_000,
   });
+
+  usePageBackgroundRefresh(
+    `settings-machine-env:${projectId ?? "global"}`,
+    query.isFetching,
+  );
 
   const save = async (rows: readonly DraftRow[]) => {
     const input = {

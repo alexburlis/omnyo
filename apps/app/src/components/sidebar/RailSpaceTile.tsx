@@ -1,7 +1,13 @@
 import { useCloseMobileSidebar } from "@/components/ui/sidebar";
 import {
-  usePaneContentSplitDrag,
+  composeEventHandlers,
+  getPluginPanelRouteIntent,
+} from "@/lib/route-intent-preload";
+import { SplitWorkspaceRoute } from "@/views/SplitWorkspaceRouteSplit";
+import { LazyRootComposeView } from "@/views/LazyRootComposeView";
+import {
   useOpenBesideLabel,
+  usePaneContentSplitDrag,
 } from "./usePaneContentSplitDrag";
 import { railSpacePaneContent } from "./railSpacePaneContent";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -78,6 +84,22 @@ export function RailSpaceTile({
     onNavigate: closeOnMobile,
   });
 
+  const preloadAgents = () => {
+    void SplitWorkspaceRoute.preload();
+    void LazyRootComposeView.preload();
+  };
+
+  const intent =
+    item?.pluginId != null
+      ? getPluginPanelRouteIntent(item.pluginId)
+      : id === "agents"
+        ? {
+            onPointerEnter: preloadAgents,
+            onFocus: preloadAgents,
+            onPointerDown: preloadAgents,
+          }
+        : {};
+
   const besideLabel = useOpenBesideLabel();
   const command = SPACE_OPEN_APP_COMMAND_IDS[SPACES.indexOf(id)]!;
   const shortcut = useAppCommandShortcut(command);
@@ -124,9 +146,12 @@ export function RailSpaceTile({
                 aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
                 disabled={item?.isDisabled || item?.isLoading}
                 aria-busy={item?.isLoading || undefined}
-                {...(split.onPointerDown
-                  ? { onPointerDown: split.onPointerDown }
-                  : {})}
+                onPointerEnter={intent.onPointerEnter}
+                onFocus={intent.onFocus}
+                onPointerDown={composeEventHandlers(
+                  split.onPointerDown,
+                  intent.onPointerDown,
+                )}
                 onClick={(event) => open(event.metaKey || event.ctrlKey)}
                 className={cn(
                   "relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-state-hover focus-visible:ring-2 aria-[current=page]:bg-state-active aria-[current=page]:text-foreground",

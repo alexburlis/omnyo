@@ -23,6 +23,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Input } from "@omnyo/shared-ui/input";
 import { Textarea } from "@omnyo/shared-ui/textarea";
 import { Link } from "react-router-dom";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { SettingsWithControl } from "@/components/ui/settings-section.js";
 import { getPluginDetailRoutePath } from "@/lib/route-paths";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
@@ -655,6 +656,10 @@ function PluginSettingGroupDisclosure({
 
 export function PluginSettingsForm({ pluginId }: { pluginId: string }) {
   const viewQuery = usePluginSettingsView(pluginId, { enabled: true });
+  usePageBackgroundRefresh(
+    `plugin-settings-view:${pluginId}`,
+    viewQuery.isFetching,
+  );
   const view = viewQuery.data ?? null;
 
   if (view === null || Object.keys(view.schema).length === 0) return null;
@@ -764,6 +769,10 @@ export function PluginSettingsPage({
     activatePluginDeferredSurface("settings");
   }, []);
   const listQuery = usePluginList({ enabled: true, full: true });
+  usePageBackgroundRefresh(
+    `plugin-settings-list:${pluginId}`,
+    listQuery.isFetching,
+  );
 
   const plugin =
     listQuery.data?.plugins.find(

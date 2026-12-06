@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import { act, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, cleanup, waitFor } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { PluginRpcResult } from "@omnyo/plugin-sdk/app";
+import { resetGithubReadModelsForTest } from "../data";
 import type { githubRpcContract } from "../server.js";
+
+afterEach(() => {
+  cleanup();
+  resetGithubReadModelsForTest();
+});
 
 interface PendingCounts {
   resolve: ((value: Counts) => void) | null;

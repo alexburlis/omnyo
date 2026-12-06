@@ -26,6 +26,7 @@ import {
 } from "@/lib/github-app";
 import { isLocalOnlyUrl } from "@/lib/loopback-hostname";
 import { useTeamMe } from "@/lib/team";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 
 const SLOW_CHECKING_DELAY_MS = 150;
@@ -124,6 +125,10 @@ export function GitHubAppSettingsSection({
     isLocalOwnerOverride ?? isLocalServerOwnerSession(teamMe);
 
   const statusQuery = useGitHubAppStatus();
+  usePageBackgroundRefresh(
+    "settings-github-app",
+    statusQuery.isFetching || teamMeQuery.isFetching,
+  );
   const status = statusQuery.data;
 
   const [repoDraft, setRepoDraft] = useState<string | null>(null);

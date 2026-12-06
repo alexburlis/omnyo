@@ -4,6 +4,10 @@ import {
   useThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
+import {
+  usePageBackgroundRefresh,
+  usePageRefreshActivity,
+} from "@/lib/page-refresh-activity";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
   useCallback,
@@ -316,19 +320,36 @@ export function useRpc<
 >(): PluginRpcClient<Contract> {
   const pluginId = usePluginId();
   const initialLoad = useThreadInitialLoad();
+  const pageRefreshActivity = usePageRefreshActivity();
   const [pendingCalls] = useState(() => new Set<() => void>());
   useEffect(
     () => () => {
       for (const finish of pendingCalls) finish();
       pendingCalls.clear();
     },
-    [initialLoad, pendingCalls, pluginId],
+    [initialLoad, pageRefreshActivity, pendingCalls, pluginId],
   );
 
   const client = useMemo(
     () => ({
       call: (method: string, input?: unknown) => {
-        const finish = initialLoad?.begin() ?? beginThreadInitialLoad(input);
+        const finishInitialLoad =
+          initialLoad === null
+            ? beginThreadInitialLoad(input)
+            : initialLoad.blocksData
+              ? initialLoad.begin()
+              : null;
+
+        const finishRefresh =
+          (initialLoad === null || !initialLoad.blocksData) &&
+          pageRefreshActivity !== null
+            ? pageRefreshActivity.begin(`plugin-rpc:${pluginId}:${method}`)
+            : null;
+
+        const finish = () => {
+          finishInitialLoad?.();
+          finishRefresh?.();
+        };
 
         pendingCalls.add(finish);
 
@@ -338,7 +359,7 @@ export function useRpc<
         });
       },
     }),
-    [initialLoad, pendingCalls, pluginId],
+    [initialLoad, pageRefreshActivity, pendingCalls, pluginId],
   );
 
   return client as PluginRpcClient<Contract>;
@@ -426,6 +447,10 @@ export function useSettings(): PluginSettingsState {
   });
 
   useThreadInitialLoadPending(query.isLoading);
+  usePageBackgroundRefresh(
+    `plugin-settings:${pluginId}`,
+    query.isLoading || query.isFetching,
+  );
 
   return {
     values: query.data ?? undefined,

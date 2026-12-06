@@ -19,7 +19,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type SetStateAction,
@@ -43,6 +42,7 @@ import {
   computePaneRects,
   countPanes,
   findPane,
+  isSameExactPaneContent,
   isSamePaneContent,
   listPanes,
   movePane,
@@ -53,6 +53,7 @@ import {
   swapPanes,
 } from "@/lib/split-layout";
 import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
+import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
 import type {
   LayoutNode,
   PaneContent,
@@ -84,8 +85,8 @@ import {
 import { LazyThreadDetailView as ThreadDetailView } from "./LazyThreadDetailView";
 import { LazyRootComposeView as RootComposeView } from "@/views/LazyRootComposeView";
 import { RetainedPluginPanels } from "@/components/plugin/RetainedPluginPanels";
+import { LazyPluginPanelRightPanelHost } from "@/components/plugin/PluginPanelRightPanelHostSplit";
 import { PluginPanelView } from "@/views/PluginPanelView";
-import { PluginPanelLoading } from "@/components/plugin/PluginPageLoad";
 import {
   AppPageHeader,
   HEADER_ICON_BUTTON_CLASS,
@@ -129,21 +130,7 @@ import { PaneMaximizeButton } from "./PaneMaximizeButton";
 import { wsManager } from "@/lib/ws";
 import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import { PluginDetailOpenerBoundary } from "@/components/plugin/plugin-detail-opener";
-import { defineSplit } from "@/lib/define-split";
 import { LazyPluginDetailPaneView } from "@/views/ToolsViewSplits";
-
-const LazyPluginPanelRightPanelHost = defineSplit<
-  ComponentProps<
-    typeof import("@/components/plugin/PluginPanelRightPanelHost").PluginPanelRightPanelHost
-  >
->({
-  id: "plugin-panel-right-panel-host",
-  load: () =>
-    import("@/components/plugin/PluginPanelRightPanelHost").then(
-      (module) => module.PluginPanelRightPanelHost,
-    ),
-  loading: PluginPanelLoading,
-});
 
 function PluginPagePanelHost({
   children,
@@ -316,10 +303,24 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     [routeContent, routeThread],
   );
 
+  const [reconciledContent, setReconciledContent] =
+    useState<PaneContent | null>(null);
+
+  const needsContentReconcile =
+    currentContent !== null &&
+    (reconciledContent === null ||
+      !isSameExactPaneContent(reconciledContent, currentContent));
+
   useEffect(() => {
     if (currentContent === null) {
       return;
     }
+
+    setReconciledContent((previous) =>
+      previous !== null && isSameExactPaneContent(previous, currentContent)
+        ? previous
+        : currentContent,
+    );
 
     setLayout((previous) =>
       reconcileLayoutForContent(previous, currentContent),
@@ -327,12 +328,14 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   }, [currentContent, setLayout]);
 
   const layout: SplitLayout | null =
-    storedLayout ??
-    (currentContent?.kind === "thread" && routeThread
-      ? createSinglePaneLayout(routeThread)
-      : currentContent
-        ? reconcileLayoutForContent(null, currentContent)
-        : null);
+    needsContentReconcile && currentContent !== null
+      ? reconcileLayoutForContent(storedLayout, currentContent)
+      : (storedLayout ??
+        (currentContent?.kind === "thread" && routeThread
+          ? createSinglePaneLayout(routeThread)
+          : currentContent
+            ? reconcileLayoutForContent(null, currentContent)
+            : null));
 
   const panes = useMemo(
     () => (layout === null ? [] : listPanes(layout.root)),
@@ -1448,33 +1451,35 @@ function StandalonePaneContent({
   ) : null;
 
   return (
-    <PluginPagePanelHost
-      flushPageInsets
-      pluginId={content.pluginId}
-      panelPath={content.panelPath}
-      paneId={paneId}
-      subPath={content.subPath}
-    >
-      <div className="flex h-full min-h-0 flex-col">
-        <PluginPanelPageHeader
-          center={
-            automationBreadcrumbs ? (
-              <AppBreadcrumbs
-                breadcrumbs={automationBreadcrumbs}
-                usesDesktopChrome={shouldUseMacosDesktopChrome(desktopInfo)}
-              />
-            ) : panelChrome ? (
-              <PluginPanelHeaderCenter chrome={panelChrome} />
-            ) : null
-          }
-          panel={panel}
-          paneId={paneId}
-          subPath={content.subPath}
-          paneActions={paneActions}
-        />
-        <div className="flex min-h-0 flex-1 flex-col p-4 md:p-5">{body}</div>
-      </div>
-    </PluginPagePanelHost>
+    <PageRefreshActivityProvider>
+      <PluginPagePanelHost
+        flushPageInsets
+        pluginId={content.pluginId}
+        panelPath={content.panelPath}
+        paneId={paneId}
+        subPath={content.subPath}
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          <PluginPanelPageHeader
+            center={
+              automationBreadcrumbs ? (
+                <AppBreadcrumbs
+                  breadcrumbs={automationBreadcrumbs}
+                  usesDesktopChrome={shouldUseMacosDesktopChrome(desktopInfo)}
+                />
+              ) : panelChrome ? (
+                <PluginPanelHeaderCenter chrome={panelChrome} />
+              ) : null
+            }
+            panel={panel}
+            paneId={paneId}
+            subPath={content.subPath}
+            paneActions={paneActions}
+          />
+          <div className="flex min-h-0 flex-1 flex-col p-4 md:p-5">{body}</div>
+        </div>
+      </PluginPagePanelHost>
+    </PageRefreshActivityProvider>
   );
 }
 
@@ -1677,14 +1682,16 @@ function NonThreadPaneContent({
   );
 
   return content.kind === "plugin-panel" ? (
-    <PluginPagePanelHost
-      flushPageInsets={!isBoundedPane}
-      pluginId={content.pluginId}
-      panelPath={content.panelPath}
-      subPath={content.subPath}
-    >
-      {contentMarkup}
-    </PluginPagePanelHost>
+    <PageRefreshActivityProvider>
+      <PluginPagePanelHost
+        flushPageInsets={!isBoundedPane}
+        pluginId={content.pluginId}
+        panelPath={content.panelPath}
+        subPath={content.subPath}
+      >
+        {contentMarkup}
+      </PluginPagePanelHost>
+    </PageRefreshActivityProvider>
   ) : (
     contentMarkup
   );

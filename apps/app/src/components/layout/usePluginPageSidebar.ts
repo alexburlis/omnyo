@@ -4,10 +4,16 @@ import { matchPath } from "react-router-dom";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
 
-export function usePluginPageSidebar(
+export interface PluginPageSidebarState {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  instantTransition: boolean;
+}
+
+export function usePluginPageSidebarState(
   appOpen: boolean,
   setAppOpen: (open: boolean) => void,
-): [boolean, (open: boolean) => void] {
+): PluginPageSidebarState {
   const pathname = useSidebarContentPathname();
   const navPanelChrome = usePluginNavPanelChrome();
 
@@ -31,27 +37,81 @@ export function usePluginPageSidebar(
 
   const pluginPagePath = panel && !keepsSidebar ? pathname : null;
 
-  const [pluginSidebar, setPluginSidebar] = useState({
+  const [sidebarState, setSidebarState] = useState<{
+    path: string | null;
+    pathname: string;
+    appOpen: boolean;
+    open: boolean;
+    source: "route" | "user";
+  }>({
     path: pluginPagePath,
+    pathname,
+    appOpen,
     open: false,
+    source: "route",
   });
 
-  if (pluginSidebar.path !== pluginPagePath) {
-    setPluginSidebar({ path: pluginPagePath, open: false });
+  const routeChanged =
+    sidebarState.path !== pluginPagePath || sidebarState.pathname !== pathname;
+
+  if (routeChanged) {
+    setSidebarState({
+      path: pluginPagePath,
+      pathname,
+      appOpen,
+      open: false,
+      source: "route",
+    });
+  } else if (pluginPagePath === null && sidebarState.appOpen !== appOpen) {
+    setSidebarState({
+      path: pluginPagePath,
+      pathname,
+      appOpen,
+      open: false,
+      source: "user",
+    });
   }
 
   const open =
-    pluginPagePath === null
-      ? appOpen
-      : pluginSidebar.path === pluginPagePath && pluginSidebar.open;
+    pluginPagePath === null ? appOpen : !routeChanged && sidebarState.open;
+
+  const instantTransition =
+    routeChanged ||
+    (!(pluginPagePath === null && sidebarState.appOpen !== appOpen) &&
+      sidebarState.source === "route");
 
   const setOpen = useCallback(
     (nextOpen: boolean) => {
-      if (pluginPagePath === null) setAppOpen(nextOpen);
-      else setPluginSidebar({ path: pluginPagePath, open: nextOpen });
+      if (pluginPagePath === null) {
+        setAppOpen(nextOpen);
+        setSidebarState({
+          path: pluginPagePath,
+          pathname,
+          appOpen: nextOpen,
+          open: false,
+          source: "user",
+        });
+      } else {
+        setSidebarState({
+          path: pluginPagePath,
+          pathname,
+          appOpen,
+          open: nextOpen,
+          source: "user",
+        });
+      }
     },
-    [pluginPagePath, setAppOpen],
+    [appOpen, pathname, pluginPagePath, setAppOpen],
   );
+
+  return { open, setOpen, instantTransition };
+}
+
+export function usePluginPageSidebar(
+  appOpen: boolean,
+  setAppOpen: (open: boolean) => void,
+): [boolean, (open: boolean) => void] {
+  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
 
   return [open, setOpen];
 }

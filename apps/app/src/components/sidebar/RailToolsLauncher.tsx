@@ -31,6 +31,10 @@ import { RailBadge, RailBadgeRowIndicator } from "./RailBadge";
 import { railBadgeLabel } from "./rail-badge-data";
 import { SidebarNavigationIcon } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
+import {
+  getPluginsRouteIntent,
+  preloadPluginPanelIntent,
+} from "@/lib/route-intent-preload";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 
 interface RailToolsLauncherProps {
@@ -182,7 +186,17 @@ export function RailToolsLauncher({
                   data-highlighted={isSelected ? "" : undefined}
                   className="group/tool flex h-8 min-w-0 items-center rounded-md hover:bg-state-hover data-highlighted:bg-state-active"
                   onPointerMove={() => {
-                    if (!disabled) setHighlightedId(tool.id);
+                    if (!disabled) {
+                      setHighlightedId(tool.id);
+
+                      if (tool.pluginId)
+                        preloadPluginPanelIntent(tool.pluginId);
+                    }
+                  }}
+                  onFocus={() => {
+                    if (!disabled && tool.pluginId) {
+                      preloadPluginPanelIntent(tool.pluginId);
+                    }
                   }}
                 >
                   <div role="gridcell" className="min-w-0 flex-1">
@@ -191,6 +205,11 @@ export function RailToolsLauncher({
                       tabIndex={-1}
                       disabled={disabled}
                       className="flex h-8 w-full min-w-0 items-center gap-2 px-2 text-left text-sm disabled:opacity-50"
+                      onPointerDown={() => {
+                        if (!disabled && tool.pluginId) {
+                          preloadPluginPanelIntent(tool.pluginId);
+                        }
+                      }}
                       onClick={(event) =>
                         openTool(tool, event.metaKey || event.ctrlKey)
                       }
@@ -342,6 +361,7 @@ export function RailToolsLauncher({
             type="button"
             variant="ghost"
             size="sm"
+            {...getPluginsRouteIntent()}
             onClick={() => {
               changeOpen(false);
               onOpenPlugins();

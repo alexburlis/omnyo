@@ -60,6 +60,7 @@ import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import { useProjectDefaultExecutionOptions } from "@/hooks/queries/project-default-execution-options-query";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import {
   useLocalPathPicker,
   type LocalPathSubmitParams,
@@ -209,6 +210,10 @@ export function ProjectDetailSettingsView() {
   const hostsQuery = useHosts();
   const systemConfig = useSystemConfig();
   const defaultsQuery = useProjectDefaultExecutionOptions({ projectId });
+  usePageBackgroundRefresh(
+    `project-settings:${projectId ?? ""}`,
+    hostsQuery.isFetching || defaultsQuery.isFetching,
+  );
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
   const addLocalSource = useAddLocalProjectSource();

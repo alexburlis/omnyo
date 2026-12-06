@@ -15,6 +15,7 @@ import { InstallCliSkillsDialog } from "@/components/settings/InstallCliSkillsDi
 import { useInstallCliSkills } from "@/hooks/mutations/settings-mutations";
 import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import { useCliSkillsStatus } from "@/hooks/queries/system-queries";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 
 const CLI_SKILLS_SETTING_LABEL = "Omnyo CLI skills";
 
@@ -111,6 +112,10 @@ function statusByHostId(
 export function CliSkillsSettingsSection() {
   const hostsQuery = useHosts();
   const statusQuery = useCliSkillsStatus();
+  usePageBackgroundRefresh(
+    "settings-cli-skills",
+    hostsQuery.isFetching || statusQuery.isFetching,
+  );
   const installCliSkills = useInstallCliSkills();
   const [pickerOpen, setPickerOpen] = useState(false);
 

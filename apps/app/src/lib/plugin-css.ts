@@ -132,11 +132,23 @@ function activateStylesheet(
   record: PluginCssRecord,
   url: string,
   retry = true,
+  media: "all" | "not all" = "all",
 ): void {
-  if (record.failed || linkUrl(record.pendingStylesheet) === url) return;
+  if (record.failed) return;
+
+  if (record.pendingStylesheet && linkUrl(record.pendingStylesheet) === url) {
+    if (media === "all" && record.pendingStylesheet.media === "not all") {
+      record.pendingStylesheet.media = "all";
+    }
+
+    return;
+  }
 
   if (record.stylesheet && linkUrl(record.stylesheet) === url) {
-    record.stylesheet.media = "all";
+    if (media === "all") {
+      record.stylesheet.media = "all";
+    }
+
     record.loadedUrl = url;
     removeLink(record.preload);
     record.preload = null;
@@ -151,6 +163,11 @@ function activateStylesheet(
   const previous = record.stylesheet;
   const link = document.createElement("link");
   link.rel = "stylesheet";
+
+  if (media !== "all") {
+    link.media = media;
+  }
+
   link.href = url;
   link.setAttribute(CSS_MARKER, pluginId);
   record.pendingStylesheet = link;
@@ -173,7 +190,7 @@ function activateStylesheet(
       warnLoadFailure(pluginId, url);
 
       if (retry && record.consumers > 0) {
-        activateStylesheet(pluginId, record, url, false);
+        activateStylesheet(pluginId, record, url, false, media);
 
         return;
       }
@@ -186,6 +203,10 @@ function activateStylesheet(
 
     normalizePluginStylesheet(sheet, pluginId);
     dropHostDuplicatePluginRules(sheet, pluginId, hostStylesheets());
+
+    if (record.consumers > 0 && link.media === "not all") {
+      link.media = "all";
+    }
 
     previous?.remove();
     record.stylesheet = link;
@@ -340,6 +361,26 @@ function pluginCssStatus(
   if (record.failed) return "failed";
 
   return record.stylesheet === null ? "loading" : "ready";
+}
+
+export function isPluginCssLoading(pluginId: string | null): boolean {
+  return pluginCssStatus(pluginId) === "loading";
+}
+
+export function warmPluginCss(pluginId: string): void {
+  const record = recordsByPluginId.get(pluginId);
+
+  if (
+    record?.url == null ||
+    record.failed ||
+    record.consumers > 0 ||
+    record.stylesheet !== null ||
+    linkUrl(record.pendingStylesheet) === record.url
+  ) {
+    return;
+  }
+
+  activateStylesheet(pluginId, record, record.url, true, "not all");
 }
 
 export function retryPluginCss(pluginId: string): void {

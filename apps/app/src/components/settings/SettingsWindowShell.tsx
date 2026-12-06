@@ -5,6 +5,8 @@ import { SettingsSidebar } from "./SettingsSidebar";
 import { SettingsRoute } from "@/views/settings-view-split";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { useSettingsNavState } from "./settings-nav";
+import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
+import { PageUpdatingBar } from "@/components/ui/page-updating-indicator";
 
 const LAST_PANE = "omnyo.settings.lastPane";
 
@@ -66,11 +68,16 @@ export function SettingsWindowShell() {
       >
         <SettingsSidebar isResizing={false} onResizeMouseDown={() => {}} />
       </aside>
-      <main className="min-h-0 min-w-0 flex-1 overflow-auto">
-        <Suspense fallback={null}>
-          {inSettings ? <SettingsRoute /> : null}
-        </Suspense>
-      </main>
+      <PageRefreshActivityProvider>
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <PageUpdatingBar className="top-0 bottom-auto" />
+          <main className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <Suspense fallback={null}>
+              {inSettings ? <SettingsRoute /> : null}
+            </Suspense>
+          </main>
+        </div>
+      </PageRefreshActivityProvider>
     </SidebarProvider>
   );
 }

@@ -1,5 +1,6 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useLocation } from "react-router-dom";
+import { getPluginsRouteIntent } from "@/lib/route-intent-preload";
 import {
   SectionSidebar,
   SectionSidebarRow,
@@ -33,6 +34,7 @@ export function ResourceSidebar({
           <SectionSidebarRow
             key={page.id}
             active={activePage === page.id}
+            intent={getPluginsRouteIntent()}
             label={page.label}
             to={page.to}
           />

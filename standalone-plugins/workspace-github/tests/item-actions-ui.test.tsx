@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { act, fireEvent, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { resetGithubReadModelsForTest } from "../data";
+
+afterEach(() => {
+  cleanup();
+  resetGithubReadModelsForTest();
+});
 
 it.each(["issue", "pr"] as const)(
   "disables unauthorized %s actions and explains access",

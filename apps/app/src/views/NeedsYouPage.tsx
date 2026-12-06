@@ -8,6 +8,7 @@ import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { NotificationHistory } from "@/components/notifications/NotificationCenter";
 import { appToast } from "@/components/ui/app-toast";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import {
   NEEDS_YOU_SECTIONS,
   NEEDS_YOU_SPACE_FILTERS,
@@ -108,6 +109,8 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
 export default function NeedsYouPage() {
   const { rows, counts, enabled, loading, unavailable, refresh, generatedAt } =
     useNeedsYou();
+
+  usePageBackgroundRefresh("needs-you", loading);
 
   const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
   const [params, setParams] = useSearchParams();

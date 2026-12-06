@@ -88,6 +88,7 @@ export function PluginPanelView({
       ) : (
         <PluginPageLoad
           key={`${panel.pluginId}/${panel.id}/${panel.generation}`}
+          pluginId={panel.pluginId}
         >
           <PluginSlotMount
             pluginId={panel.pluginId}

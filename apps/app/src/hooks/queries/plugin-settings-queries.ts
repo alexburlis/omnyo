@@ -352,14 +352,21 @@ export function usePluginList(args: { enabled: boolean; full?: boolean }) {
   return query;
 }
 
+export function pluginSettingsViewQueryOptions(
+  pluginId: string,
+  enabled = true,
+) {
+  return queryOptions({
+    queryKey: pluginSettingsViewQueryKey(pluginId),
+    queryFn: () => fetchPluginSettingsView(fetch, pluginId),
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function usePluginSettingsView(
   pluginId: string,
   options: { enabled: boolean },
 ) {
-  return useQuery({
-    queryKey: pluginSettingsViewQueryKey(pluginId),
-    queryFn: () => fetchPluginSettingsView(fetch, pluginId),
-    enabled: options.enabled,
-    staleTime: 5 * 60_000,
-  });
+  return useQuery(pluginSettingsViewQueryOptions(pluginId, options.enabled));
 }

@@ -1033,10 +1033,10 @@ describe("PluginSettingsPage", () => {
         </QueryClientWrapper>
       </MemoryRouter>,
     );
+    expect(screen.getByRole("button", { name: "Local setting" })).toBeTruthy();
     expect(
-      screen.getByRole("status", { name: "Loading plugin panel" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Local setting" })).toBeNull();
+      screen.queryByRole("status", { name: "Loading plugin panel" }),
+    ).toBeNull();
     await act(async () => read.resolve("Remote setting"));
     expect(
       await screen.findByRole("button", { name: "Remote setting" }),

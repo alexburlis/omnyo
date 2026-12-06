@@ -95,6 +95,21 @@ export function isSamePaneContent(
   );
 }
 
+export function isSameExactPaneContent(
+  candidate: PaneContent,
+  content: PaneContent,
+): boolean {
+  if (!isSamePaneContent(candidate, content)) {
+    return false;
+  }
+
+  if (candidate.kind === "plugin-panel" && content.kind === "plugin-panel") {
+    return (candidate.subPath ?? "") === (content.subPath ?? "");
+  }
+
+  return true;
+}
+
 export function findPaneByContent(
   root: LayoutNode,
   content: PaneContent,
@@ -226,7 +241,11 @@ export function replacePaneContent(
 ): SplitLayout {
   const pane = findPane(layout.root, paneId);
 
-  if (pane === null) {
+  if (
+    pane === null ||
+    (layout.focusedPaneId === paneId &&
+      isSameExactPaneContent(pane.content, content))
+  ) {
     return layout;
   }
 

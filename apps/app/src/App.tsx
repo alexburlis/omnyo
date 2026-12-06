@@ -8,8 +8,12 @@ import { usePluginPageSession } from "./lib/plugin-session";
 import { UsageCountNotice } from "./components/settings/UsagePrivacyControls";
 import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
+import { LazyPluginsOverview } from "./components/plugin/PluginsOverviewSplit";
+import { LazyPluginPanelRightPanelHost } from "./components/plugin/PluginPanelRightPanelHostSplit";
 import { LazyThreadDetailView } from "./views/thread-detail/LazyThreadDetailView";
 import { LazyRootComposeView } from "./views/LazyRootComposeView";
+import { NeedsYouRoute } from "./views/NeedsYouRouteSplit";
+import { SplitWorkspaceRoute } from "./views/SplitWorkspaceRouteSplit";
 import { useRouteState } from "./hooks/useRouteState";
 import {
   Activity,
@@ -48,7 +52,13 @@ import { useAppTheme } from "./hooks/useAppTheme";
 import { useFaviconColorSync } from "./lib/favicon-color-preference";
 import { useDesktopThemeSync } from "./hooks/useDesktopThemeSync";
 import { usePluginFrontendBoot } from "./hooks/usePluginFrontendBoot";
-import { markRouteContentPainted } from "./lib/route-content-paint";
+import { requestBrowserIdle } from "./lib/plugin-frontend-boot-schedule";
+import { warmPluginCss } from "./lib/plugin-css";
+import { usePluginSlots } from "./lib/plugin-slots";
+import {
+  markRouteContentPainted,
+  whenRouteContentPainted,
+} from "./lib/route-content-paint";
 import { useRememberPluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { useWebSocket } from "./hooks/useWebSocket";
 import {
@@ -87,7 +97,7 @@ import {
   getAutomationsRoutePath,
   getPluginConfigurationRoutePath,
   getPluginPanelRoutePath,
-  getPluginPanelRoutePluginId,
+  SETTINGS_ROUTE_PATH,
   SKILLS_PANEL,
   getSettingsRoutePath,
   getSettingsProjectRoutePath,
@@ -108,7 +118,6 @@ import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
 import { DesktopUpdatePromptHost } from "./components/app-update/DesktopUpdatePromptHost";
 import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
-import { defineSplit } from "./lib/define-split";
 import { LazyPluginsView as PluginsView } from "./views/ToolsViewSplits";
 import {
   preloadSettingsRoute,
@@ -152,19 +161,6 @@ function OwnerOnlyGlobalHosts() {
     </>
   );
 }
-
-const NeedsYouRoute = defineSplit({
-  id: "needs-you-route",
-  load: () => import("./views/NeedsYouPage").then((module) => module.default),
-  loading: () => null,
-});
-
-const SplitWorkspaceRoute = defineSplit({
-  id: "workspace-route",
-  load: () =>
-    import("./views/SplitWorkspaceRoute").then((module) => module.default),
-  loading: () => null,
-});
 
 if (typeof window !== "undefined") {
   const settingsLoad = preloadSettingsRoute(window.location);
@@ -404,25 +400,30 @@ function WorkspaceRoutes({ children }: { children: ReactNode }) {
   const router = useContext(RouterLocationContext);
   const { location } = router;
   const workspace = isWorkspaceRoutePath(location.pathname);
-  const [lastPanel, setLastPanel] = useState<typeof router | null>(null);
+
+  const [lastWorkspace, setLastWorkspace] = useState<typeof router | null>(
+    null,
+  );
+
   const [retention] = useState(createPluginPortalRetention);
   const retainable = workspace || retention.canRetain();
   useLayoutEffect(() => {
-    if (!workspace && !retainable) setLastPanel(null);
+    if (!workspace && !retainable) setLastWorkspace(null);
 
-    if (workspace)
-      setLastPanel(
-        getPluginPanelRoutePluginId(location.pathname) ? router : null,
-      );
-  }, [router, location.pathname, workspace, retainable]);
+    if (workspace) setLastWorkspace(router);
+  }, [router, workspace, retainable]);
 
-  const panelLocation = workspace ? router : retainable ? lastPanel : null;
+  const workspaceLocation = workspace
+    ? router
+    : retainable
+      ? lastWorkspace
+      : null;
 
   return (
     <>
-      {panelLocation && (
+      {workspaceLocation && (
         <Activity mode={workspace ? "visible" : "hidden"}>
-          <RouterLocationContext.Provider value={panelLocation}>
+          <RouterLocationContext.Provider value={workspaceLocation}>
             <PluginPortalRetentionBoundary retention={retention}>
               <Routes>{children}</Routes>
             </PluginPortalRetentionBoundary>
@@ -468,6 +469,7 @@ export function AppRoutes() {
 
   return (
     <AppLayout>
+      {isCompactViewport ? null : <DesktopRouteWarmup />}
       <Suspense fallback={null}>
         <WorkspaceRoutes key={pluginSession}>
           <Route
@@ -608,6 +610,47 @@ export function AppRoutes() {
       </Suspense>
     </AppLayout>
   );
+}
+
+function DesktopRouteWarmup() {
+  const { navPanels } = usePluginSlots();
+  const [idleReached, setIdleReached] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let cancelIdle: (() => void) | null = null;
+
+    void whenRouteContentPainted().then(() => {
+      if (!active) return;
+
+      cancelIdle = requestBrowserIdle(() => {
+        if (!active) return;
+        setIdleReached(true);
+        void LazyPluginPanelRightPanelHost.preload();
+        void NeedsYouRoute.preload();
+        void PluginsView.preload();
+        void LazyPluginsOverview.preload();
+        void preloadSettingsRoute({ pathname: SETTINGS_ROUTE_PATH });
+      });
+    });
+
+    return () => {
+      active = false;
+      cancelIdle?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!idleReached) {
+      return;
+    }
+
+    for (const panel of navPanels) {
+      warmPluginCss(panel.pluginId);
+    }
+  }, [idleReached, navPanels]);
+
+  return null;
 }
 
 function RouteContentPaintSignal() {

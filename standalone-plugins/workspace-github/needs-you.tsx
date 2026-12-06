@@ -5,7 +5,6 @@ import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { useItems, useStatus, useViewer } from "./data.js";
 import { itemKey, triage } from "./launchpad.js";
 import type { Item } from "./app-logic.js";
-import { ReadModels } from "./read-models.js";
 
 const dismissedSchema = z.array(z.string());
 
@@ -21,8 +20,7 @@ function readDismissed(viewer: string): string[] {
 
 export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
   const navigate = experimental_useAppNavigate();
-  const [models] = useState(() => new ReadModels<Item[]>(1, 8 * 1024 * 1024, 30_000));
-  const { items, error } = useItems(models);
+  const { items, error } = useItems();
   const { login: viewer, failed } = useViewer();
   const { status, error: statusError } = useStatus();
   const [, setRevision] = useState(0);

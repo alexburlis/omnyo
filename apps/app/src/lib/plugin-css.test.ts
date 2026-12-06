@@ -4,10 +4,12 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyPluginCss,
+  isPluginCssLoading,
   resetPluginCssForTest,
   useAllPluginCssSettled,
   usePluginCss,
   usePluginCssStatus,
+  warmPluginCss,
 } from "./plugin-css";
 
 const DEMO_STYLESHEET = 'link[data-omnyo-plugin-css="demo"]';
@@ -176,5 +178,46 @@ describe("useAllPluginCssSettled", () => {
     expect(result.current).toBe(false);
     dispatchLinkEvent('link[data-omnyo-plugin-css-preload="broken"]', "error");
     expect(result.current).toBe(true);
+  });
+});
+
+describe("warmPluginCss", () => {
+  it("pre-parses stylesheet with media='not all' and activates synchronously when mounted", () => {
+    applyPluginCss("demo", "/demo.css?h=warm");
+    expect(isPluginCssLoading("demo")).toBe(true);
+
+    act(() => warmPluginCss("demo"));
+
+    const sheet =
+      document.head.querySelector<HTMLLinkElement>(DEMO_STYLESHEET)!;
+
+    expect(sheet).not.toBeNull();
+    expect(sheet.media).toBe("not all");
+
+    dispatchLinkEvent(DEMO_STYLESHEET, "load");
+    expect(isPluginCssLoading("demo")).toBe(false);
+    expect(sheet.media).toBe("not all");
+
+    const { result } = renderHook(() => useMountedPluginCssReady("demo"));
+    expect(result.current).toBe(true);
+    expect(sheet.media).toBe("all");
+  });
+
+  it("upgrades an in-flight warmed stylesheet to media='all' if mounted mid-load", () => {
+    applyPluginCss("demo", "/demo.css?h=mid");
+    act(() => warmPluginCss("demo"));
+
+    const sheet =
+      document.head.querySelector<HTMLLinkElement>(DEMO_STYLESHEET)!;
+
+    expect(sheet.media).toBe("not all");
+
+    const { result } = renderHook(() => useMountedPluginCssReady("demo"));
+    expect(sheet.media).toBe("all");
+    expect(result.current).toBe(false);
+
+    dispatchLinkEvent(DEMO_STYLESHEET, "load");
+    expect(result.current).toBe(true);
+    expect(sheet.media).toBe("all");
   });
 });

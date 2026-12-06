@@ -34,6 +34,7 @@ import {
 } from "@/hooks/mutations/project-mutations";
 import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
+import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { useQuickCreateProject } from "@/hooks/useQuickCreateProject";
 import { getSettingsProjectRoutePath } from "@/lib/route-paths";
 import {
@@ -233,6 +234,10 @@ function SortableProjectRow({
 export function ProjectsSettingsSection() {
   const sidebarNavigationQuery = useSidebarNavigation();
   const hostsQuery = useHosts();
+  usePageBackgroundRefresh(
+    "settings-projects",
+    hostsQuery.isFetching || sidebarNavigationQuery.isFetching,
+  );
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
   const reorderProject = useReorderProject();
