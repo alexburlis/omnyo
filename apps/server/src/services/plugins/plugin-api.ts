@@ -211,6 +211,10 @@ export function runWithPluginSdkCaller(
   });
 }
 
+export function runWithoutPluginSdkCaller<T>(run: () => T): T {
+  return sdkCallerContext.exit(run);
+}
+
 export type {
   PluginApi,
   PluginAgentConfigurationContext,
