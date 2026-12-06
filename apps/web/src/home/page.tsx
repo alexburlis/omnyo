@@ -60,7 +60,9 @@ function Hero({ macDownload, weeklyCommits }: LandingPageProps) {
           ))}
         </h1>
         <p className="hero-sub hero-in" style={order(4)}>
-          {HERO.sub}
+          {HERO.sub.lead}
+          <a href={HERO.sub.link.href}>{HERO.sub.link.text}</a>
+          {HERO.sub.rest}
         </p>
         <ul className="hero-checks hero-in" style={order(5)}>
           {HERO.checks.map((check) => (

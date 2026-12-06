@@ -10,16 +10,25 @@ export const SHARE_IMAGE = {
   path: "/og-home.jpg",
   width: 2400,
   height: 1260,
-  alt: "The Omnyo logo above the words: A Claude Code GUI that shows which agent needs you. Below, the Omnyo inbox with two chats under 'Needs you'.",
+  alt: "The Omnyo logo above the words: Your coding agents, team chat and task board, in one app you run. Below, the Omnyo inbox with two chats under 'Needs you'.",
 };
 
 export const HERO = {
   eyebrow: "Free and open-source",
-  title: ["A Claude Code GUI", "that shows which", "agent needs you"],
-  sub: "Omnyo runs the real Claude Code and Codex on the sign-ins you already have, and sorts every session by what it needs from you. Your team's chat and task board are in the same app, on a machine you own.",
+  title: [
+    "Your coding agents,",
+    "team chat and",
+    "task board,",
+    "in one app you run",
+  ],
+  sub: {
+    lead: "Omnyo is a free, open-source ",
+    link: { text: "Claude Code GUI", href: "/features/claude-code-gui" },
+    rest: " that also runs Codex, Cursor, opencode and Pi on the sign-ins you already have. Your team's chat, a task board, GitHub and Sentry sit in the same app, on a machine you own.",
+  },
   checks: [
+    "Bring over your agent chats and your Slack workspace",
     "Every command an agent runs shows in the chat, with its output",
-    "Your existing chats come over in one click",
     "Free and open-source under the MIT licence",
   ],
   note: "Used alone, it needs no account. Apple Silicon, macOS 13 or later.",

@@ -12,6 +12,17 @@
   font-size: clamp(16px, 1.25vw, 18.5px);
 }
 
+.lab-launch .hero-sub a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+.lab-launch .hero-sub a:hover {
+  text-decoration-color: currentColor;
+}
+
 .lab-launch .hero-checks {
   display: grid;
   gap: 7px;
