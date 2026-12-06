@@ -298,6 +298,14 @@ function authenticatedCallerSurface(auth: Authenticated): "app" | "cli" {
     : "cli";
 }
 
+function requiredProtocolVersion(
+  authResult: Pick<Authenticated, "role"> | null,
+): number | undefined {
+  return authResult !== null && authResult.role !== "owner"
+    ? TEAM_ROLE_PROTOCOL_VERSION
+    : undefined;
+}
+
 type Authentication =
   | { kind: "ok"; auth: Authenticated }
   | { kind: "none" }
@@ -1098,10 +1106,7 @@ export function createGate(options: GateOptions): Gate {
   ): WorkspaceRole | null {
     if (userId === resolved.userId) return "owner";
 
-    if (
-      target === null &&
-      resolved.kind === "server"
-    ) {
+    if (target === null && resolved.kind === "server") {
       return activeServerMemberRole(db, resolved.owner.serverId, userId);
     }
 
@@ -1155,7 +1160,8 @@ export function createGate(options: GateOptions): Gate {
         if (binding.userId !== resolved.userId) return false;
       } else if (
         resolved.kind !== "server" ||
-        binding.role !== activeServerMemberRole(db, resolved.owner.serverId, binding.userId)
+        binding.role !==
+          activeServerMemberRole(db, resolved.owner.serverId, binding.userId)
       ) {
         return false;
       }
@@ -1934,7 +1940,8 @@ export function createGate(options: GateOptions): Gate {
               ? chargeOwner(resolved.userId)
               : (bytes) => meter.budget.add(bytes),
           meterHead: meter.kind !== "owner",
-          ceiling: meter.kind === "budget" && meter.ceiling ? meter.budget : null,
+          ceiling:
+            meter.kind === "budget" && meter.ceiling ? meter.budget : null,
           binding: opts.binding,
           abort,
         });
@@ -1946,13 +1953,15 @@ export function createGate(options: GateOptions): Gate {
         ? opts.requestBodyOverride
         : meteredRequestBody(request, charged);
 
+    const minProtocolVersion = requiredProtocolVersion(authResult);
+
     const rawResponse = tunnelMayAnswer(resolved)
       ? await tunnels.openHttpStream({
           routingKey: resolved.routingKey,
           ownerUserId: resolved.userId,
           expectedOwner: resolved.owner,
           target,
-          minProtocolVersion: TEAM_ROLE_PROTOCOL_VERSION,
+          ...(minProtocolVersion !== undefined ? { minProtocolVersion } : {}),
           grant: authResult?.grant ?? { kind: "anonymous" },
           signal: abort.signal,
           method: request.method,
@@ -2617,7 +2626,9 @@ export function createGate(options: GateOptions): Gate {
       rawVersion !== null && /^\d+$/u.test(rawVersion) ? Number(rawVersion) : 0;
 
     const protocolVersion =
-      Number.isSafeInteger(parsedVersion) && parsedVersion >= 0 ? parsedVersion : 0;
+      Number.isSafeInteger(parsedVersion) && parsedVersion >= 0
+        ? parsedVersion
+        : 0;
 
     tunnelSockets.handleUpgrade(incoming, socket, head, (ws) => {
       logRoute("tunnel-dial", "GET", 101, startedAt);
@@ -2728,12 +2739,14 @@ export function createGate(options: GateOptions): Gate {
       .map((protocol) => protocol.trim())
       .filter((protocol) => protocol !== "");
 
+    const minProtocolVersion = requiredProtocolVersion(authResult);
+
     const opened = await tunnels.openWsStream({
       routingKey: resolved.routingKey,
       ownerUserId: resolved.userId,
       expectedOwner: resolved.owner,
       target: tenant.target,
-      minProtocolVersion: TEAM_ROLE_PROTOCOL_VERSION,
+      ...(minProtocolVersion !== undefined ? { minProtocolVersion } : {}),
       grant: authResult.grant,
       signal: abort.signal,
       path: `${url.pathname}${url.search}`,

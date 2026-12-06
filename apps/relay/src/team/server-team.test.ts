@@ -24,6 +24,7 @@ import { sourceMigrationDirectories } from "../migrations.js";
 import { pruneExpiredRows } from "../prune.js";
 import { createRelayRateLimiters } from "../rate-limit.js";
 import {
+  GATE_CALLER_SURFACE_HEADER,
   GATE_USER_ID_HEADER,
   GATE_USER_ROLE_HEADER,
   MACHINE_CREDENTIAL_HEADER,
@@ -868,6 +869,150 @@ describe("relay multi-user server team foundation", () => {
       code: expect.any(String),
       expiresInMs: expect.any(Number),
     });
+  });
+
+  it("keeps owner, machine, and anonymous traffic working on v1/v2 tunnels while requiring v3 for team roles", async () => {
+    const h: Harness = await startHarness();
+    cleanups.push(() => h.close());
+
+    const owner = h.addUser("owner-v2");
+    const srv = h.addServer(owner.id, "legacy-box");
+    const ownerMachine = h.addMachine(owner.id, "owner-mac");
+    const member = h.addUser("member-v2");
+    const admin = h.addUser("admin-v2");
+    const joinedAt = h.clock.now();
+
+    h.database.db.run(
+      sql`INSERT INTO server_member (server_id, user_id, role, invited_by_user_id, display_name, handle, joined_at, revoked_at)
+          VALUES (${srv.id}, ${member.id}, 'member', ${owner.id}, 'Member', 'member-v2', ${joinedAt}, NULL),
+                 (${srv.id}, ${admin.id}, 'admin', ${owner.id}, 'Admin', 'admin-v2', ${joinedAt}, NULL)`,
+    );
+
+    const host = "legacy-box.relay.test";
+    const ownerCookie = memberCookieForHost(h, owner, host);
+    const memberCookie = memberCookieForHost(h, member, host);
+    const adminCookie = memberCookieForHost(h, admin, host);
+
+    const openAndCloseWs = async (
+      path: string,
+      headers?: Record<string, string>,
+    ) => {
+      const ws = await openWs(h.port, {
+        host,
+        path,
+        ...(headers === undefined ? {} : { headers }),
+      });
+
+      ws.socket?.close();
+
+      return ws.status;
+    };
+
+    h.tunnels.connect("legacy-box", 2);
+
+    const ownerHttp = await send(h.port, {
+      host,
+      path: "/api/v1/threads",
+      headers: { cookie: ownerCookie },
+    });
+
+    expect(ownerHttp.status).toBe(200);
+    expect(await openAndCloseWs("/ws", { cookie: ownerCookie })).toBe(101);
+
+    const machineHttp = await send(h.port, {
+      host,
+      path: "/api/v1/threads",
+      headers: { [MACHINE_CREDENTIAL_HEADER]: ownerMachine.credential },
+    });
+
+    expect(machineHttp.status).toBe(200);
+    expect(
+      await openAndCloseWs("/api/v1/ws", {
+        [MACHINE_CREDENTIAL_HEADER]: ownerMachine.credential,
+      }),
+    ).toBe(101);
+
+    const installerHttp = await send(h.port, {
+      host,
+      path: "/install/version",
+    });
+
+    expect(installerHttp.status).toBe(200);
+
+    for (const [label, cookie] of [
+      ["member", memberCookie],
+      ["admin", adminCookie],
+    ] as const) {
+      const deniedHttp = await send(h.port, {
+        host,
+        path: "/api/v1/threads",
+        headers: { cookie },
+      });
+
+      expect(deniedHttp.status, `${label} HTTP on v2`).toBe(502);
+      expect(deniedHttp.body).toContain("team server needs an update");
+      expect(await openAndCloseWs("/ws", { cookie }), `${label} WS on v2`).toBe(
+        502,
+      );
+    }
+
+    h.tunnels.connect("legacy-box", 1);
+
+    expect(
+      (
+        await send(h.port, {
+          host,
+          path: "/api/v1/threads",
+          headers: { cookie: ownerCookie },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await send(h.port, { host, path: "/install/version" })).status,
+    ).toBe(200);
+    expect(
+      (
+        await send(h.port, {
+          host,
+          path: "/api/v1/threads",
+          headers: { cookie: memberCookie },
+        })
+      ).status,
+    ).toBe(502);
+    expect(
+      (
+        await send(h.port, {
+          host,
+          path: "/api/v1/threads",
+          headers: { cookie: adminCookie },
+        })
+      ).status,
+    ).toBe(502);
+
+    h.tunnels.connect("legacy-box", 3);
+
+    for (const [role, cookie] of [
+      ["member", memberCookie],
+      ["admin", adminCookie],
+    ] as const) {
+      const allowedHttp = await send(h.port, {
+        host,
+        path: "/api/v1/threads",
+        headers: { cookie },
+      });
+
+      expect(allowedHttp.status, `${role} HTTP on v3`).toBe(200);
+      const httpHeaders = new Map(h.tunnels.httpRequests.at(-1)!.headers);
+      expect(httpHeaders.get(GATE_USER_ROLE_HEADER)).toBe(role);
+      expect(httpHeaders.get(GATE_CALLER_SURFACE_HEADER)).toBe("app");
+
+      expect(await openAndCloseWs("/ws", { cookie }), `${role} WS on v3`).toBe(
+        101,
+      );
+      const wsHeaders = new Map(h.tunnels.wsRequests.at(-1)!.headers);
+      expect(wsHeaders.get(GATE_USER_ROLE_HEADER)).toBe(role);
+      expect(wsHeaders.get(GATE_CALLER_SURFACE_HEADER)).toBe("app");
+    }
   });
 });
 
