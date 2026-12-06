@@ -1212,20 +1212,24 @@ export default async function plugin(api: PluginApi) {
 
   async function probeAuth(signal?: AbortSignal): Promise<void> {
     if (githubApp) {
+      const selector = (await settings.get()).connection;
       const status = await githubApp.status();
 
-      if ((await selectedConnection()) === "app") {
-        if (status.connected) {
-          ghAuthState = { kind: "ready" };
-
-          return;
+      if (selector === "personal") {
+        if (!status.personalFallbackAllowed) {
+          const error = "Personal GitHub access is not authorized";
+          ghAuthState = { kind: "needs_configuration", error };
+          throw needsConfiguration(error);
         }
+      } else if (status.connected) {
+        ghAuthState = { kind: "ready" };
 
-        throw needsConfiguration("Connect the workspace GitHub App");
+        return;
+      } else if (!(selector === "auto" && status.personalFallbackAllowed)) {
+        const error = "Connect the workspace GitHub App";
+        ghAuthState = { kind: "needs_configuration", error };
+        throw needsConfiguration(error);
       }
-
-      if (!status.personalFallbackAllowed)
-        throw needsConfiguration("Connect the workspace GitHub App");
     }
 
     const callSignal = combineSignals(signal);
@@ -2387,7 +2391,12 @@ export default async function plugin(api: PluginApi) {
           } catch (error) {
             if (signal.aborted) break;
 
-            if (!isGhUnavailableError(error)) throw error;
+            if (isNeedsConfigurationError(error)) {
+              api.status.needsConfiguration(error.message);
+            } else if (!isGhUnavailableError(error)) {
+              throw error;
+            }
+
             const currentFailures = syncLoop.kind === "syncing" ? syncLoop.failures : 0;
             nextFailures = currentFailures + 1;
             delayMs = Math.min(SYNC_RETRY_BASE_MS * 2 ** (nextFailures - 1), SYNC_RETRY_MAX_MS);
