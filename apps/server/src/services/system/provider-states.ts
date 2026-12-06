@@ -4,6 +4,7 @@ import type {
   SystemProviderStatesResponse,
   SystemProvidersQuery,
 } from "@omnyo/server-contract";
+import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { ProviderInfo } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
@@ -54,6 +55,7 @@ async function getProviderState(
   args: {
     cwd?: string;
     hostId: string;
+    actorUserId: string;
     provider: ProviderInfo;
     discoveredHealth: ProviderDiscoveryHealth | undefined;
   },
@@ -114,6 +116,7 @@ async function getProviderState(
     const contributed = await resolvePluginProviderEnvHealth({
       providerId: args.provider.id,
       hostId: args.hostId,
+      actorUserId: args.actorUserId,
     });
 
     if (contributed === null) return health;
@@ -199,7 +202,9 @@ export async function getProviderStates(
       : (requireEnvironment(deps.db, query.environmentId, ownerUserId).path ??
         undefined);
 
-  const key = `${hostId}\0${cwd ?? ""}`;
+  const actorUserId = ownerUserId ?? LOCAL_OWNER_USER_ID;
+
+  const key = `${hostId}\0${actorUserId}\0${cwd ?? ""}`;
 
   return getProviderStatesCache(deps).run(key, async () => {
     const discoveredHealth = new Map<string, ProviderDiscoveryHealth>();
@@ -234,6 +239,7 @@ export async function getProviderStates(
       providers: await mapProviderMaintenanceRequests(providers, (provider) =>
         getProviderState(deps, {
           hostId,
+          actorUserId,
           provider,
           discoveredHealth: discoveredHealth.get(provider.id),
           ...(cwd === undefined ? {} : { cwd }),

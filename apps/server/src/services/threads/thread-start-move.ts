@@ -6,6 +6,7 @@ import {
   getThreadStartupContext,
   listPublicHosts,
   listQueuedThreadMessages,
+  LOCAL_OWNER_USER_ID,
   queuedThreadMessages,
   threads,
   type QueuedThreadMessageRow,
@@ -296,28 +297,34 @@ function checkMovableThread(
 }
 
 export interface StartMoveTargetProbe {
-  agentReady(args: { hostId: string; providerId: string }): Promise<boolean>;
+  agentReady(args: {
+    hostId: string;
+    providerId: string;
+    ownerUserId?: string;
+  }): Promise<boolean>;
   modelOffered(args: {
     hostId: string;
     providerId: string;
     model: string;
+    ownerUserId?: string;
   }): Promise<boolean>;
 }
 
 export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
   return {
-    async agentReady({ hostId, providerId }) {
-      const states = await getProviderStates(deps, { hostId });
+    async agentReady({ hostId, providerId, ownerUserId }) {
+      const states = await getProviderStates(deps, { hostId }, ownerUserId);
 
       return (
         states.providers.find((provider) => provider.providerId === providerId)
           ?.status === "ready"
       );
     },
-    async modelOffered({ hostId, providerId, model }) {
+    async modelOffered({ hostId, providerId, model, ownerUserId }) {
       const catalog = await resolveSystemProviderModels(deps, {
         hostId,
         providerId,
+        ...(ownerUserId === undefined ? {} : { ownerUserId }),
       });
 
       return (
@@ -359,9 +366,13 @@ async function checkTarget(
     );
   }
 
+  const ownerUserId =
+    getThread(deps.db, args.thread.id)?.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
   const agentReady = await probe.agentReady({
     hostId: args.hostId,
     providerId: args.thread.providerId,
+    ownerUserId,
   });
 
   if (!agentReady) {
@@ -375,6 +386,7 @@ async function checkTarget(
     hostId: args.hostId,
     providerId: args.thread.providerId,
     model: args.startRow.model,
+    ownerUserId,
   });
 
   if (!modelOffered) {

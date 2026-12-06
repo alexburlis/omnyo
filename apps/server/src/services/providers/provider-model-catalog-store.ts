@@ -4,6 +4,7 @@ import {
   deleteStoredProviderModelCatalogsForHost,
   getHost,
   getStoredProviderModelCatalog,
+  LOCAL_OWNER_USER_ID,
   replaceStoredProviderModelCatalog,
   type ProviderModelCatalogRowKey,
 } from "@omnyo/db";
@@ -81,12 +82,13 @@ export interface ProviderModelCatalogStore {
       provider: ProviderInfo;
       cwd: string | null;
       claudeProfileId?: string;
+      actorUserId?: string;
       access: ProviderModelCatalogAccess;
     },
   ): Promise<ProviderModelCatalogReadResult>;
   refreshForPrewarm(
     deps: WorkSessionDeps,
-    args: { hostId: string; provider: ProviderInfo },
+    args: { hostId: string; provider: ProviderInfo; actorUserId?: string },
   ): Promise<void>;
   clearFailure(hostId: string, providerId: string): void;
   clearFailuresForHost(hostId: string): void;
@@ -157,6 +159,7 @@ interface CatalogEntry {
   key: ProviderModelCatalogRowKey;
   cwd: string | null;
   claudeProfileId: string | null;
+  actorUserId: string;
   good: CatalogGood | null;
   lastError: CatalogLastError | null;
   refresh: CatalogRefresh | null;
@@ -445,9 +448,14 @@ export function createProviderModelCatalogStore(options: {
   function loadEntry(
     deps: WorkSessionDeps,
     key: ProviderModelCatalogRowKey,
-    meta: { cwd: string | null; claudeProfileId: string | null } = {
+    meta: {
+      cwd: string | null;
+      claudeProfileId: string | null;
+      actorUserId: string;
+    } = {
       cwd: null,
       claudeProfileId: null,
+      actorUserId: LOCAL_OWNER_USER_ID,
     },
   ): CatalogEntry {
     const mapKey = JSON.stringify([key.hostId, key.providerId, key.scopeKey]);
@@ -456,6 +464,7 @@ export function createProviderModelCatalogStore(options: {
     if (existing !== undefined) {
       existing.cwd = meta.cwd;
       existing.claudeProfileId = meta.claudeProfileId;
+      existing.actorUserId = meta.actorUserId;
       entries.delete(mapKey);
       entries.set(mapKey, existing);
 
@@ -466,6 +475,7 @@ export function createProviderModelCatalogStore(options: {
       key,
       cwd: meta.cwd,
       claudeProfileId: meta.claudeProfileId,
+      actorUserId: meta.actorUserId,
       good: loadStoredGood(deps, key),
       lastError: null,
       refresh: null,
@@ -557,7 +567,7 @@ export function createProviderModelCatalogStore(options: {
     refresh: CatalogRefresh,
     settlement: RefreshSettlement,
   ): void {
-    const { hostId, providerId, scopeKey } = entry.key;
+    const { hostId, providerId } = entry.key;
     const now = options.now();
 
     const log = (
@@ -568,7 +578,7 @@ export function createProviderModelCatalogStore(options: {
         {
           hostId,
           providerId,
-          scope: scopeKey === "" ? "host" : "workspace",
+          scope: entry.cwd === null ? "host" : "workspace",
           durationMs: now - refresh.startedAt,
           ...fields,
         },
@@ -674,7 +684,11 @@ export function createProviderModelCatalogStore(options: {
         ? Promise.resolve([])
         : resolvePluginProviderEnv({
             providerId,
-            context: { purpose: "model-list", hostId },
+            context: {
+              purpose: "model-list",
+              hostId,
+              actorUserId: entry.actorUserId,
+            },
           })
     )
       .then((contributedEnv) =>
@@ -759,7 +773,11 @@ export function createProviderModelCatalogStore(options: {
             ? []
             : await resolvePluginProviderEnv({
                 providerId: entry.key.providerId,
-                context: { purpose: "model-list", hostId: entry.key.hostId },
+                context: {
+                  purpose: "model-list",
+                  hostId: entry.key.hostId,
+                  actorUserId: entry.actorUserId,
+                },
               });
 
         const result = await callHostOnlineRpc(deps, {
@@ -884,12 +902,21 @@ export function createProviderModelCatalogStore(options: {
           ? args.cwd
           : "";
 
-      const scopeKey =
+      const actorUserId = args.actorUserId ?? LOCAL_OWNER_USER_ID;
+
+      const baseScope =
         args.claudeProfileId === undefined
           ? workspaceScope
           : workspaceScope === ""
             ? `claude-profile:${args.claudeProfileId}`
             : `claude-profile:${args.claudeProfileId}\0${workspaceScope}`;
+
+      const scopeKey =
+        actorUserId === LOCAL_OWNER_USER_ID
+          ? baseScope
+          : baseScope === ""
+            ? `actor:${actorUserId}`
+            : `actor:${actorUserId}\0${baseScope}`;
 
       const entry = loadEntry(
         deps,
@@ -901,6 +928,7 @@ export function createProviderModelCatalogStore(options: {
         {
           cwd: workspaceScope === "" ? null : workspaceScope,
           claudeProfileId: args.claudeProfileId ?? null,
+          actorUserId,
         },
       );
 
@@ -981,12 +1009,24 @@ export function createProviderModelCatalogStore(options: {
       }
 
       const fingerprint = catalogFingerprint(args.provider.id, bridgeLaunch);
+      const actorUserId = args.actorUserId ?? LOCAL_OWNER_USER_ID;
 
-      const entry = loadEntry(deps, {
-        hostId: args.hostId,
-        providerId: args.provider.id,
-        scopeKey: "",
-      });
+      const scopeKey =
+        actorUserId === LOCAL_OWNER_USER_ID ? "" : `actor:${actorUserId}`;
+
+      const entry = loadEntry(
+        deps,
+        {
+          hostId: args.hostId,
+          providerId: args.provider.id,
+          scopeKey,
+        },
+        {
+          cwd: null,
+          claudeProfileId: null,
+          actorUserId,
+        },
+      );
 
       if (entry.refresh?.fingerprint === fingerprint) {
         return;

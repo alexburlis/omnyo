@@ -97,7 +97,7 @@ export function installProviderModelCatalogPrewarm(
 
               await deps.lifecycleDedupers.providerModelCatalogs.refreshForPrewarm(
                 deps,
-                { hostId, provider },
+                { hostId, provider, actorUserId: host.ownerUserId },
               );
             } catch (error) {
               deps.logger.error(

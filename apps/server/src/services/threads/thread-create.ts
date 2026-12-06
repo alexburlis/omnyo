@@ -138,6 +138,7 @@ interface ResolveCatalogExecutionDefaultsArgs {
   cwd?: string;
   executionDefaults: ProjectExecutionDefaults | null;
   hostId: string | null;
+  ownerUserId?: string;
   providerId: string;
   providerFallbackCandidates: readonly string[];
   requestedModel: string | null;
@@ -148,6 +149,7 @@ async function loadCatalogDefaultForProvider(
   args: {
     cwd?: string;
     hostId: string;
+    ownerUserId?: string;
     providerId: string;
     claudeProfileId?: string;
   },
@@ -155,6 +157,9 @@ async function loadCatalogDefaultForProvider(
   const catalog = await resolveSystemProviderModels(deps, {
     ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
     hostId: args.hostId,
+    ...(args.ownerUserId === undefined
+      ? {}
+      : { ownerUserId: args.ownerUserId }),
     providerId: args.providerId,
     ...(args.claudeProfileId === undefined
       ? {}
@@ -196,6 +201,7 @@ interface ResolveSessionOptionExecutionDefaultsArgs {
   cwd?: string;
   executionDefaults: ProjectExecutionDefaults | null;
   hostId: string | null;
+  ownerUserId?: string;
   providerId: string;
   requestedModel: string | null;
   selections: SessionOptionSelections;
@@ -218,6 +224,9 @@ async function resolveSessionOptionExecutionDefaults(
   const catalog = await resolveSystemProviderModels(deps, {
     ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
     hostId: args.hostId,
+    ...(args.ownerUserId === undefined
+      ? {}
+      : { ownerUserId: args.ownerUserId }),
     providerId: args.providerId,
     ...(args.claudeProfileId === undefined
       ? {}
@@ -289,6 +298,9 @@ export async function resolveCatalogExecutionDefaults(
     const result = await loadCatalogDefaultForProvider(deps, {
       ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
       hostId: args.hostId,
+      ...(args.ownerUserId === undefined
+        ? {}
+        : { ownerUserId: args.ownerUserId }),
       providerId,
       ...(args.claudeProfileId === undefined
         ? {}
@@ -1241,6 +1253,7 @@ export async function createThreadFromRequest(
     ...(modelCatalogCwd !== undefined ? { cwd: modelCatalogCwd } : {}),
     executionDefaults,
     hostId: childHostId,
+    ownerUserId,
     providerId,
     providerFallbackCandidates,
     requestedModel,
@@ -1284,6 +1297,7 @@ export async function createThreadFromRequest(
       ...(modelCatalogCwd !== undefined ? { cwd: modelCatalogCwd } : {}),
       executionDefaults: catalogExecutionDefaults,
       hostId: childHostId,
+      ownerUserId,
       providerId: request.providerId,
       requestedModel,
       selections: request.sessionOptions ?? {},

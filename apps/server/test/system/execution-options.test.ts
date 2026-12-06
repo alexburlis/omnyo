@@ -441,7 +441,11 @@ describe("resolveSystemExecutionOptions", () => {
         },
       });
 
-      const asked: { providerId: string; hostId: string }[] = [];
+      const asked: {
+        providerId: string;
+        hostId: string;
+        actorUserId: string | undefined;
+      }[] = [];
 
       setPluginAgentContributions({
         listSkillRootContributions: () => [],
@@ -454,7 +458,11 @@ describe("resolveSystemExecutionOptions", () => {
         }),
         resolveMention: async () => ({ ok: false, error: "unused" }),
         resolveProviderModelNotice: async ({ providerId, context }) => {
-          asked.push({ providerId, hostId: context.hostId });
+          asked.push({
+            providerId,
+            hostId: context.hostId,
+            actorUserId: context.actorUserId,
+          });
 
           return {
             message: "first@ used up",
@@ -478,7 +486,11 @@ describe("resolveSystemExecutionOptions", () => {
           until: 1_900_000_000_000,
         });
         expect(asked).toEqual([
-          { providerId: "acp-opencode", hostId: host.id },
+          {
+            providerId: "acp-opencode",
+            hostId: host.id,
+            actorUserId: "local-owner",
+          },
         ]);
       } finally {
         setPluginAgentContributions(undefined);

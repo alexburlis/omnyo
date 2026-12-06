@@ -1134,6 +1134,15 @@ describe("Account Pool plugin", () => {
         hostId: "host-one",
       }),
     ).resolves.toBeNull();
+    await expect(
+      host.harness.behavior.resolveProviderEnvHealth("codex", {
+        hostId: "host-one",
+        actorUserId: "local-owner",
+      }),
+    ).resolves.toEqual({
+      label: "Proxied",
+      statusMessage: "Credentials are provided by the Account Pooler hub.",
+    });
 
     const httpResponse = await fetchPool(host, "POST", "/v1/responses", {
       headers: {
@@ -2009,6 +2018,15 @@ describe("Account Pool plugin", () => {
         hostId: "host-one",
       }),
     ).resolves.toBeNull();
+    await expect(
+      fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
+        hostId: "host-one",
+        actorUserId: "local-owner",
+      }),
+    ).resolves.toEqual({
+      label: "Proxied",
+      statusMessage: "Credentials are provided by the Account Pooler hub.",
+    });
 
     const secondToken = await resolveToken(
       fixture.host,
@@ -2141,6 +2159,12 @@ describe("Account Pool plugin", () => {
     await expect(
       fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
         hostId: "host-one",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
+        hostId: "host-one",
+        actorUserId: "local-owner",
       }),
     ).resolves.toBeNull();
   });
@@ -6309,6 +6333,12 @@ describe("Account Pool plugin", () => {
     await expect(
       fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
         hostId: "host-one",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
+        hostId: "host-one",
+        actorUserId: "local-owner",
       }),
     ).resolves.toBeNull();
     await expect(resolveCodexToken(fixture.host)).resolves.toMatchObject({

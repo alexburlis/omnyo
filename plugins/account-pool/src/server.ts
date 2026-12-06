@@ -22,8 +22,10 @@ import {
 import { z } from "zod";
 import type {
   ExperimentalPluginProviderEnvContext,
+  ExperimentalPluginProviderEnvHealthContext,
   PluginApi,
 } from "@omnyo/plugin-sdk";
+import { poolModelNotice } from "./model-notice.js";
 import { registerPoolCli } from "./cli.js";
 import {
   CLAUDE_POOL_THREAD_RETIRED,
@@ -205,6 +207,17 @@ export function createAccountPoolPlugin(
 
     const upstreamFetch = options.fetch ?? transport?.fetch;
 
+    const isAuthorizedActor = (
+      actorUserId: string | undefined,
+    ): actorUserId is string =>
+      typeof actorUserId === "string" &&
+      actorUserId.length > 0 &&
+      (actorUserId === "local-owner" ||
+        (api.experimental_team
+          ?.listMembers()
+          .some((member) => member.userId === actorUserId) ??
+          false));
+
     const hub = createHub({
       telemetry,
       accounts,
@@ -220,11 +233,9 @@ export function createAccountPoolPlugin(
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
       isActorAuthorized: (actor, threadId) =>
-        api.experimental_team?.getThreadOwnerUserId(threadId) === actor &&
-        (actor === "local-owner" ||
-          api.experimental_team
-            .listMembers()
-            .some((member) => member.userId === actor)),
+        isAuthorizedActor(actor) &&
+        (threadId === null ||
+          api.experimental_team?.getThreadOwnerUserId(threadId) === actor),
       onUpstreamError: (provider, error) =>
         api.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -480,14 +491,38 @@ export function createAccountPoolPlugin(
       ) =>
       async (context: ExperimentalPluginProviderEnvContext) => {
         if (context.purpose === "model-list") {
-          if (
-            (await operations.isRoutingEnabled(provider)) &&
-            (await accounts.listRoutable()).some(
-              (account) => account.enabled && account.provider === provider,
+          const actorUserId = context.actorUserId;
+
+          if (!isAuthorizedActor(actorUserId)) {
+            if (
+              (await operations.isRoutingEnabled(provider)) &&
+              ((await accounts.listRoutable()).some(
+                (account) => account.enabled && account.provider === provider,
+              ) ||
+                proxyingParent() !== null)
             )
-          )
+              throw new Error(
+                "Account Pooler model listing requires an authenticated actor context.",
+              );
+
+            return parentPool === null ? [] : neutralized(provider);
+          }
+
+          if (await canServe(provider, actorUserId)) {
+            const token = await hubTokens.forRun({
+              hostId: context.hostId,
+              actorUserId,
+              provider,
+              sessionId: "model-list",
+              purpose: "model-list",
+            });
+
+            return serving(token);
+          }
+
+          if (actorUserId !== "local-owner")
             throw new Error(
-              "Account Pooler model listing requires an authenticated actor context.",
+              "No authorized pooled account is available for this user.",
             );
 
           return parentPool === null ? [] : neutralized(provider);
@@ -563,7 +598,20 @@ export function createAccountPoolPlugin(
         return parentPool === null ? [] : neutralized(provider);
       };
 
-    const proxiedHealth = async () => null;
+    const proxiedHealth = async (
+      provider: PoolProvider,
+      context: ExperimentalPluginProviderEnvHealthContext,
+    ) =>
+      isAuthorizedActor(context.actorUserId) &&
+      (await canServe(provider, context.actorUserId))
+        ? {
+            label: "Proxied",
+            statusMessage:
+              proxyingParent() === null
+                ? "Credentials are provided by the Account Pooler hub."
+                : "Credentials are proxied to the parent Omnyo server's Account Pooler.",
+          }
+        : null;
 
     api.providers.experimental_contributeEnv(
       "claude-code",
@@ -599,8 +647,8 @@ export function createAccountPoolPlugin(
         },
       ]),
     );
-    api.providers.experimental_contributeEnvHealth("claude-code", () =>
-      proxiedHealth(),
+    api.providers.experimental_contributeEnvHealth("claude-code", (context) =>
+      proxiedHealth("claude", context),
     );
     api.providers.experimental_contributeEnv(
       "codex",
@@ -617,10 +665,23 @@ export function createAccountPoolPlugin(
         },
       ]),
     );
-    api.providers.experimental_contributeEnvHealth("codex", () =>
-      proxiedHealth(),
+    api.providers.experimental_contributeEnvHealth("codex", (context) =>
+      proxiedHealth("codex", context),
     );
-    api.providers.experimental_contributeModelNotice("codex", async () => null);
+    api.providers.experimental_contributeModelNotice(
+      "codex",
+      async (context) =>
+        isAuthorizedActor(context.actorUserId) &&
+        proxyingParent() === null &&
+        (await operations.isRoutingEnabled("codex"))
+          ? poolModelNotice(
+              (await hub.status(context.actorUserId)).accounts,
+              "codex",
+              currentSettings.switchThreshold,
+              now(),
+            )
+          : null,
+    );
     api.onDispose(async () => {
       codexLogin.dispose();
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -722,6 +783,9 @@ export function createAccountPoolPlugin(
 
         if (identity === null) return new Response(null, { status: 401 });
 
+        if (identity.purpose === "model-list")
+          return new Response(null, { status: 403 });
+
         return Response.json(
           poolAvailabilitySchema.parse({
             claude:
@@ -743,6 +807,9 @@ export function createAccountPoolPlugin(
         const identity = await hub.authenticateRun(context.req.raw);
 
         if (identity === null) return new Response(null, { status: 401 });
+
+        if (identity.purpose === "model-list")
+          return new Response(null, { status: 403 });
 
         const query = z
           .object({

@@ -207,7 +207,7 @@ interface HubOptions {
   now: () => number;
   drainTimeoutMs: number;
   getParentRoute: () => ParentPool | null;
-  isActorAuthorized: (actorUserId: string, sessionId: string) => boolean;
+  isActorAuthorized: (actorUserId: string, sessionId: string | null) => boolean;
   onAccountsChanged: () => void;
   onUpstreamError: (provider: PoolProvider, error: unknown) => void;
   onUpstreamDiagnostic: (
@@ -420,10 +420,14 @@ export class AccountPoolHub {
 
     const identity = await this.options.hubTokens.authenticateRun(token);
 
-    if (identity !== null && matchesStampedRun(request, identity))
+    if (
+      identity !== null &&
+      !(identity.purpose === "model-list" && hasStampedRun(request)) &&
+      matchesStampedRun(request, identity)
+    )
       return this.options.isActorAuthorized(
         identity.actorUserId,
-        identity.sessionId,
+        identity.purpose === "model-list" ? null : identity.sessionId,
       )
         ? identity
         : null;
@@ -517,6 +521,17 @@ export class AccountPoolHub {
         403,
         "This Account Pooler capability is for another provider.",
       );
+
+    const isModelListRoute =
+      request.method === "GET" &&
+      ((provider === "codex" && routePath === CODEX_MODELS_PATH) ||
+        (provider === "claude" && routePath === "/claude/v1/models"));
+
+    if (identity.purpose === "model-list" && !isModelListRoute)
+      return adapter.errorResponse(
+        403,
+        "This Account Pooler capability only allows listing models.",
+      );
     const hostId = identity.hostId;
 
     if (!this.accepting)
@@ -552,6 +567,7 @@ export class AccountPoolHub {
       undefined,
       identity.actorUserId,
       identity.sessionId,
+      identity.purpose === "model-list",
     );
   }
 
@@ -573,6 +589,7 @@ export class AccountPoolHub {
       },
       identity.actorUserId,
       identity.sessionId,
+      identity.purpose === "model-list",
     );
 
     const account = served.account;
@@ -1884,6 +1901,7 @@ export class AccountPoolHub {
     served: ((account: Account) => void) | undefined,
     actorUserId: string,
     sessionId: string,
+    isModelList = false,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -2182,7 +2200,10 @@ export class AccountPoolHub {
             if (
               !current?.enabled ||
               !canUseAccount(current, actorUserId) ||
-              !this.options.isActorAuthorized(actorUserId, sessionId)
+              !this.options.isActorAuthorized(
+                actorUserId,
+                isModelList ? null : sessionId,
+              )
             )
               return adapter.errorResponse(
                 403,

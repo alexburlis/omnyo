@@ -572,3 +572,348 @@ it("isolates account management by authenticated owner without admin privilege e
     await harness.callRpc("account.disable", { id: added.id }, member),
   ).toMatchObject({ account: { enabled: false } });
 });
+
+it("issues route-restricted model-list tokens and actor-scoped health and notices", async () => {
+  const seen: Array<{ url: string; auth: string | null }> = [];
+  let now = 10_000;
+  let failOwnerCodex = false;
+
+  const { api, harness } = createFakePluginHost({
+    pluginId: "account-pool",
+    sdk: {
+      hosts: {
+        list: async () => [{ id: "host-test", name: "Test" }],
+      },
+      plugins: {
+        list: async () => ({
+          plugins: [{ id: "account-pool", enabled: true }],
+        }),
+      },
+    },
+  });
+
+  harness.behavior.experimental_setTeamMembers([
+    {
+      userId: "user-a",
+      role: "member",
+      displayName: "User A",
+      handle: "user-a",
+      avatarUrl: null,
+      githubLogin: null,
+      membershipGeneration: 1,
+    },
+  ]);
+
+  await createAccountPoolPlugin({
+    env: {},
+    now: () => now,
+    fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const url = String(input);
+      seen.push({
+        url,
+        auth: headers.get("authorization") ?? headers.get("x-api-key"),
+      });
+
+      if (url.includes("/models") && url.includes("anthropic")) {
+        return Response.json({ data: [], has_more: false, last_id: null });
+      }
+
+      if (url.includes("/models")) {
+        if (
+          failOwnerCodex &&
+          headers.get("authorization") === "Bearer sk-owner-personal"
+        ) {
+          return new Response("unauthorized", { status: 401 });
+        }
+
+        return Response.json({ data: [] });
+      }
+
+      return Response.json({ ok: true });
+    },
+  })(api);
+
+  const service = harness.behavior.runService("hub");
+  cleanups.push(async () => {
+    service.controller.abort();
+    await service.done;
+    await harness.lifecycle.dispose();
+  });
+
+  const ownerCaller = {
+    experimental_callerUser: { userId: "local-owner", role: "owner" as const },
+  };
+
+  const memberCaller = {
+    experimental_callerUser: { userId: "user-a", role: "member" as const },
+  };
+
+  await harness.callRpc(
+    "account.add",
+    {
+      provider: "codex",
+      apiKey: "sk-owner-personal",
+      priority: 1,
+      label: "owner-codex",
+    },
+    ownerCaller,
+  );
+  await harness.callRpc(
+    "account.add",
+    {
+      provider: "claude",
+      apiKey: "sk-owner-claude",
+      priority: 1,
+      label: "owner-claude",
+    },
+    ownerCaller,
+  );
+
+  await expect(
+    harness.behavior.resolveProviderEnv("codex", {
+      purpose: "model-list",
+      hostId: "host-test",
+    }),
+  ).rejects.toThrow("could not prepare");
+  await expect(
+    harness.behavior.resolveProviderEnv("codex", {
+      purpose: "model-list",
+      hostId: "host-test",
+      actorUserId: "user-stranger",
+    }),
+  ).rejects.toThrow("could not prepare");
+
+  await expect(
+    harness.behavior.resolveProviderEnv("codex", {
+      purpose: "model-list",
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).rejects.toThrow("could not prepare");
+
+  await expect(
+    harness.behavior.resolveProviderEnvHealth("codex", {
+      hostId: "host-test",
+    }),
+  ).resolves.toBeNull();
+  await expect(
+    harness.behavior.resolveProviderEnvHealth("codex", {
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).resolves.toBeNull();
+  await expect(
+    harness.behavior.resolveProviderModelNotice("codex", {
+      hostId: "host-test",
+    }),
+  ).resolves.toBeNull();
+
+  const ownerCodexEnv = await harness.behavior.resolveProviderEnv("codex", {
+    purpose: "model-list",
+    hostId: "host-test",
+    actorUserId: "local-owner",
+  });
+
+  expect(ownerCodexEnv.map((entry) => entry.name)).toEqual([
+    "CODEX_OPENAI_BASE_URL",
+    "CODEX_POOL_AUTH_TOKEN",
+  ]);
+
+  const ownerCodexToken = String(
+    ownerCodexEnv.find((entry) => entry.name === "CODEX_POOL_AUTH_TOKEN")
+      ?.value,
+  );
+
+  const codexModelsRes = await harness.behavior.fetchHttp("GET", "/v1/models", {
+    headers: { "x-omnyo-account-pool-token": ownerCodexToken },
+  });
+
+  expect(codexModelsRes.status).toBe(200);
+  await codexModelsRes.text();
+  expect(seen.at(-1)?.auth).toBe("Bearer sk-owner-personal");
+
+  for (const [method, path] of [
+    ["POST", "/v1/responses"],
+    ["GET", "/availability"],
+    ["GET", "/retry-availability?provider=codex&family=other"],
+  ] as const) {
+    const blocked = await harness.behavior.fetchHttp(method, path, {
+      headers: { "x-omnyo-account-pool-token": ownerCodexToken },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+
+    expect(blocked.status).toBe(403);
+    await blocked.text();
+  }
+
+  const stampedCodex = await harness.behavior.fetchHttp("GET", "/v1/models", {
+    headers: {
+      "x-omnyo-account-pool-token": ownerCodexToken,
+      "x-omnyo-run-principal-id": "local-owner",
+      "x-omnyo-caller-thread-id": "model-list",
+    },
+  });
+
+  expect(stampedCodex.status).toBe(401);
+  await stampedCodex.text();
+
+  const ownerClaudeEnv = await harness.behavior.resolveProviderEnv(
+    "claude-code",
+    {
+      purpose: "model-list",
+      hostId: "host-test",
+      actorUserId: "local-owner",
+    },
+  );
+
+  const ownerClaudeToken = String(
+    ownerClaudeEnv.find((entry) => entry.name === "ANTHROPIC_AUTH_TOKEN")
+      ?.value,
+  );
+
+  expect(
+    ownerClaudeEnv.some((entry) =>
+      entry.name.startsWith("OMNYO_ACCOUNT_POOL_PARENT_"),
+    ),
+  ).toBe(false);
+
+  const claudeModelsRes = await harness.behavior.fetchHttp(
+    "GET",
+    "/claude/v1/models",
+    {
+      headers: { authorization: `Bearer ${ownerClaudeToken}` },
+    },
+  );
+
+  expect(claudeModelsRes.status).toBe(200);
+  await claudeModelsRes.text();
+  expect(seen.at(-1)?.auth).toBe("sk-owner-claude");
+
+  const blockedClaudeInference = await harness.behavior.fetchHttp(
+    "POST",
+    "/v1/messages",
+    {
+      headers: { authorization: `Bearer ${ownerClaudeToken}` },
+      body: "{}",
+    },
+  );
+
+  expect(blockedClaudeInference.status).toBe(403);
+  await blockedClaudeInference.text();
+
+  await harness.callRpc(
+    "account.add",
+    {
+      provider: "codex",
+      apiKey: "sk-member-a",
+      priority: 1,
+      label: "member-codex",
+    },
+    memberCaller,
+  );
+
+  const memberCodexEnv = await harness.behavior.resolveProviderEnv("codex", {
+    purpose: "model-list",
+    hostId: "host-test",
+    actorUserId: "user-a",
+  });
+
+  const memberCodexToken = String(
+    memberCodexEnv.find((entry) => entry.name === "CODEX_POOL_AUTH_TOKEN")
+      ?.value,
+  );
+
+  const memberModelsRes = await harness.behavior.fetchHttp(
+    "GET",
+    "/v1/models",
+    {
+      headers: { "x-omnyo-account-pool-token": memberCodexToken },
+    },
+  );
+
+  expect(memberModelsRes.status).toBe(200);
+  await memberModelsRes.text();
+  expect(seen.at(-1)?.auth).toBe("Bearer sk-member-a");
+
+  await expect(
+    harness.behavior.resolveProviderEnvHealth("codex", {
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).resolves.toEqual({
+    label: "Proxied",
+    statusMessage: "Credentials are provided by the Account Pooler hub.",
+  });
+
+  const memberAccountId = (
+    (await harness.callRpc("account.list", null, memberCaller)) as Array<{
+      id: string;
+    }>
+  )[0]!.id;
+
+  await harness.callRpc(
+    "account.disable",
+    { id: memberAccountId },
+    memberCaller,
+  );
+
+  await expect(
+    harness.behavior.resolveProviderModelNotice("codex", {
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).resolves.toBeNull();
+  await expect(
+    harness.behavior.resolveProviderEnvHealth("codex", {
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).resolves.toBeNull();
+
+  await harness.callRpc(
+    "account.enable",
+    { id: memberAccountId },
+    memberCaller,
+  );
+  harness.behavior.experimental_setTeamMembers([]);
+  await expect(
+    harness.behavior.resolveProviderEnv("codex", {
+      purpose: "model-list",
+      hostId: "host-test",
+      actorUserId: "user-a",
+    }),
+  ).rejects.toThrow("could not prepare");
+
+  const revokedRes = await harness.behavior.fetchHttp("GET", "/v1/models", {
+    headers: { "x-omnyo-account-pool-token": memberCodexToken },
+  });
+
+  expect([401, 403]).toContain(revokedRes.status);
+  await revokedRes.text();
+
+  failOwnerCodex = true;
+
+  const erroredRes = await harness.behavior.fetchHttp("GET", "/v1/models", {
+    headers: { "x-omnyo-account-pool-token": ownerCodexToken },
+  });
+
+  expect(erroredRes.status).toBe(401);
+  await erroredRes.text();
+
+  await expect(
+    harness.behavior.resolveProviderModelNotice("codex", {
+      hostId: "host-test",
+      actorUserId: "local-owner",
+    }),
+  ).resolves.toEqual({
+    message: "OpenAI accounts unavailable",
+    detail: null,
+    until: null,
+  });
+  await expect(
+    harness.behavior.resolveProviderModelNotice("codex", {
+      hostId: "host-test",
+    }),
+  ).resolves.toBeNull();
+});

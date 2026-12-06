@@ -4,6 +4,7 @@ import {
   getStoredProviderModelCatalog,
   setNativeClaudeProfilesOwnerPilot,
   updateHost,
+  upsertHost,
 } from "@omnyo/db";
 import type { JsonValue, ProviderFork } from "@omnyo/domain";
 import {
@@ -439,7 +440,11 @@ describe("provider model catalog store", () => {
         expect(asked).toEqual([
           {
             providerId: "codex",
-            context: { purpose: "model-list", hostId: host.hostId },
+            context: {
+              purpose: "model-list",
+              hostId: host.hostId,
+              actorUserId: "local-owner",
+            },
           },
         ]);
         expect(
@@ -1292,5 +1297,123 @@ describe("provider model catalog store", () => {
         expect(host.listRequests("claude-code")).toHaveLength(3);
       },
     );
+  });
+
+  it("isolates model catalog caches and plugin env resolution by actorUserId", async () => {
+    await withTestHarness(async (harness) => {
+      const host = setupCatalogHost(harness, {
+        id: "host-catalog-actor-isolation",
+      });
+
+      const askedActors: Array<string | undefined> = [];
+
+      setPluginAgentContributions({
+        listSkillRootContributions: () => [],
+        listAgentTools: () => [],
+        listInstructionContributions: () => [],
+        findAgentTool: () => undefined,
+        invokeAgentTool: async () => ({
+          success: false,
+          contentItems: [{ type: "inputText", text: "unused" }],
+        }),
+        resolveMention: async () => ({ ok: false, error: "unused" }),
+        resolveProviderEnv: async ({ context }) => {
+          if (context.purpose !== "model-list") {
+            return { entries: [] };
+          }
+
+          askedActors.push(context.actorUserId);
+
+          return {
+            entries: [
+              {
+                name: "CODEX_POOL_AUTH_TOKEN",
+                value: `token-${context.actorUserId ?? "none"}`,
+                source: { plugin: "account-pool" },
+                reason: "Actor-scoped pool token",
+              },
+            ],
+          };
+        },
+      });
+
+      host.setAnswer((command) => {
+        const token = command.contributedEnv.find(
+          (entry) => entry.name === "CODEX_POOL_AUTH_TOKEN",
+        )?.value;
+
+        return catalogAnswer(modelList(`codex-${String(token)}`));
+      });
+
+      try {
+        const codex = requireRegistration(harness, "codex").info;
+
+        const ownerResult = await host.store.read(harness.deps, {
+          hostId: host.hostId,
+          provider: codex,
+          cwd: null,
+          actorUserId: "local-owner",
+          access: { kind: "picker" },
+        });
+
+        const memberCatalogResult = await host.store.read(harness.deps, {
+          hostId: host.hostId,
+          provider: codex,
+          cwd: null,
+          actorUserId: "user-a",
+          access: { kind: "picker" },
+        });
+
+        expect(ownerResult).toMatchObject({
+          kind: "catalog",
+          models: [{ model: "codex-token-local-owner" }],
+        });
+        expect(memberCatalogResult).toMatchObject({
+          kind: "catalog",
+          models: [{ model: "codex-token-user-a" }],
+        });
+
+        const memberHost = upsertHost(harness.db, harness.hub, {
+          id: "host-catalog-member-owner",
+          name: "Member Host",
+          ownerUserId: "user-a",
+        });
+
+        const memberSession = seedSession(harness.deps, memberHost.id);
+
+        registerHostRpcResponder(harness, {
+          hostId: memberHost.id,
+          sessionId: memberSession.id,
+          handle: (request) => {
+            if (request.command.type === "provider.list_models") {
+              const token = request.command.contributedEnv.find(
+                (entry) => entry.name === "CODEX_POOL_AUTH_TOKEN",
+              )?.value;
+
+              return catalogAnswer(modelList(`codex-${String(token)}`));
+            }
+
+            return healthAnswer("ready");
+          },
+        });
+
+        const memberExecutionOptions = await resolveSystemExecutionOptions(
+          harness.deps,
+          {
+            hostId: memberHost.id,
+            providerId: "codex",
+            ownerUserId: "user-a",
+          },
+        );
+
+        expect(modelIds(memberExecutionOptions)).toEqual([
+          "codex-token-user-a",
+        ]);
+        expect(askedActors).toEqual(["local-owner", "user-a", "user-a"]);
+        expect(host.listRequests("codex")).toHaveLength(2);
+      } finally {
+        setPluginAgentContributions(undefined);
+      }
+    });
   });
 });

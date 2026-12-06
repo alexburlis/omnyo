@@ -1,6 +1,8 @@
 import {
   getProjectExecutionDefaults,
+  getThread,
   getThreadExecutionOverride,
+  LOCAL_OWNER_USER_ID,
   setThreadExecutionOverride,
   type ThreadExecutionOverride,
 } from "@omnyo/db";
@@ -193,10 +195,14 @@ async function loadThreadProviderModels(
   thread: Thread,
   requiredModel: string | null,
 ): Promise<readonly AvailableModel[]> {
+  const ownerUserId =
+    getThread(deps.db, thread.id)?.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
   const result = await resolveSystemExecutionOptionsForValidation(
     deps,
     {
       providerId: thread.providerId,
+      ownerUserId,
       ...(thread.environmentId !== null
         ? { environmentId: thread.environmentId }
         : {}),

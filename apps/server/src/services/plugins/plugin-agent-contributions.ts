@@ -96,6 +96,7 @@ export async function resolvePluginProviderEnv(args: {
 export async function resolvePluginProviderEnvHealth(args: {
   providerId: string;
   hostId: string;
+  actorUserId?: string;
 }) {
   const active = contributions;
 
@@ -105,6 +106,9 @@ export async function resolvePluginProviderEnvHealth(args: {
     providerId: args.providerId,
     context: {
       hostId: args.hostId,
+      ...(args.actorUserId === undefined
+        ? {}
+        : { actorUserId: args.actorUserId }),
     },
   });
 }
@@ -112,6 +116,7 @@ export async function resolvePluginProviderEnvHealth(args: {
 export async function resolvePluginProviderModelNotice(args: {
   providerId: string;
   hostId: string;
+  actorUserId?: string;
 }) {
   const active = contributions;
 
@@ -121,6 +126,9 @@ export async function resolvePluginProviderModelNotice(args: {
     providerId: args.providerId,
     context: {
       hostId: args.hostId,
+      ...(args.actorUserId === undefined
+        ? {}
+        : { actorUserId: args.actorUserId }),
     },
   });
 }

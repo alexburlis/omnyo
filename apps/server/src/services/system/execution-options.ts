@@ -12,7 +12,7 @@ import {
   type AvailableModel,
   type ProviderInfo,
 } from "@omnyo/domain";
-import { getAppSettings } from "@omnyo/db";
+import { getAppSettings, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type {
   HostDaemonBridgeLaunch,
   ProviderHealthResult,
@@ -58,6 +58,7 @@ interface ResolveSystemProviderModelsArgs {
   claudeProfileId?: string;
   cwd?: string;
   hostId: string;
+  ownerUserId?: string;
   providerId: string;
 }
 
@@ -389,6 +390,7 @@ export async function resolveSystemProviderModels(
       : { claudeProfileId: args.claudeProfileId }),
     cwd: args.cwd ?? null,
     hostId: args.hostId,
+    actorUserId: args.ownerUserId ?? LOCAL_OWNER_USER_ID,
     provider,
     access: { kind: "validation", requiredModel: null },
   });
@@ -538,6 +540,8 @@ async function resolveExecutionOptions(
       ).find((provider) => provider.id === query.providerId)
     : undefined;
 
+  const actorUserId = query.ownerUserId ?? LOCAL_OWNER_USER_ID;
+
   const earlyModelResultPromise =
     hostId !== null && configuredRequestedProvider
       ? loadSystemProviderModels(deps, {
@@ -546,6 +550,7 @@ async function resolveExecutionOptions(
             : { claudeProfileId: query.claudeProfileId }),
           cwd: cwd ?? null,
           hostId,
+          actorUserId,
           provider: configuredRequestedProvider,
           access,
         })
@@ -634,11 +639,12 @@ async function resolveExecutionOptions(
           : { claudeProfileId: query.claudeProfileId }),
         cwd: cwd ?? null,
         hostId,
+        actorUserId,
         provider: modelsProvider,
         access,
       }),
     query.claudeProfileId === undefined
-      ? resolveProviderModelNotice(modelsProvider.id, hostId)
+      ? resolveProviderModelNotice(modelsProvider.id, hostId, actorUserId)
       : Promise.resolve(null),
   ]);
 
@@ -665,8 +671,13 @@ async function resolveExecutionOptions(
 async function resolveProviderModelNotice(
   providerId: string,
   hostId: string,
+  actorUserId: string,
 ): Promise<SystemExecutionOptionsModelNotice | null> {
-  const notice = await resolvePluginProviderModelNotice({ providerId, hostId });
+  const notice = await resolvePluginProviderModelNotice({
+    providerId,
+    hostId,
+    actorUserId,
+  });
 
   return notice === null
     ? null
@@ -684,6 +695,7 @@ async function loadSystemProviderModels(
     claudeProfileId?: string;
     cwd: string | null;
     hostId: string;
+    actorUserId?: string;
     provider: ProviderInfo;
     access: ProviderModelCatalogAccess;
   },

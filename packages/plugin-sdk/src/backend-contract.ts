@@ -1985,6 +1985,7 @@ export interface PluginProviders {
 
 export interface ExperimentalPluginProviderModelNoticeContext {
   hostId: string;
+  actorUserId?: string;
 }
 
 export interface ExperimentalPluginProviderModelNotice {
@@ -2012,6 +2013,7 @@ export type ExperimentalPluginProviderEnvContext =
   | {
       purpose: "model-list";
       hostId: string;
+      actorUserId?: string;
     };
 
 export interface ExperimentalPluginProviderEnvEntry {
@@ -2022,6 +2024,7 @@ export interface ExperimentalPluginProviderEnvEntry {
 
 export interface ExperimentalPluginProviderEnvHealthContext {
   hostId: string;
+  actorUserId?: string;
 }
 
 export interface ExperimentalPluginProviderEnvHealth {

@@ -1,5 +1,5 @@
 import type { ProviderHealth } from "@omnyo/host-daemon-contract";
-import { updateHost } from "@omnyo/db";
+import { updateHost, upsertHost } from "@omnyo/db";
 import { describe, expect, it, vi } from "vitest";
 import { getProviderStates } from "../../src/services/system/provider-states.js";
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
@@ -10,6 +10,7 @@ import {
   seedHost,
   seedHostSession,
   seedProjectWithSource,
+  seedSession,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 
@@ -506,6 +507,109 @@ describe("getProviderStates", () => {
       expect(healthCwds.filter((cwd) => cwd !== undefined)).toEqual(
         Array(4).fill(environment.path),
       );
+    });
+  });
+
+  it("passes actorUserId to resolveProviderEnvHealth and isolates cached states per actor", async () => {
+    await withTestHarness(async (harness) => {
+      const seenActors: Array<string | undefined> = [];
+
+      setPluginAgentContributions({
+        listSkillRootContributions: () => [],
+        listAgentTools: () => [],
+        listInstructionContributions: () => [],
+        findAgentTool: () => undefined,
+        invokeAgentTool: async () => ({
+          success: false,
+          contentItems: [{ type: "inputText", text: "unused" }],
+        }),
+        resolveMention: async () => ({ ok: false, error: "unused" }),
+        resolveProviderEnvHealth: async ({ providerId, context }) => {
+          if (providerId !== "codex") return null;
+          seenActors.push(context.actorUserId);
+
+          return context.actorUserId === "local-owner"
+            ? {
+                label: "Proxied",
+                statusMessage:
+                  "Credentials are provided by the Account Pooler hub.",
+              }
+            : null;
+        },
+      });
+
+      try {
+        const { host: ownerHost, session: ownerSession } = seedHostSession(
+          harness.deps,
+          {
+            id: "host-provider-states-owner",
+          },
+        );
+
+        const memberHost = upsertHost(harness.db, harness.hub, {
+          id: "host-provider-states-member",
+          name: "Member Host",
+          ownerUserId: "user-a",
+        });
+
+        const memberSession = seedSession(harness.deps, memberHost.id);
+
+        for (const [hostId, sessionId] of [
+          [ownerHost.id, ownerSession.id],
+          [memberHost.id, memberSession.id],
+        ] as const) {
+          registerHostRpcResponder(harness, {
+            hostId,
+            sessionId,
+            handle: (request) => {
+              if (request.command.type === "provider.health") {
+                return {
+                  ok: true,
+                  result: {
+                    supported: true,
+                    health:
+                      request.command.providerId === "codex"
+                        ? {
+                            ...readyHealth("codex"),
+                            status: "unauthenticated",
+                            loginCommand: "codex login",
+                          }
+                        : readyHealth(request.command.providerId),
+                  },
+                };
+              }
+
+              throw new Error(`Unexpected command ${request.command.type}`);
+            },
+          });
+        }
+
+        const ownerStates = await getProviderStates(
+          harness.deps,
+          { hostId: ownerHost.id },
+          "local-owner",
+        );
+
+        const memberStates = await getProviderStates(
+          harness.deps,
+          { hostId: memberHost.id },
+          "user-a",
+        );
+
+        expect(
+          ownerStates.providers.find(
+            (provider) => provider.providerId === "codex",
+          ),
+        ).toMatchObject({ status: "ready", planLabel: "Proxied" });
+        expect(
+          memberStates.providers.find(
+            (provider) => provider.providerId === "codex",
+          ),
+        ).toMatchObject({ status: "unauthenticated", planLabel: null });
+        expect(seenActors).toEqual(["local-owner", "user-a"]);
+      } finally {
+        setPluginAgentContributions(undefined);
+      }
     });
   });
 });
