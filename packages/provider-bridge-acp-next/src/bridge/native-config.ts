@@ -334,9 +334,14 @@ async function selectAcpNativeReasoning(args: {
     return;
   }
 
+  const hasAdvertisedConfigOptions =
+    (args.session.nativeConfig.configOptions?.length ?? 0) > 0;
+
   const thoughtLevelOption =
     findAcpThoughtLevelConfigOption(args.session.nativeConfig.configOptions) ??
-    nativeReasoningToThoughtLevelOption(args.nativeReasoning);
+    (args.session.dialect.id === "antigravity" && hasAdvertisedConfigOptions
+      ? undefined
+      : nativeReasoningToThoughtLevelOption(args.nativeReasoning));
 
   if (!thoughtLevelOption) {
     return;

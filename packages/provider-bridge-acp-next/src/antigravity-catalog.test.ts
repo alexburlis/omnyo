@@ -10,6 +10,7 @@ import {
   parseAntigravityVersion,
   resolveAntigravityNativeModelId,
 } from "./antigravity-catalog.js";
+import { applyConfiguredReasoningToModels } from "./bridge/model-discovery.js";
 
 describe("Antigravity version gating", () => {
   it("parses semantic versions across common CLI output shapes", () => {
@@ -129,7 +130,166 @@ describe("buildAntigravityModelCatalog", () => {
       id: ANTIGRAVITY_LEGACY_ORCHESTRATOR_MODEL_ID,
       model: ANTIGRAVITY_LEGACY_ORCHESTRATOR_MODEL_ID,
       displayName: "Orchestrator",
+      reasoningDiscovery: "known",
+      supportedReasoningEfforts: [],
       isDefault: false,
+    });
+    expect(
+      built!.models.find((m) => m.id === "gemini-pro-orchestrator"),
+    ).toMatchObject({
+      reasoningDiscovery: "known",
+      supportedReasoningEfforts: [],
+    });
+  });
+
+  it("keeps Orchestrator models free of nativeReasoning fallback efforts when agy acp omits effort variants", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: [
+        {
+          id: "model",
+          category: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+            {
+              value: "gemini-pro-orchestrator-neon",
+              name: "Orchestrator (Neon)",
+            },
+            {
+              value: "gemini-pro-orchestrator",
+              name: "Orchestrator (Carbon)",
+            },
+            {
+              value: "gemini-pro-orchestrator-argon",
+              name: "Orchestrator (Argon)",
+            },
+          ],
+        },
+      ],
+      sessionModels: {
+        currentModelId: "gemini-4-neon-high",
+        availableModels: [
+          { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+          { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+          { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+          { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+          { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+          {
+            modelId: "gemini-4-carbon-medium",
+            name: "Gemini 4 Carbon (Medium)",
+          },
+          { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+          {
+            modelId: "gemini-pro-orchestrator-neon",
+            name: "Orchestrator (Neon)",
+          },
+          {
+            modelId: "gemini-pro-orchestrator",
+            name: "Orchestrator (Carbon)",
+          },
+          {
+            modelId: "gemini-pro-orchestrator-argon",
+            name: "Orchestrator (Argon)",
+          },
+        ],
+      },
+    });
+
+    expect(built).not.toBeNull();
+
+    const reasoningArgs = {
+      reasoningCli: undefined,
+      nativeReasoning: {
+        configId: "thought_level",
+        supportedLevels: ["low", "medium", "high", "xhigh"] as const,
+        defaultLevel: "high" as const,
+      },
+    };
+
+    const models = applyConfiguredReasoningToModels(built!.models, {
+      ...reasoningArgs,
+      nativeReasoning: {
+        ...reasoningArgs.nativeReasoning,
+        supportedLevels: [...reasoningArgs.nativeReasoning.supportedLevels],
+      },
+    });
+
+    const selectedOnlyModels = applyConfiguredReasoningToModels(
+      built!.selectedOnlyModels,
+      {
+        ...reasoningArgs,
+        nativeReasoning: {
+          ...reasoningArgs.nativeReasoning,
+          supportedLevels: [...reasoningArgs.nativeReasoning.supportedLevels],
+        },
+      },
+    );
+
+    for (const orchestratorId of [
+      "gemini-pro-orchestrator-neon",
+      "gemini-pro-orchestrator",
+      "gemini-pro-orchestrator-argon",
+    ]) {
+      expect(models.find((m) => m.id === orchestratorId)).toMatchObject({
+        reasoningDiscovery: "known",
+        supportedReasoningEfforts: [],
+      });
+    }
+
+    expect(
+      selectedOnlyModels.find(
+        (m) => m.id === ANTIGRAVITY_LEGACY_ORCHESTRATOR_MODEL_ID,
+      ),
+    ).toMatchObject({
+      reasoningDiscovery: "known",
+      supportedReasoningEfforts: [],
+    });
+
+    expect(
+      models
+        .find((m) => m.id === "gemini-4-neon")
+        ?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(
+      models
+        .find((m) => m.id === "gemini-4-carbon")
+        ?.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ).toEqual(["low", "medium", "high"]);
+  });
+
+  it("marks Orchestrator models known even when sessionModels is absent, while non-orchestrator models stay unknown", () => {
+    const built = buildAntigravityModelCatalog({
+      configOptions: [
+        {
+          id: "model",
+          category: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            {
+              value: "gemini-pro-orchestrator-neon",
+              name: "Orchestrator (Neon)",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(built).not.toBeNull();
+    expect(built!.models.find((m) => m.id === "gemini-4-neon")).toMatchObject({
+      reasoningDiscovery: "unknown",
+      supportedReasoningEfforts: [],
+    });
+    expect(
+      built!.models.find((m) => m.id === "gemini-pro-orchestrator-neon"),
+    ).toMatchObject({
+      reasoningDiscovery: "known",
+      supportedReasoningEfforts: [],
     });
   });
 

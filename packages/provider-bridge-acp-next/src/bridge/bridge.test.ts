@@ -3432,6 +3432,100 @@ describe("acp bridge", () => {
     expect(usageResponse.result).toEqual({ supported: false });
   }, 20_000);
 
+  it("keeps Orchestrator models free of nativeReasoning fallback efforts in Antigravity model/list", async () => {
+    const customModels = [
+      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+      {
+        value: "gemini-pro-orchestrator-neon",
+        name: "Orchestrator (Neon)",
+      },
+    ];
+
+    const res = await env.sendModelList({
+      dialectId: "antigravity",
+      nativeReasoning: {
+        configId: "thought_level",
+        supportedLevels: ["low", "medium", "high", "xhigh"],
+        defaultLevel: "high",
+      },
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_MODELS_FIELD: "1",
+        FAKE_ACP_AGENT_VERSION: "1.5.20",
+        FAKE_ACP_INITIAL_MODEL: "gemini-4-neon",
+        FAKE_ACP_CUSTOM_MODELS: JSON.stringify(customModels),
+      },
+    });
+
+    expect(res.error).toBeUndefined();
+
+    const result = res.result as {
+      models: {
+        id: string;
+        reasoningDiscovery?: string;
+        supportedReasoningEfforts: { reasoningEffort: string }[];
+      }[];
+    };
+
+    const orchestrator = result.models.find(
+      (m) => m.id === "gemini-pro-orchestrator-neon",
+    );
+
+    expect(orchestrator).toMatchObject({
+      id: "gemini-pro-orchestrator-neon",
+      reasoningDiscovery: "known",
+      supportedReasoningEfforts: [],
+    });
+  }, 20_000);
+
+  it("does not send thought_level config requests for Antigravity Orchestrator when configOptions omits thought_level", async () => {
+    const requestLog = join(
+      env.workspaceDir,
+      "agy-orch-no-thought-requests.log",
+    );
+
+    const customModels = [
+      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+      {
+        value: "gemini-pro-orchestrator-neon",
+        name: "Orchestrator (Neon)",
+      },
+    ];
+
+    await env.startThread({
+      dialectId: "antigravity",
+      model: "gemini-pro-orchestrator-neon",
+      reasoningLevel: "xhigh",
+      nativeReasoning: {
+        configId: "thought_level",
+        supportedLevels: ["low", "medium", "high", "xhigh"],
+        defaultLevel: "high",
+      },
+      envVars: {
+        FAKE_ACP_MODEL_CONFIG: "1",
+        FAKE_ACP_AGENT_VERSION: "1.5.20",
+        FAKE_ACP_INITIAL_MODEL: "gemini-4-neon",
+        FAKE_ACP_CUSTOM_MODELS: JSON.stringify(customModels),
+        FAKE_ACP_REQUEST_LOG: requestLog,
+      },
+    });
+
+    const configRequests = setConfigRequests(requestLog) as {
+      configId?: unknown;
+      value?: unknown;
+    }[];
+
+    expect(configRequests).toContainEqual(
+      expect.objectContaining({
+        configId: "model",
+        value: "gemini-pro-orchestrator-neon",
+      }),
+    );
+    expect(configRequests.some((req) => req.configId === "thought_level")).toBe(
+      false,
+    );
+  }, 20_000);
+
   it("sends instructions via _meta.antigravity.systemPrompt.append on session/new and session/resume instead of prepending to the first prompt", async () => {
     const startLog = join(env.workspaceDir, "agy-meta-start.log");
 

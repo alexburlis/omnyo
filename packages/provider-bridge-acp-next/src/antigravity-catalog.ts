@@ -269,6 +269,7 @@ export function buildAntigravityModelCatalog(args: {
   );
 
   const variantEffortsByModel = new Map<string, Set<ReasoningLevel>>();
+  const seenInAvailableVariants = new Set<string>();
   const displayNameByModel = new Map<string, string>();
   const orderedModelIds: string[] = [];
 
@@ -292,6 +293,8 @@ export function buildAntigravityModelCatalog(args: {
       variant.name,
       knownBaseIds,
     );
+
+    seenInAvailableVariants.add(parsed.baseId);
 
     if (!variantEffortsByModel.has(parsed.baseId)) {
       orderedModelIds.push(parsed.baseId);
@@ -323,6 +326,11 @@ export function buildAntigravityModelCatalog(args: {
       compareReasoningLevels,
     );
 
+    const hasKnownReasoning =
+      efforts.length > 0 ||
+      seenInAvailableVariants.has(baseId) ||
+      isAntigravityOrchestratorModelId(baseId);
+
     const displayName = stripRedundantEffortSuffix(formatted, efforts);
 
     models.push({
@@ -330,7 +338,7 @@ export function buildAntigravityModelCatalog(args: {
       model: baseId,
       displayName,
       description: "",
-      reasoningDiscovery: efforts.length > 0 ? "known" : "unknown",
+      reasoningDiscovery: hasKnownReasoning ? "known" : "unknown",
       supportedReasoningEfforts: reasoningEffortsForLevels(efforts),
       supportedServiceTiers: [],
       defaultReasoningEffort: defaultEffortForSupported(efforts),
