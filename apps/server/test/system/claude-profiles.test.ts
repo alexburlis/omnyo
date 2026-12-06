@@ -824,4 +824,48 @@ describe("native Claude profile owner pilot", () => {
       },
     );
   });
+
+  it("reports host-disconnected only when pilot is enabled and the primary host daemon is offline", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const { db, deps } = harness;
+        const primary = upsertHost(db, noopNotifier, { name: "owner-mac" });
+        await writeFile(
+          join(deps.config.dataDir, HOST_ID_FILE_NAME),
+          primary.id,
+        );
+        setNativeClaudeProfilesOwnerPilot(db, true);
+
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: primary.id }),
+        ).resolves.toEqual({
+          action: "list",
+          supported: false,
+          profiles: [],
+          defaultSelection: { kind: "unprofiled" },
+          unavailableReason: "host-disconnected",
+        });
+
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: "other-host" }),
+        ).resolves.toEqual({
+          action: "list",
+          supported: false,
+          profiles: [],
+          defaultSelection: { kind: "unprofiled" },
+        });
+
+        setNativeClaudeProfilesOwnerPilot(db, false);
+        await expect(
+          manageClaudeProfiles(deps, { action: "list", hostId: primary.id }),
+        ).resolves.toEqual({
+          action: "list",
+          supported: false,
+          profiles: [],
+          defaultSelection: { kind: "unprofiled" },
+        });
+      },
+    );
+  });
 });

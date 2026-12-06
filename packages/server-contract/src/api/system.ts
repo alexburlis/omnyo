@@ -102,6 +102,7 @@ export const systemClaudeProfilesResultSchema = z
         supported: z.boolean(),
         profiles: z.array(claudeProfileSchema),
         defaultSelection: claudeProfileSelectionSchema,
+        unavailableReason: z.enum(["host-disconnected"]).optional(),
       })
       .strict(),
     z

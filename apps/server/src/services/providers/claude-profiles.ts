@@ -141,27 +141,38 @@ function unavailable(): never {
   );
 }
 
-function supportedHost(
+type HostSupportStatus = "supported" | "host-disconnected" | "unsupported";
+
+function hostSupportStatus(
   deps: WorkSessionDeps,
   hostId: string,
   minimumProtocol = NATIVE_CLAUDE_PROFILE_PROTOCOL,
-): boolean {
+): HostSupportStatus {
   if (
     !deps.config.nativeClaudeProfilesOwnerPilotAvailable ||
     hostId !== resolvePrimaryHostId(deps)
   )
-    return false;
+    return "unsupported";
   const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
 
   const session =
     sessionId === null ? null : getSessionById(deps.db, { sessionId });
 
-  return (
-    session !== null &&
-    session.status === "active" &&
-    deps.hub.getDaemonPlatformForHost(hostId) === "darwin" &&
+  if (session === null || session.status !== "active")
+    return "host-disconnected";
+
+  return deps.hub.getDaemonPlatformForHost(hostId) === "darwin" &&
     session.protocolVersion >= minimumProtocol
-  );
+    ? "supported"
+    : "unsupported";
+}
+
+function supportedHost(
+  deps: WorkSessionDeps,
+  hostId: string,
+  minimumProtocol = NATIVE_CLAUDE_PROFILE_PROTOCOL,
+): boolean {
+  return hostSupportStatus(deps, hostId, minimumProtocol) === "supported";
 }
 
 function requireProfileHost(deps: WorkSessionDeps, hostId: string): void {
@@ -286,15 +297,19 @@ export async function manageClaudeProfiles(
   if (request.action === "list") {
     requireProject(deps, request.projectId);
 
-    if (
-      !getNativeClaudeProfilesOwnerPilot(deps.db) ||
-      !supportedHost(deps, request.hostId)
-    )
+    const support = getNativeClaudeProfilesOwnerPilot(deps.db)
+      ? hostSupportStatus(deps, request.hostId)
+      : "unsupported";
+
+    if (support !== "supported")
       return {
         action: "list",
         supported: false,
         profiles: [],
         defaultSelection: { kind: "unprofiled" },
+        ...(support === "host-disconnected"
+          ? { unavailableReason: "host-disconnected" as const }
+          : {}),
       };
 
     const result = await claudeProfileListCache(deps).run(
@@ -352,8 +367,6 @@ export async function manageClaudeProfiles(
   if (request.action === "usage") {
     const { hostId, profileId } = request;
 
-    requireEnabledProfile(await readProfile(deps, hostId, profileId));
-
     const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
 
     const session =
@@ -371,6 +384,8 @@ export async function manageClaudeProfiles(
     return claudeProfileUsageCache(deps).run(
       `${hostId} ${profileId}`,
       async () => {
+        requireEnabledProfile(await readProfile(deps, hostId, profileId));
+
         const result = await callHostOnlineRpc(deps, {
           hostId,
           timeoutMs: 30_000,

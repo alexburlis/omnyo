@@ -45,6 +45,8 @@ type ClaudeAuthStatus = z.infer<typeof claudeAuthStatusSchema>;
 
 const authStatusUnavailable = "Claude Code did not report its login status.";
 
+const SUBSCRIPTION_USAGE_TIMEOUT_MS = 15_000;
+
 async function claudeExecutable(): Promise<string> {
   const explicit = process.env.OMNYO_CLAUDE_CODE_EXECUTABLE?.trim();
 
@@ -404,7 +406,11 @@ async function readSubscriptionUsage(
   email: string,
 ) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7_000);
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    SUBSCRIPTION_USAGE_TIMEOUT_MS,
+  );
 
   const session = query({
     prompt: (async function* () {
