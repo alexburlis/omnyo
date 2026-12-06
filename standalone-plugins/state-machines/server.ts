@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createStateMachineService } from "./src/service.js";
 import {
   createOmnyoStateMachineAdapter,
+  ensureHomeThreadActive,
   homeMetadataSchema,
   workerMetadataSchema,
 } from "./src/actions/omnyo-adapter.js";
@@ -50,7 +51,10 @@ export default async function plugin(api: PluginApi) {
     },
   });
 
-  const questions = new HomeQuestions(api.ui, api.log, service);
+  const questions = new HomeQuestions(api.ui, api.log, service, Date.now, (threadId) =>
+    ensureHomeThreadActive(api, threadId),
+  );
+
   changed = () => questions.schedule();
 
   const rpcHandlers = registerStateMachineRpc(api, service, {

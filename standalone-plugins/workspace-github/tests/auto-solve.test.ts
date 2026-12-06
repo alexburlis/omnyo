@@ -1196,3 +1196,413 @@ it("uses repository APIs for company CI and never falls back to personal notific
     await harness.lifecycle.dispose();
   }
 });
+
+it("reconciles stale active attempts against State Machines lifecycle while keeping live runs blocked", async () => {
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+
+  const { api, harness } = createFakePluginHost({
+    sdk: {
+      projects: {
+        list: async () => [
+          {
+            id: "proj_app",
+            name: "App",
+            sources: [{ type: "local_path", hostId: "mac", path: "/work/app" }],
+          },
+        ],
+      },
+      hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      plugins: {
+        getSettings: async () => ({ ok: true, schema: {}, values: {} }),
+        callRpc: async (request) => {
+          if (request.pluginId !== "state-machines" || request.method !== "sm_instance_inspect") {
+            throw new Error(`Unexpected RPC: ${request.pluginId}.${request.method}`);
+          }
+
+          const { instanceId } = z.object({ instanceId: z.string() }).parse(request.input);
+
+          if (instanceId === "ins_stopped") {
+            return { ok: true, value: { instanceId: "ins_stopped", lifecycle: "stopped" } };
+          }
+
+          if (instanceId === "ins_running") {
+            return { ok: true, value: { instanceId: "ins_running", lifecycle: "running" } };
+          }
+
+          throw new Error(`Unexpected instance: ${instanceId}`);
+        },
+      },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "authStatus") return { state: "ready", error: null };
+
+      if (call.method === "discover") {
+        return { repos: [{ repo: "acme/app", path: "/work/app" }], problems: [] };
+      }
+
+      if (call.method === "gh") {
+        const { args } = discoveryContract.gh.input.parse(call.input);
+        const endpoint = args[1] ?? "";
+
+        if (endpoint.startsWith("notifications")) {
+          return {
+            stdout: JSON.stringify([
+              {
+                id: "n_ci",
+                reason: "ci_activity",
+                unread: true,
+                updated_at: now,
+                repository: { full_name: "acme/app", default_branch: "main" },
+                subject: {
+                  title: "CI workflow run failed for main branch",
+                  type: "CheckSuite",
+                  url: null,
+                  latest_comment_url: null,
+                },
+              },
+              {
+                id: "n_lint",
+                reason: "ci_activity",
+                unread: true,
+                updated_at: now,
+                repository: { full_name: "acme/app", default_branch: "main" },
+                subject: {
+                  title: "Lint workflow run failed for main branch",
+                  type: "CheckSuite",
+                  url: null,
+                  latest_comment_url: null,
+                },
+              },
+            ]),
+          };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/actions/runs?")) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 601,
+                  workflow_id: 10,
+                  name: "CI",
+                  head_branch: "main",
+                  head_sha: "sha_ci_new",
+                  event: "push",
+                  status: "completed",
+                  conclusion: "failure",
+                  created_at: now,
+                  updated_at: now,
+                  html_url: "https://github.com/acme/app/actions/runs/601",
+                },
+                {
+                  id: 602,
+                  workflow_id: 20,
+                  name: "Lint",
+                  head_branch: "main",
+                  head_sha: "sha_lint_new",
+                  event: "push",
+                  status: "completed",
+                  conclusion: "failure",
+                  created_at: now,
+                  updated_at: now,
+                  html_url: "https://github.com/acme/app/actions/runs/602",
+                },
+              ],
+            }),
+          };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/pulls?")) {
+          return { stdout: JSON.stringify([]) };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/actions/runs/601/jobs")) {
+          return {
+            stdout: JSON.stringify({
+              jobs: [
+                {
+                  name: "CI",
+                  conclusion: "failure",
+                  steps: [{ name: "Test", conclusion: "failure" }],
+                },
+              ],
+            }),
+          };
+        }
+      }
+
+      throw new Error(`Unexpected host call: ${call.method}`);
+    },
+  });
+
+  try {
+    await plugin(api);
+
+    const db = api.storage.database();
+
+    const insert = db.prepare("INSERT INTO github_auto_attempts VALUES (?,?,?,?,?,?,?,?,?,?)");
+
+    insert.run(
+      "ghas_stale",
+      "ins_stopped",
+      "proj_app",
+      "acme/app",
+      "ci:acme/app:10:main:sha_ci_old",
+      today,
+      "active",
+      JSON.stringify({ lastOutcome: "" }),
+      now,
+      now,
+    );
+    insert.run(
+      "ghas_live",
+      "ins_running",
+      "proj_app",
+      "acme/app",
+      "ci:acme/app:20:main:sha_lint_old",
+      today,
+      "active",
+      JSON.stringify({ lastOutcome: "" }),
+      now,
+      now,
+    );
+
+    const res = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+
+    expect(res).toMatchObject({
+      status: "quiescent",
+      result: {
+        type: "result",
+        outcome: "event-found",
+        payload: {
+          workflowName: "CI",
+          headSha: "sha_ci_new",
+        },
+      },
+    });
+
+    const staleRow = z
+      .object({ state: z.string(), payload: z.string() })
+      .parse(
+        db.prepare("SELECT state, payload FROM github_auto_attempts WHERE id=?").get("ghas_stale"),
+      );
+
+    expect(staleRow.state).toBe("cancelled");
+    expect(JSON.parse(staleRow.payload)).toMatchObject({ lastOutcome: "instance-stopped" });
+
+    const liveRow = z
+      .object({ state: z.string() })
+      .parse(db.prepare("SELECT state FROM github_auto_attempts WHERE id=?").get("ghas_live"));
+
+    expect(liveRow.state).toBe("active");
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("ignores cooldownCiStreams for closed PRs while keeping open PR cooldown and marks cancelled attempts in cancel()", async () => {
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+
+  const { api, harness } = createFakePluginHost({
+    sdk: {
+      projects: {
+        list: async () => [
+          {
+            id: "proj_app",
+            name: "App",
+            sources: [{ type: "local_path", hostId: "mac", path: "/work/app" }],
+          },
+        ],
+      },
+      hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "authStatus") return { state: "ready", error: null };
+
+      if (call.method === "discover") {
+        return { repos: [{ repo: "acme/app", path: "/work/app" }], problems: [] };
+      }
+
+      if (call.method === "gh") {
+        const { args } = discoveryContract.gh.input.parse(call.input);
+        const endpoint = args[1] ?? "";
+
+        if (endpoint.startsWith("notifications")) {
+          return {
+            stdout: JSON.stringify([
+              {
+                id: "n_closed_pr",
+                reason: "ci_activity",
+                unread: true,
+                updated_at: now,
+                repository: { full_name: "acme/app", default_branch: "main" },
+                subject: {
+                  title: "CI workflow run failed for main branch",
+                  type: "CheckSuite",
+                  url: null,
+                  latest_comment_url: null,
+                },
+              },
+              {
+                id: "n_open_pr",
+                reason: "ci_activity",
+                unread: true,
+                updated_at: now,
+                repository: { full_name: "acme/app", default_branch: "main" },
+                subject: {
+                  title: "Release workflow run failed for main branch",
+                  type: "CheckSuite",
+                  url: null,
+                  latest_comment_url: null,
+                },
+              },
+            ]),
+          };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/actions/runs?")) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 701,
+                  workflow_id: 10,
+                  name: "CI",
+                  head_branch: "main",
+                  head_sha: "sha_after_merge",
+                  event: "push",
+                  status: "completed",
+                  conclusion: "failure",
+                  created_at: now,
+                  updated_at: now,
+                  html_url: "https://github.com/acme/app/actions/runs/701",
+                },
+                {
+                  id: 702,
+                  workflow_id: 30,
+                  name: "Release",
+                  head_branch: "main",
+                  head_sha: "sha_while_open",
+                  event: "push",
+                  status: "completed",
+                  conclusion: "failure",
+                  created_at: now,
+                  updated_at: now,
+                  html_url: "https://github.com/acme/app/actions/runs/702",
+                },
+              ],
+            }),
+          };
+        }
+
+        if (endpoint === "repos/acme/app/pulls/8") {
+          return { stdout: JSON.stringify({ state: "closed" }) };
+        }
+
+        if (endpoint === "repos/acme/app/pulls/9") {
+          return { stdout: JSON.stringify({ state: "open" }) };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/pulls?")) {
+          return { stdout: JSON.stringify([]) };
+        }
+
+        if (endpoint.startsWith("repos/acme/app/actions/runs/701/jobs")) {
+          return {
+            stdout: JSON.stringify({
+              jobs: [{ name: "CI", conclusion: "failure", steps: [] }],
+            }),
+          };
+        }
+      }
+
+      throw new Error(`Unexpected host call: ${call.method}`);
+    },
+  });
+
+  try {
+    await plugin(api);
+
+    const db = api.storage.database();
+
+    const insert = db.prepare("INSERT INTO github_auto_attempts VALUES (?,?,?,?,?,?,?,?,?,?)");
+
+    insert.run(
+      "ghas_merged_pr8",
+      "ins_old_1",
+      "proj_app",
+      "acme/app",
+      "ci:acme/app:10:main:sha_before_merge",
+      today,
+      "completed",
+      JSON.stringify({ lastOutcome: "pr-created", prNumber: 8 }),
+      now,
+      now,
+    );
+    insert.run(
+      "ghas_open_pr9",
+      "ins_old_2",
+      "proj_app",
+      "acme/app",
+      "ci:acme/app:30:main:sha_open_pr",
+      today,
+      "completed",
+      JSON.stringify({ lastOutcome: "pr-created", prNumber: 9 }),
+      now,
+      now,
+    );
+
+    const found = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+
+    expect(found).toMatchObject({
+      status: "quiescent",
+      result: {
+        type: "result",
+        outcome: "event-found",
+        payload: {
+          workflowName: "CI",
+          headSha: "sha_after_merge",
+        },
+      },
+    });
+
+    const runId = z
+      .object({ result: z.object({ payload: z.object({ runId: z.string() }) }) })
+      .parse(found).result.payload.runId;
+
+    const cancelled = await harness.behavior.callRpc(
+      "autoSolveCancel",
+      baseInvocation("cleanup", { runId }),
+    );
+
+    expect(cancelled).toMatchObject({
+      status: "quiescent",
+      result: { type: "cancelled" },
+    });
+
+    const cancelledRow = z
+      .object({ state: z.string(), payload: z.string() })
+      .parse(db.prepare("SELECT state, payload FROM github_auto_attempts WHERE id=?").get(runId));
+
+    expect(cancelledRow.state).toBe("cancelled");
+    expect(JSON.parse(cancelledRow.payload)).toMatchObject({ lastOutcome: "cancelled" });
+
+    // Second check-events still skips workflow 30 because PR #9 is open.
+    const next = await harness.behavior.callRpc(
+      "autoSolveStart",
+      baseInvocation("check-events", {}),
+    );
+
+    expect(next).toMatchObject({
+      status: "quiescent",
+      result: { type: "result", outcome: "no-events" },
+    });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});

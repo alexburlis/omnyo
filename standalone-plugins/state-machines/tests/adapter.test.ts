@@ -197,6 +197,7 @@ describe("Omnyo action adapter boundaries", () => {
     const { host, adapter } = makeAdapter({
       providers: codexProviders(),
       threads: {
+        get: () => makeThreadResponse({ id: "thr_home", projectId: request.projectId }),
         spawn: () => makeThreadResponse({ id: "thr_step", projectId: request.projectId }),
       },
     });
@@ -208,6 +209,72 @@ describe("Omnyo action adapter boundaries", () => {
       parentThreadId: "thr_home",
       title: "Agent · try 2",
     });
+  });
+
+  it("unarchives an archived home chat before spawning a visible step chat", async () => {
+    const request = { ...agentInvocation(), threadId: null, attempt: 1, homeThreadId: "thr_home" };
+    const order: string[] = [];
+
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        get: () =>
+          makeThreadResponse({
+            id: "thr_home",
+            projectId: request.projectId,
+            archivedAt: 1_796_000_000_000,
+          }),
+        unarchive: () => {
+          order.push("unarchive");
+
+          return { ok: true };
+        },
+        spawn: () => {
+          order.push("spawn");
+
+          return makeThreadResponse({ id: "thr_step", projectId: request.projectId });
+        },
+      },
+    });
+
+    expect(await adapter.start(request)).toMatchObject({
+      status: "running",
+      threadId: "thr_step",
+    });
+    expect(order).toEqual(["unarchive", "spawn"]);
+    expect(host.harness.sdk.callsTo("threads.unarchive")).toEqual([[{ threadId: "thr_home" }]]);
+  });
+
+  it("retries spawning a step chat once if the home chat was concurrently archived", async () => {
+    const request = { ...agentInvocation(), threadId: null, attempt: 1, homeThreadId: "thr_home" };
+    let spawnCount = 0;
+
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        get: () => makeThreadResponse({ id: "thr_home", projectId: request.projectId }),
+        unarchive: () => ({ ok: true }),
+        spawn: () => {
+          spawnCount += 1;
+
+          if (spawnCount === 1) {
+            throw Object.assign(new Error("Parent thread is invalid"), {
+              code: "parent_thread_invalid",
+              details: { reason: "archived", subject: "parent" },
+            });
+          }
+
+          return makeThreadResponse({ id: "thr_step_retry", projectId: request.projectId });
+        },
+      },
+    });
+
+    expect(await adapter.start(request)).toMatchObject({
+      status: "running",
+      threadId: "thr_step_retry",
+    });
+    expect(spawnCount).toBe(2);
+    expect(host.harness.sdk.callsTo("threads.unarchive")).toEqual([[{ threadId: "thr_home" }]]);
   });
 
   it("creates a visible home chat that names its run and rejects unusable home chats", async () => {

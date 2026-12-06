@@ -24,6 +24,9 @@ const itemSchema: z.ZodType<ExperimentalProjectSidebarItem> = z.lazy(() =>
       .startsWith("/")
       .refine((value) => !value.startsWith("//")),
     threadId: z.string().min(1).optional(),
+    experimental_claimedThreadIds: z.array(z.string().min(1)).optional(),
+    experimental_clickToToggle: z.boolean().optional(),
+    experimental_defaultCollapsed: z.boolean().optional(),
     status: z.object({ icon: z.string(), label: z.string() }).optional(),
     indicator: z
       .enum([

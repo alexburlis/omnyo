@@ -117,6 +117,11 @@ async function callLocalHandler(
         stateMachinesRpc.sm_machine_list.input.parse(input),
         rpcContext,
       );
+    case "sm_sidebar_list":
+      return handlers.sm_sidebar_list(
+        stateMachinesRpc.sm_sidebar_list.input.parse(input),
+        rpcContext,
+      );
     case "sm_machine_create":
       return handlers.sm_machine_create(
         stateMachinesRpc.sm_machine_create.input.parse(input),

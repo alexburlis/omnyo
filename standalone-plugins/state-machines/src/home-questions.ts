@@ -59,6 +59,7 @@ export class HomeQuestions {
     private readonly log: HomeQuestionLog,
     private readonly service: StateMachineService,
     private readonly clock: () => number = Date.now,
+    private readonly ensureThreadActive?: (threadId: string) => Promise<void>,
   ) {}
 
   get trackedCount(): number {
@@ -194,6 +195,8 @@ export class HomeQuestions {
     let result: Awaited<ReturnType<HomeQuestionUi["requestInput"]>>;
 
     try {
+      await this.ensureThreadActive?.(homeThreadId);
+
       const view = attentionView(this.service, item);
       const label = `${view.machineName}: ${view.title}`;
 

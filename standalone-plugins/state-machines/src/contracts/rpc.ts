@@ -84,6 +84,28 @@ const machineSummarySchema = z.strictObject({
   updatedAt: timestamp,
 });
 
+const sidebarInstanceSchema = z.strictObject({
+  instanceId: id,
+  lifecycle: lifecycleSchema,
+  phase: phaseSchema.nullable(),
+  stateId: id,
+  stateTitle: z.string(),
+  homeThreadId: id.nullable(),
+  openAttentionCount: revision,
+  activeStepThreadIds: z.array(id),
+  stepThreadIds: z.array(id),
+  updatedAt: timestamp,
+});
+
+const sidebarMachineSchema = z.strictObject({
+  machineId: id,
+  projectId: id,
+  name: z.string(),
+  openAttentionCount: revision,
+  instances: z.array(sidebarInstanceSchema),
+  updatedAt: timestamp,
+});
+
 const versionSummarySchema = z.strictObject({
   versionId: id,
   number: z.int().positive(),
@@ -307,6 +329,10 @@ export const stateMachinesRpc = defineRpcContract({
   sm_machine_list: {
     input: z.strictObject({ projectId: id.nullable(), limit: z.int().min(1).max(100).optional() }),
     output: envelope(z.array(machineSummarySchema)),
+  },
+  sm_sidebar_list: {
+    input: z.strictObject({ projectId: id.nullable(), limit: z.int().min(1).max(200).optional() }),
+    output: envelope(z.array(sidebarMachineSchema)),
   },
   sm_machine_create: {
     input: z.strictObject({

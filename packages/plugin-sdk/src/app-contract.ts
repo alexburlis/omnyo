@@ -1445,6 +1445,12 @@ export interface ExperimentalProjectSidebarItem {
   icon: IconName;
   href: string;
   threadId?: string;
+  /** Additional thread ids claimed out of the project's flat list without listing as children. */
+  experimental_claimedThreadIds?: readonly string[];
+  /** When children exist, plain left-click toggles expansion instead of navigating. */
+  experimental_clickToToggle?: boolean;
+  /** Start collapsed when no persisted expand/collapse state exists. */
+  experimental_defaultCollapsed?: boolean;
   status?: { icon: IconName; label: string };
   indicator?: PluginSidebarThreadIndicator;
   count?: number;

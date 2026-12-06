@@ -119,3 +119,67 @@ it("collects every project under the contributor identity and releases unloaded 
   act(() => removePluginSlotRegistrations("canvas"));
   expect(screen.getByRole("status").textContent).toBe("");
 });
+
+it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and experimental_defaultCollapsed", () => {
+  let collectedGroups: ReturnType<typeof useProjectSidebarItems> = [];
+
+  function Inspector() {
+    collectedGroups = useProjectSidebarItems();
+
+    return null;
+  }
+
+  setPluginSlotRegistrations(
+    "state-machines",
+    makePluginRegistrationSet({
+      projectSidebarItems: [
+        {
+          id: "state-machines",
+          useItems: () => [
+            {
+              projectId: "p1",
+              items: [
+                {
+                  id: "sm:m1",
+                  label: "Sentry Auto-Solve",
+                  icon: "Workflow",
+                  href: "/plugins/state-machines/panel",
+                  threadId: "thr_home",
+                  experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
+                  experimental_clickToToggle: true,
+                  experimental_defaultCollapsed: true,
+                  children: [
+                    {
+                      id: "sm:m1:t:thr_child_1",
+                      label: "Attention child",
+                      icon: "MessageCircle",
+                      href: "/projects/p1/threads/thr_child_1",
+                      threadId: "thr_child_1",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+
+  render(
+    <>
+      <ProjectSidebarItemsCollectors />
+      <Inspector />
+    </>,
+  );
+
+  expect(collectedGroups).toHaveLength(1);
+  const [item] = collectedGroups[0]!.items;
+  expect(item).toMatchObject({
+    id: "sm:m1",
+    threadId: "thr_home",
+    experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
+    experimental_clickToToggle: true,
+    experimental_defaultCollapsed: true,
+  });
+});

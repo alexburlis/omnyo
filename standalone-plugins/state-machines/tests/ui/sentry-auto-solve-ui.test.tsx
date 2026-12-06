@@ -58,6 +58,13 @@ async function mount(subPath: string, f: Fixture): Promise<RenderedSlot> {
           ownerRpcContext,
         ),
       ),
+    sm_sidebar_list: async (input) =>
+      stateMachinesRpc.sm_sidebar_list.output.parse(
+        await handlers.sm_sidebar_list(
+          stateMachinesRpc.sm_sidebar_list.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
     sm_machine_create: async (input) =>
       stateMachinesRpc.sm_machine_create.output.parse(
         await handlers.sm_machine_create(

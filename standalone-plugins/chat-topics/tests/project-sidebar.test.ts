@@ -122,3 +122,26 @@ it("combines contributors in one project without consuming another project's cha
 
   assert.deepEqual(unclaimedProjectThreads(rows, claims, "projects"), [rows[1], rows[3]]);
 });
+
+it("claims experimental_claimedThreadIds without requiring child rows", () => {
+  const claims = projectSidebarClaims(
+    [
+      {
+        projectId: "p1",
+        items: [
+          {
+            id: "sm:m1",
+            label: "Watcher",
+            icon: "Workflow",
+            href: "/plugins/state-machines/machines/m/m1",
+            experimental_claimedThreadIds: ["normal", "extra"],
+          },
+        ],
+      },
+    ],
+    new Set(["p1"]),
+  );
+
+  assert.deepEqual([...(claims.get("p1") ?? [])].sort(), ["extra", "normal"]);
+  assert.deepEqual(unclaimedProjectThreads(rows, claims, "projects"), [rows[0], rows[1], rows[3]]);
+});

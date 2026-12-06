@@ -14,6 +14,10 @@ export function projectSidebarClaims(
     for (const item of items) {
       if (item.threadId) ids.add(item.threadId);
 
+      for (const claimedId of item.experimental_claimedThreadIds ?? []) {
+        ids.add(claimedId);
+      }
+
       if (item.children) visit(item.children, ids);
     }
   }

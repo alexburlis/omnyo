@@ -1347,4 +1347,187 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
       },
     ]);
   });
+
+  it("reconciles stale active attempts, applies 24h cooldown to cancelled rows, and marks cancel() rows cancelled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+
+    const staleIssue = sentryIssue("201");
+    const liveIssue = sentryIssue("202");
+
+    const host = createOwnerHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://de.sentry.io", apiToken: "tok_synthetic" },
+      sdk: {
+        plugins: {
+          callRpc: (request) => {
+            if (request.pluginId !== "state-machines" || request.method !== "sm_instance_inspect") {
+              throw new Error(`Unexpected RPC: ${request.pluginId}.${request.method}`);
+            }
+
+            const { instanceId } = z.object({ instanceId: z.string() }).parse(request.input);
+
+            if (instanceId === "ins_stopped") {
+              return { ok: true, value: { instanceId: "ins_stopped", lifecycle: "stopped" } };
+            }
+
+            if (instanceId === "ins_running") {
+              return { ok: true, value: { instanceId: "ins_running", lifecycle: "running" } };
+            }
+
+            throw new Error(`Unexpected instance: ${instanceId}`);
+          },
+        },
+      },
+      experimental_callHostRpc: (request) => {
+        switch (request.method) {
+          case "inspectRepository":
+            return {
+              repositoryPath: baseRoute.repositoryPath,
+              commonDirectory: "/projects/umbrella/.git",
+              baseSha: "a".repeat(40),
+              branch: "main",
+              remoteUrl: "acme/app",
+              dirtyPaths: [],
+            };
+          case "worktreePath":
+            return { path: "/tmp/wt-as-reconcile" };
+          case "createWorktree": {
+            const parsed = z.object({ branch: z.string() }).parse(request.input);
+
+            return {
+              path: "/tmp/wt-as-reconcile",
+              branch: parsed.branch,
+              baseSha: "a".repeat(40),
+            };
+          }
+
+          default:
+            throw new Error(`Unexpected host call: ${request.method}`);
+        }
+      },
+    });
+
+    hosts.push(host);
+
+    const transport: typeof fetch = async (input) =>
+      Response.json(
+        new URL(String(input)).pathname.endsWith("/issues/")
+          ? [
+              { ...liveIssue, level: "error", lastSeen: "2026-12-01T11:00:00Z" },
+              { ...staleIssue, level: "error", lastSeen: "2026-12-01T10:00:00Z" },
+            ]
+          : {},
+      );
+
+    const connection = async () => ({
+      apiOrigin: "https://sentry.example.test",
+      apiToken: "fixture",
+    });
+
+    const runner = new SentryRunner(host.api, connection, transport);
+    const saved = runner.store.saveRoute(baseRoute);
+    const auto = new SentryAutoSolve(host.api, runner, connection, transport);
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+
+    const staleIncident = incident("201");
+    const liveIncident = incident("202");
+
+    const insert = runner.store.database.prepare(
+      "INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)",
+    );
+
+    insert.run(
+      "run_stale_stopped",
+      "ins_stopped",
+      baseRoute.projectId,
+      saved.id,
+      staleIncident.key,
+      today,
+      "active",
+      JSON.stringify({ lastOutcome: "" }),
+      now,
+      now,
+    );
+    insert.run(
+      "run_live_active",
+      "ins_running",
+      baseRoute.projectId,
+      saved.id,
+      liveIncident.key,
+      today,
+      "active",
+      JSON.stringify({ lastOutcome: "" }),
+      now,
+      now,
+    );
+
+    // Within 24h after reconciliation, the cancelled attempt is in cooldown so check-issues returns no-issues.
+    const checkWithinCooldown = await auto.start({
+      ...makeInvocation("check-issues", { discoveryIntervalMs: 900_000 }, "check_reconcile_1"),
+      instanceId: "ins_watcher",
+    });
+
+    expect(checkWithinCooldown.result).toMatchObject({ outcome: "no-issues" });
+
+    const staleAfter = z
+      .object({ state: z.string(), payload: z.string() })
+      .parse(
+        runner.store.database
+          .prepare("SELECT state, payload FROM auto_solve_attempts WHERE id=?")
+          .get("run_stale_stopped"),
+      );
+
+    expect(staleAfter.state).toBe("cancelled");
+    expect(JSON.parse(staleAfter.payload)).toMatchObject({ lastOutcome: "instance-stopped" });
+
+    const liveAfter = z
+      .object({ state: z.string() })
+      .parse(
+        runner.store.database
+          .prepare("SELECT state FROM auto_solve_attempts WHERE id=?")
+          .get("run_live_active"),
+      );
+
+    expect(liveAfter.state).toBe("active");
+    expect(runner.store.automaticIssueAvailable(staleIncident)).toBe(false);
+
+    // After 24h cooldown expires, a cancelled attempt becomes eligible again, unlike completed.
+    vi.setSystemTime(new Date("2026-12-02T12:00:01Z"));
+    expect(runner.store.automaticIssueAvailable(staleIncident)).toBe(true);
+    expect(runner.store.automaticIssueAvailable(liveIncident)).toBe(false);
+
+    const checkAfterCooldown = await auto.start({
+      ...makeInvocation("check-issues", { discoveryIntervalMs: 900_000 }, "check_reconcile_2"),
+      instanceId: "ins_watcher",
+    });
+
+    expect(checkAfterCooldown.result).toMatchObject({
+      outcome: "issue-found",
+      payload: { issueId: "201" },
+    });
+
+    const newRunId = z
+      .object({ runId: z.string() })
+      .parse(checkAfterCooldown.result?.payload).runId;
+
+    const cancelObs = auto.cancel({
+      ...makeInvocation("cleanup", { runId: newRunId }, "cancel_new_run"),
+      instanceId: "ins_watcher",
+    });
+
+    expect(cancelObs.result).toMatchObject({ type: "cancelled" });
+
+    const cancelledRow = z
+      .object({ state: z.string(), payload: z.string() })
+      .parse(
+        runner.store.database
+          .prepare("SELECT state, payload FROM auto_solve_attempts WHERE id=?")
+          .get(newRunId),
+      );
+
+    expect(cancelledRow.state).toBe("cancelled");
+    expect(JSON.parse(cancelledRow.payload)).toMatchObject({ lastOutcome: "cancelled" });
+  });
 });

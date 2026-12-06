@@ -47,6 +47,10 @@ export type SmErrorPayload = Extract<SmEnvelope<"sm_machine_list">, { ok: false 
 
 export type MachineSummary = SmOutput<"sm_machine_list">[number];
 
+export type SidebarMachine = SmOutput<"sm_sidebar_list">[number];
+
+export type SidebarInstance = SidebarMachine["instances"][number];
+
 export type InstanceSummary = SmOutput<"sm_instance_list">[number];
 
 export type DraftView = SmOutput<"sm_machine_draft_get">;

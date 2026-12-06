@@ -65,6 +65,11 @@ const smInstanceSummary = z.object({
   updatedAt: z.number().nonnegative(),
 });
 
+const smInstanceLifecycleSchema = z.object({
+  instanceId: id,
+  lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+});
+
 const smInstanceDetail = z.object({
   instanceId: id,
   entryId: id,
@@ -395,6 +400,18 @@ export class SentryAutoSolve {
 
     if (existing) return existing.observation;
 
+    const runId = stringField.parse(invocation.context.runId);
+
+    if (runId) {
+      const owned = this.db
+        .prepare(
+          "SELECT id FROM auto_solve_attempts WHERE id=? AND instance_id=? AND state='active'",
+        )
+        .get(runId, invocation.instanceId);
+
+      if (owned) this.updateAttempt(runId, "cancelled", { lastOutcome: "cancelled" });
+    }
+
     return this.saveStep(
       invocation,
       {
@@ -419,6 +436,62 @@ export class SentryAutoSolve {
     };
   }
 
+  private async reconcileStaleActiveAttempts(
+    currentInstanceId: string,
+    logs: string[],
+  ): Promise<void> {
+    const activeRows = z
+      .array(
+        z.object({
+          id: z.string(),
+          instance_id: z.string(),
+          payload: z.string(),
+        }),
+      )
+      .parse(
+        this.db
+          .prepare("SELECT id, instance_id, payload FROM auto_solve_attempts WHERE state='active'")
+          .all(),
+      );
+
+    for (const row of activeRows) {
+      if (row.instance_id === currentInstanceId) continue;
+
+      try {
+        const inspected = await this.callSm(
+          "sm_instance_inspect",
+          { instanceId: row.instance_id },
+          smInstanceLifecycleSchema,
+        );
+
+        if (
+          inspected.lifecycle === "stopped" ||
+          inspected.lifecycle === "failed" ||
+          inspected.lifecycle === "completed"
+        ) {
+          const parsedPayload = attemptPayloadSchema.safeParse(JSON.parse(row.payload));
+          const existingOutcome = parsedPayload.success ? parsedPayload.data.lastOutcome : "";
+
+          this.updateAttempt(
+            row.id,
+            inspected.lifecycle === "completed" ? "completed" : "cancelled",
+            { lastOutcome: existingOutcome || `instance-${inspected.lifecycle}` },
+          );
+          logs.push(
+            `Reconciled stale active attempt ${row.id} (${row.instance_id} is ${inspected.lifecycle}).`,
+          );
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (message.startsWith("NOT_FOUND:")) {
+          this.updateAttempt(row.id, "cancelled", { lastOutcome: "instance-missing" });
+          logs.push(`Reconciled stale active attempt ${row.id} (${row.instance_id} not found).`);
+        }
+      }
+    }
+  }
+
   private async runCheckIssues(
     invocation: AutoSolveInvocation,
     logs: string[],
@@ -426,6 +499,8 @@ export class SentryAutoSolve {
     const conn = await this.connection();
 
     if (!conn.apiToken) return stepFailed("Sentry auth token is not configured");
+
+    await this.reconcileStaleActiveAttempts(invocation.instanceId, logs);
 
     const config = readConfig(invocation.context);
     const routes = this.enabledRoutes(invocation.projectId, config.routeId);
@@ -1024,7 +1099,7 @@ export class SentryAutoSolve {
 
   private updateAttempt(
     runId: string,
-    state: "active" | "completed" | "skipped" | "failed",
+    state: "active" | "completed" | "skipped" | "failed" | "cancelled",
     patch: Partial<z.infer<typeof attemptPayloadSchema>>,
   ) {
     if (!runId) return;

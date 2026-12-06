@@ -227,6 +227,15 @@ const smInstanceSummary = z.object({
   updatedAt: z.number().nonnegative(),
 });
 
+const smInstanceLifecycleSchema = z.object({
+  instanceId: idSchema,
+  lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+});
+
+const pullStateSchema = z.object({
+  state: z.string(),
+});
+
 const smInstanceDetail = z.object({
   instanceId: idSchema,
   entryId: idSchema,
@@ -743,6 +752,18 @@ export class GithubAutoSolve {
 
     if (existing) return existing.observation;
 
+    const runId = stringField.parse(invocation.context.runId);
+
+    if (runId) {
+      const owned = this.deps.db
+        .prepare(
+          "SELECT id FROM github_auto_attempts WHERE id=? AND instance_id=? AND state='active'",
+        )
+        .get(runId, invocation.instanceId);
+
+      if (owned) this.updateAttempt(runId, "cancelled", { lastOutcome: "cancelled" });
+    }
+
     return this.saveStep(
       invocation,
       {
@@ -769,7 +790,7 @@ export class GithubAutoSolve {
 
   private updateAttempt(
     runId: string,
-    state: "active" | "completed" | "skipped" | "failed",
+    state: "active" | "completed" | "skipped" | "failed" | "cancelled",
     patch: Partial<z.infer<typeof attemptPayloadSchema>>,
   ) {
     if (!runId) return;
@@ -893,6 +914,62 @@ export class GithubAutoSolve {
     }
   }
 
+  private async reconcileStaleActiveAttempts(
+    currentInstanceId: string,
+    logs: string[],
+  ): Promise<void> {
+    const activeRows = z
+      .array(
+        z.object({
+          id: z.string(),
+          instance_id: z.string(),
+          payload: z.string(),
+        }),
+      )
+      .parse(
+        this.deps.db
+          .prepare("SELECT id, instance_id, payload FROM github_auto_attempts WHERE state='active'")
+          .all(),
+      );
+
+    for (const row of activeRows) {
+      if (row.instance_id === currentInstanceId) continue;
+
+      try {
+        const inspected = await this.callSm(
+          "sm_instance_inspect",
+          { instanceId: row.instance_id },
+          smInstanceLifecycleSchema,
+        );
+
+        if (
+          inspected.lifecycle === "stopped" ||
+          inspected.lifecycle === "failed" ||
+          inspected.lifecycle === "completed"
+        ) {
+          const parsedPayload = attemptPayloadSchema.safeParse(JSON.parse(row.payload));
+          const existingOutcome = parsedPayload.success ? parsedPayload.data.lastOutcome : "";
+
+          this.updateAttempt(
+            row.id,
+            inspected.lifecycle === "completed" ? "completed" : "cancelled",
+            { lastOutcome: existingOutcome || `instance-${inspected.lifecycle}` },
+          );
+          logs.push(
+            `Reconciled stale active attempt ${row.id} (${row.instance_id} is ${inspected.lifecycle}).`,
+          );
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (message.startsWith("NOT_FOUND:")) {
+          this.updateAttempt(row.id, "cancelled", { lastOutcome: "instance-missing" });
+          logs.push(`Reconciled stale active attempt ${row.id} (${row.instance_id} not found).`);
+        }
+      }
+    }
+  }
+
   private async runCheckEvents(
     invocation: GithubAutoSolveInvocation,
     logs: string[],
@@ -957,10 +1034,13 @@ export class GithubAutoSolve {
     const cutoffIso = new Date(Date.now() - config.cooldownHours * 3_600_000).toISOString();
     const ageCutoffMs = Date.now() - config.maxAgeDays * 86_400_000;
 
+    await this.reconcileStaleActiveAttempts(invocation.instanceId, logs);
+
     const existingRows = z
       .array(
         z.object({
           event_key: z.string(),
+          repo: z.string(),
           state: z.string(),
           payload: z.string(),
           updated_at: z.string(),
@@ -968,7 +1048,7 @@ export class GithubAutoSolve {
       )
       .parse(
         this.deps.db
-          .prepare("SELECT event_key, state, payload, updated_at FROM github_auto_attempts")
+          .prepare("SELECT event_key, repo, state, payload, updated_at FROM github_auto_attempts")
           .all(),
       );
 
@@ -979,7 +1059,7 @@ export class GithubAutoSolve {
             row.state === "active" ||
             row.state === "completed" ||
             row.state === "skipped" ||
-            (row.state === "failed" && row.updated_at > cutoffIso),
+            ((row.state === "failed" || row.state === "cancelled") && row.updated_at > cutoffIso),
         )
         .map((row) => row.event_key),
     );
@@ -991,6 +1071,7 @@ export class GithubAutoSolve {
     );
 
     const cooldownCiStreams = new Set<string>();
+    const pullStateCache = new Map<string, string>();
 
     for (const row of existingRows) {
       if (row.state !== "completed" || row.updated_at <= cutoffIso) continue;
@@ -1006,6 +1087,30 @@ export class GithubAutoSolve {
           payload.success &&
           (payload.data.prNumber > 0 || payload.data.lastOutcome === "pr-created")
         ) {
+          if (payload.data.prNumber > 0 && row.repo) {
+            const cacheKey = `${row.repo.toLowerCase()}#${payload.data.prNumber}`;
+            let prState = pullStateCache.get(cacheKey);
+
+            if (prState === undefined) {
+              try {
+                const rawPr = await this.gh(
+                  invocation,
+                  ["api", `repos/${row.repo}/pulls/${payload.data.prNumber}`],
+                  15_000,
+                );
+
+                prState = pullStateSchema.parse(JSON.parse(rawPr)).state.toLowerCase();
+              } catch {
+                // Fail closed toward keeping the cooldown if the PR lookup fails.
+                prState = "open";
+              }
+
+              pullStateCache.set(cacheKey, prState);
+            }
+
+            if (prState === "closed") continue;
+          }
+
           cooldownCiStreams.add(streamKey);
         }
       } catch {

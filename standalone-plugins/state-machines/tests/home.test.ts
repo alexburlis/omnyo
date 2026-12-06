@@ -319,6 +319,40 @@ describe("home chat questions", () => {
     expect(warnings).toHaveLength(1);
   });
 
+  test("unarchives or reactivates the home chat before opening a decision form", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, undefined, { kind: "new", title: null });
+    await failCheck(f, instance.instanceId, "ls exited with code 2");
+
+    const order: string[] = [];
+
+    const ui: Pick<PluginApi["ui"], "requestInput"> = {
+      requestInput: async () => {
+        order.push("requestInput");
+
+        return { outcome: "cancelled", reason: "user" };
+      },
+    };
+
+    const stop = new AbortController();
+    stops.push(stop);
+
+    const questions = new HomeQuestions(
+      ui,
+      { warn: () => undefined },
+      f.service,
+      Date.now,
+      async (threadId) => {
+        order.push(`ensure:${threadId}`);
+      },
+    );
+
+    void questions.run(stop.signal);
+    await settled();
+
+    expect(order).toEqual(["ensure:home-1", "requestInput"]);
+  });
+
   test("start passes the first agent state execution to createHomeThread", async () => {
     const f = fixture();
     const { instance } = await publish(f, agentGraph, { kind: "new", title: null });

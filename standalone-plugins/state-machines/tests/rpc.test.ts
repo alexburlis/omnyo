@@ -607,4 +607,82 @@ describe("public RPC boundary", () => {
       error: expect.objectContaining({ code: "FORBIDDEN" }),
     });
   });
+
+  test("projects home threads, active step threads, and open attention counts in sm_sidebar_list", async () => {
+    const f = fixture();
+    const { machine, instance } = await publish(f, agentGraph, { kind: "new", title: "Home" });
+
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+
+    const invocation = f.adapter.starts[0]!;
+    const stepThreadId = `thread-${invocation.attemptId}`;
+
+    f.adapter.observations.set(invocation.attemptId, {
+      status: "running",
+      confirmedLive: true,
+      threadId: stepThreadId,
+      waitingForPerson: {
+        threadId: stepThreadId,
+        interactionId: "owned-question",
+      },
+    });
+    f.advance();
+    await f.service.tick();
+
+    const result = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: null }, ownerRpcContext),
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: [
+        expect.objectContaining({
+          machineId: machine.machineId,
+          projectId: "project",
+          openAttentionCount: 1,
+          instances: [
+            expect.objectContaining({
+              instanceId: instance.instanceId,
+              homeThreadId: "home-1",
+              openAttentionCount: 1,
+              activeStepThreadIds: [stepThreadId],
+              stepThreadIds: [stepThreadId],
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const untrusted = {
+      callerSurface: "plugin" as const,
+      experimental_caller: { kind: "plugin" as const, pluginId: "untrusted-plugin" },
+      experimental_signal: new AbortController().signal,
+    };
+
+    const denied = await f.handlers.sm_sidebar_list({ projectId: null }, untrusted);
+
+    expect(denied).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
+  });
+
+  test("defaults missing callerSurface for legacy app hosts calling sm_sidebar_list", async () => {
+    const f = fixture();
+    const { machine } = await publish(f);
+
+    const legacyContext = { ...ownerRpcContext };
+
+    Reflect.deleteProperty(legacyContext, "callerSurface");
+
+    const result = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: null }, legacyContext),
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: [expect.objectContaining({ machineId: machine.machineId })],
+    });
+  });
 });

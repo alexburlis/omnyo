@@ -294,7 +294,7 @@ export class SentryStore {
     const attempt = attempts[0];
 
     if (attempt) {
-      if (attempt.state === "failed") {
+      if (attempt.state === "failed" || attempt.state === "cancelled") {
         if (Date.parse(attempt.updated_at) > Date.now() - 86_400_000) return false;
       } else {
         const payload = z

@@ -36,6 +36,10 @@ export function projectSidebarClaims(
     for (const item of items) {
       if (item.threadId) ids.add(item.threadId);
 
+      for (const claimedId of item.experimental_claimedThreadIds ?? []) {
+        ids.add(claimedId);
+      }
+
       if (item.children) visit(item.children, ids);
     }
   }
@@ -67,9 +71,15 @@ function ItemRow({
 }) {
   const storageKey = `omnyo.sidebar.projectItems.${owner}.${item.id}`;
 
-  const [collapsed, setCollapsed] = useState(
-    () => localStorage.getItem(storageKey) === "collapsed",
-  );
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = localStorage.getItem(storageKey);
+
+    if (saved === "collapsed") return true;
+
+    if (saved === "expanded") return false;
+
+    return item.experimental_defaultCollapsed === true;
+  });
 
   const rename = useSidebarRename({
     kind: "section",
@@ -170,7 +180,29 @@ function ItemRow({
             className="min-w-0 flex-1 truncate text-sm"
             tabIndex={-1}
             href={item.href}
-            onClick={onNavigate}
+            onClick={(event) => {
+              if (
+                item.experimental_clickToToggle &&
+                children.length > 0 &&
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                const next = !collapsed;
+                localStorage.setItem(
+                  storageKey,
+                  next ? "collapsed" : "expanded",
+                );
+                setCollapsed(next);
+
+                return;
+              }
+
+              onNavigate?.();
+            }}
             onDoubleClick={
               item.onRename
                 ? (event) => {

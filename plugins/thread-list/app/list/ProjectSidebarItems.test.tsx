@@ -247,3 +247,95 @@ it("navigates the tree and expands rows with the keyboard", () => {
   fireEvent.keyDown(canvas, { key: "ArrowRight" });
   expect(screen.getByRole("link", { name: "Section" })).toBeTruthy();
 });
+
+it("claims experimental_claimedThreadIds and supports click-to-toggle and defaultCollapsed", () => {
+  const claims = projectSidebarClaims(
+    [
+      {
+        projectId: "p1",
+        items: [
+          {
+            id: "sm",
+            label: "Sentry Watcher",
+            icon: "Workflow",
+            href: "/plugins/state-machines/machines/m/m1",
+            experimental_claimedThreadIds: ["thr_home", "thr_step"],
+            experimental_clickToToggle: true,
+            experimental_defaultCollapsed: true,
+            children: [
+              {
+                id: "child",
+                label: "Fixing panic",
+                icon: "MessageCircle",
+                href: "/projects/p1/threads/thr_step",
+                threadId: "thr_step",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    new Set(["p1"]),
+  );
+
+  expect([...(claims.get("p1") ?? [])].sort()).toEqual([
+    "thr_home",
+    "thr_step",
+  ]);
+
+  const onNavigate = vi.fn();
+
+  renderSlot(
+    {
+      component: () => (
+        <SidebarRenameProvider>
+          <ProjectSidebarItems projectId="p1" onNavigate={onNavigate} />
+        </SidebarRenameProvider>
+      ),
+    },
+    {},
+    {
+      projectSidebarItems: [
+        {
+          key: "state-machines/state-machines/p1",
+          projectId: "p1",
+          items: [
+            {
+              id: "sm",
+              label: "Sentry Watcher",
+              icon: "Workflow",
+              href: "/plugins/state-machines/machines/m/m1",
+              experimental_claimedThreadIds: ["thr_home", "thr_step"],
+              experimental_clickToToggle: true,
+              experimental_defaultCollapsed: true,
+              children: [
+                {
+                  id: "child",
+                  label: "Fixing panic",
+                  icon: "MessageCircle",
+                  href: "/projects/p1/threads/thr_step",
+                  threadId: "thr_step",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  );
+
+  expect(screen.queryByRole("link", { name: "Fixing panic" })).toBeNull();
+
+  const row = screen.getByRole("link", { name: "Sentry Watcher" });
+  fireEvent.click(row);
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(screen.getByRole("link", { name: "Fixing panic" })).toBeTruthy();
+  expect(
+    localStorage.getItem(
+      "omnyo.sidebar.projectItems.state-machines/state-machines/p1.sm",
+    ),
+  ).toBe("expanded");
+
+  fireEvent.click(row, { metaKey: true });
+  expect(onNavigate).toHaveBeenCalledTimes(1);
+});

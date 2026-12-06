@@ -42,7 +42,15 @@ function callerActor(context?: ExperimentalPluginRpcHandlerContext): Actor {
   const principal = context.experimental_callerUser;
 
   if (principal)
-    return { kind: "client", principal: { ...principal, callerSurface: context.callerSurface } };
+    return {
+      kind: "client",
+      principal: {
+        ...principal,
+        callerSurface:
+          context.callerSurface ??
+          (context.experimental_caller.kind === "plugin" ? "plugin" : "app"),
+      },
+    };
 
   if (context.experimental_caller.kind === "plugin")
     return { kind: "client", principal: { ...legacyOwnerPrincipal, callerSurface: "plugin" } };
@@ -60,6 +68,19 @@ function requireOwnerSdk(actor: Actor): void {
 const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
 
 const MACHINE_LIST_PLUGINS = ["sentry", "workspace-github", "automations"] as const;
+
+const ACTIVE_STEP_STATUSES = new Set<string>([
+  "pending",
+  "dispatching",
+  "running",
+  "result-ready",
+  "cancel-requested",
+  "uncertain",
+]);
+
+function uniqueThreadIds(ids: readonly (string | null)[]): string[] {
+  return [...new Set(ids.filter((value): value is string => value !== null))];
+}
 
 type OptionalRpcHandlers<Contract extends typeof stateMachinesRpc> = {
   [Method in keyof Contract]: (
@@ -534,6 +555,57 @@ export function createStateMachineRpcHandlers(
           .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit }, actor)
           .map((machine) => machineSummary(service, machine, actor)),
       MACHINE_LIST_PLUGINS,
+    ),
+    sm_sidebar_list: handle((input, actor) =>
+      service
+        .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit ?? 200 }, actor)
+        .map((machine) => {
+          const instances = service.listInstances(
+            { machineId: machine.machineId, limit: 100 },
+            actor,
+          );
+
+          const attentionItems = service.listAttention(
+            { machineId: machine.machineId, limit: 100 },
+            actor,
+          );
+
+          const attentionByInstance = new Map<string, number>();
+
+          for (const item of attentionItems) {
+            attentionByInstance.set(
+              item.instanceId,
+              (attentionByInstance.get(item.instanceId) ?? 0) + 1,
+            );
+          }
+
+          return {
+            machineId: machine.machineId,
+            projectId: machine.projectId,
+            name: machine.name,
+            openAttentionCount: service.countMachineAttention(
+              { machineId: machine.machineId },
+              actor,
+            ),
+            instances: instances.map((instance) => ({
+              instanceId: instance.instanceId,
+              lifecycle: instance.lifecycle,
+              phase: instance.phase,
+              stateId: instance.stateId,
+              stateTitle: instance.summary,
+              homeThreadId: instance.homeThreadId,
+              openAttentionCount: attentionByInstance.get(instance.instanceId) ?? 0,
+              activeStepThreadIds: uniqueThreadIds(
+                instance.steps
+                  .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))
+                  .map((step) => step.threadId),
+              ),
+              stepThreadIds: uniqueThreadIds(instance.steps.map((step) => step.threadId)),
+              updatedAt: instance.updatedAt,
+            })),
+            updatedAt: machine.updatedAt,
+          };
+        }),
     ),
     sm_machine_create: handleWorkflow((input, actor) => ({
       machineId: service.createMachine(input, actor).machineId,

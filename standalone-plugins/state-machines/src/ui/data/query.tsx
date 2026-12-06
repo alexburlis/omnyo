@@ -242,7 +242,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function LiveRefresh({ store }: { store: QueryStore }) {
+export function useLiveRefresh(store: QueryStore): void {
   const connection = useRealtimeConnectionState();
   const previous = useRef(connection);
 
@@ -257,6 +257,10 @@ function LiveRefresh({ store }: { store: QueryStore }) {
 
     if (wasReconnecting && connection === "connected") store.refetchAll();
   }, [connection, store]);
+}
+
+function LiveRefresh({ store }: { store: QueryStore }) {
+  useLiveRefresh(store);
 
   return null;
 }
@@ -269,11 +273,11 @@ export function useQueryStore(): QueryStore {
   return store;
 }
 
-export function useSmQuery<Value extends QueryValue>(
+export function useStoreQuery<Value extends QueryValue>(
+  store: QueryStore,
   key: string | null,
   fetcher: () => Promise<Value>,
 ): QuerySnapshot<Value> & { refetch: () => void } {
-  const store = useQueryStore();
   const fetcherRef = useRef(fetcher);
 
   fetcherRef.current = fetcher;
@@ -295,6 +299,13 @@ export function useSmQuery<Value extends QueryValue>(
   }, [key, store]);
 
   return { ...narrowSnapshot<Value>(snapshot), refetch };
+}
+
+export function useSmQuery<Value extends QueryValue>(
+  key: string | null,
+  fetcher: () => Promise<Value>,
+): QuerySnapshot<Value> & { refetch: () => void } {
+  return useStoreQuery(useQueryStore(), key, fetcher);
 }
 
 function narrowSnapshot<Value extends QueryValue>(

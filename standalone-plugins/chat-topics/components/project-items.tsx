@@ -21,7 +21,7 @@ function ItemRow({
   activeThreadId: string | null;
   onNavigate(): void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => item.experimental_defaultCollapsed === true);
   const children = item.children ?? [];
   const unread = item.unread === true && (collapsed || !children.some(showsUnread));
 
@@ -48,7 +48,29 @@ function ItemRow({
             />
           </button>
         ) : null}
-        <a href={item.href} className="ct-row-link" data-unread={unread} onClick={onNavigate}>
+        <a
+          href={item.href}
+          className="ct-row-link"
+          data-unread={unread}
+          onClick={(event) => {
+            if (
+              item.experimental_clickToToggle &&
+              children.length > 0 &&
+              event.button === 0 &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey
+            ) {
+              event.preventDefault();
+              setCollapsed(!collapsed);
+
+              return;
+            }
+
+            onNavigate();
+          }}
+        >
           <Icon name={item.icon} aria-hidden className="size-3.5" />
           <span className="ct-row-title">{item.label}</span>
           {item.indicator ? (
