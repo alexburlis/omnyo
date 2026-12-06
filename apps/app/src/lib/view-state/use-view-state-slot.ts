@@ -5,7 +5,9 @@ import { createViewStateStore, type ViewStateStore } from "./view-state-store";
 
 const VIEW_STATE_STORAGE_KEY = "omnyo.viewState";
 
-const VIEW_STATE_MAX_RECORDS = 200;
+const VIEW_STATE_MAX_RECORDS = 2_000;
+
+const VIEW_STATE_MAX_STORED_RECORDS = 200;
 
 const VIEW_STATE_MAX_STORED_VALUE_LENGTH = 4_096;
 
@@ -18,6 +20,7 @@ function appViewStateStore(): ViewStateStore {
     getStorage: () => window.sessionStorage,
     storageKey: VIEW_STATE_STORAGE_KEY,
     maxRecords: VIEW_STATE_MAX_RECORDS,
+    maxStoredRecords: VIEW_STATE_MAX_STORED_RECORDS,
     maxStoredValueLength: VIEW_STATE_MAX_STORED_VALUE_LENGTH,
     maxValueLength: VIEW_STATE_MAX_VALUE_LENGTH,
     onStorageUnavailable: (error) => {

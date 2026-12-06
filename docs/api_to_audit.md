@@ -2363,8 +2363,9 @@ visit. Back and Forward therefore return a page to the
 exact view it had on that entry, and a fresh entry for the same URL (a space
 tile reopening the page) resumes the last view. Slot ids are namespaced by
 plugin. Snapshots live in the window's session storage, so they survive a
-reload of that window but not other windows; Omnyo keeps the newest 200 across
-all slots and drops the oldest. When session storage is unavailable the store
+reload of that window but not other windows. In memory Omnyo keeps the newest
+snapshot of every URL and slot for the session, plus the newest 2,000
+superseded ones; it mirrors the newest 200 to session storage. When session storage is unavailable the store
 keeps snapshots in memory for the session and logs one warning. The frontend
 testing runtime accepts `experimental_viewState` seeds (list a slot id in
 `experimental_viewStateFromUrl` to seed it as a same-URL snapshot from another
@@ -2374,8 +2375,8 @@ entry) and exposes the last writes as `experimental_viewState`.
 
 1. Confirm the entry-binding contract (save from an effect cleanup that
    captured the slot) works for retained plugin panels hidden in `Activity`.
-2. Decide whether the 4,096-character and 200-record limits fit the first
-   consumers, and whether a plugin needs a way to clear its slots.
+2. Decide whether the 4,096-character storage limit and the 2,000-record
+   memory and 200-record storage limits fit the first consumers, and whether a plugin needs a way to clear its slots.
 3. Decide whether snapshots should follow history entries across windows that
    share a history (they do not today).
 

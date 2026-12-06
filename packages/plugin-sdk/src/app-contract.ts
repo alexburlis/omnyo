@@ -4452,8 +4452,9 @@ export interface ExperimentalActionHistory {
  * a board's scroll offsets or a canvas camera. Back and Forward return to an
  * entry with the snapshot saved for it. A new entry for the same URL (the
  * space tile reopening the page) reads the newest snapshot saved for that URL
- * and slot. Snapshots belong to the window and survive its reloads; Omnyo
- * keeps a bounded number and drops the oldest.
+ * and slot. Snapshots belong to the window. Omnyo keeps a page's newest
+ * snapshot for the whole session, bounds the older ones an entry-by-entry
+ * return needs, and carries the newest across a reload of the window.
  *
  * The object is bound to the history entry it was returned for: save in an
  * effect cleanup that captured it, or whenever the view changes, and the

@@ -23,6 +23,7 @@ function storeOver(
   storage: ViewStateStorage,
   overrides: {
     maxRecords?: number;
+    maxStoredRecords?: number;
     maxStoredValueLength?: number;
     maxValueLength?: number;
   } = {},
@@ -33,6 +34,7 @@ function storeOver(
     getStorage: () => storage,
     storageKey: STORAGE_KEY,
     maxRecords: overrides.maxRecords ?? 50,
+    maxStoredRecords: overrides.maxStoredRecords ?? 50,
     maxStoredValueLength: overrides.maxStoredValueLength ?? 1_000,
     maxValueLength: overrides.maxValueLength ?? 1_000,
     onStorageUnavailable,
@@ -104,16 +106,47 @@ describe("view state store", () => {
     expect(store.read(chatB, "board")).toEqual({ columns: [1] });
   });
 
-  it("evicts the oldest records beyond the bound", () => {
+  it("drops the oldest superseded snapshots beyond the bound", () => {
+    const { store } = storeOver(memoryStorage(), { maxRecords: 1 });
+    const chatA3: ViewStateEntry = { key: "k4", url: "/threads/a" };
+
+    store.write(chatA1, "timeline", 1);
+    store.write(chatA2, "timeline", 2);
+    store.write(chatA3, "timeline", 3);
+
+    expect(store.readEntry(chatA1, "timeline")).toBeNull();
+    expect(store.readEntry(chatA2, "timeline")).toBe(2);
+    expect(store.readEntry(chatA3, "timeline")).toBe(3);
+  });
+
+  it("never drops a page's newest snapshot, however many newer records follow", () => {
+    const { store } = storeOver(memoryStorage(), { maxRecords: 2 });
+
+    store.write(chatB, "board", { top: 640 });
+
+    for (let index = 0; index < 500; index += 1) {
+      store.write(
+        { key: `later-${index}`, url: `/threads/${index % 7}` },
+        "timeline",
+        index,
+      );
+    }
+
+    expect(store.read({ key: "return", url: chatB.url }, "board")).toEqual({
+      top: 640,
+    });
+    expect(store.readEntry(chatB, "board")).toEqual({ top: 640 });
+  });
+
+  it("mirrors only the newest records to the storage", () => {
     const storage = memoryStorage();
-    const { store } = storeOver(storage, { maxRecords: 2 });
+    const { store } = storeOver(storage, { maxStoredRecords: 2 });
 
     store.write(chatA1, "timeline", 1);
     store.write(chatA2, "timeline", 2);
     store.write(chatB, "timeline", 3);
 
-    expect(store.read(chatA1, "timeline")).toBe(2);
-    expect(store.read(chatB, "timeline")).toBe(3);
+    expect(store.readEntry(chatA1, "timeline")).toBe(1);
     expect(
       JSON.parse(storage.data.get(STORAGE_KEY) ?? "{}").records,
     ).toHaveLength(2);

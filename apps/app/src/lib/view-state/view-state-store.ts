@@ -7,8 +7,12 @@
  * reopening the last chat, has no snapshot of its own and reads the newest one
  * saved for that URL and slot instead.
  *
- * Records live in memory and are mirrored to one sessionStorage key, so they
- * belong to this window and survive a reload of it. A snapshot longer than
+ * Records live in memory for the session. The newest snapshot of every URL
+ * and slot is never dropped, so returning to a page always finds its last
+ * position; only snapshots a newer one for the same URL has superseded are
+ * bounded, to `maxRecords`, oldest first. The newest `maxStoredRecords` are
+ * mirrored to one sessionStorage key, so they survive a reload of this
+ * window. A snapshot longer than
  * `maxStoredValueLength` stays in memory only: it is restored for the rest of
  * the session and not after a reload, so one large view cannot fill the
  * storage. When the storage throws (disabled, private mode, quota), the store
@@ -46,7 +50,10 @@ interface ViewStateRecord {
 interface ViewStateStoreOptions {
   getStorage: () => ViewStateStorage;
   storageKey: string;
+  /** Most superseded snapshots kept in memory; the newest of each URL and slot is kept besides. */
   maxRecords: number;
+  /** Most snapshots mirrored to the storage, newest first. */
+  maxStoredRecords: number;
   /** Longest serialized snapshot mirrored to the storage; longer ones are kept in memory only. */
   maxStoredValueLength: number;
   /** Longest serialized snapshot accepted at all; `write` throws beyond it. */
@@ -102,6 +109,33 @@ function findLastIndex(
   return -1;
 }
 
+/**
+ * The records to keep: every URL and slot's newest snapshot, plus the newest
+ * `maxRecords` of the superseded ones. Order is preserved.
+ */
+function retainRecords(
+  records: readonly ViewStateRecord[],
+  maxRecords: number,
+): ViewStateRecord[] {
+  const newest = new Map<string, number>();
+
+  records.forEach((record, index) => {
+    newest.set(JSON.stringify([record.url, record.slot]), index);
+  });
+
+  let surplus = records.length - newest.size - maxRecords;
+
+  if (surplus <= 0) return [...records];
+  const current = new Set(newest.values());
+
+  return records.filter((_, index) => {
+    if (current.has(index) || surplus <= 0) return true;
+    surplus -= 1;
+
+    return false;
+  });
+}
+
 function serializeValue(value: unknown, maxValueLength: number): string {
   const serialized = JSON.stringify(value);
 
@@ -122,6 +156,7 @@ export function createViewStateStore({
   getStorage,
   storageKey,
   maxRecords,
+  maxStoredRecords,
   maxStoredValueLength,
   maxValueLength,
   onStorageUnavailable,
@@ -144,7 +179,7 @@ export function createViewStateStore({
       storageFailed(error);
     }
 
-    records = parseStoredRecords(raw).slice(-maxRecords);
+    records = retainRecords(parseStoredRecords(raw), maxRecords);
 
     return records;
   };
@@ -157,9 +192,9 @@ export function createViewStateStore({
         storageKey,
         JSON.stringify({
           version: STORED_VERSION,
-          records: next.filter(
-            (record) => record.value.length <= maxStoredValueLength,
-          ),
+          records: next
+            .filter((record) => record.value.length <= maxStoredValueLength)
+            .slice(-maxStoredRecords),
         }),
       );
     } catch (error) {
@@ -218,7 +253,7 @@ export function createViewStateStore({
         slot: slotId,
         value: serialized,
       });
-      records = next.slice(-maxRecords);
+      records = retainRecords(next, maxRecords);
       persist(records);
     },
   };
