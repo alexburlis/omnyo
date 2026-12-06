@@ -13,22 +13,29 @@ import {
   SECTION_TITLE_CLASS,
 } from "@/components/ui/section-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { TASK_PRIORITIES } from "../../shared/contract";
 import { displayName } from "../../shared/display-name";
 import type { WorkMember } from "../../shared/work-contract";
-import { WORK_COPY, filtersLabel } from "./copy";
+import { WORK_STAGES } from "../../work/stage";
+import { WORK_COPY, WORK_STAGE_NAMES, filtersLabel } from "./copy";
 import { WORK_FOCUS_SCOPE_CLASS, WORK_OUTLINE_SOLID_CLASS } from "./focus";
 import {
+  EMPTY_FILTERS,
+  NO_MILESTONE,
   NO_OWNER,
   WORK_SIGNAL_FILTERS,
   activeFilterCount,
   toggleValue,
-  type WorkDensity,
   type WorkFilters,
   type WorkSignalFilter,
-  type WorkSort,
 } from "./model";
+import {
+  toggleStage,
+  type WorkGrouping,
+  type WorkViewPreference,
+} from "./preferences";
 
 export type WorkLayout = "board" | "list";
 
@@ -46,6 +53,34 @@ const SORTS = [
   { value: "priority", label: WORK_COPY.priority },
   { value: "recent", label: WORK_COPY.recentActivity },
 ] as const;
+
+const GROUPINGS = [
+  { value: "none", label: WORK_COPY.groupNone },
+  { value: "milestone", label: WORK_COPY.milestone },
+  { value: "project", label: WORK_COPY.project },
+  { value: "owner", label: WORK_COPY.owner },
+] as const satisfies ReadonlyArray<{ value: WorkGrouping; label: string }>;
+
+/** Segment values are strings; `all` stands for the window without a cutoff. */
+const WINDOWS = [
+  { value: "7", label: WORK_COPY.sevenDays },
+  { value: "30", label: WORK_COPY.thirtyDays },
+  { value: "all", label: WORK_COPY.allTime },
+] as const;
+
+const windowValue = (days: WorkViewPreference["windowDays"]) =>
+  days === null ? "all" : days === 30 ? "30" : "7";
+
+const windowDays = (
+  value: (typeof WINDOWS)[number]["value"],
+): WorkViewPreference["windowDays"] =>
+  value === "all" ? null : value === "30" ? 30 : 7;
+
+/** A scoped project's milestones for the Milestone filter group. */
+export interface FilterMilestone {
+  id: string;
+  name: string;
+}
 
 const SIGNAL_LABELS: Record<WorkSignalFilter, string> = {
   needs_me: WORK_COPY.needsMe,
@@ -110,11 +145,14 @@ function FiltersPopover({
   filters,
   onFiltersChange,
   members,
+  milestones,
   iconOnly,
 }: {
   filters: WorkFilters;
   onFiltersChange: (filters: WorkFilters) => void;
   members: readonly WorkMember[];
+  /** Null hides the Milestone group: the view has no project scope or the project has no milestones. */
+  milestones: readonly FilterMilestone[] | null;
   iconOnly: boolean;
 }) {
   const active = activeFilterCount(filters);
@@ -204,6 +242,29 @@ function FiltersPopover({
               />
             ))}
           </FilterGroup>
+          {milestones !== null && milestones.length > 0 ? (
+            <FilterGroup title={WORK_COPY.milestone}>
+              {[
+                ...milestones.map((milestone) => ({
+                  value: milestone.id,
+                  label: milestone.name,
+                })),
+                { value: NO_MILESTONE, label: WORK_COPY.noMilestone },
+              ].map((option) => (
+                <FilterOption
+                  key={option.value}
+                  label={option.label}
+                  checked={filters.milestones.includes(option.value)}
+                  onToggle={() =>
+                    onFiltersChange({
+                      ...filters,
+                      milestones: toggleValue(filters.milestones, option.value),
+                    })
+                  }
+                />
+              ))}
+            </FilterGroup>
+          ) : null}
         </div>
         <div className="border-t border-border-hairline p-1.5">
           <Button
@@ -212,9 +273,7 @@ function FiltersPopover({
             size="xs"
             disabled={active === 0}
             className={WORK_OUTLINE_SOLID_CLASS}
-            onClick={() =>
-              onFiltersChange({ owners: [], priorities: [], signals: [] })
-            }
+            onClick={() => onFiltersChange(EMPTY_FILTERS)}
           >
             {WORK_COPY.clearFilters}
           </Button>
@@ -224,25 +283,77 @@ function FiltersPopover({
   );
 }
 
-function DisplayPopover({
-  density,
-  onDensityChange,
-  sort,
-  onSortChange,
+function DisplaySection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+
+  return (
+    <div role="group" aria-labelledby={id} className="flex flex-col gap-1.5">
+      <span id={id} className={SECTION_TITLE_CLASS}>
+        {title}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function StageSwitch({
+  stage,
+  preference,
+  onPreferenceChange,
+}: {
+  stage: (typeof WORK_STAGES)[number];
+  preference: WorkViewPreference;
+  onPreferenceChange: (preference: WorkViewPreference) => void;
+}) {
+  const id = useId();
+  const shown = preference.stages.includes(stage);
+  const locked = shown && preference.stages.length === 1;
+
+  return (
+    <div className="flex min-h-7 items-center gap-2 rounded-md px-2 text-sm pointer-coarse:min-h-9">
+      <label htmlFor={id} className="min-w-0 flex-1 truncate">
+        {WORK_STAGE_NAMES[stage]}
+      </label>
+      <Switch
+        id={id}
+        checked={shown}
+        disabled={locked}
+        title={locked ? WORK_COPY.lastStage : undefined}
+        onCheckedChange={() =>
+          onPreferenceChange(toggleStage(preference, stage))
+        }
+        className={WORK_OUTLINE_SOLID_CLASS}
+      />
+    </div>
+  );
+}
+
+export function DisplayPopover({
+  preference,
+  onPreferenceChange,
+  onPreferenceReset,
   layout,
   onLayoutChange,
   iconOnly,
+  defaultOpen,
 }: {
-  density: WorkDensity;
-  onDensityChange: (density: WorkDensity) => void;
-  sort: WorkSort;
-  onSortChange: (sort: WorkSort) => void;
+  preference: WorkViewPreference;
+  onPreferenceChange: (preference: WorkViewPreference) => void;
+  onPreferenceReset: () => void;
   layout: WorkLayout;
   onLayoutChange: (layout: WorkLayout) => void;
   iconOnly: boolean;
+  /** Stories open it on load. */
+  defaultOpen?: boolean;
 }) {
   return (
-    <Popover>
+    <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -260,46 +371,104 @@ function DisplayPopover({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className={cn("flex w-64 flex-col gap-3 p-3", WORK_FOCUS_SCOPE_CLASS)}
+        className={cn("w-72 p-0", WORK_FOCUS_SCOPE_CLASS)}
         data-work-popover="display"
       >
-        {iconOnly ? (
-          <div className="flex flex-col gap-1.5">
-            <span className={SECTION_TITLE_CLASS}>{WORK_COPY.layout}</span>
+        <div className="flex max-h-[min(36rem,var(--radix-popover-content-available-height))] flex-col gap-3 overflow-y-auto p-3">
+          {iconOnly ? (
+            <DisplaySection title={WORK_COPY.layout}>
+              <SegmentedControl
+                ariaLabel={WORK_COPY.layout}
+                size="sm"
+                fullWidth
+                options={LAYOUTS}
+                value={layout}
+                onValueChange={onLayoutChange}
+                className={COARSE_SEGMENT_CLASS}
+              />
+            </DisplaySection>
+          ) : null}
+          <DisplaySection title={WORK_COPY.stages}>
+            <div className="-mx-2 flex flex-col">
+              {WORK_STAGES.map((stage) => (
+                <StageSwitch
+                  key={stage}
+                  stage={stage}
+                  preference={preference}
+                  onPreferenceChange={onPreferenceChange}
+                />
+              ))}
+            </div>
+          </DisplaySection>
+          <DisplaySection title={WORK_COPY.groupBy}>
             <SegmentedControl
-              ariaLabel={WORK_COPY.layout}
+              ariaLabel={WORK_COPY.groupBy}
               size="sm"
               fullWidth
-              options={LAYOUTS}
-              value={layout}
-              onValueChange={onLayoutChange}
+              options={GROUPINGS}
+              value={preference.grouping}
+              onValueChange={(grouping) =>
+                onPreferenceChange({ ...preference, grouping })
+              }
               className={COARSE_SEGMENT_CLASS}
             />
-          </div>
-        ) : null}
-        <div className="flex flex-col gap-1.5">
-          <span className={SECTION_TITLE_CLASS}>{WORK_COPY.density}</span>
-          <SegmentedControl
-            ariaLabel={WORK_COPY.density}
-            size="sm"
-            fullWidth
-            options={DENSITIES}
-            value={density}
-            onValueChange={onDensityChange}
-            className={COARSE_SEGMENT_CLASS}
-          />
+          </DisplaySection>
+          <DisplaySection title={WORK_COPY.sort}>
+            <SegmentedControl
+              ariaLabel={WORK_COPY.sort}
+              size="sm"
+              fullWidth
+              options={SORTS}
+              value={preference.sort}
+              onValueChange={(sort) =>
+                onPreferenceChange({ ...preference, sort })
+              }
+              className={COARSE_SEGMENT_CLASS}
+            />
+          </DisplaySection>
+          <DisplaySection title={WORK_COPY.mergedAndLive}>
+            <SegmentedControl
+              ariaLabel={WORK_COPY.mergedAndLive}
+              size="sm"
+              fullWidth
+              options={WINDOWS}
+              value={windowValue(preference.windowDays)}
+              onValueChange={(value) =>
+                onPreferenceChange({
+                  ...preference,
+                  windowDays: windowDays(value),
+                })
+              }
+              className={COARSE_SEGMENT_CLASS}
+            />
+          </DisplaySection>
+          <DisplaySection title={WORK_COPY.density}>
+            <SegmentedControl
+              ariaLabel={WORK_COPY.density}
+              size="sm"
+              fullWidth
+              options={DENSITIES}
+              value={preference.density}
+              onValueChange={(density) =>
+                onPreferenceChange({ ...preference, density })
+              }
+              className={COARSE_SEGMENT_CLASS}
+            />
+          </DisplaySection>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span className={SECTION_TITLE_CLASS}>{WORK_COPY.sort}</span>
-          <SegmentedControl
-            ariaLabel={WORK_COPY.sort}
-            size="sm"
-            fullWidth
-            options={SORTS}
-            value={sort}
-            onValueChange={onSortChange}
-            className={COARSE_SEGMENT_CLASS}
-          />
+        <div className="flex items-center gap-2 border-t border-border-hairline p-1.5 pl-3">
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {WORK_COPY.savedForView}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className={WORK_OUTLINE_SOLID_CLASS}
+            onClick={onPreferenceReset}
+          >
+            {WORK_COPY.resetDisplay}
+          </Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -371,10 +540,10 @@ export interface WorkHeaderProps {
   filters: WorkFilters;
   onFiltersChange: (filters: WorkFilters) => void;
   members: readonly WorkMember[];
-  density: WorkDensity;
-  onDensityChange: (density: WorkDensity) => void;
-  sort: WorkSort;
-  onSortChange: (sort: WorkSort) => void;
+  milestones: readonly FilterMilestone[] | null;
+  preference: WorkViewPreference;
+  onPreferenceChange: (preference: WorkViewPreference) => void;
+  onPreferenceReset: () => void;
   layout: WorkLayout;
   onLayoutChange: (layout: WorkLayout) => void;
   compact: boolean;
@@ -394,10 +563,10 @@ export function WorkHeader({
   filters,
   onFiltersChange,
   members,
-  density,
-  onDensityChange,
-  sort,
-  onSortChange,
+  milestones,
+  preference,
+  onPreferenceChange,
+  onPreferenceReset,
   layout,
   onLayoutChange,
   compact,
@@ -480,13 +649,13 @@ export function WorkHeader({
             filters={filters}
             onFiltersChange={onFiltersChange}
             members={members}
+            milestones={milestones}
             iconOnly={compact}
           />
           <DisplayPopover
-            density={density}
-            onDensityChange={onDensityChange}
-            sort={sort}
-            onSortChange={onSortChange}
+            preference={preference}
+            onPreferenceChange={onPreferenceChange}
+            onPreferenceReset={onPreferenceReset}
             layout={layout}
             onLayoutChange={onLayoutChange}
             iconOnly={compact}

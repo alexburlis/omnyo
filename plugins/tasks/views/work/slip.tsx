@@ -9,6 +9,7 @@ import { PriorityIcon } from "../../shared/icons";
 import type { WorkItem } from "../../shared/work-contract";
 import { WORK_COPY } from "./copy";
 import { WORK_FOCUS_RING_CLASS } from "./focus";
+import { WorkGlyph } from "./icons";
 import { WorkItemMenuItems, type WorkItemMenuActions } from "./menu";
 import {
   slipAccessibleName,
@@ -60,6 +61,29 @@ export function WorkOwnerMark({ item }: { item: WorkItem }) {
   );
 }
 
+/** The item's milestone as a diamond and a truncated name; it gives way to the evidence before it. */
+export function MilestoneMark({
+  name,
+  className,
+}: {
+  name: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex min-w-0 max-w-[40%] shrink items-center gap-1 text-xs text-muted-foreground",
+        className,
+      )}
+      title={name}
+      data-work-milestone=""
+    >
+      <WorkGlyph name="milestone" className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{name}</span>
+    </span>
+  );
+}
+
 export function ProjectMark({ color }: { color: string }) {
   return (
     <span
@@ -85,6 +109,8 @@ export interface WorkSlipProps {
   item: WorkItem;
   now: number;
   density: WorkDensity;
+  /** Comfortable slips name the milestone unless the view already groups or scopes by it. */
+  showMilestone: boolean;
   selected: boolean;
   tabbable: boolean;
   draggable: boolean;
@@ -103,6 +129,7 @@ export function WorkSlip({
   item,
   now,
   density,
+  showMilestone,
   selected,
   tabbable,
   draggable,
@@ -121,6 +148,7 @@ export function WorkSlip({
   const compact = density === "compact";
   const hasTail = (compact && attention !== null) || evidence !== "";
   const showPriority = item.priority === "urgent" || item.priority === "high";
+  const milestone = showMilestone && !compact ? item.milestone : null;
 
   return (
     <ResponsiveContextMenu
@@ -215,6 +243,12 @@ export function WorkSlip({
                   evidence
                 )}
               </span>
+              {milestone ? (
+                <MilestoneMark
+                  name={milestone.name}
+                  className="@max-[240px]/work-lane:hidden"
+                />
+              ) : null}
               <WorkOwnerMark item={item} />
             </div>
             {!compact && attention ? (

@@ -16,6 +16,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useWorkActions } from "./data";
 import {
   MEMBER_SESSION,
+  STORY_MILESTONES,
   STORY_NOW,
   WORK_DETAIL,
   WORK_SESSION,
@@ -36,6 +37,8 @@ function props(overrides: Partial<WorkDetailProps> = {}): WorkDetailProps {
     onFollowEvidence: vi.fn(),
     onReviewPr: vi.fn(),
     onLinkPullRequest: vi.fn(),
+    milestones: [],
+    onMilestoneChange: vi.fn(),
     ...overrides,
   };
 }
@@ -58,6 +61,12 @@ function ActionHarness({ detail }: { detail: WorkItemDetail }) {
       }}
       onFollowEvidence={async () => {
         await actions.followEvidence(detail.id);
+      }}
+      milestones={STORY_MILESTONES.filter(
+        (milestone) => milestone.projectId === detail.projectId,
+      )}
+      onMilestoneChange={async (milestoneId) => {
+        await actions.setMilestone(detail.id, milestoneId);
       }}
     />
   );
@@ -167,6 +176,61 @@ describe("Work detail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "No owner" }));
     await waitFor(() =>
       expect(updates[1]).toEqual({ taskId: WORK_DETAIL.id, ownerUserId: null }),
+    );
+  });
+
+  it("sets and clears the milestone through updateTask", async () => {
+    const updates: Record<string, unknown>[] = [];
+    renderSlot(
+      { component: ActionHarness },
+      { detail: WORK_DETAIL },
+      {
+        rpc: {
+          updateTask: (raw: unknown) => {
+            updates.push(rpcInput(raw));
+
+            return { task: makeTask({ id: WORK_DETAIL.id }) };
+          },
+        },
+      },
+    );
+    const select = screen.getByRole("combobox", { name: "Milestone" });
+    expect(select.textContent).toContain("Beta");
+    fireEvent.click(select);
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Public launch" }),
+    );
+    await waitFor(() =>
+      expect(updates).toEqual([
+        { taskId: WORK_DETAIL.id, milestoneId: STORY_MILESTONES[1]?.id },
+      ]),
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Milestone" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "No milestone" }),
+    );
+    await waitFor(() =>
+      expect(updates[1]).toEqual({ taskId: WORK_DETAIL.id, milestoneId: null }),
+    );
+  });
+
+  it("shows a refused milestone change instead of dropping it", async () => {
+    render(
+      <WorkDetail
+        {...props({
+          milestones: STORY_MILESTONES,
+          onMilestoneChange: () => {
+            throw new Error("Milestone belongs to another project.");
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Milestone" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Spring clean" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Milestone belongs to another project.",
     );
   });
 

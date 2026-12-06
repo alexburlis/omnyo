@@ -54,6 +54,7 @@ const capabilitiesSchema = z.object({
   delegate: z.boolean(),
   configureDeploySources: z.boolean(),
   uploadAttachments: z.boolean(),
+  manageMilestones: z.boolean(),
 });
 
 export const workSessionSchema = z.object({
@@ -108,9 +109,15 @@ export const WORK_VIEWS = [
   "merged",
   "live",
   "backlog",
+  "everything",
 ] as const;
 
 const workStageSchema = z.enum(WORK_STAGES);
+
+/** How far back Merged and Live reach, in days; `null` reaches back to the start. */
+export const WORK_WINDOW_DAYS = [7, 30, null] as const;
+
+const workWindowDaysSchema = z.union([z.literal(7), z.literal(30), z.null()]);
 
 const workWhoSchema = z.enum(["me", "everyone"]);
 
@@ -121,7 +128,12 @@ export const workLedgerFiltersSchema = z
     projectId: z.string().nullable(),
     appProjectId: z.string().nullable(),
     milestoneId: z.string().nullable().optional(),
+    /** Ignored when `stages` is given. */
     earlierStages: z.boolean(),
+    /** Only items in these stages, inside the view's own rule; replaces `earlierStages`. */
+    stages: z.array(workStageSchema).optional(),
+    /** Replaces the 7-day Merged and Live cutoff; `null` drops the cutoff. */
+    windowDays: workWindowDaysSchema.optional(),
   })
   .strict();
 
@@ -275,6 +287,7 @@ const workSummarySchema = z.object({
     merged: z.number(),
     live: z.number(),
     backlog: z.number(),
+    everything: z.number(),
   }),
   projects: z.array(
     z.object({
@@ -299,6 +312,8 @@ const workSummarySchema = z.object({
 export type WorkStage = z.infer<typeof workStageSchema>;
 
 export type WorkView = (typeof WORK_VIEWS)[number];
+
+export type WorkWindowDays = (typeof WORK_WINDOW_DAYS)[number];
 
 export type WorkLedgerFilters = z.infer<typeof workLedgerFiltersSchema>;
 

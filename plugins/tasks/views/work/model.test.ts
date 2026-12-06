@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItem } from "../../shared/work-contract";
 import {
+  ACTIVE_STAGES,
   EMPTY_FILTERS,
+  NO_MILESTONE,
   NO_OWNER,
   activeFilterCount,
   firstFocus,
   groupLanes,
+  groupWorkItems,
+  hiddenStages,
   initialNarrowStage,
-  laneStages,
   laneSummary,
+  milestoneOverdue,
+  moveGroupedFocus,
   matchesFilters,
   matchesSearch,
   moveDecision,
@@ -25,7 +30,12 @@ import {
   sortWorkItems,
   spokenAge,
 } from "./model";
-import { STORY_NOW, WORK_ITEMS, makeWorkItem } from "./story-fixtures";
+import {
+  STORY_MILESTONES,
+  STORY_NOW,
+  WORK_ITEMS,
+  makeWorkItem,
+} from "./story-fixtures";
 
 const minutesAgo = (minutes: number) =>
   new Date(STORY_NOW - minutes * 60_000).toISOString();
@@ -193,7 +203,7 @@ describe("rail signals", () => {
   });
 
   it("derives lanes from the same items, so counts match the lanes", () => {
-    const lanes = groupLanes(laneStages("all", false), WORK_ITEMS);
+    const lanes = groupLanes(ACTIVE_STAGES, WORK_ITEMS);
 
     expect(lanes.map((lane) => laneSummary(lane.items).count)).toEqual([
       6, 6, 9, 14,
@@ -202,19 +212,160 @@ describe("rail signals", () => {
 });
 
 describe("lane stages", () => {
-  it("adds Backlog and To do before the active stages only when asked", () => {
-    expect(laneStages("all", false)).toEqual([
+  it("lists the stages Display hides, in board order", () => {
+    expect(hiddenStages(ACTIVE_STAGES)).toEqual(["backlog", "todo"]);
+    expect(hiddenStages(["live", "backlog"])).toEqual([
+      "todo",
       "in_progress",
       "in_review",
       "merged",
-      "live",
     ]);
-    expect(laneStages("needs_review", true).slice(0, 2)).toEqual([
-      "backlog",
-      "todo",
+    expect(
+      hiddenStages([
+        "backlog",
+        "todo",
+        "in_progress",
+        "in_review",
+        "merged",
+        "live",
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("group by", () => {
+  const labels = { noMilestone: "No milestone", noOwner: "No owner" };
+
+  it("returns no groups when grouping is off", () => {
+    expect(groupWorkItems(WORK_ITEMS, "none", STORY_MILESTONES, labels)).toBe(
+      null,
+    );
+  });
+
+  it("orders milestones as the summary does, leaves out empty ones and puts no milestone last", () => {
+    const groups = groupWorkItems(
+      WORK_ITEMS,
+      "milestone",
+      STORY_MILESTONES,
+      labels,
+    );
+
+    expect(groups?.map((group) => group.label)).toEqual([
+      "Beta",
+      "Public launch",
+      "Spring clean",
+      "No milestone",
     ]);
-    expect(laneStages("backlog", false)).toEqual(["backlog", "todo"]);
-    expect(laneStages("live", true)).toEqual(["live"]);
+    expect(groups?.at(-1)?.milestone).toBeNull();
+    expect(groups?.[0]?.milestone?.id).toBe(STORY_MILESTONES[0]?.id);
+    expect(groups?.reduce((sum, group) => sum + group.items.length, 0)).toBe(
+      WORK_ITEMS.length,
+    );
+
+    const onlyLaunch = groupWorkItems(
+      WORK_ITEMS.filter((entry) => entry.milestone?.name === "Public launch"),
+      "milestone",
+      STORY_MILESTONES,
+      labels,
+    );
+
+    expect(onlyLaunch?.map((group) => group.label)).toEqual(["Public launch"]);
+  });
+
+  it("groups by project with its colour and by owner with no owner last", () => {
+    const projects = groupWorkItems(
+      WORK_ITEMS,
+      "project",
+      STORY_MILESTONES,
+      labels,
+    );
+
+    expect(projects?.every((group) => group.color !== null)).toBe(true);
+    expect(projects?.map((group) => group.label)).toEqual(
+      [...new Set(WORK_ITEMS.map((entry) => entry.projectName))].sort(
+        (left, right) => left.localeCompare(right),
+      ),
+    );
+
+    const unowned = makeWorkItem("ATL-990", "Nobody's", "in_progress", {
+      owner: null,
+    });
+
+    const owners = groupWorkItems(
+      [unowned, ...WORK_ITEMS],
+      "owner",
+      STORY_MILESTONES,
+      labels,
+    );
+
+    expect(owners?.at(-1)?.label).toBe("No owner");
+    expect(owners?.at(-1)?.items).toEqual([unowned]);
+    expect(owners?.slice(0, -1).every((group) => group.owner !== null)).toBe(
+      true,
+    );
+  });
+
+  it("flags an unfinished milestone past its date as overdue", () => {
+    const now = new Date(2026, 11, 6, 12).getTime();
+
+    expect(
+      milestoneOverdue({ targetDate: "2026-12-01", total: 3, done: 1 }, now),
+    ).toBe(true);
+    expect(
+      milestoneOverdue({ targetDate: "2026-12-01", total: 3, done: 3 }, now),
+    ).toBe(false);
+    expect(
+      milestoneOverdue({ targetDate: "2026-12-06", total: 3, done: 1 }, now),
+    ).toBe(false);
+    expect(milestoneOverdue({ targetDate: null, total: 3, done: 1 }, now)).toBe(
+      false,
+    );
+  });
+});
+
+describe("grouped focus", () => {
+  const groups = [
+    [
+      { slips: 2, trailing: 0 },
+      { slips: 1, trailing: 0 },
+    ],
+    [
+      { slips: 0, trailing: 0 },
+      { slips: 3, trailing: 0 },
+    ],
+    [
+      { slips: 1, trailing: 1 },
+      { slips: 0, trailing: 0 },
+    ],
+  ];
+
+  it("moves within a lane and keeps left and right inside the group", () => {
+    expect(
+      moveGroupedFocus(groups, { group: 0, lane: 0, index: 0 }, "down"),
+    ).toEqual({ group: 0, lane: 0, index: 1 });
+    expect(
+      moveGroupedFocus(groups, { group: 0, lane: 0, index: 1 }, "right"),
+    ).toMatchObject({ group: 0, lane: 1 });
+  });
+
+  it("leaves a lane's end for the same stage in the next group that has entries", () => {
+    expect(
+      moveGroupedFocus(groups, { group: 0, lane: 0, index: 1 }, "down"),
+    ).toEqual({ group: 2, lane: 0, index: 0 });
+    expect(
+      moveGroupedFocus(groups, { group: 1, lane: 1, index: 0 }, "up"),
+    ).toEqual({ group: 0, lane: 1, index: 0 });
+    expect(
+      moveGroupedFocus(groups, { group: 2, lane: 0, index: 0 }, "up"),
+    ).toEqual({ group: 0, lane: 0, index: 1 });
+  });
+
+  it("stays put at the first and last group", () => {
+    const top = { group: 0, lane: 1, index: 0 };
+    const bottom = { group: 2, lane: 0, index: 1 };
+
+    expect(moveGroupedFocus(groups, top, "up")).toEqual(top);
+    expect(moveGroupedFocus(groups, bottom, "down")).toEqual(bottom);
   });
 });
 
@@ -318,8 +469,12 @@ describe("search and filters", () => {
         owners: [ownerId, NO_OWNER],
         priorities: ["low"],
         signals: [],
+        milestones: [NO_MILESTONE],
       }),
-    ).toBe(3);
+    ).toBe(4);
+    expect(
+      matchesFilters(unowned, { ...EMPTY_FILTERS, milestones: [NO_MILESTONE] }),
+    ).toBe(unowned.milestone === null);
   });
 
   it("puts review requests first when sorting by recent activity", () => {
@@ -703,7 +858,7 @@ describe("roving focus", () => {
   });
 
   it("opens the narrow board on the open item's lane, then the focused one", () => {
-    const lanes = groupLanes(laneStages("all", false), WORK_ITEMS);
+    const lanes = groupLanes(ACTIVE_STAGES, WORK_ITEMS);
     const live = WORK_ITEMS.find((entry) => entry.stage === "live");
     const merged = WORK_ITEMS.find((entry) => entry.stage === "merged");
 

@@ -6,6 +6,7 @@ import type {
   WorkSummary,
 } from "../../shared/work-contract";
 import type { WorkStage } from "../../work/stage";
+import type { WorkMilestoneInfo } from "./model";
 import { makeWorkSession, PRIYA } from "../../test-fixtures";
 
 export const STORY_NOW = Date.parse("2026-12-05T12:00:00.000Z");
@@ -81,6 +82,46 @@ export const MEMBER_SESSION: WorkSession = genericSession(
   makeWorkSession(PRIYA),
 );
 
+const ATLAS_ID = "00000000000000000000000001";
+
+const DELTA_ID = "00000000000000000000000004";
+
+/** Milestones in summary order: projects by name, then position. Progress is filled in from the items below. */
+const MILESTONES = [
+  {
+    id: "0000000000000000000000MS01",
+    name: "Beta",
+    projectId: ATLAS_ID,
+    targetDate: "2026-12-20",
+  },
+  {
+    id: "0000000000000000000000MS02",
+    name: "Public launch",
+    projectId: ATLAS_ID,
+    targetDate: "2027-01-15",
+  },
+  {
+    id: "0000000000000000000000MS03",
+    name: "Spring clean",
+    projectId: DELTA_ID,
+    targetDate: "2026-12-01",
+  },
+] as const;
+
+const MILESTONE_BY_KEY: Record<string, (typeof MILESTONES)[number]> = {
+  "ATL-311": MILESTONES[0],
+  "ATL-401": MILESTONES[0],
+  "ATL-402": MILESTONES[0],
+  "ATL-305": MILESTONES[0],
+  "ATL-298": MILESTONES[0],
+  "ATL-421": MILESTONES[0],
+  "ATL-411": MILESTONES[1],
+  "ATL-450": MILESTONES[1],
+  "DLT-88": MILESTONES[2],
+  "DLT-90": MILESTONES[2],
+  "DLT-81": MILESTONES[2],
+};
+
 let sequence = 0;
 
 export function makeWorkItem(
@@ -122,7 +163,9 @@ export function makeWorkItem(
     projectPrefix: project.prefix,
     projectColor: project.color,
     appProjectId: `proj_${project.prefix.toLowerCase()}`,
-    milestone: null,
+    milestone: MILESTONE_BY_KEY[key]
+      ? { id: MILESTONE_BY_KEY[key].id, name: MILESTONE_BY_KEY[key].name }
+      : null,
     priority: "medium",
     status: merged ? "done" : stage,
     statusSource: "derived",
@@ -381,6 +424,23 @@ export const PROJECTS_WITHOUT_DEPLOY_SOURCE = STORY_PROJECTS.filter(
   ({ prefix }) => prefix === "BCN" || prefix === "CDR",
 ).map(({ projectId, name }) => ({ projectId, name }));
 
+/** The fixture milestones with progress counted from every fixture item. */
+export const STORY_MILESTONES: WorkMilestoneInfo[] = MILESTONES.map(
+  (milestone) => {
+    const items = [...WORK_ITEMS, ...EARLIER_ITEMS].filter(
+      (item) => item.milestone?.id === milestone.id,
+    );
+
+    return {
+      ...milestone,
+      total: items.length,
+      done: items.filter(
+        (item) => item.stage === "merged" || item.stage === "live",
+      ).length,
+    };
+  },
+);
+
 export const WORK_SUMMARY: WorkSummary = {
   counts: {
     all: 35,
@@ -390,6 +450,7 @@ export const WORK_SUMMARY: WorkSummary = {
     merged: 9,
     live: 14,
     backlog: 2,
+    everything: 37,
   },
   projects: STORY_PROJECTS.map(({ projectId, name, prefix, color }) => ({
     projectId,
@@ -397,7 +458,15 @@ export const WORK_SUMMARY: WorkSummary = {
     prefix,
     color,
     count: WORK_ITEMS.filter((item) => item.projectId === projectId).length,
-    milestones: [],
+    milestones: STORY_MILESTONES.filter(
+      (milestone) => milestone.projectId === projectId,
+    ).map(({ id, name, targetDate, total, done }) => ({
+      id,
+      name,
+      targetDate,
+      total,
+      done,
+    })),
   })),
 };
 

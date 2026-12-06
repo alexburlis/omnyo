@@ -1,16 +1,47 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Icon } from "@/components/ui/icon";
 import { SECTION_TITLE_CLASS } from "@/components/ui/section-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusBadge } from "@/components/ui/status-row";
 import { cn } from "@/lib/utils";
+import { errorMessage } from "../../shared/errors";
 import type {
   WorkSession,
   WorkSummary,
   WorkView,
 } from "../../shared/work-contract";
 import type { TasksNavigation, WorkRoute } from "../../shell/routes";
-import { WORK_COPY, WORK_VIEW_LABELS } from "./copy";
-import { WORK_FOCUS_SCOPE_CLASS, WORK_INSET_FOCUS_RING_CLASS } from "./focus";
+import {
+  MILESTONE_COPY,
+  WORK_COPY,
+  WORK_VIEW_LABELS,
+  collapseProjectLabel,
+  expandProjectLabel,
+  milestoneActionsLabel,
+  milestoneProgressLabel,
+  newMilestoneLabel,
+} from "./copy";
+import {
+  WORK_FOCUS_SCOPE_CLASS,
+  WORK_INSET_FOCUS_RING_CLASS,
+  WORK_OUTLINE_SOLID_CLASS,
+} from "./focus";
 import { WorkGlyph, type WorkGlyphName } from "./icons";
+import {
+  DeleteMilestoneDialog,
+  MilestoneDialog,
+  type MilestoneDialogTarget,
+  type MilestoneFields,
+} from "./milestone-dialog";
+import { EMPTY_FILTERS, milestoneOverdue, shortTargetDate } from "./model";
 
 const whoseWork = [
   { value: "me", label: WORK_COPY.me },
@@ -24,17 +55,150 @@ const views: Array<{
 }> = [
   { view: "all", count: "all", icon: "kanban" },
   { view: "needs_review", count: "needsReview", icon: "review" },
-  { view: "in_progress", count: "inProgress", icon: "progress" },
-  { view: "in_review", count: "inReview", icon: "pr" },
-  { view: "merged", count: "merged", icon: "merge" },
-  { view: "live", count: "live", icon: "live" },
   { view: "backlog", count: "backlog", icon: "backlog" },
+  { view: "everything", count: "everything", icon: "progress" },
 ];
+
+/** Expanded projects, per device; a project missing here follows the route. */
+export const WORK_SIDEBAR_EXPANDED_KEY = "tasks:work-sidebar-expanded";
 
 const rowClass = cn(
   "flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs transition-colors hover:bg-state-hover aria-[current=page]:bg-state-active",
   WORK_INSET_FOCUS_RING_CLASS,
 );
+
+/** Row actions show on hover or keyboard focus, and always on touch. */
+const rowActionClass = cn(
+  "shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100",
+  WORK_OUTLINE_SOLID_CLASS,
+);
+
+type Project = WorkSummary["projects"][number];
+
+type Milestone = Project["milestones"][number];
+
+/** Writes the sidebar asks the server for; each rejects with the server's message. */
+export interface WorkSidebarMilestoneActions {
+  create: (projectId: string, fields: MilestoneFields) => Promise<void>;
+  update: (milestoneId: string, fields: MilestoneFields) => Promise<void>;
+  remove: (milestoneId: string) => Promise<void>;
+  /** The saved description, which the summary leaves out. */
+  load: (projectId: string, milestoneId: string) => Promise<MilestoneFields>;
+}
+
+function readExpanded(): Record<string, boolean> {
+  try {
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(WORK_SIDEBAR_EXPANDED_KEY) ?? "{}",
+    );
+
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+      return {};
+
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function writeExpanded(value: Record<string, boolean>) {
+  try {
+    localStorage.setItem(WORK_SIDEBAR_EXPANDED_KEY, JSON.stringify(value));
+  } catch {
+    // INVARIANT: a refused write only forgets the expanded projects on the next load.
+    return;
+  }
+}
+
+function MilestoneRow({
+  milestone,
+  current,
+  now,
+  canManage,
+  onOpen,
+  onEdit,
+  onDelete,
+}: {
+  milestone: Milestone;
+  current: boolean;
+  now: number;
+  canManage: boolean;
+  onOpen: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const overdue = milestoneOverdue(milestone, now);
+
+  const date =
+    milestone.targetDate === null
+      ? null
+      : shortTargetDate(milestone.targetDate, now);
+
+  const label = [
+    milestone.name,
+    milestoneProgressLabel(milestone.done, milestone.total),
+    ...(date ? [date] : []),
+    ...(overdue ? [MILESTONE_COPY.overdue] : []),
+  ].join(", ");
+
+  return (
+    <li className="group/row flex items-center" data-work-milestone-row="">
+      <button
+        type="button"
+        className={cn(rowClass, "min-w-0 flex-1 pl-7")}
+        aria-label={label}
+        aria-current={current ? "page" : undefined}
+        onClick={onOpen}
+      >
+        <WorkGlyph
+          name="milestone"
+          className="size-3 shrink-0 text-muted-foreground"
+        />
+        <span className="min-w-0 flex-1 truncate">{milestone.name}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {milestone.done}/{milestone.total}
+        </span>
+        {date ? (
+          <span
+            className={cn(
+              "shrink-0 tabular-nums",
+              overdue ? "text-attention-text" : "text-muted-foreground",
+            )}
+          >
+            {date}
+          </span>
+        ) : null}
+      </button>
+      {canManage ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={milestoneActionsLabel(milestone.name)}
+              className={rowActionClass}
+            >
+              <Icon name="MoreHorizontal" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onEdit}>
+              {MILESTONE_COPY.edit}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onDelete}>
+              {MILESTONE_COPY.delete}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </li>
+  );
+}
 
 interface WorkSidebarProps {
   route: WorkRoute;
@@ -42,6 +206,9 @@ interface WorkSidebarProps {
   session: WorkSession | undefined;
   isLoading: boolean;
   onNavigate: TasksNavigation["go"];
+  /** Owners' milestone writes; without them the sidebar offers no milestone actions. */
+  milestoneActions?: WorkSidebarMilestoneActions;
+  now?: number;
 }
 
 export function WorkSidebar({
@@ -50,8 +217,22 @@ export function WorkSidebar({
   session,
   isLoading,
   onNavigate,
+  milestoneActions,
+  now = Date.now(),
 }: WorkSidebarProps) {
+  const [expanded, setExpanded] = useState(readExpanded);
+  const [dialog, setDialog] = useState<MilestoneDialogTarget | null>(null);
+
+  const [deleting, setDeleting] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+
   const github = session?.github;
+
+  const canManage =
+    session?.capabilities.manageMilestones === true &&
+    milestoneActions !== undefined;
 
   const needsAuthHint =
     github?.status === "gh_missing" || github?.status === "gh_signed_out";
@@ -62,6 +243,55 @@ export function WorkSidebar({
       : github?.status === "gh_signed_out"
         ? WORK_COPY.githubSignedOut
         : (github?.message ?? WORK_COPY.prUnavailable);
+
+  const isExpanded = (projectId: string) =>
+    expanded[projectId] ?? route.projectId === projectId;
+
+  const toggle = (projectId: string) => {
+    const next = { ...expanded, [projectId]: !isExpanded(projectId) };
+    setExpanded(next);
+    writeExpanded(next);
+  };
+
+  const scope = {
+    ...route,
+    milestoneId: null,
+    filters: EMPTY_FILTERS,
+    itemKey: null,
+  };
+
+  const edit = (projectId: string, milestone: Milestone) => {
+    if (!milestoneActions) return;
+    void milestoneActions.load(projectId, milestone.id).then(
+      (fields) =>
+        setDialog({ kind: "edit", milestoneId: milestone.id, fields }),
+      (error: unknown) => toast.error(errorMessage(error)),
+    );
+  };
+
+  const submit = async (
+    target: MilestoneDialogTarget,
+    fields: MilestoneFields,
+  ) => {
+    if (!milestoneActions) return;
+
+    if (target.kind === "create")
+      await milestoneActions.create(target.projectId, fields);
+    else await milestoneActions.update(target.milestoneId, fields);
+  };
+
+  const remove = async (milestoneId: string) => {
+    if (!milestoneActions) return;
+
+    try {
+      await milestoneActions.remove(milestoneId);
+
+      if (route.milestoneId === milestoneId)
+        onNavigate({ ...scope, view: route.view });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
 
   return (
     <nav
@@ -104,9 +334,7 @@ export function WorkSidebar({
                   ? "page"
                   : undefined
               }
-              onClick={() =>
-                onNavigate({ ...route, view, projectId: null, itemKey: null })
-              }
+              onClick={() => onNavigate({ ...scope, view, projectId: null })}
             >
               <WorkGlyph
                 name={icon}
@@ -136,47 +364,126 @@ export function WorkSidebar({
         <div className={cn(SECTION_TITLE_CLASS, "px-2 pb-1")}>
           {WORK_COPY.projects}
         </div>
-        {summary?.projects.map((project) => (
-          <button
-            type="button"
-            key={project.projectId}
-            className={rowClass}
-            aria-label={`${project.prefix} · ${project.name} ${project.count}`}
-            aria-current={
-              route.projectId === project.projectId ? "page" : undefined
-            }
-            onClick={() =>
-              onNavigate({
-                ...route,
-                view: "all",
-                projectId: project.projectId,
-                itemKey: null,
-              })
-            }
-          >
-            <span
-              className="size-2.5 shrink-0 rounded-sm"
-              style={{ backgroundColor: project.color }}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1 truncate">
-              {project.prefix} · {project.name}
-            </span>
-            <span className="tabular-nums text-muted-foreground">
-              {project.count}
-            </span>
-          </button>
-        ))}
+        <ul>
+          {summary?.projects.map((project) => {
+            const open = isExpanded(project.projectId);
+            const hasMilestones = project.milestones.length > 0;
+            const listId = `work-milestones-${project.projectId}`;
+            const name = `${project.prefix} · ${project.name}`;
+
+            return (
+              <li key={project.projectId} data-work-project-row="">
+                <div className="group/row flex items-center">
+                  {hasMilestones ? (
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={
+                        open
+                          ? collapseProjectLabel(project.name)
+                          : expandProjectLabel(project.name)
+                      }
+                      aria-expanded={open}
+                      aria-controls={open ? listId : undefined}
+                      onClick={() => toggle(project.projectId)}
+                      className={cn(
+                        "shrink-0 text-muted-foreground",
+                        WORK_OUTLINE_SOLID_CLASS,
+                      )}
+                    >
+                      <Icon
+                        name={open ? "ChevronDown" : "ChevronRight"}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  ) : (
+                    <span aria-hidden="true" className="size-6 shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    className={cn(rowClass, "min-w-0 flex-1 pl-1")}
+                    aria-label={`${name} ${project.count}`}
+                    aria-current={
+                      route.projectId === project.projectId &&
+                      route.milestoneId === null
+                        ? "page"
+                        : undefined
+                    }
+                    onClick={() =>
+                      onNavigate({
+                        ...scope,
+                        view: "all",
+                        projectId: project.projectId,
+                      })
+                    }
+                  >
+                    <span
+                      className="size-2.5 shrink-0 rounded-sm"
+                      style={{ backgroundColor: project.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {project.count}
+                    </span>
+                  </button>
+                  {canManage ? (
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={newMilestoneLabel(project.name)}
+                      onClick={() =>
+                        setDialog({
+                          kind: "create",
+                          projectId: project.projectId,
+                          projectName: project.name,
+                        })
+                      }
+                      className={rowActionClass}
+                    >
+                      <Icon name="Plus" aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                </div>
+                {open && hasMilestones ? (
+                  <ul
+                    id={listId}
+                    aria-label={`${project.name} ${MILESTONE_COPY.milestones.toLowerCase()}`}
+                  >
+                    {project.milestones.map((milestone) => (
+                      <MilestoneRow
+                        key={milestone.id}
+                        milestone={milestone}
+                        now={now}
+                        current={route.milestoneId === milestone.id}
+                        canManage={canManage}
+                        onOpen={() =>
+                          onNavigate({
+                            ...scope,
+                            view: "everything",
+                            projectId: project.projectId,
+                            milestoneId: milestone.id,
+                          })
+                        }
+                        onEdit={() => edit(project.projectId, milestone)}
+                        onDelete={() =>
+                          setDeleting({
+                            id: milestone.id,
+                            name: milestone.name,
+                          })
+                        }
+                      />
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
       </div>
       <div className="mt-auto border-t border-border-hairline pt-2">
-        <button
-          type="button"
-          className={rowClass}
-          onClick={() => onNavigate({ kind: "all" })}
-        >
-          <WorkGlyph name="kanban" className="size-3.5 shrink-0" />
-          {WORK_COPY.allTasks}
-        </button>
         <button
           type="button"
           className={rowClass}
@@ -194,6 +501,24 @@ export function WorkSidebar({
           </p>
         ) : null}
       </div>
+      {canManage ? (
+        <>
+          <MilestoneDialog
+            target={dialog}
+            onOpenChange={(open) => {
+              if (!open) setDialog(null);
+            }}
+            onSubmit={submit}
+          />
+          <DeleteMilestoneDialog
+            milestone={deleting}
+            onOpenChange={(open) => {
+              if (!open) setDeleting(null);
+            }}
+            onConfirm={remove}
+          />
+        </>
+      ) : null}
     </nav>
   );
 }

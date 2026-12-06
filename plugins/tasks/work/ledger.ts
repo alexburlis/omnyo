@@ -16,7 +16,9 @@ import type {
   WorkLedgerFilters,
   WorkMember,
   WorkPullRequest,
+  WorkStage,
   WorkSummary,
+  WorkWindowDays,
 } from "../shared/work-contract";
 import { workStage } from "./stage";
 import { presentWorkPullRequest } from "./pull-request-view";
@@ -52,6 +54,8 @@ interface ProjectRow {
   lastCheckedAt: string | null;
   lastError: string | null;
   milestonesJson: string;
+  /** Non-canceled tasks, owner-filtered for Me; read only for the summary. */
+  taskCount: number;
 }
 
 interface MilestoneRow {
@@ -74,7 +78,9 @@ interface Rows {
 
 const LOADED_AT = new Date().toISOString();
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1_000;
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+const DEFAULT_WINDOW_DAYS = 7;
 
 const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 
@@ -104,12 +110,21 @@ function readRows(
   db: Database,
   filters: Pick<WorkLedgerFilters, "projectId" | "appProjectId"> & {
     milestoneId?: string | null | undefined;
+    windowDays?: WorkWindowDays | undefined;
   },
   now: Date,
   taskKey?: string,
-  withMilestoneTasks = false,
+  summary: { ownerId: string | null } | null = null,
 ): Rows {
-  const cutoff = new Date(now.getTime() - WEEK_MS).toISOString();
+  const withMilestoneTasks = summary !== null;
+
+  const windowDays =
+    filters.windowDays === undefined ? DEFAULT_WINDOW_DAYS : filters.windowDays;
+
+  const cutoff =
+    windowDays === null
+      ? null
+      : new Date(now.getTime() - windowDays * DAY_MS).toISOString();
 
   return db.transaction(() => {
     const scope: Parameter[] = [
@@ -122,9 +137,12 @@ function readRows(
     const milestoneId = filters.milestoneId ?? null;
     const params: Parameter[] = [...scope, milestoneId, milestoneId];
 
+    // INVARIANT: without a window every non-canceled task is a candidate, still under the 500-item cap.
     const keyFilter =
-      taskKey === undefined
-        ? `AND (
+      taskKey === undefined && cutoff === null
+        ? ""
+        : taskKey === undefined
+          ? `AND (
       t.status IN ('backlog', 'todo', 'in_progress', 'in_review') OR t.status_changed_at >= ?
       OR EXISTS (
         SELECT 1 FROM task_pull_requests l JOIN work_pull_requests pr ON pr.id = l.pr_id
@@ -138,12 +156,13 @@ function readRows(
         )
       )
     )`
-        : `AND (t.id = ? OR p.prefix || '-' || t.number = ? COLLATE NOCASE
+          : `AND (t.id = ? OR p.prefix || '-' || t.number = ? COLLATE NOCASE
       OR EXISTS (SELECT 1 FROM task_key_aliases a WHERE a.task_id = t.id
         AND a.prefix || '-' || a.number = ? COLLATE NOCASE))`;
 
-    if (taskKey === undefined) params.push(cutoff, cutoff, cutoff);
-    else params.push(taskKey.trim(), taskKey.trim(), taskKey.trim());
+    if (taskKey === undefined) {
+      if (cutoff !== null) params.push(cutoff, cutoff, cutoff);
+    } else params.push(taskKey.trim(), taskKey.trim(), taskKey.trim());
 
     const rank =
       taskKey === undefined
@@ -220,11 +239,17 @@ function readRows(
       WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
       .all(ids);
 
+    // INVARIANT: every non-canceled task has a stage, so All items counts tasks without reading their evidence.
+    const taskCount = summary
+      ? `(SELECT COUNT(*) FROM tasks ct WHERE ct.project_id = p.id
+      AND ct.status <> 'canceled' AND (? IS NULL OR ct.owner_user_id = ?))`
+      : "0";
+
     const projects = db
       .prepare<
-        [],
+        Parameter[],
         ProjectRow
-      >(`SELECT p.id AS projectId, p.name, p.prefix, p.color,
+      >(`SELECT p.id AS projectId, p.name, p.prefix, p.color, ${taskCount} AS taskCount,
       p.linked_app_project_id AS appProjectId, s.repo AS sourceRepo, s.environment,
       s.set_by_user_id AS setByUserId, s.set_at AS setAt, s.last_checked_at AS lastCheckedAt,
       s.last_error AS lastError, (SELECT json_group_array(json_object('id', ms.id,
@@ -232,7 +257,7 @@ function readRows(
       FROM milestones ms WHERE ms.project_id = p.id) AS milestonesJson
       FROM projects p LEFT JOIN work_deploy_sources s ON s.project_id = p.id
       ORDER BY p.name COLLATE NOCASE, p.id`)
-      .all();
+      .all(...(summary ? [summary.ownerId, summary.ownerId] : []));
 
     return {
       tasks,
@@ -534,12 +559,50 @@ function assemble(
   return assembled;
 }
 
-function recent(item: WorkItem, now: Date) {
+function recent(
+  item: WorkItem,
+  now: Date,
+  windowDays: WorkWindowDays = DEFAULT_WINDOW_DAYS,
+) {
   return (
+    windowDays === null ||
     (item.stage !== "merged" && item.stage !== "live") ||
     (item.stageAt !== null &&
-      Date.parse(item.stageAt) >= now.getTime() - WEEK_MS)
+      Date.parse(item.stageAt) >= now.getTime() - windowDays * DAY_MS)
   );
+}
+
+const EARLIER_STAGES: readonly WorkStage[] = ["backlog", "todo"];
+
+/**
+ * The view's own rule. With `stages`, only Needs my review keeps a rule of its
+ * own and the stages decide the rest; without it each view keeps its fixed
+ * stages and Active work adds Backlog and To do only for `earlierStages`.
+ */
+function inView(
+  item: WorkItem,
+  filters: WorkLedgerFilters,
+  actor: WorkActor,
+): boolean {
+  if (filters.view === "needs_review") {
+    if (item.needsReview === null) return false;
+  } else if (filters.who === "me" && item.owner?.userId !== actor.userId)
+    return false;
+
+  if (filters.stages !== undefined) return filters.stages.includes(item.stage);
+
+  switch (filters.view) {
+    case "everything":
+      return true;
+    case "backlog":
+      return EARLIER_STAGES.includes(item.stage);
+    case "needs_review":
+      return true;
+    case "all":
+      return filters.earlierStages || !EARLIER_STAGES.includes(item.stage);
+    default:
+      return item.stage === filters.view;
+  }
 }
 
 function sorted(items: WorkItem[]) {
@@ -578,24 +641,10 @@ export function buildWorkLedger(
 
   const items = assemble(rows, actor, roster, options.loadedAt ?? LOADED_AT)
     .map((row) => row.item)
-    .filter((item) => {
-      if (!recent(item, now)) return false;
-
-      if (filters.view === "needs_review") return item.needsReview !== null;
-
-      if (filters.who === "me" && item.owner?.userId !== actor.userId)
-        return false;
-
-      if (filters.view === "backlog")
-        return item.stage === "backlog" || item.stage === "todo";
-
-      if (filters.view !== "all") return item.stage === filters.view;
-
-      return (
-        filters.earlierStages ||
-        (item.stage !== "backlog" && item.stage !== "todo")
-      );
-    });
+    .filter(
+      (item) =>
+        recent(item, now, filters.windowDays) && inView(item, filters, actor),
+    );
 
   const projects = scopedProjects(rows, filters);
 
@@ -697,7 +746,7 @@ export function buildWorkSummary(
     { projectId: null, appProjectId: filters.appProjectId },
     now,
     undefined,
-    true,
+    { ownerId: filters.who === "me" ? actor.userId : null },
   );
 
   const all = assemble(rows, actor, roster, loadedAt)
@@ -705,6 +754,11 @@ export function buildWorkSummary(
     .filter((item) => recent(item, now));
 
   const progress = milestoneProgress(rows, actor, roster, loadedAt);
+
+  const scoped = scopedProjects(rows, {
+    projectId: null,
+    appProjectId: filters.appProjectId,
+  });
 
   const items = all.filter(
     (item) => filters.who !== "me" || item.owner?.userId === actor.userId,
@@ -725,11 +779,9 @@ export function buildWorkSummary(
       backlog: items.filter(
         (item) => item.stage === "backlog" || item.stage === "todo",
       ).length,
+      everything: scoped.reduce((sum, project) => sum + project.taskCount, 0),
     },
-    projects: scopedProjects(rows, {
-      projectId: null,
-      appProjectId: filters.appProjectId,
-    }).map((project) => ({
+    projects: scoped.map((project) => ({
       projectId: project.projectId,
       name: project.name,
       prefix: project.prefix,

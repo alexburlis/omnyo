@@ -1,6 +1,12 @@
 import { useMemo } from "react";
 import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { TASK_PRIORITIES } from "../shared/contract";
 import { WORK_VIEWS, type WorkView } from "../shared/work-contract";
+import {
+  EMPTY_FILTERS,
+  WORK_SIGNAL_FILTERS,
+  type WorkFilters,
+} from "../views/work/model";
 
 export const PANEL_PATH = "tasks";
 
@@ -11,8 +17,10 @@ export type WorkRoute = {
   view: WorkView;
   who: "me" | "everyone";
   projectId: string | null;
+  /** Always paired with `projectId`; a milestone without its project is dropped. */
+  milestoneId: string | null;
   layout: "board" | "list";
-  earlier: boolean;
+  filters: WorkFilters;
   itemKey: string | null;
 };
 
@@ -21,10 +29,63 @@ export const DEFAULT_WORK_ROUTE: WorkRoute = {
   view: "all",
   who: "everyone",
   projectId: null,
+  milestoneId: null,
   layout: "board",
-  earlier: false,
+  filters: EMPTY_FILTERS,
   itemKey: null,
 };
+
+/** Compact filter params: comma-separated values, one param per filter group. */
+const FILTER_PARAMS = {
+  owners: "owner",
+  priorities: "priority",
+  signals: "signal",
+  milestones: "ms",
+} as const satisfies Record<keyof WorkFilters, string>;
+
+const MAX_FILTER_VALUES = 50;
+
+const MAX_FILTER_VALUE_LENGTH = 200;
+
+function listParam(values: URLSearchParams, name: string): string[] {
+  const raw = values.get(name);
+
+  if (!raw) return [];
+
+  return [
+    ...new Set(
+      raw
+        .split(",")
+        .map((value) => value.trim())
+        .filter(
+          (value) =>
+            value.length > 0 && value.length <= MAX_FILTER_VALUE_LENGTH,
+        ),
+    ),
+  ].slice(0, MAX_FILTER_VALUES);
+}
+
+function oneOf<Value extends string>(
+  allowed: readonly Value[],
+  values: readonly string[],
+): Value[] {
+  return allowed.filter((value) => values.includes(value));
+}
+
+export function parseWorkFilters(values: URLSearchParams): WorkFilters {
+  return {
+    owners: listParam(values, FILTER_PARAMS.owners),
+    priorities: oneOf(
+      TASK_PRIORITIES,
+      listParam(values, FILTER_PARAMS.priorities),
+    ),
+    signals: oneOf(
+      WORK_SIGNAL_FILTERS,
+      listParam(values, FILTER_PARAMS.signals),
+    ),
+    milestones: listParam(values, FILTER_PARAMS.milestones),
+  };
+}
 
 export type TasksRoute =
   | WorkRoute
@@ -59,14 +120,16 @@ export function parseTasksRoute(rawSubPath: string): TasksRoute {
   if (head === "work") {
     const values = new URLSearchParams(query);
     const view = WORK_VIEWS.find((view) => view === segments[1]) ?? "all";
+    const projectId = values.get("project") || null;
 
     return {
       kind: "work",
       view,
       who: values.get("who") === "me" ? "me" : "everyone",
-      projectId: values.get("project") || null,
+      projectId,
+      milestoneId: projectId === null ? null : values.get("milestone") || null,
       layout: values.get("layout") === "list" ? "list" : "board",
-      earlier: values.get("earlier") === "1",
+      filters: parseWorkFilters(values),
       itemKey: values.get("item") || null,
     };
   }
@@ -101,11 +164,17 @@ export function tasksRouteToSubPath(route: TasksRoute): string {
 
       if (route.who === "me") query.set("who", "me");
 
-      if (route.projectId) query.set("project", route.projectId);
+      if (route.projectId) {
+        query.set("project", route.projectId);
+
+        if (route.milestoneId) query.set("milestone", route.milestoneId);
+      }
 
       if (route.layout === "list") query.set("layout", "list");
 
-      if (route.earlier) query.set("earlier", "1");
+      for (const key of Object.keys(FILTER_PARAMS) as Array<keyof WorkFilters>)
+        if (route.filters[key].length > 0)
+          query.set(FILTER_PARAMS[key], route.filters[key].join(","));
 
       if (route.itemKey) query.set("item", route.itemKey);
       const search = query.toString();

@@ -13,9 +13,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WorkLedger } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
-import { slipEvidence, type PaneMode } from "./model";
+import { EMPTY_FILTERS, slipEvidence, type PaneMode } from "./model";
 import { WorkPage } from "./page";
 import {
+  defaultWorkViewPreference,
+  type WorkViewPreference,
+} from "./preferences";
+import {
+  STORY_MILESTONES,
   STORY_NOW,
   WORK_ITEMS,
   WORK_LEDGER,
@@ -35,9 +40,14 @@ const ROUTE: WorkRoute = {
   view: "all",
   who: "everyone",
   projectId: null,
+  milestoneId: null,
   layout: "board",
-  earlier: false,
+  filters: EMPTY_FILTERS,
   itemKey: null,
+};
+
+const EVERY_STAGE: Partial<WorkViewPreference> = {
+  stages: ["backlog", "todo", "in_progress", "in_review", "merged", "live"],
 };
 
 const noop = () => undefined;
@@ -50,22 +60,36 @@ function Harness({
   route: initialRoute = ROUTE,
   now = STORY_NOW,
   search = "",
+  display = {},
 }: {
   data: WorkLedger | undefined;
   mode: PaneMode;
   route?: WorkRoute;
   now?: number;
   search?: string;
+  display?: Partial<WorkViewPreference>;
 }) {
   const [route, setRoute] = useState(initialRoute);
   const [newItemOpen, setNewItemOpen] = useState(false);
+
+  const [preference, setPreference] = useState<WorkViewPreference>(() => ({
+    ...defaultWorkViewPreference(initialRoute.view),
+    ...display,
+  }));
 
   return (
     <TooltipProvider>
       <WorkPage
         route={route}
-        onRouteChange={setRoute}
+        onRouteChange={(next) => setRoute(next)}
         session={WORK_SESSION}
+        display={{
+          preference,
+          change: setPreference,
+          reset: () =>
+            setPreference(defaultWorkViewPreference(initialRoute.view)),
+        }}
+        milestones={STORY_MILESTONES}
         ledger={{ data, error: null, refresh: noop }}
         scopeProject={null}
         now={now}
@@ -238,7 +262,7 @@ describe("Work page lanes narrower than 240 px", () => {
       <Harness
         data={{ ...WORK_LEDGER, items: [parked] }}
         mode="wide"
-        route={{ ...ROUTE, earlier: true }}
+        display={EVERY_STAGE}
       />,
     );
     const slip = screen.getByRole("button", { name: /^ATL-901, / });
@@ -250,9 +274,7 @@ describe("Work page lanes narrower than 240 px", () => {
   });
 
   it("measures every board lane from an unbordered, unpadded wrapper", () => {
-    render(
-      <Harness data={LEDGER} mode="wide" route={{ ...ROUTE, earlier: true }} />,
-    );
+    render(<Harness data={LEDGER} mode="wide" display={EVERY_STAGE} />);
 
     const lanes = screen
       .getAllByRole("region")
@@ -289,6 +311,109 @@ describe("Work page lanes narrower than 240 px", () => {
 
     expect(document.querySelector("[data-work-slip]")).not.toBeNull();
     expect(document.querySelector(LANE_CONTAINER)).toBeNull();
+  });
+});
+
+describe("Work page grouping", () => {
+  const groupNames = () =>
+    [...document.querySelectorAll("[data-work-group-header] h3")].map(
+      (heading) => heading.textContent,
+    );
+
+  it("groups the board by milestone with no milestone last and hides the slip's own milestone", () => {
+    render(
+      <Harness data={LEDGER} mode="wide" display={{ grouping: "milestone" }} />,
+    );
+
+    expect(groupNames()).toEqual([
+      "Beta",
+      "Public launch",
+      "Spring clean",
+      "No milestone",
+    ]);
+    const beta = screen.getByRole("region", { name: "Beta" });
+    expect(
+      within(beta).getByRole("region", { name: "Beta, In review" }),
+    ).toBeDefined();
+    expect(
+      within(beta).getByRole("button", { name: /^ATL-311, / }),
+    ).toBeDefined();
+    expect(document.querySelector("[data-work-milestone]")).toBeNull();
+  });
+
+  it("shows the milestone on comfortable slips only when nothing else names it", () => {
+    const view = render(<Harness data={LEDGER} mode="wide" />);
+
+    expect(
+      screen
+        .getByRole("button", { name: /^ATL-311, / })
+        .querySelector("[data-work-milestone]")?.textContent,
+    ).toContain("Beta");
+    view.unmount();
+
+    render(
+      <Harness data={LEDGER} mode="wide" display={{ density: "compact" }} />,
+    );
+    expect(document.querySelector("[data-work-milestone]")).toBeNull();
+  });
+
+  it("moves focus down from a lane's last slip into the same stage of the next group", () => {
+    render(
+      <Harness data={LEDGER} mode="wide" display={{ grouping: "milestone" }} />,
+    );
+
+    const groups = [
+      ...document.querySelectorAll<HTMLElement>("[data-work-group]"),
+    ];
+
+    const withReview = groups.filter(
+      (group) =>
+        group.querySelectorAll('[data-work-lane="in_review"] [data-work-slip]')
+          .length > 0,
+    );
+
+    const [first, second] = withReview;
+
+    if (!first || !second) throw new Error("Expected two groups in review");
+
+    const slips = first.querySelectorAll<HTMLElement>(
+      '[data-work-lane="in_review"] [data-work-slip]',
+    );
+
+    const last = slips[slips.length - 1];
+
+    if (!last) throw new Error("Expected a slip");
+    act(() => last.focus());
+    fireEvent.keyDown(last, { key: "ArrowDown" });
+
+    const focused = document.activeElement as HTMLElement | null;
+    expect(focused?.closest("[data-work-group]")).toBe(second);
+    expect(
+      focused?.closest("[data-work-lane]")?.getAttribute("data-work-lane"),
+    ).toBe("in_review");
+  });
+
+  it("groups the list by owner with no owner last", () => {
+    const unowned = makeWorkItem("ATL-990", "Nobody's", "in_progress", {
+      owner: null,
+    });
+
+    render(
+      <Harness
+        data={{ ...LEDGER, items: [unowned, ...WORK_ITEMS] }}
+        mode="wide"
+        route={{ ...ROUTE, layout: "list" }}
+        display={{ grouping: "owner" }}
+      />,
+    );
+
+    expect(groupNames().at(-1)).toBe("No owner");
+    expect(
+      within(screen.getByRole("region", { name: "No owner" })).getByRole(
+        "button",
+        { name: /^ATL-990, / },
+      ),
+    ).toBeDefined();
   });
 });
 

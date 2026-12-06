@@ -14,7 +14,7 @@ import {
   type RenderedSlot,
 } from "@omnyo/plugin-sdk/testing/app";
 import { Toaster } from "sonner";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { tasksRpcContract } from "../../shared/contract";
 import {
   workLedgerFiltersSchema,
@@ -34,6 +34,7 @@ import {
   WORK_SESSION,
   WORK_SUMMARY,
   EARLIER_ITEMS,
+  STORY_MILESTONES,
 } from "./story-fixtures";
 import { WORK_FOCUS_SCOPE_CLASS } from "./focus";
 import { WORK_DRAG_TYPE } from "./slip";
@@ -75,6 +76,7 @@ const { TasksNavigationPanel } = await import("../../shell/navigation-panel");
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 const ATLAS = STORY_PROJECTS[0]?.projectId ?? "";
@@ -116,6 +118,7 @@ function setup(options: SetupOptions = {}) {
     items: options.items ?? [...WORK_ITEMS, ...EARLIER_ITEMS],
     updates: [] as Array<Record<string, unknown>>,
     sources: [] as Array<Record<string, unknown>>,
+    created: [] as Array<Record<string, unknown>>,
     reads: 0,
   };
 
@@ -137,6 +140,9 @@ function setup(options: SetupOptions = {}) {
       if (filters.projectId !== null && item.projectId !== filters.projectId)
         return false;
 
+      if (filters.milestoneId && item.milestone?.id !== filters.milestoneId)
+        return false;
+
       if (
         filters.who === "me" &&
         filters.view !== "needs_review" &&
@@ -144,7 +150,13 @@ function setup(options: SetupOptions = {}) {
       )
         return false;
 
-      if (filters.view === "needs_review") return item.needsReview !== null;
+      if (filters.view === "needs_review" && item.needsReview === null)
+        return false;
+
+      if (filters.stages) return filters.stages.includes(item.stage);
+
+      if (filters.view === "needs_review" || filters.view === "everything")
+        return true;
 
       if (filters.view === "backlog")
         return item.stage === "backlog" || item.stage === "todo";
@@ -245,6 +257,33 @@ function setup(options: SetupOptions = {}) {
           status: "in_progress",
           statusSource: "derived",
         }),
+      };
+    },
+    listMilestones: (raw: unknown) => {
+      const { projectId } = rpcInput(raw);
+
+      return {
+        milestones: STORY_MILESTONES.filter(
+          (milestone) => milestone.projectId === projectId,
+        ).map((milestone, position) => ({
+          id: milestone.id,
+          projectId: milestone.projectId,
+          name: milestone.name,
+          description: "",
+          targetDate: milestone.targetDate,
+          position,
+          createdAt: new Date(STORY_NOW).toISOString(),
+          updatedAt: new Date(STORY_NOW).toISOString(),
+        })),
+      };
+    },
+    createTask: (raw: unknown) => {
+      const input = rpcInput(raw);
+      state.created.push(input);
+
+      return {
+        ok: true,
+        task: makeTask({ id: "01HZZZZZZZZZZZZZZZZZZZZZT9" }),
       };
     },
     listComments: () => ({ comments: [] }),
@@ -363,18 +402,25 @@ describe("the Work app route", () => {
     ).toEqual(
       [
         "BoardCompact",
+        "BoardEveryStage",
         "BoardEveryone",
+        "BoardGroupedByMilestone",
+        "BoardGroupedByProjectNarrow",
+        "BoardHiddenStages",
         "BoardInspectorOpen",
         "DeploySourceDialogResults",
         "DetailMemberViewingOwnerChat",
         "DetailNeedsReview",
+        "DisplayPopoverOpen",
+        "ListGroupedByOwner",
         "ListLayout",
         "MemberView",
+        "MilestoneView",
         "ProjectWithDeploySource",
         "ProjectWithoutDeploySource",
         "ReviewView",
-        "ShowEarlierStages",
         "SidebarGithubSignedOut",
+        "SidebarMilestones",
         "SidebarNoGithubLogin",
         "SidebarSelectedView",
         "SingleStageGrid",
@@ -395,20 +441,17 @@ describe("the Work app route", () => {
     ]);
   });
 
-  it("shows seven sidebar views with server-provided counts and the Work panel title", async () => {
+  it("shows four sidebar views with server-provided counts and the Work panel title", async () => {
     const { slot } = setup();
     await ready(slot);
     expect(panel.title).toBe("Work");
     const sidebar = slot.getByRole("navigation", { name: "Work" });
 
     for (const [name, count] of [
-      ["All active work", 35],
+      ["Active work", 35],
       ["Needs my review", 1],
-      ["In progress", 6],
-      ["In review", 6],
-      ["Merged · 7 days", 9],
-      ["Live · 7 days", 14],
       ["Backlog", 2],
+      ["All items", 37],
     ] as const) {
       const button = within(sidebar).getByRole("button", {
         name: `${name} ${count}`,
@@ -416,6 +459,24 @@ describe("the Work app route", () => {
 
       expect(button.textContent).toContain(String(count));
     }
+
+    for (const gone of [/^In progress/, /^Merged/, /^All tasks/])
+      expect(within(sidebar).queryByRole("button", { name: gone })).toBeNull();
+
+    expect(
+      within(sidebar).getByRole("button", { name: "Manage" }),
+    ).toBeDefined();
+  });
+
+  it("still opens a single-stage view from its URL", async () => {
+    const { slot } = setup({ subPath: "work/live" });
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls
+          .filter(({ method }) => method === "listWorkItems")
+          .at(-1)?.input,
+      ).toMatchObject({ view: "live", stages: ["live"] }),
+    );
   });
 
   it("sets the focus scope on the sidebar root, where the Me or Everyone switch lives", async () => {
@@ -479,29 +540,114 @@ describe("the Work app route", () => {
     expect(slot.getByText("35 items")).toBeDefined();
   });
 
-  it("adds Backlog and To do when the earlier-stages toggle is pressed", async () => {
+  it("adds Backlog and To do from the Display stage switches and saves them for the view", async () => {
     const { slot } = setup();
     await ready(slot);
     expect(slot.queryByRole("region", { name: "Backlog" })).toBeNull();
-    const toggle = slot.getByRole("button", { name: "Show earlier stages" });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(toggle);
-    await followNavigation(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Display" }));
+    const display = await screen.findByRole("dialog");
+    const backlog = within(display).getByRole("switch", { name: "Backlog" });
+    expect(backlog.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(backlog);
+    fireEvent.click(within(display).getByRole("switch", { name: "To do" }));
 
     expect(await slot.findByRole("region", { name: "Backlog" })).toBeDefined();
     expect(await slot.findByRole("region", { name: "To do" })).toBeDefined();
     expect(
-      slot
-        .getByRole("button", { name: "Show earlier stages" })
-        .getAttribute("aria-pressed"),
+      within(display)
+        .getByRole("switch", { name: "Backlog" })
+        .getAttribute("aria-checked"),
     ).toBe("true");
     await waitFor(() =>
       expect(
         slot.inspection.rpcCalls
           .filter(({ method }) => method === "listWorkItems")
           .at(-1)?.input,
-      ).toMatchObject({ earlierStages: true }),
+      ).toMatchObject({
+        stages: [
+          "backlog",
+          "todo",
+          "in_progress",
+          "in_review",
+          "merged",
+          "live",
+        ],
+      }),
     );
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("tasks:work-view-preferences") ?? "{}",
+      ).views.all.stages,
+    ).toEqual([
+      "backlog",
+      "todo",
+      "in_progress",
+      "in_review",
+      "merged",
+      "live",
+    ]);
+    expect(lastSubPath(slot)).not.toContain("earlier");
+  });
+
+  it("keeps the last visible stage switched on", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Display" }));
+    const display = await screen.findByRole("dialog");
+
+    for (const name of ["In progress", "In review", "Merged"])
+      fireEvent.click(within(display).getByRole("switch", { name }));
+
+    const live = within(display).getByRole("switch", { name: "Live" });
+    expect(live.getAttribute("aria-checked")).toBe("true");
+    expect(live.hasAttribute("disabled")).toBe(true);
+    expect(live.getAttribute("title")).toBe("At least one stage stays on.");
+    await waitFor(() =>
+      expect(slot.queryByRole("region", { name: "In progress" })).toBeNull(),
+    );
+  });
+
+  it("shows a hidden stage from the menu at the end of the rail", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    const menu = slot.getByRole("button", { name: "2 hidden stages" });
+    fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Show Backlog" }),
+    );
+
+    expect(await slot.findByRole("region", { name: "Backlog" })).toBeDefined();
+    expect(slot.queryByRole("region", { name: "To do" })).toBeNull();
+    expect(slot.getByRole("button", { name: "1 hidden stage" })).toBeDefined();
+  });
+
+  it("widens Merged and Live to the chosen window and names it on the rail", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Display" }));
+    const display = await screen.findByRole("dialog");
+    fireEvent.click(within(display).getByRole("radio", { name: "30 days" }));
+
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls
+          .filter(({ method }) => method === "listWorkItems")
+          .at(-1)?.input,
+      ).toMatchObject({ windowDays: 30 }),
+    );
+    expect(
+      await slot.findByRole("region", { name: "Merged · 30 days" }),
+    ).toBeDefined();
+
+    fireEvent.click(within(display).getByRole("radio", { name: "All time" }));
+    expect(await slot.findByRole("region", { name: "Merged" })).toBeDefined();
+
+    fireEvent.click(
+      within(display).getByRole("button", { name: "Reset to defaults" }),
+    );
+    expect(
+      await slot.findByRole("region", { name: "Merged · 7 days" }),
+    ).toBeDefined();
   });
 
   it("issues one updateTask when a slip is dropped into In review", async () => {
@@ -756,22 +902,31 @@ describe("the Work app route", () => {
     expect(laneOf(slot, "DLT-88")).toBe("in_review");
   });
 
-  it("opens the inspector from a slip, closes it with Esc and restores focus", async () => {
+  it("opens the inspector from a slip, closes it with Esc by going back, and restores focus", async () => {
     const { slot } = setup();
     await ready(slot);
     const slip = slipNamed(slot, "ATL-311");
     act(() => slip.focus());
     fireEvent.keyDown(slip, { key: "Enter" });
     await followNavigation(slot);
+    expect(lastSubPath(slot)).toBe("work/all?item=ATL-311");
     expect(await slot.findByRole("button", { name: "Close" })).toBeDefined();
     expect(
       slot.container.querySelector("[data-work-inspector]"),
     ).not.toBeNull();
 
+    const pushes = slot.inspection.navigateCalls.length;
+
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {
+      slot.lifecycle.rerender(<RouteHarness subPath="" />);
+    });
+
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
     });
-    await followNavigation(slot);
+    await settle();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(slot.inspection.navigateCalls).toHaveLength(pushes);
 
     await waitFor(() =>
       expect(slot.container.querySelector("[data-work-inspector]")).toBeNull(),
@@ -780,6 +935,34 @@ describe("the Work app route", () => {
       expect(
         (document.activeElement as HTMLElement | null)?.dataset.workItemKey,
       ).toBe("ATL-311"),
+    );
+  });
+
+  it("closes an item opened from a link by navigating, not by going back", async () => {
+    const { slot } = setup({ subPath: "work/all?item=ATL-311" });
+    expect(await slot.findByRole("button", { name: "Close" })).toBeDefined();
+    const back = vi.spyOn(window.history, "back");
+    fireEvent.click(slot.getByRole("button", { name: "Close" }));
+    await settle();
+    expect(back).not.toHaveBeenCalled();
+    expect(lastSubPath(slot)).toBe("work/all");
+  });
+
+  it("writes filters into the URL by replacing the entry", async () => {
+    const { slot } = setup();
+    await ready(slot);
+    fireEvent.click(slot.getByRole("button", { name: /^Filters/ }));
+    const filters = await screen.findByRole("dialog");
+    fireEvent.click(within(filters).getByRole("checkbox", { name: "Urgent" }));
+
+    await waitFor(() =>
+      expect(
+        [...slot.inspection.navigateCalls]
+          .reverse()
+          .find((entry) => entry.method === "toPluginPanel"),
+      ).toMatchObject({
+        options: { subPath: "work/all?priority=urgent", replace: true },
+      }),
     );
   });
 
@@ -878,6 +1061,46 @@ describe("Work header and lanes", () => {
     expect(
       await screen.findByRole("dialog", { name: /^New task · Atlas/ }),
     ).toBeDefined();
+  });
+
+  it("opens a milestone's view and preselects its milestone for a new item", async () => {
+    const beta = STORY_MILESTONES[0];
+
+    if (!beta) throw new Error("Missing Beta milestone");
+
+    const { slot, state } = setup({
+      subPath: `work/everything?project=${ATLAS}&milestone=${beta.id}`,
+    });
+
+    await ready(slot);
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls
+          .filter(({ method }) => method === "listWorkItems")
+          .at(-1)?.input,
+      ).toMatchObject({
+        view: "everything",
+        projectId: ATLAS,
+        milestoneId: beta.id,
+        windowDays: null,
+      }),
+    );
+    expect(
+      slot.getByRole("button", { name: "Remove Beta scope" }),
+    ).toBeDefined();
+
+    fireEvent.click(slot.getByRole("button", { name: "New item" }));
+    fireEvent.change(await screen.findByLabelText("Task title"), {
+      target: { value: "Beta follow-up" },
+    });
+    await screen.findByRole("button", { name: /Milestone/ });
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(state.created).toHaveLength(1));
+    expect(state.created[0]).toMatchObject({
+      title: "Beta follow-up",
+      projectId: ATLAS,
+      milestoneId: beta.id,
+    });
   });
 
   it("opens New item with C, but not while typing in search", async () => {
@@ -980,14 +1203,18 @@ describe("Work header and lanes", () => {
     ).toBeNull();
   });
 
-  it("stores density under its own key and keeps the sort key", async () => {
+  it("saves density per view and starts from the old device-wide sort", async () => {
     window.localStorage.setItem("tasks:work-sort", "recent");
     const { slot } = setup();
     await ready(slot);
     fireEvent.click(slot.getByRole("button", { name: "Display" }));
     const display = await screen.findByRole("dialog");
     fireEvent.click(within(display).getByRole("radio", { name: "Compact" }));
-    expect(window.localStorage.getItem("tasks:work-density")).toBe("compact");
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("tasks:work-view-preferences") ?? "{}",
+      ).views.all,
+    ).toMatchObject({ density: "compact", sort: "recent" });
     expect(
       within(display)
         .getByRole("radio", { name: "Recent activity" })
@@ -1018,8 +1245,8 @@ describe("Work board states", () => {
     expect(await slot.findByText("Nothing in flight")).toBeDefined();
     expect(slot.getAllByRole("button", { name: "New item" })).toHaveLength(2);
     expect(
-      slot.getAllByRole("button", { name: "Show earlier stages" }),
-    ).toHaveLength(2);
+      slot.getAllByRole("button", { name: "2 hidden stages" }),
+    ).toHaveLength(1);
   });
 
   it("says no items match a search and clears it", async () => {

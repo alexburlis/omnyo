@@ -623,6 +623,165 @@ describe("batched Work ledger reads from SQLite", () => {
   });
 });
 
+describe("Work ledger stages and window", () => {
+  function mergedTask(seed: Seed, days: number, live = false) {
+    const task = addTask(seed, { status: "done", statusSource: "derived" });
+
+    const pr = addPullRequest(seed, task, {
+      at: daysAgo(days + 1),
+      snapshot: {
+        state: "merged",
+        mergeCommitSha: `merged-${seed.nextPr}`,
+        mergedAt: daysAgo(live ? days + 1 : days),
+      },
+    });
+
+    if (live) addDeployment(seed, pr, daysAgo(days));
+
+    return task;
+  }
+
+  function withDeploySource(seed: Seed) {
+    seed.store.work.setDeploySource(
+      seed.project.id,
+      { repo: REPO, environment: "production" },
+      OWNER.userId,
+      NOW.toISOString(),
+    );
+  }
+
+  const ids = (items: Array<{ id: string }>) =>
+    items.map((item) => item.id).sort();
+
+  it("returns only the requested stages and ignores earlierStages when they are given", () => {
+    const seed = setup();
+    const backlog = addTask(seed, { status: "backlog" });
+    addTask(seed, { status: "todo" });
+    const progress = addTask(seed);
+    const review = addTask(seed, { status: "in_review" });
+
+    expect(
+      ids(ledger(seed, { stages: ["backlog", "in_review"] }).items),
+    ).toEqual(ids([backlog, review]));
+    expect(
+      ids(ledger(seed, { stages: ["in_progress"], earlierStages: true }).items),
+    ).toEqual([progress.id]);
+    expect(
+      ids(ledger(seed, { view: "backlog", stages: ["in_progress"] }).items),
+    ).toEqual([progress.id]);
+    expect(ledger(seed, { stages: [] }).items).toEqual([]);
+  });
+
+  it("keeps the Needs my review rule inside the requested stages", () => {
+    const seed = setup();
+    const waiting = addTask(seed);
+    const parked = addTask(seed, { status: "backlog" });
+    addTask(seed);
+
+    for (const task of [waiting, parked])
+      addPullRequest(seed, task, {
+        reviews: [{ kind: "user", login: "priya-s", requestedAt: null }],
+      });
+
+    expect(ids(ledger(seed, { view: "needs_review" }).items)).toEqual(
+      ids([waiting, parked]),
+    );
+    expect(
+      ids(
+        ledger(seed, { view: "needs_review", stages: ["backlog", "todo"] })
+          .items,
+      ),
+    ).toEqual([parked.id]);
+  });
+
+  it("widens the Merged and Live window to 30 days or drops it, for manual and derived stages", () => {
+    const seed = setup();
+    withDeploySource(seed);
+    const recentMerge = mergedTask(seed, 3);
+    const monthMerge = mergedTask(seed, 20);
+    const monthLive = mergedTask(seed, 25, true);
+    const oldLive = mergedTask(seed, 90, true);
+    const oldDone = addTask(seed, { status: "done" });
+    seed.db
+      .prepare("UPDATE tasks SET status_changed_at = ? WHERE id = ?")
+      .run(daysAgo(60), oldDone.id);
+    const active = addTask(seed);
+
+    expect(ids(ledger(seed).items)).toEqual(ids([recentMerge, active]));
+    expect(ids(ledger(seed, { windowDays: 7 }).items)).toEqual(
+      ids([recentMerge, active]),
+    );
+    expect(ids(ledger(seed, { windowDays: 30 }).items)).toEqual(
+      ids([recentMerge, monthMerge, monthLive, active]),
+    );
+    expect(ids(ledger(seed, { windowDays: null }).items)).toEqual(
+      ids([recentMerge, monthMerge, monthLive, oldLive, oldDone, active]),
+    );
+    expect(
+      ledger(seed, { windowDays: null, stages: ["live"] }).items.map(
+        (item) => item.stage,
+      ),
+    ).toEqual(["live", "live"]);
+  });
+
+  it("keeps the 500-item cap and truncation notice without a window", () => {
+    const seed = setup();
+
+    for (let index = 0; index < 501; index++) addTask(seed, { status: "done" });
+
+    const result = ledger(seed, { windowDays: null, view: "everything" });
+    expect(result.truncated).toBe(true);
+    expect(result.items).toHaveLength(500);
+  });
+
+  it("shows every stage on All items and counts it without the window", () => {
+    const seed = setup();
+    withDeploySource(seed);
+    const backlog = addTask(seed, { status: "backlog" });
+    const todo = addTask(seed, { status: "todo", ownerUserId: SAM.userId });
+    const progress = addTask(seed);
+    const recentMerge = mergedTask(seed, 3);
+    const oldLive = mergedTask(seed, 90, true);
+
+    expect(ids(ledger(seed, { view: "everything" }).items)).toEqual(
+      ids([backlog, todo, progress, recentMerge]),
+    );
+    expect(
+      ids(ledger(seed, { view: "everything", windowDays: null }).items),
+    ).toEqual(ids([backlog, todo, progress, recentMerge, oldLive]));
+    expect(
+      ids(
+        ledger(seed, { view: "everything", who: "me", windowDays: null }).items,
+      ),
+    ).toEqual(ids([backlog, progress, recentMerge, oldLive]));
+    expect(summary(seed).counts.everything).toBe(5);
+    expect(summary(seed, "me").counts.everything).toBe(4);
+    expect(summary(seed, "everyone", "proj_two").counts.everything).toBe(0);
+  });
+
+  it("keeps milestone progress counting every item whatever the list window", () => {
+    const seed = setup();
+
+    const beta = seed.store.tasks.createMilestone({
+      projectId: seed.project.id,
+      name: "Beta",
+    });
+
+    const old = mergedTask(seed, 90);
+    seed.store.tasks.updateTask(old.id, { milestoneId: beta.id });
+    addTask(seed, { milestoneId: beta.id });
+
+    expect(
+      ledger(seed, { milestoneId: beta.id, windowDays: 7 }).items,
+    ).toHaveLength(1);
+    expect(
+      summary(seed).projects.find(
+        (project) => project.projectId === seed.project.id,
+      )?.milestones,
+    ).toEqual([expect.objectContaining({ id: beta.id, total: 2, done: 1 })]);
+  });
+});
+
 describe("Work ledger milestones", () => {
   function addMilestone(
     seed: Seed,

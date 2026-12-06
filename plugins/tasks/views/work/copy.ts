@@ -2,16 +2,8 @@ import type {
   DeploySourceCheck,
   WorkStage,
   WorkView,
+  WorkWindowDays,
 } from "../../shared/work-contract";
-
-export const WORK_STAGE_LABELS: Record<WorkStage, string> = {
-  backlog: "Backlog",
-  todo: "To do",
-  in_progress: "In progress",
-  in_review: "In review",
-  merged: "Merged · 7 days",
-  live: "Live · 7 days",
-};
 
 export const WORK_STAGE_NAMES: Record<WorkStage, string> = {
   backlog: "Backlog",
@@ -27,23 +19,51 @@ export const WORK_STAGE_WINDOWED: ReadonlySet<WorkStage> = new Set([
   "live",
 ]);
 
-export const WORK_EMPTY_LANE: Record<WorkStage, string> = {
+/** The Merged and Live window as a short note: "7 days", or nothing for All time. */
+export function windowNote(windowDays: WorkWindowDays): string | null {
+  return windowDays === null ? null : `${windowDays} days`;
+}
+
+/** A stage's name, with the window for Merged and Live: "Merged · 7 days". */
+export function stageLabel(
+  stage: WorkStage,
+  windowDays: WorkWindowDays,
+): string {
+  const note = WORK_STAGE_WINDOWED.has(stage) ? windowNote(windowDays) : null;
+
+  return note === null
+    ? WORK_STAGE_NAMES[stage]
+    : `${WORK_STAGE_NAMES[stage]} · ${note}`;
+}
+
+const EMPTY_LANE: Record<Exclude<WorkStage, "merged" | "live">, string> = {
   backlog: "Nothing parked.",
   todo: "Nothing queued.",
   in_progress: "No chats or branches under way.",
   in_review: "No pull requests waiting.",
-  merged: "Nothing merged in the last 7 days.",
-  live: "Nothing released in the last 7 days.",
 };
 
+export function emptyLaneLabel(
+  stage: WorkStage,
+  windowDays: WorkWindowDays,
+): string {
+  if (stage !== "merged" && stage !== "live") return EMPTY_LANE[stage];
+  const verb = stage === "merged" ? "merged" : "released";
+
+  return windowDays === null
+    ? `Nothing ${verb} yet.`
+    : `Nothing ${verb} in the last ${windowDays} days.`;
+}
+
 export const WORK_VIEW_LABELS: Record<WorkView, string> = {
-  all: "All active work",
+  all: "Active work",
   needs_review: "Needs my review",
   in_progress: "In progress",
   in_review: "In review",
-  merged: "Merged · 7 days",
-  live: "Live · 7 days",
+  merged: "Merged",
+  live: "Live",
   backlog: "Backlog",
+  everything: "All items",
 };
 
 export const WORK_LIFECYCLE_STEPS = [
@@ -99,7 +119,6 @@ export const WORK_COPY = {
   whoseWork: "Whose work",
   views: "Views",
   projects: "Projects",
-  allTasks: "All tasks",
   manage: "Manage",
   everyonesWork: "Everyone's work",
   myWork: "My work",
@@ -117,7 +136,6 @@ export const WORK_COPY = {
   searchLabel: "Find work",
   openSearch: "Find work",
   newItem: "New item",
-  earlierStages: "Show earlier stages",
   owner: "Owner",
   noOwner: "No owner",
   priority: "Priority",
@@ -127,8 +145,19 @@ export const WORK_COPY = {
   chatRunningFilter: "Chat running",
   waitingOnRelease: "Waiting on release",
   recentActivity: "Recent activity",
-  sort: "Sort",
-  windowNote: "7 days",
+  sort: "Order",
+  groupBy: "Group by",
+  groupNone: "None",
+  milestone: "Milestone",
+  project: "Project",
+  mergedAndLive: "Merged and Live",
+  sevenDays: "7 days",
+  thirtyDays: "30 days",
+  allTime: "All time",
+  resetDisplay: "Reset to defaults",
+  savedForView: "Saved for this view",
+  lastStage: "At least one stage stays on.",
+  noMilestone: "No milestone",
   showMore: "Show 40 more",
   boardLabel: "Work board",
   boardKeys:
@@ -243,8 +272,11 @@ export const movedLabel = (key: string, stage: WorkStage) =>
 export const moveMenuLabel = (key: string) => `Move ${key}`;
 
 /** A rail cell's or tab's name keeps the Merged and Live window even where the note is not shown. */
-export const railCellLabel = (stage: WorkStage, count: number) =>
-  `${WORK_STAGE_LABELS[stage]}, ${itemsCountLabel(count)}`;
+export const railCellLabel = (
+  stage: WorkStage,
+  count: number,
+  windowDays: WorkWindowDays,
+) => `${stageLabel(stage, windowDays)}, ${itemsCountLabel(count)}`;
 
 export function laneSignalLabel(
   kind: "needs_you" | "failing" | "unreadable" | "running" | "not_released",
@@ -297,3 +329,42 @@ export function deployCheckResultLabel(
 
   return `Found deployments to ${environment}. The latest ${result.latest.state.toLowerCase()}${age ? ` ${age === "just now" ? age : `${age.replace(/ ago$/, "")} ago`}` : ""}.`;
 }
+
+export const hiddenStagesLabel = (count: number) =>
+  `${count} hidden ${count === 1 ? "stage" : "stages"}`;
+
+export const showStageLabel = (stage: WorkStage) =>
+  `Show ${WORK_STAGE_NAMES[stage]}`;
+
+export const MILESTONE_COPY = {
+  milestones: "Milestones",
+  newMilestone: "New milestone",
+  editMilestone: "Edit milestone",
+  edit: "Edit",
+  delete: "Delete",
+  name: "Name",
+  targetDate: "Target date",
+  description: "Description",
+  optional: "Optional",
+  create: "Create milestone",
+  save: "Save",
+  cancel: "Cancel",
+  deleteConfirm: "Delete milestone",
+  deleteBody: "Its items stay and lose only their milestone.",
+  overdue: "overdue",
+  missing: "This milestone no longer exists.",
+};
+
+export const newMilestoneLabel = (project: string) =>
+  `New milestone in ${project}`;
+
+export const milestoneActionsLabel = (name: string) => `${name} actions`;
+
+export const deleteMilestoneTitle = (name: string) => `Delete “${name}”?`;
+
+export const milestoneProgressLabel = (done: number, total: number) =>
+  `${done} of ${total} done`;
+
+export const expandProjectLabel = (name: string) => `Show ${name} milestones`;
+
+export const collapseProjectLabel = (name: string) => `Hide ${name} milestones`;

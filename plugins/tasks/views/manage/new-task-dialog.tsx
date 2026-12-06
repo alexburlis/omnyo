@@ -154,13 +154,18 @@ interface NewTaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string | null;
+  /** Preselected when the dialog opens from a milestone's view. */
+  milestoneId?: string | null;
   defaultStatus?: TaskStatus;
 }
+
+const NO_MILESTONE = "none";
 
 export function NewTaskDialog({
   open,
   onOpenChange,
   projectId,
+  milestoneId = null,
   defaultStatus,
 }: NewTaskDialogProps) {
   const rpc = useTasksRpc();
@@ -181,6 +186,7 @@ export function NewTaskDialog({
   const [creatingLabel, setCreatingLabel] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<StagedAttachment[]>([]);
   const [createdTask, setCreatedTask] = useState<Task | null>(null);
+  const [milestone, setMilestone] = useState<string | null>(milestoneId);
   const titleRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -212,6 +218,7 @@ export function NewTaskDialog({
     setPendingFiles([]);
     setCreatedTask(null);
     setError(null);
+    setMilestone(milestoneId);
     // oxlint-disable-next-line react/exhaustive-deps
   }, [open]);
 
@@ -257,6 +264,31 @@ export function NewTaskDialog({
         ? labelsQuery.data.labels
         : undefined,
   };
+
+  const milestonesQuery = useTasksQuery(
+    async (rpc) => ({
+      projectId: effectiveProjectId,
+      milestones: effectiveProjectId
+        ? (await rpc.call("listMilestones", { projectId: effectiveProjectId }))
+            .milestones
+        : [],
+    }),
+    ["projects:changed"],
+    [effectiveProjectId],
+    { enabled: open },
+  );
+
+  const projectMilestones =
+    milestonesQuery.data?.projectId === effectiveProjectId
+      ? milestonesQuery.data.milestones
+      : [];
+
+  // INVARIANT: a milestone from another project never reaches createTask.
+  const chosenMilestone = projectMilestones.some(
+    (entry) => entry.id === milestone,
+  )
+    ? milestone
+    : null;
 
   const labelIds = draft.labelIds.filter((id) =>
     labels.data?.some((label) => label.id === id),
@@ -362,6 +394,7 @@ export function NewTaskDialog({
         dueDate: dueDate === "" ? null : dueDate,
         parentTaskId: null,
         labelIds,
+        milestoneId: chosenMilestone,
       });
 
       if (!result.ok) {
@@ -575,6 +608,23 @@ export function NewTaskDialog({
             }))}
             onValueChange={(priority) => updateDraft(() => ({ priority }))}
           />
+          {projectMilestones.length > 0 ? (
+            <TaskFieldPicker
+              dialogOpen={open}
+              label="Milestone"
+              value={chosenMilestone ?? NO_MILESTONE}
+              options={[
+                { value: NO_MILESTONE, label: "No milestone" },
+                ...projectMilestones.map((entry) => ({
+                  value: entry.id,
+                  label: entry.name,
+                })),
+              ]}
+              onValueChange={(value) =>
+                setMilestone(value === NO_MILESTONE ? null : value)
+              }
+            />
+          ) : null}
           <Popover>
             <PopoverTrigger asChild>
               <Button

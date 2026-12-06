@@ -2,9 +2,11 @@
 
 The Tasks plugin opens **Work**, where the team can see running chats, pull
 requests, recent merges, and releases on a board or a list. Use **Me** for your
-items, **Needs my review** for GitHub review requests, and **Everyone** for the
-whole team's work. **All tasks** opens the tracker with projects, folders,
-priorities, labels, milestones, subtasks, comments, and attachments.
+items and **Everyone** for the whole team's work. The sidebar offers **Active
+work**, **Needs my review** for GitHub review requests, **Backlog**, and **All
+items**, which shows every stage with no time limit. **Manage** leads to the
+tracker with projects, folders, priorities, labels, milestones, subtasks,
+comments, and attachments.
 
 ## Availability
 
@@ -21,13 +23,13 @@ are included in [LICENSE](./LICENSE).
 
 ## How Work tracks progress
 
-| Stage            | Evidence                                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------ |
-| Backlog or To do | The task's stored status before active work.                                                                 |
-| In progress      | A running linked chat, a linked branch, or a draft pull request.                                             |
-| In review        | An open pull request that is ready for review.                                                               |
-| Merged           | A merged pull request or a task marked done. The board shows the last seven days.                            |
-| Live             | A successful deployment after the merge that includes the merge commit. The board shows the last seven days. |
+| Stage            | Evidence                                                                                                                         |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Backlog or To do | The task's stored status before active work.                                                                                     |
+| In progress      | A running linked chat, a linked branch, or a draft pull request.                                                                 |
+| In review        | An open pull request that is ready for review.                                                                                   |
+| Merged           | A merged pull request or a task marked done. The board shows the last seven days unless you widen it.                            |
+| Live             | A successful deployment after the merge that includes the merge commit. The board shows the last seven days unless you widen it. |
 
 Changing status by hand takes precedence over evidence. Choose **Follow
 evidence** in the Work detail to resume automatic status updates.
@@ -40,6 +42,19 @@ without a deploy source stops at Merged. Work shows when a repository is
 awaiting approval, GitHub CLI is missing or signed out, a status check is
 unavailable, or a merge is waiting for a release. **Needs my review** matches
 requests using your GitHub username when Omnyo knows it.
+
+## Display
+
+**Display** saves its settings for each view on this device. It chooses which
+stages appear, groups items by milestone, project, or owner, sets the order and
+density, and sets how far back Merged and Live reach: 7 days, 30 days, or all
+time. At least one stage always stays on. A menu at the end of the stage rail
+lists hidden stages so you can show one again. **Reset to defaults** restores
+the view's own settings.
+
+Filters, the layout, and the open item live in the page address, so a link or
+the browser's Back button returns to the same board. Work also restores where
+you had scrolled when you come back to a view.
 
 ## Team access
 
@@ -156,6 +171,14 @@ reorders, and deletes milestones; any team member can set a task's milestone.
 
 Work shows a milestone's progress as done items out of all items. An item is done
 when its Work stage is Merged or Live. Canceled tasks are not counted.
+
+In Work, expand a project in the sidebar to see its milestones with progress and
+target date; an unfinished milestone past its date is highlighted. Choosing a
+milestone opens its items in every stage. The owner adds a milestone with **+**
+on the project row and edits or deletes one from its row menu. Set an item's
+milestone from the Work detail, filter by milestone in **Filters**, or group the
+board by milestone in **Display**. **New item** in a milestone's view starts in
+that milestone.
 
 ## Agents, delegation, and presets
 

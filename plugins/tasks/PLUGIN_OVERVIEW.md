@@ -1,8 +1,10 @@
-Open **Work** to track team items through chats, pull requests, merges, and releases. Use **All tasks** for the full tracker.
+Open **Work** to track team items through chats, pull requests, merges, and releases. Use **Manage** for the full tracker.
 
 ## What you get
 
-- Board and list views with Me, Everyone, and Needs my review, plus a detail view with activity, chats, pull requests, and deployments.
+- Board and list views with Me, Everyone, Active work, Needs my review, Backlog, and All items, plus a detail view with activity, chats, pull requests, and deployments.
+- **Display** settings saved per view: visible stages, grouping by milestone, project, or owner, order, density, and a 7-day, 30-day, or all-time window for Merged and Live.
+- Milestones in the Work sidebar with progress and target dates. Choose one to see its items in every stage.
 - Projects with key prefixes such as `PROD-1`, nested folders, labels, milestones, priorities, due dates, subtasks, and file attachments.
 - Markdown comments with an owner-only **Notify last responding agent** switch. The comment goes to the worker thread and resumes it when idle.
 - An owner-only **Delegate** menu that starts a worker thread from a preset. A preset sets the provider, model, reasoning level, permission mode, and instructions.

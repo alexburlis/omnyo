@@ -15,6 +15,7 @@ import {
   withTasksTooltipProvider,
 } from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
+import type { WorkRoute } from "./routes.js";
 
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
@@ -137,15 +138,21 @@ describe("tasks route grammar", () => {
     });
     expect(parseTasksRoute("")).toEqual(DEFAULT_WORK_ROUTE);
 
-    const work = {
+    const work: WorkRoute = {
       ...DEFAULT_WORK_ROUTE,
       view: "needs_review",
       who: "me",
       projectId: PROJECT_ID,
+      milestoneId: "01HZ0000000000000000000001",
       layout: "list",
-      earlier: true,
+      filters: {
+        owners: ["user_1", "none"],
+        priorities: ["urgent", "high"],
+        signals: ["failing_checks"],
+        milestones: ["none"],
+      },
       itemKey: "TSK-4",
-    } as const;
+    };
 
     expect(parseTasksRoute(tasksRouteToSubPath(work))).toEqual(work);
     expect(parseTasksRoute(`${PROJECT_ID}?view=kanban`)).toEqual({
@@ -153,6 +160,42 @@ describe("tasks route grammar", () => {
       projectId: PROJECT_ID,
       view: null,
     });
+  });
+});
+
+describe("work route grammar", () => {
+  it("ignores the retired earlier param and keeps only known filter values", () => {
+    expect(
+      parseTasksRoute(
+        "work/all?earlier=1&priority=urgent,bogus,urgent&signal=nope&owner=a,,b",
+      ),
+    ).toEqual({
+      ...DEFAULT_WORK_ROUTE,
+      filters: {
+        owners: ["a", "b"],
+        priorities: ["urgent"],
+        signals: [],
+        milestones: [],
+      },
+    });
+  });
+
+  it("drops a milestone without its project and never writes one", () => {
+    expect(parseTasksRoute("work/everything?milestone=ms_1")).toEqual({
+      ...DEFAULT_WORK_ROUTE,
+      view: "everything",
+    });
+    expect(
+      tasksRouteToSubPath({ ...DEFAULT_WORK_ROUTE, milestoneId: "ms_1" }),
+    ).toBe("work/all");
+  });
+
+  it("keeps the single-stage views reachable by URL", () => {
+    for (const view of ["in_progress", "in_review", "merged", "live"] as const)
+      expect(parseTasksRoute(`work/${view}`)).toEqual({
+        ...DEFAULT_WORK_ROUTE,
+        view,
+      });
   });
 });
 

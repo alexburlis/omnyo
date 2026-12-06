@@ -12,14 +12,21 @@ import type { WorkRoute } from "./shell/routes";
 import { WORK_COPY, movedLabel } from "./views/work/copy";
 import { DeploySourceCheckResult } from "./views/work/deploy-source-dialog";
 import { WorkDetail } from "./views/work/detail";
+import { DisplayPopover } from "./views/work/header";
 import { moveDecision, movedItem, type WorkDensity } from "./views/work/model";
 import { WorkPage } from "./views/work/page";
 import { ProviderNamesContext } from "./views/work/people";
+import {
+  defaultWorkViewPreference,
+  type WorkViewPreference,
+  type WorkViewPreferenceState,
+} from "./views/work/preferences";
 import { WorkSidebar } from "./views/work/sidebar";
 import { WorkSlip } from "./views/work/slip";
 import {
   EARLIER_ITEMS,
   MEMBER_SESSION,
+  STORY_MILESTONES,
   STORY_NOW,
   STORY_PROJECTS,
   STORY_PROVIDERS,
@@ -30,6 +37,7 @@ import {
   WORK_SUMMARY,
   makeWorkItem,
 } from "./views/work/story-fixtures";
+import { EMPTY_FILTERS } from "./views/work/model";
 
 export default { title: "Work" };
 
@@ -38,8 +46,9 @@ const BASE_ROUTE: WorkRoute = {
   view: "all",
   who: "everyone",
   projectId: null,
+  milestoneId: null,
   layout: "board",
-  earlier: false,
+  filters: EMPTY_FILTERS,
   itemKey: null,
 };
 
@@ -77,15 +86,19 @@ function Frame({ children, width }: { children: ReactNode; width: number }) {
   );
 }
 
-/** The ledger the server would return for a route, from the shared fixtures. */
-function ledgerFor(route: WorkRoute, items: readonly WorkItem[]): WorkLedger {
+/** The ledger the server would return for a route and its Display stages, from the shared fixtures. */
+function ledgerFor(
+  route: WorkRoute,
+  preference: WorkViewPreference,
+  items: readonly WorkItem[],
+): WorkLedger {
   const scoped = items.filter(
     (item) =>
       (route.projectId === null || item.projectId === route.projectId) &&
+      (route.milestoneId === null ||
+        item.milestone?.id === route.milestoneId) &&
       (route.view !== "needs_review" || item.needsReview !== null) &&
-      (route.earlier ||
-        route.view === "backlog" ||
-        (item.stage !== "backlog" && item.stage !== "todo")),
+      preference.stages.includes(item.stage),
   );
 
   return {
@@ -105,9 +118,35 @@ function ledgerFor(route: WorkRoute, items: readonly WorkItem[]): WorkLedger {
 
 function inspectorDetail(item: WorkItem | undefined): WorkItemDetail {
   return item
-    ? { ...WORK_DETAIL, key: item.key, title: item.title }
+    ? {
+        ...WORK_DETAIL,
+        key: item.key,
+        title: item.title,
+        projectId: item.projectId,
+        milestone: item.milestone,
+      }
     : WORK_DETAIL;
 }
+
+/** Display settings held in memory, so a story always opens on its own settings. */
+function useStoryDisplay(
+  route: WorkRoute,
+  overrides: Partial<WorkViewPreference>,
+): WorkViewPreferenceState {
+  const [preference, setPreference] = useState<WorkViewPreference>(() => ({
+    ...defaultWorkViewPreference(route.view),
+    ...overrides,
+  }));
+
+  return {
+    preference,
+    change: setPreference,
+    reset: () => setPreference(defaultWorkViewPreference(route.view)),
+  };
+}
+
+const projectMilestones = (projectId: string) =>
+  STORY_MILESTONES.filter((milestone) => milestone.projectId === projectId);
 
 interface PageStoryProps {
   route?: Partial<WorkRoute>;
@@ -115,7 +154,7 @@ interface PageStoryProps {
   items?: readonly WorkItem[];
   ledger?: Partial<WorkLedger>;
   state?: "ready" | "loading" | "error" | "stale";
-  density?: WorkDensity;
+  display?: Partial<WorkViewPreference>;
   search?: string;
   itemError?: string;
 }
@@ -137,7 +176,7 @@ function PageStory({
   items: initialItems = [...WORK_ITEMS, ...EARLIER_ITEMS],
   ledger: ledgerOverrides = {},
   state = "ready",
-  density,
+  display: displayOverrides = {},
   search,
   itemError,
 }: PageStoryProps) {
@@ -147,11 +186,15 @@ function PageStory({
   });
 
   const [items, setItems] = useState<readonly WorkItem[]>(initialItems);
+  const display = useStoryDisplay(route, displayOverrides);
 
   const data =
     state === "loading" || state === "error"
       ? undefined
-      : { ...ledgerFor(route, items), ...ledgerOverrides };
+      : {
+          ...ledgerFor(route, display.preference, items),
+          ...ledgerOverrides,
+        };
 
   const move = (item: WorkItem, stage: WorkStage) => {
     const decision = moveDecision(item, stage);
@@ -179,8 +222,10 @@ function PageStory({
       <div className="h-screen w-full overflow-hidden" data-story-frame="">
         <WorkPage
           route={route}
-          onRouteChange={setRoute}
+          onRouteChange={(next) => setRoute(next)}
           session={session}
+          display={display}
+          milestones={STORY_MILESTONES}
           ledger={{
             data,
             error: state === "error" || state === "stale" ? LOAD_ERROR : null,
@@ -200,7 +245,6 @@ function PageStory({
                 })()
           }
           now={STORY_NOW}
-          initialDensity={density}
           initialSearch={search}
           actions={{
             onOpenTaskPage: noop,
@@ -234,6 +278,11 @@ function PageStory({
                 onOpenTaskPage={noop}
                 onOpenChat={noop}
                 onOwnerChange={noop}
+                milestones={projectMilestones(
+                  items.find((item) => item.key === route.itemKey)?.projectId ??
+                    "",
+                )}
+                onMilestoneChange={noop}
                 onFollowEvidence={noop}
                 onReviewPr={noop}
                 onLinkPullRequest={noop}
@@ -249,13 +298,45 @@ function PageStory({
 
 export const BoardEveryone = () => <PageStory />;
 
-export const BoardCompact = () => <PageStory density="compact" />;
+export const BoardCompact = () => (
+  <PageStory display={{ density: "compact" }} />
+);
 
 export const BoardInspectorOpen = () => (
   <PageStory route={{ itemKey: "ATL-311" }} />
 );
 
-export const ShowEarlierStages = () => <PageStory route={{ earlier: true }} />;
+export const BoardEveryStage = () => (
+  <PageStory route={{ view: "everything" }} />
+);
+
+export const BoardHiddenStages = () => (
+  <PageStory display={{ stages: ["in_progress", "in_review"] }} />
+);
+
+export const BoardGroupedByMilestone = () => (
+  <PageStory display={{ grouping: "milestone" }} />
+);
+
+export const BoardGroupedByProjectNarrow = () => (
+  <div className="w-[420px]">
+    <PageStory display={{ grouping: "project" }} />
+  </div>
+);
+
+export const MilestoneView = () => (
+  <PageStory
+    route={{
+      view: "everything",
+      projectId: ATLAS?.projectId ?? null,
+      milestoneId: STORY_MILESTONES[0]?.id ?? null,
+    }}
+  />
+);
+
+export const ListGroupedByOwner = () => (
+  <PageStory route={{ layout: "list" }} display={{ grouping: "owner" }} />
+);
 
 export const SingleStageGrid = () => <PageStory route={{ view: "live" }} />;
 
@@ -364,6 +445,14 @@ function Detail({ member = false }: { member?: boolean }) {
       }
       onReviewPr={noop}
       onLinkPullRequest={noop}
+      milestones={projectMilestones(detail.projectId)}
+      onMilestoneChange={(milestoneId) =>
+        setDetail((current) => ({
+          ...current,
+          milestone:
+            STORY_MILESTONES.find((entry) => entry.id === milestoneId) ?? null,
+        }))
+      }
       activity={STORY_ACTIVITY}
     />
   );
@@ -505,6 +594,7 @@ function SlipColumn({ density }: { density: WorkDensity }) {
           item={item}
           now={STORY_NOW}
           density={density}
+          showMilestone
           selected={item.key === "ATL-311"}
           tabbable={false}
           draggable={false}
@@ -549,6 +639,57 @@ export const SidebarSelectedView = () => (
     </div>
   </Frame>
 );
+
+const STORY_MILESTONE_ACTIONS = {
+  create: async () => undefined,
+  update: async () => undefined,
+  remove: async () => undefined,
+  load: async () => ({ name: "Beta", description: "", targetDate: null }),
+};
+
+export const SidebarMilestones = () => (
+  <Frame width={280}>
+    <div className="h-[560px]">
+      <WorkSidebar
+        route={{
+          ...BASE_ROUTE,
+          view: "everything",
+          projectId: ATLAS?.projectId ?? null,
+          milestoneId: STORY_MILESTONES[0]?.id ?? null,
+        }}
+        summary={WORK_SUMMARY}
+        session={WORK_SESSION}
+        isLoading={false}
+        onNavigate={noop}
+        milestoneActions={STORY_MILESTONE_ACTIONS}
+        now={STORY_NOW}
+      />
+    </div>
+  </Frame>
+);
+
+function DisplayStory() {
+  const display = useStoryDisplay(BASE_ROUTE, {});
+  const [layout, setLayout] = useState<"board" | "list">("board");
+
+  return (
+    <Frame width={480}>
+      <div className="flex h-[640px] justify-end p-3">
+        <DisplayPopover
+          preference={display.preference}
+          onPreferenceChange={display.change}
+          onPreferenceReset={display.reset}
+          layout={layout}
+          onLayoutChange={setLayout}
+          iconOnly={false}
+          defaultOpen
+        />
+      </div>
+    </Frame>
+  );
+}
+
+export const DisplayPopoverOpen = () => <DisplayStory />;
 
 export const SidebarNoGithubLogin = () => (
   <Frame width={250}>

@@ -136,6 +136,7 @@ export function makeWorkSession(
       delegate: owner,
       configureDeploySources: owner,
       uploadAttachments: owner,
+      manageMilestones: owner,
     },
     github: { status: "ready", message: null, checkedAt: null },
   };

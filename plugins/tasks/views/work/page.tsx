@@ -6,7 +6,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
+import type { JsonValue } from "@omnyo/plugin-sdk";
+import {
+  experimental_matchesShortcutKey as matchesShortcutKey,
+  type ExperimentalViewStateSlot,
+} from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
@@ -17,9 +21,16 @@ import type {
   WorkItem,
   WorkLedger,
   WorkSession,
+  WorkStage,
 } from "../../shared/work-contract";
 import type { WorkRoute } from "../../shell/routes";
-import { WorkBoard } from "./board";
+import { WORK_STAGES } from "../../work/stage";
+import {
+  WorkBoard,
+  type WorkBoardGroup,
+  type WorkScrollHandle,
+  type WorkScrollSnapshot,
+} from "./board";
 import {
   WORK_COPY,
   WORK_VIEW_LABELS,
@@ -41,51 +52,58 @@ import type { WorkItemMenuActions } from "./menu";
 import {
   EMPTY_FILTERS,
   activeFilterCount,
-  earlierToggleApplies,
   groupLanes,
-  isSingleStageView,
-  laneStages,
+  groupWorkItems,
+  hiddenStages,
   matchesFilters,
   matchesSearch,
   paneMode,
   sortWorkItems,
   type PaneMode,
-  type WorkDensity,
-  type WorkFilters,
-  type WorkSort,
+  type WorkMilestoneInfo,
 } from "./model";
+import { toggleStage, type WorkViewPreferenceState } from "./preferences";
 import { WorkRail } from "./rail";
 import type { FocusRequest } from "./roving";
 
-export const SORT_KEY = "tasks:work-sort";
+/** Search text saved with the view position is capped so the snapshot stays under the host's 4,096-character limit. */
+const SNAPSHOT_SEARCH_LIMIT = 500;
 
-export const DENSITY_KEY = "tasks:work-density";
-
-function savedSort(): WorkSort {
-  try {
-    return localStorage.getItem(SORT_KEY) === "recent" ? "recent" : "priority";
-  } catch {
-    return "priority";
-  }
+/** The Work view's position for one history entry. */
+export interface WorkViewSnapshot {
+  [key: string]: JsonValue;
+  version: 1;
+  search: string;
+  left: number;
+  tops: Record<string, number>;
+  stage: WorkStage | null;
 }
 
-function savedDensity(): WorkDensity {
-  try {
-    return localStorage.getItem(DENSITY_KEY) === "compact"
-      ? "compact"
-      : "comfortable";
-  } catch {
-    return "comfortable";
-  }
+export function isWorkViewSnapshot(
+  value: JsonValue,
+): value is WorkViewSnapshot {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const { version, search, left, tops, stage } = value;
+
+  return (
+    version === 1 &&
+    typeof search === "string" &&
+    typeof left === "number" &&
+    Number.isFinite(left) &&
+    tops !== null &&
+    typeof tops === "object" &&
+    !Array.isArray(tops) &&
+    Object.values(tops).every(
+      (top) => typeof top === "number" && Number.isFinite(top),
+    ) &&
+    (stage === null || WORK_STAGES.some((entry) => entry === stage))
+  );
 }
 
-function store(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
+export type WorkViewState = ExperimentalViewStateSlot<WorkViewSnapshot>;
+
+const EMPTY_SCROLL: WorkScrollSnapshot = { left: 0, tops: {}, stage: null };
 
 function githubReason(github: WorkSession["github"]): string {
   if (github.status === "gh_missing") return WORK_COPY.githubMissing;
@@ -158,20 +176,27 @@ export interface WorkPageActions extends Omit<WorkItemMenuActions, "onOpen"> {
 
 export interface WorkPageProps {
   route: WorkRoute;
-  onRouteChange: (route: WorkRoute) => void;
+  /** Filter and layout changes pass `replace`, so they rewrite the current history entry. */
+  onRouteChange: (route: WorkRoute, options?: { replace?: boolean }) => void;
   session: WorkSession | undefined;
   ledger: {
     data: WorkLedger | undefined;
     error: string | null;
     refresh: () => void;
+    /** A read for the current route is in flight; old data may still show. */
+    isLoading?: boolean;
   };
+  /** This view's Display settings. */
+  display: WorkViewPreferenceState;
+  /** Every milestone in summary order, for grouping, the Milestone filter and the scope chip. */
+  milestones: readonly WorkMilestoneInfo[];
   scopeProject: { name: string; color: string | null } | null;
   now: number;
   actions: WorkPageActions;
   renderInspector: (close: () => void) => ReactNode;
+  /** The history entry's saved position; the app passes the host slot, stories leave it out. */
+  viewState?: WorkViewState;
   initialSearch?: string;
-  initialFilters?: WorkFilters;
-  initialDensity?: WorkDensity;
   /** Stories pin a mode; the app measures the pane. */
   modeOverride?: PaneMode;
 }
@@ -181,13 +206,14 @@ export function WorkPage({
   onRouteChange,
   session,
   ledger,
+  display,
+  milestones,
   scopeProject,
   now,
   actions,
   renderInspector,
+  viewState,
   initialSearch = "",
-  initialFilters = EMPTY_FILTERS,
-  initialDensity,
   modeOverride,
 }: WorkPageProps) {
   const idBase = useId().replace(/:/g, "");
@@ -195,15 +221,22 @@ export function WorkPage({
   const searchRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<string | null>(null);
-  const [search, setSearch] = useState(initialSearch);
+  const boardHandle = useRef<WorkScrollHandle>(null);
+  const listHandle = useRef<WorkScrollHandle>(null);
+  const restoreRef = useRef<WorkViewSnapshot | null>(null);
+  const restoreKeyRef = useRef<string | null>(null);
+  const lastScrollRef = useRef<WorkScrollSnapshot>(EMPTY_SCROLL);
+
+  const [search, setSearch] = useState(() => {
+    const saved = viewState?.read() ?? null;
+    restoreRef.current = saved;
+
+    return saved?.search ?? initialSearch;
+  });
+
   const [searchOpen, setSearchOpen] = useState(false);
-  const [filters, setFilters] = useState<WorkFilters>(initialFilters);
-  const [sort, setSort] = useState<WorkSort>(savedSort);
-
-  const [density, setDensity] = useState<WorkDensity>(
-    () => initialDensity ?? savedDensity(),
-  );
-
+  const { preference } = display;
+  const filters = route.filters;
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const compact = mode === "narrow";
   const data = ledger.data;
@@ -212,17 +245,127 @@ export function WorkPage({
   const canConfigure = session?.capabilities.configureDeploySources === true;
   const filtering = search.trim() !== "" || activeFilterCount(filters) > 0;
   const allItems = data?.items ?? [];
+  const stages = preference.stages;
 
   const shownItems = sortWorkItems(
     allItems.filter(
-      (item) => matchesSearch(item, search) && matchesFilters(item, filters),
+      (item) =>
+        stages.includes(item.stage) &&
+        matchesSearch(item, search) &&
+        matchesFilters(item, filters),
     ),
-    sort,
+    preference.sort,
   );
 
-  const stages = laneStages(route.view, route.earlier);
   const lanes = groupLanes(stages, shownItems);
-  const shownCount = lanes.reduce((sum, lane) => sum + lane.items.length, 0);
+  const shownCount = shownItems.length;
+
+  const workGroups = groupWorkItems(
+    shownItems,
+    preference.grouping,
+    milestones,
+    { noMilestone: WORK_COPY.noMilestone, noOwner: WORK_COPY.noOwner },
+  );
+
+  const groups: WorkBoardGroup[] | null =
+    workGroups?.map((group) => ({
+      group,
+      lanes: groupLanes(stages, group.items),
+    })) ?? null;
+
+  const hidden = hiddenStages(stages);
+
+  const hiddenControl =
+    hidden.length > 0
+      ? {
+          stages: hidden,
+          onShow: (stage: WorkStage) =>
+            display.change(toggleStage(preference, stage)),
+        }
+      : null;
+
+  const showMilestone =
+    preference.density === "comfortable" &&
+    preference.grouping !== "milestone" &&
+    route.milestoneId === null;
+
+  const scopedMilestones =
+    route.projectId === null
+      ? []
+      : milestones.filter(
+          (milestone) => milestone.projectId === route.projectId,
+        );
+
+  const restoreKey = [
+    route.view,
+    route.who,
+    route.projectId,
+    route.milestoneId,
+    route.layout,
+  ].join("|");
+
+  const captureScroll = (): WorkScrollSnapshot =>
+    (route.layout === "board" ? boardHandle : listHandle).current?.capture() ??
+    lastScrollRef.current;
+
+  const captureRef = useRef(captureScroll);
+  const searchValueRef = useRef(search);
+
+  useLayoutEffect(() => {
+    captureRef.current = captureScroll;
+    searchValueRef.current = search;
+    lastScrollRef.current = captureScroll();
+  });
+
+  useLayoutEffect(() => {
+    if (!viewState) return;
+
+    const save = () =>
+      viewState.write({
+        version: 1,
+        search: searchValueRef.current.slice(0, SNAPSHOT_SEARCH_LIMIT),
+        ...captureRef.current(),
+      });
+
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") save();
+    };
+
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", save);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [viewState]);
+
+  // INVARIANT: moving to another view reads that entry's position; filter and item changes keep the one on screen.
+  useLayoutEffect(() => {
+    const previous = restoreKeyRef.current;
+    restoreKeyRef.current = restoreKey;
+
+    if (previous === null || previous === restoreKey || !viewState) return;
+    const saved = viewState.read();
+    restoreRef.current = saved;
+
+    if (saved) setSearch(saved.search);
+  }, [restoreKey, viewState]);
+
+  useLayoutEffect(() => {
+    const saved = restoreRef.current;
+
+    if (saved === null || data === undefined || ledger.isLoading === true)
+      return;
+
+    const handle = (route.layout === "board" ? boardHandle : listHandle)
+      .current;
+
+    if (!handle) return;
+    restoreRef.current = null;
+    handle.restore(saved);
+  });
 
   const totalCount = groupLanes(stages, allItems).reduce(
     (sum, lane) => sum + lane.items.length,
@@ -246,6 +389,9 @@ export function WorkPage({
     onRouteChange({ ...route, itemKey: null });
     requestFocus(opener);
   };
+
+  const changeFilters = (next: typeof filters) =>
+    onRouteChange({ ...route, filters: next }, { replace: true });
 
   const activate = (item: WorkItem, taskPage: boolean) => {
     if (taskPage) {
@@ -337,23 +483,18 @@ export function WorkPage({
     if (inspectorOpen && !inspectorDocked) backRef.current?.focus();
   }, [inspectorOpen, inspectorDocked]);
 
-  const changeSort = (value: WorkSort) => {
-    setSort(value);
-    store(SORT_KEY, value);
-  };
-
-  const changeDensity = (value: WorkDensity) => {
-    setDensity(value);
-    store(DENSITY_KEY, value);
-  };
-
   const clearFilters = () => {
-    setFilters(EMPTY_FILTERS);
+    changeFilters(EMPTY_FILTERS);
     setSearch("");
   };
 
   // INVARIANT: while a newly scoped project's ledger loads its name is unknown, so no unnamed chip renders.
   const scopeName = route.projectId === null ? "" : (scopeProject?.name ?? "");
+
+  const scopeMilestone =
+    route.milestoneId === null
+      ? undefined
+      : milestones.find((milestone) => milestone.id === route.milestoneId);
 
   const chips: ScopeChip[] = [
     ...(scopeName !== ""
@@ -364,7 +505,25 @@ export function WorkPage({
             color: scopeProject?.color ?? null,
             removeLabel: removeScopeLabel(scopeName),
             onRemove: () =>
-              onRouteChange({ ...route, projectId: null, itemKey: null }),
+              onRouteChange({
+                ...route,
+                projectId: null,
+                milestoneId: null,
+                filters: { ...route.filters, milestones: [] },
+                itemKey: null,
+              }),
+          },
+        ]
+      : []),
+    ...(scopeMilestone !== undefined
+      ? [
+          {
+            key: "milestone",
+            label: scopeMilestone.name,
+            color: null,
+            removeLabel: removeScopeLabel(scopeMilestone.name),
+            onRemove: () =>
+              onRouteChange({ ...route, milestoneId: null, itemKey: null }),
           },
         ]
       : []),
@@ -381,14 +540,6 @@ export function WorkPage({
         ]
       : []),
   ];
-
-  const toggle = earlierToggleApplies(route.view)
-    ? {
-        earlier: route.earlier,
-        onEarlierChange: (earlier: boolean) =>
-          onRouteChange({ ...route, earlier }),
-      }
-    : null;
 
   const scopedSource = data?.deploySources.find(
     ({ projectId }) => projectId === route.projectId,
@@ -483,27 +634,14 @@ export function WorkPage({
           title={WORK_COPY.emptyScopeTitle}
           description={WORK_COPY.emptyScopeBody}
           actions={
-            <>
-              <Button
-                type="button"
-                size="sm"
-                onClick={actions.onNewItem}
-                className={WORK_OUTLINE_SOLID_CLASS}
-              >
-                {WORK_COPY.newItem}
-              </Button>
-              {toggle && !toggle.earlier ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => toggle.onEarlierChange(true)}
-                  className={WORK_OUTLINE_SOLID_CLASS}
-                >
-                  {WORK_COPY.earlierStages}
-                </Button>
-              ) : null}
-            </>
+            <Button
+              type="button"
+              size="sm"
+              onClick={actions.onNewItem}
+              className={WORK_OUTLINE_SOLID_CLASS}
+            >
+              {WORK_COPY.newItem}
+            </Button>
           }
         />
       );
@@ -552,7 +690,8 @@ export function WorkPage({
         dragging={false}
         idBase={idBase}
         live={live}
-        toggle={toggle}
+        windowDays={preference.windowDays}
+        hidden={hiddenControl}
         equal
       />
       {notices}
@@ -576,9 +715,13 @@ export function WorkPage({
       ) : (
         <WorkList
           lanes={lanes}
+          groups={groups}
           now={now}
           selectedKey={route.itemKey}
           idBase={idBase}
+          windowDays={preference.windowDays}
+          showMilestone={showMilestone}
+          handleRef={listHandle}
           actions={itemActions}
           onActivate={activate}
           hidden={boardHidden}
@@ -613,14 +756,16 @@ export function WorkPage({
         }}
         onSearchEscapeToBoard={() => requestFocus(null)}
         filters={filters}
-        onFiltersChange={setFilters}
+        onFiltersChange={changeFilters}
         members={session?.members ?? []}
-        density={density}
-        onDensityChange={changeDensity}
-        sort={sort}
-        onSortChange={changeSort}
+        milestones={scopedMilestones.length > 0 ? scopedMilestones : null}
+        preference={preference}
+        onPreferenceChange={display.change}
+        onPreferenceReset={display.reset}
         layout={route.layout}
-        onLayoutChange={(layout) => onRouteChange({ ...route, layout })}
+        onLayoutChange={(layout) =>
+          onRouteChange({ ...route, layout }, { replace: true })
+        }
         compact={compact}
         onNewItem={actions.onNewItem}
       />
@@ -628,15 +773,19 @@ export function WorkPage({
         {route.layout === "board" ? (
           <WorkBoard
             lanes={lanes}
+            groups={groups}
             loading={loading}
             countsUnknown={countsUnknown}
             mode={mode}
-            singleStage={isSingleStageView(route.view)}
-            density={density}
+            singleStage={stages.length === 1}
+            density={preference.density}
             now={now}
             selectedKey={route.itemKey}
             idBase={idBase}
-            toggle={toggle}
+            windowDays={preference.windowDays}
+            hiddenStages={hiddenControl}
+            showMilestone={showMilestone}
+            handleRef={boardHandle}
             live={live}
             deploy={deploy}
             actions={itemActions}

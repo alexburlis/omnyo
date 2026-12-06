@@ -15,6 +15,8 @@ import {
   PreferenceHorizontalIcon,
   ArrowUpRight01Icon,
   Cancel01Icon,
+  DiamondIcon,
+  ViewOffSlashIcon,
 } from "@hugeicons/core-free-icons";
 
 const glyphs = {
@@ -33,6 +35,8 @@ const glyphs = {
   display: PreferenceHorizontalIcon,
   external: ArrowUpRight01Icon,
   close: Cancel01Icon,
+  milestone: DiamondIcon,
+  hidden: ViewOffSlashIcon,
 };
 
 export type WorkGlyphName = keyof typeof glyphs;

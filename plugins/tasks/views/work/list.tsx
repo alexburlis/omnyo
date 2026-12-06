@@ -1,25 +1,30 @@
 import {
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
 import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";
 import { SectionHeader } from "@/components/ui/section-header";
 import { cn } from "@/lib/utils";
 import { PriorityIcon } from "../../shared/icons";
-import type { WorkItem } from "../../shared/work-contract";
+import type { WorkItem, WorkWindowDays } from "../../shared/work-contract";
+import type { WorkBoardGroup, WorkScrollHandle } from "./board";
 import {
   WORK_COPY,
-  WORK_EMPTY_LANE,
-  WORK_STAGE_LABELS,
   WORK_STAGE_NAMES,
   WORK_STAGE_WINDOWED,
+  emptyLaneLabel,
   itemsCountLabel,
+  stageLabel,
+  windowNote,
 } from "./copy";
 import { WORK_FOCUS_RING_CLASS } from "./focus";
+import { WorkGroupHeader } from "./group-header";
 import { bareShortcutAllowed } from "./keys";
 import {
   WorkItemMenuItems,
@@ -31,6 +36,7 @@ import {
   slipAccessibleName,
   slipAttention,
   slipEvidence,
+  type WorkGroup,
   type WorkLane,
 } from "./model";
 import {
@@ -39,7 +45,10 @@ import {
   useRovingFocus,
   type FocusRequest,
 } from "./roving";
-import { ProjectMark, SlipDot, WorkOwnerMark } from "./slip";
+import { MilestoneMark, ProjectMark, SlipDot, WorkOwnerMark } from "./slip";
+
+/** The list's saved-scroll key. */
+export const LIST_SCROLL = "list";
 
 const ATTENTION_CLASS = {
   review: "text-attention-text",
@@ -49,18 +58,23 @@ const ATTENTION_CLASS = {
 
 export interface WorkListProps {
   lanes: WorkLane[];
+  groups: WorkBoardGroup[] | null;
   now: number;
   selectedKey: string | null;
   idBase: string;
+  windowDays: WorkWindowDays;
+  showMilestone: boolean;
   actions: WorkItemMenuActions;
   onActivate: (item: WorkItem, taskPage: boolean) => void;
   hidden?: boolean;
   focusRequest: FocusRequest | null;
+  handleRef?: Ref<WorkScrollHandle>;
 }
 
 function WorkRow({
   item,
   now,
+  showMilestone,
   selected,
   tabbable,
   entryRef,
@@ -71,6 +85,7 @@ function WorkRow({
 }: {
   item: WorkItem;
   now: number;
+  showMilestone: boolean;
   selected: boolean;
   tabbable: boolean;
   entryRef: (element: HTMLDivElement | null) => void;
@@ -145,6 +160,12 @@ function WorkRow({
             {evidence}
           </span>
         ) : null}
+        {showMilestone && item.milestone ? (
+          <MilestoneMark
+            name={item.milestone.name}
+            className="hidden max-w-[25%] @[640px]:inline-flex"
+          />
+        ) : null}
         <WorkOwnerMark item={item} />
         <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
           {shortAge(item.stageAt ?? item.updatedAt, now)}
@@ -156,18 +177,65 @@ function WorkRow({
 }
 
 /** List layout: single-line rows under section headers, one tab stop. */
+interface ListSection {
+  key: string;
+  group: WorkGroup | null;
+  lanes: WorkLane[];
+}
+
 export function WorkList({
   lanes,
+  groups,
   now,
   selectedKey,
   idBase,
+  windowDays,
+  showMilestone,
   actions,
   onActivate,
   hidden = false,
   focusRequest,
+  handleRef,
 }: WorkListProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const savedTop = useRef(0);
   const [menuId, setMenuId] = useState<string | null>(null);
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      capture: () => ({
+        left: 0,
+        tops: { [LIST_SCROLL]: savedTop.current },
+        stage: null,
+      }),
+      restore: (snapshot) => {
+        savedTop.current = snapshot.tops[LIST_SCROLL] ?? 0;
+        const root = rootRef.current;
+
+        if (root && !hidden) root.scrollTop = savedTop.current;
+      },
+    }),
+    [hidden],
+  );
+
+  // INVARIANT: a grouped list leaves out a group's empty stages; the ungrouped list keeps every stage's header.
+  const sections: ListSection[] =
+    groups === null
+      ? [{ key: "all", group: null, lanes }]
+      : groups.map(({ group, lanes: groupLanes }) => ({
+          key: group.key,
+          group,
+          lanes: groupLanes.filter((lane) => lane.items.length > 0),
+        }));
+
+  const rovingLanes = sections.flatMap((section) =>
+    section.lanes.map((lane) => ({
+      stage: lane.stage,
+      slipIds: lane.items.map((item) => item.id),
+      controlIds: [],
+    })),
+  );
 
   const itemsById = useMemo(
     () =>
@@ -177,15 +245,11 @@ export function WorkList({
     [lanes],
   );
 
-  const flat = lanes.flatMap((lane) => lane.items.map((item) => item.id));
+  const flat = rovingLanes.flatMap((lane) => lane.slipIds);
 
   const roving = useRovingFocus({
     rootRef,
-    lanes: lanes.map((lane) => ({
-      stage: lane.stage,
-      slipIds: lane.items.map((item) => item.id),
-      controlIds: [],
-    })),
+    lanes: rovingLanes,
     hidden,
     request: focusRequest,
     railCell: (stage) =>
@@ -248,6 +312,68 @@ export function WorkList({
 
   const keysId = `${idBase}-list-keys`;
 
+  const rows = (lane: WorkLane) => (
+    <div className="flex flex-col">
+      {lane.items.map((item) => (
+        <WorkRow
+          key={item.id}
+          item={item}
+          now={now}
+          showMilestone={showMilestone}
+          selected={selectedKey === item.key}
+          tabbable={roving.tabbableId === item.id}
+          entryRef={roving.register(item.id)}
+          actions={actions}
+          onActivate={onActivate}
+          onMenuClosed={(closed) => roving.focusEntry(closed.id)}
+          menu={
+            menuId === item.id ? (
+              <WorkMoveMenu
+                item={item}
+                actions={actions}
+                onClose={() => setMenuId(null)}
+                onClosed={() => roving.focusEntry(item.id)}
+              />
+            ) : null
+          }
+        />
+      ))}
+    </div>
+  );
+
+  const stageSection = (lane: WorkLane, group: WorkGroup | null) => {
+    const note = WORK_STAGE_WINDOWED.has(lane.stage)
+      ? windowNote(windowDays)
+      : null;
+
+    return (
+      <section
+        key={lane.stage}
+        aria-label={
+          group === null
+            ? stageLabel(lane.stage, windowDays)
+            : `${group.label}, ${stageLabel(lane.stage, windowDays)}`
+        }
+        className={group === null ? "mb-3" : "mb-1"}
+        data-work-lane={lane.stage}
+      >
+        <SectionHeader
+          title={WORK_STAGE_NAMES[lane.stage]}
+          count={lane.items.length}
+          countLabel={itemsCountLabel(lane.items.length)}
+          description={note ?? undefined}
+        />
+        {lane.items.length === 0 ? (
+          <p className="px-2 py-1 text-xs text-subtle-foreground">
+            {emptyLaneLabel(lane.stage, windowDays)}
+          </p>
+        ) : (
+          rows(lane)
+        )}
+      </section>
+    );
+  };
+
   return (
     <div
       ref={rootRef}
@@ -256,6 +382,9 @@ export function WorkList({
       aria-describedby={keysId}
       onKeyDown={onKeyDown}
       onFocus={roving.onFocus}
+      onScroll={(event) => {
+        savedTop.current = event.currentTarget.scrollTop;
+      }}
       className={cn(
         "min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-4 pt-2",
         hidden && "hidden",
@@ -265,56 +394,37 @@ export function WorkList({
       <span id={keysId} className="sr-only">
         {WORK_COPY.listKeys}
       </span>
-      {lanes.map((lane) => (
-        <section
-          key={lane.stage}
-          aria-label={WORK_STAGE_LABELS[lane.stage]}
-          className="mb-3"
-          data-work-lane={lane.stage}
-        >
-          <SectionHeader
-            title={WORK_STAGE_NAMES[lane.stage]}
-            count={lane.items.length}
-            countLabel={itemsCountLabel(lane.items.length)}
-            description={
-              WORK_STAGE_WINDOWED.has(lane.stage)
-                ? WORK_COPY.windowNote
-                : undefined
-            }
-          />
-          {lane.items.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-subtle-foreground">
-              {WORK_EMPTY_LANE[lane.stage]}
-            </p>
-          ) : (
-            <div className="flex flex-col">
-              {lane.items.map((item) => (
-                <WorkRow
-                  key={item.id}
-                  item={item}
-                  now={now}
-                  selected={selectedKey === item.key}
-                  tabbable={roving.tabbableId === item.id}
-                  entryRef={roving.register(item.id)}
-                  actions={actions}
-                  onActivate={onActivate}
-                  onMenuClosed={(closed) => roving.focusEntry(closed.id)}
-                  menu={
-                    menuId === item.id ? (
-                      <WorkMoveMenu
-                        item={item}
-                        actions={actions}
-                        onClose={() => setMenuId(null)}
-                        onClosed={() => roving.focusEntry(item.id)}
-                      />
-                    ) : null
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </section>
-      ))}
+      {sections.map((section) => {
+        const group = section.group;
+
+        if (group === null)
+          return section.lanes.map((lane) => stageSection(lane, null));
+
+        const headerId = `${idBase}-list-group-${group.key}`;
+
+        const count = section.lanes.reduce(
+          (sum, lane) => sum + lane.items.length,
+          0,
+        );
+
+        return (
+          <section
+            key={section.key}
+            aria-labelledby={headerId}
+            data-work-group={group.key}
+            className="mb-3"
+          >
+            <WorkGroupHeader
+              group={group}
+              count={count}
+              now={now}
+              id={headerId}
+              className="border-b border-border-hairline px-2"
+            />
+            {section.lanes.map((lane) => stageSection(lane, group))}
+          </section>
+        );
+      })}
     </div>
   );
 }

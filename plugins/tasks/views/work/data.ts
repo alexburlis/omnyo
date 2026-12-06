@@ -46,6 +46,22 @@ export function useWorkActions() {
       rpc.call("updateTask", { taskId, status }),
     setOwner: (taskId: string, ownerUserId: string | null) =>
       rpc.call("updateTask", { taskId, ownerUserId }),
+    setMilestone: (taskId: string, milestoneId: string | null) =>
+      rpc.call("updateTask", { taskId, milestoneId }),
+    createMilestone: (input: {
+      projectId: string;
+      name: string;
+      description: string;
+      targetDate: string | null;
+    }) => rpc.call("createMilestone", input),
+    updateMilestone: (input: {
+      milestoneId: string;
+      name: string;
+      description: string;
+      targetDate: string | null;
+    }) => rpc.call("updateMilestone", input),
+    deleteMilestone: (milestoneId: string) =>
+      rpc.call("deleteMilestone", { milestoneId }),
     followEvidence: (taskId: string) =>
       rpc.call("setWorkStatusSource", { taskId, source: "derived" }),
     linkPullRequest: (taskId: string, url: string) =>

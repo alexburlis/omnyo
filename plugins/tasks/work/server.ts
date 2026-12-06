@@ -200,6 +200,7 @@ export function createWorkServer(
           delegate: owner,
           configureDeploySources: owner,
           uploadAttachments: owner,
+          manageMilestones: owner,
         },
         github: await authStatus(),
       };

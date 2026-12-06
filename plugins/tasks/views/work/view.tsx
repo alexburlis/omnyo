@@ -1,10 +1,17 @@
-import { useState } from "react";
-import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { useMemo, useRef, useState } from "react";
+import {
+  experimental_useAppNavigate,
+  experimental_useViewStateSlot,
+} from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { useNowTick } from "../activity/time";
 import { NewTaskDialog } from "../manage/new-task-dialog";
 import { useWorkSession } from "../../shell/data";
-import { useTasksNavigation, type WorkRoute } from "../../shell/routes";
+import {
+  tasksRouteToSubPath,
+  useTasksNavigation,
+  type WorkRoute,
+} from "../../shell/routes";
 import { errorMessage } from "../../shared/errors";
 import type {
   WorkItem,
@@ -12,11 +19,17 @@ import type {
   WorkStage,
 } from "../../shared/work-contract";
 import { WORK_COPY, movedLabel } from "./copy";
-import { useWorkActions, useWorkItem, useWorkItems } from "./data";
+import {
+  useWorkActions,
+  useWorkItem,
+  useWorkItems,
+  useWorkSummary,
+} from "./data";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
-import { moveDecision, movedItem } from "./model";
-import { WorkPage } from "./page";
+import { moveDecision, movedItem, summaryMilestones } from "./model";
+import { WorkPage, isWorkViewSnapshot } from "./page";
+import { useWorkViewPreference } from "./preferences";
 import { ProviderNamesContext, useHostProviderNames } from "./people";
 
 function successfulTaskMutation(
@@ -49,14 +62,61 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const now = useNowTick();
   const [deployProjectId, setDeployProjectId] = useState<string | null>(null);
   const [newItemOpen, setNewItemOpen] = useState(false);
+  const viewState = experimental_useViewStateSlot("work", isWorkViewSnapshot);
+
+  const display = useWorkViewPreference({
+    view: route.view,
+    projectId: route.projectId,
+    milestoneId: route.milestoneId,
+  });
+
+  const { stages, windowDays } = display.preference;
 
   const ledger = useWorkItems({
     who: route.who,
     view: route.view,
     projectId: route.projectId,
     appProjectId: null,
-    earlierStages: route.earlier,
+    milestoneId: route.milestoneId,
+    earlierStages: false,
+    stages,
+    windowDays,
   });
+
+  const summary = useWorkSummary({ who: route.who, appProjectId: null });
+
+  const milestones = useMemo(
+    () => summaryMilestones(summary.data),
+    [summary.data],
+  );
+
+  /** The entry this page pushed to open an item, and the one it left; closing goes Back when nothing moved since. */
+  const openedRef = useRef<{ base: string; opened: string } | null>(null);
+
+  const changeRoute = (next: WorkRoute, options?: { replace?: boolean }) => {
+    const current = tasksRouteToSubPath(route);
+    const target = tasksRouteToSubPath(next);
+    const opened = openedRef.current;
+
+    if (
+      next.itemKey === null &&
+      route.itemKey !== null &&
+      opened !== null &&
+      opened.opened === current &&
+      opened.base === target
+    ) {
+      openedRef.current = null;
+      window.history.back();
+
+      return;
+    }
+
+    openedRef.current =
+      next.itemKey !== null && route.itemKey === null && !options?.replace
+        ? { base: current, opened: target }
+        : null;
+    navigation.go(next, options);
+  };
 
   const detail = useWorkItem(route.itemKey);
   const itemDetail = detail.data;
@@ -245,6 +305,17 @@ export function WorkView({ route }: { route: WorkRoute }) {
             );
           })
         }
+        milestones={milestones.filter(
+          (milestone) => milestone.projectId === itemDetail.projectId,
+        )}
+        onMilestoneChange={(milestoneId) =>
+          changeItem(async () => {
+            successfulTaskMutation(
+              await actions.setMilestone(itemDetail.id, milestoneId),
+            );
+            summary.refresh();
+          })
+        }
         onFollowEvidence={() =>
           changeItem(() => actions.followEvidence(itemDetail.id))
         }
@@ -272,9 +343,12 @@ export function WorkView({ route }: { route: WorkRoute }) {
     <ProviderNamesContext.Provider value={providerNames}>
       <WorkPage
         route={route}
-        onRouteChange={(next) => navigation.go(next)}
+        onRouteChange={changeRoute}
         session={session}
         ledger={ledger}
+        display={display}
+        milestones={milestones}
+        viewState={viewState}
         scopeProject={scopeProject}
         now={now}
         actions={{
@@ -293,6 +367,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
         open={newItemOpen}
         onOpenChange={setNewItemOpen}
         projectId={route.projectId}
+        milestoneId={route.milestoneId}
       />
       {deployProject && canConnect ? (
         <DeploySourceDialog

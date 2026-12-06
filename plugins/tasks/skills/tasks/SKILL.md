@@ -89,6 +89,8 @@ For task dispatch and execution presets, read
    using the milestone's exact name or id from the task's own project. Clear it
    with `--milestone none`. `omnyo tasks milestone list --project ABC` shows a
    project's milestones; only the workspace owner can create or change them.
+   People see the same milestone in Work: in the item's detail, on the board
+   when they group by milestone, and in the sidebar under its project.
 
    Move a task and its sub-tasks to another tracker project with
    `omnyo tasks move ABC-12 --project XYZ`. The task gets a new key in that

@@ -5,6 +5,13 @@ import {
   type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
 import {
   SECTION_COUNT_CLASS,
@@ -16,15 +23,19 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { WorkStage } from "../../shared/work-contract";
+import type { WorkStage, WorkWindowDays } from "../../shared/work-contract";
 import {
   WORK_COPY,
-  WORK_STAGE_LABELS,
   WORK_STAGE_NAMES,
   WORK_STAGE_WINDOWED,
   deploySourcesLabel,
+  hiddenStagesLabel,
   railCellLabel,
+  showStageLabel,
+  stageLabel,
+  windowNote,
 } from "./copy";
+import { WorkGlyph } from "./icons";
 import { WORK_INSET_FOCUS_RING_CLASS, WORK_OUTLINE_SOLID_CLASS } from "./focus";
 import {
   URGENT_LANE_SIGNALS,
@@ -57,44 +68,71 @@ export function stageDomIds(base: string, stage: WorkStage) {
   };
 }
 
-export const GUTTER_CLASS = "w-7 pointer-coarse:w-10";
+/** The trailing column that holds the hidden-stages control in the rail and stays empty under it on the board. */
+export const TRAILING_CLASS = "w-12";
+
+/** TRAILING_CLASS in pixels, for the grouped board's minimum width. */
+export const TRAILING_WIDTH = 48;
+
+/** The narrowest a board lane gets before the lanes scroll sideways. */
+export const LANE_MIN_WIDTH = 208;
 
 /** Board and rail share one column template so every cell is its lane's width. */
 export function laneColumns(
   count: number,
-  gutter: boolean,
+  trailing: boolean,
   equal: boolean,
 ): CSSProperties {
-  const lane = equal ? "minmax(0, 1fr)" : "minmax(208px, 1fr)";
+  const lane = equal ? "minmax(0, 1fr)" : `minmax(${LANE_MIN_WIDTH}px, 1fr)`;
 
   return {
-    gridTemplateColumns: `${gutter ? "auto " : ""}repeat(${count}, ${lane})`,
+    gridTemplateColumns: `repeat(${count}, ${lane})${trailing ? " auto" : ""}`,
   };
 }
 
-export function EarlierToggle({
-  earlier,
-  onEarlierChange,
-}: {
-  earlier: boolean;
-  onEarlierChange: (earlier: boolean) => void;
-}) {
+export interface HiddenStagesControl {
+  stages: readonly WorkStage[];
+  onShow: (stage: WorkStage) => void;
+}
+
+/** One quiet control naming how many stages Display hides; choosing one switches it back on. */
+export function HiddenStagesMenu({ hidden }: { hidden: HiddenStagesControl }) {
   return (
-    <Button
-      type="button"
-      size="icon-xs"
-      variant="ghost"
-      aria-label={WORK_COPY.earlierStages}
-      aria-pressed={earlier}
-      data-work-earlier-toggle=""
-      onClick={() => onEarlierChange(!earlier)}
-      className={cn("text-muted-foreground", WORK_OUTLINE_SOLID_CLASS)}
-    >
-      <Icon
-        name={earlier ? "ChevronRight" : "ChevronLeft"}
-        aria-hidden="true"
-      />
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          aria-label={hiddenStagesLabel(hidden.stages.length)}
+          data-work-hidden-stages=""
+          className={cn(
+            "gap-1 px-1.5 text-muted-foreground tabular-nums",
+            WORK_OUTLINE_SOLID_CLASS,
+          )}
+        >
+          <WorkGlyph name="hidden" className="size-3.5" />
+          {hidden.stages.length}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        aria-label={hiddenStagesLabel(hidden.stages.length)}
+      >
+        <DropdownMenuLabel>
+          {hiddenStagesLabel(hidden.stages.length)}
+        </DropdownMenuLabel>
+        {hidden.stages.map((stage) => (
+          <DropdownMenuItem
+            key={stage}
+            aria-label={showStageLabel(stage)}
+            onSelect={() => hidden.onShow(stage)}
+          >
+            {WORK_STAGE_NAMES[stage]}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -110,6 +148,7 @@ interface RailCellProps {
   ids: ReturnType<typeof stageDomIds>;
   live: RailLiveControls;
   first: boolean;
+  windowDays: WorkWindowDays;
 }
 
 function RailCell({
@@ -119,7 +158,12 @@ function RailCell({
   ids,
   live,
   first,
+  windowDays,
 }: RailCellProps) {
+  const note = WORK_STAGE_WINDOWED.has(lane.stage)
+    ? windowNote(windowDays)
+    : null;
+
   const summary = laneSummary(lane.items);
   const isLive = lane.stage === "live";
   const setByDeploys = isLive && dragging;
@@ -141,8 +185,8 @@ function RailCell({
         data-work-rail-cell={lane.stage}
         aria-label={
           loading
-            ? WORK_STAGE_LABELS[lane.stage]
-            : railCellLabel(lane.stage, summary.count)
+            ? stageLabel(lane.stage, windowDays)
+            : railCellLabel(lane.stage, summary.count, windowDays)
         }
         aria-describedby={descriptionText ? ids.description : undefined}
         className={cn(
@@ -165,15 +209,15 @@ function RailCell({
                   {summary.count}
                 </span>
               )}
-              {WORK_STAGE_WINDOWED.has(lane.stage) ? (
+              {note === null ? null : (
                 <span
                   className="shrink-0 text-xs text-subtle-foreground @max-[240px]/work-rail-cell:hidden"
                   aria-hidden="true"
                   data-work-window-note=""
                 >
-                  {WORK_COPY.windowNote}
+                  {note}
                 </span>
-              ) : null}
+              )}
               <span className="min-w-0 flex-1" />
               {setByDeploys ? (
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
@@ -231,7 +275,8 @@ export interface WorkRailProps {
   dragging: boolean;
   idBase: string;
   live: RailLiveControls;
-  toggle: { earlier: boolean; onEarlierChange: (on: boolean) => void } | null;
+  windowDays: WorkWindowDays;
+  hidden: HiddenStagesControl | null;
   equal?: boolean;
   scrollRef?: Ref<HTMLDivElement>;
 }
@@ -243,7 +288,8 @@ export function WorkRail({
   dragging,
   idBase,
   live,
-  toggle,
+  windowDays,
+  hidden,
   equal = false,
   scrollRef,
 }: WorkRailProps) {
@@ -255,21 +301,8 @@ export function WorkRail({
     >
       <div
         className="grid min-w-full"
-        style={laneColumns(lanes.length, toggle !== null, equal)}
+        style={laneColumns(lanes.length, hidden !== null, equal)}
       >
-        {toggle ? (
-          <div
-            className={cn(
-              "sticky left-0 z-10 flex h-9 items-center justify-center border-b border-border-hairline bg-background",
-              GUTTER_CLASS,
-            )}
-          >
-            <EarlierToggle
-              earlier={toggle.earlier}
-              onEarlierChange={toggle.onEarlierChange}
-            />
-          </div>
-        ) : null}
         {lanes.map((lane, index) => (
           <RailCell
             key={lane.stage}
@@ -278,9 +311,20 @@ export function WorkRail({
             dragging={dragging}
             ids={stageDomIds(idBase, lane.stage)}
             live={live}
-            first={index === 0 && toggle === null}
+            first={index === 0}
+            windowDays={windowDays}
           />
         ))}
+        {hidden ? (
+          <div
+            className={cn(
+              "sticky right-0 z-10 flex h-9 items-center justify-center border-b border-l border-border-hairline border-l-border-seam-vertical bg-background",
+              TRAILING_CLASS,
+            )}
+          >
+            <HiddenStagesMenu hidden={hidden} />
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -292,7 +336,8 @@ export interface WorkStageTabsProps {
   selected: WorkStage;
   onSelect: (stage: WorkStage) => void;
   idBase: string;
-  toggle: { earlier: boolean; onEarlierChange: (on: boolean) => void } | null;
+  windowDays: WorkWindowDays;
+  hidden: HiddenStagesControl | null;
   /** False while an empty or error state replaces the lane panel. */
   panelShown: boolean;
 }
@@ -304,7 +349,8 @@ export function WorkStageTabs({
   selected,
   onSelect,
   idBase,
-  toggle,
+  windowDays,
+  hidden,
   panelShown,
 }: WorkStageTabsProps) {
   const tabRefs = useRef(new Map<WorkStage, HTMLButtonElement>());
@@ -330,19 +376,6 @@ export function WorkStageTabs({
 
   return (
     <div className="flex min-h-9 shrink-0 items-stretch border-b border-border-hairline">
-      {toggle ? (
-        <div
-          className={cn(
-            "flex shrink-0 items-center justify-center",
-            GUTTER_CLASS,
-          )}
-        >
-          <EarlierToggle
-            earlier={toggle.earlier}
-            onEarlierChange={toggle.onEarlierChange}
-          />
-        </div>
-      ) : null}
       <div
         role="tablist"
         aria-label={WORK_COPY.stages}
@@ -377,8 +410,8 @@ export function WorkStageTabs({
               aria-controls={active && panelShown ? ids.panel : undefined}
               aria-label={
                 loading
-                  ? WORK_STAGE_LABELS[lane.stage]
-                  : railCellLabel(lane.stage, summary.count)
+                  ? stageLabel(lane.stage, windowDays)
+                  : railCellLabel(lane.stage, summary.count, windowDays)
               }
               aria-describedby={descriptionText ? ids.description : undefined}
               tabIndex={active ? 0 : -1}
@@ -414,6 +447,11 @@ export function WorkStageTabs({
           );
         })}
       </div>
+      {hidden ? (
+        <div className="flex shrink-0 items-center px-1">
+          <HiddenStagesMenu hidden={hidden} />
+        </div>
+      ) : null}
     </div>
   );
 }

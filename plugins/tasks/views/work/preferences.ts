@@ -1,4 +1,10 @@
-import type { WorkStage, WorkView } from "../../shared/work-contract";
+import { useCallback, useState } from "react";
+import {
+  WORK_WINDOW_DAYS,
+  type WorkStage,
+  type WorkView,
+  type WorkWindowDays,
+} from "../../shared/work-contract";
 import { WORK_STAGES } from "../../work/stage";
 import {
   ACTIVE_STAGES,
@@ -27,9 +33,9 @@ export const WORK_GROUPINGS = [
 export type WorkGrouping = (typeof WORK_GROUPINGS)[number];
 
 /** How far back Merged and Live reach, in days; `null` shows everything. */
-export const WORK_WINDOWS = [7, 30, null] as const;
+export const WORK_WINDOWS = WORK_WINDOW_DAYS;
 
-export type WorkWindowDays = (typeof WORK_WINDOWS)[number];
+export type { WorkWindowDays };
 
 export interface WorkViewPreference {
   /** Visible stages, always in board order and never empty. */
@@ -63,6 +69,8 @@ function inBoardOrder(stages: readonly WorkStage[]): WorkStage[] {
 }
 
 function defaultStages(view: WorkView): WorkStage[] {
+  if (view === "everything") return [...WORK_STAGES];
+
   if (view === "backlog") return [...EARLIER_STAGES];
 
   if (view === "all" || view === "needs_review") return [...ACTIVE_STAGES];
@@ -76,7 +84,7 @@ export function defaultWorkViewPreference(view: WorkView): WorkViewPreference {
     grouping: "none",
     sort: "priority",
     density: "comfortable",
-    windowDays: 7,
+    windowDays: view === "everything" ? null : 7,
   };
 }
 
@@ -169,9 +177,11 @@ function parsePreference(
     sort: saved.sort === "recent" ? "recent" : "priority",
     density: saved.density === "compact" ? "compact" : "comfortable",
     windowDays:
-      saved.windowDays === 30 || saved.windowDays === null
+      saved.windowDays === 7 ||
+      saved.windowDays === 30 ||
+      saved.windowDays === null
         ? saved.windowDays
-        : 7,
+        : fallback.windowDays,
   };
 }
 
@@ -220,4 +230,45 @@ export function resetWorkViewPreference(key: string): void {
   writeViews((views) => {
     delete views[key];
   });
+}
+
+export interface WorkViewPreferenceState {
+  preference: WorkViewPreference;
+  change: (preference: WorkViewPreference) => void;
+  reset: () => void;
+}
+
+/** One view's Display settings, reloaded when the route moves to another view or scope. */
+export function useWorkViewPreference(
+  scope: WorkViewScope,
+): WorkViewPreferenceState {
+  const key = workViewKey(scope);
+  const { view } = scope;
+
+  const [state, setState] = useState(() => ({
+    key,
+    preference: loadWorkViewPreference(key, view),
+  }));
+
+  let current = state;
+
+  if (state.key !== key) {
+    current = { key, preference: loadWorkViewPreference(key, view) };
+    setState(current);
+  }
+
+  const change = useCallback(
+    (preference: WorkViewPreference) => {
+      storeWorkViewPreference(key, preference);
+      setState({ key, preference });
+    },
+    [key],
+  );
+
+  const reset = useCallback(() => {
+    resetWorkViewPreference(key);
+    setState({ key, preference: defaultWorkViewPreference(view) });
+  }, [key, view]);
+
+  return { preference: current.preference, change, reset };
 }

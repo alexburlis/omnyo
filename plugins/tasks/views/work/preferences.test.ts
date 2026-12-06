@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  useWorkViewPreference,
   WORK_VIEW_PREFERENCES_KEY,
   defaultWorkViewPreference,
   loadWorkViewPreference,
@@ -168,5 +170,60 @@ describe("saved Work view settings", () => {
     storeWorkViewPreference("all", defaultWorkViewPreference("all"));
 
     expect(localStorage.getItem(WORK_VIEW_PREFERENCES_KEY)).toBe(newer);
+  });
+});
+
+describe("All items defaults", () => {
+  it("shows every stage with no Merged and Live window", () => {
+    expect(defaultWorkViewPreference("everything")).toMatchObject({
+      stages: ["backlog", "todo", "in_progress", "in_review", "merged", "live"],
+      windowDays: null,
+    });
+    expect(
+      loadWorkViewPreference("everything/milestone:m1", "everything"),
+    ).toMatchObject({ windowDays: null });
+  });
+
+  it("keeps a saved 7-day window on All items instead of its All time default", () => {
+    storeWorkViewPreference("everything", {
+      ...defaultWorkViewPreference("everything"),
+      windowDays: 7,
+    });
+
+    expect(loadWorkViewPreference("everything", "everything").windowDays).toBe(
+      7,
+    );
+  });
+});
+
+describe("useWorkViewPreference", () => {
+  it("saves a change for its own view and reloads when the view changes", () => {
+    const { result, rerender } = renderHook(
+      (scope: { view: "all" | "backlog"; projectId: string | null }) =>
+        useWorkViewPreference(scope),
+      { initialProps: { view: "all", projectId: null } },
+    );
+
+    act(() =>
+      result.current.change({
+        ...result.current.preference,
+        grouping: "project",
+      }),
+    );
+    expect(result.current.preference.grouping).toBe("project");
+    expect(loadWorkViewPreference("all", "all").grouping).toBe("project");
+
+    rerender({ view: "backlog", projectId: null });
+    expect(result.current.preference).toMatchObject({
+      grouping: "none",
+      stages: ["backlog", "todo"],
+    });
+
+    rerender({ view: "all", projectId: null });
+    expect(result.current.preference.grouping).toBe("project");
+
+    act(() => result.current.reset());
+    expect(result.current.preference).toEqual(defaultWorkViewPreference("all"));
+    expect(loadWorkViewPreference("all", "all").grouping).toBe("none");
   });
 });

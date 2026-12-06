@@ -8,6 +8,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WorkItemDetail, WorkSession } from "../../shared/work-contract";
 import { errorMessage } from "../../shared/errors";
@@ -28,6 +35,7 @@ import {
   reviewRequestedLabel,
 } from "./copy";
 import { WorkGlyph } from "./icons";
+import { NO_MILESTONE, type WorkMilestoneInfo } from "./model";
 
 export interface WorkDetailProps {
   detail: WorkItemDetail;
@@ -37,6 +45,9 @@ export interface WorkDetailProps {
   onOpenTaskPage: () => void;
   onOpenChat: (threadId: string) => void;
   onOwnerChange: (userId: string | null) => void | Promise<void>;
+  /** The item's project milestones, in milestone order. */
+  milestones: readonly Pick<WorkMilestoneInfo, "id" | "name">[];
+  onMilestoneChange: (milestoneId: string | null) => void | Promise<void>;
   onFollowEvidence: () => void | Promise<void>;
   onReviewPr: (url: string) => void;
   onLinkPullRequest: (url: string) => void | Promise<void>;
@@ -54,6 +65,8 @@ export function WorkDetail({
   onOpenTaskPage,
   onOpenChat,
   onOwnerChange,
+  milestones,
+  onMilestoneChange,
   onFollowEvidence,
   onReviewPr,
   onLinkPullRequest,
@@ -77,6 +90,13 @@ export function WorkDetail({
   const ownerName = detail.owner?.displayName ?? WORK_DETAIL_COPY.noOwner;
   const review = detail.needsReview;
   const delegateName = useProviderName(detail.delegate?.providerId ?? null);
+  const current = detail.milestone;
+
+  // INVARIANT: the item's own milestone stays selectable while the summary that lists milestones is loading.
+  const milestoneOptions =
+    current !== null && !milestones.some(({ id }) => id === current.id)
+      ? [current, ...milestones]
+      : milestones;
 
   return (
     <aside
@@ -178,6 +198,38 @@ export function WorkDetail({
               </span>
             </span>
           ) : null}
+        </div>
+        <div className="mt-2 flex items-center gap-2 text-xs">
+          <span className="text-muted-foreground" aria-hidden="true">
+            <WorkGlyph name="milestone" className="size-3.5" />
+          </span>
+          <Select
+            value={current?.id ?? NO_MILESTONE}
+            onValueChange={(value) =>
+              run(() =>
+                onMilestoneChange(value === NO_MILESTONE ? null : value),
+              )
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              aria-label={WORK_COPY.milestone}
+              className="h-7 w-auto min-w-0 max-w-full gap-1.5 text-xs"
+              data-work-milestone-select=""
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_MILESTONE}>
+                {WORK_COPY.noMilestone}
+              </SelectItem>
+              {milestoneOptions.map((milestone) => (
+                <SelectItem key={milestone.id} value={milestone.id}>
+                  {milestone.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <WorkLifecycleTrack
           steps={WORK_LIFECYCLE_STEPS}

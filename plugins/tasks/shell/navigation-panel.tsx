@@ -1,5 +1,10 @@
-import { WorkSidebar } from "../views/work/sidebar";
+import {
+  WorkSidebar,
+  type WorkSidebarMilestoneActions,
+} from "../views/work/sidebar";
 import { useWorkSummary } from "../views/work/data";
+import { MILESTONE_COPY } from "../views/work/copy";
+import { useNowTick } from "../views/activity/time";
 import {
   experimental_useScope,
   type PluginNavPanelProps,
@@ -10,6 +15,7 @@ import {
   usePresets,
   useProjects,
   useSidebarSummary,
+  useTasksRpc,
   useWorkSession,
 } from "./data.js";
 import { TasksRefreshProvider } from "./refresh.js";
@@ -22,7 +28,7 @@ import {
 import { TasksSidebar } from "./sidebar.js";
 import { NewProjectDialog } from "../views/manage/new-project-dialog.js";
 import { projectsInAppScope } from "./project-scope.js";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 function isAwaitingFirstResult(query: {
   data: unknown;
@@ -92,6 +98,39 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
   const summary = useWorkSummary({ who: route.who, appProjectId: null });
   const session = useWorkSession();
   const navigation = useTasksNavigation();
+  const rpc = useTasksRpc();
+  const now = useNowTick();
+  const refreshSummary = summary.refresh;
+
+  const milestoneActions = useMemo<WorkSidebarMilestoneActions>(
+    () => ({
+      create: async (projectId, fields) => {
+        await rpc.call("createMilestone", { projectId, ...fields });
+        refreshSummary();
+      },
+      update: async (milestoneId, fields) => {
+        await rpc.call("updateMilestone", { milestoneId, ...fields });
+        refreshSummary();
+      },
+      remove: async (milestoneId) => {
+        await rpc.call("deleteMilestone", { milestoneId });
+        refreshSummary();
+      },
+      load: async (projectId, milestoneId) => {
+        const { milestones } = await rpc.call("listMilestones", { projectId });
+        const milestone = milestones.find((entry) => entry.id === milestoneId);
+
+        if (!milestone) throw new Error(MILESTONE_COPY.missing);
+
+        return {
+          name: milestone.name,
+          description: milestone.description,
+          targetDate: milestone.targetDate,
+        };
+      },
+    }),
+    [rpc, refreshSummary],
+  );
 
   return (
     <WorkSidebar
@@ -100,6 +139,8 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
       session={session.data}
       isLoading={summary.isLoading}
       onNavigate={navigation.go}
+      milestoneActions={milestoneActions}
+      now={now}
     />
   );
 }

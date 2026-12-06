@@ -1,6 +1,11 @@
 import type { StatusTone } from "@/components/ui/status-row";
+import type { WorkGrouping } from "./preferences";
 import type { TaskPriority, TaskStatus } from "../../shared/contract";
-import type { WorkItem, WorkStage, WorkView } from "../../shared/work-contract";
+import type {
+  WorkItem,
+  WorkStage,
+  WorkSummary,
+} from "../../shared/work-contract";
 import {
   WORK_COPY,
   WORK_EVIDENCE_COPY,
@@ -18,6 +23,11 @@ export const ACTIVE_STAGES: readonly WorkStage[] = [
 ];
 
 export const EARLIER_STAGES: readonly WorkStage[] = ["backlog", "todo"];
+
+export const ALL_STAGES: readonly WorkStage[] = [
+  ...EARLIER_STAGES,
+  ...ACTIVE_STAGES,
+];
 
 export const MOVE_TARGETS: readonly WorkStage[] = [
   "backlog",
@@ -67,33 +77,26 @@ export type WorkSignalFilter = (typeof WORK_SIGNAL_FILTERS)[number];
 
 export const NO_OWNER = "none";
 
+export const NO_MILESTONE = "none";
+
 export interface WorkFilters {
   owners: string[];
   priorities: TaskPriority[];
   signals: WorkSignalFilter[];
+  /** Milestone ids, or `NO_MILESTONE` for items without one. */
+  milestones: string[];
 }
 
 export const EMPTY_FILTERS: WorkFilters = {
   owners: [],
   priorities: [],
   signals: [],
+  milestones: [],
 };
 
-export function laneStages(view: WorkView, earlier: boolean): WorkStage[] {
-  if (view === "backlog") return [...EARLIER_STAGES];
-
-  if (view === "all" || view === "needs_review")
-    return earlier ? [...EARLIER_STAGES, ...ACTIVE_STAGES] : [...ACTIVE_STAGES];
-
-  return [view];
-}
-
-export function isSingleStageView(view: WorkView): boolean {
-  return view !== "all" && view !== "needs_review" && view !== "backlog";
-}
-
-export function earlierToggleApplies(view: WorkView): boolean {
-  return view === "all" || view === "needs_review";
+/** The stages a Display preference hides, in board order. */
+export function hiddenStages(shown: readonly WorkStage[]): WorkStage[] {
+  return ALL_STAGES.filter((stage) => !shown.includes(stage));
 }
 
 export function groupLanes(
@@ -104,6 +107,159 @@ export function groupLanes(
     stage,
     items: items.filter((item) => item.stage === stage),
   }));
+}
+
+/** A milestone as the summary returns it, in milestone order. */
+export interface WorkMilestoneInfo {
+  id: string;
+  name: string;
+  projectId: string;
+  targetDate: string | null;
+  total: number;
+  done: number;
+}
+
+export interface WorkGroup {
+  /** Unique across groupings: `milestone:<id>`, `project:<id>`, `owner:<id>`, or `…:none`. */
+  key: string;
+  kind: Exclude<WorkGrouping, "none">;
+  label: string;
+  items: WorkItem[];
+  /** The project's colour for project groups. */
+  color: string | null;
+  /** The owner for owner groups; null for "No owner" and other kinds. */
+  owner: WorkItem["owner"];
+  /** Progress and target date for milestone groups the summary knows. */
+  milestone: WorkMilestoneInfo | null;
+}
+
+/** Every milestone in the summary, in its order: projects by name, then milestone position. */
+export function summaryMilestones(
+  summary: WorkSummary | undefined,
+): WorkMilestoneInfo[] {
+  return (
+    summary?.projects.flatMap((project) =>
+      project.milestones.map((milestone) => ({
+        ...milestone,
+        projectId: project.projectId,
+      })),
+    ) ?? []
+  );
+}
+
+const byName = (left: string, right: string) =>
+  left.localeCompare(right, undefined, { sensitivity: "base" });
+
+/**
+ * Splits items into groups for the Group by setting. Only groups holding an
+ * item exist; "No milestone" and "No owner" come last, milestones follow the
+ * summary's order, projects and owners their names. Items keep their order.
+ */
+export function groupWorkItems(
+  items: readonly WorkItem[],
+  grouping: WorkGrouping,
+  milestones: readonly WorkMilestoneInfo[],
+  labels: { noMilestone: string; noOwner: string },
+): WorkGroup[] | null {
+  if (grouping === "none") return null;
+  const groups = new Map<string, WorkGroup>();
+
+  const add =
+    (key: string, make: () => Omit<WorkGroup, "key" | "items">) =>
+    (item: WorkItem) => {
+      const group = groups.get(key) ?? { key, items: [], ...make() };
+      group.items.push(item);
+      groups.set(key, group);
+    };
+
+  const milestoneById = new Map(milestones.map((entry) => [entry.id, entry]));
+
+  for (const item of items) {
+    const base = { color: null, owner: null, milestone: null };
+
+    if (grouping === "milestone") {
+      const milestone = item.milestone;
+
+      add(milestone ? `milestone:${milestone.id}` : "milestone:none", () => ({
+        ...base,
+        kind: "milestone",
+        label: milestone?.name ?? labels.noMilestone,
+        milestone: milestone ? (milestoneById.get(milestone.id) ?? null) : null,
+      }))(item);
+    } else if (grouping === "project") {
+      add(`project:${item.projectId}`, () => ({
+        ...base,
+        kind: "project",
+        label: item.projectName,
+        color: item.projectColor,
+      }))(item);
+    } else {
+      const owner = item.owner;
+
+      add(owner ? `owner:${owner.userId}` : "owner:none", () => ({
+        ...base,
+        kind: "owner",
+        label: owner?.displayName ?? labels.noOwner,
+        owner,
+      }))(item);
+    }
+  }
+
+  const milestoneOrder = new Map(
+    milestones.map((entry, index) => [entry.id, index]),
+  );
+
+  const rank = (group: WorkGroup) => {
+    if (group.key.endsWith(":none")) return Number.MAX_SAFE_INTEGER;
+
+    if (group.kind !== "milestone") return 0;
+
+    return (
+      milestoneOrder.get(group.key.slice("milestone:".length)) ??
+      Number.MAX_SAFE_INTEGER - 1
+    );
+  };
+
+  return [...groups.values()].sort(
+    (left, right) =>
+      rank(left) - rank(right) ||
+      byName(left.label, right.label) ||
+      left.key.localeCompare(right.key),
+  );
+}
+
+function localDay(now: number): string {
+  const date = new Date(now);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** A target date before today on a milestone with unfinished items. */
+export function milestoneOverdue(
+  milestone: Pick<WorkMilestoneInfo, "targetDate" | "total" | "done">,
+  now: number,
+): boolean {
+  return (
+    milestone.targetDate !== null &&
+    milestone.done < milestone.total &&
+    milestone.targetDate < localDay(now)
+  );
+}
+
+/** "Dec 20" for a `YYYY-MM-DD` target date, with the year when it is not this year's. */
+export function shortTargetDate(targetDate: string, now: number): string {
+  const [year, month, day] = targetDate.split("-").map(Number);
+
+  if (!year || !month || !day) return targetDate;
+  const date = new Date(year, month - 1, day);
+
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(year === new Date(now).getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
 export function sortWorkItems(
@@ -297,13 +453,18 @@ export function matchesFilters(item: WorkItem, filters: WorkFilters): boolean {
     (filters.priorities.length === 0 ||
       filters.priorities.includes(item.priority)) &&
     (filters.signals.length === 0 ||
-      filters.signals.some((signal) => SIGNAL_FILTER_TESTS[signal](item)))
+      filters.signals.some((signal) => SIGNAL_FILTER_TESTS[signal](item))) &&
+    (filters.milestones.length === 0 ||
+      filters.milestones.includes(item.milestone?.id ?? NO_MILESTONE))
   );
 }
 
 export function activeFilterCount(filters: WorkFilters): number {
   return (
-    filters.owners.length + filters.priorities.length + filters.signals.length
+    filters.owners.length +
+    filters.priorities.length +
+    filters.signals.length +
+    filters.milestones.length
   );
 }
 
@@ -603,6 +764,56 @@ export function moveFocus(
       return from;
     }
   }
+}
+
+export interface GroupedFocusPosition extends FocusPosition {
+  group: number;
+}
+
+function lastEntry(lane: LaneEntries): number {
+  return lane.slips > 0 ? lane.slips - 1 : Math.max(0, total(lane) - 1);
+}
+
+/**
+ * Arrow keys on a grouped board: left and right stay in the group, up and
+ * down leave a lane's ends for the same stage in the next group that has
+ * entries there.
+ */
+export function moveGroupedFocus(
+  groups: ReadonlyArray<readonly LaneEntries[]>,
+  from: GroupedFocusPosition,
+  key: FocusKey,
+): GroupedFocusPosition {
+  const lanes = groups[from.group];
+  const lane = lanes?.[from.lane];
+
+  if (lanes === undefined || lane === undefined) return from;
+  const atTop = from.index === 0;
+  const atBottom = from.index >= total(lane) - 1;
+
+  if ((key === "up" && atTop) || (key === "down" && atBottom)) {
+    const step = key === "up" ? -1 : 1;
+
+    for (
+      let group = from.group + step;
+      group >= 0 && group < groups.length;
+      group += step
+    ) {
+      const target = groups[group]?.[from.lane];
+
+      if (target === undefined || total(target) === 0) continue;
+
+      return {
+        group,
+        lane: from.lane,
+        index: key === "up" ? lastEntry(target) : 0,
+      };
+    }
+
+    return from;
+  }
+
+  return { group: from.group, ...moveFocus(lanes, from, key) };
 }
 
 /**
