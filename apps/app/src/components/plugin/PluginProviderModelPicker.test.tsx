@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   cleanup,
   fireEvent,
@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type {
   AvailableModel,
   ProviderInfo,
@@ -148,6 +149,20 @@ function cacheCatalog(
   );
 }
 
+function createPickerTestHarness() {
+  const { queryClient, wrapper: QueryWrapper } = createQueryClientTestHarness();
+
+  function wrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryWrapper>
+        <TooltipProvider>{children}</TooltipProvider>
+      </QueryWrapper>
+    );
+  }
+
+  return { queryClient, wrapper };
+}
+
 beforeAll(() => ModelReasoningMenu.preload());
 
 afterEach(() => {
@@ -175,7 +190,7 @@ function openPicker(): HTMLElement {
 
 describe("PluginProviderModelPicker", () => {
   it("emits one verified tuple for another provider's cell and closes", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     const hostId = "host-remote";
     cacheCatalog(
       queryClient,
@@ -243,7 +258,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("reconciles the kept tier against the target model in the same emit", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
 
     const tierProviders = providers.map((entry) =>
       entry.id === "codex"
@@ -314,7 +329,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("keeps the tier for same-provider cells and omits it for a provider without tiers", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -390,7 +405,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("preserves a missing controlled model until an explicit verified choice", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -439,7 +454,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("preserves a controlled retired model from the selected-only catalog", () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -479,7 +494,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("does not commit loading, placeholder, or failed provider catalogs", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -560,7 +575,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("shows a placeholder selected catalog as loading and never closes on it", async () => {
-    const { wrapper } = createQueryClientTestHarness();
+    const { wrapper } = createPickerTestHarness();
     writeCachedModelCatalog(
       modelCatalogCacheKey({
         environmentId: null,
@@ -636,7 +651,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("returns focus to its trigger without moving the caret into a composer", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -677,7 +692,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("rehydrates every controlled field without emitting a change", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -756,7 +771,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("shows only the selected provider's group while provider changes are locked", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
     cacheCatalog(
       queryClient,
       "codex",
@@ -804,7 +819,7 @@ describe("PluginProviderModelPicker", () => {
   });
 
   it("excludes interactiveOnly providers when excludeInteractiveOnly is enabled", async () => {
-    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const { queryClient, wrapper } = createPickerTestHarness();
 
     const agyProvider: ProviderInfo = makeProviderInfo({
       id: "acp-antigravity",

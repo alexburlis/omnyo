@@ -9,7 +9,6 @@ export function ReasoningLoadingIndicator() {
     <span
       role="status"
       aria-label="Loading reasoning levels"
-      data-promptbox-hide-compact=""
       className="inline-flex h-3 w-8 shrink-0"
     >
       <DelayedLoading>

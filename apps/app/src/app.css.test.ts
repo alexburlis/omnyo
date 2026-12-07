@@ -22,6 +22,22 @@ describe("app.css compact prompt controls", () => {
       ),
     ).toHaveLength(2);
   });
+
+  it("reveals compact chips and pills in both compact containers", () => {
+    expect(css).toMatch(
+      /\[data-promptbox-compact-chip\] \{\s*display: none;\s*\}/,
+    );
+    expect(
+      css.match(
+        /\[data-promptbox(?:-shell)?\] \[data-promptbox-compact-chip\] \{\s*display: inline-flex;\s*\}/g,
+      ),
+    ).toHaveLength(2);
+    expect(
+      css.match(
+        /\[data-promptbox(?:-shell)?\] \[data-model-picker-reasoning-same\] \{[^}]*display: inline-flex;[^}]*background-color: var\(--state-hover\);[^}]*\}/g,
+      ),
+    ).toHaveLength(2);
+  });
 });
 
 describe("app.css selected sidebar row", () => {
