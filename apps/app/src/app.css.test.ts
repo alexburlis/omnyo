@@ -82,22 +82,23 @@ describe("app.css mobile drawer backdrop", () => {
       /@media \(prefers-reduced-transparency: reduce\) \{(.*?)\} \}/,
     )?.[1];
 
-    expect(reduced).toContain(`, ${BLURRED_BACKDROP} {`);
+    expect(reduced).toContain(`${BLURRED_BACKDROP} {`);
     expect(reduced).toContain("backdrop-filter: none;");
+    expect(reduced).toContain("background-color: var(--sidebar);");
   });
 
-  it("feathers the mobile drawer background to transparent on its right edge", () => {
+  it("uses a borderless transparent panel over a full-bleed sweeping feathered veil", () => {
     const panelRule = flatCss
       .split('[data-sidebar="panel"][data-vaul-drawer-direction] {')[1]
       ?.split("}")[0];
 
-    const surfaceRule = flatCss
-      .split('[data-sidebar="panel"][data-vaul-drawer-direction]::before {')[1]
+    const veilRule = flatCss
+      .split("[data-sidebar-mobile-veil] {")[1]
       ?.split("}")[0];
 
     expect(panelRule).toContain("border-right: none;");
     expect(panelRule).toContain("background-color: transparent;");
-    expect(surfaceRule).toContain("mask-image: linear-gradient( to right,");
-    expect(surfaceRule).toContain("transparent 100%");
+    expect(veilRule).toContain("background-image: linear-gradient( to right,");
+    expect(veilRule).toContain("transparent 100%");
   });
 });

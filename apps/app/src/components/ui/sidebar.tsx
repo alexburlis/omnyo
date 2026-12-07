@@ -72,25 +72,44 @@ const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 
 const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 1000;
 
-/** Crisp interactive spring for the compact drawer (0.32 s response, 0.88 damping). */
+/** Crisp, velvety iOS spring for the compact drawer (0.35 s response, 0.90 damping). */
 export const SIDEBAR_MOBILE_SPRING: SpringMotion = {
-  response: 0.32,
-  dampingRatio: 0.88,
-  durationMs: 360,
+  response: 0.35,
+  dampingRatio: 0.9,
+  durationMs: 380,
 };
 
-/** The panel drifts in this far while it fades, rather than sliding fully. */
-export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 128;
+/** The panel drifts in this far while it sharpens and fades in. */
+export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 88;
+
+/** Peak focus-pull blur on the sidebar content at closed progress (0). */
+const SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX = 10;
+
+/** Total horizontal sweep (100vw viewport + 75vw feathered tail) of the frosted veil. */
+const SIDEBAR_MOBILE_BACKDROP_SWEEP_VW = 175;
 
 /** How far the page behind the open drawer zooms out. */
 const SIDEBAR_MOBILE_INSET_SCALE = 0.96;
 
-/** The backdrop scrim and blur lead slightly so the menu arrives into calm contrast. */
+/** The full-screen backdrop blur leads slightly so the page softens into calm glass. */
 const SIDEBAR_MOBILE_BACKDROP_LEAD = 0.72;
+
+/** The feathered gradient veil finishes its full-screen sweep slightly ahead of rest. */
+const SIDEBAR_MOBILE_VEIL_LEAD = 0.88;
+
+/** Fast initial veil fade-in during drag so the spatial feather carries the reveal. */
+const SIDEBAR_MOBILE_VEIL_OPACITY_LEAD = 0.14;
+
+/** Subtle panel lag so the leading blur veil softens the chat just before text enters. */
+const SIDEBAR_MOBILE_PANEL_LAG = 0.06;
 
 const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = ["translate", "opacity"];
 
+const SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES = ["filter"];
+
 const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = ["opacity"];
+
+const SIDEBAR_MOBILE_VEIL_SETTLE_PROPERTIES = ["translate", "opacity"];
 
 const SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES = ["scale"];
 
@@ -177,32 +196,50 @@ function sidebarMobileTransition(
 
 function getSidebarMobileMotionNodes(): {
   panel: HTMLElement | null;
+  content: HTMLElement | null;
   backdrop: HTMLElement | null;
+  veil: HTMLElement | null;
   inset: HTMLElement | null;
 } {
   if (typeof document === "undefined") {
-    return { panel: null, backdrop: null, inset: null };
+    return {
+      panel: null,
+      content: null,
+      backdrop: null,
+      veil: null,
+      inset: null,
+    };
   }
 
   const panel = document.querySelector(
     '[data-sidebar="panel"][data-vaul-drawer-direction]',
   );
 
+  const content =
+    panel instanceof HTMLElement
+      ? panel.querySelector('[data-sidebar="sidebar"]')
+      : null;
+
   const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
+  const veil = document.querySelector("[data-sidebar-mobile-veil]");
   const inset = document.querySelector('[data-sidebar="inset"]');
 
   return {
     panel: panel instanceof HTMLElement ? panel : null,
+    content: content instanceof HTMLElement ? content : null,
     backdrop: backdrop instanceof HTMLElement ? backdrop : null,
+    veil: veil instanceof HTMLElement ? veil : null,
     inset: inset instanceof HTMLElement ? inset : null,
   };
 }
 
 /**
- * Drives every layer of the compact drawer from one progress value on the GPU
- * compositor: the page zooms out under a dimming, blurred backdrop while the
- * feathered panel slides in and fades smoothly with zero dead zone. `settle`
- * null tracks a finger 1:1; otherwise each layer springs to the target.
+ * Drives every layer of the compact drawer from one progress value: a
+ * full-viewport frosted blur layer softens the zooming chat while a separate
+ * feathered gradient veil sweeps smoothly from left to right (zero hard edge
+ * mid-swipe, uniform edge-to-edge glass once open) and the borderless menu
+ * drifts in from soft focus into crisp clarity. `settle` null tracks a finger
+ * 1:1; otherwise each layer springs to the target.
  */
 function applySidebarMobileDragStyles({
   progress,
@@ -211,17 +248,33 @@ function applySidebarMobileDragStyles({
   progress: number;
   settle: SidebarMobileSettle | null;
 }) {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, content, backdrop, veil, inset } =
+    getSidebarMobileMotionNodes();
+
   const reducedMotion = prefersReducedMotion();
   const clamped = clamp01(progress);
-  const lead = clamp01(clamped / SIDEBAR_MOBILE_BACKDROP_LEAD);
+
+  const backdropLead = clamp01(clamped / SIDEBAR_MOBILE_BACKDROP_LEAD);
+  const veilProgress = clamp01(clamped / SIDEBAR_MOBILE_VEIL_LEAD);
+
+  const panelProgress = clamp01(
+    (clamped - SIDEBAR_MOBILE_PANEL_LAG) / (1 - SIDEBAR_MOBILE_PANEL_LAG),
+  );
+
+  const contentBlurPx = reducedMotion
+    ? 0
+    : Math.max(
+        0,
+        SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX *
+          (1 - clamp01(panelProgress / 0.92)),
+      );
 
   if (panel !== null) {
     panel.setAttribute("data-vaul-animate", "false");
     panel.style.translate = reducedMotion
       ? "0px"
-      : `${-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - clamped)}px`;
-    panel.style.opacity = String(clamped);
+      : `${-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - panelProgress)}px`;
+    panel.style.opacity = String(panelProgress);
     panel.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES,
       settle,
@@ -229,15 +282,63 @@ function applySidebarMobileDragStyles({
     panel.style.willChange = "translate, opacity";
   }
 
+  if (content !== null) {
+    if (reducedMotion) {
+      content.style.filter = "";
+      content.style.transition = "";
+      content.style.willChange = "";
+    } else {
+      content.style.filter =
+        contentBlurPx <= 0.05
+          ? "blur(0px)"
+          : `blur(${contentBlurPx.toFixed(2)}px)`;
+      content.style.transition = sidebarMobileTransition(
+        SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES,
+        settle,
+      );
+      content.style.willChange = "filter";
+    }
+  }
+
   if (backdrop !== null) {
     backdrop.setAttribute("data-vaul-animate", "false");
-    backdrop.style.opacity = String(lead);
+    backdrop.style.opacity = String(backdropLead);
     backdrop.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES,
       settle,
     );
     backdrop.style.willChange = "opacity";
     backdrop.style.pointerEvents = clamped > 0 ? "auto" : "";
+  }
+
+  if (veil !== null) {
+    veil.setAttribute("data-vaul-animate", "false");
+
+    const veilOpacity = reducedMotion
+      ? clamped
+      : settle !== null
+        ? clamped
+        : clamp01(clamped / SIDEBAR_MOBILE_VEIL_OPACITY_LEAD);
+
+    veil.style.translate = reducedMotion
+      ? "0px"
+      : veilProgress >= 1
+        ? "0vw"
+        : `${-SIDEBAR_MOBILE_BACKDROP_SWEEP_VW * (1 - veilProgress)}vw`;
+    veil.style.opacity = String(veilOpacity);
+
+    if (settle === null || settle.durationMs <= 0) {
+      veil.style.transition = "none";
+    } else if (!reducedMotion && clamped >= 1) {
+      veil.style.transition = `translate ${settle.durationMs}ms ${settle.easing}, opacity 75ms ease-out`;
+    } else {
+      veil.style.transition = sidebarMobileTransition(
+        SIDEBAR_MOBILE_VEIL_SETTLE_PROPERTIES,
+        settle,
+      );
+    }
+
+    veil.style.willChange = reducedMotion ? "opacity" : "translate, opacity";
   }
 
   if (inset !== null && !reducedMotion) {
@@ -259,7 +360,8 @@ function clearSidebarMobileInsetStyles(inset: HTMLElement | null) {
 }
 
 function clearSidebarMobileDragStyles() {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, content, backdrop, veil, inset } =
+    getSidebarMobileMotionNodes();
 
   if (panel !== null) {
     panel.removeAttribute("data-vaul-animate");
@@ -269,12 +371,26 @@ function clearSidebarMobileDragStyles() {
     panel.style.willChange = "";
   }
 
+  if (content !== null) {
+    content.style.filter = "";
+    content.style.transition = "";
+    content.style.willChange = "";
+  }
+
   if (backdrop !== null) {
     backdrop.removeAttribute("data-vaul-animate");
     backdrop.style.opacity = "";
     backdrop.style.transition = "";
     backdrop.style.willChange = "";
     backdrop.style.pointerEvents = "";
+  }
+
+  if (veil !== null) {
+    veil.removeAttribute("data-vaul-animate");
+    veil.style.translate = "";
+    veil.style.opacity = "";
+    veil.style.transition = "";
+    veil.style.willChange = "";
   }
 
   clearSidebarMobileInsetStyles(inset);
@@ -1341,6 +1457,20 @@ const SidebarMobilePanel = React.forwardRef<
           onClick={onDismiss}
           onPointerDown={beginPointerDrag}
           onTouchStart={beginTouchDrag}
+        />
+        <div
+          aria-hidden="true"
+          data-sidebar-mobile-veil=""
+          data-state={open ? "open" : "closed"}
+          className={cn(
+            "pointer-events-none fixed inset-y-0 data-[state=open]:opacity-100 data-[state=open]:will-change-[translate,opacity]",
+            "data-[state=closed]:opacity-0",
+          )}
+          style={{
+            zIndex: APP_OVERLAY_LAYER.mobileSidebarBackdrop,
+            ...suppressedTransitionStyle,
+            ...backdropStyle,
+          }}
         />
         <div
           ref={setPanelRef}
