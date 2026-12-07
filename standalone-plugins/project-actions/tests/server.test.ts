@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mock, test } from "node:test";
 import { z } from "zod";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
@@ -361,8 +362,24 @@ test("a status check's exit sets its tone, and its line or a reason sets its tex
   assert.deepEqual(checkState("a", null), {
     id: "a",
     tone: "unknown",
-    text: "Could not reach the machine to check.",
+    text: "Status check failed.",
   });
+  assert.deepEqual(checkState("a", null, new Error("Host is not connected")), {
+    id: "a",
+    tone: "unknown",
+    text: "Status check failed: Host is not connected",
+  });
+  assert.deepEqual(
+    checkState("a", null, new Error("Plugin host RPC requires the authenticated host owner")),
+    {
+      id: "a",
+      tone: "unknown",
+      text: "Status check failed: Plugin host RPC requires the authenticated host owner",
+    },
+  );
+  const clipped = checkState("a", null, new Error(`Line one\n   line two ${"x".repeat(200)}`));
+  assert.match(clipped.text, /^Status check failed: Line one line two x+/);
+  assert.equal(clipped.text.length, 160);
   assert.equal(checkState("a", output(3, "x".repeat(400))).text.length, 160);
 });
 
@@ -372,18 +389,43 @@ function checkedHost() {
   const checks: unknown[] = [];
   let exitCode = 2;
   let hold: Promise<void> | null = null;
+  let holdExecute: Promise<void> | null = null;
+  let nextCheckError: Error | null = null;
+  const callerStorage = new AsyncLocalStorage<symbol>();
+  const activeCallers = new Set<symbol>();
+
+  const withCaller = <T>(fn: () => Promise<T>): Promise<T> => {
+    const token = Symbol("caller");
+    activeCallers.add(token);
+
+    return callerStorage.run(token, () => fn().finally(() => activeCallers.delete(token)));
+  };
 
   const fake = createFakePluginHost({
     pluginId: "project-actions",
     sdk: defaultSdk,
     experimental_callHostRpc: async (call) => {
+      const activeCaller = callerStorage.getStore();
+
+      if (activeCaller !== undefined && !activeCallers.has(activeCaller)) {
+        throw new Error("Caller-scoped SDK invocation has ended");
+      }
+
       if (call.method === "execute") {
+        await holdExecute;
         exitCode = 0;
 
         return { exitCode: 0, signal: null, stopped: false, activity: null };
       }
 
       checks.push({ hostId: call.hostId, input: call.input });
+
+      if (nextCheckError) {
+        const error = nextCheckError;
+        nextCheckError = null;
+        throw error;
+      }
+
       const answer = { exitCode, signal: null, startError: null };
       await hold;
 
@@ -392,7 +434,10 @@ function checkedHost() {
   });
 
   plugin(fake.api);
-  const call = fake.harness.behavior.callRpc;
+  const rawCall = fake.harness.behavior.callRpc;
+  const rawCallTool = fake.harness.behavior.callAgentTool;
+  const call: typeof rawCall = (...args) => withCaller(() => rawCall(...args));
+  const callTool: typeof rawCallTool = (...args) => withCaller(() => rawCallTool(...args));
 
   // The first list starts any due check; the second shows its answer.
   const states = async () => {
@@ -404,21 +449,44 @@ function checkedHost() {
       .states.map(({ id, tone, text }) => ({ id, tone, text }));
   };
 
+  const makeGate = () => {
+    let release = () => {};
+
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    return { promise, release };
+  };
+
   return {
     ...fake,
     call,
+    callTool,
     checks,
     states,
+    setExitCode: (code: number) => {
+      exitCode = code;
+    },
+    failNextCheck: (error: Error) => {
+      nextCheckError = error;
+    },
     holdChecks: () => {
-      let release = () => {};
-
-      hold = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const gate = makeGate();
+      hold = gate.promise;
 
       return () => {
         hold = null;
-        release();
+        gate.release();
+      };
+    },
+    holdExecute: () => {
+      const gate = makeGate();
+      holdExecute = gate.promise;
+
+      return () => {
+        holdExecute = null;
+        gate.release();
       };
     },
   };
@@ -429,7 +497,7 @@ const listing = z.object({ states: stateSchema.array() });
 const checked = { ...action, check: { argv: ["/usr/bin/true"], intervalMs: 60000 } };
 
 test("status checks run on list at most once per interval, and again at once after a run", async () => {
-  const { harness, call, checks, states } = checkedHost();
+  const { harness, call, checks, states, setExitCode, holdExecute } = checkedHost();
   await call("replace", { projectId: "a", revision: 0, actions: [checked] });
 
   assert.deepEqual(await states(), [{ id: "launch", tone: "attention", text: "exit 2" }]);
@@ -440,31 +508,80 @@ test("status checks run on list at most once per interval, and again at once aft
     input: { cwd: "/tmp", argv: ["/usr/bin/true"], timeoutMs: 10000 },
   });
 
+  // Background start must invalidate without invoking host.call from the expired start caller.
+  const releaseExecute = holdExecute();
+  const started = runSchema.parse(await call("start", { projectId: "a", id: "launch" }));
+  assert.equal(started.status, "running");
+  const signalsBeforeSettle = harness.realtimeSignals.length;
+  releaseExecute();
+  await answered();
+  assert.equal(checks.length, 1, "Settling does not call host.call outside an active caller.");
+  assert.ok(harness.realtimeSignals.length > signalsBeforeSettle);
+  assert.deepEqual(await states(), [{ id: "launch", tone: "on", text: "exit 0" }]);
+  assert.equal(checks.length, 2, "The next list after a background start checks at once.");
+
+  // Synchronous run also invalidates so the next list checks immediately despite intervalMs.
+  setExitCode(2);
   await call("run", { projectId: "a", id: "launch" });
   await answered();
-  assert.equal(checks.length, 2, "A finished run checks again at once.");
+  assert.equal(checks.length, 2);
   assert.deepEqual(await states(), [{ id: "launch", tone: "on", text: "exit 0" }]);
+  assert.equal(checks.length, 3, "A finished run checks again at once on the next list.");
   await harness.lifecycle.dispose();
 });
 
 test("a run that ends mid-check checks once more, and a removed action's late answer is dropped", async () => {
-  const { harness, call, checks, states, holdChecks } = checkedHost();
+  const { harness, call, callTool, checks, setExitCode, holdChecks } = checkedHost();
   await call("replace", { projectId: "a", revision: 0, actions: [checked] });
 
   let release = holdChecks();
   await call("list", { projectId: "a" });
   await call("run", { projectId: "a", id: "launch" });
   assert.equal(checks.length, 1, "The run's check waits for the one in flight.");
+  const signalsBeforeRelease = harness.realtimeSignals.length;
   release();
   await answered();
-  assert.equal(checks.length, 2, "Then it runs once, for the run's result.");
-  assert.deepEqual(await states(), [{ id: "launch", tone: "on", text: "exit 0" }]);
+  assert.equal(checks.length, 1, "Releasing does not call host.call from an expired caller.");
+  assert.ok(harness.realtimeSignals.length > signalsBeforeRelease);
+  assert.deepEqual(
+    listing.parse(await call("list", { projectId: "a" })).states,
+    [],
+    "The invalidated pre-run answer is dropped instead of shown as current.",
+  );
+  await answered();
+  assert.deepEqual(
+    listing.parse(await call("list", { projectId: "a" })).states.map(({ id, tone, text }) => ({
+      id,
+      tone,
+      text,
+    })),
+    [{ id: "launch", tone: "on", text: "exit 0" }],
+  );
+  assert.equal(checks.length, 2, "Then the next list runs once, for the run's result.");
 
+  // Agent/CLI listChecked waits for the invalidated in-flight check and reruns under its live caller.
+  setExitCode(2);
   await call("replace", { projectId: "a", revision: 1, actions: [] });
   await call("replace", { projectId: "a", revision: 2, actions: [checked] });
   release = holdChecks();
   await call("list", { projectId: "a" });
+  await call("run", { projectId: "a", id: "launch" });
+  const toolPending = callTool("project_actions", { operation: "list" }, { projectId: "a" });
+  await answered();
+  assert.equal(checks.length, 3);
+  release();
+  const toolResult = listing.parse(JSON.parse(String(await toolPending)));
+  assert.equal(checks.length, 4, "listChecked immediately reruns the invalidated check.");
+  assert.deepEqual(
+    toolResult.states.map(({ id, tone, text }) => ({ id, tone, text })),
+    [{ id: "launch", tone: "on", text: "exit 0" }],
+  );
+
   await call("replace", { projectId: "a", revision: 3, actions: [] });
+  await call("replace", { projectId: "a", revision: 4, actions: [checked] });
+  release = holdChecks();
+  await call("list", { projectId: "a" });
+  await call("replace", { projectId: "a", revision: 5, actions: [] });
   const published = harness.realtimeSignals.length;
   release();
   await answered();
@@ -473,12 +590,27 @@ test("a run that ends mid-check checks once more, and a removed action's late an
     published,
     "A removed action's late answer publishes nothing.",
   );
-  await call("replace", { projectId: "a", revision: 4, actions: [checked] });
+  await call("replace", { projectId: "a", revision: 6, actions: [checked] });
   assert.deepEqual(
     listing.parse(await call("list", { projectId: "a" })).states,
     [],
     "A re-added action never shows an old answer.",
   );
+  await harness.lifecycle.dispose();
+});
+
+test("rejected status check surfaces the actual error reason instead of machine unreachable", async () => {
+  const { harness, call, states, failNextCheck } = checkedHost();
+  await call("replace", { projectId: "a", revision: 0, actions: [checked] });
+  failNextCheck(new Error("Plugin host RPC requires the authenticated host owner"));
+
+  assert.deepEqual(await states(), [
+    {
+      id: "launch",
+      tone: "unknown",
+      text: "Status check failed: Plugin host RPC requires the authenticated host owner",
+    },
+  ]);
   await harness.lifecycle.dispose();
 });
 
@@ -736,10 +868,12 @@ test("disposing mid-check skips queued rerun and replacing a command check with 
   await call("run", { projectId: "a", id: "launch" });
   assert.equal(checks.length, 1);
 
+  const signalsBeforeDispose = harness.realtimeSignals.length;
   await harness.lifecycle.dispose();
   release();
   await answered();
   assert.equal(checks.length, 1);
+  assert.equal(harness.realtimeSignals.length, signalsBeforeDispose);
 
   const second = checkedHost();
   await second.call("replace", { projectId: "a", revision: 0, actions: [checked] });
