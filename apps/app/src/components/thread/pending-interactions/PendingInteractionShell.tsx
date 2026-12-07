@@ -266,23 +266,26 @@ export function PendingInteractionShell({
           data-expanded={isExpanded ? "" : undefined}
           className="@container min-w-0 max-w-full rounded-lg border border-border bg-surface-recessed text-xs text-muted-foreground"
         >
-          <button
-            ref={toggleRef}
-            type="button"
-            aria-controls={contentId}
-            aria-expanded={isExpanded}
-            aria-label={label}
-            aria-describedby={errorMessage ? errorId : undefined}
-            onClick={handleToggle}
-            className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <AttentionDot hasError={Boolean(errorMessage)} />
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {label}
-            </span>
-            {statusNode}
-            <Icon name="ChevronUp" className="size-4 shrink-0" />
-          </button>
+          <div className="flex min-h-10 min-w-0 items-center gap-1 pr-1.5">
+            <button
+              ref={toggleRef}
+              type="button"
+              aria-controls={contentId}
+              aria-expanded={isExpanded}
+              aria-label={label}
+              aria-describedby={errorMessage ? errorId : undefined}
+              onClick={handleToggle}
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <AttentionDot hasError={Boolean(errorMessage)} />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                {label}
+              </span>
+              {statusNode}
+              <Icon name="ChevronUp" className="size-4 shrink-0" />
+            </button>
+            {headerActions}
+          </div>
         </section>
         <ResponsiveDrawerShell
           open={isExpanded}
@@ -381,6 +384,9 @@ export function PendingInteractionShell({
           <span aria-hidden="true" className="flex-1" />
         ) : null}
         {headerBadge}
+        {headerBadge && !headerProgressRef && !(questionForm && isExpanded) ? (
+          <span aria-hidden="true" className="min-w-0 flex-1" />
+        ) : null}
         {isExpanded ? sourceThreadLink : null}
         {progress}
         {headerActions}

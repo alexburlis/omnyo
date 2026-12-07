@@ -18,6 +18,7 @@ import {
   type ThreadConversationSequences,
 } from "@omnyo/db";
 import {
+  pendingInteractionPayloadSchema,
   projectThreadWork,
   queuedMessageWaitingOnSchema,
   queuedMessageWork,
@@ -680,7 +681,9 @@ export function buildThreadWorkSummaries(
 
   const interactions = new Map<
     string,
-    Array<Pick<typeof pendingInteractions.$inferSelect, "id" | "status">>
+    Array<
+      Pick<typeof pendingInteractions.$inferSelect, "id" | "status" | "payload">
+    >
   >();
 
   workFacts.ensure(ids);
@@ -694,6 +697,7 @@ export function buildThreadWorkSummaries(
         id: pendingInteractions.id,
         threadId: pendingInteractions.threadId,
         status: pendingInteractions.status,
+        payload: pendingInteractions.payload,
       })
       .from(pendingInteractions)
       .where(
@@ -789,13 +793,17 @@ export function buildThreadWorkSummaries(
     }
 
     for (const interaction of interactions.get(source.id) ?? [])
-      if (interaction.status === "pending")
+      if (interaction.status === "pending") {
+        const described = describePendingInteractionRequiredInput(
+          interaction.payload,
+        );
+
         evidence.requiredInput.push({
           id: interaction.id,
-          label: "A pending permission or question needs your answer.",
-          kind: "permission",
+          label: described.label,
+          kind: described.kind,
         });
-      else
+      } else
         evidence.waits.push({
           id: interaction.id,
           reason: "Waiting for the agent to apply your answer.",
@@ -1145,4 +1153,141 @@ export function buildThreadWorkSummaries(
   }
 
   return result;
+}
+
+function firstLine(text: string): string {
+  for (const line of text.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+
+    if (trimmed.length > 0) return trimmed;
+  }
+
+  return "";
+}
+
+function truncateRequiredInputLabel(label: string): string {
+  const maxLength = 200;
+
+  return label.length <= maxLength
+    ? label
+    : `${label.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+const FALLBACK_PENDING_INTERACTION_LABEL =
+  "A pending permission or question needs your answer.";
+
+function describePendingInteractionRequiredInput(rawPayload: string): {
+  label: string;
+  kind: "permission" | "question";
+} {
+  let rawJson: unknown;
+
+  try {
+    rawJson = JSON.parse(rawPayload) as unknown;
+  } catch {
+    return {
+      label: FALLBACK_PENDING_INTERACTION_LABEL,
+      kind: "permission",
+    };
+  }
+
+  const parsed = pendingInteractionPayloadSchema.safeParse(rawJson);
+
+  if (!parsed.success) {
+    if (
+      typeof rawJson === "object" &&
+      rawJson !== null &&
+      "kind" in rawJson &&
+      rawJson.kind === "plugin" &&
+      "title" in rawJson &&
+      typeof rawJson.title === "string"
+    ) {
+      const title = firstLine(rawJson.title);
+
+      if (title) {
+        return {
+          label: truncateRequiredInputLabel(title),
+          kind: "permission",
+        };
+      }
+    }
+
+    return {
+      label: FALLBACK_PENDING_INTERACTION_LABEL,
+      kind: "permission",
+    };
+  }
+
+  const payload = parsed.data;
+
+  if (payload.kind === "user_question") {
+    const prompt = firstLine(payload.questions[0]?.prompt ?? "");
+
+    return {
+      label: truncateRequiredInputLabel(
+        prompt || FALLBACK_PENDING_INTERACTION_LABEL,
+      ),
+      kind: "question",
+    };
+  }
+
+  if (payload.kind === "approval") {
+    const { subject } = payload;
+
+    if (subject.kind === "command") {
+      const command = firstLine(subject.command);
+
+      return {
+        label: truncateRequiredInputLabel(
+          command
+            ? `Approve command: ${command}`
+            : firstLine(payload.reason ?? "") || "Approve command",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "file_change") {
+      return {
+        label: truncateRequiredInputLabel(
+          firstLine(payload.reason ?? "") || "Approve file changes",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "permission_grant") {
+      return {
+        label: truncateRequiredInputLabel(
+          subject.toolName
+            ? `Grant permissions to ${subject.toolName}`
+            : firstLine(payload.reason ?? "") || "Grant additional permissions",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "tool_use") {
+      return {
+        label: truncateRequiredInputLabel(
+          firstLine(subject.presentation.label.pending) ||
+            firstLine(payload.reason ?? "") ||
+            `Approve ${subject.tool}`,
+        ),
+        kind: "permission",
+      };
+    }
+
+    return {
+      label: "Review the plan before the agent continues",
+      kind: "permission",
+    };
+  }
+
+  return {
+    label: truncateRequiredInputLabel(
+      firstLine(payload.title) || FALLBACK_PENDING_INTERACTION_LABEL,
+    ),
+    kind: "permission",
+  };
 }

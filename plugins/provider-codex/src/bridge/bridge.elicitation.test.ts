@@ -529,3 +529,382 @@ it.sequential.each([
   },
   30_000,
 );
+
+function gamesLikeUrlElicitation(index: number, turnId: string | null = null) {
+  return {
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: "url-native-thread",
+      turnId,
+      serverName: "codex_apps",
+      mode: "url",
+      message:
+        "Reconnect GamesLike on ChatGPT to restore access for this request.",
+      url: "https://chatgpt.com/apps/gameslike/asdk_app_6ac3d9d9861c8191aa8c116a87d4f470",
+      elicitationId: `codex_apps_auth_exec-${index}`,
+    },
+  };
+}
+
+function readOutboundResponses(responseLogPath: string) {
+  return readFileSync(responseLogPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => nativeResponseEnvelopeSchema.parse(JSON.parse(line)));
+}
+
+async function runScriptedElicitationTurns(args: {
+  turns: unknown[][];
+  run: (ctx: {
+    harness: ReturnType<typeof createBridgeJsonRpcTestHarness>;
+    threadId: string;
+    providerThreadId: string;
+    responseLogPath: string;
+    interactionRequests: () => Array<{ id: string | number; params: unknown }>;
+    answerInteraction: (id: string | number, value: JsonValue) => void;
+    startTurn: (requestId: string, text: string) => Promise<void>;
+  }) => Promise<void>;
+}) {
+  const tempDir = mkdtempSync(join(tmpdir(), "omnyo-codex-elicitation-loop-"));
+  const scriptPath = join(tempDir, "script.json");
+  const responseLogPath = join(tempDir, "outbound-responses.jsonl");
+  const threadId = `thr_codex_elicitation_loop_${Date.now()}`;
+  const startRequestId = `start-${threadId}`;
+  const stopRequestId = `stop-${threadId}`;
+
+  writeFileSync(
+    scriptPath,
+    JSON.stringify({
+      responseLogPath,
+      turns: args.turns,
+    }),
+  );
+  vi.stubEnv("OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND", process.execPath);
+  vi.stubEnv(
+    "OMNYO_CODEX_BRIDGE_APP_SERVER_ARGS",
+    JSON.stringify([fakeAppServerPath, scriptPath]),
+  );
+  const harness = createBridgeJsonRpcTestHarness(handleLine);
+  let providerThreadId = "";
+
+  try {
+    harness.sendRequest(startRequestId, "thread/start", {
+      threadId,
+      cwd: tempDir,
+      instructionMode: "append",
+      options: { ...sessionOptions },
+    });
+    const startResponse = await harness.waitForResponse(startRequestId);
+    providerThreadId = threadStartResultSchema.parse(
+      startResponse.result,
+    ).providerThreadId;
+
+    const interactionRequests = () =>
+      harness.messages.flatMap((message) =>
+        message.method === BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest &&
+        message.id !== undefined
+          ? [{ id: message.id, params: message.params }]
+          : [],
+      );
+
+    const turnClientIds = [
+      "creq_23456789ab",
+      "creq_23456789ac",
+      "creq_23456789ad",
+      "creq_23456789ae",
+    ] as const;
+
+    let turnIndex = 0;
+
+    await args.run({
+      harness,
+      threadId,
+      providerThreadId,
+      responseLogPath,
+      interactionRequests,
+      answerInteraction: (id, value) => {
+        handleLine(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            result: { kind: "request_answer", value },
+          }),
+        );
+      },
+      startTurn: async (requestId, text) => {
+        const clientRequestId =
+          turnClientIds[turnIndex++] ??
+          `creq_${String(turnIndex).padStart(10, "2")}`;
+
+        harness.sendRequest(requestId, "turn/start", {
+          threadId,
+          providerThreadId,
+          input: [{ type: "text", text, mentions: [] }],
+          clientRequestId,
+          options: { ...sessionOptions },
+        });
+
+        const response = await harness.waitForResponse(requestId);
+        expect(response.error).toBeUndefined();
+      },
+    });
+  } finally {
+    if (providerThreadId !== "") {
+      harness.sendRequest(stopRequestId, "thread/stop", {
+        threadId,
+        providerThreadId,
+        intent: "release",
+        activeTurnId: null,
+      });
+      await harness.waitForResponse(stopRequestId).catch(() => undefined);
+    }
+
+    harness.restore();
+    vi.unstubAllEnvs();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function waitForInteractionRequestCount(
+  interactionRequests: () => Array<{ id: string | number; params: unknown }>,
+  count: number,
+  harness: ReturnType<typeof createBridgeJsonRpcTestHarness>,
+) {
+  const deadline = Date.now() + 15_000;
+
+  while (Date.now() < deadline) {
+    if (interactionRequests().length >= count) {
+      return interactionRequests();
+    }
+
+    await harness.flushWork();
+  }
+
+  throw new Error(
+    `Timed out waiting for ${count} interaction requests; got ${interactionRequests().length}`,
+  );
+}
+
+it.sequential("coalesces 7 parallel identical URL auth prompts into one prompt and fans out the answer", async () => {
+  await runScriptedElicitationTurns({
+    turns: [
+      [
+        {
+          method: "turn/started",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-parallel-1", status: "inProgress" },
+          },
+        },
+        {
+          kind: "requestBatch",
+          requests: Array.from({ length: 7 }, (_, idx) =>
+            gamesLikeUrlElicitation(idx + 1, "turn-parallel-1"),
+          ),
+        },
+        {
+          method: "turn/completed",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-parallel-1", status: "completed" },
+          },
+        },
+      ],
+    ],
+    async run({
+      harness,
+      responseLogPath,
+      interactionRequests,
+      answerInteraction,
+      startTurn,
+    }) {
+      const turnDone = startTurn("turn-1", "parallel auth batch");
+
+      const requests = await waitForInteractionRequestCount(
+        interactionRequests,
+        1,
+        harness,
+      );
+
+      await harness.flushWork();
+      expect(interactionRequests()).toHaveLength(1);
+      answerInteraction(requests[0]!.id, { action: "decline" });
+      await turnDone;
+
+      expect(interactionRequests()).toHaveLength(1);
+      const outbound = readOutboundResponses(responseLogPath);
+      expect(outbound).toHaveLength(7);
+
+      for (const entry of outbound) {
+        expect(entry).toEqual({
+          jsonrpc: "2.0",
+          id: expect.any(String),
+          result: { action: "decline", content: null, _meta: null },
+        });
+      }
+    },
+  });
+}, 30_000);
+
+it.sequential("auto-declines retries after decline within the same turn and resets on the next turn", async () => {
+  await runScriptedElicitationTurns({
+    turns: [
+      [
+        {
+          method: "turn/started",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-retry-1", status: "inProgress" },
+          },
+        },
+        {
+          kind: "requestBatch",
+          requests: [1, 2, 3].map((idx) => gamesLikeUrlElicitation(idx)),
+        },
+        {
+          kind: "requestBatch",
+          requests: [4, 5, 6].map((idx) => gamesLikeUrlElicitation(idx)),
+        },
+        {
+          method: "turn/completed",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-retry-1", status: "completed" },
+          },
+        },
+      ],
+      [
+        {
+          method: "turn/started",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-retry-2", status: "inProgress" },
+          },
+        },
+        {
+          kind: "request",
+          ...gamesLikeUrlElicitation(7),
+        },
+        {
+          method: "turn/completed",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-retry-2", status: "completed" },
+          },
+        },
+      ],
+    ],
+    async run({
+      harness,
+      responseLogPath,
+      interactionRequests,
+      answerInteraction,
+      startTurn,
+    }) {
+      const turn1Done = startTurn("turn-1", "wave 1 and wave 2");
+
+      const wave1Requests = await waitForInteractionRequestCount(
+        interactionRequests,
+        1,
+        harness,
+      );
+
+      await harness.flushWork();
+      expect(interactionRequests()).toHaveLength(1);
+      answerInteraction(wave1Requests[0]!.id, { action: "decline" });
+      await turn1Done;
+
+      expect(interactionRequests()).toHaveLength(1);
+
+      const turn2Done = startTurn("turn-2", "next turn auth prompt");
+
+      const turn2Requests = await waitForInteractionRequestCount(
+        interactionRequests,
+        2,
+        harness,
+      );
+
+      answerInteraction(turn2Requests[1]!.id, { action: "accept" });
+      await turn2Done;
+
+      const outbound = readOutboundResponses(responseLogPath);
+      expect(outbound).toHaveLength(7);
+
+      for (const entry of outbound.slice(0, 6)) {
+        expect(entry).toEqual({
+          jsonrpc: "2.0",
+          id: expect.any(String),
+          result: { action: "decline", content: null, _meta: null },
+        });
+      }
+
+      expect(outbound[6]).toEqual({
+        jsonrpc: "2.0",
+        id: "fx-req-7",
+        result: { action: "accept", content: null, _meta: null },
+      });
+    },
+  });
+}, 30_000);
+
+it.sequential("caps repeated post-accept URL re-elicitations within the same turn", async () => {
+  await runScriptedElicitationTurns({
+    turns: [
+      [
+        {
+          method: "turn/started",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-cap-1", status: "inProgress" },
+          },
+        },
+        { kind: "request", ...gamesLikeUrlElicitation(1, "turn-cap-1") },
+        { kind: "request", ...gamesLikeUrlElicitation(2, "turn-cap-1") },
+        { kind: "request", ...gamesLikeUrlElicitation(3, "turn-cap-1") },
+        {
+          method: "turn/completed",
+          params: {
+            threadId: "url-native-thread",
+            turn: { id: "turn-cap-1", status: "completed" },
+          },
+        },
+      ],
+    ],
+    async run({
+      harness,
+      responseLogPath,
+      interactionRequests,
+      answerInteraction,
+      startTurn,
+    }) {
+      const turnDone = startTurn("turn-1", "repeat accept loop");
+
+      const first = await waitForInteractionRequestCount(
+        interactionRequests,
+        1,
+        harness,
+      );
+
+      answerInteraction(first[0]!.id, { action: "accept" });
+
+      const second = await waitForInteractionRequestCount(
+        interactionRequests,
+        2,
+        harness,
+      );
+
+      answerInteraction(second[1]!.id, { action: "accept" });
+
+      await turnDone;
+
+      expect(interactionRequests()).toHaveLength(2);
+      const outbound = readOutboundResponses(responseLogPath);
+      expect(
+        outbound.map((entry) =>
+          "result" in entry ? entry.result.action : null,
+        ),
+      ).toEqual(["accept", "accept", "decline"]);
+    },
+  });
+}, 30_000);

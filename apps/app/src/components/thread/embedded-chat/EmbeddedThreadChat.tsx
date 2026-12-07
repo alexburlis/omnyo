@@ -1113,6 +1113,9 @@ function EmbeddedThreadChatWithComposer({
   const surfaceClassName =
     surfaceTone === "sidebar" ? "bg-sidebar" : "bg-background";
 
+  const canStopActiveTurn =
+    shouldQueueFollowUpMessage(displayStatus) || isStopRequested;
+
   const pendingInteractionBanner = hasComposerBlockingPendingInteraction ? (
     <ThreadPendingInteractionBanners
       interactions={composerBlockingPendingInteractions}
@@ -1121,6 +1124,8 @@ function EmbeddedThreadChatWithComposer({
         executionProviders.find((provider) => provider.id === providerId)
           ?.displayName ?? providerId
       }
+      onStop={canStopActiveTurn ? handleStopThread : undefined}
+      stopPending={isStopRequested}
     />
   ) : null;
 

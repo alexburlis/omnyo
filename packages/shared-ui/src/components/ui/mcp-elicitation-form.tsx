@@ -254,7 +254,10 @@ export function McpElicitationForm({
         return;
       }
 
+      submission.reset();
       setUrlOpened(true);
+
+      return;
     }
 
     respond({ action: "accept" });
@@ -375,10 +378,22 @@ export function McpElicitationForm({
                   disabled={busy}
                   onClick={openRequestedUrl}
                 >
-                  {urlOpened
-                    ? "Retry response"
-                    : `Open ${new URL(elicitation.url).host}`}
-                  <Icon name="ArrowUpRight" className="size-3" aria-hidden />
+                  {urlOpened ? (
+                    submission.state.status === "failed" ? (
+                      "Retry response"
+                    ) : (
+                      "Continue"
+                    )
+                  ) : (
+                    <>
+                      {`Open ${new URL(elicitation.url).host}`}
+                      <Icon
+                        name="ArrowUpRight"
+                        className="size-3"
+                        aria-hidden
+                      />
+                    </>
+                  )}
                 </Button>
               ) : null}
             </div>

@@ -173,6 +173,8 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       };
       submission?: {
         onModifierSubmit?: () => void;
+        onStop?: () => void;
+        isRunning?: boolean;
         swapSubmitActions?: boolean;
         showModifierSubmitAction?: boolean;
         title?: string;
@@ -263,6 +265,15 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           >
             Modifier submit
           </button>
+          {submission?.isRunning && submission.onStop ? (
+            <button
+              type="button"
+              aria-label="Stop run"
+              onClick={submission.onStop}
+            >
+              Stop run
+            </button>
+          ) : null}
           {submitAccessory}
           {onCollapse ? (
             <button type="button" onClick={onCollapse}>
@@ -1023,6 +1034,32 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
     expect(composerShell?.hidden).toBe(false);
     expect(screen.queryByTestId("pending-interaction")).toBeNull();
+  });
+
+  it("keeps Stop wired in submitMode when blocked by an active pending interaction", () => {
+    const onStop = vi.fn();
+
+    const props = createFollowUpPromptBoxProps({
+      kind: "blocked",
+      reason: "pending-interaction",
+      onStop,
+    });
+
+    render(
+      <FollowUpPromptBox
+        {...props}
+        pendingInteraction={
+          <div data-testid="pending-interaction">Allow auth?</div>
+        }
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", {
+      name: "Stop run",
+      hidden: true,
+    });
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
   });
 
   function registerGitBanners() {

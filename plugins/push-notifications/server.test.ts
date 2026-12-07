@@ -1373,6 +1373,90 @@ describe("push sender", () => {
     expect(host.expo.requests).toHaveLength(1);
   });
 
+  it("suppresses duplicate pushes for active pending interactions with matching prompt signatures until resolved", async () => {
+    const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread({ status: "active", title: "GamesLike" });
+
+    const urlInteraction = (
+      id: string,
+      fragment: string,
+    ): PendingInteraction => ({
+      id,
+      threadId: thread.id,
+      turnId: "turn-1",
+      providerId: "codex",
+      providerThreadId: "provider-thread-1",
+      providerRequestId: id,
+      status: "pending",
+      statusReason: null,
+      createdAt: Date.now(),
+      resolvedAt: null,
+      resolution: null,
+      payload: {
+        kind: "provider-codex/mcp-elicitation",
+        title: "Authenticate with GamesLike",
+        data: {
+          kind: "url",
+          serverName: "gameslike",
+          message: "Authenticate with GamesLike",
+          url: `https://auth.example.com/oauth#${fragment}`,
+          elicitationId: id,
+        },
+      },
+    });
+
+    const first = urlInteraction("pint-dup-1", "frag-1");
+    host.interactions.set(thread.id, [first]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: first,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.clientSignals()).toHaveLength(1);
+    expect(host.expo.requests[0]?.[0]?.body).toBe(
+      "Authenticate with GamesLike",
+    );
+
+    const staggeredDuplicate = urlInteraction("pint-dup-2", "frag-2");
+    host.interactions.set(thread.id, [first, staggeredDuplicate]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: staggeredDuplicate,
+    });
+    await waitForCoalesce();
+    expect(host.expo.requests).toHaveLength(1);
+    expect(host.clientSignals()).toHaveLength(1);
+
+    const distinctPrompt: PendingInteraction = {
+      ...pendingQuestion(thread.id, "Choose another option?"),
+      id: "pint-distinct-3",
+    };
+
+    host.interactions.set(thread.id, [
+      first,
+      staggeredDuplicate,
+      distinctPrompt,
+    ]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: distinctPrompt,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
+    expect(host.expo.requests[1]?.[0]?.body).toBe("Choose another option?");
+
+    const afterResolution = urlInteraction("pint-after-4", "frag-4");
+    host.interactions.set(thread.id, [afterResolution]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: afterResolution,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
+    expect(host.expo.requests[2]?.[0]?.body).toBe(
+      "Authenticate with GamesLike",
+    );
+  });
+
   it("batches devices and removes rows that Expo rejects as unregistered", async () => {
     const host = await setup();
 
@@ -1876,7 +1960,10 @@ describe("push sender", () => {
       }),
     });
 
-    await singleRejection.addSubscription("ExponentPushToken[single]", "Single");
+    await singleRejection.addSubscription(
+      "ExponentPushToken[single]",
+      "Single",
+    );
 
     const rejectedThread = singleRejection.setThread({
       id: "thread-single-reject",

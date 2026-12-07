@@ -3,9 +3,7 @@ import { cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { PluginPendingInteractionProps } from "@omnyo/plugin-sdk/app";
-import {
-  parseCodexMcpElicitation,
-} from "./mcp-elicitation.js";
+import { parseCodexMcpElicitation } from "./mcp-elicitation.js";
 import type { CodexMcpPermissionResponse } from "./mcp-elicitation-permission.js";
 import { decodeCodexInteractiveRequest } from "./interactive-requests.js";
 import computerUseElicitation from "./fixtures/computer-use-elicitation.json";
@@ -687,10 +685,33 @@ describe("Codex MCP URL requests", () => {
     fireEvent.click(slot.getByRole("button", { name: "Open example.com" }));
 
     expect(openUrl).toHaveBeenCalledExactlyOnceWith(urlPayload.url);
+    expect(submit).not.toHaveBeenCalled();
+    expect(
+      slot.getByRole("link", { name: "Open link again" }).getAttribute("href"),
+    ).toBe(urlPayload.url);
+
+    fireEvent.click(slot.getByRole("button", { name: "Continue" }));
+
     expect(submit).toHaveBeenCalledExactlyOnceWith({ action: "accept" });
     expect(openUrl.mock.invocationCallOrder[0]).toBeLessThan(
       submit.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it("allows declining after opening the URL without submitting accept", () => {
+    const openUrl = vi.fn(() => true);
+
+    const submit = vi.fn<PluginPendingInteractionProps["submit"]>(
+      async () => {},
+    );
+
+    const slot = renderPayload(urlPayload, { openUrl, submit });
+    fireEvent.click(slot.getByRole("button", { name: "Open example.com" }));
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith(urlPayload.url);
+    expect(submit).not.toHaveBeenCalled();
+
+    fireEvent.click(slot.getByRole("button", { name: "Decline" }));
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ action: "decline" });
   });
 
   it.each(["Decline"])(
@@ -753,6 +774,8 @@ describe("Codex MCP URL requests", () => {
 
     const slot = renderPayload(urlPayload, { openUrl, submit });
     fireEvent.click(slot.getByRole("button", { name: "Open example.com" }));
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(slot.getByRole("button", { name: "Continue" }));
     await slot.findByRole("alert");
     expect(
       slot.getByRole("link", { name: "Open link again" }).getAttribute("href"),

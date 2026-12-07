@@ -16,7 +16,10 @@ import { useSidebarNavigationThreadSelection } from "@/hooks/queries/sidebar-nav
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { useDecisionViewPresentation } from "@/components/thread/decision-view/decision-view-store";
 import { DecisionDrawerBody } from "@/components/thread/decision-view/DecisionView";
-import { ThreadWaitingStatus } from "@/components/thread/decision-view/ThreadWaitingStatus";
+import {
+  PendingInteractionStopButton,
+  ThreadWaitingStatus,
+} from "@/components/thread/decision-view/ThreadWaitingStatus";
 import { nativeDecisionRequest } from "@/components/thread/decision-view/useThreadDecisionRequest";
 import { useNativeQuestionAnswering } from "./native-question-answering";
 
@@ -24,10 +27,14 @@ export function NativeThreadAttention({
   threadId,
   providerName,
   expandable = false,
+  onStop,
+  stopPending = false,
 }: {
   threadId: string;
   providerName?: string;
   expandable?: boolean;
+  onStop?: () => void;
+  stopPending?: boolean;
 }) {
   const snapshot = useThreadAttention();
 
@@ -60,6 +67,8 @@ export function NativeThreadAttention({
         questions={questions}
         providerName={providerName}
         expandable={expandable}
+        onStop={onStop}
+        stopPending={stopPending}
       />
       {callback ? <NativeCallback callback={callback} /> : null}
       {incoming.length > 0 ? <WaitingChats callbacks={incoming} /> : null}
@@ -72,11 +81,15 @@ function NativeQuestionFlow({
   questions,
   providerName,
   expandable,
+  onStop,
+  stopPending,
 }: {
   threadId: string;
   questions: ThreadQuestion[];
   providerName?: string;
   expandable: boolean;
+  onStop?: () => void;
+  stopPending: boolean;
 }) {
   const [progressTarget, setProgressTarget] = useState<HTMLDivElement | null>(
     null,
@@ -125,6 +138,14 @@ function NativeQuestionFlow({
       headerProgressRef={setProgressTarget}
       expandedByDefault
       errorMessage={answering.error}
+      headerActions={
+        !answering.allOptional && onStop !== undefined ? (
+          <PendingInteractionStopButton
+            onStop={onStop}
+            stopPending={stopPending}
+          />
+        ) : undefined
+      }
       testId="native-question-banner"
       interactionKey={setKey}
       status={

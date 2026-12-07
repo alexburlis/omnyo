@@ -890,4 +890,99 @@ describe("ThreadPendingInteractionBanners", () => {
 
     expect(expandedStates()).toEqual([true]);
   });
+
+  it("exposes a Stop run button on an MCP elicitation banner and reflects stopPending", () => {
+    markPluginFrontendsSettled();
+    setPluginSlotRegistrations(
+      "provider-codex",
+      registrationSet({
+        pendingInteractions: [
+          {
+            id: "mcp-elicitation",
+            component: ({ interaction }) => (
+              <div data-testid="codex-mcp-card">{interaction.title}</div>
+            ),
+          },
+        ],
+      }),
+    );
+
+    const mcpRequest: PendingInteraction = {
+      ...planReview,
+      id: "pint_mcp",
+      providerId: "codex",
+      resolution: null,
+      payload: {
+        kind: "provider-codex/mcp-elicitation",
+        title: "Authenticate with GamesLike",
+        data: {
+          kind: "url",
+          serverName: "gameslike",
+          message: "Authenticate with GamesLike",
+          url: "https://auth.example.com/oauth",
+          elicitationId: "eli_1",
+        },
+      },
+    };
+
+    const onStop = vi.fn();
+    const client = new QueryClient();
+
+    const renderMcp = (stopPending: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ThreadPendingInteractionBanners
+            interactions={[mcpRequest]}
+            threadId="thr_1"
+            onStop={onStop}
+            stopPending={stopPending}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const view = render(renderMcp(false));
+    const stopButton = screen.getByRole("button", { name: "Stop run" });
+    expect(stopButton.textContent).toContain("Stop");
+    expect((stopButton as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+
+    view.rerender(renderMcp(true));
+
+    const pendingStopButton = screen.getByRole("button", {
+      name: "Stop run",
+    }) as HTMLButtonElement;
+
+    expect(pendingStopButton.disabled).toBe(true);
+    expect(pendingStopButton.textContent).toContain("Stopping");
+  });
+
+  it("shows 1 of N queue badges across multiple interactions and Stop once on the primary banner", () => {
+    const first = questionCard("pint_1", "First?");
+    const second = questionCard("pint_2", "Second?");
+    const third = questionCard("pint_3", "Third?");
+    const onStop = vi.fn();
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ThreadPendingInteractionBanners
+            interactions={[first, second, third]}
+            threadId="thr_1"
+            onStop={onStop}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("1 of 3")).toBeTruthy();
+    expect(screen.getByText("2 of 3")).toBeTruthy();
+    expect(screen.getByText("3 of 3")).toBeTruthy();
+
+    const stopButtons = screen.getAllByRole("button", { name: "Stop run" });
+    expect(stopButtons).toHaveLength(1);
+    fireEvent.click(stopButtons[0]!);
+    expect(onStop).toHaveBeenCalledOnce();
+  });
 });

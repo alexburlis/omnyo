@@ -33,8 +33,11 @@ import {
   withoutBridgeRuntimeEnv,
   type BridgeJsonRpcResponse,
   type McpElicitation,
+  type McpUrlElicitationCoordinator,
   experimental_buildMcpElicitationResult as buildMcpElicitationResult,
+  experimental_canonicalMcpUrlElicitationKey as canonicalMcpUrlElicitationKey,
   experimental_createBridgeRuntime,
+  experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
   experimental_filterBridgeChildEnvOverrides,
   experimental_isPathWithinDirectory,
   experimental_mcpElicitationResponseSchema as mcpElicitationResponseSchema,
@@ -288,6 +291,12 @@ interface ThreadSession {
     PermissionEscalation | null
   >;
   permissionEscalationByToolUseId: Map<string, PermissionEscalation | null>;
+  urlElicitations: McpUrlElicitationCoordinator<ElicitationResult>;
+  urlElicitationTurnEpoch: number;
+  urlElicitationWaiters: Map<
+    string,
+    { count: number; cancelLeader?: () => void }
+  >;
 }
 
 interface ThreadAttachment {
@@ -504,6 +513,8 @@ function resolvePendingSessionWork(
   message: string,
 ): void {
   threadSession.contextUsageCollector.cancel();
+  threadSession.urlElicitations.clearAll();
+  threadSession.urlElicitationWaiters.clear();
   toolCallTracker.resolvePendingToolCalls(threadSession, message);
   resolvePendingInteractiveRequests(threadSession, message);
 }
@@ -1246,6 +1257,10 @@ function emitForSession(
 
     if (delta.kind === "turn.boundary" || delta.kind === "session.reset") {
       threadSession.recoveryHintRaisedThisTurn = null;
+      threadSession.urlElicitations.clearScope(
+        `epoch:${threadSession.urlElicitationTurnEpoch}`,
+      );
+      threadSession.urlElicitationTurnEpoch += 1;
     }
   }
 }
@@ -1518,6 +1533,9 @@ function createThreadSession(attachment: ThreadAttachment): ThreadSession {
     permissionEscalationByPromptId: new Map(),
     permissionEscalationBySubagentParentToolUseId: new Map(),
     permissionEscalationByToolUseId: new Map(),
+    urlElicitations: createMcpUrlElicitationCoordinator(),
+    urlElicitationTurnEpoch: 0,
+    urlElicitationWaiters: new Map(),
   };
 
   seedModelContextWindowHint(
@@ -2522,7 +2540,12 @@ const requestAnswerResolutionSchema = z.object({
 
 type McpElicitationOutcome =
   | { kind: "answered"; result: ElicitationResult }
-  | { kind: "unanswered"; warning: string; errorMessage: string; cancel: boolean };
+  | {
+      kind: "unanswered";
+      warning: string;
+      errorMessage: string;
+      cancel: boolean;
+    };
 
 function mcpElicitationTitle(message: string): string {
   const title = message.trim();
@@ -2623,6 +2646,150 @@ function createOnElicitation(threadIdRef: ThreadIdRef): OnElicitation {
         url: request.url,
         elicitationId: request.elicitationId,
       });
+
+      if (elicitation.kind === "url") {
+        const scopeKey = `epoch:${threadSession.urlElicitationTurnEpoch}`;
+
+        const key = canonicalMcpUrlElicitationKey({
+          scopeKey,
+          serverName: elicitation.serverName,
+          url: elicitation.url,
+        });
+
+        let waiterState = threadSession.urlElicitationWaiters.get(key);
+
+        if (!waiterState) {
+          waiterState = { count: 0 };
+          threadSession.urlElicitationWaiters.set(key, waiterState);
+        }
+
+        waiterState.count += 1;
+        let callerSettled = false;
+
+        const decrementWaiter = (): boolean => {
+          if (callerSettled) return false;
+          callerSettled = true;
+          waiterState.count -= 1;
+
+          if (
+            waiterState.count <= 0 &&
+            threadSession.urlElicitationWaiters.get(key) === waiterState
+          ) {
+            threadSession.urlElicitationWaiters.delete(key);
+
+            return true;
+          }
+
+          return false;
+        };
+
+        const onAbort = (): void => {
+          const isLastWaiter = decrementWaiter();
+
+          if (isLastWaiter) {
+            waiterState.cancelLeader?.();
+          }
+
+          resolve({ action: "cancel" });
+        };
+
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        void threadSession.urlElicitations
+          .dispatch({
+            scopeKey,
+            serverName: elicitation.serverName,
+            url: elicitation.url,
+            buildDecline: () => ({ action: "decline" }),
+            classifyResponse: (result) => result.action,
+            requestPrompt: () =>
+              new Promise<ElicitationResult>((resolveLeader, rejectLeader) => {
+                if (attachment.closing || threadSession.closing) {
+                  resolveLeader({ action: "cancel" });
+
+                  return;
+                }
+
+                const requestId = nextInteractiveRequestId();
+
+                const settleLeader = (
+                  result: ElicitationResult | Error,
+                ): void => {
+                  if (result instanceof Error) {
+                    rejectLeader(result);
+                  } else {
+                    resolveLeader(result);
+                  }
+                };
+
+                waiterState.cancelLeader = () => {
+                  if (
+                    threadSession.pendingInteractiveRequests.delete(requestId)
+                  ) {
+                    resolveLeader({ action: "cancel" });
+                  }
+                };
+
+                threadSession.pendingInteractiveRequests.set(requestId, {
+                  kind: "mcp_elicitation",
+                  cancel: () => settleLeader({ action: "cancel" }),
+                  answer: (response) => {
+                    const outcome = mcpElicitationOutcome(
+                      elicitation,
+                      response,
+                    );
+
+                    if (outcome.kind === "answered") {
+                      settleLeader(outcome.result);
+
+                      return;
+                    }
+
+                    sendThreadDeltas(threadId, [
+                      { kind: "provider.warning", summary: outcome.warning },
+                    ]);
+                    settleLeader(
+                      outcome.cancel
+                        ? { action: "cancel" }
+                        : new Error(outcome.errorMessage),
+                    );
+                  },
+                });
+                send({
+                  jsonrpc: "2.0",
+                  id: requestId,
+                  method: BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+                  params: {
+                    threadId,
+                    providerThreadId:
+                      threadSession.attachment.providerThreadId ?? threadId,
+                    turnId: null,
+                    payload: {
+                      kind: CLAUDE_MCP_ELICITATION_KIND,
+                      title: mcpElicitationTitle(elicitation.message),
+                      data: elicitation,
+                    },
+                  },
+                });
+              }),
+          })
+          .then((result) => {
+            signal.removeEventListener("abort", onAbort);
+
+            if (callerSettled) return;
+            decrementWaiter();
+            resolve(result);
+          })
+          .catch((error: unknown) => {
+            signal.removeEventListener("abort", onAbort);
+
+            if (callerSettled) return;
+            decrementWaiter();
+            reject(error);
+          });
+
+        return;
+      }
 
       const requestId = nextInteractiveRequestId();
 

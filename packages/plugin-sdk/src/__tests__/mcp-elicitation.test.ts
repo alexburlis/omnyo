@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildMcpElicitationResult,
   normalizeMcpElicitation,
@@ -7,6 +7,10 @@ import {
   validateMcpFormContent,
   type McpElicitationRequest,
 } from "../internal/mcp-elicitation.js";
+import {
+  canonicalMcpUrlElicitationKey,
+  createMcpUrlElicitationCoordinator,
+} from "../internal/mcp-elicitation-coordinator.js";
 
 const schema = {
   type: "object",
@@ -184,12 +188,12 @@ describe("MCP form normalization and validation", () => {
       properties: { value: { type: "string", format } },
     });
 
-    expect(
-      validateMcpFormContent(formatted, { value: accepted }).success,
-    ).toBe(true);
-    expect(
-      validateMcpFormContent(formatted, { value: rejected }).success,
-    ).toBe(false);
+    expect(validateMcpFormContent(formatted, { value: accepted }).success).toBe(
+      true,
+    );
+    expect(validateMcpFormContent(formatted, { value: rejected }).success).toBe(
+      false,
+    );
   });
 
   it("counts Unicode characters rather than UTF-16 units", () => {
@@ -246,10 +250,8 @@ describe("MCP form normalization and validation", () => {
       }),
     ).toThrow(/__proto__/);
     expect(
-      validateMcpFormContent(
-        [],
-        Object.fromEntries([["__proto__", "value"]]),
-      ).success,
+      validateMcpFormContent([], Object.fromEntries([["__proto__", "value"]]))
+        .success,
     ).toBe(false);
   });
 
@@ -399,5 +401,238 @@ describe("general elicitation modes", () => {
     expect(buildMcpElicitationResult(result, { action: "cancel" })).toEqual({
       action: "cancel",
     });
+  });
+});
+
+describe("MCP URL elicitation coordinator", () => {
+  type TestResponse = { action: "accept" | "decline" | "cancel" };
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+
+    return { promise, resolve, reject };
+  }
+
+  it("canonicalizes URLs without fragments per scope and server", () => {
+    expect(
+      canonicalMcpUrlElicitationKey({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "HTTPS://ChatGPT.com/apps/gameslike/app_1#step-1",
+      }),
+    ).toBe(
+      canonicalMcpUrlElicitationKey({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/app_1#step-2",
+      }),
+    );
+
+    expect(
+      canonicalMcpUrlElicitationKey({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/app_1",
+      }),
+    ).not.toBe(
+      canonicalMcpUrlElicitationKey({
+        scopeKey: "turn:1",
+        serverName: "other_server",
+        url: "https://chatgpt.com/apps/gameslike/app_1",
+      }),
+    );
+  });
+
+  it("coalesces concurrent identical URL prompts into one prompt and fans out the answer", async () => {
+    const coordinator = createMcpUrlElicitationCoordinator<TestResponse>();
+    const pending = deferred<TestResponse>();
+    const requestPrompt = vi.fn(() => pending.promise);
+    const onCoalesced = vi.fn();
+
+    const p1 = coordinator.dispatch({
+      scopeKey: "turn:1",
+      serverName: "codex_apps",
+      url: "https://chatgpt.com/apps/gameslike/1#a",
+      requestPrompt,
+      buildDecline: () => ({ action: "decline" }),
+      classifyResponse: (r) => r.action,
+      onCoalesced,
+    });
+
+    const p2 = coordinator.dispatch({
+      scopeKey: "turn:1",
+      serverName: "codex_apps",
+      url: "https://chatgpt.com/apps/gameslike/1#b",
+      requestPrompt,
+      buildDecline: () => ({ action: "decline" }),
+      classifyResponse: (r) => r.action,
+      onCoalesced,
+    });
+
+    const p3 = coordinator.dispatch({
+      scopeKey: "turn:1",
+      serverName: "codex_apps",
+      url: "https://chatgpt.com/apps/gameslike/1",
+      requestPrompt,
+      buildDecline: () => ({ action: "decline" }),
+      classifyResponse: (r) => r.action,
+      onCoalesced,
+    });
+
+    expect(requestPrompt).toHaveBeenCalledTimes(1);
+    expect(onCoalesced.mock.calls).toEqual([[2], [3]]);
+
+    pending.resolve({ action: "accept" });
+    await expect(Promise.all([p1, p2, p3])).resolves.toEqual([
+      { action: "accept" },
+      { action: "accept" },
+      { action: "accept" },
+    ]);
+  });
+
+  it("short-circuits retries after decline in the same scope and resets on clearScope", async () => {
+    const coordinator = createMcpUrlElicitationCoordinator<TestResponse>();
+
+    const requestPrompt = vi
+      .fn<() => Promise<TestResponse>>()
+      .mockResolvedValueOnce({ action: "decline" })
+      .mockResolvedValueOnce({ action: "accept" });
+
+    const onShortCircuited = vi.fn();
+
+    const first = await coordinator.dispatch({
+      scopeKey: "turn:1",
+      serverName: "codex_apps",
+      url: "https://chatgpt.com/apps/gameslike/1",
+      requestPrompt,
+      buildDecline: () => ({ action: "decline" }),
+      classifyResponse: (r) => r.action,
+      onShortCircuited,
+    });
+
+    expect(first).toEqual({ action: "decline" });
+
+    const retry = await coordinator.dispatch({
+      scopeKey: "turn:1",
+      serverName: "codex_apps",
+      url: "https://chatgpt.com/apps/gameslike/1",
+      requestPrompt,
+      buildDecline: () => ({ action: "decline" }),
+      classifyResponse: (r) => r.action,
+      onShortCircuited,
+    });
+
+    expect(retry).toEqual({ action: "decline" });
+    expect(requestPrompt).toHaveBeenCalledTimes(1);
+    expect(onShortCircuited).toHaveBeenCalledWith("declined-in-scope");
+
+    await expect(
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "other_server",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+      }),
+    ).resolves.toEqual({ action: "accept" });
+    expect(requestPrompt).toHaveBeenCalledTimes(2);
+
+    coordinator.clearScope("turn:1");
+    requestPrompt.mockResolvedValueOnce({ action: "accept" });
+    await expect(
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+      }),
+    ).resolves.toEqual({ action: "accept" });
+    expect(requestPrompt).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not latch on cancel or transport errors", async () => {
+    const coordinator = createMcpUrlElicitationCoordinator<TestResponse>();
+
+    const requestPrompt = vi
+      .fn<() => Promise<TestResponse>>()
+      .mockResolvedValueOnce({ action: "cancel" })
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce({ action: "accept" });
+
+    await expect(
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+      }),
+    ).resolves.toEqual({ action: "cancel" });
+
+    await expect(
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+      }),
+    ).rejects.toThrow("transient");
+
+    await expect(
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+      }),
+    ).resolves.toEqual({ action: "accept" });
+    expect(requestPrompt).toHaveBeenCalledTimes(3);
+  });
+
+  it("auto-declines and latches once maxAcceptAttemptsPerScope is reached", async () => {
+    const coordinator = createMcpUrlElicitationCoordinator<TestResponse>({
+      maxAcceptAttemptsPerScope: 2,
+    });
+
+    const requestPrompt = vi.fn(async (): Promise<TestResponse> => ({
+      action: "accept",
+    }));
+
+    const onShortCircuited = vi.fn();
+
+    const run = () =>
+      coordinator.dispatch({
+        scopeKey: "turn:1",
+        serverName: "codex_apps",
+        url: "https://chatgpt.com/apps/gameslike/1",
+        requestPrompt,
+        buildDecline: () => ({ action: "decline" }),
+        classifyResponse: (r) => r.action,
+        onShortCircuited,
+      });
+
+    expect(await run()).toEqual({ action: "accept" });
+    expect(await run()).toEqual({ action: "accept" });
+    expect(await run()).toEqual({ action: "decline" });
+    expect(await run()).toEqual({ action: "decline" });
+    expect(requestPrompt).toHaveBeenCalledTimes(2);
+    expect(onShortCircuited.mock.calls).toEqual([
+      ["accept-limit-reached"],
+      ["declined-in-scope"],
+    ]);
   });
 });

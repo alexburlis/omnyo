@@ -576,6 +576,18 @@ async function runScriptFileTurn(threadId) {
       continue;
     }
 
+    if (entry.kind === "requestBatch") {
+      await Promise.all(
+        entry.requests.map((request) =>
+          requestFromClient(
+            request.method,
+            withThreadId(request.params ?? {}, threadId),
+          ),
+        ),
+      );
+      continue;
+    }
+
     if (entry.method === "turn/started") {
       openTurnIdsByThreadId.set(threadId, params.turn.id);
     }

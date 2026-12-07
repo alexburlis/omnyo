@@ -384,7 +384,7 @@ describe("threadDetailPromptSubmission", () => {
     }
   });
 
-  it("offers a stop-free queue mode while a stop is in flight, and keeps pending interactions blocked", () => {
+  it("offers a stop-free queue mode while a stop is in flight, and preserves stop on active pending interactions", () => {
     const onStop = () => undefined;
     expect(
       buildFollowUpSubmitMode({
@@ -395,14 +395,34 @@ describe("threadDetailPromptSubmission", () => {
         runtimeDisplayStatus: "starting",
       }),
     ).toEqual({ kind: "queue-while-stopping" });
-    expect(
-      buildFollowUpSubmitMode({
-        hasPendingInteraction: true,
-        isDefaultExecutionOptionsLoading: false,
-        isStopRequested: false,
-        onStop,
-        runtimeDisplayStatus: "starting",
-      }),
-    ).toEqual({ kind: "blocked", reason: "pending-interaction" });
+
+    for (const runtimeDisplayStatus of [
+      "active",
+      "provisioning",
+      "starting",
+      "waiting-for-host",
+    ] as const) {
+      expect(
+        buildFollowUpSubmitMode({
+          hasPendingInteraction: true,
+          isDefaultExecutionOptionsLoading: false,
+          isStopRequested: false,
+          onStop,
+          runtimeDisplayStatus,
+        }),
+      ).toEqual({ kind: "blocked", reason: "pending-interaction", onStop });
+    }
+
+    for (const runtimeDisplayStatus of ["idle", "error"] as const) {
+      expect(
+        buildFollowUpSubmitMode({
+          hasPendingInteraction: true,
+          isDefaultExecutionOptionsLoading: false,
+          isStopRequested: false,
+          onStop,
+          runtimeDisplayStatus,
+        }),
+      ).toEqual({ kind: "blocked", reason: "pending-interaction" });
+    }
   });
 });

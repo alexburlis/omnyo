@@ -2,7 +2,14 @@ import {
   PendingInteractionShell,
   type PendingInteractionSourceThread,
 } from "@/components/thread/pending-interactions/PendingInteractionShell";
-import { Activity, useCallback, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   useMutation,
@@ -42,6 +49,9 @@ interface PluginPendingInteractionComposerProps {
   origin: "plugin" | "provider";
   sourceThread?: PendingInteractionSourceThread;
   collapsedByDefault: boolean;
+  status?: ReactNode;
+  headerBadge?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 export function PluginPendingInteractionComposer({
@@ -50,6 +60,9 @@ export function PluginPendingInteractionComposer({
   origin,
   sourceThread,
   collapsedByDefault,
+  status,
+  headerBadge,
+  headerActions,
 }: PluginPendingInteractionComposerProps) {
   const queryClient = useQueryClient();
   const { pendingInteractions } = usePluginSlots();
@@ -202,6 +215,9 @@ export function PluginPendingInteractionComposer({
       expandedByDefault={!collapsedByDefault}
       errorMessage={error}
       sourceThread={sourceThread}
+      status={status}
+      headerBadge={headerBadge}
+      headerActions={headerActions}
       testId="plugin-interaction-shell"
     >
       {() => (

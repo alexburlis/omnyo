@@ -11,7 +11,11 @@ import {
   type ChimeNotification,
   type EventKind,
 } from "./domain";
-import { classifyIdleEvent, classifyPendingInteraction } from "./classify";
+import {
+  classifyIdleEvent,
+  classifyPendingInteraction,
+  interactionPromptSignature,
+} from "./classify";
 import { ClientPresence } from "./client-presence";
 import { isServerPlaybackAvailable, playServerSound, readSoundAsset } from "./server-audio";
 import { StormBuffer } from "./storm-buffer";
@@ -39,6 +43,7 @@ interface ThreadState {
   completion: CompletionState;
   interactionScan: InteractionScanState;
   seenInteractions: Set<string>;
+  activePromptSignatures: Map<string, Set<string>>;
   lastPublishedTurnSeq: number | undefined;
 }
 
@@ -107,11 +112,30 @@ export default async function plugin(api: PluginApi) {
       completion: { kind: "idle" },
       interactionScan: { kind: "idle" },
       seenInteractions: new Set<string>(),
+      activePromptSignatures: new Map<string, Set<string>>(),
       lastPublishedTurnSeq: undefined,
     };
     threadStates.set(threadId, initial);
 
     return initial;
+  }
+
+  function recordActivePromptSignature(
+    threadState: ThreadState,
+    signature: string,
+    interactionId: string,
+  ): boolean {
+    const existingIds = threadState.activePromptSignatures.get(signature);
+
+    if (existingIds) {
+      existingIds.add(interactionId);
+
+      return false;
+    }
+
+    threadState.activePromptSignatures.set(signature, new Set([interactionId]));
+
+    return true;
   }
 
   function isDisposed(): boolean {
@@ -341,6 +365,7 @@ export default async function plugin(api: PluginApi) {
 
         const previouslySeen = new Set(threadState.seenInteractions);
         const pendingIds = new Set<string>();
+        const pendingSignatures = new Map<string, Set<string>>();
 
         for (const interaction of interactions) {
           const kind = classifyPendingInteraction(interaction);
@@ -348,12 +373,19 @@ export default async function plugin(api: PluginApi) {
           if (!kind) continue;
 
           pendingIds.add(interaction.id);
+          const signature = interactionPromptSignature(kind, interaction);
+          const signatureIds = pendingSignatures.get(signature) ?? new Set<string>();
+          signatureIds.add(interaction.id);
+          pendingSignatures.set(signature, signatureIds);
 
           if (!previouslySeen.has(interaction.id) && !threadState.seenInteractions.has(interaction.id)) {
             threadState.seenInteractions.add(interaction.id);
-            await publishChimeNotification(kind, thread, interaction.id, undefined, generation);
 
-            if (!isThreadGenerationCurrent(threadId, generation)) return;
+            if (recordActivePromptSignature(threadState, signature, interaction.id)) {
+              await publishChimeNotification(kind, thread, interaction.id, undefined, generation);
+
+              if (!isThreadGenerationCurrent(threadId, generation)) return;
+            }
           }
         }
 
@@ -382,6 +414,28 @@ export default async function plugin(api: PluginApi) {
           if (!previouslySeen.has(id)) pendingIds.add(id);
         }
         threadState.seenInteractions = pendingIds;
+
+        const nextActiveSignatures = new Map<string, Set<string>>();
+
+        for (const [signature, ids] of threadState.activePromptSignatures) {
+          const retainedIds = new Set<string>();
+
+          for (const id of ids) {
+            if (pendingIds.has(id)) retainedIds.add(id);
+          }
+
+          if (retainedIds.size > 0) nextActiveSignatures.set(signature, retainedIds);
+        }
+
+        for (const [signature, ids] of pendingSignatures) {
+          const merged = nextActiveSignatures.get(signature) ?? new Set<string>();
+
+          for (const id of ids) merged.add(id);
+
+          nextActiveSignatures.set(signature, merged);
+        }
+
+        threadState.activePromptSignatures = nextActiveSignatures;
 
         if (!hasQueuedInteractionRescan(threadId)) return;
       }
@@ -562,6 +616,7 @@ export default async function plugin(api: PluginApi) {
 
     if (clearHistory) {
       threadState.seenInteractions.clear();
+      threadState.activePromptSignatures.clear();
       threadState.lastPublishedTurnSeq = undefined;
     }
 
@@ -665,6 +720,11 @@ export default async function plugin(api: PluginApi) {
     if (threadState.seenInteractions.has(interaction.id)) return;
 
     threadState.seenInteractions.add(interaction.id);
+    const signature = interactionPromptSignature(kind, interaction);
+
+    if (!recordActivePromptSignature(threadState, signature, interaction.id)) {
+      return;
+    }
 
     return publishChimeNotification(
       kind,

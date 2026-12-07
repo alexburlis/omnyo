@@ -2453,6 +2453,13 @@ export function ThreadDetailPromptArea({
   const pendingInteractionNode = useMemo(() => {
     if (!showsPendingInteraction) return null;
 
+    const canStopActiveTurn =
+      shouldQueueFollowUpMessage(runtimeDisplayStatus) || isStopRequested;
+
+    const stopInteractionHandler = canStopActiveTurn
+      ? handleStopThread
+      : undefined;
+
     if (hostedDecisionKey !== null) {
       const otherBlockingInteractions = blockingPendingInteractions.filter(
         (interaction) => interaction.id !== hostedInteractionId,
@@ -2467,6 +2474,8 @@ export function ThreadDetailPromptArea({
             providerName={providerName}
             askedAt={hostedDecisionAskedAt}
             onAnswer={expandDecision}
+            onStop={stopInteractionHandler}
+            stopPending={isStopRequested}
           />
           {otherBlockingInteractions.length > 0 ? (
             <ThreadPendingInteractionBanners
@@ -2484,6 +2493,8 @@ export function ThreadDetailPromptArea({
           interactions={blockingPendingInteractions}
           threadId={thread.id}
           providerName={providerName}
+          onStop={stopInteractionHandler}
+          stopPending={isStopRequested}
         />
         {hasRequiredNativeQuestion ? (
           <NativeThreadAttention
@@ -2493,6 +2504,12 @@ export function ThreadDetailPromptArea({
                 ? providerName
                 : undefined
             }
+            onStop={
+              blockingPendingInteractions.length === 0
+                ? stopInteractionHandler
+                : undefined
+            }
+            stopPending={isStopRequested}
           />
         ) : null}
       </>
@@ -2500,12 +2517,15 @@ export function ThreadDetailPromptArea({
   }, [
     blockingPendingInteractions,
     expandDecision,
+    handleStopThread,
     hasRequiredNativeQuestion,
     hostedDecisionAskedAt,
     hostedDecisionKey,
     hostedDecisionPrompt,
     hostedInteractionId,
+    isStopRequested,
     providerName,
+    runtimeDisplayStatus,
     showsPendingInteraction,
     thread.id,
   ]);

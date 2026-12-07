@@ -342,7 +342,11 @@ function FollowUpPromptBoxWithComposer({
     submitMode.kind === "blocked" && submitMode.reason === "unavailable";
 
   const onStopRuntime =
-    submitMode.kind === "queue" ? submitMode.onStop : undefined;
+    submitMode.kind === "queue" ||
+    (submitMode.kind === "blocked" &&
+      submitMode.reason === "pending-interaction")
+      ? submitMode.onStop
+      : undefined;
 
   const canStopRuntime = onStopRuntime !== undefined;
   const attachmentCount = attachments.items?.length ?? 0;

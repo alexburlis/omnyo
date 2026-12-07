@@ -1782,4 +1782,82 @@ describe("work of chats a chat launched or parents", () => {
       ]);
     });
   });
+
+  it("populates real interaction labels in requiredInput for pending plugin elicitations, approvals, and questions", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness, {
+        thread: { status: "active" },
+      });
+
+      createPendingInteraction(harness.db, {
+        threadId: thread.id,
+        turnId: "turn-1",
+        providerId: "codex",
+        providerThreadId: "provider-1",
+        providerRequestId: "req-mcp",
+        payload: JSON.stringify({
+          kind: "provider-codex/mcp-elicitation",
+          title: "Authenticate with GamesLike",
+          data: {
+            kind: "url",
+            serverName: "gameslike",
+            message: "Authenticate with GamesLike",
+            url: "https://auth.example.com/oauth",
+            elicitationId: "eli_1",
+          },
+        }),
+      });
+
+      createPendingInteraction(harness.db, {
+        threadId: thread.id,
+        turnId: "turn-1",
+        providerId: "codex",
+        providerThreadId: "provider-1",
+        providerRequestId: "req-cmd",
+        payload: JSON.stringify(
+          createCommandApprovalPayload({
+            itemId: "cmd-1",
+            command: "pnpm test\necho done",
+            cwd: "/tmp/project",
+          }),
+        ),
+      });
+
+      createPendingInteraction(harness.db, {
+        threadId: thread.id,
+        turnId: "turn-1",
+        providerId: "claude-code",
+        providerThreadId: "provider-2",
+        providerRequestId: "req-q",
+        payload: JSON.stringify({
+          kind: "user_question",
+          questions: [
+            {
+              id: "env",
+              prompt: "Which environment should I use?\nExtra context",
+              multiSelect: false,
+              allowFreeText: true,
+            },
+          ],
+        }),
+      });
+
+      const summary = await read(harness, thread.id);
+      expect(summary.primary.label).toBe("needs-you");
+      expect(summary.requiredInput).toEqual([
+        expect.objectContaining({
+          label: "Authenticate with GamesLike",
+          kind: "permission",
+        }),
+        expect.objectContaining({
+          label: "Approve command: pnpm test",
+          kind: "permission",
+        }),
+        expect.objectContaining({
+          label: "Which environment should I use?",
+          kind: "question",
+        }),
+      ]);
+    });
+  });
 });

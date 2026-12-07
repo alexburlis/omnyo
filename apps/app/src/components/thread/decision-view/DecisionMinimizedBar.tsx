@@ -1,6 +1,9 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { ThreadWaitingStatus } from "./ThreadWaitingStatus";
+import {
+  PendingInteractionStopButton,
+  ThreadWaitingStatus,
+} from "./ThreadWaitingStatus";
 
 export const DECISION_MINIBAR_ANSWER_SELECTOR =
   "[data-decision-minibar-answer]";
@@ -32,12 +35,16 @@ export function DecisionMinimizedBar({
   providerName,
   askedAt,
   onAnswer,
+  onStop,
+  stopPending = false,
 }: {
   threadId: string;
   prompt: string;
   providerName: string;
   askedAt: number;
   onAnswer: () => void;
+  onStop?: () => void;
+  stopPending?: boolean;
 }) {
   return (
     <section
@@ -60,6 +67,12 @@ export function DecisionMinimizedBar({
         since={askedAt}
         className="shrink-0 text-subtle-foreground max-sm:hidden"
       />
+      {onStop !== undefined ? (
+        <PendingInteractionStopButton
+          onStop={onStop}
+          stopPending={stopPending}
+        />
+      ) : null}
       <Button
         type="button"
         data-decision-minibar-answer=""
