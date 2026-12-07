@@ -5,9 +5,9 @@ import { readStored, removeStored, writeStored } from "./storage.ts";
 export const INBOX_SECTION_KEYS = [
   "need",
   "failed",
-  "run",
   "finished",
   "ready",
+  "run",
   "waiting",
   "shelf",
 ] as const;
