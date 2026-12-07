@@ -939,4 +939,45 @@ describe("compact app shell", () => {
     ).toBeNull();
     expect(document.querySelector("[data-app-footer]")).toBeNull();
   });
+
+  it("keeps live, usage, and sidebar-region cards inside the single bottom rail instead of an extra sidebar strip", () => {
+    vi.useFakeTimers();
+    registerFooterPlugins();
+    setPluginSlotRegistrations(
+      "chat-topics",
+      makePluginRegistrationSet({
+        sidebarFooterCards: [
+          {
+            id: "live",
+            component: ({ experimental_placement }) => (
+              <span>{`Live in ${experimental_placement ?? "unknown"}`}</span>
+            ),
+          },
+          {
+            id: "tag-filter",
+            component: ({ experimental_placement }) => (
+              <span>{`Tasks in ${experimental_placement ?? "unknown"}`}</span>
+            ),
+          },
+        ],
+      }),
+    );
+    renderShell({ compact: true });
+
+    const drawer = openCompactDrawer();
+    const bottomRail = within(drawer).getByTestId("sidebar-bottom-rail");
+    const sidebarBody = within(drawer).getByTestId("app-sidebar-body");
+
+    expect(within(bottomRail).getByText("Usage in footer")).toBeDefined();
+    expect(within(bottomRail).getByText("Live in footer")).toBeDefined();
+    expect(within(bottomRail).getByText("Tasks in footer")).toBeDefined();
+    expect(
+      within(bottomRail)
+        .getByText("Tasks in footer")
+        .closest('[data-footer-region="sidebar"]'),
+    ).not.toBeNull();
+    expect(within(sidebarBody).queryByText(/^Usage in /)).toBeNull();
+    expect(within(sidebarBody).queryByText(/^Live in /)).toBeNull();
+    expect(within(sidebarBody).queryByText(/^Tasks in /)).toBeNull();
+  });
 });
