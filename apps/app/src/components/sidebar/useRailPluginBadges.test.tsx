@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useContext } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useContext, useSyncExternalStore } from "react";
 import { afterEach, expect, it } from "vitest";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import {
@@ -74,4 +74,46 @@ it("reads a destination panel under its plugin owner once and settles fresh equa
   expect(calls).toBeLessThan(6);
   rerender(<Harness enabled={false} />);
   await waitFor(() => expect(screen.getByText("none")).toBeTruthy());
+});
+
+it("keeps a badge subscribed when its panel registration stays the same", () => {
+  const store = new EventTarget();
+  let count = 1;
+
+  function subscribe(listener: () => void) {
+    store.addEventListener("change", listener);
+
+    return () => store.removeEventListener("change", listener);
+  }
+
+  function useStoreBadge() {
+    const snapshot = useSyncExternalStore(subscribe, () => count);
+
+    return { label: String(snapshot) };
+  }
+
+  setPluginSlotRegistrations(
+    "tool",
+    makePluginRegistrationSet({
+      navPanels: [
+        {
+          id: "page",
+          title: "Tool",
+          path: "page",
+          icon: "Wrench",
+          component: () => null,
+          experimental_useBadge: useStoreBadge,
+        },
+      ],
+    }),
+  );
+  render(<Harness enabled />);
+  expect(screen.getByText("1")).toBeTruthy();
+
+  act(() => {
+    count = 2;
+    store.dispatchEvent(new Event("change"));
+  });
+
+  expect(screen.getByText("2")).toBeTruthy();
 });

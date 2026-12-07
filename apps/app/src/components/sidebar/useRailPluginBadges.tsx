@@ -26,6 +26,8 @@ function BadgeObserver({
   panel: PluginNavPanelSlot;
   onChange: Change;
 }) {
+  "use no memo";
+
   const raw = panel.experimental_useBadge?.();
   const count = raw?.count;
   const tone = raw?.tone;
