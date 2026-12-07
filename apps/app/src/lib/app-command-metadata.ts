@@ -139,7 +139,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "windowTab.new",
         "New tab",
-        "Open the current place in a new title bar tab.",
+        "Open New chat in a new title bar tab.",
       ),
       command(
         "windowTab.close",

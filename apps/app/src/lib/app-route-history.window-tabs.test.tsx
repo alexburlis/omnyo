@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import {
   registerAppRouteTabResolver,
   resetAppRouteHistoryForTest,
+  setCurrentAppRouteHistoryTabId,
   useRouteStateHistoryNavigation,
 } from "./app-route-history";
 
@@ -205,6 +207,33 @@ describe("route history with window tabs", () => {
     expectNavigation(true, false);
 
     await clickAndExpectPath("Back", "/a2");
+    await clickAndExpectPath("Back", "/a1");
+    expectNavigation(false, true);
+  });
+
+  it("updates per-tab back/forward availability when re-tagging a same-URL tab without pushing entries", async () => {
+    render(
+      <MemoryRouter initialEntries={["/a1"]}>
+        <TabbedHistoryHarness />
+      </MemoryRouter>,
+    );
+
+    await clickAndExpectPath("/a2", "/a2");
+    expectNavigation(true, false);
+
+    tabs.active = "b";
+    act(() => {
+      setCurrentAppRouteHistoryTabId("b");
+    });
+    expectNavigation(false, false);
+    expect(screen.getByTestId("path").textContent).toBe("/a2");
+
+    tabs.active = "a";
+    act(() => {
+      setCurrentAppRouteHistoryTabId("a");
+    });
+    expectNavigation(true, false);
+
     await clickAndExpectPath("Back", "/a1");
     expectNavigation(false, true);
   });
