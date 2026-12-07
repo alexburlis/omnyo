@@ -55,6 +55,11 @@ describe("scrubErrorReportEvent", () => {
     const source = "standalone-plugins/local-voice/server.ts";
     const bundle = `plugins/cache/builtin/identity_v1_${"a".repeat(64)}/dist/server.js`;
 
+    const packagedBundle = "builtin-plugins/local-voice/dist/server.js";
+    const stagingId = "12345678-1234-4234-8234-123456789abc";
+    const stagedBundle = `plugins/cache/builtin/${stagingId}/dist/server.js`;
+    const unrelated = "builtin-plugins/private-plugin/dist/server.js";
+
     const event = createErrorEvent({
       contexts: {
         diagnostic: {
@@ -72,7 +77,13 @@ describe("scrubErrorReportEvent", () => {
             type: "Error",
             value: "private-message",
             stacktrace: {
-              frames: [source, bundle, "private-script.js"].map((path) => ({
+              frames: [
+                source,
+                bundle,
+                packagedBundle,
+                stagedBundle,
+                unrelated,
+              ].map((path) => ({
                 filename: `${homeDir}/${path}?private-query`,
                 function: "private-function",
                 lineno: 42,
@@ -94,14 +105,17 @@ describe("scrubErrorReportEvent", () => {
     expect(scrubbed.exception?.values?.[0]).toMatchObject({
       value: "Voice transcription failed: audio_decode_failed",
       stacktrace: {
-        frames: [source, bundle].map((path) => ({
-          filename: `app:///${path}`,
-          lineno: 42,
-        })),
+        frames: [source, bundle, packagedBundle, packagedBundle].map(
+          (path) => ({
+            filename: `app:///${path}`,
+            lineno: 42,
+          }),
+        ),
       },
     });
     expect(JSON.stringify(scrubbed)).not.toContain("private-");
     expect(JSON.stringify(scrubbed)).not.toContain(homeDir);
+    expect(JSON.stringify(scrubbed)).not.toContain(stagingId);
   });
 
   it("allows only diagnostic fields and owned source locations", () => {

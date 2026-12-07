@@ -2745,6 +2745,8 @@ and recovery instructions. Other HTTP 409 failures remain reportable.
 Safe fixed summaries identify the failed operation. Coordinator transcription
 reports distinguish Dictation by Paraspeech from other voice providers and
 retain its allowlisted failure code and recognized server frames when available.
+A disconnected Mac reports `host_unavailable` separately from audio decode
+failures. Staged bundles use the packaged frame path without the staging UUID.
 Web failure context records
 request/body phase, import classification, preflight result and observed online
 state without sending request URLs or browser content. Timeline projection

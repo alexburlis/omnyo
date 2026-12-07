@@ -845,6 +845,19 @@ function readPluginOverlayContext(value: unknown) {
   };
 }
 
+function ownedLocalVoiceSource(source: string): string | undefined {
+  if (source.length > 1_024) return undefined;
+  const path = source.replaceAll("\\", "/").split(/[?#]/, 1)[0] ?? "";
+
+  const match = path.match(
+    /(?:^|\/)(?:(standalone-plugins\/local-voice\/(?:server\.ts|dist\/server\.js)|builtin-plugins\/local-voice\/dist\/server\.js|plugins\/cache\/builtin\/identity_v1_[a-f0-9]{64}\/dist\/server\.js|plugins\/runtime\/server\/7bc46bf5b13670cef58d9412dae6b06c2098204257a4c962f92d0bae7b53bc4a\/[a-f0-9]{64}\/server\.cjs)|plugins\/cache\/builtin\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/dist\/server\.js)$/u,
+  );
+
+  if (match === null) return undefined;
+
+  return match[1] ?? "builtin-plugins/local-voice/dist/server.js";
+}
+
 function scrubFrame(
   frame: StackFrame,
   overlayAsset: { path: string; origin: string | undefined } | undefined,
@@ -857,15 +870,9 @@ function scrubFrame(
       ? source.split(/[?#]/, 1)[0]
       : undefined;
 
-  const localVoiceSource =
-    localVoice && source.length <= 1_024
-      ? source
-          .replaceAll("\\", "/")
-          .split(/[?#]/, 1)[0]
-          ?.match(
-            /(?:^|\/)(standalone-plugins\/local-voice\/(?:server\.ts|dist\/server\.js)|plugins\/cache\/builtin\/(?:identity_v1_[a-f0-9]{64}|[a-f0-9]{36})\/dist\/server\.js|plugins\/runtime\/server\/7bc46bf5b13670cef58d9412dae6b06c2098204257a4c962f92d0bae7b53bc4a\/[a-f0-9]{64}\/server\.cjs)$/u,
-          )?.[1]
-      : undefined;
+  const localVoiceSource = localVoice
+    ? ownedLocalVoiceSource(source)
+    : undefined;
 
   const filename =
     overlayAsset !== undefined &&

@@ -1,7 +1,7 @@
 import { type PluginApi, type PluginAiTranscribeOptions } from "@omnyo/plugin-sdk";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type z } from "zod";
+import { z } from "zod";
 import {
   hostContract,
   rpcContract,
@@ -55,6 +55,11 @@ type DictationService = Parameters<PluginApi["experimental_aiServices"]["registe
 const stoppedEngine: EngineStatus = { loaded: false, busy: false, pid: null, dictionaryCount: 0 };
 
 class Unavailable extends Error {}
+
+const hostUnavailableError = z.object({
+  status: z.literal(502),
+  body: z.object({ code: z.literal("host_unavailable") }),
+});
 
 class TranscriptionError extends Error {
   constructor(
@@ -433,13 +438,15 @@ export default async function plugin(api: PluginApi) {
       }
 
       reason = result.ok ? "empty_transcript" : result.reason;
-    } catch {
+    } catch (error) {
       if (cancelled.aborted) {
         record("cancelled", "done", started, timing, "user");
         cancelled.throwIfAborted();
       }
 
-      reason = signal.aborted ? "timeout" : "local_failure";
+      if (signal.aborted) reason = "timeout";
+      else if (hostUnavailableError.safeParse(error).success) reason = "host_unavailable";
+      else reason = "local_failure";
     }
 
     record("local", "error", started, timing, reason);
@@ -448,6 +455,12 @@ export default async function plugin(api: PluginApi) {
       throw new TranscriptionError(
         reason,
         "Dictation by Paraspeech returned no text for this recording.",
+      );
+
+    if (reason === "host_unavailable")
+      throw new TranscriptionError(
+        reason,
+        "Dictation by Paraspeech can't reach this Mac right now.",
       );
 
     if (reason === "timeout")
