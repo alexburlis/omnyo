@@ -49,7 +49,11 @@ import {
 import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
 import { PaneHeaderMenuItems } from "./PaneHeaderContextMenu";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
-import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
+import {
+  useAppCommandHandler,
+  useAppCommandShortcut,
+} from "@/components/commands/AppCommandProvider";
+import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import { useSidebarRename } from "@/components/sidebar/SidebarInlineRename";
 import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
 import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
@@ -62,6 +66,7 @@ import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/Thread
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { dimInactiveSplitsAtom } from "@/lib/split-layout/atoms";
@@ -363,13 +368,13 @@ export function ThreadDetailHeader({
       {isCompactViewport ? null : <ThreadProjectGlyph threadId={threadId} />}
       {threadHeaderContextMenu}
       {isCompactViewport ? null : <ThreadShelvedBadge threadId={threadId} />}
-      {isCompactViewport ? menu : null}
     </>
   );
 
   const actions = (
     <>
       {workflowActions}
+      {isCompactViewport ? menu : null}
       <SharePopover
         threadId={threadId}
         threadTitle={threadTitle}
@@ -396,6 +401,10 @@ export function ThreadDetailHeader({
             <Icon name="CloseThreadPane" />
           </Button>
         ) : null}
+        <ThreadArchiveHeaderButton
+          threadId={threadId}
+          compact={isCompactViewport}
+        />
         {showRightPanelToggle ? (
           <WindowRightPanelToggle
             isOpen={isSecondaryPanelOpen}
@@ -661,8 +670,7 @@ function ThreadHeaderCheckout({
           onSelect={() => {
             void copyToClipboardWithToast(copyValue, {
               successMessage: checkout.copySuccessMessage ?? "Value copied",
-              errorMessage:
-                checkout.copyErrorMessage ?? "Failed to copy value",
+              errorMessage: checkout.copyErrorMessage ?? "Failed to copy value",
             });
           }}
         >
@@ -671,5 +679,67 @@ function ThreadHeaderCheckout({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+function ThreadArchiveHeaderButton({
+  threadId,
+  compact,
+}: {
+  threadId: string;
+  compact: boolean;
+}) {
+  const { data: thread } = useThread(threadId);
+  const { requestArchive, unarchiveThread } = useThreadActions();
+  const shortcut = useAppCommandShortcut("thread.archive");
+
+  if (!thread || thread.deletedAt != null) return null;
+
+  const isArchived = getThreadLifecycle(thread) === "archived";
+  const label = isArchived ? "Unarchive chat" : "Archive chat";
+
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      data-thread-archive-button=""
+      className={cn(
+        "rounded-md p-0",
+        HEADER_ICON_BUTTON_CLASS,
+        CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+      )}
+      aria-label={label}
+      aria-keyshortcuts={!isArchived ? shortcut?.ariaKeyshortcuts : undefined}
+      onClick={(event) => {
+        event.stopPropagation();
+
+        if (isArchived) {
+          unarchiveThread(thread);
+        } else {
+          requestArchive(thread);
+        }
+      }}
+    >
+      <Icon
+        name={isArchived ? "ArchiveRestore" : "Archive"}
+        className={COARSE_POINTER_ICON_SIZE_CLASS}
+        aria-hidden="true"
+      />
+    </Button>
+  );
+
+  if (compact) return button;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent className="flex items-center gap-1.5">
+        <span>{label}</span>
+        {!isArchived && shortcut ? (
+          <AppCommandShortcutPill shortcut={shortcut} />
+        ) : null}
+      </TooltipContent>
+    </Tooltip>
   );
 }

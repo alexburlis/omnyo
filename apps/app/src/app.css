@@ -4,6 +4,12 @@
   --color-timeline-meta: var(--timeline-meta);
   --color-timeline-figure: var(--timeline-figure);
   --color-timeline-rail: var(--timeline-rail);
+  --animate-glance-text-in: glance-text-in var(--motion-duration-base)
+    var(--motion-ease-out);
+  --animate-glance-sweep: glance-sweep calc(var(--motion-duration-slow) * 4)
+    var(--motion-ease-smooth) infinite;
+  --animate-glance-attention: glance-attention
+    calc(var(--motion-duration-slow) * 3) var(--motion-ease-out);
 }
 
 :root,
@@ -98,7 +104,7 @@
   }
 
   html[data-native-platform="ios"] {
-    --omnyo-ios-bottom-trim: 14px;
+    --omnyo-ios-bottom-trim: 22px;
   }
 
   body {
@@ -109,7 +115,7 @@
     --omnyo-effective-safe-bottom: var(--omnyo-raw-safe-bottom);
     --omnyo-compact-composer-pb: max(
       0px,
-      calc(0.5rem - var(--omnyo-effective-safe-bottom))
+      calc(0.375rem - var(--omnyo-effective-safe-bottom))
     );
   }
 
@@ -117,7 +123,7 @@
     --omnyo-effective-safe-bottom: min(
       var(--omnyo-raw-safe-bottom),
       max(
-        20px,
+        12px,
         calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
       )
     );
@@ -126,14 +132,14 @@
   @supports (-webkit-touch-callout: none) {
     @media (max-width: 767px) {
       :root {
-        --omnyo-ios-bottom-trim: 14px;
+        --omnyo-ios-bottom-trim: 22px;
       }
 
       html:not([data-native-platform="android"]) body {
         --omnyo-effective-safe-bottom: min(
           var(--omnyo-raw-safe-bottom),
           max(
-            20px,
+            12px,
             calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
           )
         );
@@ -168,11 +174,55 @@
     padding-bottom: 0.5rem;
   }
 
-  html:not([data-desktop-platform="macos"]):not([data-native-platform="ios"])
-    * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent)
-      transparent;
+  :root {
+    --scrollbar-size: 10px;
+    --scrollbar-border: 3px;
+    --scrollbar-border-hover: 2px;
+    --scrollbar-inset: 4px;
+    --scrollbar-thumb: color-mix(in oklab, var(--foreground) 12%, transparent);
+    --scrollbar-thumb-container: color-mix(
+      in oklab,
+      var(--foreground) 24%,
+      transparent
+    );
+    --scrollbar-thumb-hover: color-mix(
+      in oklab,
+      var(--foreground) 40%,
+      transparent
+    );
+    --scrollbar-thumb-active: color-mix(
+      in oklab,
+      var(--foreground) 52%,
+      transparent
+    );
+  }
+
+  .dark {
+    --scrollbar-thumb: color-mix(in oklab, var(--foreground) 14%, transparent);
+    --scrollbar-thumb-container: color-mix(
+      in oklab,
+      var(--foreground) 28%,
+      transparent
+    );
+    --scrollbar-thumb-hover: color-mix(
+      in oklab,
+      var(--foreground) 44%,
+      transparent
+    );
+    --scrollbar-thumb-active: color-mix(
+      in oklab,
+      var(--foreground) 56%,
+      transparent
+    );
+  }
+
+  textarea,
+  [contenteditable],
+  [data-promptbox-editor-scroll],
+  [data-omnyo-glance-scroll] {
+    --scrollbar-size: 8px;
+    --scrollbar-border: 2px;
+    --scrollbar-border-hover: 1px;
   }
 
   /* The macOS bridge supplies the chosen system accent; Multicolor keeps
@@ -209,6 +259,125 @@
    * sidebar drag is active so the measured geometry matches the pointer. */
   body[data-sidebar-dragging="true"] [data-sidebar="content"] {
     overflow-anchor: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    @supports selector(::-webkit-scrollbar) {
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar {
+        width: var(--scrollbar-size);
+        height: var(--scrollbar-size);
+        background: transparent;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-track {
+        background: transparent;
+        margin: var(--scrollbar-inset);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb {
+        background-color: var(--scrollbar-thumb);
+        background-clip: padding-box;
+        border: var(--scrollbar-border) solid transparent;
+        border-radius: 9999px;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        ):hover::-webkit-scrollbar-thumb {
+        background-color: var(--scrollbar-thumb-container);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb:hover {
+        background-color: var(--scrollbar-thumb-hover);
+        border-width: var(--scrollbar-border-hover);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb:active {
+        background-color: var(--scrollbar-thumb-active);
+        border-width: var(--scrollbar-border-hover);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        *::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        *::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :is(.thread-scrollbar, [data-sidebar="content"]) {
+        scrollbar-gutter: stable;
+      }
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(*:not(.no-scrollbar):not([class*="scrollbar-width:none"])) {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb-container) transparent;
+      }
+    }
   }
 }
 
@@ -763,8 +932,11 @@
     scrollbar-width: none;
   }
 
-  .no-scrollbar::-webkit-scrollbar {
+  .no-scrollbar::-webkit-scrollbar,
+  [class*="scrollbar-width:none"]::-webkit-scrollbar {
     display: none;
+    width: 0;
+    height: 0;
   }
 
   /*
@@ -792,14 +964,42 @@
   }
 
   .persistent-scrollbar::-webkit-scrollbar-thumb {
-    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+    background-color: var(--scrollbar-thumb-container);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: padding-box;
   }
 
   .persistent-scrollbar::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
+    background-color: var(--scrollbar-thumb-hover);
+  }
+}
+
+@media (width < 48rem) {
+  [data-git-changes-tray] {
+    display: none !important;
+  }
+}
+
+@keyframes glance-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+@keyframes glance-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes glance-attention {
+  from {
+    background-color: color-mix(in oklab, var(--warning) 16%, transparent);
   }
 }
 

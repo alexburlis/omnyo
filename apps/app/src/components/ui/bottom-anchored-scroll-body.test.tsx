@@ -692,4 +692,79 @@ describe("BottomAnchoredScrollBody", () => {
       expect(viewState.write).toHaveBeenCalledExactlyOnceWith(saved);
     });
   });
+
+  it("never teleports scrollTop when an anchored leaf paragraph unmounts", () => {
+    const timeline = renderTimeline({
+      ids: ["answer"],
+      heights: new Map([["answer", 2_000]]),
+    });
+
+    const row = timeline.viewport.querySelector("[data-timeline-row-id]");
+    const paragraph = document.createElement("p");
+    row?.append(paragraph);
+    const paragraphOffset = 1_100;
+    vi.spyOn(paragraph, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(0, paragraphOffset - timeline.viewport.scrollTop, 100, 120),
+    );
+
+    timeline.userScrollTo(1_150);
+    expect(anchorApi?.isAtBottom).toBe(false);
+
+    paragraph.remove();
+    timeline.resizeRow("answer", 2_040);
+
+    expect(timeline.viewport.scrollTop).toBe(1_150);
+  });
+
+  it("ignores layout-change anchor adjustments when scrollHeight and clientHeight did not change", () => {
+    const ids = rowIds("row", 20);
+    const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+
+    const row = timeline.viewport.querySelector<HTMLElement>(
+      '[data-timeline-row-id="row-8"]',
+    );
+
+    const paragraph = document.createElement("p");
+    row?.append(paragraph);
+    vi.spyOn(paragraph, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 820 - timeline.viewport.scrollTop, 100, 40),
+    );
+
+    timeline.userScrollTo(830);
+    paragraph.remove();
+
+    const replacement = document.createElement("p");
+    row?.append(replacement);
+    vi.spyOn(replacement, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100 - timeline.viewport.scrollTop, 100, 40),
+    );
+
+    relayout();
+    expect(timeline.viewport.scrollTop).toBe(830);
+  });
+
+  it("stays detached across long momentum scrolling beyond 350ms", () => {
+    vi.useFakeTimers();
+
+    try {
+      const ids = rowIds("row", 20);
+      const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+
+      timeline.userScrollTo(1_300);
+      expect(anchorApi?.isAtBottom).toBe(false);
+
+      for (const nextTop of [1_150, 1_000, 850, 700]) {
+        vi.advanceTimersByTime(200);
+        timeline.viewport.scrollTop = nextTop;
+        timeline.deliverScrollEvent();
+      }
+
+      timeline.resizeRow("row-19", 300);
+      expect(anchorApi?.isAtBottom).toBe(false);
+      expect(timeline.viewport.scrollTop).toBe(700);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

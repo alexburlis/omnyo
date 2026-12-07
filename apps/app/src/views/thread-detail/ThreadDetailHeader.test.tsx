@@ -59,6 +59,8 @@ const mocks = vi.hoisted(() => ({
   copyToClipboardWithToast: vi.fn(async () => true),
   providers: [] as { id: string; displayName: string }[],
   renameThreadAsync: vi.fn(),
+  requestArchive: vi.fn(),
+  unarchiveThread: vi.fn(),
 }));
 
 vi.mock("@/lib/clipboard", async (importOriginal) => ({
@@ -69,6 +71,8 @@ vi.mock("@/lib/clipboard", async (importOriginal) => ({
 vi.mock("@/lib/thread-actions/thread-actions-context", () => ({
   useThreadActions: () => ({
     renameThreadAsync: mocks.renameThreadAsync,
+    requestArchive: mocks.requestArchive,
+    unarchiveThread: mocks.unarchiveThread,
   }),
 }));
 
@@ -993,7 +997,13 @@ describe("ThreadDetailHeader", () => {
           .map(
             (button) => button.textContent || button.getAttribute("aria-label"),
           ),
-      ).toEqual(["Commit", "Open in", "Thread actions", "Show right panel"]);
+      ).toEqual([
+        "Commit",
+        "Open in",
+        "Thread actions",
+        "Archive chat",
+        "Show right panel",
+      ]);
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
     });
     it("keeps the title editable in place", async () => {
@@ -1105,7 +1115,7 @@ describe("compact thread header", () => {
         .map(
           (button) => button.getAttribute("aria-label") ?? button.textContent,
         ),
-    ).toEqual(["Thread actions", "Show right panel"]);
+    ).toEqual(["Thread actions", "Archive chat", "Show right panel"]);
     expect(
       within(header).getByText("Paraspeech > Support > Daily triage"),
     ).not.toBeNull();
@@ -1283,5 +1293,65 @@ it("hides the thread visibility chip in solo workspaces and shows it in team wor
 
   const chip = document.querySelector("[data-thread-visibility-chip]");
   expect(chip).not.toBeNull();
-  expect(chip?.textContent).toContain("Shared");
+  expect(chip?.getAttribute("data-thread-visibility-state")).toBe("shared");
+  expect(chip?.textContent?.trim()).toBe("");
+});
+
+it("renders the fixed Archive chat button left of the panel toggle and archives or unarchives directly", async () => {
+  const activeThread = makeThreadResponse({ id: THREAD_ID });
+  queryHarness.queryClient.setQueryData(
+    threadQueryKey(THREAD_ID),
+    activeThread,
+  );
+  mocks.requestArchive.mockClear();
+  mocks.unarchiveThread.mockClear();
+
+  const view = render(
+    <PaneContext.Provider value={PANE_CONTEXT}>
+      <ThreadDetailHeader
+        actionsMenu={null}
+        isSecondaryPanelOpen={false}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Active chat"
+      />
+    </PaneContext.Provider>,
+  );
+
+  const archiveButton = await screen.findByRole("button", {
+    name: "Archive chat",
+  });
+
+  fireEvent.click(archiveButton);
+  expect(mocks.requestArchive).toHaveBeenCalledWith(activeThread);
+
+  const archivedThread = makeThreadResponse({
+    id: THREAD_ID,
+    archivedAt: 10,
+  });
+
+  queryHarness.queryClient.setQueryData(
+    threadQueryKey(THREAD_ID),
+    archivedThread,
+  );
+  view.rerender(
+    <TooltipProvider>
+      <PaneContext.Provider value={PANE_CONTEXT}>
+        <ThreadDetailHeader
+          actionsMenu={null}
+          isSecondaryPanelOpen={false}
+          onToggleSecondaryPanel={vi.fn()}
+          threadId={THREAD_ID}
+          threadTitle="Archived chat"
+        />
+      </PaneContext.Provider>
+    </TooltipProvider>,
+  );
+
+  const unarchiveButton = await screen.findByRole("button", {
+    name: "Unarchive chat",
+  });
+
+  fireEvent.click(unarchiveButton);
+  expect(mocks.unarchiveThread).toHaveBeenCalledWith(archivedThread);
 });

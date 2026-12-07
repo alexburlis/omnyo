@@ -4401,7 +4401,7 @@ export function PromptBoxInternal({
                 className={cn(
                   "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
                   !showCompactLayout &&
-                    "max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1.5 max-md:pt-0",
+                    "max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0",
                   showCompactLayout && "flex-nowrap gap-0 p-0 pr-2",
                   showCompactLayout &&
                     showVoiceActionGroup &&

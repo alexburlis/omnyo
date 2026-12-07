@@ -2891,7 +2891,7 @@ function ThreadDetailViewInternal(
                 size="icon"
                 className={cn(
                   triggerProps.className,
-                  "rounded-md p-0",
+                  "relative rounded-md p-0",
                   "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                   HEADER_ICON_BUTTON_CLASS,
                 )}
@@ -2905,6 +2905,16 @@ function ThreadDetailViewInternal(
                   name="MoreHorizontal"
                   className={COARSE_POINTER_ICON_SIZE_CLASS}
                 />
+                {isCompactViewport &&
+                threadGit?.status === "ready" &&
+                (threadGit.workingTree.fileCount > 0 ||
+                  (threadGit.comparison?.changes.fileCount ?? 0) > 0) ? (
+                  <span
+                    aria-hidden="true"
+                    data-thread-actions-changes-dot=""
+                    className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--timeline-accent)"
+                  />
+                ) : null}
               </Button>
             )}
             inline={buildThreadHeaderMenuItems({
@@ -2917,6 +2927,7 @@ function ThreadDetailViewInternal(
                       resolvedThreadEnvironmentHost.status === "connected",
                   }
                 : null,
+              git: threadGit?.status === "ready" ? threadGit : null,
               lineageSource: parentThreadSection,
               lineageDestinations: continuationDestinations,
               navigate,

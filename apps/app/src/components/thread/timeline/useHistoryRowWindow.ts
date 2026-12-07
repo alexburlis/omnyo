@@ -1,26 +1,17 @@
 import { useEffect, useState, type RefObject } from "react";
 
-import type { ThreadTimelineViewRow } from "@omnyo/thread-view";
-import { estimateTimelineRowIntrinsicBlockSizePx } from "./timeline-row-containment";
-
 type ObservedHeights = ReadonlyMap<string, number | null>;
 
 const HISTORY_LEADING_ROWS = 6;
 
-const HISTORY_ANCHOR_NEIGHBORS = 3;
-
 export function historyRowSpacerHeight(
-  row: ThreadTimelineViewRow,
+  rowId: string,
   index: number,
-  firstObservedIndex: number,
   heights: ObservedHeights,
 ): number | null {
   if (index < HISTORY_LEADING_ROWS) return null;
 
-  if (index < firstObservedIndex - HISTORY_ANCHOR_NEIGHBORS)
-    return estimateTimelineRowIntrinsicBlockSizePx(row) ?? 48;
-
-  return heights.get(row.id) ?? null;
+  return heights.get(rowId) ?? null;
 }
 
 export function useHistoryRowWindow(
@@ -78,7 +69,7 @@ export function useHistoryRowWindow(
           return next ?? current;
         });
       },
-      { root: list.closest(".thread-scrollbar"), rootMargin: "480px 0px" },
+      { root: list.closest(".thread-scrollbar"), rootMargin: "1200px 0px" },
     );
 
     for (const row of list.children) {

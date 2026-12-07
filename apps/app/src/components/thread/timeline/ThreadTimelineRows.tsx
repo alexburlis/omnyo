@@ -176,11 +176,6 @@ import {
   timelineRowsSignature,
 } from "@omnyo/client-core";
 import {
-  TOP_LEVEL_TIMELINE_ROW_INTRINSIC_SIZE_CLASS_NAME,
-  timelineRowContainmentStyle,
-  useArmTopLevelTimelineRowContainment,
-} from "./timeline-row-containment.js";
-import {
   isTimelineLedgerRow,
   timelineRailClassName,
   timelineRailPositions,
@@ -2591,20 +2586,16 @@ function TimelineRowItemWrapper({
   row: ThreadTimelineViewRow;
   spacing: TimelineRowsListSpacing;
 }) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const isTopLevel = spacing === "top-level";
   const stepSpacingSteps = stepRailSpacingSteps(rail.step);
-  useArmTopLevelTimelineRowContainment(wrapperRef, isTopLevel);
 
   return (
     <div
-      ref={wrapperRef}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind === "conversation" ? row.role : row.kind}
       data-timeline-rail={rail.position ?? undefined}
       data-timeline-step={rail.step?.role}
       className={cn(
-        isTopLevel && TOP_LEVEL_TIMELINE_ROW_INTRINSIC_SIZE_CLASS_NAME,
         spacing === "nested" &&
           !isFirst &&
           !rail.joinsPrevious &&
@@ -2615,7 +2606,6 @@ function TimelineRowItemWrapper({
         entering?.kind === "live" && LIVE_ROW_ENTRANCE_CLASS_NAME,
       )}
       style={{
-        ...(isTopLevel ? timelineRowContainmentStyle(row) : undefined),
         ...(stepSpacingSteps !== undefined
           ? stepSpacingSteps === 0
             ? undefined
@@ -2804,23 +2794,12 @@ function TimelineRowsList({
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 
-  const firstObservedIndex = observedHeights
-    ? items.findIndex(
-        (item) => item.kind === "row" && observedHeights.has(item.row.id),
-      )
-    : -1;
-
   const listItems = items.map((item, index) => {
     const height =
       observedHeights &&
       item.kind === "row" &&
       !stableSearchExpandedRowIds.has(item.row.id)
-        ? historyRowSpacerHeight(
-            item.row,
-            index,
-            firstObservedIndex,
-            observedHeights,
-          )
+        ? historyRowSpacerHeight(item.row.id, index, observedHeights)
         : null;
 
     return item.kind === "unread-divider" ? (
