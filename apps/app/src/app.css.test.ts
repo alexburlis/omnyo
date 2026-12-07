@@ -85,4 +85,19 @@ describe("app.css mobile drawer backdrop", () => {
     expect(reduced).toContain(`, ${BLURRED_BACKDROP} {`);
     expect(reduced).toContain("backdrop-filter: none;");
   });
+
+  it("feathers the mobile drawer background to transparent on its right edge", () => {
+    const panelRule = flatCss
+      .split('[data-sidebar="panel"][data-vaul-drawer-direction] {')[1]
+      ?.split("}")[0];
+
+    const surfaceRule = flatCss
+      .split('[data-sidebar="panel"][data-vaul-drawer-direction]::before {')[1]
+      ?.split("}")[0];
+
+    expect(panelRule).toContain("border-right: none;");
+    expect(panelRule).toContain("background-color: transparent;");
+    expect(surfaceRule).toContain("mask-image: linear-gradient( to right,");
+    expect(surfaceRule).toContain("transparent 100%");
+  });
 });

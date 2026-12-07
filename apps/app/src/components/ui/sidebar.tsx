@@ -59,7 +59,13 @@ const SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX = 72;
 const SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX = 12;
 
 /** Where the projected release point must land for the swipe to open. */
-const SIDEBAR_MOBILE_SWIPE_OPEN_RATIO = 0.33;
+const SIDEBAR_MOBILE_SWIPE_OPEN_RATIO = 0.3;
+
+/** Where the projected release point must land for a left swipe to close. */
+const SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO = 0.72;
+
+/** Hysteresis band so a finger hovering near the threshold does not chatter. */
+const SIDEBAR_MOBILE_HAPTIC_HYSTERESIS = 0.08;
 
 /** A release after this long without movement carries no momentum. */
 const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
@@ -67,30 +73,17 @@ const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 1000;
 
 /** The panel drifts in this far while it fades, rather than sliding fully. */
-export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 96;
-
-const SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX = 12;
-
-/** Matches the fallback in app.css's backdrop rule. */
-const SIDEBAR_MOBILE_BACKDROP_BLUR_PX = 16;
+export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 128;
 
 /** How far the page behind the open drawer zooms out. */
 const SIDEBAR_MOBILE_INSET_SCALE = 0.96;
 
-/** The backdrop blur and page zoom lead; the panel fades in behind them. */
-const SIDEBAR_MOBILE_BACKDROP_LEAD = 0.65;
-
-const SIDEBAR_MOBILE_PANEL_LAG = 0.15;
+/** The backdrop scrim and blur lead slightly so the menu arrives into calm contrast. */
+const SIDEBAR_MOBILE_BACKDROP_LEAD = 0.72;
 
 const SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES = ["translate", "opacity"];
 
-const SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES = ["filter"];
-
-const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = [
-  "opacity",
-  "backdrop-filter",
-  "-webkit-backdrop-filter",
-];
+const SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES = ["opacity"];
 
 const SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES = ["scale"];
 
@@ -98,14 +91,8 @@ const SIDEBAR_MOBILE_WHEEL_SWIPE_OPEN_DISTANCE_PX = 90;
 
 const SIDEBAR_MOBILE_WHEEL_SWIPE_RESET_MS = 250;
 
-const SIDEBAR_MOBILE_PANEL_TRANSITION_CLASS =
-  "[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
-
 const SIDEBAR_MOBILE_SHELF_INSET_TRANSITION_CLASS =
   "max-md:[transition:translate_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
-
-const SIDEBAR_MOBILE_BACKDROP_TRANSITION_CLASS =
-  "[transition:opacity_var(--motion-duration-drawer)_var(--motion-ease-sheet)] motion-reduce:transition-none!";
 
 const SIDEBAR_FRAME_CLASS =
   "bg-(--window-backdrop) pt-(--omnyo-window-frame-top) pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-(--omnyo-window-frame-bottom) [--omnyo-window-frame-top:calc(var(--omnyo-window-title-bar-height)_+_env(safe-area-inset-top))] [--omnyo-window-frame-lip:0.5rem] [--omnyo-window-frame-bottom:calc(max(var(--omnyo-window-frame-lip),var(--omnyo-app-footer-height))_+_env(safe-area-inset-bottom))]";
@@ -157,10 +144,12 @@ function getSidebarMobileSettle(
 
   const distance = to - from;
 
-  const initialVelocity =
-    Math.abs(distance) < 0.01
+  const rawVelocity =
+    Math.abs(distance) < 0.05
       ? 0
       : velocityX / getSidebarMobilePanelWidth() / distance;
+
+  const initialVelocity = Math.min(12, Math.max(-4, rawVelocity));
 
   return {
     durationMs: MOTION_SPRING.drawer.durationMs,
@@ -181,36 +170,32 @@ function sidebarMobileTransition(
 
 function getSidebarMobileMotionNodes(): {
   panel: HTMLElement | null;
-  content: HTMLElement | null;
   backdrop: HTMLElement | null;
   inset: HTMLElement | null;
 } {
   if (typeof document === "undefined") {
-    return { panel: null, content: null, backdrop: null, inset: null };
+    return { panel: null, backdrop: null, inset: null };
   }
 
   const panel = document.querySelector(
     '[data-sidebar="panel"][data-vaul-drawer-direction]',
   );
 
-  const content = panel?.querySelector(':scope > [data-sidebar="sidebar"]');
   const backdrop = document.querySelector("[data-sidebar-mobile-backdrop]");
   const inset = document.querySelector('[data-sidebar="inset"]');
 
   return {
     panel: panel instanceof HTMLElement ? panel : null,
-    content: content instanceof HTMLElement ? content : null,
     backdrop: backdrop instanceof HTMLElement ? backdrop : null,
     inset: inset instanceof HTMLElement ? inset : null,
   };
 }
 
 /**
- * Drives every layer of the compact drawer from one progress value: the page
- * zooms out under a darkening, blurring backdrop first, then the panel drifts
- * in and its content sharpens. `settle` null tracks a finger 1:1; otherwise
- * each layer springs to the target on the compositor. Reduce Motion keeps
- * only the fades.
+ * Drives every layer of the compact drawer from one progress value on the GPU
+ * compositor: the page zooms out under a dimming, blurred backdrop while the
+ * feathered panel slides in and fades smoothly with zero dead zone. `settle`
+ * null tracks a finger 1:1; otherwise each layer springs to the target.
  */
 function applySidebarMobileDragStyles({
   progress,
@@ -219,20 +204,17 @@ function applySidebarMobileDragStyles({
   progress: number;
   settle: SidebarMobileSettle | null;
 }) {
-  const { panel, content, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
   const reducedMotion = prefersReducedMotion();
-  const lead = clamp01(progress / SIDEBAR_MOBILE_BACKDROP_LEAD);
-
-  const trail = clamp01(
-    (progress - SIDEBAR_MOBILE_PANEL_LAG) / (1 - SIDEBAR_MOBILE_PANEL_LAG),
-  );
+  const clamped = clamp01(progress);
+  const lead = clamp01(clamped / SIDEBAR_MOBILE_BACKDROP_LEAD);
 
   if (panel !== null) {
     panel.setAttribute("data-vaul-animate", "false");
     panel.style.translate = reducedMotion
       ? "0px"
-      : `${-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - progress)}px`;
-    panel.style.opacity = String(trail);
+      : `${-SIDEBAR_MOBILE_PANEL_SLIDE_PX * (1 - clamped)}px`;
+    panel.style.opacity = String(clamped);
     panel.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_PANEL_SETTLE_PROPERTIES,
       settle,
@@ -240,35 +222,19 @@ function applySidebarMobileDragStyles({
     panel.style.willChange = "translate, opacity";
   }
 
-  if (content !== null) {
-    const blurPx = reducedMotion
-      ? 0
-      : SIDEBAR_MOBILE_PANEL_CONTENT_BLUR_PX * (1 - trail);
-
-    content.style.filter = blurPx > 0 ? `blur(${blurPx}px)` : "";
-    content.style.transition = sidebarMobileTransition(
-      SIDEBAR_MOBILE_CONTENT_SETTLE_PROPERTIES,
-      settle,
-    );
-  }
-
   if (backdrop !== null) {
     backdrop.setAttribute("data-vaul-animate", "false");
     backdrop.style.opacity = String(lead);
-    backdrop.style.setProperty(
-      "--omnyo-drawer-backdrop-blur",
-      `${SIDEBAR_MOBILE_BACKDROP_BLUR_PX * lead}px`,
-    );
     backdrop.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_BACKDROP_SETTLE_PROPERTIES,
       settle,
     );
     backdrop.style.willChange = "opacity";
-    backdrop.style.pointerEvents = progress > 0 ? "auto" : "";
+    backdrop.style.pointerEvents = clamped > 0 ? "auto" : "";
   }
 
   if (inset !== null && !reducedMotion) {
-    inset.style.scale = String(1 - (1 - SIDEBAR_MOBILE_INSET_SCALE) * progress);
+    inset.style.scale = String(1 - (1 - SIDEBAR_MOBILE_INSET_SCALE) * clamped);
     inset.style.transition = sidebarMobileTransition(
       SIDEBAR_MOBILE_INSET_SETTLE_PROPERTIES,
       settle,
@@ -285,28 +251,8 @@ function clearSidebarMobileInsetStyles(inset: HTMLElement | null) {
   inset.style.willChange = "";
 }
 
-/**
- * After the drawer state commits, the panel keeps its final inline values but
- * the page hands its zoom back to the open or closed state class.
- */
-function clearSidebarMobileDragAttributes() {
-  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
-  panel?.removeAttribute("data-vaul-animate");
-  backdrop?.removeAttribute("data-vaul-animate");
-
-  if (panel !== null) {
-    panel.style.willChange = "";
-  }
-
-  if (backdrop !== null) {
-    backdrop.style.willChange = "";
-  }
-
-  clearSidebarMobileInsetStyles(inset);
-}
-
 function clearSidebarMobileDragStyles() {
-  const { panel, content, backdrop, inset } = getSidebarMobileMotionNodes();
+  const { panel, backdrop, inset } = getSidebarMobileMotionNodes();
 
   if (panel !== null) {
     panel.removeAttribute("data-vaul-animate");
@@ -316,15 +262,9 @@ function clearSidebarMobileDragStyles() {
     panel.style.willChange = "";
   }
 
-  if (content !== null) {
-    content.style.filter = "";
-    content.style.transition = "";
-  }
-
   if (backdrop !== null) {
     backdrop.removeAttribute("data-vaul-animate");
     backdrop.style.opacity = "";
-    backdrop.style.removeProperty("--omnyo-drawer-backdrop-blur");
     backdrop.style.transition = "";
     backdrop.style.willChange = "";
     backdrop.style.pointerEvents = "";
@@ -377,6 +317,16 @@ function shouldOpenSidebarMobileSwipe(
     session.progress + projectGestureMomentum(releaseVelocityX) / session.width;
 
   return projected >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO;
+}
+
+function shouldCloseSidebarMobileSwipe(
+  session: HorizontalSwipeSession,
+  releaseVelocityX: number,
+): boolean {
+  const projected =
+    session.progress + projectGestureMomentum(releaseVelocityX) / session.width;
+
+  return projected <= SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO;
 }
 
 function isInsideHorizontalScrollRegion(target: Element): boolean {
@@ -523,6 +473,8 @@ function scheduleSidebarMobileRealization(realize: () => void): () => void {
   };
 }
 
+type MobileSidebarMotionDirection = "opening" | "closing" | null;
+
 type SidebarContext = {
   state: "expanded" | "collapsed";
   open: boolean;
@@ -537,6 +489,12 @@ type SidebarContext = {
   setSuppressMobileOpenAnimation: (suppress: boolean) => void;
   suppressMobileCloseAnimation: boolean;
   setSuppressMobileCloseAnimation: (suppress: boolean) => void;
+  getMobileMotionDirection: () => MobileSidebarMotionDirection;
+  registerMobileMotion: (
+    direction: MobileSidebarMotionDirection,
+    cancel: (() => void) | null,
+  ) => void;
+  cancelMobileMotion: () => void;
   isCompactViewport: boolean;
   toggleSidebar: () => void;
 };
@@ -658,12 +616,40 @@ const SidebarProvider = React.forwardRef<
 
     const mobileSettleTimeoutRef = React.useRef<number | null>(null);
 
+    const mobileMotionRef = React.useRef<{
+      direction: MobileSidebarMotionDirection;
+      cancel: (() => void) | null;
+    }>({ direction: null, cancel: null });
+
     const clearMobileSettleTimeout = React.useCallback(() => {
       if (mobileSettleTimeoutRef.current !== null) {
         window.clearTimeout(mobileSettleTimeoutRef.current);
         mobileSettleTimeoutRef.current = null;
       }
     }, []);
+
+    const getMobileMotionDirection = React.useCallback(
+      () => mobileMotionRef.current.direction,
+      [],
+    );
+
+    const registerMobileMotion = React.useCallback(
+      (
+        direction: MobileSidebarMotionDirection,
+        cancel: (() => void) | null,
+      ) => {
+        mobileMotionRef.current = { direction, cancel };
+      },
+      [],
+    );
+
+    const cancelMobileMotion = React.useCallback(() => {
+      const active = mobileMotionRef.current;
+      mobileMotionRef.current = { direction: null, cancel: null };
+      clearMobileSettleTimeout();
+      active.cancel?.();
+      setIsMobileSidebarClosing(false);
+    }, [clearMobileSettleTimeout]);
 
     const openMobileRef = React.useRef(openMobile);
     const pendingClearDragAttributesRef = React.useRef(false);
@@ -674,7 +660,7 @@ const SidebarProvider = React.forwardRef<
     React.useLayoutEffect(() => {
       if (!pendingClearDragAttributesRef.current) return;
       pendingClearDragAttributesRef.current = false;
-      clearSidebarMobileDragAttributes();
+      clearSidebarMobileDragStyles();
     }, [openMobile]);
 
     React.useEffect(() => {
@@ -690,35 +676,48 @@ const SidebarProvider = React.forwardRef<
         return;
       }
 
+      cancelMobileMotion();
       setIsMobileSidebarClosing(true);
+      shellHaptic("impact-light");
       const settleMs = springSidebarMobileProgress(1, 0);
+      registerMobileMotion("closing", clearMobileSettleTimeout);
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
+        registerMobileMotion(null, null);
         pendingClearDragAttributesRef.current = true;
         setSuppressMobileOpenAnimation(false);
         setSuppressMobileCloseAnimation(true);
         setIsMobileSidebarClosing(false);
         setOpenMobile(false);
       }, settleMs);
-    }, []);
+    }, [cancelMobileMotion, clearMobileSettleTimeout, registerMobileMotion]);
 
     const openMobileSidebar = React.useCallback(() => {
       if (openMobileRef.current || mobileSettleTimeoutRef.current !== null) {
         return;
       }
 
+      cancelMobileMotion();
       React.startTransition(() => {
         realizeMobileSidebar();
       });
+      shellHaptic("impact-light");
       const settleMs = springSidebarMobileProgress(0, 1);
+      registerMobileMotion("opening", clearMobileSettleTimeout);
       mobileSettleTimeoutRef.current = window.setTimeout(() => {
         mobileSettleTimeoutRef.current = null;
+        registerMobileMotion(null, null);
         pendingClearDragAttributesRef.current = true;
         setSuppressMobileOpenAnimation(true);
         setSuppressMobileCloseAnimation(false);
         setOpenMobile(true);
       }, settleMs);
-    }, [realizeMobileSidebar]);
+    }, [
+      cancelMobileMotion,
+      clearMobileSettleTimeout,
+      realizeMobileSidebar,
+      registerMobileMotion,
+    ]);
 
     React.useEffect(
       () => () => {
@@ -806,6 +805,9 @@ const SidebarProvider = React.forwardRef<
         setSuppressMobileOpenAnimation,
         suppressMobileCloseAnimation,
         setSuppressMobileCloseAnimation,
+        getMobileMotionDirection,
+        registerMobileMotion,
+        cancelMobileMotion,
         toggleSidebar,
       }),
       [
@@ -823,6 +825,9 @@ const SidebarProvider = React.forwardRef<
         setSuppressMobileOpenAnimation,
         suppressMobileCloseAnimation,
         setSuppressMobileCloseAnimation,
+        getMobileMotionDirection,
+        registerMobileMotion,
+        cancelMobileMotion,
         toggleSidebar,
       ],
     );
@@ -1231,16 +1236,53 @@ const SidebarMobilePanel = React.forwardRef<
       };
     }, [open, onDismiss]);
 
+    const { cancelMobileMotion, registerMobileMotion } = useSidebar();
+    const closeDetentArmedRef = React.useRef(false);
+
     const { beginPointerDrag, beginTouchDrag } = useHorizontalDismissDrag({
       direction: "left",
       dismissTiming: "settled",
       enabled: open,
       getWidth: getSidebarMobilePanelWidth,
-      onClear: clearSidebarMobileDragStyles,
-      onDismiss: () => onOpenChange(false),
+      onDragStart: () => {
+        cancelMobileMotion();
+        closeDetentArmedRef.current = false;
+      },
+      onClear: () => {
+        registerMobileMotion(null, null);
+        closeDetentArmedRef.current = false;
+        clearSidebarMobileDragStyles();
+      },
+      onDismiss: () => {
+        registerMobileMotion(null, null);
+        closeDetentArmedRef.current = false;
+        onOpenChange(false);
+      },
       getSettleMs: () => getSidebarMobileSettle(0, 1).durationMs,
+      shouldDismiss: shouldCloseSidebarMobileSwipe,
       onProgress: ({ progress, fromProgress, velocityX, settling }) => {
-        if (settling && progress === 0) shellHaptic("impact-light");
+        if (!settling) {
+          if (
+            !closeDetentArmedRef.current &&
+            progress <= SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO
+          ) {
+            closeDetentArmedRef.current = true;
+            shellHaptic("selection");
+          } else if (
+            closeDetentArmedRef.current &&
+            progress >
+              SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO +
+                SIDEBAR_MOBILE_HAPTIC_HYSTERESIS
+          ) {
+            closeDetentArmedRef.current = false;
+          }
+        } else if (progress === 0) {
+          registerMobileMotion("closing", null);
+          shellHaptic("impact-light");
+        } else {
+          registerMobileMotion("opening", null);
+        }
+
         applySidebarMobileDragStyles({
           progress,
           settle: settling
@@ -1282,7 +1324,6 @@ const SidebarMobilePanel = React.forwardRef<
           data-state={open ? "open" : "closed"}
           className={cn(
             "fixed inset-0 bg-(--material-drawer-scrim) data-[state=open]:opacity-100 data-[state=open]:will-change-[opacity]",
-            SIDEBAR_MOBILE_BACKDROP_TRANSITION_CLASS,
             "data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0",
           )}
           style={{
@@ -1309,9 +1350,8 @@ const SidebarMobilePanel = React.forwardRef<
           data-side="left"
           data-vaul-drawer-direction="left"
           className={cn(
-            "group fixed inset-y-0 left-0 flex h-(--omnyo-shell-height) w-(--sidebar-width-mobile) touch-pan-y select-none flex-col overflow-hidden rounded-r-2xl bg-sidebar text-sidebar-foreground outline-none",
-            "-translate-x-full data-[state=closed]:pointer-events-none data-[state=open]:translate-x-0 data-[state=open]:will-change-[translate]",
-            SIDEBAR_MOBILE_PANEL_TRANSITION_CLASS,
+            "group fixed inset-y-0 left-0 flex h-(--omnyo-shell-height) w-(--sidebar-width-mobile) touch-pan-y select-none flex-col bg-sidebar text-sidebar-foreground outline-none",
+            "-translate-x-full opacity-0 data-[state=closed]:pointer-events-none data-[state=open]:translate-x-0 data-[state=open]:opacity-100 data-[state=open]:will-change-[translate,opacity]",
             className,
           )}
           style={
@@ -1328,7 +1368,7 @@ const SidebarMobilePanel = React.forwardRef<
         >
           <div
             data-sidebar="sidebar"
-            className="flex h-full w-full flex-col pt-[env(safe-area-inset-top)] pr-[max(0px,calc(env(safe-area-inset-right)_-_100vw_+_var(--sidebar-width-mobile)))] pb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)]"
+            className="relative z-10 flex h-full w-full flex-col overflow-hidden pt-[env(safe-area-inset-top)] pr-[max(0px,calc(env(safe-area-inset-right)_-_100vw_+_var(--sidebar-width-mobile)))] pb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)]"
           >
             {children}
           </div>
@@ -1396,15 +1436,21 @@ const SidebarInset = React.forwardRef<
     openMobileSidebar,
     setSuppressMobileOpenAnimation,
     setSuppressMobileCloseAnimation,
+    getMobileMotionDirection,
+    registerMobileMotion,
+    cancelMobileMotion,
   } = useSidebar();
 
   const isFramed = useIsSidebarFramed();
   const wheelSwipeDeltaRef = React.useRef(0);
   const wheelSwipeResetTimeoutRef = React.useRef<number | null>(null);
+  const openDetentArmedRef = React.useRef(false);
 
   const scheduleSettleRef = React.useRef<
     ((settleMs: number, onSettled: () => void) => void) | null
   >(null);
+
+  const clearSettleRef = React.useRef<(() => void) | null>(null);
 
   const clearWheelSwipe = React.useCallback(() => {
     wheelSwipeDeltaRef.current = 0;
@@ -1420,7 +1466,13 @@ const SidebarInset = React.forwardRef<
       const target = shouldOpen ? 1 : 0;
       const settle = getSidebarMobileSettle(fromProgress, target, velocityX);
       applySidebarMobileDragStyles({ progress: target, settle });
+      registerMobileMotion(
+        shouldOpen ? "opening" : "closing",
+        clearSettleRef.current,
+      );
       scheduleSettleRef.current?.(settle.durationMs, () => {
+        registerMobileMotion(null, null);
+
         if (shouldOpen) {
           setSuppressMobileOpenAnimation(true);
           clearSidebarMobileDragStyles();
@@ -1429,11 +1481,12 @@ const SidebarInset = React.forwardRef<
             setSuppressMobileCloseAnimation(true);
             setOpenMobile(false);
           });
-          clearSidebarMobileDragAttributes();
+          clearSidebarMobileDragStyles();
         }
       });
     },
     [
+      registerMobileMotion,
       setOpenMobile,
       setSuppressMobileCloseAnimation,
       setSuppressMobileOpenAnimation,
@@ -1457,6 +1510,8 @@ const SidebarInset = React.forwardRef<
     isInsideHorizontalScroller: (session) =>
       session.target !== null && isInsideHorizontalScrollRegion(session.target),
     onDragStart: () => {
+      cancelMobileMotion();
+      openDetentArmedRef.current = false;
       flushSync(() => {
         setSuppressMobileOpenAnimation(true);
         setSuppressMobileCloseAnimation(false);
@@ -1468,8 +1523,24 @@ const SidebarInset = React.forwardRef<
         progress: session.progress,
         settle: null,
       });
+
+      if (
+        !openDetentArmedRef.current &&
+        session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO
+      ) {
+        openDetentArmedRef.current = true;
+        shellHaptic("selection");
+      } else if (
+        openDetentArmedRef.current &&
+        session.progress <
+          SIDEBAR_MOBILE_SWIPE_OPEN_RATIO - SIDEBAR_MOBILE_HAPTIC_HYSTERESIS
+      ) {
+        openDetentArmedRef.current = false;
+      }
     },
     onDragEnd: (session, event) => {
+      openDetentArmedRef.current = false;
+
       const velocityX = getSidebarMobileReleaseVelocity(
         session,
         event.timeStamp,
@@ -1486,6 +1557,8 @@ const SidebarInset = React.forwardRef<
       }
     },
     onDragCancel: (session, event) => {
+      openDetentArmedRef.current = false;
+
       const velocityX = getSidebarMobileReleaseVelocity(
         session,
         event.timeStamp,
@@ -1503,17 +1576,20 @@ const SidebarInset = React.forwardRef<
 
   React.useLayoutEffect(() => {
     scheduleSettleRef.current = scheduleSettle;
-  }, [scheduleSettle]);
+    clearSettleRef.current = clearMobileDragSettleTimeout;
+  }, [clearMobileDragSettleTimeout, scheduleSettle]);
 
   const recoverInterruptedMobileSwipe = React.useCallback(() => {
     clearSwipeSession();
     clearMobileDragSettleTimeout();
+    cancelMobileMotion();
     flushSync(() => {
       setSuppressMobileCloseAnimation(true);
       setOpenMobile(false);
     });
     clearSidebarMobileDragStyles();
   }, [
+    cancelMobileMotion,
     clearMobileDragSettleTimeout,
     clearSwipeSession,
     setOpenMobile,
@@ -1535,7 +1611,10 @@ const SidebarInset = React.forwardRef<
       }
 
       if (openMobile) {
-        if (!swipeSessionRef.current?.dragging) {
+        if (
+          !swipeSessionRef.current?.dragging &&
+          getMobileMotionDirection() !== "closing"
+        ) {
           return;
         }
 
@@ -1553,6 +1632,7 @@ const SidebarInset = React.forwardRef<
     },
     [
       clearSwipeSession,
+      getMobileMotionDirection,
       openMobile,
       recoverInterruptedMobileSwipe,
       startSwipeSession,

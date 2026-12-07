@@ -76,13 +76,14 @@ in the app and `@/components/ui/motion` in plugins). Literal durations and
 | `--motion-ease-sheet`    | `ease-sheet`  | `cubic-bezier(0.32, 0.72, 0, 1)` (iOS sheet)                | Edge sheets and drawers, and settling after a drag, where the steep start continues the finger's velocity.                                                                                                                       |
 
 The compact sidebar drawer runs a live spring instead of a token curve:
-`MOTION_SPRING.drawer` (response 0.4 s, damping 0.86, SwiftUI's
-`interactiveSpring` damping, settled at 450 ms). A finger drives it 1:1; on
-release, `springEasing()` samples the spring as a `linear()` easing with the
-finger's velocity as its initial velocity, so the motion continues instead of
-restarting, and only fast flicks visibly overshoot. Whether a swipe opens
-comes from projecting the release under scroll-view deceleration (0.998),
-as UIKit does, rather than from distance alone.
+`MOTION_SPRING.drawer` (response 0.32 s, damping 0.88, settled at 360 ms). A
+finger drives it 1:1 on GPU-composited properties (`translate`, `opacity`,
+`scale`) while its right background feathers to transparent so no hard vertical
+edge appears during swipes; on release, `springEasing()` samples the spring as
+a `linear()` easing with smoothed release velocity as its initial velocity.
+Whether a swipe opens or closes comes from projecting the release under
+scroll-view deceleration (0.998), as UIKit does, paired with Taptic detents
+(`selection` at threshold crossing, `impact-light` on commit and tap).
 
 Both springs are sampled from Apple's spring model (mass 1, stiffness
 (2π/d)², damping 4π(1 − bounce)/d) with the CSS duration set to 1.25× the
