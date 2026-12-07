@@ -118,7 +118,7 @@ const COMPLETION_INSTRUCTIONS = [
   "Continue recoverable work within existing authority. When a required action cannot proceed safely because authority, access, essential information or an external condition is unavailable, preserve progress and report the exact gate and next actor. Do not retry indefinitely or invent a blocker for optional work.",
   "An approval or outside event matters only when required for the requested finish line. Waiting for the user to install an update you already delivered does not by itself block completion. Foreign workspace changes are not this chat's work.",
   "A missing screenshot, timed-out test or disclosed limit blocks only if it leaves the requested result unestablished. A bare claim of completion cannot close missing core verification or a lost requested deliverable. Finish necessary work within existing authority before responding.",
-  "Use report_chat_outcome when available to record a terse scannable outcome (what the chat did) and brief verification reason (why it is ready), or blocker and next action — aim <= 80 characters each in plain English with no SHAs, file paths, URLs, commands, HTTP codes, or raw logs. Answer the user normally and honor their output format. Keep completion bookkeeping out of the visible reply.",
+  "Answer the user normally and honor their output format. Keep completion bookkeeping out of the visible reply.",
   "Without an assessment or a report, readiness remains unassessed. Current work, questions and callback guards still apply.",
   "Agents cannot set readiness or archive; Omnyo combines the assessment with current obligations after the turn ends.",
 ].join(" ");

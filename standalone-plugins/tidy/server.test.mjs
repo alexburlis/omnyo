@@ -174,7 +174,8 @@ test("contributes evidence-bearing completion reports without treating omission 
   });
 
   assert.ok(instructions);
-  assert.match(instructions, /Use report_chat_outcome when available/u);
+  assert.doesNotMatch(instructions, /report_chat_outcome/u);
+  assert.match(instructions, /Keep completion bookkeeping out of the visible reply/u);
   assert.doesNotMatch(instructions, /(?:Completed|Not ready):/u);
   assert.match(instructions, /readiness remains unassessed/u);
   assert.match(instructions, /honor their output format/u);

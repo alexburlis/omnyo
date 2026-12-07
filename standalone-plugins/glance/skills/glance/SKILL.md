@@ -5,7 +5,7 @@ description: Update or inspect the Glance live card for a Omnyo chat, which answ
 
 # Glance
 
-Update the chat card at the end of each substantive turn. Keep the card consistent
+When manual card updates are enabled, call `glance_set` before writing your final reply text (never in the same message as or after it) on each substantive turn. When automatic post-turn Glance updates are active via Composer Predictions, Omnyo updates the card automatically after each completed turn. Keep the card consistent
 with the visible answer and any reply format an installed plugin requires. The conversation
 owns the full recap; the card answers three questions at a glance and nothing more.
 The card does not replace the answer. Make no additional model or provider call.
