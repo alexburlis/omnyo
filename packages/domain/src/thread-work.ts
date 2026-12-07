@@ -47,6 +47,28 @@ export const threadWorkFailureSchema = z.object({
   code: text,
   text,
   sourceId: z.string().nullable(),
+  failureId: z.string().nullable().optional(),
+  turnId: z.string().nullable().optional(),
+  category: text.optional(),
+  providerCode: text.optional(),
+  next: displayText.optional(),
+});
+
+export const threadWorkNoticeActionSchema = z.object({
+  pluginId: text,
+  kind: text,
+  refId: text,
+});
+
+export const threadWorkNoticeSchema = z.object({
+  id: text,
+  severity: z.enum(["warning", "info"]),
+  code: text,
+  title: text,
+  text: displayText,
+  sourceId: z.string().nullable(),
+  next: displayText.nullable().optional(),
+  action: threadWorkNoticeActionSchema.nullable().optional(),
 });
 
 export const threadWorkPostponementSchema = z.object({
@@ -69,6 +91,11 @@ export const threadWorkSignalsSchema = z
     waits: z.array(threadWorkWaitSchema).max(100),
     failures: z.array(threadWorkFailureSchema).max(100),
     postponement: threadWorkPostponementSchema.nullable(),
+    handledChildThreadIds: z
+      .array(z.string().trim().min(1).max(120))
+      .max(500)
+      .optional(),
+    notices: z.array(threadWorkNoticeSchema).max(50).optional(),
   })
   .strict();
 
@@ -133,6 +160,7 @@ export const threadWorkSummarySchema = z.object({
   requiredInput: z.array(threadWorkInputSchema),
   optionalInput: z.array(threadWorkInputSchema),
   failures: z.array(threadWorkFailureSchema),
+  notices: z.array(threadWorkNoticeSchema).optional(),
   waits: z.array(threadWorkWaitSchema),
   nextActors: z.array(threadWorkActorSchema),
   assessment: z.object({
@@ -171,6 +199,12 @@ export type ThreadWorkInput = z.infer<typeof threadWorkInputSchema>;
 
 export type ThreadWorkFailure = z.infer<typeof threadWorkFailureSchema>;
 
+export type ThreadWorkNoticeAction = z.infer<
+  typeof threadWorkNoticeActionSchema
+>;
+
+export type ThreadWorkNotice = z.infer<typeof threadWorkNoticeSchema>;
+
 export type ThreadWorkWait = z.infer<typeof threadWorkWaitSchema>;
 
 export interface ThreadWorkBlocker {
@@ -200,6 +234,7 @@ export interface ThreadWorkEvidence {
   requiredInput: ThreadWorkInput[];
   optionalInput: ThreadWorkInput[];
   failures: ThreadWorkFailure[];
+  notices?: ThreadWorkNotice[];
   blockers?: ThreadWorkBlocker[];
   waits: ThreadWorkWait[];
   coverageComplete: boolean;
@@ -534,7 +569,9 @@ export function projectThreadWork(
   }
 
   const actors: ThreadWorkActor[] = [
-    ...(label === "needs-you" || code === "manual-follow-up-required"
+    ...(label === "needs-you" ||
+    label === "failed" ||
+    code === "manual-follow-up-required"
       ? [{ kind: "user", id: null, label: "You" } satisfies ThreadWorkActor]
       : []),
     ...evidence.activity.map((activity) => activity.actor),
@@ -571,6 +608,11 @@ export function projectThreadWork(
       label: "Next owner unconfirmed",
     });
 
+  const notices = (evidence.notices ?? []).filter(
+    (notice, index, all) =>
+      all.findIndex((other) => other.id === notice.id) === index,
+  );
+
   return {
     revision: evidence.revision,
     basis: evidence.basis,
@@ -580,6 +622,7 @@ export function projectThreadWork(
     requiredInput: evidence.requiredInput,
     optionalInput: evidence.optionalInput,
     failures: evidence.failures,
+    ...(notices.length > 0 && { notices }),
     waits: evidence.waits,
     nextActors,
     assessment,

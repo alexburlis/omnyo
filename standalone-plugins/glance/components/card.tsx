@@ -22,6 +22,7 @@ import {
   toneClasses,
 } from "./shared";
 import { ProjectImagePreview } from "./project-image";
+import { StatusBanner } from "./status-banner";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
@@ -633,11 +634,21 @@ function NextHint({ next }: { next: string }) {
   );
 }
 
-function WorkStrip({ card, showArchiveAction }: { card: WorkCard; showArchiveAction: boolean }) {
+interface WorkStripProps {
+  threadId: string;
+  card: WorkCard;
+  showArchiveAction: boolean;
+}
+
+function WorkStrip({ threadId, card, showArchiveAction }: WorkStripProps) {
   const { work, thread, ready, presentation, stale } = card;
   const next = presentation.next ?? "";
   const readyToArchive = ready && showArchiveAction;
   const archivable = readyToArchive && thread !== undefined && !thread.isArchived;
+
+  if (work.primary.label === "failed" || (work.notices?.length ?? 0) > 0) {
+    return <StatusBanner threadId={threadId} work={work} compact className="grow basis-64" />;
+  }
 
   return (
     <section
@@ -685,7 +696,8 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
 
   if (card.kind === "hidden") return null;
 
-  if (card.kind === "work") return <WorkStrip card={card} showArchiveAction={showArchiveAction} />;
+  if (card.kind === "work")
+    return <WorkStrip threadId={threadId} card={card} showArchiveAction={showArchiveAction} />;
 
   if (card.kind === "failed")
     return (

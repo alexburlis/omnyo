@@ -15,7 +15,12 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
 import { ProjectItems } from "./components/project-items.tsx";
-import { projectSidebarClaims, unclaimedProjectThreads } from "./lib/project-sidebar.ts";
+import {
+  inboxCoworkerClaims,
+  inboxCoworkerGroups,
+  projectSidebarClaims,
+  unclaimedProjectThreads,
+} from "./lib/project-sidebar.ts";
 import { LiveCapsule } from "./components/capsule.tsx";
 import { ChatSelection, useChatSelected } from "./components/chat-selection.tsx";
 import { ChatActionsMenu, ChatRowMenu } from "./components/chat-actions.tsx";
@@ -554,6 +559,9 @@ function ChatList(props: PluginThreadListProps) {
     [projectItems, projects],
   );
 
+  const coworkerGroups = useMemo(() => inboxCoworkerGroups(projectItems), [projectItems]);
+  const coworkerClaims = useMemo(() => inboxCoworkerClaims(projectItems), [projectItems]);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   useScrollFade(scrollRef);
   useListDiagnostics(scrollRef);
@@ -1069,6 +1077,8 @@ function ChatList(props: PluginThreadListProps) {
               threads={threads}
               byId={byId}
               projectNames={projectNames}
+              coworkerGroups={coworkerGroups}
+              coworkerClaims={coworkerClaims}
               activeThreadId={activeThreadId}
               touch={props.isCompactViewport}
               usage={usage}

@@ -70,16 +70,33 @@ function workStatus(source: PresentationSource, work: WorkSummary): Presentation
   return "open";
 }
 
+export const unconfirmedActorLabel = "Next owner unconfirmed";
+
+export function concreteNextActors(work: WorkSummary): string[] {
+  return work.nextActors
+    .map((actor) => actor.label)
+    .filter((label) => label !== unconfirmedActorLabel);
+}
+
+export function formatNextActors(status: PresentationStatus, work: WorkSummary): string | null {
+  const concrete = concreteNextActors(work);
+
+  if (concrete.length > 0) return concrete.join(", ");
+
+  if (status === "failed") return "You · Retry or dismiss";
+
+  return null;
+}
+
 function workPresentation(source: PresentationSource, work: WorkSummary): CardPresentation {
   const status = workStatus(source, work);
 
   if (status === source.status) return updatedStatus(source, status);
-  const next = work.nextActors.map((actor) => actor.label).join(", ");
 
   return {
     ...updatedStatus(source, status),
     headline: cleanOverviewText(work.primary.reason.text) ?? work.primary.reason.text,
-    next: next === "" ? null : next,
+    next: formatNextActors(status, work),
   };
 }
 
@@ -113,23 +130,24 @@ export function currentWorkPresentation(
   view: ServerView | null,
 ): CardPresentation {
   const label = work.primary.label;
-  const next = work.nextActors.map((actor) => actor.label).join(", ");
+
+  const status: PresentationStatus =
+    view === null
+      ? label === "ready-to-archive"
+        ? "done"
+        : label === "external"
+          ? "waiting"
+          : label
+      : serverStatus(view);
 
   return {
-    status:
-      view === null
-        ? label === "ready-to-archive"
-          ? "done"
-          : label === "external"
-            ? "waiting"
-            : label
-        : serverStatus(view),
+    status,
     headline:
       cleanOverviewText(view?.reason.text) ??
       cleanOverviewText(work.primary.reason.text) ??
       work.primary.reason.text,
     blocker: null,
-    next: next === "" ? null : next,
+    next: formatNextActors(status, work),
     lastReported: null,
   };
 }

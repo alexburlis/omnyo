@@ -631,4 +631,106 @@ describe("Glance server", () => {
       test.harness.callAgentTool("glance_show", {}, { threadId: "missing" }),
     ).rejects.toThrow("Chat not found");
   });
+
+  it("handles work.dismissFailure and work.retryFailure across inbox failures and state-machine notices", async () => {
+    const callRpcCalls: unknown[] = [];
+    const ackCalls: unknown[] = [];
+    const retryCalls: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "glance",
+      sdk: {
+        plugins: {
+          callRpc: async (args) => {
+            callRpcCalls.push({
+              pluginId: args.pluginId,
+              method: args.method,
+              input: args.input,
+            });
+
+            return args.outputSchema.parse({ ok: true, value: { dismissedAt: 1234 } });
+          },
+        },
+        experimental_inbox: {
+          failures: async ({ threadId }) => ({
+            failures: [
+              {
+                id: "fail_open",
+                threadId,
+                turnId: "turn_open",
+                requestId: null,
+                state: "actionable",
+                reason: "Provider error",
+                resolvedBy: null,
+              },
+              {
+                id: "fail_done",
+                threadId,
+                turnId: "turn_done",
+                requestId: null,
+                state: "resolved",
+                reason: "Already done",
+                resolvedBy: "user",
+              },
+            ],
+          }),
+          acknowledgeFailure: async (args) => {
+            ackCalls.push(args);
+
+            return { ok: true, threadId: args.threadId, failureId: args.failureId };
+          },
+        },
+        threads: {
+          retry: async (args) => {
+            retryCalls.push(args);
+
+            return {
+              thread: makeThreadResponse({ id: args.threadId }),
+              turnId: "turn_retry",
+              turnRequestId: null,
+              scheduled: false,
+            };
+          },
+        },
+      },
+    });
+
+    plugin(host.api);
+    hosts.push(host);
+
+    await expect(
+      host.harness.callRpc("work.dismissFailure", {
+        threadId: "thr_home",
+        noticeAction: {
+          pluginId: "state-machines",
+          kind: "dismiss-skipped",
+          refId: "ins_1:inv_1",
+        },
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(callRpcCalls).toEqual([
+      {
+        pluginId: "state-machines",
+        method: "sm_exception_dismiss",
+        input: { instanceId: "ins_1", invocationId: "inv_1" },
+      },
+    ]);
+
+    await expect(
+      host.harness.callRpc("work.dismissFailure", { threadId: "thr_child" }),
+    ).resolves.toEqual({ ok: true });
+    expect(ackCalls).toEqual([
+      {
+        threadId: "thr_child",
+        failureId: "fail_open",
+        turnId: "turn_open",
+        reason: "Dismissed in Glance",
+      },
+    ]);
+
+    await expect(
+      host.harness.callRpc("work.retryFailure", { threadId: "thr_child" }),
+    ).resolves.toEqual({ ok: true });
+    expect(retryCalls).toEqual([{ threadId: "thr_child", reason: "Retried from Glance" }]);
+  });
 });

@@ -1669,4 +1669,117 @@ describe("work of chats a chat launched or parents", () => {
       expect(launcherWork.failures).toEqual([]);
     });
   });
+
+  it("suppresses child-failed escalation and surfaces plugin notices when handledChildThreadIds marks a skipped child", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: parent,
+      } = seedThreadFixture(harness, {
+        thread: { status: "idle", title: "Omnyo Sentry Auto-Solve" },
+      });
+
+      const failedChild = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        parentThreadId: parent.id,
+        status: "error",
+        title: "OMNYO-N · Replicate bug",
+      });
+
+      seedStoredEvent(harness.deps, {
+        threadId: failedChild.id,
+        providerThreadId: "provider-child",
+        sequence: 1,
+        type: "provider/error",
+        scope: turnScope("turn-1"),
+        data: {
+          message: "Provider error",
+          detail: "Hardware key required for Daybreak Blue.",
+          willRetry: false,
+        },
+      });
+
+      const childWork = await read(harness, failedChild.id);
+      expect(childWork.primary.label).toBe("failed");
+      expect(childWork.primary.reason.text).toBe(
+        "Hardware key required for Daybreak Blue.",
+      );
+      expect(childWork.nextActors).toEqual([
+        { kind: "user", id: null, label: "You" },
+      ]);
+
+      const contribution = {
+        kind: "signals" as const,
+        signals: {
+          complete: true,
+          validUntil: Date.now() + 600_000,
+          activity: [],
+          waits: [
+            {
+              id: "ent_watch",
+              reason: "Watch Sentry",
+              actor: {
+                kind: "external" as const,
+                id: "ins_1",
+                label: "Omnyo Sentry Auto-Solve",
+              },
+            },
+          ],
+          failures: [],
+          postponement: null,
+          handledChildThreadIds: [failedChild.id],
+          notices: [
+            {
+              id: "sm-skip:inv_1",
+              severity: "warning" as const,
+              code: "step-skipped",
+              title: "OMNYO-N · Replicate bug skipped",
+              text: "Hardware key required for Daybreak Blue.",
+              sourceId: failedChild.id,
+              next: "Re-authenticate Codex with your hardware key, then retry or dismiss.",
+              action: {
+                pluginId: "state-machines",
+                kind: "dismiss-skipped",
+                refId: "ins_1:inv_1",
+              },
+            },
+          ],
+        },
+      };
+
+      const inactivePublished = await publish(
+        harness,
+        parent.id,
+        "state-machines",
+        contribution,
+      );
+
+      expect(inactivePublished.status).toBe(200);
+      expect((await read(harness, parent.id)).primary.label).toBe("failed");
+
+      const published = await publish(
+        harness,
+        parent.id,
+        "release:state-machines",
+        contribution,
+      );
+
+      expect(published.status).toBe(200);
+
+      const parentWork = await read(harness, parent.id);
+      expect(parentWork.primary.label).toBe("waiting");
+      expect(parentWork.primary.reason.text).toBe("Watch Sentry");
+      expect(parentWork.failures).toEqual([]);
+      expect(parentWork.notices).toEqual([
+        expect.objectContaining({
+          id: "sm-skip:inv_1",
+          code: "step-skipped",
+          sourceId: failedChild.id,
+          text: "Hardware key required for Daybreak Blue.",
+        }),
+      ]);
+    });
+  });
 });

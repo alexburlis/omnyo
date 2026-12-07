@@ -38,6 +38,9 @@ import {
 } from "@omnyo/domain";
 import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
+import { listOpenFailures, type FailureRow } from "../inbox/store.js";
+import { getLastThreadErrorMessage } from "./thread-data.js";
+import { loadFailedTurnErrorMessage } from "./turn-failed.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   readBoundCompletionReports,
@@ -417,15 +420,24 @@ function dependentWork(
 
   if (child.visibility === "hidden") return null;
 
-  if (work.primary.label === "failed")
+  if (work.primary.label === "failed") {
+    const childFailure = work.failures[0];
+
     return {
       kind: "failure",
       failure: {
         code: "child-failed",
         text: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
         sourceId: child.id,
+        ...(childFailure?.failureId !== undefined && {
+          failureId: childFailure.failureId,
+        }),
+        ...(childFailure?.turnId !== undefined && {
+          turnId: childFailure.turnId,
+        }),
       },
     };
+  }
 
   if (work.primary.label === "blocked")
     return {
@@ -612,6 +624,22 @@ export function buildThreadWorkSummaries(
   const inboxWaits = readInboxWaits(db, ids);
   const retryingFailures = listRetryingFailures(db, ids);
 
+  const errorSourceIds = sources
+    .filter(
+      (source) => source.status === "error" && !retryingFailures.has(source.id),
+    )
+    .map((source) => source.id);
+
+  const openFailureByThread = new Map<string, FailureRow>();
+
+  for (let offset = 0; offset < errorSourceIds.length; offset += 400) {
+    for (const row of listOpenFailures(
+      db,
+      errorSourceIds.slice(offset, offset + 400),
+    ))
+      openFailureByThread.set(row.threadId, row);
+  }
+
   const archiveCandidates = [...stored.entries()].flatMap(
     ([threadId, state]) => {
       if (!state.assessments.some(({ value }) => value.archiveReady === true))
@@ -686,6 +714,28 @@ export function buildThreadWorkSummaries(
   for (const source of sources) {
     const saved = stored.get(source.id);
     const attention = facts.get(source.id);
+    const now = Date.now();
+
+    const contributions = [...(saved?.signals ?? [])].sort((a, b) =>
+      a.pluginId.localeCompare(b.pluginId),
+    );
+
+    const handledChildThreadIds = new Set<string>();
+
+    for (const contribution of contributions) {
+      const active = available.get(contribution.pluginId) !== false;
+
+      const valid =
+        contribution.value.validUntil === null
+          ? available.has(contribution.pluginId)
+          : contribution.value.validUntil > now;
+
+      if (!active || !valid) continue;
+
+      for (const handledId of contribution.value.handledChildThreadIds ?? [])
+        handledChildThreadIds.add(handledId);
+    }
+
     const delegated: DependentWork[] = [];
 
     for (const childId of graph.dependents.get(source.id) ?? []) {
@@ -695,7 +745,12 @@ export function buildThreadWorkSummaries(
       if (child === undefined || work === undefined) continue;
       const fact = dependentWork(child, work);
 
-      if (fact !== null) delegated.push(fact);
+      if (fact === null) continue;
+
+      if (fact.kind === "failure" && handledChildThreadIds.has(childId))
+        continue;
+
+      delegated.push(fact);
     }
 
     const evidence: ThreadWorkEvidence = {
@@ -708,6 +763,7 @@ export function buildThreadWorkSummaries(
       requiredInput: [],
       optionalInput: [],
       failures: [],
+      notices: [],
       blockers: [],
       waits: [],
       coverageComplete: saved?.corrupt !== true,
@@ -825,12 +881,27 @@ export function buildThreadWorkSummaries(
         reason: `Retrying: ${retrying.reason}`.slice(0, 1000),
         actor: { kind: "external", id: retrying.id, label: "Automatic retry" },
       });
-    else if (source.status === "error")
+    else if (source.status === "error") {
+      const openFailure = openFailureByThread.get(source.id);
+
+      const rawReason =
+        openFailure?.reason.trim() ||
+        loadFailedTurnErrorMessage(db, source.id)?.trim() ||
+        getLastThreadErrorMessage(db, source.id)?.trim() ||
+        "";
+
       evidence.failures.push({
         code: "run-failed",
-        text: "The last agent run failed and needs recovery.",
+        text: rawReason
+          ? rawReason.slice(0, 1000)
+          : "The last agent run failed and needs recovery.",
         sourceId: source.id,
+        ...(openFailure !== undefined && {
+          failureId: openFailure.id,
+          turnId: openFailure.turnId,
+        }),
       });
+    }
 
     for (const [kind, count, label] of [
       ["workflow", source.activity.activeWorkflowCount, "Workflow"],
@@ -866,17 +937,13 @@ export function buildThreadWorkSummaries(
           : "A plan remains active; completion has not been established.";
     }
 
-    const contributions = [...(saved?.signals ?? [])].sort((a, b) =>
-      a.pluginId.localeCompare(b.pluginId),
-    );
-
     for (const contribution of contributions) {
       const active = available.get(contribution.pluginId) !== false;
 
       const valid =
         contribution.value.validUntil === null
           ? available.has(contribution.pluginId)
-          : contribution.value.validUntil > Date.now();
+          : contribution.value.validUntil > now;
 
       const claimsOwnership =
         contribution.value.activity.length > 0 ||
@@ -887,7 +954,7 @@ export function buildThreadWorkSummaries(
       if (
         contribution.intentRevision === saved?.obligationRevision &&
         (contribution.value.postponement?.until === null ||
-          (contribution.value.postponement?.until ?? 0) > Date.now())
+          (contribution.value.postponement?.until ?? 0) > now)
       )
         evidence.postponement ??= contribution.value.postponement;
 
@@ -902,6 +969,9 @@ export function buildThreadWorkSummaries(
       if (!active || !valid) continue;
       evidence.activity.push(...contribution.value.activity);
       evidence.waits.push(...contribution.value.waits);
+
+      if (contribution.value.notices?.length)
+        (evidence.notices ??= []).push(...contribution.value.notices);
     }
 
     const maintenanceBasis = maintenanceBases.get(source.id);
@@ -1036,6 +1106,8 @@ export function buildThreadWorkSummaries(
       evidence.activity,
       evidence.requiredInput,
       evidence.failures,
+      evidence.notices,
+      [...handledChildThreadIds].sort(),
       evidence.blockers,
       evidence.waits,
       evidence.postponement,

@@ -201,6 +201,8 @@ describe("useMarkSeen state machine", () => {
       }),
       "card.markSeen": markSeen,
       "cards.index": () => ({ cards: [] }),
+      "work.dismissFailure": () => ({ ok: true }),
+      "work.retryFailure": () => ({ ok: true }),
     };
 
     function Probe({

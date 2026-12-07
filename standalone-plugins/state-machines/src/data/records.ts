@@ -146,6 +146,8 @@ export const invocationSchema = z.strictObject({
   retrySafe: z.boolean(),
   dueAt: z.number(),
   homeThreadId: z.string().nullable().default(null),
+  failureReason: z.string().nullable().default(null),
+  dismissedAt: z.number().nullable().default(null),
 });
 
 export const attentionCauseSchema = z.strictObject({

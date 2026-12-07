@@ -19,14 +19,54 @@ function showsUnread(item: ExperimentalProjectSidebarItem): boolean {
   return item.unread === true || (item.children ?? []).some(showsUnread);
 }
 
+function isCoworkerItem(
+  item: ExperimentalProjectSidebarItem,
+  groupKey: string | undefined,
+  depth: number,
+): boolean {
+  return (
+    depth === 0 &&
+    (item.experimental_presentation === "coworker" ||
+      item.experimental_inboxScope === "group" ||
+      Boolean(groupKey?.startsWith("state-machines/")))
+  );
+}
+
+function resolvePresence(
+  item: ExperimentalProjectSidebarItem,
+): NonNullable<ExperimentalProjectSidebarItem["experimental_presence"]> {
+  if (item.experimental_presence !== undefined) return item.experimental_presence;
+
+  switch (item.indicator) {
+    case "waiting-for-input":
+    case "input-welcome":
+      return "attention";
+    case "unread-error":
+      return "error";
+    case "dependency-failed":
+      return "warning";
+    case "runtime":
+    case "working-draft":
+      return "running";
+    case "callback-waiting":
+      return "watching";
+    default:
+      return item.status?.label.toLowerCase().includes("paused") ? "paused" : "idle";
+  }
+}
+
 function ItemRow({
   item,
   depth,
+  groupKey,
+  projectName,
   activeThreadId,
   onNavigate,
 }: {
   item: ExperimentalProjectSidebarItem;
   depth: number;
+  groupKey?: string;
+  projectName?: string;
   activeThreadId: string | null;
   onNavigate(): void;
 }) {
@@ -34,6 +74,10 @@ function ItemRow({
   const children = item.children ?? [];
   const unread = item.unread === true && (collapsed || !children.some(showsUnread));
   const menuItems = item.menuItems ?? [];
+  const coworker = isCoworkerItem(item, groupKey, depth);
+  const presence = coworker ? resolvePresence(item) : undefined;
+  const subtitle = item.experimental_subtitle ?? (coworker ? item.status?.label : undefined);
+  const badge = item.experimental_badge;
 
   const nameEdit = useInlineTextEdit({
     read: () => (item.onRename ? item.label : null),
@@ -50,6 +94,8 @@ function ItemRow({
     <div
       className="ct-row"
       data-active={item.threadId !== undefined && item.threadId === activeThreadId}
+      data-coworker={coworker ? "true" : undefined}
+      data-presence={presence}
       data-depth={depth}
       style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
     >
@@ -69,6 +115,7 @@ function ItemRow({
           href={item.href}
           className="ct-row-link"
           data-unread={unread}
+          data-coworker={coworker ? "true" : undefined}
           onClick={(event) => {
             if (
               item.experimental_clickToToggle &&
@@ -88,9 +135,28 @@ function ItemRow({
             onNavigate();
           }}
         >
-          <Icon name={item.icon} aria-hidden className="size-3.5" />
-          <span className="ct-row-title">{item.label}</span>
-          {item.indicator ? (
+          {coworker ? (
+            <span className="ct-coworker-avatar" aria-hidden>
+              <Icon name={item.icon} className="size-3.5" />
+              <span className="ct-presence-dot" data-presence={presence} />
+            </span>
+          ) : (
+            <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />
+          )}
+          <span className="ct-row-text">
+            <span className="ct-row-title-line">
+              <span className="ct-row-title">{item.label}</span>
+              {coworker && projectName ? (
+                <span className="ct-project-pill">{projectName}</span>
+              ) : null}
+            </span>
+            {subtitle ? <span className="ct-row-summary">{subtitle}</span> : null}
+          </span>
+          {badge ? (
+            <span className="ct-item-badge" data-tone={badge.tone}>
+              {badge.label}
+            </span>
+          ) : item.indicator ? (
             <ThreadStatusGlyph indicator={item.indicator} size="compact" />
           ) : item.status ? (
             <span title={item.status.label}>
@@ -98,7 +164,7 @@ function ItemRow({
             </span>
           ) : null}
           {unread ? <span className="ct-item-dot" aria-label="Unseen changes" /> : null}
-          {item.count !== undefined && item.count > 0 ? (
+          {item.count !== undefined && item.count > 0 && !coworker ? (
             <span className="ct-count">{item.count}</span>
           ) : null}
         </a>
@@ -158,6 +224,7 @@ function ItemRow({
               key={child.id}
               item={child}
               depth={depth + 1}
+              groupKey={groupKey}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}
             />
@@ -217,40 +284,51 @@ function treeKeys(event: KeyboardEvent<HTMLDivElement>) {
 export function ProjectItems({
   groups,
   projectId,
+  heading,
+  projectNames,
   pinned,
   activeThreadId,
   onNavigate,
 }: {
   groups: readonly ExperimentalProjectSidebarGroup[];
-  projectId: string;
+  projectId?: string;
+  heading?: string;
+  projectNames?: ReadonlyMap<string, string>;
   pinned: boolean;
   activeThreadId: string | null;
   onNavigate(): void;
 }) {
+  const visibleGroups = (
+    projectId !== undefined ? groups.filter((group) => group.projectId === projectId) : groups
+  ).filter((group) => group.items.length > 0);
+
+  if (visibleGroups.length === 0) return null;
+
   return (
     <div
       role="tree"
-      aria-label="Project items"
+      aria-label={heading ?? "Project items"}
       className="ct-project-items"
       data-pinned={pinned ? "" : undefined}
-      data-project-sidebar-items={projectId}
+      data-project-sidebar-items={projectId ?? "all"}
       onKeyDown={treeKeys}
     >
-      {groups
-        .filter((group) => group.projectId === projectId)
-        .map((group, index) => (
-          <div key={group.key ?? `${projectId}/${index}`}>
-            {group.items.map((item) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                depth={0}
-                activeThreadId={activeThreadId}
-                onNavigate={onNavigate}
-              />
-            ))}
-          </div>
-        ))}
+      {heading ? <div className="ct-items-heading">{heading}</div> : null}
+      {visibleGroups.map((group, index) => (
+        <div key={group.key ?? `${group.projectId}/${index}`}>
+          {group.items.map((item) => (
+            <ItemRow
+              key={item.id}
+              item={item}
+              depth={0}
+              groupKey={group.key}
+              projectName={projectNames?.get(group.projectId)}
+              activeThreadId={activeThreadId}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

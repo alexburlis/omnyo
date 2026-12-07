@@ -120,7 +120,7 @@ it("collects every project under the contributor identity and releases unloaded 
   expect(screen.getByRole("status").textContent).toBe("");
 });
 
-it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and experimental_defaultCollapsed", () => {
+it("preserves experimental_claimedThreadIds, experimental_clickToToggle, experimental_defaultCollapsed, and coworker metadata", () => {
   let collectedGroups: ReturnType<typeof useProjectSidebarItems> = [];
 
   function Inspector() {
@@ -148,6 +148,11 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and exp
                   experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
                   experimental_clickToToggle: true,
                   experimental_defaultCollapsed: true,
+                  experimental_presentation: "coworker",
+                  experimental_subtitle: "Watching · 1 skipped",
+                  experimental_presence: "warning",
+                  experimental_badge: { label: "1 skipped", tone: "warning" },
+                  experimental_inboxScope: "group",
                   children: [
                     {
                       id: "sm:m1:t:thr_child_1",
@@ -181,5 +186,10 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and exp
     experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
     experimental_clickToToggle: true,
     experimental_defaultCollapsed: true,
+    experimental_presentation: "coworker",
+    experimental_subtitle: "Watching · 1 skipped",
+    experimental_presence: "warning",
+    experimental_badge: { label: "1 skipped", tone: "warning" },
+    experimental_inboxScope: "group",
   });
 });

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ExperimentalProjectSidebarGroup } from "@omnyo/plugin-sdk/app";
-import { projectSidebarClaims, unclaimedProjectThreads } from "../lib/project-sidebar.ts";
+import {
+  inboxCoworkerClaims,
+  inboxCoworkerGroups,
+  isCoworkerGroupItem,
+  projectSidebarClaims,
+  unclaimedProjectThreads,
+} from "../lib/project-sidebar.ts";
 
 const groups: readonly ExperimentalProjectSidebarGroup[] = [
   {
@@ -144,4 +150,70 @@ it("claims experimental_claimedThreadIds without requiring child rows", () => {
 
   assert.deepEqual([...(claims.get("p1") ?? [])].sort(), ["extra", "normal"]);
   assert.deepEqual(unclaimedProjectThreads(rows, claims, "projects"), [rows[0], rows[1], rows[3]]);
+});
+
+it("groups coworker items for Inbox while excluding claimed coworker threads cleanly", () => {
+  const mixedGroups: readonly ExperimentalProjectSidebarGroup[] = [
+    ...groups,
+    {
+      projectId: "p1",
+      key: "state-machines/sidebar/p1",
+      items: [
+        {
+          id: "sm:m1",
+          label: "Sentry Auto-Solve",
+          icon: "Workflow",
+          href: "/plugins/state-machines/machines/m/m1",
+          threadId: "thr_home",
+          experimental_presentation: "coworker",
+          experimental_inboxScope: "group",
+          experimental_claimedThreadIds: ["thr_home", "thr_step_1"],
+          children: [
+            {
+              id: "sm:m1:c:omnyo-n",
+              label: "OMNYO-N",
+              icon: "GitBranch",
+              href: "/plugins/state-machines/machines/m/m1",
+              children: [
+                {
+                  id: "sm:m1:t:thr_step_1",
+                  label: "Replicate bug",
+                  icon: "MessageCircle",
+                  href: "/projects/p1/threads/thr_step_1",
+                  threadId: "thr_step_1",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      projectId: "p2",
+      key: "state-machines/sidebar/p2",
+      items: [
+        {
+          id: "sm:m2",
+          label: "Legacy State Machine",
+          icon: "Workflow",
+          href: "/plugins/state-machines/machines/m/m2",
+          threadId: "thr_legacy",
+        },
+      ],
+    },
+  ];
+
+  assert.equal(isCoworkerGroupItem(mixedGroups[0]!.items[0]!, mixedGroups[0]!), false);
+  assert.equal(isCoworkerGroupItem(mixedGroups[3]!.items[0]!, mixedGroups[3]!), true);
+  assert.equal(isCoworkerGroupItem(mixedGroups[4]!.items[0]!, mixedGroups[4]!), true);
+
+  const coworkerGroups = inboxCoworkerGroups(mixedGroups);
+  assert.equal(coworkerGroups.length, 2);
+  assert.deepEqual(
+    coworkerGroups.flatMap((group) => group.items.map((item) => item.id)),
+    ["sm:m1", "sm:m2"],
+  );
+
+  const coworkerClaims = inboxCoworkerClaims(mixedGroups);
+  assert.deepEqual([...coworkerClaims].sort(), ["thr_home", "thr_legacy", "thr_step_1"]);
 });

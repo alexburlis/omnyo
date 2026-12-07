@@ -276,11 +276,15 @@ describe("exact failure acknowledgment on the real server", () => {
       };
 
       expect(getThread(harness.db, childId)?.status).toBe("error");
-      expect((await readWork(childId)).failures).toContainEqual({
-        code: "run-failed",
-        text: "The last agent run failed and needs recovery.",
-        sourceId: childId,
-      });
+      expect((await readWork(childId)).failures).toContainEqual(
+        expect.objectContaining({
+          code: "run-failed",
+          text: "Provider overloaded",
+          sourceId: childId,
+          failureId,
+          turnId: turn.turnId,
+        }),
+      );
       const parentBefore = await readWork(parentId);
       expect(parentBefore.failures).toContainEqual(
         expect.objectContaining({

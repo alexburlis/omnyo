@@ -324,6 +324,16 @@ export const devServerShelfIndexSchema = z.object({
 
 export type DevServerShelfIndex = z.infer<typeof devServerShelfIndexSchema>;
 
+export const noticeActionSchema = z
+  .object({
+    pluginId: line(120),
+    kind: line(120),
+    refId: line(256),
+  })
+  .strict();
+
+export type NoticeAction = z.infer<typeof noticeActionSchema>;
+
 export const rpcContract = defineRpcContract({
   "servers.read": {
     experimental_threadBootstrap: true,
@@ -371,6 +381,21 @@ export const rpcContract = defineRpcContract({
   "cards.index": {
     input: z.object({ diagnostic: refreshDiagnosticSchema }).strict().nullable(),
     output: z.object({ cards: z.array(cardIndexEntrySchema) }),
+  },
+  "work.dismissFailure": {
+    input: threadInput.extend({
+      failureId: line(200).nullable().optional(),
+      turnId: line(200).nullable().optional(),
+      noticeAction: noticeActionSchema.nullable().optional(),
+      reason: line(300).optional(),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "work.retryFailure": {
+    input: threadInput.extend({
+      reason: line(300).optional(),
+    }),
+    output: z.object({ ok: z.literal(true) }),
   },
 });
 

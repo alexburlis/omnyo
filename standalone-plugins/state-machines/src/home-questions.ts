@@ -195,7 +195,7 @@ export class HomeQuestions {
     let result: Awaited<ReturnType<HomeQuestionUi["requestInput"]>>;
 
     try {
-      await this.ensureThreadActive?.(homeThreadId);
+      if (this.ensureThreadActive) await this.ensureThreadActive(homeThreadId);
 
       const view = attentionView(this.service, item);
       const label = `${view.machineName}: ${view.title}`;

@@ -19,7 +19,12 @@ import {
   useComposer,
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
-import type { PluginSidebarThread, PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk/app";
+import type {
+  ExperimentalProjectSidebarGroup,
+  PluginSidebarThread,
+  PluginThreadActionsInlineItem,
+} from "@omnyo/plugin-sdk/app";
+import { ProjectItems } from "./project-items.tsx";
 import { useChatSelected } from "./chat-selection.tsx";
 import { useHint } from "./hint.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
@@ -1413,6 +1418,8 @@ export interface InboxFeedProps {
   threads: readonly PluginSidebarThread[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   projectNames: ReadonlyMap<string, string>;
+  coworkerGroups?: readonly ExperimentalProjectSidebarGroup[];
+  coworkerClaims?: ReadonlySet<string>;
   activeThreadId: string | null;
   touch: boolean;
   usage: TaskUsage;
@@ -1430,6 +1437,8 @@ export function InboxFeed({
   threads,
   byId,
   projectNames,
+  coworkerGroups = [],
+  coworkerClaims,
   activeThreadId,
   touch,
   usage,
@@ -1589,9 +1598,9 @@ export function InboxFeed({
       snapshot === null
         ? NO_ENTRIES
         : [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting].filter(
-            (entry) => !shelvedOnly(entry),
+            (entry) => !shelvedOnly(entry) && !coworkerClaims?.has(entry.threadId),
           ),
-    [snapshot],
+    [snapshot, coworkerClaims],
   );
 
   useEffect(() => {
@@ -1653,15 +1662,17 @@ export function InboxFeed({
       shown: shown.entry.card === null ? null : shown,
     }));
 
+    const notClaimedByCoworker = (entry: InboxEntry) => !coworkerClaims?.has(entry.threadId);
+
     const all =
       snapshot === null
         ? []
         : [
-            ...cardItems.filter((item) => !item.ready),
-            ...snapshot.running.map(rowOf("running")),
-            ...snapshot.waiting.map(rowOf("waiting")),
-            ...cardItems.filter((item) => item.ready),
-            ...shelfRows(snapshot).map(rowOf("shelf")),
+            ...cardItems.filter((item) => !item.ready && !coworkerClaims?.has(item.entry.threadId)),
+            ...snapshot.running.filter(notClaimedByCoworker).map(rowOf("running")),
+            ...snapshot.waiting.filter(notClaimedByCoworker).map(rowOf("waiting")),
+            ...cardItems.filter((item) => item.ready && !coworkerClaims?.has(item.entry.threadId)),
+            ...shelfRows(snapshot).filter(notClaimedByCoworker).map(rowOf("shelf")),
           ];
 
     const byThread = new Map<string, Item>();
@@ -2806,10 +2817,27 @@ export function InboxFeed({
               <Icon name="ArrowUp" aria-hidden className="size-3" />
             </button>
           )}
+          {coworkerGroups.some((group) => group.items.length > 0) ? (
+            <section
+              className="ctf-section ctf-coworkers"
+              data-feed-section="coworkers"
+              aria-label="Coworkers"
+            >
+              <ProjectItems
+                groups={coworkerGroups}
+                heading="Coworkers"
+                projectNames={projectNames}
+                pinned={false}
+                activeThreadId={activeThreadId}
+                onNavigate={onNavigate}
+              />
+            </section>
+          ) : null}
           {sectionOrder.map((key) => (
             <Fragment key={key}>{sectionBlocks[key]}</Fragment>
           ))}
-          {sectionOrder.some((key) => sectionBlocks[key] !== null) ? null : (
+          {coworkerGroups.some((group) => group.items.length > 0) ||
+          sectionOrder.some((key) => sectionBlocks[key] !== null) ? null : (
             <div className="ctf-empty" data-inbox-empty="">
               <Icon name="CircleCheck" aria-hidden className="ctf-empty-glyph" />
               <p className="ctf-empty-title">Nothing needs you</p>

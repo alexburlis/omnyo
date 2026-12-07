@@ -205,6 +205,13 @@ async function mount(subPath: string, f: Fixture): Promise<RenderedSlot> {
           ownerRpcContext,
         ),
       ),
+    sm_exception_dismiss: async (input) =>
+      stateMachinesRpc.sm_exception_dismiss.output.parse(
+        await handlers.sm_exception_dismiss(
+          stateMachinesRpc.sm_exception_dismiss.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
   };
 
   return renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(

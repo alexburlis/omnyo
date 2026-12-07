@@ -27,6 +27,26 @@ const itemSchema: z.ZodType<ExperimentalProjectSidebarItem> = z.lazy(() =>
     experimental_claimedThreadIds: z.array(z.string().min(1)).optional(),
     experimental_clickToToggle: z.boolean().optional(),
     experimental_defaultCollapsed: z.boolean().optional(),
+    experimental_presentation: z.enum(["default", "coworker"]).optional(),
+    experimental_subtitle: z.string().optional(),
+    experimental_presence: z
+      .enum([
+        "running",
+        "watching",
+        "warning",
+        "attention",
+        "error",
+        "paused",
+        "idle",
+      ])
+      .optional(),
+    experimental_badge: z
+      .object({
+        label: z.string().min(1),
+        tone: z.enum(["neutral", "info", "warning", "error", "success"]),
+      })
+      .optional(),
+    experimental_inboxScope: z.enum(["projects-only", "group"]).optional(),
     status: z.object({ icon: z.string(), label: z.string() }).optional(),
     indicator: z
       .enum([

@@ -84,6 +84,27 @@ const machineSummarySchema = z.strictObject({
   updatedAt: timestamp,
 });
 
+const sidebarStepSchema = z.strictObject({
+  invocationId: id,
+  threadId: id,
+  stateId: id,
+  stateTitle: z.string(),
+  status: attemptStatusSchema,
+  attempt: z.int().positive(),
+  dispatchedAt: timestamp.nullable(),
+  failureReason: z.string().nullable(),
+  dismissedAt: timestamp.nullable(),
+  skipped: z.boolean().default(false),
+});
+
+const sidebarCycleSchema = z.strictObject({
+  key: z.string(),
+  label: z.string(),
+  title: z.string().nullable(),
+  updatedAt: timestamp,
+  steps: z.array(sidebarStepSchema),
+});
+
 const sidebarInstanceSchema = z.strictObject({
   instanceId: id,
   lifecycle: lifecycleSchema,
@@ -92,8 +113,10 @@ const sidebarInstanceSchema = z.strictObject({
   stateTitle: z.string(),
   homeThreadId: id.nullable(),
   openAttentionCount: revision,
+  skippedExceptionCount: revision.default(0),
   activeStepThreadIds: z.array(id),
   stepThreadIds: z.array(id),
+  cycles: z.array(sidebarCycleSchema).default([]),
   updatedAt: timestamp,
 });
 
@@ -499,6 +522,10 @@ export const stateMachinesRpc = defineRpcContract({
   sm_environment_list: {
     input: z.strictObject({ projectId: id }),
     output: envelope(z.array(environmentOptionSchema)),
+  },
+  sm_exception_dismiss: {
+    input: z.strictObject({ instanceId: id, invocationId: id }),
+    output: envelope(z.strictObject({ dismissedAt: timestamp })),
   },
 });
 

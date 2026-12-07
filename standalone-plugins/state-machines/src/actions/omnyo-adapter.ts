@@ -1,9 +1,14 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { hostContract, type CommandReceipt } from "../contracts/host.js";
-import { jsonValueSchema, type JsonValue } from "../contracts/definition.js";
-import { isJsonObject } from "../contracts/definition.js";
+import {
+  isJsonObject,
+  jsonValueSchema,
+  type JsonObject,
+  type JsonValue,
+} from "../contracts/definition.js";
 import { parseContextPath } from "../definition/values.js";
+import { extractContextSubject, formatStepThreadTitle } from "../subject.js";
 import {
   isLocalOwner,
   legacyOwnerPrincipal,
@@ -96,6 +101,86 @@ export async function ensureHomeThreadActive(api: PluginApi, threadId: string): 
   const thread = await api.sdk.threads.get({ threadId });
 
   if (thread.archivedAt !== null) await api.sdk.threads.unarchive({ threadId });
+}
+
+const threadEventDataSchema = z
+  .object({
+    status: z.string().optional(),
+    message: z.string().optional(),
+    detail: z.string().optional(),
+    error: z.object({ message: z.string().optional() }).optional(),
+    errorInfo: z
+      .object({
+        category: z.string().optional(),
+        providerCode: z.string().optional(),
+      })
+      .optional(),
+  })
+  .loose();
+
+interface ThreadEventFailureSummary {
+  failed: boolean;
+  reason: string | null;
+  category?: string;
+  providerCode?: string;
+}
+
+function cleanEventText(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Summarizes the latest thread lifecycle events (ordered newest first) to extract
+ * concrete provider/system failure text rather than relying on the last turn/completed row.
+ */
+export function summarizeThreadEvents(
+  events: readonly { type?: string; data?: unknown }[],
+): ThreadEventFailureSummary {
+  let turnFailedReason: string | null = null;
+  let sawFailedTurn = false;
+
+  for (const event of events) {
+    const parsed = threadEventDataSchema.safeParse(event.data ?? {}).data;
+
+    if (event.type === "turn/completed") {
+      if (parsed?.status === "completed") {
+        return sawFailedTurn
+          ? { failed: true, reason: turnFailedReason }
+          : { failed: false, reason: null };
+      }
+
+      if (parsed?.status === "failed") {
+        sawFailedTurn = true;
+        turnFailedReason ??= cleanEventText(parsed.error?.message);
+      }
+
+      continue;
+    }
+
+    if (event.type === "provider/error" || event.type === "system/error") {
+      const detail = cleanEventText(parsed?.detail);
+      const message = cleanEventText(parsed?.message);
+      const specificMessage = message && message !== "Provider error" ? message : null;
+      const reason = detail ?? specificMessage ?? turnFailedReason ?? message;
+
+      const summary: ThreadEventFailureSummary = {
+        failed: true,
+        reason,
+      };
+
+      if (parsed?.errorInfo?.category) summary.category = parsed.errorInfo.category;
+
+      if (parsed?.errorInfo?.providerCode) summary.providerCode = parsed.errorInfo.providerCode;
+
+      return summary;
+    }
+  }
+
+  return sawFailedTurn
+    ? { failed: true, reason: turnFailedReason }
+    : { failed: false, reason: null };
 }
 
 function commandObservation(
@@ -380,9 +465,9 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
 
     const events = await api.sdk.threads.events.list({
       threadId,
-      types: ["turn/completed", "provider/error", "system/thread/interrupted"],
+      types: ["turn/completed", "provider/error", "system/error", "system/thread/interrupted"],
       order: "desc",
-      limit: "1",
+      limit: "5",
     });
 
     if (!events.length)
@@ -393,15 +478,33 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
         reason: "Waiting for an executed turn or confirmed stop",
       };
 
+    const failure = summarizeThreadEvents(events);
+
+    if (failure.failed) {
+      const reason =
+        failure.reason ?? "The worker provider failed. Inspect the linked Omnyo thread.";
+
+      const payload: JsonObject = { reason };
+
+      if (failure.category) payload.category = failure.category;
+
+      if (failure.providerCode) payload.providerCode = failure.providerCode;
+
+      return {
+        status: "quiescent",
+        confirmedLive: false,
+        threadId,
+        result: { type: "failed", payload },
+        reason,
+        retrySafe: false,
+      };
+    }
+
     return {
       status: "quiescent",
       confirmedLive: false,
       threadId,
-      result: { type: events[0]?.type === "provider/error" ? "failed" : "no-result", payload: {} },
-      reason:
-        events[0]?.type === "provider/error"
-          ? "The worker provider failed. Inspect the linked Omnyo thread."
-          : undefined,
+      result: { type: "no-result", payload: {} },
       retrySafe: false,
     };
   }
@@ -640,14 +743,21 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       if (invocation.homeThreadId !== null)
         await ensureHomeThreadActive(api, invocation.homeThreadId);
 
+      const subject = extractContextSubject(invocation.context);
+
       const placement =
         invocation.homeThreadId === null
           ? {
-              title: `${invocation.state.title} · ${invocation.attemptId}`,
+              title: formatStepThreadTitle(
+                invocation.state.title,
+                subject,
+                1,
+                invocation.attemptId,
+              ),
               visibility: "hidden" as const,
             }
           : {
-              title: `${invocation.state.title} · try ${invocation.attempt}`,
+              title: formatStepThreadTitle(invocation.state.title, subject, invocation.attempt),
               visibility: "visible" as const,
               parentThreadId: invocation.homeThreadId,
             };

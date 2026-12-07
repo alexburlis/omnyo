@@ -186,6 +186,8 @@ function fixtures() {
 
       return { cards: data.cards };
     },
+    "work.dismissFailure": () => ({ ok: true }),
+    "work.retryFailure": () => ({ ok: true }),
   };
 
   return { data, rpc, view, entry };
@@ -1996,12 +1998,12 @@ describe("Glance user journeys", () => {
     expect(row.textContent).toContain(
       "The repair is deployed and verified; no further action is evident.",
     );
+    expect(within(row).queryByText("Ready to archive")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
     expect(slot.inspection.rpcCalls).toEqual([]);
     const button = screen.getByRole("button", { name: "Archive" });
-    expect(within(row).queryByText("Ready to archive")).toBeNull();
     fireEvent.click(button);
     fireEvent.click(button);
     expect(archive).toHaveBeenCalledTimes(1);
@@ -2738,5 +2740,180 @@ describe("finished subtitles", () => {
     expect(text).toHaveLength(140);
     expect(text?.startsWith("Finished: ")).toBe(true);
     expect(text?.endsWith("…")).toBe(true);
+  });
+
+  it("renders a red blocking status banner in composer readiness with child navigation, retry, and dismiss", async () => {
+    const { rpc } = fixtures();
+    const retrySpy = vi.fn<GlanceRpc["work.retryFailure"]>(() => ({ ok: true as const }));
+    const dismissSpy = vi.fn<GlanceRpc["work.dismissFailure"]>(() => ({ ok: true as const }));
+
+    const testRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...rpc,
+      "work.retryFailure": retrySpy,
+      "work.dismissFailure": dismissSpy,
+    };
+
+    const failedWork: ServerWork = {
+      ...serverWork("failed", "Child failed: hardware key required", ["Next owner unconfirmed"]),
+      failures: [
+        {
+          code: "child-failed",
+          text: "Replicate bug: Daybreak Blue hardware key required",
+          sourceId: "thr_child_1",
+          failureId: "fail_1",
+          turnId: "turn_1",
+          next: "Approve or dismiss this run on the failed child chat.",
+        },
+      ],
+    };
+
+    const slot = renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        rpc: testRpc,
+        composer: { scope: { kind: "thread", threadId: "thr_parent" } },
+        sidebarThreads: { threads: [thread("thr_parent")] },
+        experimental_threadWork: { thr_parent: failedWork },
+      },
+    );
+
+    const banner = await screen.findByRole("alert", { name: "Child run failed" });
+    expect(banner.textContent).toContain("Failed");
+    expect(banner.textContent).toContain("Replicate bug: Daybreak Blue hardware key required");
+    expect(banner.textContent).toContain("Approve or dismiss this run on the failed child chat.");
+    expect(banner.textContent).not.toContain("Next owner unconfirmed");
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Open failed chat" }));
+
+    expect(slot.inspection.navigateCalls).toEqual([
+      {
+        method: "toThread",
+        threadId: "thr_child_1",
+        options: { experimental_userInitiated: true },
+      },
+    ]);
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(retrySpy).toHaveBeenCalledTimes(1));
+    expect(retrySpy.mock.calls[0]?.[0]).toEqual({ threadId: "thr_child_1" });
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalledTimes(1));
+
+    expect(dismissSpy.mock.calls[0]?.[0]).toEqual({
+      threadId: "thr_child_1",
+      failureId: "fail_1",
+      turnId: "turn_1",
+      noticeAction: null,
+    });
+  });
+
+  it("renders amber non-blocking warning banners for skipped notices and dismisses via noticeAction", async () => {
+    const { rpc } = fixtures();
+    const dismissSpy = vi.fn<GlanceRpc["work.dismissFailure"]>(() => ({ ok: true as const }));
+
+    const testRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...rpc,
+      "work.dismissFailure": dismissSpy,
+    };
+
+    const noticeWork: ServerWork = {
+      ...serverWork("waiting", "Watching for new errors · 1 skipped", ["Omnyo Sentry Auto-Solve"]),
+      notices: [
+        {
+          id: "sm-skip:inv_1",
+          severity: "warning",
+          code: "step-skipped",
+          title: "OMNYO-N · Replicate bug · try 1 skipped",
+          text: "Hardware security key required to unlock Daybreak Blue.",
+          sourceId: "thr_child_skip",
+          next: "Approve the key prompt or dismiss this skipped step.",
+          action: {
+            pluginId: "state-machines",
+            kind: "dismiss-skipped",
+            refId: "ins_1:inv_1",
+          },
+        },
+      ],
+    };
+
+    renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        rpc: testRpc,
+        composer: { scope: { kind: "thread", threadId: "thr_home" } },
+        sidebarThreads: { threads: [thread("thr_home")] },
+        experimental_threadWork: { thr_home: noticeWork },
+      },
+    );
+
+    const banner = await screen.findByRole("status", {
+      name: "OMNYO-N · Replicate bug · try 1 skipped",
+    });
+
+    expect(banner.textContent).toContain("Warning");
+    expect(banner.textContent).toContain("Hardware security key required to unlock Daybreak Blue.");
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalledTimes(1));
+
+    expect(dismissSpy.mock.calls[0]?.[0]).toEqual({
+      threadId: "thr_child_skip",
+      failureId: null,
+      turnId: null,
+      noticeAction: {
+        pluginId: "state-machines",
+        kind: "dismiss-skipped",
+        refId: "ins_1:inv_1",
+      },
+    });
+  });
+
+  it("still renders actionable failure banners in compact phone viewports and replaces unconfirmed owner labels", async () => {
+    phoneViewport = true;
+    const { rpc } = fixtures();
+
+    const unconfirmedWork = serverWork("failed", "The run stopped on a sandbox limit.", [
+      "Next owner unconfirmed",
+    ]);
+
+    renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        rpc,
+        composer: { scope: { kind: "thread", threadId: "thr_phone" } },
+        sidebarThreads: { threads: [thread("thr_phone")] },
+        experimental_threadWork: { thr_phone: unconfirmedWork },
+      },
+    );
+
+    const banner = await screen.findByRole("alert", { name: "Run failed" });
+    expect(banner.textContent).toContain("The run stopped on a sandbox limit.");
+    expect(banner.textContent).not.toContain("Next owner unconfirmed");
+
+    cleanup();
+
+    const slot = renderInline(
+      {
+        ...rpc,
+        "card.read": () => ({ view: null }),
+        "card.get": () => ({ view: null, conversationSeq: 0 }),
+      },
+      {
+        sidebarThreads: { threads: [thread("thr_phone")] },
+        experimental_threadWork: { thr_phone: unconfirmedWork },
+      },
+      "thr_phone",
+    );
+
+    const strip = await slot.findByRole("alert", { name: "Run failed" });
+    expect(strip.textContent).toContain("You · Retry or dismiss");
+    expect(strip.textContent).not.toContain("Next owner unconfirmed");
   });
 });

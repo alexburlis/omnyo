@@ -1451,6 +1451,26 @@ export interface ExperimentalProjectSidebarItem {
   experimental_clickToToggle?: boolean;
   /** Start collapsed when no persisted expand/collapse state exists. */
   experimental_defaultCollapsed?: boolean;
+  /** Visual presentation hint for coworker rows in project and Inbox trees. */
+  experimental_presentation?: "default" | "coworker";
+  /** Secondary single-line subtitle shown beneath coworker or step rows. */
+  experimental_subtitle?: string;
+  /** Live presence tone shown beside coworker rows. */
+  experimental_presence?:
+    | "running"
+    | "watching"
+    | "warning"
+    | "attention"
+    | "error"
+    | "paused"
+    | "idle";
+  /** Compact status badge shown on the right edge of a sidebar or coworker item. */
+  experimental_badge?: {
+    label: string;
+    tone: "neutral" | "info" | "warning" | "error" | "success";
+  };
+  /** Whether this item also renders in a dedicated Coworkers group inside the Inbox view. */
+  experimental_inboxScope?: "projects-only" | "group";
   status?: { icon: IconName; label: string };
   indicator?: PluginSidebarThreadIndicator;
   count?: number;

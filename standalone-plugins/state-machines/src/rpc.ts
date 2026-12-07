@@ -24,6 +24,7 @@ import { type EditorDraft } from "./definition/draft.js";
 import { actorPrincipal, isLocalOwner, legacyOwnerPrincipal } from "./runtime/principal.js";
 import { type Actor } from "./runtime/adapter.js";
 import { StateMachineError, StateMachineService, type InstanceView } from "./service.js";
+import { extractInvocationSubject } from "./subject.js";
 
 interface RpcError {
   code: string;
@@ -35,6 +36,8 @@ type Envelope<Value> = { ok: true; value: Value } | { ok: false; error: RpcError
 
 export interface RpcOptions {
   listEnvironments(projectId: string): Promise<RpcEnvironment[]>;
+  acknowledgeThreadFailure?: (threadId: string, reason: string) => Promise<void>;
+  onDismissException?: (instanceId: string) => void;
 }
 
 function callerActor(context?: ExperimentalPluginRpcHandlerContext): Actor {
@@ -66,6 +69,8 @@ function requireOwnerSdk(actor: Actor): void {
 }
 
 const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
+
+const DISMISS_EXCEPTION_PLUGINS = ["glance"] as const;
 
 const MACHINE_LIST_PLUGINS = ["sentry", "workspace-github", "automations"] as const;
 
@@ -587,22 +592,114 @@ export function createStateMachineRpcHandlers(
               { machineId: machine.machineId },
               actor,
             ),
-            instances: instances.map((instance) => ({
-              instanceId: instance.instanceId,
-              lifecycle: instance.lifecycle,
-              phase: instance.phase,
-              stateId: instance.stateId,
-              stateTitle: instance.summary,
-              homeThreadId: instance.homeThreadId,
-              openAttentionCount: attentionByInstance.get(instance.instanceId) ?? 0,
-              activeStepThreadIds: uniqueThreadIds(
-                instance.steps
-                  .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))
-                  .map((step) => step.threadId),
-              ),
-              stepThreadIds: uniqueThreadIds(instance.steps.map((step) => step.threadId)),
-              updatedAt: instance.updatedAt,
-            })),
+            instances: instances.map((instance) => {
+              const threadInvocations = service.listInstanceThreadInvocations(
+                instance.instanceId,
+                actor,
+              );
+
+              const skippedInvocations = service.listSkippedInvocations(instance.instanceId, actor);
+              const skippedIds = new Set(skippedInvocations.map((item) => item.invocationId));
+
+              const cycleMap = new Map<
+                string,
+                {
+                  key: string;
+                  label: string;
+                  title: string | null;
+                  updatedAt: number;
+                  steps: {
+                    invocationId: string;
+                    threadId: string;
+                    stateId: string;
+                    stateTitle: string;
+                    status: (typeof threadInvocations)[number]["status"];
+                    attempt: number;
+                    dispatchedAt: number | null;
+                    failureReason: string | null;
+                    dismissedAt: number | null;
+                    skipped: boolean;
+                  }[];
+                }
+              >();
+
+              for (const inv of threadInvocations) {
+                if (!inv.threadId) continue;
+                const subject = extractInvocationSubject(inv.context, inv.entryId);
+                const timestamp = inv.dispatchedAt || instance.updatedAt;
+                const existing = cycleMap.get(subject.key);
+
+                const step = {
+                  invocationId: inv.invocationId,
+                  threadId: inv.threadId,
+                  stateId: inv.state.id,
+                  stateTitle: inv.state.title,
+                  status: inv.status,
+                  attempt: inv.attempt,
+                  dispatchedAt: inv.dispatchedAt || null,
+                  failureReason: inv.failureReason ?? null,
+                  dismissedAt: inv.dismissedAt ?? null,
+                  skipped: skippedIds.has(inv.invocationId),
+                };
+
+                if (existing) {
+                  existing.steps.push(step);
+
+                  if (timestamp > existing.updatedAt) existing.updatedAt = timestamp;
+
+                  if (!existing.title && subject.title) existing.title = subject.title;
+                } else {
+                  cycleMap.set(subject.key, {
+                    key: subject.key,
+                    label: subject.label,
+                    title: subject.title,
+                    updatedAt: timestamp,
+                    steps: [step],
+                  });
+                }
+              }
+
+              const cycles = [...cycleMap.values()]
+                .map((cycle) => ({
+                  ...cycle,
+                  steps: [...cycle.steps].sort(
+                    (left, right) =>
+                      (left.dispatchedAt ?? 0) - (right.dispatchedAt ?? 0) ||
+                      left.attempt - right.attempt ||
+                      left.invocationId.localeCompare(right.invocationId),
+                  ),
+                }))
+                .sort(
+                  (left, right) =>
+                    right.updatedAt - left.updatedAt || left.key.localeCompare(right.key),
+                );
+
+              const stepThreadIds = uniqueThreadIds([
+                ...instance.steps.map((step) => step.threadId),
+                ...threadInvocations.map((inv) => inv.threadId),
+              ]);
+
+              return {
+                instanceId: instance.instanceId,
+                lifecycle: instance.lifecycle,
+                phase: instance.phase,
+                stateId: instance.stateId,
+                stateTitle: instance.summary,
+                homeThreadId: instance.homeThreadId,
+                openAttentionCount: attentionByInstance.get(instance.instanceId) ?? 0,
+                skippedExceptionCount: skippedInvocations.filter(
+                  (item) => item.dismissedAt === null,
+                ).length,
+                activeStepThreadIds: uniqueThreadIds(
+                  instance.steps
+                    .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))
+                    .map((step) => step.threadId),
+                ),
+                stepThreadIds,
+                cycles,
+                updatedAt: instance.updatedAt,
+              };
+            }),
             updatedAt: machine.updatedAt,
           };
         }),
@@ -826,6 +923,23 @@ export function createStateMachineRpcHandlers(
 
       return options.listEnvironments(input.projectId);
     }),
+    sm_exception_dismiss: handle(async (input, actor) => {
+      const result = service.dismissSkippedInvocation(input, actor);
+      options.onDismissException?.(input.instanceId);
+
+      if (result.threadId && options.acknowledgeThreadFailure) {
+        try {
+          await options.acknowledgeThreadFailure(
+            result.threadId,
+            "Dismissed skipped state machine exception",
+          );
+        } catch {
+          // Best-effort acknowledgement: already acknowledged or absent failure rows must not fail dismiss.
+        }
+      }
+
+      return { dismissedAt: result.dismissedAt };
+    }, DISMISS_EXCEPTION_PLUGINS),
   };
 }
 

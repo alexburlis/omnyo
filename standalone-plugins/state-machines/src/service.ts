@@ -1826,6 +1826,115 @@ export class StateMachineService {
 
     return matches.map((item) => this.inspectInstance({ instanceId: item.id }, actor));
   }
+  listInstanceThreadInvocations(instanceId: string, actor?: Actor): Invocation[] {
+    this.ownedInstance(instanceId, actor);
+
+    return rows(
+      invocationSchema,
+      this.query(
+        "SELECT document FROM sm_invocations WHERE instance_id=? AND json_extract(document,'$.threadId') IS NOT NULL ORDER BY json_extract(document,'$.dispatchedAt') DESC, id DESC LIMIT 100",
+      ).all(instanceId),
+    );
+  }
+  listSkippedInvocations(instanceId: string, actor?: Actor): Invocation[] {
+    this.ownedInstance(instanceId, actor);
+
+    const instance = this.instance(instanceId);
+    const openAttention = this.listAttention({ instanceId, limit: 100 }, actor);
+    const blockingInvocationIds = new Set<string>();
+
+    for (const item of openAttention) {
+      if (item.invocationId) blockingInvocationIds.add(item.invocationId);
+
+      if (item.cause?.invocationId) blockingInvocationIds.add(item.cause.invocationId);
+    }
+
+    return this.listInstanceThreadInvocations(instanceId, actor).filter(
+      (invocation) =>
+        invocation.threadId !== null &&
+        invocation.entryId !== instance.entryId &&
+        (invocation.status === "failed" ||
+          invocation.status === "timed-out" ||
+          invocation.status === "cancelled") &&
+        !blockingInvocationIds.has(invocation.invocationId),
+    );
+  }
+  listHomeInstances(): { instance: Instance; machineName: string; summary: string }[] {
+    const matched = this.activeRows(
+      instanceSchema,
+      this.query(
+        "SELECT id AS instance_id,document FROM sm_instances WHERE json_extract(document,'$.homeThreadId') IS NOT NULL ORDER BY updated_at DESC LIMIT 200",
+      ).all(),
+    );
+
+    return matched.map((instance) => ({
+      instance,
+      machineName: this.machine(instance.machineId).name,
+      summary: this.state(instance).title,
+    }));
+  }
+  dismissSkippedInvocation(input: { instanceId: string; invocationId: string }, actor?: Actor) {
+    this.ownedInstance(input.instanceId, actor);
+
+    let updatedRevision: number | null = null;
+
+    const result = this.tx(() => {
+      const instance = this.instance(input.instanceId);
+
+      const invocation = row(
+        invocationSchema,
+        this.query("SELECT document FROM sm_invocations WHERE id=? AND instance_id=?").get(
+          input.invocationId,
+          input.instanceId,
+        ),
+      );
+
+      if (!invocation) fail("NOT_FOUND", "Step invocation not found.");
+
+      if (!isInvocationTerminal(decodeInvocation(invocation).phase))
+        fail("CONFLICT", "Only ended step invocations can be dismissed.");
+
+      if (invocation.dismissedAt !== null) {
+        return {
+          dismissedAt: invocation.dismissedAt,
+          threadId: invocation.threadId,
+        };
+      }
+
+      const dismissed = this.stepInvocation(invocation, { kind: "dismiss", at: this.clock() });
+      this.saveInvocation(dismissed);
+      instance.revision++;
+      this.saveInstance(instance);
+      updatedRevision = instance.revision;
+
+      return {
+        dismissedAt: dismissed.dismissedAt ?? this.clock(),
+        threadId: dismissed.threadId,
+      };
+    });
+
+    if (updatedRevision !== null) this.changed("instance", input.instanceId, updatedRevision);
+
+    return result;
+  }
+  cacheInvocationFailureReason(invocationId: string, reason: string): boolean {
+    const clean = reason.trim();
+
+    if (!clean) return false;
+
+    return this.tx(() => {
+      const invocation = row(
+        invocationSchema,
+        this.query("SELECT document FROM sm_invocations WHERE id=?").get(invocationId),
+      );
+
+      if (!invocation || invocation.failureReason === clean) return false;
+
+      this.saveInvocation({ ...invocation, failureReason: clean.slice(0, 2_000) });
+
+      return true;
+    });
+  }
   private historyPageQuery(input: { after?: number; before?: number; limit?: number }) {
     if (input.after !== undefined && input.before !== undefined)
       fail("VALIDATION_FAILED", "Choose before or after, not both.");
@@ -3068,6 +3177,13 @@ export class StateMachineService {
           ? "cancelled"
           : "failed";
 
+    const parsedReason = z.object({ reason: z.string() }).loose().safeParse(result.payload);
+    const payloadReason = parsedReason.success ? parsedReason.data.reason.trim() : "";
+
+    const failureReason = !success
+      ? observation.reason?.trim() || payloadReason || invocation.failureReason
+      : null;
+
     const settled = this.stepInvocation(invocation, {
       kind: "observe-quiescent",
       at: this.clock(),
@@ -3078,6 +3194,7 @@ export class StateMachineService {
       candidate,
       receivedAt,
       dueAt,
+      failureReason,
       clearUnknownAcknowledged: options.clearUnknownAcknowledged,
     });
 

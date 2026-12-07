@@ -25,6 +25,7 @@ import {
 } from "./chat-card";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
 import { archiveOverview, cleanOverviewText } from "./overview";
+import { StatusBanner } from "./status-banner";
 import type { PresentationStatus } from "./presentation";
 import {
   readyLabel,
@@ -303,6 +304,7 @@ function SummaryContent({ summary, source }: { summary: ChatSummary; source: Car
 }
 
 interface CompanionContentProps {
+  threadId: string;
   card: VisibleCard;
   source: CardSource;
   seenError: boolean;
@@ -318,12 +320,19 @@ function CompanionContent({ loop, ...props }: CompanionContentProps) {
   );
 }
 
-function CardContent({ card, source, seenError }: Omit<CompanionContentProps, "loop">) {
+function CardContent({ threadId, card, source, seenError }: Omit<CompanionContentProps, "loop">) {
   switch (card.kind) {
-    case "card":
+    case "card": {
+      const showStatusBanner =
+        card.work !== null &&
+        (card.work.primary.label === "failed" || (card.work.notices?.length ?? 0) > 0);
+
       return (
         <>
           <SummaryContent summary={loadedSummary(card)} source={source} />
+          {showStatusBanner && card.work !== null ? (
+            <StatusBanner threadId={threadId} work={card.work} compact className="mt-3" />
+          ) : null}
           <CardAlert
             error={source.error}
             seenError={seenError}
@@ -332,8 +341,22 @@ function CardContent({ card, source, seenError }: Omit<CompanionContentProps, "l
           />
         </>
       );
-    case "work":
-      return <SummaryContent summary={chatSummary(card)} source={null} />;
+    }
+
+    case "work": {
+      const showStatusBanner =
+        card.work.primary.label === "failed" || (card.work.notices?.length ?? 0) > 0;
+
+      return (
+        <>
+          <SummaryContent summary={chatSummary(card)} source={null} />
+          {showStatusBanner ? (
+            <StatusBanner threadId={threadId} work={card.work} compact className="mt-3" />
+          ) : null}
+        </>
+      );
+    }
+
     case "failed":
       return (
         <CardAlert error={card.error} seenError={false} refresh={source.refresh} className="" />
@@ -358,7 +381,13 @@ function AsideCard({ threadId }: PlacementProps) {
       data-glance-companion="aside"
       className="max-h-[calc(100dvh-9rem)] min-h-0 w-full overflow-y-auto overscroll-contain rounded-2xl bg-(--material-raised) p-4 text-sm shadow-(--material-shadow-raised)"
     >
-      <CompanionContent card={card} source={source} seenError={seenError} loop={loop} />
+      <CompanionContent
+        threadId={threadId}
+        card={card}
+        source={source}
+        seenError={seenError}
+        loop={loop}
+      />
     </section>
   );
 }
@@ -432,6 +461,13 @@ function ToolbarCard({ threadId }: PlacementProps) {
   const { status, line } = pillText(summary);
   const updating = summary?.updating ?? false;
 
+  const noticeCount =
+    card.kind === "card"
+      ? (card.work?.notices?.length ?? 0)
+      : card.kind === "work"
+        ? (card.work.notices?.length ?? 0)
+        : 0;
+
   const toggle = () => {
     const pill = pillRef.current?.getBoundingClientRect();
 
@@ -488,6 +524,11 @@ function ToolbarCard({ threadId }: PlacementProps) {
           />
         )}
         <span className="max-w-[360px] min-w-0 truncate">{line}</span>
+        {noticeCount > 0 && status !== "failed" ? (
+          <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-2xs font-medium text-warning-text">
+            {`${noticeCount} skipped`}
+          </span>
+        ) : null}
         <StaleStatus stale={summary?.stale ?? false} />
         {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
         <span id={statusId} className="sr-only">
@@ -512,7 +553,13 @@ function ToolbarCard({ threadId }: PlacementProps) {
               onKeyDown={onKeyDown}
               onBlur={onBlur}
             >
-              <CompanionContent card={card} source={source} seenError={seenError} loop={loop} />
+              <CompanionContent
+                threadId={threadId}
+                card={card}
+                source={source}
+                seenError={seenError}
+                loop={loop}
+              />
             </div>,
             document.body,
           )}
