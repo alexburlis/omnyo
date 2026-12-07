@@ -57,17 +57,26 @@ function useHorizontalFades(
   return fades;
 }
 
-function fadeMask({ start, end }: StatusRowFades): CSSProperties | undefined {
+function fadeMask(
+  { start, end }: StatusRowFades,
+  fadePx: number,
+): CSSProperties | undefined {
   if (!start && !end) return undefined;
 
   const mask = `linear-gradient(to right, ${
-    start ? `transparent 0, #000 ${FADE_PX}px` : "#000 0"
-  }, ${end ? `#000 calc(100% - ${FADE_PX}px), transparent 100%` : "#000 100%"})`;
+    start ? `transparent 0, #000 ${fadePx}px` : "#000 0"
+  }, ${end ? `#000 calc(100% - ${fadePx}px), transparent 100%` : "#000 100%"})`;
 
   return { maskImage: mask, WebkitMaskImage: mask };
 }
 
-export function FooterStatusLine({ children }: { children: ReactNode }) {
+export function FooterStatusLine({
+  children,
+  fadePx = FADE_PX,
+}: {
+  children: ReactNode;
+  fadePx?: number;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const fades = useHorizontalFades(scrollRef, contentRef);
@@ -76,7 +85,7 @@ export function FooterStatusLine({ children }: { children: ReactNode }) {
     <div
       ref={scrollRef}
       className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      style={fadeMask(fades)}
+      style={fadeMask(fades, fadePx)}
     >
       <div
         ref={contentRef}
