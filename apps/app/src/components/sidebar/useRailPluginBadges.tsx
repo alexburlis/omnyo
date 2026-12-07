@@ -20,13 +20,17 @@ function sameBadge(first: Badge | undefined, second: Badge): boolean {
 }
 
 function BadgeObserver({
-  panel,
+  panelId,
+  pluginId,
+  useBadge,
   onChange,
 }: {
-  panel: PluginNavPanelSlot;
+  panelId: string;
+  pluginId: string;
+  useBadge: NonNullable<PluginNavPanelSlot["experimental_useBadge"]>;
   onChange: Change;
 }) {
-  const raw = panel.experimental_useBadge?.();
+  const raw = useBadge();
   const count = raw?.count;
   const tone = raw?.tone;
   const dot = raw?.dot;
@@ -40,7 +44,8 @@ function BadgeObserver({
     [count, tone, dot, running, stale, label, present],
   );
 
-  const key = `${panel.pluginId}/${panel.id}`;
+  const key = `${pluginId}/${panelId}`;
+
   useEffect(() => {
     onChange(key, badge);
 
@@ -75,14 +80,19 @@ export function useRailPluginBadges(
   );
 
   const observers = entries.map(({ panel }) =>
-    panel?.experimental_useBadge ? (
+    panel && panel.experimental_useBadge ? (
       <PluginHookBoundary
         key={`${panel.pluginId}/${panel.id}/${panel.generation}`}
         pluginId={panel.pluginId}
         scope={`railBadge:${panel.id}`}
         resetKey={String(panel.generation)}
       >
-        <BadgeObserver panel={panel} onChange={onChange} />
+        <BadgeObserver
+          panelId={panel.id}
+          pluginId={panel.pluginId}
+          useBadge={panel.experimental_useBadge}
+          onChange={onChange}
+        />
       </PluginHookBoundary>
     ) : null,
   );
