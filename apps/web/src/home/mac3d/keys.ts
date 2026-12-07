@@ -19,7 +19,7 @@ const CAP = PITCH - GAP;
 const UNITS = 14.5;
 
 /** Where the first row of keys starts, measured from the rear edge of the base. */
-export const KEYS_Z = 20;
+export const KEYS_Z = 23;
 
 export const KEYS_WIDTH = UNITS * PITCH - GAP;
 

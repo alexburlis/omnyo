@@ -53,7 +53,7 @@ const WELL_Z = KEYS_Z - WELL_PAD;
 
 const KEY_HEIGHT = 0.2;
 
-const PAD = { width: 159, depth: 99, front: 6.8 } as const;
+const PAD = { width: 159, depth: 99, front: 4.8 } as const;
 
 const FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Helvetica Neue", Arial, sans-serif';
@@ -301,29 +301,17 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
   return textureOf(element, anisotropy);
 }
 
-/** Linear transmission of light across one staggered pair of speaker bores. */
+/** One perforation. Mipmaps average the square lattice into the deck at small sizes. */
 function grilleTile(anisotropy: number) {
-  const { element, context } = canvas(64, 112);
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, 64, 112);
+  const { element, context } = canvas(64, 64);
+  const bore = context.createRadialGradient(32, 32, 0, 32, 32, 18);
 
-  for (const [x, y] of [
-    [16, 28],
-    [48, 84],
-    [-16, 84],
-    [80, 28],
-  ] as const) {
-    const bore = context.createRadialGradient(x, y, 0, x, y, 23);
-    bore.addColorStop(0, "#0b0b0b");
-    bore.addColorStop(0.68, "#141414");
-    bore.addColorStop(0.83, "#444");
-    bore.addColorStop(0.93, "#aaa");
-    bore.addColorStop(1, "#fff");
-    context.fillStyle = bore;
-    context.beginPath();
-    context.arc(x, y, 23, 0, 2 * Math.PI);
-    context.fill();
-  }
+  bore.addColorStop(0, "#292929");
+  bore.addColorStop(0.7, "#393939");
+  bore.addColorStop(0.9, "#aaa");
+  bore.addColorStop(1, "#fff");
+  context.fillStyle = bore;
+  context.fillRect(0, 0, 64, 64);
 
   const texture = new CanvasTexture(element);
   texture.wrapS = texture.wrapT = RepeatWrapping;
@@ -474,6 +462,11 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const deckMetal = keep(body.clone());
   const bores = keep(grilleTile(anisotropy));
+
+  const grilleInner = WELL_WIDTH / 2 + 1;
+  const grilleOuter = MAC.width / 2 - 1.5;
+  const grilleCenter = (grilleInner + grilleOuter) / 2;
+  const grilleHalfWidth = (grilleOuter - grilleInner) / 2;
   deckMetal.onBeforeCompile = (shader, renderer) => {
     finish(shader, renderer);
     shader.uniforms.speakerBores = { value: bores };
@@ -481,12 +474,12 @@ export function buildMac(anisotropy: number, environment: Texture) {
       "uniform sampler2D speakerBores;\n" +
       shader.fragmentShader.replace(
         "#include <opaque_fragment>",
-        `vec2 rail = vec2(abs(vMetalPoint.x) - ${(MAC.width / 2 - 19.5).toFixed(2)}, vMetalPoint.z - ${(WELL_Z + WELL_DEPTH / 2).toFixed(2)});
-       vec2 edge = abs(rail) - vec2(11.5, ${(KEYS_DEPTH / 2 - 1).toFixed(2)});
-       float border = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - 1.0;
+        `vec2 rail = vec2(abs(vMetalPoint.x) - ${grilleCenter.toFixed(2)}, vMetalPoint.z - ${(WELL_Z + WELL_DEPTH / 2).toFixed(2)});
+       vec2 edge = abs(rail) - vec2(${(grilleHalfWidth - 0.4).toFixed(2)}, 53.1);
+       float border = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - 0.4;
        float aa = max(fwidth(border), 0.02);
        float coverage = 1.0 - smoothstep(-aa, aa, border);
-       float bore = texture2D(speakerBores, vMetalPoint.xz / vec2(1.02, 1.78)).r;
+       float bore = texture2D(speakerBores, vMetalPoint.xz / 0.93).r;
        outgoingLight *= mix(1.0, bore, coverage);
        #include <opaque_fragment>`,
       );

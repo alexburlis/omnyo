@@ -81,7 +81,7 @@ html:not(.dark) .mac {
   position: absolute;
   overflow: hidden;
   background: radial-gradient(
-    circle at 50% 1.32%,
+    circle at 50% var(--lens-center),
     #78828b 0.03%,
     #19202a 0.18%,
     #08090a 0.45%,
@@ -97,8 +97,9 @@ html:not(.dark) .mac {
   isolation: isolate;
   mask:
     linear-gradient(#000 0 0),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 10' preserveAspectRatio='none'%3E%3Crect width='36' height='10' rx='5'/%3E%3C/svg%3E")
-      center 0.55% / 3.7% 1.55% no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 58 31' preserveAspectRatio='none'%3E%3Crect width='58' height='31' rx='15.5'/%3E%3C/svg%3E")
+      center var(--island-position) / var(--island-width) var(--island-height)
+      no-repeat;
   mask-composite: subtract;
 }
 
