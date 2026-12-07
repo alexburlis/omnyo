@@ -24,8 +24,10 @@ selected, at its web page: `/native/chats`, `/native/inbox`,
 `/plugins/team-chat/chat`, `/native/apps` and `/native/search`
 (`src/lib/shell/shell-tabs.ts`). Each page is flagged with
 `document.documentElement.dataset.nativeTabBar = "<tab id>"` before it loads,
-so the web app hides its drawer. Selecting the current tab again returns its
-page to the tab's root, and the WebView's back swipe walks the page's history.
+so the web app can reserve the left edge for the WebView's Back gesture.
+Swipe right inside a chat to open the sidebar and left across it to close it.
+Selecting the current tab again returns to its root. The phone uses the
+single WebView shell when the paired server lacks the native tab pages.
 `/webview?path=` links (deep links, notification taps, share intents) open in
 the Chats tab. Android and iPad keep one WebView with the web app's own
 sidebar.
