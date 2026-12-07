@@ -50,16 +50,16 @@ export function openWindowTabInStore(
   store: WindowTabsStore,
   url: string,
   title: string,
-): boolean {
+): string | null {
   const state = store.get(windowTabsAtom);
 
-  if (state === null) return false;
+  if (state === null) return null;
 
   const next = openTab(state, { url, title, activate: true });
 
-  if (next === state) return false;
+  if (next === state) return null;
 
   store.set(windowTabsAtom, next);
 
-  return true;
+  return next.activeTabId;
 }

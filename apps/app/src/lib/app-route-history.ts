@@ -105,10 +105,7 @@ export function getBackEntries(
   for (let candidate = state.index - 1; candidate >= 0; candidate -= 1) {
     const entry = state.entries[candidate];
 
-    if (
-      isHistoryTarget(entry, current) &&
-      entry.url !== previousUrl
-    ) {
+    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
       results.push({ index: candidate, url: entry.url });
       previousUrl = entry.url;
 
@@ -138,10 +135,7 @@ export function getForwardEntries(
   ) {
     const entry = state.entries[candidate];
 
-    if (
-      isHistoryTarget(entry, current) &&
-      entry.url !== previousUrl
-    ) {
+    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
       results.push({ index: candidate, url: entry.url });
       previousUrl = entry.url;
 
@@ -299,6 +293,19 @@ export function registerAppRouteTabResolver(
       tabResolver = null;
     }
   };
+}
+
+export function setCurrentAppRouteHistoryTabId(tabId: string): void {
+  const current = historyState.entries[historyState.index];
+
+  if (current === undefined || current.tabId === tabId) {
+    return;
+  }
+
+  const entries = historyState.entries.slice();
+  entries[historyState.index] = historyEntry(current.key, current.url, tabId);
+  historyState = { entries, index: historyState.index };
+  notifyHistoryListeners();
 }
 
 function subscribeToHistory(listener: () => void): () => void {

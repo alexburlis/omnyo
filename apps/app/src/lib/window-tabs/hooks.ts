@@ -7,14 +7,24 @@ import {
 } from "react";
 import { useAtomValue, useStore } from "jotai";
 import { useLocation } from "react-router-dom";
-import { useActivatedRouteNavigate } from "@/components/ui/app-route-anchor";
-import { registerAppRouteTabResolver } from "@/lib/app-route-history";
+import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
+import { useSidebarScope } from "@/components/sidebar/sidebarScope";
+import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
+import {
+  registerAppRouteTabResolver,
+  setCurrentAppRouteHistoryTabId,
+} from "@/lib/app-route-history";
+import { getRootComposeRoutePath } from "@/lib/route-paths";
+import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
+import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
+import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import {
   pendingWindowTabActivationAtom,
   windowTabCountAtom,
   windowTabsAtom,
 } from "./atoms";
 import {
+  activateTab,
   adjacentTabId,
   closeOtherTabs,
   closeTab,
@@ -25,6 +35,8 @@ import {
 } from "./ops";
 import { applyLocationToWindowTabs, openWindowTabInStore } from "./sync";
 import type { WindowTabDirection, WindowTabsState } from "./types";
+
+const NEW_CHAT_TAB_TITLE = "New chat";
 
 interface LatestPlaceTitle {
   url: string;
@@ -100,7 +112,42 @@ export function useWindowTabsRouteSync(activeTitle: string): void {
 
 export function useWindowTabActions(): WindowTabActions {
   const store = useStore();
-  const activate = useActivatedRouteNavigate();
+  const location = useLocation();
+  const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+  const currentUrlRef = useRef(currentUrl);
+  useLayoutEffect(() => {
+    currentUrlRef.current = currentUrl;
+  }, [currentUrl]);
+  const navigateImmediately = useImmediateRouteNavigate();
+  const playChatOpenHaptic = useChatOpenHaptic();
+  const sidebarScope = useSidebarScope();
+  const setRootComposeProjectId = useSetRootComposeProjectId();
+
+  const syncActiveTabRoute = useCallback(
+    (tabId: string, url: string, options?: { focusPrompt?: boolean }) => {
+      const isSameCommittedUrl =
+        url === currentUrlRef.current &&
+        store.get(pendingWindowTabActivationAtom) === null;
+
+      if (isSameCommittedUrl) {
+        store.set(pendingWindowTabActivationAtom, null);
+        setCurrentAppRouteHistoryTabId(tabId);
+
+        return;
+      }
+
+      const target = paneContentForPathname(stripRoutePathSuffix(url));
+
+      if (target?.kind === "thread") playChatOpenHaptic(target.threadId);
+
+      store.set(pendingWindowTabActivationAtom, tabId);
+      navigateImmediately(
+        url,
+        options?.focusPrompt ? { state: { focusPrompt: true } } : undefined,
+      );
+    },
+    [navigateImmediately, playChatOpenHaptic, store],
+  );
 
   const showActiveTab = useCallback(
     (previous: WindowTabsState, next: WindowTabsState) => {
@@ -110,9 +157,9 @@ export function useWindowTabActions(): WindowTabActions {
 
       const active = findActiveTab(next);
 
-      if (active !== null) activate(active.url);
+      if (active !== null) syncActiveTabRoute(active.id, active.url);
     },
-    [activate, store],
+    [store, syncActiveTabRoute],
   );
 
   const select = useCallback(
@@ -124,29 +171,51 @@ export function useWindowTabActions(): WindowTabActions {
 
       if (state.activeTabId === id) return true;
 
-      store.set(pendingWindowTabActivationAtom, id);
-      activate(tab.url);
+      const next = activateTab(state, id);
+
+      store.set(windowTabsAtom, next);
+      syncActiveTabRoute(id, tab.url);
 
       return true;
     },
-    [activate, store],
+    [store, syncActiveTabRoute],
   );
 
   const openNew = useCallback(() => {
     const state = store.get(windowTabsAtom);
     const active = state === null ? null : findActiveTab(state);
 
-    if (
-      active === null ||
-      !openWindowTabInStore(store, active.url, active.title)
-    ) {
-      return false;
+    if (active === null) return false;
+
+    const activeContent = paneContentForPathname(
+      stripRoutePathSuffix(active.url),
+    );
+
+    const newChatProjectId =
+      sidebarScope.kind === "project"
+        ? sidebarScope.projectId
+        : activeContent?.kind === "thread"
+          ? activeContent.projectId
+          : undefined;
+
+    if (newChatProjectId !== undefined) {
+      setRootComposeProjectId(newChatProjectId);
     }
 
-    activate(active.url);
+    const newChatUrl = getRootComposeRoutePath();
+
+    const createdTabId = openWindowTabInStore(
+      store,
+      newChatUrl,
+      NEW_CHAT_TAB_TITLE,
+    );
+
+    if (createdTabId === null) return false;
+
+    syncActiveTabRoute(createdTabId, newChatUrl, { focusPrompt: true });
 
     return true;
-  }, [activate, store]);
+  }, [setRootComposeProjectId, sidebarScope, store, syncActiveTabRoute]);
 
   const close = useCallback(
     (id: string) => {
@@ -215,15 +284,14 @@ export function useWindowTabActions(): WindowTabActions {
 
       if (next === state) return false;
 
-      store.set(pendingWindowTabActivationAtom, next.activeTabId);
       store.set(windowTabsAtom, next);
       const active = findActiveTab(next);
 
-      if (active !== null) activate(active.url);
+      if (active !== null) syncActiveTabRoute(active.id, active.url);
 
       return true;
     },
-    [activate, store],
+    [store, syncActiveTabRoute],
   );
 
   const cycle = useCallback(

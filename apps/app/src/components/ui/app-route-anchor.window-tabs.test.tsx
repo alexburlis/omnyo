@@ -11,6 +11,7 @@ import { windowTabsAtom } from "@/lib/window-tabs/atoms";
 import {
   RouteAnchor,
   RouteNavigationProvider,
+  useIsRouteNavigationPending,
   useRouteAnchorDelegate,
 } from "./app-route-anchor";
 
@@ -20,8 +21,18 @@ const NEXT_ROUTE = "/projects/prj-a/threads/thr-next";
 
 type Store = ReturnType<typeof createStore>;
 
+const pendingSamples: boolean[] = [];
+
 function CurrentPath() {
-  return <output data-testid="current-path">{useLocation().pathname}</output>;
+  const location = useLocation();
+  pendingSamples.push(useIsRouteNavigationPending());
+
+  return (
+    <>
+      <output data-testid="current-path">{location.pathname}</output>
+      <output data-testid="current-key">{location.key}</output>
+    </>
+  );
 }
 
 function DelegatedLink() {
@@ -59,6 +70,7 @@ function renderLinks(store: Store, compact = false) {
         <MemoryRouter initialEntries={[CURRENT_ROUTE]}>
           <RouteNavigationProvider>
             <CurrentPath />
+            <RouteAnchor href={CURRENT_ROUTE}>open thr-current</RouteAnchor>
             <RouteAnchor href={NEXT_ROUTE}>open thr-next</RouteAnchor>
             <DelegatedLink />
           </RouteNavigationProvider>
@@ -77,12 +89,13 @@ async function expectPath(path: string): Promise<void> {
 }
 
 afterEach(() => {
+  pendingSamples.length = 0;
   cleanup();
 });
 
 describe("route anchors and window tabs", () => {
   it.each(["open thr-next", "delegated thr-next"])(
-    "opens %s in a new active window tab on Option-click",
+    "opens %s in a new active window tab on Option-click without pending transition",
     async (name) => {
       const store = storeWithOneTab();
       renderLinks(store);
@@ -95,8 +108,27 @@ describe("route anchors and window tabs", () => {
       expect(tabUrls(store)).toEqual([CURRENT_ROUTE, NEXT_ROUTE]);
       expect(store.get(windowTabsAtom)?.activeTabId).not.toBe("tab-current");
       await expectPath(NEXT_ROUTE);
+      expect(pendingSamples).not.toContain(true);
     },
   );
+
+  it("opens a second tab without navigating when Option-clicking the current URL", () => {
+    const store = storeWithOneTab();
+    renderLinks(store);
+
+    const initialKey = screen.getByTestId("current-key").textContent;
+
+    const notPrevented = fireEvent.click(
+      screen.getByRole("link", { name: "open thr-current" }),
+      { altKey: true },
+    );
+
+    expect(notPrevented).toBe(false);
+    expect(tabUrls(store)).toEqual([CURRENT_ROUTE, CURRENT_ROUTE]);
+    expect(store.get(windowTabsAtom)?.activeTabId).not.toBe("tab-current");
+    expect(screen.getByTestId("current-key").textContent).toBe(initialKey);
+    expect(pendingSamples).not.toContain(true);
+  });
 
   it.each(["open thr-next", "delegated thr-next"])(
     "still opens %s in a split on Command-click",

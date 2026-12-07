@@ -17,6 +17,12 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
+import { setCurrentAppRouteHistoryTabId } from "@/lib/app-route-history";
+import {
+  pendingWindowTabActivationAtom,
+  windowTabsAtom,
+} from "@/lib/window-tabs/atoms";
+import { findActiveTab } from "@/lib/window-tabs/ops";
 import { openWindowTabInStore } from "@/lib/window-tabs/sync";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
@@ -200,13 +206,39 @@ export function RouteNavigationProvider({
 
   const openInTab = useCallback<RouteNavigation["openInTab"]>(
     (path) => {
-      if (isCompact || !openWindowTabInStore(store, path, "")) return false;
+      if (isCompact) return false;
 
-      activateRoute(path);
+      const previousState = store.get(windowTabsAtom);
+
+      const previousActiveUrl =
+        previousState === null
+          ? null
+          : (findActiveTab(previousState)?.url ?? null);
+
+      const createdTabId = openWindowTabInStore(store, path, "");
+
+      if (createdTabId === null) return false;
+
+      if (
+        path === previousActiveUrl &&
+        store.get(pendingWindowTabActivationAtom) === null
+      ) {
+        store.set(pendingWindowTabActivationAtom, null);
+        setCurrentAppRouteHistoryTabId(createdTabId);
+
+        return true;
+      }
+
+      const target = paneContentForPathname(stripRoutePathSuffix(path));
+
+      if (target?.kind === "thread") playChatOpenHaptic(target.threadId);
+
+      store.set(pendingWindowTabActivationAtom, createdTabId);
+      navigateImmediately(path);
 
       return true;
     },
-    [activateRoute, isCompact, store],
+    [isCompact, navigateImmediately, playChatOpenHaptic, store],
   );
 
   useEffect(() => {
