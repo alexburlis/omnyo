@@ -2444,12 +2444,33 @@
   color: var(--subtle-foreground);
 }
 .ct-row[data-coworker="true"] {
-  min-height: 36px;
+  min-height: 40px;
+  padding-inline-end: 4px;
 }
 .ct-row-link[data-coworker="true"] {
+  gap: 10px;
+  padding: 5px 6px 5px 8px;
+}
+.ct-row[data-coworker="true"] .ct-row-title {
+  font-size: var(--text-sm, 13px);
+  font-weight: 500;
+  line-height: 18px;
+}
+.ct-row[data-coworker="true"] > .ct-kids {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px 4px 8px;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--subtle-foreground);
+}
+.ct-row[data-coworker="true"] > .ct-kids:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
 .ct-coworker-avatar {
   position: relative;
@@ -2457,21 +2478,20 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
-  background: color-mix(in oklab, var(--accent) 45%, var(--surface, transparent));
-  color: var(--foreground);
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  color: var(--muted-foreground);
 }
 .ct-presence-dot {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  border: 1.5px solid var(--sidebar, var(--background));
+  border: 2px solid var(--sidebar, var(--background));
   background: var(--muted-foreground);
 }
 .ct-presence-dot[data-presence="running"] {
@@ -2497,28 +2517,14 @@
   min-width: 0;
 }
 .ct-project-items .ct-row-summary {
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 15px;
 }
-.ct-row-title-line {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-.ct-project-pill {
-  flex-shrink: 0;
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-radius: 9999px;
-  padding: 0 5px;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 15px;
+.ct-row-project {
   color: var(--subtle-foreground);
-  background: color-mix(in oklab, var(--muted) 75%, transparent);
+}
+.ct-row-project:not(:last-child)::after {
+  content: " · ";
 }
 .ct-item-badge {
   flex-shrink: 0;

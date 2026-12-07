@@ -362,7 +362,7 @@ describe("state machine sidebar groups", () => {
       experimental_presentation: "coworker",
       experimental_inboxScope: "group",
       experimental_presence: "warning",
-      experimental_subtitle: "Watching · 1 skipped",
+      experimental_subtitle: "Watching · Watch Sentry",
       experimental_badge: { label: "1 skipped", tone: "warning" },
       experimental_defaultCollapsed: false,
       indicator: "dependency-failed",

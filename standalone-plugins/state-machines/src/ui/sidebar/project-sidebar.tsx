@@ -195,10 +195,7 @@ function resolveCoworkerPresentation(args: {
     const stepText =
       runningStepLabel ?? activeThread?.displayTitle ?? primaryInstance?.stateTitle ?? "Working";
 
-    const subtitle =
-      undismissedSkippedCount > 0
-        ? `Running · ${stepText} · ${undismissedSkippedCount} skipped`
-        : `Running · ${stepText}`;
+    const subtitle = `Running · ${stepText}`;
 
     return {
       presence: "running",
@@ -216,7 +213,7 @@ function resolveCoworkerPresentation(args: {
     const isPaused = activeInstances.some((inst) => inst.lifecycle === "paused");
     const isWatching = activeInstances.some((inst) => inst.lifecycle === "running");
     const lead = isPaused ? "Paused" : isWatching ? "Watching" : "Active";
-    const subtitle = `${lead} · ${undismissedSkippedCount} skipped`;
+    const subtitle = primaryInstance?.stateTitle ? `${lead} · ${primaryInstance.stateTitle}` : lead;
 
     return {
       presence: "warning",

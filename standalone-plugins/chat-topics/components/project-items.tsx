@@ -90,6 +90,19 @@ function ItemRow({
     className: "min-w-0 flex-1 bg-transparent text-xs outline-none",
   });
 
+  const toggle =
+    children.length > 0 ? (
+      <button
+        type="button"
+        className="ct-kids"
+        aria-label={`${collapsed ? "Expand" : "Collapse"} ${item.label}`}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed(!collapsed)}
+      >
+        <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden className="size-3" />
+      </button>
+    ) : null;
+
   const row = (
     <div
       className="ct-row"
@@ -99,17 +112,7 @@ function ItemRow({
       data-depth={depth}
       style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
     >
-      {children.length > 0 ? (
-        <button
-          type="button"
-          className="ct-kids"
-          aria-label={`${collapsed ? "Expand" : "Collapse"} ${item.label}`}
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden className="size-3" />
-        </button>
-      ) : null}
+      {children.length > 0 && !coworker ? toggle : null}
       {nameEdit.editor ?? (
         <a
           href={item.href}
@@ -144,19 +147,21 @@ function ItemRow({
             <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />
           )}
           <span className="ct-row-text">
-            <span className="ct-row-title-line">
-              <span className="ct-row-title">{item.label}</span>
-              {coworker && projectName ? (
-                <span className="ct-project-pill">{projectName}</span>
-              ) : null}
-            </span>
-            {subtitle ? <span className="ct-row-summary">{subtitle}</span> : null}
+            <span className="ct-row-title">{item.label}</span>
+            {(coworker && projectName) || subtitle ? (
+              <span className="ct-row-summary">
+                {coworker && projectName ? (
+                  <span className="ct-row-project">{projectName}</span>
+                ) : null}
+                {subtitle ? <span>{subtitle}</span> : null}
+              </span>
+            ) : null}
           </span>
           {badge ? (
             <span className="ct-item-badge" data-tone={badge.tone}>
               {badge.label}
             </span>
-          ) : item.indicator ? (
+          ) : coworker ? null : item.indicator ? (
             <ThreadStatusGlyph indicator={item.indicator} size="compact" />
           ) : item.status ? (
             <span title={item.status.label}>
@@ -169,6 +174,7 @@ function ItemRow({
           ) : null}
         </a>
       )}
+      {coworker ? toggle : null}
     </div>
   );
 
