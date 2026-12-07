@@ -23,6 +23,7 @@ import { CTA, HERO, STEPS, STORY, STORY_LINES, WINDOWS } from "./content";
 import { Desk } from "./desk";
 import { Devices } from "./devices";
 import { MacBook } from "./macbook";
+import { startMacStage } from "./mac-stage";
 import {
   Bento,
   Chapters,
@@ -98,16 +99,8 @@ function Hero({ macDownload, recentCommits }: LandingPageProps) {
         )}
       </div>
       <div className="hero-stage" aria-hidden="true">
-        <div className="hero-mark" data-anchor="hero-mark">
-          <svg className="hero-orbit" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="49.6" />
-            <circle cx="50" cy="50" r="38" className="hero-orbit-faint" />
-          </svg>
-          <Mark className="static-mark" />
-          <span className="tag tag--a">codex · reviewing</span>
-          <span className="tag tag--b">preview · localhost:5174</span>
-          <span className="tag tag--c">claude · needs you</span>
-        </div>
+        <div className="hero-mark" data-anchor="hero-mark" />
+        <div className="hero-spot" data-mac-spot />
       </div>
       <div className="hero-scroll" aria-hidden="true">
         <span>Scroll</span>
@@ -204,13 +197,24 @@ const stateOf = (index: number, active: number) =>
 
 const REPLAY_MS = 15_000;
 
-function Product() {
+const HERO_REPLAY_PX = 240;
+
+function Product({ hero }: { hero: ReactNode }) {
   const [active, setActive] = useState(0);
   const [run, setRun] = useState(0);
   const current = STEPS[active] ?? STEPS[0];
   const sectionRef = useRef<HTMLElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const stepperRef = useRef<BeatStepper | null>(null);
+
+  useEffect(() => {
+    const track = trackRef.current;
+
+    if (!track) return;
+
+    return startMacStage(track);
+  }, []);
 
   useEffect(() => {
     const section = sectionRef.current;
@@ -238,90 +242,113 @@ function Product() {
 
     if (!pin) return;
 
-    const replay = setInterval(() => {
-      if (document.hidden || !pin.hasAttribute("data-landed")) return;
+    const again = () => startTransition(() => setRun((value) => value + 1));
 
-      startTransition(() => setRun((value) => value + 1));
+    const replay = setInterval(() => {
+      const watched =
+        pin.hasAttribute("data-landed") || window.scrollY < HERO_REPLAY_PX;
+
+      if (!document.hidden && watched) again();
     }, REPLAY_MS);
 
-    return () => clearInterval(replay);
+    const landing = new MutationObserver(() => {
+      if (pin.hasAttribute("data-landed")) again();
+    });
+
+    landing.observe(pin, {
+      attributes: true,
+      attributeFilter: ["data-landed"],
+    });
+
+    return () => {
+      clearInterval(replay);
+      landing.disconnect();
+    };
   }, [active]);
 
   return (
-    <section
-      ref={sectionRef}
-      className="walk-section"
-      data-progress="local"
-      data-scene="app"
-      aria-label="How it works"
-      id="how-it-works"
-    >
-      <span
-        className="veil-disc veil-disc--app"
-        data-disc="app"
-        aria-hidden="true"
-      />
-      <div ref={pinRef} className="pin walkthrough">
-        <div className="walk-sky" aria-hidden="true">
-          <span className="kinetic-stars" />
-          <span className="walk-light" />
-        </div>
-        <div className="walk-copy">
-          <div className="kinetic-words">
-            {STEPS.map((entry, index) => (
-              <div
-                key={entry.id}
-                className={`kinetic-word ${stateOf(index, active)}`}
-              >
-                <p className="kinetic-problem">
-                  <span className="kinetic-problem-index" aria-hidden="true">
-                    {step(index)}
-                  </span>
-                  <span className="kinetic-problem-text">
-                    <span className="kinetic-sr">Problem: </span>
-                    <span className="kinetic-problem-strike">
-                      {entry.problem}
-                    </span>
-                  </span>
-                </p>
-                <h3>
-                  <span>{entry.title}</span>
-                </h3>
-                <p className="kinetic-word-detail">{entry.detail}</p>
-              </div>
-            ))}
+    <div ref={trackRef} className="mac-track">
+      {hero}
+      <section
+        ref={sectionRef}
+        className="walk-section"
+        data-progress="local"
+        data-scene="app"
+        aria-label="How it works"
+        id="how-it-works"
+      >
+        <span
+          className="veil-disc veil-disc--app"
+          data-disc="app"
+          aria-hidden="true"
+        />
+        <div ref={pinRef} className="pin walkthrough">
+          <div className="walk-sky" aria-hidden="true">
+            <span className="kinetic-stars" />
+            <span className="walk-light" />
           </div>
+          <div className="walk-copy">
+            <div className="kinetic-words">
+              {STEPS.map((entry, index) => (
+                <div
+                  key={entry.id}
+                  className={`kinetic-word ${stateOf(index, active)}`}
+                >
+                  <p className="kinetic-problem">
+                    <span className="kinetic-problem-index" aria-hidden="true">
+                      {step(index)}
+                    </span>
+                    <span className="kinetic-problem-text">
+                      <span className="kinetic-sr">Problem: </span>
+                      <span className="kinetic-problem-strike">
+                        {entry.problem}
+                      </span>
+                    </span>
+                  </p>
+                  <h3>
+                    <span>{entry.title}</span>
+                  </h3>
+                  <p className="kinetic-word-detail">{entry.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="walk-mac-slot" data-mac-slot aria-hidden="true" />
+          <ol
+            className="kinetic-rail walk-rail"
+            aria-label="Walkthrough steps"
+            style={
+              {
+                "--fill": active / Math.max(1, STEPS.length - 1),
+              } as CSSProperties
+            }
+          >
+            {STEPS.map((entry, index) => (
+              <li key={entry.id} className={stateOf(index, active)}>
+                <button
+                  type="button"
+                  className="kinetic-rail-button"
+                  aria-current={index === active ? "step" : undefined}
+                  aria-label={`${step(index)} ${entry.label}`}
+                  onClick={() => stepperRef.current?.goTo(index)}
+                >
+                  <span className="kinetic-rail-dot" aria-hidden="true" />
+                  <span className="kinetic-rail-time">{step(index)}</span>
+                  <span className="kinetic-rail-label">{entry.label}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
         </div>
-        <MacBook className="walk-mac">
-          <Desk scene={current.id} run={run} />
-        </MacBook>
-        <ol
-          className="kinetic-rail walk-rail"
-          aria-label="Walkthrough steps"
-          style={
-            {
-              "--fill": active / Math.max(1, STEPS.length - 1),
-            } as CSSProperties
-          }
-        >
-          {STEPS.map((entry, index) => (
-            <li key={entry.id} className={stateOf(index, active)}>
-              <button
-                type="button"
-                className="kinetic-rail-button"
-                aria-current={index === active ? "step" : undefined}
-                aria-label={`${step(index)} ${entry.label}`}
-                onClick={() => stepperRef.current?.goTo(index)}
-              >
-                <span className="kinetic-rail-dot" aria-hidden="true" />
-                <span className="kinetic-rail-time">{step(index)}</span>
-                <span className="kinetic-rail-label">{entry.label}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+      </section>
+      <div className="mac-layer">
+        <div className="mac-pinned">
+          <MacBook className="walk-mac">
+            <Desk scene={current.id} run={run} />
+          </MacBook>
+        </div>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -364,8 +391,9 @@ export default function Page({ macDownload, recentCommits }: LandingPageProps) {
       productMorph
       themed
     >
-      <Hero macDownload={resolved} recentCommits={recentCommits} />
-      <Product />
+      <Product
+        hero={<Hero macDownload={resolved} recentCommits={recentCommits} />}
+      />
       <Story />
       <Promises />
       <Chapters />

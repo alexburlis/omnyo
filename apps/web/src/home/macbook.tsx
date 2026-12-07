@@ -2,9 +2,16 @@ import "./macbook.css";
 
 import { useEffect, useRef, type ReactNode } from "react";
 
+let model: Promise<typeof import("./mac3d")> | undefined;
+
+/** Fetches the model once. The first call is made as this module loads in a browser, so the download overlaps hydration. */
+const loadModel = () => (model ??= import("./mac3d"));
+
+if (typeof window !== "undefined") void loadModel().catch(() => {});
+
 /**
  * A 14-inch MacBook Pro. The machine is a WebGL model (mac3d); the display is ordinary DOM laid over the
- * model's glass, so whatever is passed as children runs as the Mac's screen.
+ * model's glass, so whatever is passed as children runs as the Mac's screen. Without WebGL the lid is drawn flat.
  */
 export function MacBook({
   children,
@@ -21,8 +28,12 @@ export function MacBook({
     let live = true;
     let dispose: (() => void) | undefined;
 
-    const load = () => {
-      void import("./mac3d").then(({ createMac3D }) => {
+    const flat = () => {
+      if (live && host.current) host.current.dataset.flat = "";
+    };
+
+    loadModel()
+      .then(({ createMac3D }) => {
         if (!live || !host.current || !canvas.current || !lid.current) return;
 
         dispose = createMac3D({
@@ -30,14 +41,11 @@ export function MacBook({
           canvas: canvas.current,
           lid: lid.current,
         });
-      });
-    };
-
-    const timer = window.setTimeout(load, 250);
+      })
+      .catch(flat);
 
     return () => {
       live = false;
-      window.clearTimeout(timer);
       dispose?.();
     };
   }, []);

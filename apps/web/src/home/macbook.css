@@ -6,11 +6,14 @@
 
 /* A 14-inch MacBook Pro. The machine itself is a WebGL model drawn on .mac-gl (see mac3d); this file places the
    canvas, and lays the lid's display over the model's glass. Lengths follow the real machine: a 312.6 mm wide lid,
-   214 mm tall, around a 302.5 by 196.5 mm panel. */
+   214 mm tall, around a 302.5 by 196.5 mm panel.
+
+   --mac runs from 0, where the Mac waits in the hero, to 1, where it rests facing the visitor. The page sets it,
+   already eased; --hero-dx, --hero-dy and --hero-s say how far the hero pose is from the resting one. */
 .mac {
   --mac-lid: 0.93;
-  --mac-drop: -40%;
-  --mac-k: calc(1 - var(--mac) * var(--mac) * (3 - 2 * var(--mac)));
+  --mac-k: calc(1 - var(--mac));
+  --mac-arc: sin(calc(var(--mac-k) * 3.14159));
   --mac-bloom: rgb(120 140 255 / 0.1);
 
   position: relative;
@@ -22,21 +25,41 @@ html:not(.dark) .mac {
   --mac-bloom: rgb(235 240 255 / 0.13);
 }
 
+/* On its way down the Mac pulls back a little and rides a shallow arc, so the move reads as a camera move. */
 .mac-rig {
   --mac: inherit;
 
   position: absolute;
   inset: 0;
-  transform: translateY(calc(var(--mac-drop) * var(--mac-k)));
+  transform-origin: 0 0;
+  transform: translate(
+      calc(var(--hero-dx, 0px) * var(--mac-k)),
+      calc(var(--hero-dy, 0px) * var(--mac-k) - var(--mac-arc) * 3%)
+    )
+    scale(
+      calc(
+        (1 + (var(--hero-s, 1) - 1) * var(--mac-k)) *
+          (1 - var(--mac-arc) * 0.05)
+      )
+    );
 }
 
-/* The canvas overhangs the box so the floor shadow, the screen's light and the turning Mac all have room. */
+/* Nothing shows until the model can draw: the Mac then opens into view (mac3d sets --mac-in and --mac-on). */
+.mac:not([data-gl], [data-flat]) .mac-rig {
+  opacity: 0;
+}
+
+.mac[data-gl] .mac-rig {
+  opacity: var(--mac-in, 1);
+}
+
+/* The canvas overhangs the box so the floor shadow, the screen's light and the turned Mac all have room. */
 .mac-gl {
   position: absolute;
-  top: -22%;
-  left: -18%;
-  width: 136%;
-  height: 150%;
+  top: -34%;
+  left: -30%;
+  width: 160%;
+  height: 178%;
   pointer-events: none;
 }
 
@@ -51,8 +74,8 @@ html:not(.dark) .mac {
   will-change: transform;
 }
 
-/* Until the model is running the lid draws its own shell, so the screen never floats unframed. */
-.mac:not([data-gl]) .mac-lid {
+/* Without WebGL the lid draws its own shell, so the screen never floats unframed. */
+.mac[data-flat] .mac-lid {
   background: #040405;
   box-shadow:
     0 0 0 1px #3a3a3e,
@@ -72,11 +95,23 @@ html:not(.dark) .mac {
   overflow: hidden;
   border-radius: 1.15% 1.15% 0.3% 0.3% / 1.77% 1.77% 0.46% 0.46%;
   background: #000;
+  isolation: isolate;
 }
 
 .mac-screen > * {
   width: 100%;
   height: 100%;
+}
+
+/* The panel wakes from black as the lid opens. */
+.mac-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 99;
+  background: #000;
+  opacity: calc(1 - var(--mac-on, 1));
+  pointer-events: none;
 }
 
 /* The camera housing: 36.5 by 6.4 mm, with a lens that catches a little light. */

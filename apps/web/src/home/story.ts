@@ -93,11 +93,13 @@ const STORY_VH = {
   leave: [172, 14],
 } as const;
 
-const MAC_TILT = [0.08, 1.06] as const;
+const MAC_TILT = [0.14, 1.02] as const;
 
-const MAC_EASE_MS = 460;
+const MAC_SPRING = 6.5;
 
-const MAC_LANDED = 0.9;
+const MAC_LANDED = 0.93;
+
+const MAC_DOTS = [0.42, 0.26] as const;
 
 const QUAD_RADIUS = 18;
 
@@ -229,7 +231,11 @@ export function startStory(
     storyPin?.querySelector<HTMLElement>(".story-title") ?? null;
 
   const productFrame = productMorph ? anchor("product-frame") : null;
-  const productPin = productFrame?.closest<HTMLElement>(".pin") ?? null;
+
+  const productPin = productFrame
+    ? (scenes.app?.querySelector<HTMLElement>(".pin") ?? null)
+    : null;
+
   const productSurface = productFrame?.firstElementChild ?? null;
   const mac = anchor("mac");
   const corners = mac ? [...mac.querySelectorAll<HTMLElement>(".mac-q")] : [];
@@ -480,6 +486,7 @@ export function startStory(
   let layoutKey = "";
   let drawn = true;
   let macTilt = 0;
+  let macSpeed = 0;
   let macAt = 0;
   let macMoving = false;
   const view = { w: window.innerWidth, h: window.innerHeight };
@@ -701,7 +708,7 @@ export function startStory(
     const s5 = ramp(cta.e, 0.2, 0.7);
 
     const legs: [Kind, Kind, number][] = [
-      [KIND.markA, KIND.frame, arrive],
+      [KIND.field, KIND.frame, arrive],
       [KIND.field, KIND.windows, s1],
       [KIND.windows, KIND.markB, s2],
       [KIND.markB, KIND.stream, s4],
@@ -721,16 +728,28 @@ export function startStory(
     );
 
     const tiltAt = performance.now();
-    macTilt =
-      macAt === 0
-        ? tiltTarget
-        : macTilt +
-          (tiltTarget - macTilt) *
-            (1 - Math.exp(-(tiltAt - macAt) / MAC_EASE_MS));
-    macAt = tiltAt;
-    macMoving = Math.abs(tiltTarget - macTilt) > 0.002;
 
-    if (!macMoving) macTilt = tiltTarget;
+    if (macAt === 0) {
+      macTilt = tiltTarget;
+    } else {
+      const dt = Math.min(64, tiltAt - macAt) / 1000;
+      const gap = macTilt - tiltTarget;
+      const pull = macSpeed + MAC_SPRING * gap;
+      const decay = Math.exp(-MAC_SPRING * dt);
+
+      macTilt = tiltTarget + (gap + pull * dt) * decay;
+      macSpeed = (macSpeed - MAC_SPRING * pull * dt) * decay;
+    }
+
+    macAt = tiltAt;
+    macMoving =
+      Math.abs(tiltTarget - macTilt) > 0.0015 || Math.abs(macSpeed) > 0.004;
+
+    if (!macMoving) {
+      macTilt = tiltTarget;
+      macSpeed = 0;
+    }
+
     const tilt = macTilt;
 
     corners.forEach((corner, index) => {
@@ -1370,8 +1389,9 @@ export function startStory(
 
     let alpha = 1;
 
-    if (to === KIND.frame) alpha = 1 - ramp(t, 0.84, 0.16);
-    else if (from === KIND.field) alpha = clamp01((t - 0.03) / 0.35);
+    if (to === KIND.frame) {
+      alpha = ramp(t, ...MAC_DOTS) * (1 - ramp(t, 0.84, 0.16));
+    } else if (from === KIND.field) alpha = clamp01((t - 0.03) / 0.35);
     else if (to === KIND.markC && t < 1) alpha = Math.max(streamFade, t);
 
     if ((t <= 0 && !seen(from)) || (t >= 1 && !seen(to))) alpha = 0;

@@ -29,13 +29,25 @@ const DISTANCE = 3200;
 /** A ceiling on the drawing buffer, so a very large window does not ask the GPU for a 4K multisampled target. */
 const MAX_PIXELS = 6_500_000;
 
-/** The pose the Mac arrives from: seen from above and to one side, lid barely open. */
-const INTRO = {
-  open: 24 * RAD,
-  pitch: 34 * RAD,
-  yaw: -26 * RAD,
-  shrink: 0.4,
+/** The pose the Mac waits in beside the hero copy: turned toward the text and seen a little from above. */
+const HERO = {
+  open: OPEN + 9 * RAD,
+  pitch: 12 * RAD,
+  yaw: -25 * RAD,
 } as const;
+
+/** The Mac opens into view when the page loads: the lid starts nearly shut and the machine rises as it opens. */
+const ENTER = {
+  ms: 2200,
+  shut: 7 * RAD,
+  pitch: 9 * RAD,
+  sink: 26,
+} as const;
+
+/** While it waits the Mac is never quite still: a slow sway, plus a small turn toward the pointer. */
+const DRIFT = { yaw: 1.3 * RAD, pitch: 0.55 * RAD, ms: 9200 } as const;
+
+const LOOK = { yaw: 3.2 * RAD, pitch: 1.8 * RAD, ms: 380 } as const;
 
 type Panel = readonly [
   width: number,
@@ -159,7 +171,11 @@ function homography(
   return `matrix3d(${values.map((value) => value.toFixed(8)).join(",")})`;
 }
 
+const clamp = (t: number) => Math.min(1, Math.max(0, t));
+
 const smooth = (t: number) => t * t * (3 - 2 * t);
+
+const inOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 
 /**
  * Renders the MacBook behind its DOM screen and keeps the two registered: the canvas draws the machine,
@@ -181,28 +197,27 @@ export function createMac3D({
     powerPreference: "high-performance",
   });
 
+  const root = document.documentElement;
+
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
   renderer.setClearColor(0x000000, 0);
 
-  let environment = studio(renderer, true);
+  let dark = root.classList.contains("dark");
+  let environment = studio(renderer, dark);
   const scene = new Scene();
   const camera = new PerspectiveCamera();
   const mac = buildMac(renderer.capabilities.getMaxAnisotropy());
-  const root = document.documentElement;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const narrow = matchMedia("(max-width: 820px)");
 
-  const light = (dark: boolean) => {
-    environment.dispose();
-    environment = studio(renderer, dark);
+  const dress = () => {
     mac.setEnvironment(environment.texture);
     mac.setDark(dark);
   };
 
   scene.add(mac.rig);
-  mac.rig.position.set(0, DECK, MAC.depth * 0.45);
-  light(root.classList.contains("dark"));
+  dress();
 
   const up = new Vector3(0, Math.cos(LEAN), -Math.sin(LEAN));
   const normal = new Vector3(0, Math.sin(LEAN), Math.cos(LEAN));
@@ -221,8 +236,17 @@ export function createMac3D({
     lidHeight: 0,
   };
 
+  const rig = canvas.parentElement;
+  const look = { x: 0, y: 0, toX: 0, toY: 0 };
+
   let progress = 0;
   let disposed = false;
+  let born = 0;
+  let entered = false;
+  let seen = true;
+  let drawnAt = 0;
+  let scrolledAt = 0;
+  let raf = 0;
 
   const measure = () => {
     frame.width = canvas.clientWidth;
@@ -270,24 +294,75 @@ export function createMac3D({
     quad[index * 2 + 1] = (0.5 - corner.y * 0.5) * frame.height - frame.top;
   };
 
+  const isStill = () =>
+    reduce.matches || narrow.matches || host.closest(".is-reduced") !== null;
+
+  const wake = (enter: number) => {
+    if (!rig) return;
+
+    if (enter >= 1) {
+      rig.style.removeProperty("--mac-in");
+      rig.style.removeProperty("--mac-on");
+    } else {
+      rig.style.setProperty("--mac-in", clamp(enter / 0.22).toFixed(3));
+      rig.style.setProperty(
+        "--mac-on",
+        smooth(clamp((enter - 0.46) / 0.4)).toFixed(3),
+      );
+    }
+
+    if (enter > 0.5) host.dataset.on = "";
+  };
+
   const draw = () => {
     if (disposed || frame.width === 0 || frame.lidWidth === 0) return;
 
-    const still =
-      reduce.matches || narrow.matches || host.closest(".is-reduced") !== null;
+    const now = performance.now();
+    const still = isStill();
+    const away = still ? 0 : 1 - clamp(progress);
 
-    const away = still ? 0 : 1 - smooth(Math.min(1, Math.max(0, progress)));
-    const open = OPEN - (OPEN - INTRO.open) * away ** 1.15;
+    if (born === 0) {
+      born = now;
+      entered = still || away < 0.5;
+    }
 
-    mac.lid.rotation.x = Math.PI / 2 - open;
-    mac.rig.rotation.set(INTRO.pitch * away, INTRO.yaw * away, 0);
-    mac.rig.scale.setScalar(1 - INTRO.shrink * away);
+    const enter = entered ? 1 : clamp((now - born) / ENTER.ms);
+
+    if (enter >= 1) entered = true;
+
+    const eased = inOut(enter);
+    const follow = 1 - Math.exp(-Math.min(64, now - drawnAt) / LOOK.ms);
+
+    look.x += (look.toX - look.x) * follow;
+    look.y += (look.toY - look.y) * follow;
+    drawnAt = now;
+
+    const phase = ((now - born) / DRIFT.ms) * Math.PI * 2;
+    const alive = away * eased;
+
+    const yaw =
+      HERO.yaw * away +
+      (Math.sin(phase) * DRIFT.yaw + look.x * LOOK.yaw) * alive;
+
+    const pitch =
+      HERO.pitch * away +
+      (Math.sin(phase * 0.71 + 1.3) * DRIFT.pitch + look.y * LOOK.pitch) *
+        alive +
+      ENTER.pitch * (1 - eased);
+
+    const open = OPEN + (HERO.open - OPEN) * away;
+
+    mac.lid.rotation.x =
+      Math.PI / 2 - (ENTER.shut + (open - ENTER.shut) * eased);
+    mac.rig.rotation.set(pitch, yaw, 0);
+    mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);
     mac.rig.updateMatrixWorld(true);
     renderer.render(scene, camera);
+    wake(enter);
 
-    if (away < 0.0005) {
+    if (away < 0.0005 && entered) {
       lid.style.transform = "";
-      lid.style.visibility = "";
+      lid.style.opacity = "";
 
       return;
     }
@@ -308,16 +383,54 @@ export function createMac3D({
         ? homography(frame.lidWidth, frame.lidHeight, quad)
         : null;
 
+    // INVARIANT: a lid seen from behind is hidden by opacity, because a child that sets its own visibility would show through.
     lid.style.transform = matrix ?? "";
-    lid.style.visibility = matrix ? "" : "hidden";
+    lid.style.opacity = matrix ? "" : "0";
+  };
+
+  /** True while the Mac moves on its own: opening at load, or swaying where it waits in the hero. */
+  const moving = () =>
+    !entered ||
+    (seen && !document.hidden && !isStill() && clamp(progress) < 0.99);
+
+  const tick = () => {
+    raf = 0;
+
+    if (disposed) return;
+
+    // INVARIANT: while the page scrolls, read() already draws once a frame; the loop only fills the frames between.
+    if (performance.now() - scrolledAt > 80) draw();
+
+    if (moving()) raf = requestAnimationFrame(tick);
+  };
+
+  const run = () => {
+    if (raf === 0 && !disposed && moving()) raf = requestAnimationFrame(tick);
   };
 
   const read = () => {
     const value = Number.parseFloat(host.style.getPropertyValue("--mac"));
 
-    progress = Number.isFinite(value) ? value : 0;
+    if (Number.isFinite(value) && value !== progress) {
+      progress = value;
+      scrolledAt = performance.now();
+    }
+
     draw();
+    run();
   };
+
+  const point = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+
+    look.toX = (event.clientX / window.innerWidth) * 2 - 1;
+    look.toY = (event.clientY / window.innerHeight) * 2 - 1;
+  };
+
+  const shown = new IntersectionObserver(([entry]) => {
+    seen = entry?.isIntersecting ?? true;
+    run();
+  });
 
   const refit = () => {
     measure();
@@ -325,14 +438,15 @@ export function createMac3D({
   };
 
   const styled = new MutationObserver(read);
-  let dark = root.classList.contains("dark");
 
   const themed = new MutationObserver(() => {
     const next = root.classList.contains("dark");
 
     if (next === dark) return;
     dark = next;
-    light(dark);
+    environment.dispose();
+    environment = studio(renderer, dark);
+    dress();
     draw();
   });
 
@@ -342,9 +456,12 @@ export function createMac3D({
   themed.observe(root, { attributes: true, attributeFilter: ["class"] });
   sized.observe(canvas);
   sized.observe(lid);
+  shown.observe(canvas);
   reduce.addEventListener("change", draw);
   narrow.addEventListener("change", refit);
   canvas.addEventListener("webglcontextrestored", draw);
+  window.addEventListener("pointermove", point, { passive: true });
+  document.addEventListener("visibilitychange", run);
   measure();
   read();
   host.dataset.gl = "";
@@ -354,12 +471,19 @@ export function createMac3D({
     styled.disconnect();
     themed.disconnect();
     sized.disconnect();
+    shown.disconnect();
+    cancelAnimationFrame(raf);
     reduce.removeEventListener("change", draw);
     narrow.removeEventListener("change", refit);
     canvas.removeEventListener("webglcontextrestored", draw);
+    window.removeEventListener("pointermove", point);
+    document.removeEventListener("visibilitychange", run);
     delete host.dataset.gl;
+    delete host.dataset.on;
+    rig?.style.removeProperty("--mac-in");
+    rig?.style.removeProperty("--mac-on");
     lid.style.transform = "";
-    lid.style.visibility = "";
+    lid.style.opacity = "";
     mac.dispose();
     environment.dispose();
     renderer.dispose();

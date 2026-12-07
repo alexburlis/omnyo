@@ -2370,10 +2370,10 @@
   }
 }
 
-/* Nothing plays until the Mac has turned to face the visitor. */
-.walkthrough:not([data-landed]) .dk-panel *,
-.walkthrough:not([data-landed]) .dk-panel *::after,
-.walkthrough:not([data-landed]) .dk-swap > * {
+/* Nothing plays until the Mac has opened. */
+.mac:not([data-on], [data-flat]) .dk-panel *,
+.mac:not([data-on], [data-flat]) .dk-panel *::after,
+.mac:not([data-on], [data-flat]) .dk-swap > * {
   animation-play-state: paused !important;
 }
 
