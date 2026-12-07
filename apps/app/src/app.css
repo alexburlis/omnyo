@@ -1901,51 +1901,10 @@
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction] {
-  --omnyo-drawer-edge-fade: 56px;
   background-color: transparent;
   border-right: none;
   box-shadow: none;
   overflow: visible;
-}
-
-/* Feathered drawer surface: extends past the right edge of the menu and fades
-   smoothly to transparent so there is never a hard vertical seam while swiping
-   or open, while keeping full contrast behind menu content and bleeding left
-   so high-velocity spring flicks never reveal a gap. */
-[data-sidebar="panel"][data-vaul-drawer-direction]::before {
-  content: "";
-  position: absolute;
-  inset: 0 calc(-1 * var(--omnyo-drawer-edge-fade)) 0 -24px;
-  z-index: 0;
-  pointer-events: none;
-  background-color: var(--material-drawer-surface);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0%,
-    #000 calc(100% - var(--omnyo-drawer-edge-fade) - 20px),
-    rgb(0 0 0 / 0.84) calc(100% - var(--omnyo-drawer-edge-fade) - 4px),
-    rgb(0 0 0 / 0.48) calc(100% - var(--omnyo-drawer-edge-fade) * 0.56),
-    rgb(0 0 0 / 0.16) calc(100% - var(--omnyo-drawer-edge-fade) * 0.24),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    #000 0%,
-    #000 calc(100% - var(--omnyo-drawer-edge-fade) - 20px),
-    rgb(0 0 0 / 0.84) calc(100% - var(--omnyo-drawer-edge-fade) - 4px),
-    rgb(0 0 0 / 0.48) calc(100% - var(--omnyo-drawer-edge-fade) * 0.56),
-    rgb(0 0 0 / 0.16) calc(100% - var(--omnyo-drawer-edge-fade) * 0.24),
-    transparent 100%
-  );
-}
-
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
-    [data-vaul-animate="false"]
-  )::before {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction]
@@ -1956,21 +1915,25 @@
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="app-nav-rail"] {
   --omnyo-rail-surface: transparent;
+  box-shadow: inset -0.5px 0 0
+    color-mix(in oklab, var(--material-drawer-border) 55%, transparent);
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="sidebar-bottom-rail"] {
   background-color: transparent;
   border-top-color: transparent;
-  background-image: linear-gradient(
-    to right,
-    var(--material-drawer-border) 0%,
-    var(--material-drawer-border) 78%,
-    transparent 100%
-  );
-  background-repeat: no-repeat;
-  background-size: 100% 0.5px;
-  background-position: top;
+}
+
+/* Full-viewport progressive frosted blur layer. Kept separate from the
+   feathered gradient veil with no mask-image so neither Chromium Viz nor
+   WebKit ever drops backdrop-filter during GPU-composited drags or settles. */
+[data-sidebar-mobile-backdrop] {
+  background-color: color-mix(in oklab, var(--sidebar) 14%, transparent);
+}
+
+.dark [data-sidebar-mobile-backdrop] {
+  background-color: hsl(0 0% 0% / 0.16);
 }
 
 /* Drags and the trigger drive this layer's opacity (marked by
@@ -1981,12 +1944,101 @@
   [data-state="open"],
   [data-vaul-animate="false"]
 ) {
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(26px) saturate(175%);
+  backdrop-filter: blur(26px) saturate(175%);
+}
+
+/* Sweeping feathered tint veil: 20vw left bleed absorbs spring overshoot,
+   100vw solid region covers the entire viewport uniformly when open (no gray
+   slab, no seam, no hard edge), and a 75vw feathered right tail dissolves
+   smoothly to transparent while swiping or animating. Uses a pure linear
+   gradient with no mask-image or backdrop-filter so it stays 100% GPU-bound. */
+[data-sidebar-mobile-veil] {
+  --omnyo-drawer-backdrop-left-bleed: 20vw;
+  --omnyo-drawer-backdrop-feather: 75vw;
+  left: calc(-1 * var(--omnyo-drawer-backdrop-left-bleed));
+  right: auto;
+  width: calc(
+    100vw + var(--omnyo-drawer-backdrop-left-bleed) +
+      var(--omnyo-drawer-backdrop-feather)
+  );
+  background-image: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--sidebar) 86%, transparent) 0%,
+    color-mix(in oklab, var(--sidebar) 82%, transparent) 46%,
+    color-mix(in oklab, var(--sidebar) 68%, transparent) 61.54%,
+    color-mix(in oklab, var(--sidebar) 56%, transparent) 68%,
+    color-mix(in oklab, var(--sidebar) 38%, transparent) 75%,
+    color-mix(in oklab, var(--sidebar) 18%, transparent) 83%,
+    color-mix(in oklab, var(--sidebar) 5%, transparent) 92%,
+    transparent 100%
+  );
+}
+
+.dark [data-sidebar-mobile-veil] {
+  background-image: linear-gradient(
+    to right,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 36%, black) 82%,
+        transparent
+      )
+      0%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 32%, black) 78%,
+        transparent
+      )
+      46%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 64%,
+        transparent
+      )
+      61.54%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 52%,
+        transparent
+      )
+      68%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 34%,
+        transparent
+      )
+      75%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 15%,
+        transparent
+      )
+      83%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 4%,
+        transparent
+      )
+      92%,
+    transparent 100%
+  );
+}
+
+[data-sidebar-mobile-veil][data-state="closed"]:not(
+    [data-vaul-animate="false"]
+  ) {
+  translate: -175vw 0;
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-sidebar="panel"][data-vaul-drawer-direction]::before,
+  [data-sidebar-mobile-backdrop] {
+    background-color: var(--sidebar);
+  }
+
+  [data-sidebar-mobile-veil] {
+    display: none;
+  }
+
   [data-sidebar-mobile-backdrop]:is(
     [data-state="open"],
     [data-vaul-animate="false"]

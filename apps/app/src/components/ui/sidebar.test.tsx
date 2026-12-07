@@ -842,9 +842,21 @@ describe("mobile sidebar glass overlay stacking", () => {
     expect(panel.style.transition).toContain(
       `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
+    const content = panel.querySelector('[data-sidebar="sidebar"]');
+    const veil = document.querySelector("[data-sidebar-mobile-veil]");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "blur(0px)",
+    );
     expect(backdrop.style.opacity).toBe("1");
     expect(backdrop.style.transition).toContain(
       `opacity ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
+    );
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
+      "0vw",
+    );
+    expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("1");
+    expect(veil instanceof HTMLElement ? veil.style.transition : "").toContain(
+      `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
     expect(inset.style.scale).toBe("0.96");
     expect(shell.messages()).toEqual([
@@ -855,6 +867,9 @@ describe("mobile sidebar glass overlay stacking", () => {
 
     expect(inset.dataset.sidebarShelf).toBe("open");
     expect(inset.style.scale).toBe("");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "",
+    );
     expect(inset.className).toContain(
       "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
     );
@@ -863,6 +878,10 @@ describe("mobile sidebar glass overlay stacking", () => {
 
     expect(panel.style.translate).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
     expect(panel.style.opacity).toBe("0");
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
+      "-175vw",
+    );
+    expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("0");
     expect(inset.style.scale).toBe("1");
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
@@ -875,6 +894,10 @@ describe("mobile sidebar glass overlay stacking", () => {
     expect(panel.style.translate).toBe("");
     expect(panel.style.opacity).toBe("");
     expect(panel.style.transition).toBe("");
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe("");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "",
+    );
     expect(panel.className).toContain("opacity-0");
   });
 
