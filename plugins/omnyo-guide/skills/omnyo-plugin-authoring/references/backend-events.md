@@ -10,6 +10,7 @@ api.events.on("experimental_thread.maintenance", ({ thread, phase, outcome }) =>
 api.events.on("experimental_terminal.input", ({ terminal }) => { ... });
 api.events.on("experimental_environment.removed", ({ removal }) => { ... });
 api.events.on("experimental_host.deleted", ({ host }) => { ... });
+api.events.on("experimental_preview.changed", ({ preview, action, status, actingThreadId }) => { ... });
 api.events.on("thread.created", ({ thread }) => { ... });
 api.events.on("thread.active", ({ thread }) => { ... });
 api.events.on("thread.idle", ({ thread, lastAssistantText }) => { ... });   // lastAssistantText: string | null
@@ -481,3 +482,6 @@ provider removal is committed. The payload contains `environmentId`, `removedAt`
 path. Notifications are ephemeral: reconcile external state on startup and
 reconnect, and periodically, to recover missed events. Provider success does not
 guarantee the checkout path was deleted.
+
+`experimental_preview.changed` carries `{ preview, action, status, actingThreadId }`
+when a managed preview is registered, changes status, or is removed.

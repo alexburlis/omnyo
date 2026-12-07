@@ -27,6 +27,8 @@ interface PreviewRun {
   runId: string;
   startedAt: number;
   failure: string | null;
+  stopping: boolean;
+  notifiedExit: boolean;
 }
 
 interface ManagedPreviewManagerOptions {
@@ -34,6 +36,7 @@ interface ManagedPreviewManagerOptions {
   shellEnv: () => NodeJS.ProcessEnv;
   markActive: (environmentId: string, previewId: string) => void;
   markInactive: (environmentId: string, previewId: string) => void;
+  onStatusChanged?: (previewId: string, status: ManagedPreviewStatus) => void;
   startupWaitMs?: number;
 }
 
@@ -164,6 +167,7 @@ export class ManagedPreviewManager {
   private readonly socketOwners = new Map<PreviewRun, Promise<void>>();
   private readonly pendingEnsures = new Map<string, number>();
   private readonly retainedEnvironments = new Map<string, string>();
+  private readonly restarting = new Set<string>();
   private closed = false;
 
   constructor(private readonly options: ManagedPreviewManagerOptions) {}
@@ -179,13 +183,32 @@ export class ManagedPreviewManager {
   }
 
   status(preview: ManagedPreviewLaunch): Promise<ManagedPreviewStatus> {
+    if (this.restarting.has(preview.id)) {
+      return Promise.resolve(status("starting", this.runs.get(preview.id)));
+    }
+
     const pending = this.probes.get(preview.id);
 
     if (pending !== undefined) return pending;
 
-    const probe = this.probe(preview).finally(() => {
-      if (this.probes.get(preview.id) === probe) this.probes.delete(preview.id);
-    });
+    const runBefore = this.runs.get(preview.id);
+
+    const probe = this.probe(preview)
+      .then((observed) => {
+        if (this.restarting.has(preview.id)) {
+          return status("starting", this.runs.get(preview.id));
+        }
+
+        if (this.runs.get(preview.id) !== runBefore) {
+          return this.probe(preview);
+        }
+
+        return observed;
+      })
+      .finally(() => {
+        if (this.probes.get(preview.id) === probe)
+          this.probes.delete(preview.id);
+      });
 
     this.probes.set(preview.id, probe);
 
@@ -195,6 +218,7 @@ export class ManagedPreviewManager {
   ensure(
     preview: ManagedPreviewLaunch,
     contributedEnv: readonly HostDaemonContributedEnvEntry[],
+    options?: { force?: boolean },
   ): Promise<ManagedPreviewStatus> {
     this.pendingEnsures.set(
       preview.id,
@@ -209,7 +233,7 @@ export class ManagedPreviewManager {
     const previous = this.ports.get(preview.port) ?? Promise.resolve();
 
     const operation = previous
-      .then(() => this.ensureOnce(preview, contributedEnv))
+      .then(() => this.ensureOnce(preview, contributedEnv, options))
       .finally(() => {
         const remaining = (this.pendingEnsures.get(preview.id) ?? 1) - 1;
 
@@ -334,6 +358,7 @@ export class ManagedPreviewManager {
     await Promise.all(
       [...this.runs.values()].map(async (run) => {
         if (childIsRunning(run.child)) {
+          run.stopping = true;
           const stopped = await createProcessStop(run.child)();
 
           if (stopped.treeTermination !== "confirmed")
@@ -431,12 +456,14 @@ export class ManagedPreviewManager {
     }
 
     if (listeners.listenerPids.length === 0) {
-      return this.unready(run);
+      return run.stopping ? status("starting", run) : this.unready(run);
     }
 
     const responseStatus = await readinessStatus(preview);
 
-    if (!childIsRunning(run.child)) return status("stopped", run);
+    if (!childIsRunning(run.child)) {
+      return run.stopping ? status("starting", run) : status("stopped", run);
+    }
 
     if (
       responseStatus !== null &&
@@ -477,17 +504,21 @@ export class ManagedPreviewManager {
         );
       }
 
-      if (!childIsRunning(run.child)) return status("stopped", run);
+      if (!childIsRunning(run.child)) {
+        return run.stopping ? status("starting", run) : status("stopped", run);
+      }
 
       return status("online", run);
     }
 
-    return this.unready(
-      run,
-      responseStatus === null
-        ? null
-        : `The server returned HTTP ${responseStatus}.`,
-    );
+    return run.stopping
+      ? status("starting", run)
+      : this.unready(
+          run,
+          responseStatus === null
+            ? null
+            : `The server returned HTTP ${responseStatus}.`,
+        );
   }
 
   private unready(
@@ -506,6 +537,7 @@ export class ManagedPreviewManager {
   private async ensureOnce(
     preview: ManagedPreviewLaunch,
     contributedEnv: readonly HostDaemonContributedEnvEntry[],
+    options?: { force?: boolean },
   ): Promise<ManagedPreviewStatus> {
     if (this.closed)
       return status("error", undefined, "Preview execution is shutting down.");
@@ -513,8 +545,15 @@ export class ManagedPreviewManager {
     const observed = await this.probe(preview);
     const current = this.runs.get(preview.id);
 
+    const shouldForceRestart =
+      options?.force === true &&
+      observed.state === "online" &&
+      current !== undefined &&
+      childIsRunning(current.child) &&
+      launchMatches(current.preview, preview);
+
     if (
-      observed.state === "online" ||
+      (!shouldForceRestart && observed.state === "online") ||
       observed.state === "starting" ||
       observed.state === "conflict" ||
       observed.state === "unknown" ||
@@ -522,113 +561,151 @@ export class ManagedPreviewManager {
     )
       return observed;
 
-    if (current !== undefined && childIsRunning(current.child)) {
-      let listeners: Awaited<ReturnType<typeof inspectPreviewListeners>>;
+    let markedRestarting = false;
 
-      try {
-        listeners = await inspectPreviewListeners(preview.port);
-      } catch {
-        return status(
-          "unknown",
-          current,
-          "Server process ownership could not be checked.",
-        );
-      }
+    try {
+      if (current !== undefined && childIsRunning(current.child)) {
+        let listeners: Awaited<ReturnType<typeof inspectPreviewListeners>>;
 
-      if (
-        listeners.listenerPids.length > 0 &&
-        (current.child.pid === undefined ||
-          !listenersBelongToPreview(current.child.pid, listeners))
-      ) {
-        return status(
-          "conflict",
-          current,
-          "The preview port changed ownership.",
-        );
-      }
-
-      if (childIsRunning(current.child)) {
         try {
-          const stopped = await createProcessStop(current.child)();
+          listeners = await inspectPreviewListeners(preview.port);
+        } catch {
+          return status(
+            "unknown",
+            current,
+            "Server process ownership could not be checked.",
+          );
+        }
 
-          if (stopped.treeTermination !== "confirmed") {
+        if (
+          listeners.listenerPids.length > 0 &&
+          (current.child.pid === undefined ||
+            !listenersBelongToPreview(current.child.pid, listeners))
+        ) {
+          return status(
+            "conflict",
+            current,
+            "The preview port changed ownership.",
+          );
+        }
+
+        if (childIsRunning(current.child)) {
+          markedRestarting = true;
+          this.restarting.add(preview.id);
+          this.probes.delete(preview.id);
+          current.stopping = true;
+
+          try {
+            const stopped = await createProcessStop(current.child)();
+
+            if (stopped.treeTermination !== "confirmed") {
+              current.stopping = false;
+
+              return status(
+                "error",
+                current,
+                "The owned preview process did not fully stop.",
+              );
+            }
+          } catch {
+            current.stopping = false;
+
             return status(
               "error",
               current,
-              "The owned preview process did not fully stop.",
+              "The owned preview process could not be stopped.",
             );
           }
-        } catch {
-          return status(
-            "error",
-            current,
-            "The owned preview process could not be stopped.",
-          );
         }
+
+        const stopped = await this.probe(preview);
+
+        if (stopped.state !== "stopped" && stopped.state !== "error")
+          return stopped;
       }
 
-      const stopped = await this.probe(preview);
+      if (!isAbsolute(preview.cwd) || preview.argv[0]?.length === 0) {
+        return status(
+          "error",
+          current,
+          "The registered preview command or directory is invalid.",
+        );
+      }
 
-      if (stopped.state !== "stopped" && stopped.state !== "error")
-        return stopped;
-    }
+      const [command, ...args] = preview.argv;
 
-    if (!isAbsolute(preview.cwd) || preview.argv[0]?.length === 0) {
-      return status(
-        "error",
-        current,
-        "The registered preview command or directory is invalid.",
-      );
-    }
+      if (command === undefined)
+        return status("error", current, "No preview command is registered.");
 
-    const [command, ...args] = preview.argv;
+      let child: PreviewChild;
 
-    if (command === undefined)
-      return status("error", current, "No preview command is registered.");
+      try {
+        const env = operationEnvironment(
+          contributedEnv,
+          previewBaseEnvironment(this.options.shellEnv()),
+        );
 
-    let child: PreviewChild;
+        child = spawnPortableOutputProcess({
+          command,
+          args,
+          cwd: preview.cwd,
+          env,
+          detached: process.platform !== "win32",
+        });
+      } catch {
+        return status(
+          "error",
+          current,
+          "The registered preview command could not start.",
+        );
+      }
 
-    try {
-      const env = operationEnvironment(
-        contributedEnv,
-        previewBaseEnvironment(this.options.shellEnv()),
-      );
+      const run: PreviewRun = {
+        preview,
+        child,
+        runId: randomUUID(),
+        startedAt: Date.now(),
+        failure: null,
+        stopping: false,
+        notifiedExit: false,
+      };
 
-      child = spawnPortableOutputProcess({
-        command,
-        args,
-        cwd: preview.cwd,
-        env,
-        detached: process.platform !== "win32",
+      const notifyUnexpectedStop = (nextStatus: ManagedPreviewStatus): void => {
+        if (
+          this.closed ||
+          run.stopping ||
+          run.notifiedExit ||
+          this.runs.get(preview.id) !== run
+        ) {
+          return;
+        }
+
+        run.notifiedExit = true;
+        this.options.onStatusChanged?.(preview.id, nextStatus);
+      };
+
+      child.stdout.resume();
+      child.stderr.resume();
+      child.once("error", () => {
+        if (!run.stopping) {
+          run.failure = "The registered preview command could not start.";
+        }
+
+        this.releaseInactiveEnvironment(preview.id);
+        notifyUnexpectedStop(status("error", run, run.failure));
       });
-    } catch {
-      return status(
-        "error",
-        current,
-        "The registered preview command could not start.",
-      );
+      child.once("exit", (code) => {
+        if (!run.stopping && code !== 0 && code !== null)
+          run.failure = `The preview command exited with code ${code}.`;
+        this.releaseInactiveEnvironment(preview.id);
+        notifyUnexpectedStop(
+          status(run.failure !== null ? "error" : "stopped", run, run.failure),
+        );
+      });
+      this.runs.set(preview.id, run);
+    } finally {
+      if (markedRestarting) this.restarting.delete(preview.id);
     }
-
-    const run: PreviewRun = {
-      preview,
-      child,
-      runId: randomUUID(),
-      startedAt: Date.now(),
-      failure: null,
-    };
-
-    child.stdout.resume();
-    child.stderr.resume();
-    child.once("error", () => {
-      run.failure = "The registered preview command could not start.";
-      this.releaseInactiveEnvironment(preview.id);
-    });
-    child.once("exit", (code) => {
-      if (code !== 0 && code !== null)
-        run.failure = `The preview command exited with code ${code}.`;
-      this.releaseInactiveEnvironment(preview.id);
-    });
-    this.runs.set(preview.id, run);
 
     const deadline = Date.now() + (this.options.startupWaitMs ?? 8_000);
     let result: ManagedPreviewStatus;

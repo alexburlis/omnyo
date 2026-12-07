@@ -38,7 +38,7 @@ function fixture(previews: Preview[]) {
   const states = new Map<string, Status["state"]>();
   const failing = new Set<string>();
 
-  const list = vi.fn(async () => ({
+  const list = vi.fn(async (_input: { threadId: string }) => ({
     previews,
     sourceHost: { id: "host-1", name: "Server computer" },
   }));
@@ -138,7 +138,11 @@ describe("Dev server shelf", () => {
     });
 
     expect(started.active).toMatchObject([{ preview: { id: "shared", threadId: "other-chat" } }]);
-    expect(test.restart).toHaveBeenCalledWith({ previewId: "shared", requestId: "shared-request" });
+    expect(test.restart).toHaveBeenCalledWith({
+      previewId: "shared",
+      requestId: "shared-request",
+      threadId: "thread-1",
+    });
   });
 
   it("remembers via CLI and preserves online history when the saved recipe is remembered again", async () => {
@@ -239,7 +243,11 @@ describe("Dev server shelf", () => {
       }),
     );
 
-    expect(test.restart).toHaveBeenCalledWith({ previewId: "owned", requestId: "request-1" });
+    expect(test.restart).toHaveBeenCalledWith({
+      previewId: "owned",
+      requestId: "request-1",
+      threadId: "thread-1",
+    });
     expect(result.active[0]).toMatchObject({
       preview: {
         url: "http://localhost:4310/owned?fixture=1#ready",
@@ -369,5 +377,180 @@ describe("Dev server shelf", () => {
         (signal) => signal.channel === serversRealtimeChannel,
       ),
     ).toHaveLength(0);
+  });
+
+  it("forwards force: true on restart when requested", async () => {
+    const test = fixture([preview("owned", 1)]);
+    test.states.set("owned", "online");
+
+    await test.host.harness.callRpc("servers.restart", {
+      threadId: "thread-1",
+      previewId: "owned",
+      requestId: "force-request-1",
+      force: true,
+    });
+
+    expect(test.restart).toHaveBeenCalledWith({
+      previewId: "owned",
+      requestId: "force-request-1",
+      threadId: "thread-1",
+      force: true,
+    });
+  });
+
+  it("refreshes caches and realtime on experimental_preview.changed, auto-remembers actingThreadId, and cleans up deleted threads", async () => {
+    const owned = preview("owned", 1, "thread-1");
+    const test = fixture([owned]);
+
+    test.list.mockImplementation(async ({ threadId }: { threadId: string }) => ({
+      previews: threadId === "outsider" ? [] : [owned],
+      sourceHost: { id: "host-1", name: "Server computer" },
+    }));
+
+    test.states.set("owned", "online");
+    await test.host.harness.emitThreadEvent("experimental_preview.changed", {
+      preview: owned,
+      action: "registered",
+      status: null,
+      actingThreadId: "thread-1",
+    });
+
+    await vi.waitFor(() => {
+      const indexed = test.service.index();
+      expect(indexed.shelves.map((entry) => entry.threadId)).toContain("thread-1");
+    });
+
+    await test.host.harness.emitThreadEvent("experimental_preview.changed", {
+      preview: owned,
+      action: "status-changed",
+      status: { state: "online", checkedAt: Date.now(), detail: null, runId: "run-1" },
+      actingThreadId: "thread-2",
+    });
+
+    await vi.waitFor(() => {
+      const indexed = test.service.index();
+      expect(indexed.shelves.map((entry) => entry.threadId)).toContain("thread-2");
+    });
+
+    await test.host.harness.emitThreadEvent("experimental_preview.changed", {
+      preview: owned,
+      action: "status-changed",
+      status: { state: "online", checkedAt: Date.now(), detail: null, runId: "run-1" },
+      actingThreadId: "outsider",
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(test.service.index().shelves.map((entry) => entry.threadId)).not.toContain("outsider");
+
+    await test.host.harness.emitThreadEvent("experimental_preview.changed", {
+      preview: owned,
+      action: "status-changed",
+      status: {
+        state: "stopped",
+        checkedAt: Date.now(),
+        detail: "The server exited unexpectedly.",
+        runId: null,
+      },
+      actingThreadId: null,
+    });
+
+    await vi.waitFor(() => {
+      const entry = test.service.index().shelves.find((row) => row.threadId === "thread-1");
+      expect(entry?.shelf.active).toEqual([]);
+      expect(entry?.shelf.recent?.status.state).toBe("stopped");
+    });
+
+    await test.host.harness.emitThreadEvent("thread.deleted", {
+      thread: makeThreadResponse({ id: "thread-2" }),
+    });
+    expect(
+      test.host.api.storage
+        .database()
+        .prepare("SELECT count(*) AS count FROM dev_server_activity WHERE thread_id = ?")
+        .get("thread-2"),
+    ).toEqual({ count: 0 });
+
+    test.list.mockResolvedValue({
+      previews: [],
+      sourceHost: { id: "host-1", name: "Server computer" },
+    });
+    await test.host.harness.emitThreadEvent("experimental_preview.changed", {
+      preview: owned,
+      action: "removed",
+      status: null,
+      actingThreadId: null,
+    });
+
+    await vi.waitFor(() => {
+      expect(test.service.index().shelves).toEqual([]);
+    });
+    expect(
+      test.host.api.storage
+        .database()
+        .prepare("SELECT count(*) AS count FROM dev_server_activity WHERE preview_id = ?")
+        .get("owned"),
+    ).toEqual({ count: 0 });
+  });
+
+  it("inherits owned and remembered previews on same-environment handoff and fork creation", async () => {
+    const owned = preview("owned", 1, "thread-1");
+    const shared = preview("shared", 2, "other-chat");
+    const test = fixture([owned, shared]);
+
+    test.list.mockImplementation(async ({ threadId }: { threadId: string }) => ({
+      previews: threadId === "thread-cross-env" ? [] : [owned, shared],
+      sourceHost: { id: "host-1", name: "Server computer" },
+    }));
+
+    test.states.set("owned", "online");
+    test.states.set("shared", "stopped");
+    await test.service.remember({ threadId: "thread-1", previewId: "shared" });
+
+    await test.host.harness.emitThreadEvent("thread.created", {
+      thread: makeThreadResponse({
+        id: "thread-handoff",
+        environmentId: "environment-1",
+        originKind: "handoff",
+        sourceThreadId: "thread-1",
+      }),
+    });
+
+    await vi.waitFor(() => {
+      const handoff = test.service
+        .index()
+        .shelves.find((entry) => entry.threadId === "thread-handoff");
+
+      expect(handoff?.shelf.active.map((row) => row.preview.id)).toEqual(["owned"]);
+      expect(handoff?.shelf.recent?.preview.id).toBe("shared");
+    });
+
+    await test.host.harness.emitThreadEvent("thread.created", {
+      thread: makeThreadResponse({
+        id: "thread-fork",
+        environmentId: "environment-1",
+        originKind: "fork",
+        sourceThreadId: "thread-1",
+      }),
+    });
+
+    await vi.waitFor(() => {
+      const forked = test.service.index().shelves.find((entry) => entry.threadId === "thread-fork");
+      expect(forked?.shelf.active.map((row) => row.preview.id)).toEqual(["owned"]);
+      expect(forked?.shelf.recent?.preview.id).toBe("shared");
+    });
+
+    await test.host.harness.emitThreadEvent("thread.created", {
+      thread: makeThreadResponse({
+        id: "thread-cross-env",
+        environmentId: "environment-2",
+        originKind: "handoff",
+        sourceThreadId: "thread-1",
+      }),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(test.service.index().shelves.map((entry) => entry.threadId)).not.toContain(
+      "thread-cross-env",
+    );
   });
 });

@@ -69,7 +69,11 @@ export const previewStatusSchema = managedPreviewStatusSchema.extend({
 export type PreviewStatus = z.infer<typeof previewStatusSchema>;
 
 export const previewRestartRequestSchema = z
-  .object({ requestId: z.string().min(8).max(128) })
+  .object({
+    requestId: z.string().min(8).max(128),
+    force: z.boolean().optional(),
+    threadId: z.string().min(1).optional(),
+  })
   .strict();
 
 export type PreviewRestartRequest = z.infer<typeof previewRestartRequestSchema>;

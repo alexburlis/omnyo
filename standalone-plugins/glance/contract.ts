@@ -352,6 +352,7 @@ export const rpcContract = defineRpcContract({
     input: threadInput.extend({
       previewId: z.string().min(1).max(200),
       requestId: z.string().min(8).max(128),
+      force: z.boolean().optional(),
     }),
     output: devServerShelfSchema,
   },

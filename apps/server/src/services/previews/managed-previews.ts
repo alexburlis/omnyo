@@ -6,8 +6,10 @@ import {
   getManagedPreview,
   getProject,
   getHost,
+  getThread,
   insertManagedPreview,
   listManagedPreviews,
+  listManagedPreviewsForHost,
   type ManagedPreviewRow,
 } from "@omnyo/db";
 import {
@@ -34,6 +36,7 @@ import {
   hostEnvironmentRun,
 } from "../hosts/host-environment.js";
 import { recordPreviewStartedActivity } from "./preview-activity.js";
+import { emitPluginPreviewChanged } from "../plugins/plugin-thread-events.js";
 
 function parseEndpoint(href: string): { url: URL; endpoint: string } {
   const url = new URL(href);
@@ -187,7 +190,18 @@ export function registerPreview(
         "This endpoint already has a different saved launch recipe",
       );
 
-    return publicPreview(deps, existing);
+    const binding = publicPreview(deps, existing);
+
+    if (existing.threadId !== thread.id) {
+      emitPluginPreviewChanged({
+        preview: binding,
+        action: "registered",
+        status: null,
+        actingThreadId: thread.id,
+      });
+    }
+
+    return binding;
   }
 
   const row: ManagedPreviewRow = {
@@ -206,7 +220,16 @@ export function registerPreview(
 
   previewLaunch(row);
 
-  return publicPreview(deps, insertManagedPreview(deps.db, row));
+  const binding = publicPreview(deps, insertManagedPreview(deps.db, row));
+
+  emitPluginPreviewChanged({
+    preview: binding,
+    action: "registered",
+    status: null,
+    actingThreadId: thread.id,
+  });
+
+  return binding;
 }
 
 export function listPreviews(
@@ -283,6 +306,7 @@ export async function restartPreview(
   requestId: string,
   actingThreadId: string | null,
   ownerUserId?: string,
+  options?: { force?: boolean },
 ): Promise<PreviewStatus> {
   requirePreview(deps, id, ownerUserId);
   const key = `${deps.config.dataDir}:${id}:${requestId}`;
@@ -300,7 +324,15 @@ export async function restartPreview(
       "preview_restart_busy",
       "Too many preview requests are still pending",
     );
-  const promise = restartPreviewOnce(deps, id, actingThreadId, ownerUserId);
+
+  const promise = restartPreviewOnce(
+    deps,
+    id,
+    actingThreadId,
+    ownerUserId,
+    options,
+  );
+
   restartRequests.set(key, { promise, expiresAt: now + 60000 });
 
   return promise;
@@ -313,11 +345,37 @@ const restartRequests = new Map<
 
 const restartingPreviews = new Map<string, number>();
 
+function resolveValidatedActingThreadId(
+  deps: Pick<AppDeps, "db">,
+  row: ManagedPreviewRow,
+  actingThreadId: string | null,
+  ownerUserId?: string,
+): string | null {
+  const trimmed = actingThreadId?.trim() || null;
+
+  if (trimmed === null) return null;
+
+  const thread = getThread(deps.db, trimmed);
+
+  if (
+    thread === null ||
+    thread.deletedAt !== null ||
+    thread.projectId !== row.projectId ||
+    thread.environmentId !== row.environmentId ||
+    (ownerUserId !== undefined && thread.ownerUserId !== ownerUserId)
+  ) {
+    return null;
+  }
+
+  return trimmed;
+}
+
 async function restartPreviewOnce(
   deps: AppDeps,
   id: string,
   actingThreadId: string | null,
   ownerUserId?: string,
+  options?: { force?: boolean },
 ): Promise<PreviewStatus> {
   const row = requirePreview(deps, id, ownerUserId);
 
@@ -335,6 +393,7 @@ async function restartPreviewOnce(
       command: {
         type: "host.preview.ensure",
         preview: previewLaunch(row),
+        ...(options?.force === true ? { force: true } : {}),
         workspaceContext: target.workspaceContext,
         contributedEnv: await resolveHostEnvironment(deps, {
           hostId: row.hostId,
@@ -352,7 +411,20 @@ async function restartPreviewOnce(
       recordPreviewStartedActivity(deps, {
         previewId: row.id,
         actingThreadId,
+        ...(ownerUserId === undefined ? {} : { ownerUserId }),
       });
+
+    emitPluginPreviewChanged({
+      preview: publicPreview(deps, row),
+      action: "status-changed",
+      status,
+      actingThreadId: resolveValidatedActingThreadId(
+        deps,
+        row,
+        actingThreadId,
+        ownerUserId,
+      ),
+    });
 
     return status;
   } finally {
@@ -395,7 +467,65 @@ export async function removePreview(
       `The preview server is ${observed.state}; stop it before removing the preview`,
     );
   requireNoPreviewRestart(deps, row.id);
+  const binding = publicPreview(deps, row);
   deleteManagedPreview(deps.db, row.id);
+  emitPluginPreviewChanged({
+    preview: binding,
+    action: "removed",
+    status: null,
+    actingThreadId: null,
+  });
 
   return { ok: true };
+}
+
+export function emitDaemonPreviewStatusChanged(
+  deps: Pick<AppDeps, "db">,
+  hostId: string,
+  previewId: string,
+  status: PreviewStatus,
+): void {
+  const row = getManagedPreview(deps.db, previewId);
+
+  if (!row || row.hostId !== hostId || !getHost(deps.db, row.hostId)) {
+    return;
+  }
+
+  emitPluginPreviewChanged({
+    preview: publicPreview(deps, row),
+    action: "status-changed",
+    status,
+    actingThreadId: null,
+  });
+}
+
+export function notifyHostPreviewsChanged(
+  deps: Pick<AppDeps, "db">,
+  hostId: string,
+  connectivity: "online" | "offline",
+): void {
+  if (!getHost(deps.db, hostId)) return;
+
+  const rows = listManagedPreviewsForHost(deps.db, hostId);
+
+  if (rows.length === 0) return;
+
+  const offlineStatus: PreviewStatus | null =
+    connectivity === "offline"
+      ? {
+          state: "host-offline",
+          checkedAt: Date.now(),
+          detail: "The preview's computer is offline",
+          runId: null,
+        }
+      : null;
+
+  for (const row of rows) {
+    emitPluginPreviewChanged({
+      preview: publicPreview(deps, row),
+      action: "status-changed",
+      status: offlineStatus,
+      actingThreadId: null,
+    });
+  }
 }

@@ -6227,3 +6227,13 @@ Use this hook for a row or card that points to a navigation panel the plugin
 owns. The host checks the registration, handles desktop pane drag and offers
 the same destination through `openBeside` with the host's action label. Check
 whether another first-party panel needs this before stabilizing the API.
+
+### `experimental_preview.changed` and preview restart `force` / `threadId`
+
+- Backend plugin event `"experimental_preview.changed"` fires when a managed preview
+  is registered, changes status (from REST restarts, daemon unexpected exits, or
+  host connect/disconnect), or is removed (`{ preview, action, status, actingThreadId }`).
+- `POST /api/v1/previews/:previewId/restart` and `api.sdk.previews.restart` accept
+  optional `force: true` (stops and restarts an already-online owned run after
+  verifying port ownership) and `threadId` (attributes external restarts within the
+  same project and owner). Check usage beyond Glance before promoting out of experimental.

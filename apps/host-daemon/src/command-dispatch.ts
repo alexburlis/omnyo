@@ -693,7 +693,9 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
       runtimeManager: options.runtimeManager,
     });
 
-    return previews.ensure(command.preview, command.contributedEnv);
+    return previews.ensure(command.preview, command.contributedEnv, {
+      force: command.force === true,
+    });
   },
   "preview.http": (command, options) =>
     requirePreviewTransport(options).http(command),

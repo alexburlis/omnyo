@@ -4,6 +4,7 @@ import type { PluginThreadEventBatch } from "@omnyo/plugin-sdk/internal/host-pol
 import type { ApplyThreadLifecycleEventOutcome, HostRow } from "@omnyo/db";
 import type { PendingInteraction, Thread } from "@omnyo/domain";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
+import type { PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
 import type { PluginThreadEventEmitter } from "./plugin-service.js";
 
 const pendingThreadEvents = new Map<
@@ -26,6 +27,12 @@ export function setPluginThreadEventEmitter(
 
 export function emitPluginThreadCreated(thread: Thread): void {
   emitter?.emitThreadCreated(thread);
+}
+
+export function emitPluginPreviewChanged(
+  payload: PluginThreadEventPayloads["experimental_preview.changed"],
+): void {
+  emitter?.emitPreviewChanged(payload);
 }
 
 export function emitPluginThreadArchived(thread: Thread): void {

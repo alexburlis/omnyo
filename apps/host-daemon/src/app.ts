@@ -1070,6 +1070,12 @@ export async function createHostDaemonApp(
         environmentId,
         `preview:${previewId}`,
       ),
+    onStatusChanged: (previewId, status) =>
+      sendServerMessage({
+        type: "preview.status-changed",
+        previewId,
+        status,
+      }),
   });
 
   const previewTransport = new PreviewHostTransport({

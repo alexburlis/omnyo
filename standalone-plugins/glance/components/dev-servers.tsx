@@ -110,19 +110,23 @@ function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): Ser
 
   if (label.hostname === "127.0.0.1") label.hostname = "localhost";
 
-  const loopback = label.hostname === "localhost" || label.hostname === "[::1]";
-
   return {
     state,
     endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
-    short: loopback && label.port !== "" ? label.port : label.host,
+    short: label.host,
     detail: fresh ? row.status.detail : null,
     guidance: serverGuidance(state, row.status.detail, fresh),
   };
 }
 
 const chipClass =
-  "inline-flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "inline-flex h-7 min-w-0 max-w-60 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const splitChipButtonClass =
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const splitChipOpenClass =
+  "inline-flex h-7 shrink-0 items-center justify-center rounded-r-md pl-1 pr-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 function ServerChip({
   row,
@@ -138,16 +142,26 @@ function ServerChip({
 
   if (state === "online")
     return (
-      <UrlLink
-        href={new URL(row.preview.remoteUrl, window.location.href).href}
-        className={chipClass}
-        aria-label={`Open ${endpoint}`}
-        title={title}
-      >
-        <StatusDot tone={statusTones[state]} />
-        <span className="min-w-0 truncate tabular-nums">{short}</span>
-        <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
-      </UrlLink>
+      <div className="inline-flex h-7 min-w-0 max-w-60 items-center">
+        <button
+          type="button"
+          className={splitChipButtonClass}
+          aria-label={`${endpoint}, ${statusLabels[state]}. Show dev servers`}
+          title={title}
+          onClick={showDetails}
+        >
+          <StatusDot tone={statusTones[state]} />
+          <span className="min-w-0 truncate tabular-nums">{short}</span>
+        </button>
+        <UrlLink
+          href={new URL(row.preview.remoteUrl, window.location.href).href}
+          className={splitChipOpenClass}
+          aria-label={`Open ${endpoint}`}
+          title={`Open ${endpoint}`}
+        >
+          <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
+        </UrlLink>
+      </div>
     );
 
   return (
@@ -160,7 +174,7 @@ function ServerChip({
     >
       <StatusDot tone={statusTones[state]} />
       <span className="min-w-0 truncate tabular-nums">{short}</span>
-      <span className={state === "unknown" ? "sr-only" : "shrink-0"}>{statusLabels[state]}</span>
+      <span className="shrink-0">{statusLabels[state]}</span>
     </button>
   );
 }
@@ -178,11 +192,11 @@ function ServerRow({
 }) {
   const navigate = experimental_useAppNavigate();
   const { state, endpoint, guidance } = view;
-  const canRestart = state === "stopped" || state === "error";
+  const canRestart = state === "online" || state === "stopped" || state === "error";
   const history = serverHistory(row, recent);
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
 
-  const actions =
+  const openLink =
     state === "online" ? (
       <UrlLink
         href={remoteHref}
@@ -192,7 +206,10 @@ function ServerRow({
         Open
         <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
       </UrlLink>
-    ) : canRestart || state === "starting" ? (
+    ) : null;
+
+  const restartButton =
+    canRestart || state === "starting" ? (
       <Button
         variant="soft"
         size="xs"
@@ -208,6 +225,14 @@ function ServerRow({
         )}
         {state === "starting" ? "Starting…" : "Restart"}
       </Button>
+    ) : null;
+
+  const actions =
+    openLink !== null || restartButton !== null ? (
+      <div className="flex shrink-0 items-center gap-1">
+        {openLink}
+        {restartButton}
+      </div>
     ) : undefined;
 
   const contextMenuItems: ResourceOverflowMenuItem[] = [
@@ -292,6 +317,8 @@ const MAX_RETAINED_SHELVES = 64;
 
 const retainedShelves = new Map<string, DevServerShelf>();
 
+const shelfListeners = new Map<string, Set<(shelf: DevServerShelf) => void>>();
+
 function shelfRows(shelf: DevServerShelf): DevServerRow[] {
   return [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
 }
@@ -310,27 +337,72 @@ function newestCheckedAt(shelf: DevServerShelf): number {
   return rows.length === 0 ? 0 : Math.max(...rows.map((row) => row.status.checkedAt));
 }
 
-function rememberRetainedShelf(pluginId: string, threadId: string, shelf: DevServerShelf): void {
+function preferNewerShelf(
+  first: DevServerShelf | null,
+  second: DevServerShelf | null,
+): DevServerShelf | null {
+  if (first === null) return second;
+
+  if (second === null) return first;
+
+  return newestCheckedAt(second) > newestCheckedAt(first) ? second : first;
+}
+
+function rememberRetainedShelf(
+  pluginId: string,
+  threadId: string,
+  shelf: DevServerShelf,
+  notify = true,
+): void {
   const key = shelfCacheKey(pluginId, threadId);
 
   if (!hasShelfRows(shelf)) {
     retainedShelves.delete(key);
+  } else {
+    retainedShelves.delete(key);
+    retainedShelves.set(key, shelf);
 
-    return;
+    if (retainedShelves.size > MAX_RETAINED_SHELVES) {
+      const oldest = retainedShelves.keys().next().value;
+
+      if (oldest !== undefined) retainedShelves.delete(oldest);
+    }
   }
 
-  retainedShelves.delete(key);
-  retainedShelves.set(key, shelf);
+  if (!notify) return;
 
-  if (retainedShelves.size > MAX_RETAINED_SHELVES) {
-    const oldest = retainedShelves.keys().next().value;
+  const listeners = shelfListeners.get(key);
 
-    if (oldest !== undefined) retainedShelves.delete(oldest);
+  if (listeners === undefined) return;
+
+  for (const listener of Array.from(listeners)) listener(shelf);
+}
+
+function subscribeRetainedShelf(
+  pluginId: string,
+  threadId: string,
+  listener: (shelf: DevServerShelf) => void,
+): () => void {
+  const key = shelfCacheKey(pluginId, threadId);
+  let listeners = shelfListeners.get(key);
+
+  if (listeners === undefined) {
+    listeners = new Set();
+    shelfListeners.set(key, listeners);
   }
+
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+
+    if (listeners.size === 0) shelfListeners.delete(key);
+  };
 }
 
 export function resetDevServersCacheForTests(): void {
   retainedShelves.clear();
+  shelfListeners.clear();
 }
 
 function parseBootstrapShelf(bootstrap: ExperimentalThreadBootstrapData): DevServerShelf | null {
@@ -383,8 +455,20 @@ function devServersReducer(
       return state.data.kind === "fresh"
         ? { ...state, data: { kind: "stale", shelf: state.data.shelf, error: null } }
         : state;
-    case "BOOTSTRAP_HYDRATED":
-      return state.data.kind === "empty" ? { ...state, data: stateFromShelf(event.shelf) } : state;
+    case "BOOTSTRAP_HYDRATED": {
+      if (state.data.kind === "empty") return { ...state, data: stateFromShelf(event.shelf) };
+
+      if (
+        (state.data.kind === "fresh" || state.data.kind === "stale") &&
+        hasShelfRows(event.shelf) &&
+        newestCheckedAt(event.shelf) > newestCheckedAt(state.data.shelf)
+      ) {
+        return { ...state, data: stateFromShelf(event.shelf) };
+      }
+
+      return state;
+    }
+
     case "REALTIME_UPDATED":
       return { ...state, data: stateFromShelf(event.shelf) };
     case "FETCH_SUCCEEDED":
@@ -437,10 +521,15 @@ function useDevServers(threadId: string) {
   const bootstrapIsCurrent = bootstrap.status === "ready" && bootstrap.current;
   const bootstrapCurrentRef = useRef(bootstrapIsCurrent);
   bootstrapCurrentRef.current = bootstrapIsCurrent;
+  const bootstrapShelfRef = useRef<DevServerShelf | null>(bootstrapShelf);
+  bootstrapShelfRef.current = bootstrapShelf;
 
   const [state, dispatch] = useReducer(
     devServersReducer,
-    bootstrapShelf ?? retainedShelves.get(shelfCacheKey(pluginId, threadId)) ?? null,
+    preferNewerShelf(
+      retainedShelves.get(shelfCacheKey(pluginId, threadId)) ?? null,
+      bootstrapShelf,
+    ),
     (initialShelf): DevServersViewState => ({
       data: stateFromShelf(initialShelf),
       restarts: new Map(),
@@ -462,20 +551,47 @@ function useDevServers(threadId: string) {
   useEffect(() => {
     if (bootstrapShelf === null) return;
 
-    rememberRetainedShelf(pluginId, threadId, bootstrapShelf);
+    const existing = retainedShelves.get(shelfCacheKey(pluginId, threadId));
+
+    if (existing === undefined || newestCheckedAt(bootstrapShelf) >= newestCheckedAt(existing)) {
+      rememberRetainedShelf(pluginId, threadId, bootstrapShelf, false);
+    }
+
     dispatch({ type: "BOOTSTRAP_HYDRATED", shelf: bootstrapShelf });
   }, [bootstrapShelf, pluginId, threadId]);
+
+  useEffect(
+    () =>
+      subscribeRetainedShelf(pluginId, threadId, (nextShelf) => {
+        if (pendingRef.current.size > 0 || nextShelf === latestShelfRef.current) return;
+
+        if (
+          latestShelfRef.current !== null &&
+          hasShelfRows(nextShelf) &&
+          newestCheckedAt(nextShelf) < newestCheckedAt(latestShelfRef.current)
+        ) {
+          return;
+        }
+
+        latestShelfRef.current = nextShelf;
+        dispatch({ type: "REALTIME_UPDATED", shelf: nextShelf });
+      }),
+    [pluginId, threadId],
+  );
 
   useRealtime(serversRealtimeChannel, (payload) => {
     const parsed = serversRealtimePayloadSchema.safeParse(payload);
 
     if (!parsed.success) return;
 
-    rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
+    if (parsed.data.threadId !== threadId || pendingRef.current.size > 0) {
+      rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
 
-    if (parsed.data.threadId !== threadId || pendingRef.current.size > 0) return;
+      return;
+    }
 
     latestShelfRef.current = parsed.data.shelf;
+    rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
     dispatch({ type: "REALTIME_UPDATED", shelf: parsed.data.shelf });
   });
 
@@ -492,10 +608,22 @@ function useDevServers(threadId: string) {
       return;
     }
 
-    const starting =
-      latestShelfRef.current?.active.some((row) => row.status.state === "starting") ?? false;
+    const currentRows = latestShelfRef.current === null ? [] : shelfRows(latestShelfRef.current);
 
-    const timer = setTimeout(() => void poll(generation), starting ? 1000 : 10000);
+    const starting = currentRows.some((row) => row.status.state === "starting");
+
+    const oldestCheckedAt =
+      currentRows.length === 0 ? null : Math.min(...currentRows.map((row) => row.status.checkedAt));
+
+    const remainingMs = oldestCheckedAt === null ? null : oldestCheckedAt + 15000 - Date.now();
+
+    const delay = starting
+      ? 1000
+      : remainingMs !== null && remainingMs > 0
+        ? Math.max(1000, Math.min(10000, remainingMs - 3000))
+        : 10000;
+
+    const timer = setTimeout(() => void poll(generation), delay);
     pollRef.current = { kind: "waiting", generation, timer };
   }, []);
 
@@ -518,10 +646,14 @@ function useDevServers(threadId: string) {
       try {
         const result = await rpc.call("servers.read", { threadId });
 
-        rememberRetainedShelf(pluginId, threadId, result);
+        if (!mountedRef.current || generation !== pollGenerationRef.current) {
+          rememberRetainedShelf(pluginId, threadId, result);
 
-        if (!mountedRef.current || generation !== pollGenerationRef.current) return;
+          return;
+        }
+
         latestShelfRef.current = result;
+        rememberRetainedShelf(pluginId, threadId, result);
         dispatch({ type: "FETCH_SUCCEEDED", shelf: result });
       } catch {
         if (!mountedRef.current || generation !== pollGenerationRef.current) return;
@@ -554,7 +686,16 @@ function useDevServers(threadId: string) {
     stopPoll();
 
     if (!document.hidden) {
-      if (bootstrapCurrentRef.current) {
+      const currentShelf = latestShelfRef.current;
+      const currentRows = currentShelf === null ? [] : shelfRows(currentShelf);
+
+      const skipInitialPoll =
+        bootstrapCurrentRef.current &&
+        (currentRows.length === 0
+          ? bootstrapShelfRef.current !== null
+          : stateFromShelf(currentShelf).kind === "fresh");
+
+      if (skipInitialPoll) {
         scheduleNext(pollGenerationRef.current, runPoll);
       } else {
         void runPoll(pollGenerationRef.current);
@@ -594,7 +735,7 @@ function useDevServers(threadId: string) {
     return () => clearTimeout(timer);
   }, [freshExpiresAt]);
 
-  const restart = async (previewId: string) => {
+  const restart = async (previewId: string, force = false) => {
     if (pendingRef.current.has(previewId)) return;
     const requestId = crypto.randomUUID();
     pendingRef.current.set(previewId, requestId);
@@ -602,12 +743,21 @@ function useDevServers(threadId: string) {
     dispatch({ type: "RESTART_STARTED", previewId, requestId });
 
     try {
-      const result = await rpc.call("servers.restart", { threadId, previewId, requestId });
+      const result = await rpc.call(
+        "servers.restart",
+        force
+          ? { threadId, previewId, requestId, force: true }
+          : { threadId, previewId, requestId },
+      );
 
-      rememberRetainedShelf(pluginId, threadId, result);
+      if (!mountedRef.current) {
+        rememberRetainedShelf(pluginId, threadId, result);
 
-      if (!mountedRef.current) return;
+        return;
+      }
+
       latestShelfRef.current = result;
+      rememberRetainedShelf(pluginId, threadId, result);
       dispatch({ type: "RESTART_SUCCEEDED", previewId, shelf: result });
     } catch {
       if (!mountedRef.current) return;
@@ -657,7 +807,8 @@ export function DevServers({ threadId }: { threadId: string }) {
       <div className="mb-3">
         <h3 className="text-sm font-semibold">Dev servers</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Previews this chat started. Open a running one, or restart one that stopped.
+          Previews this chat started or uses. Open or restart a running server, or restart one that
+          stopped.
         </p>
       </div>
       {views.length === 0 && error === null ? (
@@ -673,7 +824,7 @@ export function DevServers({ threadId }: { threadId: string }) {
               row={row}
               view={view}
               recent={row.preview.id === shelf?.recent?.preview.id}
-              restart={() => void restart(row.preview.id)}
+              restart={() => void restart(row.preview.id, view.state === "online")}
             />
           ))}
         </StatusList>

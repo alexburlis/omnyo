@@ -247,6 +247,7 @@ function recordPluginEvents(harness: TestAppHarness) {
     },
     emitTerminalInput: () => {},
     emitHostDeleted: () => {},
+    emitPreviewChanged: () => {},
     emitEnvironmentRemoved: () => {},
     emitThreadCreated: named("thread.created"),
     emitThreadActive: named("thread.active"),

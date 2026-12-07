@@ -34,6 +34,7 @@ import {
 } from "../services/threads/open-work-reconciliation.js";
 import { interruptEnvironmentProvisioningForHost } from "../services/environments/environment-engine.js";
 import { enforceHostAway } from "../services/hosts/availability.js";
+import { notifyHostPreviewsChanged } from "../services/previews/managed-previews.js";
 
 const DAEMON_RESTARTED_PENDING_INTERACTION_REASON =
   "Host daemon restarted while awaiting user interaction; retry the thread to continue";
@@ -182,6 +183,7 @@ export function handleDaemonSocketOpened(
   args: { hostId: string },
 ): void {
   notifyHostThreadRuntimeStatusChanged(deps, args.hostId);
+  notifyHostPreviewsChanged(deps, args.hostId, "online");
   deps.pendingInteractions.redeliverAnswersAwaitingDaemon(args.hostId);
   resendStopsAwaitingDaemon(deps, args.hostId);
 }
@@ -258,6 +260,7 @@ function handleDaemonSessionLost(
         return;
       }
 
+      notifyHostPreviewsChanged(deps, session.hostId, "offline");
       deps.hub.notifyHost(
         session.hostId,
         ["host-disconnected"],

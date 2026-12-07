@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   Popover,
   PopoverContent,
@@ -9,7 +10,47 @@ import {
 } from "@omnyo/shared-ui/popover";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 
-export function ComposerRailExtras({ children }: { children: ReactNode }) {
+type RailLayoutMode = "inline" | "extras-collapsed" | "all-collapsed";
+
+const OVERFLOW_TRIGGER_WIDTH_PX = 32;
+
+const RAIL_GAP_PX = 4;
+
+function resolveRailLayoutMode({
+  containerWidth,
+  pinnedWidth,
+  extrasWidth,
+}: {
+  containerWidth: number;
+  pinnedWidth: number;
+  extrasWidth: number;
+}): RailLayoutMode {
+  if (pinnedWidth <= 0) {
+    return extrasWidth > containerWidth + 1 ? "extras-collapsed" : "inline";
+  }
+
+  const totalWidth =
+    extrasWidth > 0 ? pinnedWidth + extrasWidth + RAIL_GAP_PX : pinnedWidth;
+
+  if (totalWidth <= containerWidth + 1) return "inline";
+
+  if (
+    extrasWidth > 0 &&
+    pinnedWidth + RAIL_GAP_PX + OVERFLOW_TRIGGER_WIDTH_PX <= containerWidth + 1
+  ) {
+    return "extras-collapsed";
+  }
+
+  return "all-collapsed";
+}
+
+export function ComposerRailExtras({
+  pinned,
+  children,
+}: {
+  pinned?: ReactNode;
+  children: ReactNode;
+}) {
   const isCompactViewport = useIsCompactViewport();
 
   if (isCompactViewport) {
@@ -19,6 +60,7 @@ export function ComposerRailExtras({ children }: { children: ReactNode }) {
         className="flex min-w-0 flex-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
       >
         <div className="ml-auto flex w-max shrink-0 items-center gap-1">
+          {pinned}
           {children}
         </div>
       </div>
@@ -26,17 +68,34 @@ export function ComposerRailExtras({ children }: { children: ReactNode }) {
   }
 
   return (
-    <OverflowingComposerRailExtras>{children}</OverflowingComposerRailExtras>
+    <OverflowingComposerRailExtras pinned={pinned}>
+      {children}
+    </OverflowingComposerRailExtras>
   );
 }
 
-function OverflowingComposerRailExtras({ children }: { children: ReactNode }) {
+function OverflowingComposerRailExtras({
+  pinned,
+  children,
+}: {
+  pinned?: ReactNode;
+  children: ReactNode;
+}) {
+  const hasPinnedProp =
+    pinned !== undefined && pinned !== null && pinned !== false;
+
   const containerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const requiredWidthRef = useRef(0);
-  const [collapsed, setCollapsed] = useState(false);
+  const pinnedRef = useRef<HTMLDivElement>(null);
+  const extrasRef = useRef<HTMLDivElement>(null);
+  const pinnedWidthRef = useRef(0);
+  const extrasWidthRef = useRef(0);
+  const [mode, setMode] = useState<RailLayoutMode>("inline");
+  const [hasPinnedContent, setHasPinnedContent] = useState(false);
   const [open, setOpen] = useState(false);
-  const measuresWhileCollapsed = collapsed && !open;
+  const measuresExtrasInHidden = mode !== "inline" && !open;
+
+  const measuresPinnedInHidden =
+    hasPinnedProp && mode === "all-collapsed" && !open;
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -44,31 +103,64 @@ function OverflowingComposerRailExtras({ children }: { children: ReactNode }) {
     if (!container) return;
 
     const measure = () => {
-      const content = contentRef.current;
+      if (!hasPinnedProp) {
+        pinnedWidthRef.current = 0;
+      } else if (pinnedRef.current) {
+        pinnedWidthRef.current = pinnedRef.current.scrollWidth;
+      }
 
-      if (content) requiredWidthRef.current = content.scrollWidth;
-      const next = requiredWidthRef.current > container.clientWidth + 1;
-      setCollapsed(next);
+      if (extrasRef.current) {
+        extrasWidthRef.current = extrasRef.current.scrollWidth;
+      }
 
-      if (!next) setOpen(false);
+      const nextHasPinned = hasPinnedProp && pinnedWidthRef.current > 0;
+      setHasPinnedContent(nextHasPinned);
+
+      const nextMode = resolveRailLayoutMode({
+        containerWidth: container.clientWidth,
+        pinnedWidth: nextHasPinned ? pinnedWidthRef.current : 0,
+        extrasWidth: extrasWidthRef.current,
+      });
+
+      setMode(nextMode);
+
+      if (nextMode === "inline") setOpen(false);
     };
 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
 
-    if (contentRef.current) observer.observe(contentRef.current);
+    if (pinnedRef.current) observer.observe(pinnedRef.current);
+
+    if (extrasRef.current) observer.observe(extrasRef.current);
 
     return () => observer.disconnect();
-  }, [collapsed, measuresWhileCollapsed]);
+  }, [hasPinnedProp, measuresExtrasInHidden, measuresPinnedInHidden, mode]);
 
   return (
     <div
       ref={containerRef}
       data-composer-rail-extras=""
-      className="relative flex min-w-0 flex-1 justify-end"
+      className="relative flex min-w-0 flex-1 items-center justify-end"
     >
-      {collapsed ? (
+      {hasPinnedProp && mode !== "all-collapsed" ? (
+        <div
+          ref={pinnedRef}
+          data-composer-rail-pinned=""
+          className={cn(
+            "flex w-max max-w-full min-w-0 shrink-0 items-center gap-1",
+            hasPinnedContent && "mr-1",
+          )}
+        >
+          {pinned}
+        </div>
+      ) : null}
+      {mode === "inline" ? (
+        <div ref={extrasRef} className="flex w-max shrink-0 items-center gap-1">
+          {children}
+        </div>
+      ) : (
         <>
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
@@ -77,9 +169,16 @@ function OverflowingComposerRailExtras({ children }: { children: ReactNode }) {
                 size="icon"
                 variant="ghost"
                 aria-label="More composer controls"
-                className={COMPOSER_TOOL_BUTTON_CLASS}
+                className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative")}
               >
                 <Icon name="MoreHorizontal" className="size-4" />
+                {mode === "all-collapsed" && hasPinnedContent ? (
+                  <span
+                    data-composer-rail-pinned-indicator=""
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground/60"
+                  />
+                ) : null}
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -88,28 +187,36 @@ function OverflowingComposerRailExtras({ children }: { children: ReactNode }) {
               aria-label="Composer controls"
               className="flex w-max max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-2 p-2"
             >
+              {mode === "all-collapsed" ? pinned : null}
               {children}
             </PopoverContent>
           </Popover>
-          {measuresWhileCollapsed ? (
+          {measuresExtrasInHidden ? (
             <div
-              ref={contentRef}
               aria-hidden
               inert
               data-composer-rail-extras-measure=""
               className="pointer-events-none invisible absolute top-0 right-0 flex h-0 w-max items-center gap-1 overflow-hidden"
             >
-              {children}
+              {measuresPinnedInHidden ? (
+                <div
+                  ref={pinnedRef}
+                  data-composer-rail-pinned=""
+                  className="flex w-max shrink-0 items-center gap-1"
+                >
+                  {pinned}
+                </div>
+              ) : null}
+              <div
+                ref={extrasRef}
+                data-composer-rail-extras-content-measure=""
+                className="flex w-max shrink-0 items-center gap-1"
+              >
+                {children}
+              </div>
             </div>
           ) : null}
         </>
-      ) : (
-        <div
-          ref={contentRef}
-          className="flex w-max shrink-0 items-center gap-1"
-        >
-          {children}
-        </div>
       )}
     </div>
   );

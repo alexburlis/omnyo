@@ -41,6 +41,7 @@ import {
   type ExperimentalPluginRpcHandlerContext,
   type ExperimentalPluginRpcCaller,
   type ExperimentalPluginRpcCallerUser,
+  type PluginThreadEventPayloads,
 } from "@omnyo/plugin-sdk";
 import {
   enforcePluginCliOutputLimit,
@@ -1616,6 +1617,11 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         emitThreadEvent("experimental_host.deleted", () => ({
           host: toHostRecord(host, "disconnected", null),
         }));
+      },
+      emitPreviewChanged(
+        payload: PluginThreadEventPayloads["experimental_preview.changed"],
+      ) {
+        emitThreadEvent("experimental_preview.changed", () => payload);
       },
       emitThreadCreated(thread) {
         emitThreadEvent("thread.created", () => ({

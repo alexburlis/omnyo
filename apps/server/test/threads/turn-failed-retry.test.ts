@@ -84,6 +84,7 @@ function recordFailureAnnouncements(): FailureAnnouncement[] {
     emitThreadEvents: () => {},
     emitTerminalInput: () => {},
     emitHostDeleted: () => {},
+    emitPreviewChanged: () => {},
     emitEnvironmentRemoved: () => {},
     emitThreadCreated: () => {},
     emitThreadActive: () => {},

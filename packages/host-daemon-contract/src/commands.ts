@@ -280,6 +280,7 @@ const hostPreviewEnsureCommandSchema = z
     preview: managedPreviewLaunchSchema,
     workspaceContext: workspaceContextSchema,
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema),
+    force: z.boolean().optional(),
   })
   .strict();
 

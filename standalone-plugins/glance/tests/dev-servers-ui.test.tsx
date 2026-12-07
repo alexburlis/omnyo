@@ -177,7 +177,7 @@ describe("Dev server shelf", () => {
     renderDevServers(() => ({ active: [first, second, ipv6], recent: null }));
 
     const region = await screen.findByRole("region", { name: "Dev servers" });
-    expect(within(region).getAllByRole("listitem")).toHaveLength(3);
+    expect(await within(region).findAllByRole("listitem")).toHaveLength(3);
 
     const firstLink = within(region).getByRole("link", { name: "Open localhost:3227" });
 
@@ -205,11 +205,19 @@ describe("Dev server shelf", () => {
 
     renderComposerServers(ComposerDevServers, () => shelf);
 
-    const link = await screen.findByRole("link", {
+    const openPopup = await screen.findByRole("button", {
+      name: "localhost:4310/first?fixture=1#ready, Running. Show dev servers",
+    });
+
+    expect(openPopup.textContent).toBe("localhost:4310");
+
+    const link = screen.getByRole("link", {
       name: "Open localhost:4310/first?fixture=1#ready",
     });
 
-    expect(link.textContent).toBe("4310");
+    expect(link.getAttribute("href")).toBe(
+      new URL("/preview/first/first?fixture=1#ready", window.location.href).href,
+    );
     expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
 
     shelf = { active: [server("first", "online")], recent: server("saved", "stopped") };
@@ -219,7 +227,7 @@ describe("Dev server shelf", () => {
       name: "localhost:4310/saved?fixture=1#ready, Stopped. Show dev servers",
     });
 
-    expect(stopped.textContent).toBe("4310Stopped");
+    expect(stopped.textContent).toBe("localhost:4310Stopped");
 
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
@@ -268,7 +276,7 @@ describe("Dev server shelf", () => {
     );
 
     const region = await screen.findByRole("region", { name: "Dev servers" });
-    expect(within(region).getAllByRole("listitem")).toHaveLength(3);
+    expect(await within(region).findAllByRole("listitem")).toHaveLength(3);
     expect(within(region).getByText("Stopped")).toBeTruthy();
     expect(within(region).getByText(/^Last seen running /u)).toBeTruthy();
     expect(within(region).getAllByText("Running")).toHaveLength(2);
@@ -321,7 +329,20 @@ describe("Dev server shelf", () => {
     expect(
       await screen.findByRole("link", { name: "Open localhost:4310/saved?fixture=1#ready" }),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
+
+    const onlineRestart = screen.getByRole("button", {
+      name: "Restart localhost:4310/saved?fixture=1#ready",
+    });
+
+    expect(onlineRestart.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(onlineRestart);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(2));
+    expect(restart).toHaveBeenLastCalledWith({
+      threadId: "thread-one",
+      previewId: "saved",
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+      force: true,
+    });
   });
 
   it.each([
@@ -871,5 +892,193 @@ describe("Mobile dev servers", () => {
     });
 
     expect(restartButton.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("splits online composer chip into popup trigger and open link, keeps unknown status visible, and exposes online Restart", async () => {
+    const unknown = server("unknown", "unknown");
+    let shelf: DevServerShelf = { active: [server("live", "online")], recent: null };
+
+    let composer: PluginComposerApi | undefined;
+
+    function ChipWithSpy() {
+      composer = useComposers()[0];
+
+      return <ComposerDevServers />;
+    }
+
+    const slot = renderSlot(
+      { component: ChipWithSpy },
+      {},
+      {
+        rpc: handlers(() => shelf),
+        composer: { scope: { kind: "thread", threadId: "thread-one" } },
+        realtimeConnectionState: "connecting",
+      },
+    );
+
+    const popupButton = await screen.findByRole("button", {
+      name: "localhost:4310/live?fixture=1#ready, Running. Show dev servers",
+    });
+
+    if (composer === undefined) throw new Error("Expected mounted composer");
+    const open = vi.spyOn(composer, "experimental_openPopup").mockReturnValue(true);
+    fireEvent.click(popupButton);
+    expect(open).toHaveBeenCalledExactlyOnceWith("dev-servers");
+
+    shelf = { active: [], recent: unknown };
+    fireEvent.focus(window);
+
+    const unknownChip = await screen.findByRole("button", {
+      name: "localhost:4310/unknown?fixture=1#ready, Status unknown. Show dev servers",
+    });
+
+    expect(unknownChip.textContent).toBe("localhost:4310Status unknown");
+    const statusText = within(unknownChip).getByText("Status unknown");
+    expect(statusText.className).not.toContain("sr-only");
+    slot.unmount();
+
+    const restart = vi.fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"]>(() => ({
+      active: [server("live", "online", Date.now())],
+      recent: null,
+    }));
+
+    const rowSlot = renderDevServers(
+      () => ({ active: [server("live", "online")], recent: null }),
+      restart,
+    );
+
+    const openLink = await screen.findByRole("link", {
+      name: "Open localhost:4310/live?fixture=1#ready",
+    });
+
+    const restartBtn = screen.getByRole("button", {
+      name: "Restart localhost:4310/live?fixture=1#ready",
+    });
+
+    expect(openLink).toBeTruthy();
+    fireEvent.click(restartBtn);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(restart).toHaveBeenCalledWith({
+      threadId: "thread-one",
+      previewId: "live",
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+      force: true,
+    });
+    rowSlot.unmount();
+  });
+
+  it("prefers fresh retained state over an aged current bootstrap and keeps sibling mounts in sync", async () => {
+    const staleBootRow = server("live", "online");
+    staleBootRow.status.checkedAt = Date.now() - 20000;
+
+    const freshRow = server("live", "online", Date.now());
+    freshRow.status.checkedAt = Date.now();
+
+    const syncRead = vi.fn(() => ({ active: [freshRow], recent: null }));
+
+    const chipSlot = renderSlot(
+      { component: ComposerDevServers },
+      {},
+      {
+        rpc: handlers(syncRead),
+        composer: { scope: { kind: "thread", threadId: "thread-one" } },
+        realtimeConnectionState: "connected",
+        threadBootstrapData: {
+          "thread-one:servers.read": {
+            status: "ready",
+            result: { active: [staleBootRow], recent: null },
+            updatedAt: Date.now(),
+            current: true,
+          },
+        },
+      },
+    );
+
+    // Aged bootstrap (checkedAt > 15s old) must trigger an immediate poll even though bootstrap.current is true.
+    await waitFor(() => expect(syncRead).toHaveBeenCalledTimes(1));
+
+    const popupPending = deferred<DevServerShelf>();
+    const popupRead = vi.fn(() => popupPending.promise);
+
+    const popupSlot = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-one" },
+      {
+        rpc: handlers(popupRead),
+        realtimeConnectionState: "connected",
+        threadBootstrapData: {
+          "thread-one:servers.read": {
+            status: "ready",
+            result: { active: [staleBootRow], recent: null },
+            updatedAt: Date.now(),
+            current: true,
+          },
+        },
+      },
+    );
+
+    expect(
+      screen.getAllByRole("link", { name: "Open localhost:4310/live?fixture=1#ready" }).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByRole("button", { name: "Restart localhost:4310/live?fixture=1#ready" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Status unknown")).toBeNull();
+
+    popupSlot.unmount();
+    chipSlot.unmount();
+    await act(async () => {
+      popupPending.resolve(empty);
+    });
+  });
+
+  it("propagates a restart or stopped realtime update between ComposerDevServers and DevServers immediately", async () => {
+    const initialRow = server("live", "stopped");
+    const restartedRow = server("live", "online", Date.now());
+
+    const read = vi.fn(() => ({ active: [initialRow], recent: null }));
+    const restart = vi.fn(() => ({ active: [restartedRow], recent: null }));
+
+    const chipSlot = renderSlot(
+      { component: ComposerDevServers },
+      {},
+      {
+        rpc: handlers(read, restart),
+        composer: { scope: { kind: "thread", threadId: "thread-one" } },
+        realtimeConnectionState: "connected",
+      },
+    );
+
+    await screen.findByRole("button", {
+      name: "localhost:4310/live?fixture=1#ready, Stopped. Show dev servers",
+    });
+
+    const popupPending = deferred<DevServerShelf>();
+
+    const popupSlot = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-one" },
+      {
+        rpc: handlers(() => popupPending.promise, restart),
+        realtimeConnectionState: "connected",
+      },
+    );
+
+    const restartBtn = screen.getByRole("button", {
+      name: "Restart localhost:4310/live?fixture=1#ready",
+    });
+
+    fireEvent.click(restartBtn);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+
+    await screen.findByRole("button", {
+      name: "localhost:4310/live?fixture=1#ready, Running. Show dev servers",
+    });
+
+    popupSlot.unmount();
+    chipSlot.unmount();
+    await act(async () => {
+      popupPending.resolve(empty);
+    });
   });
 });

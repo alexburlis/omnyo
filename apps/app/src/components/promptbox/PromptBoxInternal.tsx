@@ -83,7 +83,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import { ComposerActionsSlot } from "@/components/plugin/PluginComposerActions";
+import {
+  ComposerActionsSlot,
+  ComposerStatusActionsSlot,
+} from "@/components/plugin/PluginComposerActions";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { useResolvedComposerEditor } from "@/components/plugin/composer-slot-hooks";
 import { PluginComposerPopup } from "@/components/plugin/PluginComposerPopup";
@@ -4475,11 +4478,18 @@ export function PromptBoxInternal({
                   {showCompactLayout ? (
                     submitAccessory
                   ) : (
-                    <ComposerRailExtras>
+                    <ComposerRailExtras
+                      pinned={
+                        !suppressPluginComposerCustomizations ? (
+                          <ComposerStatusActionsSlot />
+                        ) : null
+                      }
+                    >
                       <ComposerActionsSlot
                         includePluginContributions={
                           !suppressPluginComposerCustomizations
                         }
+                        includeStatusActions={false}
                       >
                         {submitAccessory}
                       </ComposerActionsSlot>

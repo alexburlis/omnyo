@@ -21,7 +21,10 @@ import {
   resetPluginComposerActionUsageForTest,
 } from "@/lib/plugin-composer-action-usage";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
-import { ComposerActionsSlot } from "./PluginComposerActions";
+import {
+  ComposerActionsSlot,
+  ComposerStatusActionsSlot,
+} from "./PluginComposerActions";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 
 const VIEW: ComposerView = {
@@ -231,5 +234,46 @@ describe("ComposerActionsSlot overflow", () => {
         element.textContent?.trim(),
       ),
     ).toEqual(["Plugin action", "Omnyo action"]);
+  });
+
+  it("renders status actions separately when includeStatusActions is false", () => {
+    registerPlugin("alpha", ["Plugin action"]);
+    setPluginSlotRegistrations(
+      "status-plugin",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "status",
+            actions: [
+              {
+                id: "chip",
+                experimental_placement: "status",
+                component: () => <span>localhost:5183</span>,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const statusView = render(<ComposerStatusActionsSlot view={VIEW} />);
+    expect(statusView.container.textContent).toBe("localhost:5183");
+    expect(
+      statusView.container.querySelector("[data-plugin-composer-action]"),
+    ).toBeNull();
+    statusView.unmount();
+
+    const extrasView = render(
+      <ComposerActionsSlot view={VIEW} includeStatusActions={false}>
+        <button type="button">Omnyo action</button>
+      </ComposerActionsSlot>,
+    );
+
+    expect(extrasView.container.textContent).not.toContain("localhost:5183");
+    expect(
+      extrasView.container.querySelector("[data-plugin-composer-status]"),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Plugin action" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Omnyo action" })).toBeTruthy();
   });
 });
