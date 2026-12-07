@@ -4,48 +4,71 @@
   initial-value: 0;
 }
 
+/* A MacBook Pro built to its real proportions: the lid faces the visitor, the deck runs toward them and the box's
+   perspective foreshortens it, so the base reads wider than the lid the way it does in a photograph. */
 .mac {
-  --mac-lid: 0.89;
-  --mac-lip-h: 2.3%;
+  --mac-lid: 0.885;
+  --mac-foot: 7.2%;
   --mac-tilt: 45deg;
   --mac-open: 62deg;
   --mac-drop: -40%;
   --mac-shrink: 0.42;
-  --mac-depth-end: 0.08;
-  --mac-alu-hi: #3b3b3f;
-  --mac-alu: #252528;
-  --mac-alu-lo: #18181a;
-  --mac-spill-cool: rgb(186 200 255 / 0.11);
-  --mac-spill-warm: rgb(255 82 26 / 0.07);
+  --mac-alu-hi: #4a4a4f;
+  --mac-alu: #2c2c30;
+  --mac-alu-lo: #19191b;
+  --mac-rim: #4a4a4f;
+  --mac-deck-far: #101012;
+  --mac-deck-near: #2e2e32;
+  --mac-key: #0b0b0c;
+  --mac-well: #050506;
+  --mac-edge: rgb(255 255 255 / 0.55);
+  --mac-spill: rgb(150 170 255 / 0.16);
+  --mac-spill-warm: rgb(255 120 60 / 0.1);
   --mac-shadow-ink: 0 0 0;
-  --mac-shadow-a: 0.85;
+  --mac-shadow-a: 0.8;
+  --mac-glow-a: 0.2;
+  --mac-bloom: rgb(120 140 255 / 0.1);
   --mac-k: calc(1 - var(--mac) * var(--mac) * (3 - 2 * var(--mac)));
 
   position: relative;
   width: 100%;
-  padding-bottom: var(--mac-lip-h);
-  perspective: var(--mac-perspective, 4200px);
-  perspective-origin: 50% 42%;
+  padding-bottom: var(--mac-foot);
+  perspective: var(--mac-perspective, 5200px);
+  perspective-origin: 50% 38%;
 }
 
 html:not(.dark) .mac {
-  --mac-spill-cool: rgb(186 200 255 / 0.08);
-  --mac-spill-warm: rgb(255 82 26 / 0.05);
+  --mac-alu-hi: #e9eaed;
+  --mac-alu: #cfd0d4;
+  --mac-alu-lo: #a4a5ab;
+  --mac-rim: #b9babf;
+  --mac-deck-far: #8f9096;
+  --mac-deck-near: #dcdde1;
+  --mac-key: #1b1b1d;
+  --mac-well: #0c0c0d;
+  --mac-edge: rgb(255 255 255 / 0.95);
+  --mac-spill: rgb(255 255 255 / 0.5);
+  --mac-spill-warm: rgb(255 255 255 / 0);
   --mac-shadow-ink: 40 30 20;
-  --mac-shadow-a: 0.5;
+  --mac-shadow-a: 0.42;
+  --mac-glow-a: 0;
+  --mac-bloom: rgb(235 240 255 / 0.13);
 }
 
 .mac-body,
 .mac-lid,
 .mac-base,
+.mac-deck,
 .mac-lip,
-.mac-shadow,
+.mac-floor,
 .mac-bezel {
   --mac: inherit;
 }
 
 .mac-body {
   position: relative;
+  width: calc(var(--mac-lid) * 100%);
+  margin-inline: auto;
   transform-origin: 50% 100%;
   transform: translateY(calc(var(--mac-drop) * var(--mac-k)))
     scale(calc(1 - var(--mac-shrink) * var(--mac-k)))
@@ -55,27 +78,26 @@ html:not(.dark) .mac {
 
 .mac-lid {
   position: relative;
-  width: calc(var(--mac-lid) * 100%);
-  margin-inline: auto;
-  padding: 0.24%;
-  border-radius: 2.2% / 3.29%;
+  padding: 0.28%;
+  border-radius: 2.3% / 3.45%;
   background:
     linear-gradient(
       90deg,
-      rgb(255 255 255 / 0.1),
-      transparent 1.2% 98.8%,
-      rgb(255 255 255 / 0.08)
+      rgb(255 255 255 / 0.16),
+      transparent 0.9% 99.1%,
+      rgb(255 255 255 / 0.12)
     ),
     linear-gradient(
       180deg,
-      var(--mac-alu-hi),
-      var(--mac-alu) 40%,
+      var(--mac-rim),
+      var(--mac-alu) 30%,
       var(--mac-alu-lo)
     );
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.26),
-    inset 0 -1px 0 rgb(0 0 0 / 0.6),
-    0 0 0 0.5px rgb(255 255 255 / 0.07);
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 -1px 0 rgb(0 0 0 / 0.55),
+    0 0 0 0.5px rgb(0 0 0 / 0.5),
+    0 0 110px 6px var(--mac-bloom);
   transform-origin: 50% 100%;
   transform: rotateX(calc(var(--mac-open) * var(--mac-k)));
   backface-visibility: hidden;
@@ -83,36 +105,38 @@ html:not(.dark) .mac {
 
 .mac-bezel {
   position: relative;
-  padding: 1.6% 1.6% 2.25%;
-  border-radius: 1.98% / 2.96%;
-  background:
-    radial-gradient(60% 40% at 50% 100%, rgb(255 255 255 / 0.025), transparent),
-    #050506;
+  padding: 1.42% 1.42% 1.95%;
+  border-radius: 2.05% / 3.1%;
+  background: #040405;
   box-shadow:
-    inset 0 0 0 1px rgb(0 0 0 / 0.9),
-    inset 0 1px 1px rgb(255 255 255 / 0.05);
+    inset 0 0 0 1px rgb(0 0 0),
+    inset 0 1.5px 1px rgb(255 255 255 / 0.07),
+    inset 0 -1px 1px rgb(255 255 255 / 0.03);
 }
 
+/* The camera housing, with a lens that catches a little light. */
 .mac-bezel::before {
   content: "";
   position: absolute;
   top: 0;
   left: 50%;
   z-index: 2;
-  width: 6.3%;
-  aspect-ratio: 6.3 / 3.85;
-  border-radius: 0 0 14% 14% / 0 0 23% 23%;
+  width: 6.1%;
+  aspect-ratio: 6.1 / 3.55;
+  border-radius: 0 0 13% 13% / 0 0 22% 22%;
   background:
     radial-gradient(
-      circle at 50% 46%,
-      rgb(70 90 150 / 0.55) 0 3.5%,
-      rgb(10 12 20) 5.5% 8%,
-      transparent 10%
+      circle at 50% 48%,
+      rgb(120 150 255 / 0.5) 0 1.6%,
+      rgb(28 34 60) 2.6% 4.6%,
+      rgb(9 10 14) 5.4% 7.4%,
+      transparent 8.4%
     ),
-    #050506;
+    #040405;
   transform: translateX(-50%);
 }
 
+/* Glass: a broad sheen crossing the panel and a faint falloff toward the edges. */
 .mac-bezel::after {
   content: "";
   position: absolute;
@@ -121,15 +145,15 @@ html:not(.dark) .mac {
   border-radius: inherit;
   background:
     linear-gradient(
-      118deg,
-      rgb(255 255 255 / 0.07) 0%,
-      rgb(255 255 255 / 0.025) 22%,
-      transparent 38% 62%,
-      rgb(255 255 255 / 0.03) 78%,
-      transparent 90%
+      112deg,
+      rgb(255 255 255 / 0.075) 0%,
+      rgb(255 255 255 / 0.03) 18%,
+      transparent 32% 70%,
+      rgb(255 255 255 / 0.022) 84%,
+      transparent 94%
     ),
-    linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent 12%);
-  opacity: calc(0.3 + 0.7 * var(--mac-k));
+    radial-gradient(120% 90% at 50% 40%, transparent 62%, rgb(0 0 0 / 0.2));
+  opacity: calc(0.55 + 0.45 * var(--mac-k));
   pointer-events: none;
 }
 
@@ -138,7 +162,7 @@ html:not(.dark) .mac {
   z-index: 1;
   aspect-ratio: 3024 / 1964;
   overflow: hidden;
-  border-radius: 0.75% 0.75% 0 0 / 1.15% 1.15% 0 0;
+  border-radius: 0.85% 0.85% 0.35% 0.35% / 1.3% 1.3% 0.55% 0.55%;
   background: #000;
 }
 
@@ -180,160 +204,172 @@ html:not(.dark) .mac {
   width: 100%;
   aspect-ratio: 312.6 / 221.2;
   transform-origin: 50% 0;
-  transform: rotateX(90deg)
-    scale(
-      calc(1 - (1 - var(--mac-lid)) * var(--mac-k)),
-      calc(var(--mac-depth-end) + (1 - var(--mac-depth-end)) * var(--mac-k))
-    );
+  transform: rotateX(90deg);
   transform-style: preserve-3d;
 }
 
 .mac-deck {
   position: absolute;
   inset: 0;
-  border-radius: 3.2% 3.2% 2.4% 2.4% / 4.5% 4.5% 3.4% 3.4%;
+  border-radius: 0.6% 0.6% 3.4% 3.4% / 0.9% 0.9% 4.8% 4.8%;
   background:
     linear-gradient(
       180deg,
-      rgb(0 0 0 / 0.85) 0 1.4%,
-      rgb(0 0 0 / 0.3) 3%,
-      transparent 5.5%
+      rgb(0 0 0 / 0.9) 0 1.6%,
+      rgb(0 0 0 / 0.45) 3.4%,
+      transparent 9%
     ),
-    radial-gradient(70% 50% at 50% 0%, var(--mac-spill-warm), transparent 70%),
-    radial-gradient(130% 75% at 50% 0%, var(--mac-spill-cool), transparent 72%),
+    radial-gradient(80% 46% at 50% 0%, var(--mac-spill-warm), transparent 70%),
+    radial-gradient(120% 70% at 50% 0%, var(--mac-spill), transparent 72%),
     linear-gradient(
-      104deg,
-      transparent 18%,
-      rgb(255 255 255 / 0.035) 38%,
-      transparent 58%
+      102deg,
+      transparent 22%,
+      rgb(255 255 255 / 0.05) 40%,
+      transparent 60%
     ),
     linear-gradient(
       90deg,
-      rgb(0 0 0 / 0.35),
-      rgb(255 255 255 / 0.04) 2.5%,
-      transparent 9% 91%,
-      rgb(255 255 255 / 0.04) 97.5%,
-      rgb(0 0 0 / 0.35)
+      rgb(0 0 0 / 0.3),
+      rgb(255 255 255 / 0.05) 2%,
+      transparent 8% 92%,
+      rgb(255 255 255 / 0.05) 98%,
+      rgb(0 0 0 / 0.3)
     ),
-    linear-gradient(180deg, #1c1c1e, #212123 50%, #28282b 92%, #2f2f33);
+    linear-gradient(
+      180deg,
+      var(--mac-deck-far),
+      color-mix(in oklab, var(--mac-deck-far) 55%, var(--mac-deck-near)) 46%,
+      var(--mac-deck-near) 96%
+    );
   box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.04),
-    inset 0 -2px 0 rgb(255 255 255 / 0.16);
+    inset 0 0 0 1px rgb(255 255 255 / 0.05),
+    inset 0 -2.5px 0 var(--mac-edge);
   backface-visibility: hidden;
 }
 
+/* Speaker perforations either side of the keys. */
 .mac-deck::before,
 .mac-deck::after {
   content: "";
   position: absolute;
-  top: 6.5%;
-  width: 6.4%;
-  height: 44%;
-  background: radial-gradient(circle, rgb(0 0 0 / 0.75) 32%, transparent 42%) 0
-    0 / 20% 3.8%;
-  opacity: calc(0.8 * min(1, var(--mac-k) * 3));
+  top: 7.5%;
+  width: 5.6%;
+  height: 43%;
+  background: radial-gradient(circle, rgb(0 0 0 / 0.7) 30%, transparent 40%) 0 0
+    / 16.6% 3.2%;
+  opacity: 0.85;
 }
 
 .mac-deck::before {
-  left: 3.6%;
+  left: 3.2%;
 }
 
 .mac-deck::after {
-  right: 3.6%;
-}
-
-.mac-keys,
-.mac-pad {
-  opacity: min(1, var(--mac-k) * 3);
+  right: 3.2%;
 }
 
 .mac-keys {
-  --k: rgb(15 15 17);
+  --k: var(--mac-key);
 
   position: absolute;
-  top: 6%;
-  left: 12.6%;
-  width: 74.8%;
-  height: 45.5%;
-  border-radius: 0.9% / 1.6%;
+  top: 6.4%;
+  left: 11.4%;
+  width: 77.2%;
+  height: 46%;
+  border-radius: 1.1% / 1.9%;
   background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 45%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.07), transparent 40%),
     linear-gradient(90deg, transparent 34%, var(--k) 34% 66%, transparent 66%)
-      50% 98.8% / 98% 16% no-repeat,
+      50% 98.4% / 98% 15.4% no-repeat,
     repeating-linear-gradient(90deg, var(--k) 0 6.3%, transparent 6.3% 6.9%) 50%
-      2.2% / 98% 9% no-repeat,
+      2.4% / 98% 9.6% no-repeat,
     repeating-linear-gradient(90deg, var(--k) 0 6.3%, transparent 6.3% 6.9%) 50%
-      15% / 98% 16% no-repeat,
+      15.6% / 98% 15.4% no-repeat,
     repeating-linear-gradient(
         90deg,
         var(--k) 0 2.5%,
         transparent 2.5% 3.1%,
         var(--k) 3.1% 6.9%
       )
-      50% 35.95% / 98% 16% no-repeat,
+      50% 36.2% / 98% 15.4% no-repeat,
     repeating-linear-gradient(
         90deg,
         var(--k) 0 4.1%,
         transparent 4.1% 4.7%,
         var(--k) 4.7% 6.9%
       )
-      50% 56.9% / 98% 16% no-repeat,
+      50% 56.9% / 98% 15.4% no-repeat,
     repeating-linear-gradient(
         90deg,
         var(--k) 0 1.1%,
         transparent 1.1% 1.7%,
         var(--k) 1.7% 6.9%
       )
-      50% 77.86% / 98% 16% no-repeat,
+      50% 77.6% / 98% 15.4% no-repeat,
     repeating-linear-gradient(90deg, var(--k) 0 6.3%, transparent 6.3% 6.9%) 50%
-      98.8% / 98% 16% no-repeat,
-    #060607;
+      98.4% / 98% 15.4% no-repeat,
+    var(--mac-well);
   box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 0.8),
-    0 1px 0 rgb(255 255 255 / 0.07);
+    inset 0 1px 3px rgb(0 0 0 / 0.9),
+    0 1px 0 rgb(255 255 255 / 0.08);
 }
 
 .mac-pad {
   position: absolute;
-  top: 57.5%;
-  left: 28.4%;
-  width: 43.2%;
-  height: 37%;
-  border-radius: 2.6% / 4.2%;
+  top: 57.2%;
+  left: 29.2%;
+  width: 41.6%;
+  height: 38.4%;
+  border-radius: 2.8% / 4.4%;
   background:
     radial-gradient(
       120% 90% at 50% 0%,
-      rgb(255 255 255 / 0.05),
+      rgb(255 255 255 / 0.07),
       transparent 70%
     ),
-    linear-gradient(180deg, #2b2b2e, #303033);
+    color-mix(in oklab, var(--mac-deck-near) 88%, #000);
   box-shadow:
-    inset 0 0 0 1px rgb(0 0 0 / 0.35),
-    inset 0 1px 0 rgb(255 255 255 / 0.06),
-    0 1px 0 rgb(255 255 255 / 0.05);
+    inset 0 0 0 1px rgb(0 0 0 / 0.32),
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 1px 0 rgb(255 255 255 / 0.07);
 }
 
+/* The front face: a bright chamfer, a brushed body and the thumb scoop. */
 .mac-lip {
   position: absolute;
   top: 100%;
   left: 0;
   width: 100%;
   aspect-ratio: 100 / 2.3;
-  border-radius: 0 0 2.6% 2.6% / 0 0 100% 100%;
+  border-radius: 0 0 3% 3% / 0 0 100% 100%;
   background:
     linear-gradient(
       90deg,
       rgb(0 0 0 / 0.55),
-      transparent 2.2% 97.8%,
+      transparent 2.6% 97.4%,
       rgb(0 0 0 / 0.55)
     ),
     linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.5) 0 2%,
-      rgb(255 255 255 / 0.12) 9%,
-      transparent 22%
+      90deg,
+      transparent 8%,
+      rgb(255 255 255 / 0.1) 30%,
+      rgb(255 255 255 / 0.03) 50%,
+      rgb(255 255 255 / 0.1) 70%,
+      transparent 92%
     ),
-    linear-gradient(180deg, #3a3a3e, #2a2a2d 45%, #1a1a1c 85%, #0e0e10);
+    linear-gradient(
+      180deg,
+      var(--mac-edge) 0 3%,
+      rgb(255 255 255 / 0.16) 9%,
+      transparent 26%
+    ),
+    linear-gradient(
+      180deg,
+      var(--mac-alu-hi),
+      var(--mac-alu) 38%,
+      var(--mac-alu-lo) 78%,
+      color-mix(in oklab, var(--mac-alu-lo) 55%, #000)
+    );
   transform-origin: 50% 0;
   transform: rotateX(-90deg);
   backface-visibility: hidden;
@@ -344,30 +380,60 @@ html:not(.dark) .mac {
   position: absolute;
   top: 0;
   left: 50%;
-  width: 11%;
-  height: 46%;
+  width: 12.4%;
+  height: 40%;
   border-radius: 0 0 50% 50% / 0 0 100% 100%;
-  background: linear-gradient(180deg, #0c0c0d, #1c1c1f 70%, #2a2a2d);
-  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.12);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--mac-alu-lo) 35%, #000),
+    var(--mac-alu-lo) 70%,
+    var(--mac-alu)
+  );
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.16);
   transform: translateX(-50%);
 }
 
-.mac-shadow {
+/* What the Mac stands on: a tight contact shadow, a wide soft one and the screen's light pooling on the surface. */
+.mac-floor {
   position: absolute;
-  top: 100%;
-  left: 1%;
+  bottom: 0;
+  left: 0;
   z-index: -1;
-  width: 98%;
-  aspect-ratio: 100 / 7;
-  background: radial-gradient(
-    closest-side,
-    rgb(var(--mac-shadow-ink) / var(--mac-shadow-a)),
-    rgb(var(--mac-shadow-ink) / calc(var(--mac-shadow-a) * 0.45)) 45%,
-    transparent
-  );
-  transform: translateY(calc(-55% + 60% * var(--mac-k)))
-    scale(calc(1 - 0.18 * var(--mac-k)), calc(1 + 2.4 * var(--mac-k)));
-  opacity: calc(1 - 0.45 * var(--mac-k));
+  width: 100%;
+  aspect-ratio: 100 / 8;
+  background:
+    radial-gradient(
+      50% 16% at 50% 50%,
+      rgb(var(--mac-shadow-ink) / var(--mac-shadow-a)),
+      transparent
+    ),
+    radial-gradient(
+      closest-side,
+      rgb(var(--mac-shadow-ink) / calc(var(--mac-shadow-a) * 0.55)),
+      rgb(var(--mac-shadow-ink) / calc(var(--mac-shadow-a) * 0.2)) 50%,
+      transparent
+    );
+  transform: translateY(calc(46% + 80% * var(--mac-k)))
+    scale(calc(1 - 0.2 * var(--mac-k)), calc(1 + 2 * var(--mac-k)));
+  opacity: calc(1 - 0.5 * var(--mac-k));
+}
+
+.mac-floor::after {
+  content: "";
+  position: absolute;
+  inset: -40% 6% -260%;
+  background:
+    radial-gradient(
+      46% 50% at 50% 0%,
+      rgb(170 185 255 / var(--mac-glow-a)),
+      transparent 70%
+    ),
+    radial-gradient(
+      30% 36% at 50% 0%,
+      rgb(255 130 70 / calc(var(--mac-glow-a) * 0.6)),
+      transparent 70%
+    );
+  opacity: calc(1 - var(--mac-k));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -380,9 +446,12 @@ html:not(.dark) .mac {
   --mac-k: 0;
 }
 
+/* Phones get the Mac face-on and flat: no perspective, and only the front edge of the base. */
 @media (max-width: 820px) {
   .mac {
     --mac-k: 0;
+    --mac-lid: 0.96;
+    --mac-foot: 2.3%;
 
     perspective: none;
   }
@@ -398,6 +467,8 @@ html:not(.dark) .mac {
   }
 
   .mac-base {
+    left: -2.1%;
+    width: 104.2%;
     height: 0;
     aspect-ratio: auto;
     transform: none;
@@ -408,7 +479,7 @@ html:not(.dark) .mac {
     display: none;
   }
 
-  .mac-shadow {
-    transform: translateY(-55%);
+  .mac-floor {
+    transform: translateY(46%);
   }
 }

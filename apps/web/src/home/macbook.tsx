@@ -29,7 +29,7 @@ export function MacBook({
           <div className="mac-lip" />
         </div>
       </div>
-      <div className="mac-shadow" aria-hidden="true" />
+      <div className="mac-floor" aria-hidden="true" />
     </div>
   );
 }

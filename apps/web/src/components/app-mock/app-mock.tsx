@@ -1,6 +1,6 @@
 import "./app-mock.css";
 
-import { type CSSProperties, type ReactNode, memo } from "react";
+import { type ReactNode, memo } from "react";
 
 export type MockView =
   | "overview"
@@ -8,11 +8,7 @@ export type MockView =
   | "review"
   | "preview"
   | "schedule"
-  | "anywhere"
-  | "import"
-  | "answer"
-  | "check"
-  | "board";
+  | "anywhere";
 
 type IconName =
   | "sidebar"
@@ -48,9 +44,7 @@ type IconName =
   | "sliders"
   | "bell"
   | "layers"
-  | "phone"
-  | "check"
-  | "chat";
+  | "phone";
 
 type Agent = "claude" | "codex";
 
@@ -74,13 +68,6 @@ const TITLES: Record<MockView, { title: string; place: string }> = {
   preview: { title: "Add CSV export", place: "harbor-ledger · studio-mac" },
   schedule: { title: "Automations", place: "All projects" },
   anywhere: { title: "Add CSV export", place: "harbor-ledger · studio-mac" },
-  import: { title: "Chat Import", place: "Settings" },
-  answer: {
-    title: "Review: Add CSV export",
-    place: "harbor-ledger · studio-mac",
-  },
-  check: { title: "Add CSV export", place: "harbor-ledger · studio-mac" },
-  board: { title: "Tasks", place: "Harbor Ledger" },
 };
 
 const GLANCE: Record<MockView, string> = {
@@ -90,10 +77,6 @@ const GLANCE: Record<MockView, string> = {
   preview: "The preview runs at localhost:5174",
   schedule: "4 automations installed",
   anywhere: "Answered from your phone; finishing the export",
-  import: "6 chats found",
-  answer: "Should the CSV export include voided invoices?",
-  check: "Export works; 32 tests pass",
-  board: "11 tasks",
 };
 
 function Icon({ name }: { name: IconName }) {
@@ -480,395 +463,6 @@ function Schedule() {
   );
 }
 
-const AGENT_NAMES: Record<Agent, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-};
-
-const IMPORT_CHATS: readonly {
-  title: string;
-  project: string;
-  agent: Agent;
-  age: string;
-}[] = [
-  {
-    title: "Add a late-fee line to overdue invoices and cover it with tests.",
-    project: "harbor-ledger",
-    agent: "claude",
-    age: "1 h ago",
-  },
-  {
-    title: "Why does the PDF export cut off long client names?",
-    project: "harbor-ledger",
-    agent: "codex",
-    age: "3 h ago",
-  },
-  {
-    title: "Make the tag filter keep its selection after a reload.",
-    project: "atlas-notes",
-    agent: "claude",
-    age: "5 h ago",
-  },
-  {
-    title: "Write the migration for the new payment_reference column.",
-    project: "harbor-ledger",
-    agent: "codex",
-    age: "9 h ago",
-  },
-  {
-    title: "Profile the note list: scrolling stutters above 2,000 notes.",
-    project: "atlas-notes",
-    agent: "claude",
-    age: "22 h ago",
-  },
-  {
-    title: "Draft the changelog entry for the CSV export.",
-    project: "harbor-ledger",
-    agent: "claude",
-    age: "yesterday",
-  },
-];
-
-function Tick({ index }: { index: number }) {
-  return (
-    <span className="am-box" style={{ "--i": index } as CSSProperties}>
-      <Icon name="check" />
-    </span>
-  );
-}
-
-function ImportChats() {
-  return (
-    <div className="am-import">
-      <div className="am-import-head">
-        <span className="am-import-icon">
-          <Icon name="chat" />
-        </span>
-        <p className="am-import-title">
-          <b>Chat Import</b>
-          <span>
-            Bring recent Codex CLI and Claude Code chats into Omnyo and continue
-            them here.
-          </span>
-        </p>
-        <span className="am-toggle is-on" />
-      </div>
-      <div className="am-import-list">
-        <p className="am-import-row am-import-row--all">
-          <Tick index={0} />
-          <span className="am-import-text">
-            <b>{IMPORT_CHATS.length} chats found</b>
-            <span>Claude Code 4 · Codex 2</span>
-          </span>
-          <span className="am-import-count">6 selected</span>
-        </p>
-        {IMPORT_CHATS.map((chat, index) => (
-          <p className="am-import-row" key={chat.title}>
-            <Tick index={index + 1} />
-            <span className="am-import-text">
-              <span className="am-import-name">{chat.title}</span>
-              <span>
-                {chat.project} · <AgentMark agent={chat.agent} />
-                {AGENT_NAMES[chat.agent]} · {chat.age}
-              </span>
-            </span>
-          </p>
-        ))}
-      </div>
-      <p className="am-import-foot">
-        <span className="am-primary">Import 6 chats</span>
-        <span>
-          Each chat continues where you left off. Your CLI history is not
-          changed.
-        </span>
-      </p>
-    </div>
-  );
-}
-
-const ANSWER_OPTIONS = [
-  {
-    text: "Include them with status Voided",
-    why: "Matches what accountants expect at month end.",
-    recommended: true,
-  },
-  {
-    text: "Leave them out",
-    why: "Matches the on-screen table.",
-    recommended: false,
-  },
-] as const;
-
-function Answer() {
-  return (
-    <div className="am-thread">
-      <User meta="1h ago">
-        Review the CSV export on this branch. Look for escaping bugs and
-        anything that breaks large exports.
-      </User>
-      <Tools summary="Read 4 files, ran 1 command" rows={[]} />
-      <p className="am-say">
-        The change looks correct. Escaping goes through <code>toCsvRow</code>,
-        and the route reuses the list filters. Voided invoices are left out
-        because the route reuses the table query. I need a decision on that
-        before I approve.
-      </p>
-      <div className="am-ask">
-        <p className="am-ask-head">
-          <i className="am-dot am-dot--attn" />
-          <b>Needs your answer</b>
-          <span className="am-ask-pill">1 required</span>
-          <span className="am-ask-count">1 of 1</span>
-        </p>
-        <div className="am-ask-body">
-          <p className="am-ask-q">
-            Should the CSV export include voided invoices?
-          </p>
-          <p className="am-ask-why">
-            The invoice table hides voided invoices, but accountants usually
-            expect them in exports.
-          </p>
-          {ANSWER_OPTIONS.map((option, index) => (
-            <p
-              className={`am-opt ${option.recommended ? "is-picked" : ""}`}
-              key={option.text}
-            >
-              <i className="am-radio" />
-              <span className="am-opt-text">
-                <b>{option.text}</b>
-                {option.recommended ? <em>Recommended</em> : null}
-                <span>{option.why}</span>
-              </span>
-              <kbd>{index + 1}</kbd>
-            </p>
-          ))}
-          <p className="am-ask-foot">
-            Skip
-            <span className="am-primary">Submit answer</span>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const TEST_EDITS: readonly Tool[] = [
-  { icon: "pencil", text: "Edited export.ts", stat: "+64" },
-  { icon: "pencil", text: "Edited InvoiceToolbar.tsx", stat: "+22 −12" },
-  { icon: "pencil", text: "Created invoices-csv.test.ts", stat: "+15" },
-];
-
-const TEST_FILES = [
-  "test/totals.test.ts (6 tests) 9ms",
-  "test/dates.test.ts (11 tests) 14ms",
-  "test/csv.test.ts (4 tests) 5ms",
-  "test/invoices-csv.test.ts (2 tests) 7ms",
-  "test/routes/invoices.test.ts (9 tests) 61ms",
-] as const;
-
-function TestRun() {
-  return (
-    <div className="am-thread">
-      <div className="am-tools">
-        <p className="am-tools-head">
-          Edited 3 files, ran 2 commands
-          <Icon name="chevron" />
-        </p>
-        {TEST_EDITS.map((row) => (
-          <ToolRow row={row} key={row.text} />
-        ))}
-        <p className="am-tool is-open">
-          <Icon name="terminal" />
-          Ran pnpm test
-          <span className="am-stat">32 passed</span>
-          <Icon name="chevron" />
-          <span className="am-took">11s</span>
-        </p>
-        <div className="am-term">
-          <div className="am-term-cmd">
-            <p className="am-term-label">Command</p>
-            <p>$ pnpm test</p>
-          </div>
-          <div className="am-term-out">
-            <p className="am-term-label">
-              Output <span className="am-exit">exit code 0</span>
-            </p>
-            <p className="am-term-dim">&gt; vitest run</p>
-            {TEST_FILES.map((line) => (
-              <p key={line}>
-                <span className="am-pass">✓</span> {line}
-              </p>
-            ))}
-            <p className="am-term-sum">
-              Test Files <span className="am-pass">5 passed</span> (5)
-            </p>
-            <p className="am-term-sum">
-              {"     "}Tests <span className="am-pass">32 passed</span> (32)
-            </p>
-          </div>
-        </div>
-        <p className="am-tool">
-          <Icon name="terminal" />
-          Ran pnpm typecheck
-          <span className="am-took">10s</span>
-        </p>
-      </div>
-      <p className="am-say">
-        CSV export is in place: 32 tests pass and the typecheck is clean.
-      </p>
-    </div>
-  );
-}
-
-type TaskState = "backlog" | "todo" | "progress" | "review" | "done";
-
-const BOARD: readonly {
-  name: string;
-  state: TaskState;
-  tasks: readonly { id: string; title: string; chat?: boolean }[];
-}[] = [
-  {
-    name: "Backlog",
-    state: "backlog",
-    tasks: [
-      { id: "HL-9", title: "Dark mode contrast on badges" },
-      { id: "HL-10", title: "Export payments to accounting" },
-      { id: "HL-11", title: "Typo on payment confirmation" },
-    ],
-  },
-  {
-    name: "Todo",
-    state: "todo",
-    tasks: [
-      { id: "HL-7", title: "Due date a day early in UTC-8" },
-      { id: "HL-8", title: "Recurring invoice preview" },
-    ],
-  },
-  {
-    name: "In Progress",
-    state: "progress",
-    tasks: [
-      { id: "HL-2", title: "Fix 1-cent rounding on INV-0418" },
-      { id: "HL-3", title: "Stop duplicate reminder emails" },
-    ],
-  },
-  {
-    name: "In Review",
-    state: "review",
-    tasks: [
-      { id: "HL-1", title: "CSV export for invoices", chat: true },
-      { id: "HL-6", title: "Release notes for 1.4" },
-    ],
-  },
-  {
-    name: "Done",
-    state: "done",
-    tasks: [
-      { id: "HL-4", title: "Date parser rejects bad dates" },
-      { id: "HL-5", title: "Speed up the invoice list" },
-    ],
-  },
-];
-
-function ChatLink() {
-  return (
-    <span className="am-chat-link">
-      <AgentMark agent="claude" />
-      <span>
-        Claude Code · <b>Add CSV export</b>
-      </span>
-    </span>
-  );
-}
-
-const CHANNEL = [
-  {
-    who: "maya",
-    name: "Maya",
-    time: "4:57 PM",
-    text: "I started an agent on HL-1:",
-    link: true,
-  },
-  {
-    who: "jonas",
-    name: "Jonas",
-    time: "5:03 PM",
-    text: "Keep the table's columns so the totals match.",
-    link: false,
-  },
-  {
-    who: "maya",
-    name: "Maya",
-    time: "5:45 PM",
-    text: "Done, 32 tests pass. It's in review now.",
-    link: false,
-  },
-] as const;
-
-function Board() {
-  return (
-    <div className="am-board">
-      <div className="am-board-main">
-        <p className="am-board-head">
-          <i className="am-project" />
-          <b>Harbor Ledger</b>
-          <span className="am-seg">
-            <span>List</span>
-            <span className="is-on">Board</span>
-          </span>
-          <span className="am-primary">
-            <Icon name="plus" />
-            New task
-          </span>
-        </p>
-        <div className="am-cols">
-          {BOARD.map((column) => (
-            <section className="am-col" key={column.name}>
-              <p className="am-col-head">
-                <i className={`am-state am-state--${column.state}`} />
-                {column.name}
-                <span>{column.tasks.length}</span>
-              </p>
-              {column.tasks.map((task) => (
-                <p
-                  className={`am-task ${task.chat ? "is-selected" : ""}`}
-                  key={task.id}
-                >
-                  <span className="am-task-id">{task.id}</span>
-                  <b>{task.title}</b>
-                  {task.chat ? <ChatLink /> : null}
-                </p>
-              ))}
-            </section>
-          ))}
-        </div>
-      </div>
-      <aside className="am-channel">
-        <p className="am-channel-head">
-          <b># harbor-ledger</b>
-          <span>Maya, Jonas</span>
-        </p>
-        {CHANNEL.map((message) => (
-          <p className="am-msg" key={message.time}>
-            <span className={`am-face am-face--${message.who}`}>
-              {message.name[0]}
-            </span>
-            <span className="am-msg-body">
-              <b>{message.name}</b>
-              <span className="am-meta">{message.time}</span>
-              <span className="am-msg-text">
-                {message.text}
-                {message.link ? <ChatLink /> : null}
-              </span>
-            </span>
-          </p>
-        ))}
-        <p className="am-channel-composer">Message #harbor-ledger</p>
-      </aside>
-    </div>
-  );
-}
-
 const VIEWS: Record<MockView, () => ReactNode> = {
   overview: Overview,
   split: Split,
@@ -876,67 +470,7 @@ const VIEWS: Record<MockView, () => ReactNode> = {
   preview: Preview,
   schedule: Schedule,
   anywhere: Anywhere,
-  import: ImportChats,
-  answer: Answer,
-  check: TestRun,
-  board: Board,
 };
-
-const FINISHED_THREADS = [
-  "Stop duplicate reminder emails",
-  "Triage new issues",
-  "Release notes for 1.4",
-] as const;
-
-const InboxSidebar = memo(function InboxSidebar({
-  open,
-}: {
-  open: "answer" | "check";
-}) {
-  return (
-    <aside className="am-side">
-      <p className="am-row am-row--cmd">
-        <Icon name="compose" />
-        New thread
-        <span className="am-count am-count--attn">1</span>
-        <span className="am-count am-count--ok">1</span>
-      </p>
-      <p className="am-row am-row--cmd">
-        <Icon name="grid" />
-        Canvas
-      </p>
-      <p className="am-head am-head--attn">
-        Needs you <span>1</span>
-      </p>
-      <p
-        className={`am-row is-unread am-row--needs ${open === "answer" ? "is-selected" : ""}`}
-      >
-        <i className="am-dot am-dot--attn" />
-        Review: Add CSV export
-      </p>
-      <p className="am-head">
-        Running <span>1</span>
-      </p>
-      <p className="am-row is-unread">
-        <i className="am-spin" />
-        Date parser tests
-      </p>
-      <p className="am-head">
-        Finished <span>{FINISHED_THREADS.length + 1}</span>
-      </p>
-      <p className={`am-row ${open === "check" ? "is-selected" : ""}`}>
-        <i className="am-dot am-dot--ok" />
-        Add CSV export
-      </p>
-      {FINISHED_THREADS.map((title) => (
-        <p className="am-row" key={title}>
-          <i className="am-dot am-dot--ok" />
-          {title}
-        </p>
-      ))}
-    </aside>
-  );
-});
 
 const Sidebar = memo(function Sidebar({ review }: { review: boolean }) {
   return (
@@ -999,7 +533,7 @@ const Sidebar = memo(function Sidebar({ review }: { review: boolean }) {
 export function AppMock({ view }: { view: MockView }) {
   const View = VIEWS[view];
   const head = TITLES[view];
-  const full = view === "schedule" || view === "import" || view === "board";
+  const full = view === "schedule";
 
   return (
     <div className={`am is-${view}`} aria-hidden="true">
@@ -1015,9 +549,7 @@ export function AppMock({ view }: { view: MockView }) {
           <>
             <Icon name="more" />
             <p className="am-glance">
-              <i
-                className={view === "answer" ? "am-dot am-dot--attn" : "am-dot"}
-              />
+              <i className="am-dot" />
               {GLANCE[view]}
             </p>
             <p className="am-branch">
@@ -1057,11 +589,7 @@ export function AppMock({ view }: { view: MockView }) {
         </span>
       </nav>
       <div className={`am-panel ${full ? "is-full" : ""}`}>
-        {full ? null : view === "answer" || view === "check" ? (
-          <InboxSidebar open={view} />
-        ) : (
-          <Sidebar review={view === "review"} />
-        )}
+        {full ? null : <Sidebar review={view === "review"} />}
         <main className="am-main" key={view}>
           <View />
         </main>

@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 
-import { APPLE_LOGO, DownloadPanel } from "../landing/download";
+import { DownloadPanel } from "../landing/download";
 import { GitHubButton } from "../landing/github";
 import { usePublicMacDownload } from "../landing/mac-download-context";
 import { REPO_URL, type PublicMacDownload } from "../landing/site";
@@ -20,7 +20,7 @@ import { SiteNav } from "../landing/site-chrome";
 import { KineticShell, Mark, Terminal, at } from "./kinetic-shell";
 import { type BeatStepper, startBeatStepper } from "./beat-stepper";
 import { CTA, HERO, STEPS, STORY, STORY_LINES, WINDOWS } from "./content";
-import { AppMock } from "../components/app-mock/app-mock";
+import { Desk } from "./desk";
 import { Devices } from "./devices";
 import { MacBook } from "./macbook";
 import {
@@ -202,8 +202,11 @@ const step = (index: number) => String(index + 1).padStart(2, "0");
 const stateOf = (index: number, active: number) =>
   index === active ? "is-current" : index < active ? "is-past" : "";
 
+const REPLAY_MS = 15_000;
+
 function Product() {
   const [active, setActive] = useState(0);
+  const [run, setRun] = useState(0);
   const current = STEPS[active] ?? STEPS[0];
   const sectionRef = useRef<HTMLElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
@@ -229,6 +232,20 @@ function Product() {
       stepperRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const pin = pinRef.current;
+
+    if (!pin) return;
+
+    const replay = setInterval(() => {
+      if (document.hidden || !pin.hasAttribute("data-landed")) return;
+
+      startTransition(() => setRun((value) => value + 1));
+    }, REPLAY_MS);
+
+    return () => clearInterval(replay);
+  }, [active]);
 
   return (
     <section
@@ -276,12 +293,7 @@ function Product() {
           </div>
         </div>
         <MacBook className="walk-mac">
-          <div className="walk-display">
-            <MenuBar />
-            <div className="walk-window" data-anchor="product-frame">
-              <AppMock view={current.id} />
-            </div>
-          </div>
+          <Desk scene={current.id} run={run} />
         </MacBook>
         <ol
           className="kinetic-rail walk-rail"
@@ -310,34 +322,6 @@ function Product() {
         </ol>
       </div>
     </section>
-  );
-}
-
-const MENUS = ["File", "Edit", "View", "Window", "Help"];
-
-function MenuBar() {
-  return (
-    <div className="walk-menubar" aria-hidden="true">
-      <span className="walk-menubar-side">
-        <svg viewBox="0 0 24 24" className="walk-menubar-apple">
-          <path d={APPLE_LOGO} fill="currentColor" />
-        </svg>
-        <b>Omnyo</b>
-        {MENUS.map((menu) => (
-          <span key={menu}>{menu}</span>
-        ))}
-      </span>
-      <span className="walk-menubar-side">
-        <svg viewBox="0 0 16 12" className="walk-menubar-wifi">
-          <path
-            d="M8 11.2 5.6 8.6a3.4 3.4 0 0 1 4.8 0zM3.4 6.4a6.5 6.5 0 0 1 9.2 0l-1.1 1.1a5 5 0 0 0-7 0zM1.2 4.2a9.6 9.6 0 0 1 13.6 0l-1.1 1.1a8 8 0 0 0-11.4 0z"
-            fill="currentColor"
-          />
-        </svg>
-        <span className="walk-menubar-battery" />
-        <span>Mon 9:41</span>
-      </span>
-    </div>
   );
 }
 
