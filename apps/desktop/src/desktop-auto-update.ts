@@ -56,7 +56,6 @@ export interface DesktopAutoUpdaterAdapter {
 }
 
 interface CreateDesktopAutoUpdateServiceArgs {
-  verifyInstalledArtifact(): Promise<void>;
   currentVersion: string;
   enabled: boolean;
   feedConfig?: DesktopAutoUpdateFeedConfig | null;
@@ -140,8 +139,7 @@ export function createElectronAutoUpdaterAdapter(
       updater.autoInstallOnAppQuit = enabled;
     },
     setFeedURL(config) {
-      if (config.channel === "public-beta")
-        updater.disableDifferentialDownload = true;
+      updater.disableDifferentialDownload = true;
       updater.setFeedURL(config);
     },
     setForceDevUpdateConfig(enabled) {
@@ -153,11 +151,93 @@ export function createElectronAutoUpdaterAdapter(
   };
 }
 
+const SAFE_RELEASE_GATE_PATTERN =
+  /^Private update (?:configuration|release) is invalid \([a-zA-Z-]+\)$/;
+
+const SAFE_ERROR_CODE_PATTERN = /^[A-Z0-9_]{2,64}$/;
+
+function extractSafeErrorParts(error: unknown): string[] {
+  const parts: string[] = [];
+
+  const collect = (value: unknown) => {
+    if (value === null || value === undefined || typeof value !== "object") {
+      return;
+    }
+
+    if (
+      value instanceof Error &&
+      (SAFE_RELEASE_GATE_PATTERN.test(value.message) ||
+        value.message.startsWith("Public macOS update policy differs"))
+    ) {
+      parts.push(value.message);
+    }
+
+    if (
+      "statusCode" in value &&
+      typeof value.statusCode === "number" &&
+      Number.isInteger(value.statusCode) &&
+      value.statusCode >= 100 &&
+      value.statusCode < 600
+    ) {
+      parts.push(`HTTP ${value.statusCode}`);
+    }
+
+    if (
+      "code" in value &&
+      typeof value.code === "string" &&
+      SAFE_ERROR_CODE_PATTERN.test(value.code)
+    ) {
+      parts.push(value.code);
+    }
+  };
+
+  collect(error);
+
+  if (
+    error !== null &&
+    typeof error === "object" &&
+    "cause" in error &&
+    error.cause !== error
+  ) {
+    collect(error.cause);
+  }
+
+  return [...new Set(parts)];
+}
+
+function formatSafeDetail(error: unknown): string {
+  const parts = extractSafeErrorParts(error);
+
+  return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+}
+
+function describeUpdateFailure(
+  stage: "check" | "download" | "validation",
+  error: unknown,
+  preservingDownloaded: boolean,
+): string {
+  const detail = formatSafeDetail(error);
+
+  return preservingDownloaded
+    ? `Desktop update ${stage} failed${detail}; keeping verified downloaded update.`
+    : `Desktop update ${stage} failed${detail}; installation is unavailable.`;
+}
+
+function feedHostLabel(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "invalid-host";
+  }
+}
+
 export function createDesktopAutoUpdateService(
   args: CreateDesktopAutoUpdateServiceArgs,
 ): DesktopAutoUpdateService {
   const now = args.now ?? (() => Date.now());
-  const feed = args.feedConfig ?? null;
+
+  const feed =
+    args.feedConfig == null ? null : Object.freeze({ ...args.feedConfig });
 
   if (feed !== null)
     assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
@@ -188,6 +268,8 @@ export function createDesktopAutoUpdateService(
 
   let checkSequence = 0;
   let installing: Promise<void> | null = null;
+  let started = false;
+  let lastLoggedUpToDateKey: string | null = null;
 
   function currentCandidateState(): AutoUpdateCandidateState {
     return candidateState;
@@ -262,14 +344,9 @@ export function createDesktopAutoUpdateService(
       };
     }
 
-    let policyAndBinaryVerified = false;
+    let stage: "check" | "download" = "check";
 
     try {
-      await args.verifyInstalledArtifact();
-
-      if (feed !== null)
-        assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
-      policyAndBinaryVerified = true;
       const result = await args.updater.checkForUpdates();
 
       if (checkId !== checkSequence || installing !== null) return;
@@ -305,8 +382,20 @@ export function createDesktopAutoUpdateService(
           updateDownloaded: false,
         });
 
+        const feedVersion = String(result.updateInfo.version);
+        const key = `${args.currentVersion}->${feedVersion}`;
+
+        if (lastLoggedUpToDateKey !== key) {
+          lastLoggedUpToDateKey = key;
+          args.logger.info(
+            `Desktop update check: up to date (current=${args.currentVersion}, feed=${feedVersion})`,
+          );
+        }
+
         return;
       }
+
+      lastLoggedUpToDateKey = null;
 
       if (
         previousDownloaded !== null &&
@@ -332,27 +421,24 @@ export function createDesktopAutoUpdateService(
         updateDownloaded: false,
         pendingVersion: null,
       });
-      policyAndBinaryVerified = false;
-      assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
-      policyAndBinaryVerified = true;
+      args.logger.info(
+        `Desktop update available (${args.currentVersion} -> ${candidate.version}); downloading`,
+      );
+      stage = "download";
       await args.updater.downloadUpdate();
-    } catch {
+    } catch (error) {
       if (checkId !== checkSequence) return;
 
-      if (policyAndBinaryVerified && previousDownloaded !== null) {
+      if (previousDownloaded !== null) {
         if (installing === null) {
-          args.logger.warn(
-            "Private update check or download failed; keeping verified downloaded update.",
-          );
+          args.logger.warn(describeUpdateFailure(stage, error, true));
           restoreDownloadedCandidate(previousDownloaded, checkedAt);
         }
 
         return;
       }
 
-      fail(
-        "Private update check or download failed; installation is unavailable.",
-      );
+      fail(describeUpdateFailure(stage, error, false));
     }
   }
 
@@ -360,9 +446,12 @@ export function createDesktopAutoUpdateService(
 
   if (enabled && feed !== null) {
     args.updater.setLogger({
-      error: () => args.logger.error("Private updater reported an error."),
+      error: (message?: unknown) =>
+        args.logger.error(
+          `Desktop updater reported an error${formatSafeDetail(message)}.`,
+        ),
       info: () => {},
-      warn: () => args.logger.warn("Private updater reported a warning."),
+      warn: () => args.logger.warn("Desktop updater reported a warning."),
     });
     args.updater.setFeedURL(feed);
     args.updater.setAutoDownload(false);
@@ -373,12 +462,7 @@ export function createDesktopAutoUpdateService(
       if (current.kind !== "selected" || feed === null || installing !== null)
         return;
 
-      let policyVerified = false;
-
       try {
-        assertPublicBetaUpdatePolicy(feed, args.appId, args.platform);
-        policyVerified = true;
-
         const candidate = parsePrivateReleaseInfo(
           event,
           feed.url,
@@ -407,34 +491,32 @@ export function createDesktopAutoUpdateService(
           updateAvailable: true,
           updateDownloaded: true,
         });
-      } catch {
-        if (policyVerified && current.fallback !== null) {
-          args.logger.warn(
-            "Superseding private candidate failed validation; keeping previous verified download.",
-          );
+        args.logger.info(`Desktop update ready (${candidate.version})`);
+      } catch (error) {
+        if (current.fallback !== null) {
+          args.logger.warn(describeUpdateFailure("validation", error, true));
           restoreDownloadedCandidate(current.fallback);
 
           return;
         }
 
-        fail(
-          "Private downloaded candidate is invalid; installation is unavailable.",
-        );
+        fail(describeUpdateFailure("validation", error, false));
       }
     });
-    args.updater.onError(() => {
+    args.updater.onError(({ error }) => {
       const current = currentCandidateState();
+      const detail = formatSafeDetail(error);
 
       if (current.kind === "selected" && current.fallback !== null) {
         args.logger.warn(
-          "Private updater error while checking newer update; keeping previous verified download.",
+          `Desktop updater error while checking newer update${detail}; keeping previous verified download.`,
         );
         restoreDownloadedCandidate(current.fallback);
 
         return;
       }
 
-      fail("Private updater failed; installation is unavailable.");
+      fail(`Desktop updater failed${detail}; installation is unavailable.`);
     });
   }
 
@@ -449,12 +531,21 @@ export function createDesktopAutoUpdateService(
 
   return {
     ...scheduler,
+    start() {
+      if (enabled && feed !== null && !started) {
+        started = true;
+        args.logger.info(
+          `Desktop updater started (channel=${feed.channel}, current=${args.currentVersion}, host=${feedHostLabel(feed.url)})`,
+        );
+      }
+
+      scheduler.start();
+    },
     getDownloadedCandidate,
     installUpdate(lifecycle) {
       if (installing !== null) return installing;
 
       const operation = (async () => {
-        await args.verifyInstalledArtifact();
         const candidate = getDownloadedCandidate();
         await lifecycle.acquireInstallHold();
         await lifecycle.stageNativeUpdate();

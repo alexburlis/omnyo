@@ -27,6 +27,7 @@ const fixtureConfigSchema = z
       "signature-rejection",
       "active-work",
       "ordinary-quit",
+      "drifted-self-heal",
       "install",
     ]),
   })
@@ -98,15 +99,15 @@ async function main(): Promise<void> {
     executable: app.getPath("exe"),
   });
 
-  if (nativeNumericVersion(app.getVersion()) === "0.46.2") {
+  if (nativeNumericVersion(app.getVersion()) === "1.0.284") {
     const installed = await inspectInstalledPrivateUpdate(
       resolve(app.getPath("exe"), "../../.."),
     );
 
     if (
       installed.appId !== config.appId ||
-      installed.protocolVersion !== 234 ||
-      installed.runtimeVersion !== "0.46.2+private.2"
+      installed.protocolVersion !== 270 ||
+      installed.runtimeVersion !== "1.0.284"
     )
       throw new Error("Replacement fixture identity mismatch");
     await report("relaunch", {
@@ -127,7 +128,6 @@ async function main(): Promise<void> {
     updater.allowDowngrade = false;
 
     const service = createDesktopAutoUpdateService({
-      async verifyInstalledArtifact() {},
       currentVersion: app.getVersion(),
       appId: config.appId,
       enabled: true,
@@ -202,7 +202,7 @@ async function main(): Promise<void> {
             ...service.getDownloadedCandidate(),
             currentVersion: app.getVersion(),
             expectedAppId: config.appId,
-            expectedProtocolVersion: 234,
+            expectedProtocolVersion: 270,
           });
 
           await report("artifact", { artifact, verifiedAsData: true });
@@ -215,7 +215,7 @@ async function main(): Promise<void> {
               hold = true;
               await report("hold", {
                 owner: "fixture-only",
-                artifactVersion: "0.46.2",
+                artifactVersion: "1.0.284",
               });
             },
             async stageNativeUpdate() {

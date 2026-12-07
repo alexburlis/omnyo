@@ -20,6 +20,7 @@ import { build } from "esbuild";
 import { z } from "zod";
 import { createPackage } from "@electron/asar";
 import { createRuntimeIdentity } from "../../../packages/server-archive/src/runtime-identity.js";
+import { inspectInstalledPrivateUpdate } from "../src/private-update-artifact.js";
 import { redactCredentialText } from "../../../packages/domain/src/credential-redaction.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -162,7 +163,7 @@ async function fixture(version) {
     join(contents, "Resources", "app", "package.json"),
     JSON.stringify({
       name: "omnyo-updater-fixture",
-      version: version + "+private.2",
+      version,
       main: "main.cjs",
     }),
   );
@@ -212,7 +213,7 @@ async function fixture(version) {
     await mkdir(join(runtimeRoot, directory), { recursive: true });
   await writeFile(
     join(runtimeRoot, "package.json"),
-    JSON.stringify({ name: "omnyo-app", version: version + "+private.2" }),
+    JSON.stringify({ name: "omnyo-app", version }),
   );
   await writeFile(
     join(runtimeRoot, "dist", "omnyo-app.js"),
@@ -220,7 +221,7 @@ async function fixture(version) {
   );
   await writeFile(
     join(runtimeRoot, "server", "dist", "start-server.js"),
-    "export const fixtureProtocol = 234;\n",
+    "export const fixtureProtocol = 270;\n",
   );
   await writeFile(
     join(runtimeRoot, "host-daemon", "dist", "index.js"),
@@ -232,8 +233,8 @@ async function fixture(version) {
   );
 
   const runtimeIdentity = await createRuntimeIdentity(runtimeRoot, {
-    runtimeVersion: version + "+private.2",
-    hostDaemonProtocolVersion: 234,
+    runtimeVersion: version,
+    hostDaemonProtocolVersion: 270,
   });
 
   await writeFile(
@@ -420,8 +421,51 @@ async function stopOwnedNativeActors() {
   result.nativeActors = { observed, remaining: [] };
 }
 
+async function createDriftedFixture(source) {
+  const driftedRoot = join(scratch, "release-1.0.283-drifted");
+  await mkdir(driftedRoot, { recursive: true });
+  const driftedApp = join(driftedRoot, "Omnyo Updater Fixture.app");
+  run("/bin/cp", ["-cR", source, driftedApp]);
+
+  const runtimeEntry = join(
+    driftedApp,
+    "Contents",
+    "Resources",
+    "app.asar.unpacked",
+    "node_modules",
+    "omnyo-app",
+    "dist",
+    "omnyo-app.js",
+  );
+
+  await writeFile(
+    runtimeEntry,
+    (await readFile(runtimeEntry, "utf8")) +
+      "export const hotpatchDrift = true;\n",
+  );
+  run("/usr/bin/codesign", [
+    "--force",
+    "--timestamp=none",
+    "--sign",
+    identity,
+    "--options",
+    "runtime",
+    "--entitlements",
+    join(packageRoot, "build", "entitlements.mac.plist"),
+    driftedApp,
+  ]);
+  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", driftedApp]);
+  await assert.rejects(
+    inspectInstalledPrivateUpdate(driftedApp),
+    /Private installed update identity is invalid at runtime identity/,
+  );
+  fixtures.push(driftedApp);
+
+  return driftedApp;
+}
+
 try {
-  const current = await fixture("0.46.1");
+  const current = await fixture("1.0.283");
 
   if (phase === "baseline") {
     const dir = await launch(current, "baseline", "http://127.0.0.1:1/");
@@ -437,8 +481,9 @@ try {
       "Baseline exposes unsafe install-on-quit before any feed request",
     );
   } else {
-    const next = await fixture("0.46.2");
-    const archive = join(scratch, "Omnyo-0.46.2-arm64.zip");
+    const next = await fixture("1.0.284");
+    const drifted = await createDriftedFixture(current);
+    const archive = join(scratch, "Omnyo-1.0.284-arm64.zip");
     run("/usr/bin/ditto", [
       "-c",
       "-k",
@@ -453,6 +498,7 @@ try {
     const signedArchivePath = join(next, "Contents", "Resources", "app.asar");
 
     const signedArchive = await readFile(signedArchivePath);
+    let archiveRestored = true;
     let scenario = "digest-rejection";
     server = createServer((request, response) => {
       const pathname = new URL(request.url, "http://127.0.0.1").pathname;
@@ -461,9 +507,9 @@ try {
       if (pathname === "/latest-mac.yml") {
         response.setHeader("content-type", "application/yaml");
         response.end(
-          `version: 0.46.2\nreleaseDate: '2026-10-13T00:00:00.000Z'\nfiles:\n  - url: Omnyo-0.46.2-arm64.zip\n    sha512: '${scenario === "digest-rejection" ? Buffer.alloc(64).toString("base64") : archiveDigest}'\n    size: ${archiveSize}\nomnyoPrivate:\n  appId: ${fixtureId}\n  teamId: Z7T4C33A35\n  runtimeVersion: 0.46.2+private.2\n  protocolVersion: 234\n`,
+          `version: 1.0.284\nreleaseDate: '2026-12-07T00:00:00.000Z'\nfiles:\n  - url: Omnyo-1.0.284-arm64.zip\n    sha512: '${scenario === "digest-rejection" ? Buffer.alloc(64).toString("base64") : archiveDigest}'\n    size: ${archiveSize}\nomnyoPrivate:\n  appId: ${fixtureId}\n  teamId: Z7T4C33A35\n  runtimeVersion: 1.0.284\n  protocolVersion: 270\n`,
         );
-      } else if (pathname === "/Omnyo-0.46.2-arm64.zip") {
+      } else if (pathname === "/Omnyo-1.0.284-arm64.zip") {
         response.setHeader("content-length", archiveSize);
         createReadStream(archive).pipe(response);
       } else {
@@ -486,6 +532,7 @@ try {
       "active-work",
       "ordinary-quit",
       "signature-rejection",
+      "drifted-self-heal",
       "install",
     ];
 
@@ -500,6 +547,7 @@ try {
       (name) => selectedScenario === null || name === selectedScenario,
     )) {
       if (scenario === "signature-rejection") {
+        archiveRestored = false;
         await writeFile(
           signedArchivePath,
           Buffer.concat([signedArchive, Buffer.from("\nvoid 0;\n")]),
@@ -515,7 +563,11 @@ try {
         ]);
       }
 
-      if (scenario === "install") {
+      if (
+        (scenario === "install" || scenario === "drifted-self-heal") &&
+        !archiveRestored
+      ) {
+        archiveRestored = true;
         await writeFile(signedArchivePath, signedArchive);
         run("/usr/bin/codesign", ["--verify", "--deep", "--strict", next]);
         await rm(archive);
@@ -529,12 +581,22 @@ try {
         ]);
       }
 
+      if (scenario === "install" || scenario === "drifted-self-heal") {
+        for (const path of nativeCachePaths)
+          await rm(path, { force: true, recursive: true });
+      }
+
       archiveSize = (await stat(archive)).size;
       archiveDigest = await hash(archive);
-      const dir = await launch(current, scenario, feedUrl);
-      const reportName = scenario === "install" ? "relaunch" : "result";
+      const targetApp = scenario === "drifted-self-heal" ? drifted : current;
+      const dir = await launch(targetApp, scenario, feedUrl);
 
-      if (scenario === "install") {
+      const isInstallScenario =
+        scenario === "install" || scenario === "drifted-self-heal";
+
+      const reportName = isInstallScenario ? "relaunch" : "result";
+
+      if (isInstallScenario) {
         const deadline = Date.now() + 60_000;
 
         while (
@@ -553,15 +615,34 @@ try {
 
       result.cases.push({ name: scenario, ...observed });
       assert.equal(
-        scenario === "install"
-          ? observed.nativeInstallCompleted
-          : observed.passed,
+        isInstallScenario ? observed.nativeInstallCompleted : observed.passed,
         true,
       );
+
+      if (isInstallScenario) {
+        if (typeof observed.pid === "number") {
+          const exitDeadline = Date.now() + 5_000;
+
+          while (Date.now() < exitDeadline) {
+            try {
+              process.kill(observed.pid, 0);
+            } catch (error) {
+              if (error.code === "ESRCH") break;
+              throw error;
+            }
+
+            await new Promise((resolvePromise) =>
+              setTimeout(resolvePromise, 50),
+            );
+          }
+        }
+
+        await stopOwnedNativeActors();
+      }
     }
 
     result.artifact = {
-      version: "0.46.2",
+      version: "1.0.284",
       sha512: archiveDigest,
       size: archiveSize,
     };
@@ -576,19 +657,49 @@ try {
     for (const child of ownedChildren) {
       if (child.exitCode !== null || child.signalCode !== null) continue;
       child.kill("SIGTERM");
-      await new Promise((resolvePromise, reject) => {
-        const timer = setTimeout(
-          () =>
-            reject(
-              new Error("Owned fixture did not stop; storage remains bound"),
-            ),
-          5_000,
-        );
 
-        child.once("exit", () => {
+      const stoppedAfterTerm = await new Promise((resolvePromise) => {
+        const timer = setTimeout(() => {
+          child.off("exit", onExit);
+          resolvePromise(false);
+        }, 5_000);
+
+        const onExit = () => {
+          clearTimeout(timer);
+          resolvePromise(true);
+        };
+
+        child.once("exit", onExit);
+      });
+
+      if (
+        stoppedAfterTerm ||
+        child.exitCode !== null ||
+        child.signalCode !== null
+      )
+        continue;
+      child.kill("SIGKILL");
+
+      await new Promise((resolvePromise, reject) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolvePromise();
+
+          return;
+        }
+
+        const timer = setTimeout(() => {
+          child.off("exit", onExit);
+          reject(
+            new Error("Owned fixture did not stop; storage remains bound"),
+          );
+        }, 2_000);
+
+        const onExit = () => {
           clearTimeout(timer);
           resolvePromise();
-        });
+        };
+
+        child.once("exit", onExit);
       });
     }
 

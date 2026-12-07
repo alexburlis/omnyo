@@ -98,10 +98,8 @@ class FixtureUpdater extends EventEmitter implements DesktopAutoUpdaterAdapter {
 function createService(
   updater: FixtureUpdater,
   configuredFeed: DesktopAutoUpdateFeedConfig | null = feed,
-  verifyInstalledArtifact: () => Promise<void> = async () => {},
 ) {
   return createDesktopAutoUpdateService({
-    verifyInstalledArtifact,
     currentVersion: "0.46.1",
     enabled: true,
     feedConfig: configuredFeed,
@@ -140,57 +138,36 @@ function lifecycle(calls: string[], refusal: string | null = null) {
 }
 
 describe("private update lifecycle", () => {
-  it("shares a pending verification across manual, active and scheduled checks before network or downloads", async () => {
+  it("shares a pending check across manual and active triggers before duplicate network requests", async () => {
     const updater = new FixtureUpdater();
-    const verification = deferred();
+    const checkDeferred = deferred();
     let checks = 0;
 
-    const service = createService(updater, feed, () => {
+    updater.checkForUpdates = () => {
       checks += 1;
 
-      return verification.promise;
-    });
+      return checkDeferred.promise.then(() => ({
+        isUpdateAvailable: true,
+        updateInfo: update,
+        versionInfo: update,
+      }));
+    };
+
+    const service = createService(updater, feed);
 
     try {
-      service.start();
       const manual = service.checkForUpdates();
       const active = service.checkAfterActive();
       expect(checks).toBe(1);
-      expect(updater.checks).toBe(0);
       expect(updater.downloads).toBe(0);
-      verification.resolve();
+      checkDeferred.resolve();
       await Promise.all([manual, active]);
       expect(checks).toBe(1);
-      expect(updater.checks).toBe(1);
       expect(updater.downloads).toBe(1);
     } finally {
-      verification.resolve();
+      checkDeferred.resolve();
       service.stop();
     }
-  });
-
-  it("refuses rejected bootstrap verification before checks, downloads or an early install action", async () => {
-    const updater = new FixtureUpdater();
-    const verification = deferred();
-    const service = createService(updater, feed, () => verification.promise);
-    const calls: string[] = [];
-    const check = service.checkForUpdates();
-    const install = service.installUpdate(lifecycle(calls));
-
-    const rejected = expect(install).rejects.toThrow(
-      "fixture verification failed",
-    );
-
-    expect(updater.checks).toBe(0);
-    expect(calls).toEqual([]);
-    verification.reject(new Error("fixture verification failed"));
-    await rejected;
-    await check;
-    expect(service.getInfo().downloadState).toBe("failed");
-    expect(updater.checks).toBe(0);
-    expect(updater.downloads).toBe(0);
-    expect(updater.installs).toBe(0);
-    expect(calls).toEqual([]);
   });
 
   it("selects only the explicitly configured feed and never stages on ordinary quit", () => {

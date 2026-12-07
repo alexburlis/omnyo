@@ -215,33 +215,6 @@ async function instrumentStartup(inspector) {
     });
   }
 
-  const start = scriptSource.search(
-    /async function inspectInstalledPrivateUpdate\(/u,
-  );
-
-  const failure = scriptSource.indexOf(
-    "Private installed update identity is invalid at",
-    start,
-  );
-
-  requireCondition(
-    start >= 0 && failure > start,
-    "Installed verification observer is unavailable",
-  );
-  const scanSource = scriptSource.slice(start, failure);
-  await logpoint(
-    start + scanSource.indexOf('let gate = "bundle identity"'),
-    "verification-start",
-  );
-  await logpoint(
-    start + scanSource.lastIndexOf("return {"),
-    "verification-complete",
-  );
-  await logpoint(
-    scriptSource.lastIndexOf("throw new Error", failure),
-    "verification-failed",
-  );
-
   const remote = scriptSource.search(
     /async function loadRemoteServerTarget\(/u,
   );
@@ -631,10 +604,6 @@ async function measure() {
         const shellStartedEpochMs = await numericMarker(shellStart);
         const shellCompletedEpochMs = await numericMarker(shellEnd);
 
-        const verification = phases.find(
-          (phase) => phase.phase === "verification-complete",
-        );
-
         const remote = phases.find((phase) => phase.phase === "remote-load");
 
         const result = {
@@ -653,9 +622,6 @@ async function measure() {
           shellDurationMs: shellCompletedEpochMs - shellStartedEpochMs,
           paintBeforeShellCompletion:
             renderer.fcpEpochMs < shellCompletedEpochMs,
-          paintBeforeVerification: verification
-            ? renderer.fcpEpochMs < verification.epochMs
-            : null,
           traffic: { ...run.traffic },
         };
 
@@ -742,9 +708,8 @@ async function measure() {
 
         if (updatesEnabled) {
           requireCondition(
-            verification &&
-              !phases.some((phase) => phase.phase === "verification-failed"),
-            "Full installed-artifact verification did not complete",
+            !phases.some((phase) => phase.phase === "verification-start"),
+            "Ordinary startup should not deep-verify the running bundle",
           );
           requireCondition(
             update.failed && update.visible === "Update unavailable",
@@ -762,12 +727,6 @@ async function measure() {
             result.paintBeforeShellCompletion,
             "Remote paint still waited for shell PATH",
           );
-
-          if (updatesEnabled)
-            requireCondition(
-              result.paintBeforeVerification,
-              "Remote paint still waited for full installed verification",
-            );
         }
       } finally {
         if (inspector && !observation.phases) {

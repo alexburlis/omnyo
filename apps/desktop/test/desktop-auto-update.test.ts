@@ -130,13 +130,16 @@ class DesktopAutoUpdaterAdapterStub implements DesktopAutoUpdaterAdapter {
   }
 }
 
-function createUpdateInfo(version: string) {
+function createUpdateInfo(
+  version: string,
+  runtimeVersion = version + "+private.2",
+) {
   return {
     omnyoPrivate: {
       appId: "dev.omnyo.private",
       teamId: "Z7T4C33A35",
-      runtimeVersion: version + "+private.2",
-      protocolVersion: 234,
+      runtimeVersion,
+      protocolVersion: 270,
     },
     files: [
       {
@@ -152,12 +155,15 @@ function createUpdateInfo(version: string) {
   };
 }
 
-function createUpdateCheckResult(version: string): UpdateCheckResult {
-  const updateInfo = createUpdateInfo(version);
+function createUpdateCheckResult(
+  version: string,
+  options: { isUpdateAvailable?: boolean; runtimeVersion?: string } = {},
+): UpdateCheckResult {
+  const updateInfo = createUpdateInfo(version, options.runtimeVersion);
 
   return {
     downloadPromise: null,
-    isUpdateAvailable: true,
+    isUpdateAvailable: options.isUpdateAvailable ?? true,
     updateInfo,
     versionInfo: updateInfo,
   };
@@ -205,7 +211,6 @@ describe("desktop auto-update scheduler integration", () => {
     now = () => Date.parse(checkedAt),
   ) {
     return createDesktopAutoUpdateService({
-      async verifyInstalledArtifact() {},
       currentVersion: "0.0.1",
       enabled: true,
       feedConfig,
@@ -292,7 +297,6 @@ describe("desktop auto-update scheduler integration", () => {
     updater.updateCheckResult = { ...result, updateInfo };
 
     const owner = createDesktopAutoUpdateService({
-      async verifyInstalledArtifact() {},
       appId: "dev.bb.private",
       currentVersion: "0.0.1",
       enabled: true,
@@ -359,18 +363,34 @@ describe("desktop auto-update scheduler integration", () => {
       updateDownloaded: true,
     });
   });
-  it("reports failed checks without echoing the upstream payload and permits a later verified check", async () => {
+  it("reports failed checks with safe error codes without echoing upstream payload and permits recovery", async () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
-    updater.updateCheckError = new Error("synthetic-private-url");
+
+    const errorWithUrl = Object.assign(
+      new Error("https://secret.example/synthetic-private-url"),
+      {
+        code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
+        statusCode: 404,
+      },
+    );
+
+    updater.updateCheckError = errorWithUrl;
     const messages = createLoggerMessages();
     const owner = service(updater, messages);
     await owner.checkForUpdates();
     expect(owner.getInfo().updateAvailable).toBe(false);
+    expect(messages.errors.join(" ")).toContain("HTTP 404");
+    expect(messages.errors.join(" ")).toContain(
+      "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
+    );
     expect(messages.errors.join(" ")).not.toContain("synthetic-private-url");
     updater.updateCheckError = null;
     updater.updateCheckResult = createUpdateCheckResult("0.0.2");
     await owner.checkForUpdates();
     expect(owner.getInfo().updateAvailable).toBe(true);
+    expect(messages.infos.some((line) => line.includes("0.0.1 -> 0.0.2"))).toBe(
+      true,
+    );
   });
   it("reports rejected downloads and clears installation eligibility", async () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
@@ -384,10 +404,14 @@ describe("desktop auto-update scheduler integration", () => {
     await owner.checkForUpdates();
     expect(owner.getInfo().downloadState).toBe("failed");
     expect(owner.getInfo().updateDownloaded).toBe(false);
+    expect(messages.errors.join(" ")).toContain(
+      "Desktop update download failed",
+    );
     expect(messages.errors.join(" ")).not.toContain("synthetic-private-url");
   });
   it("does not initialize updater in development without the explicit override", async () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
+    const messages = createLoggerMessages();
 
     const enabled = shouldEnableDesktopAutoUpdate({
       env: {},
@@ -395,12 +419,11 @@ describe("desktop auto-update scheduler integration", () => {
     });
 
     const owner = createDesktopAutoUpdateService({
-      async verifyInstalledArtifact() {},
       currentVersion: "0.0.1",
       enabled,
       feedConfig,
       forceDevUpdateConfig: false,
-      logger: createLogger(createLoggerMessages()),
+      logger: createLogger(messages),
       platform: "macos",
       updater,
     });
@@ -409,6 +432,7 @@ describe("desktop auto-update scheduler integration", () => {
     await owner.checkForUpdates();
     expect(updater.feedConfigs).toEqual([]);
     expect(updater.checkForUpdatesCalls).toBe(0);
+    expect(messages.infos).toEqual([]);
   });
   it("allows the explicit development override", () => {
     expect(
@@ -420,12 +444,11 @@ describe("desktop auto-update scheduler integration", () => {
   });
 });
 
-it("pins beta before updater setup and rechecks before network", async () => {
+it("pins beta at construction and stays immutable if the caller mutates its config", async () => {
   const updater = new DesktopAutoUpdaterAdapterStub();
   const feed = publicBetaUpdateFeed();
 
   const args = {
-    async verifyInstalledArtifact() {},
     currentVersion: "0.46.316+private.1",
     enabled: true,
     feedConfig: feed,
@@ -439,19 +462,19 @@ it("pins beta before updater setup and rechecks before network", async () => {
   expect(() =>
     createDesktopAutoUpdateService({ ...args, appId: "dev.omnyo.private" }),
   ).toThrow("policy differs");
+  expect(() =>
+    createDesktopAutoUpdateService({
+      ...args,
+      feedConfig: {
+        ...feed,
+        url: "https://github.com/other/repo/releases/download/macos/",
+      },
+    }),
+  ).toThrow("policy differs");
   expect(updater.feedConfigs).toEqual([]);
   const owner = createDesktopAutoUpdateService(args);
   feed.url = "https://github.com/other/repo/releases/download/macos/";
-  await owner.checkForUpdates();
-  expect(updater.checkForUpdatesCalls).toBe(0);
-  expect(updater.downloadUpdateCalls).toBe(0);
-  expect(owner.getInfo().downloadState).toBe("failed");
-  owner.stop();
-});
-
-it("rejects a changed beta distribution on the downloaded event", async () => {
-  const updater = new DesktopAutoUpdaterAdapterStub();
-  const result = createUpdateCheckResult("0.46.317");
+  expect(updater.feedConfigs).toEqual([publicBetaUpdateFeed()]);
 
   const updateInfo = {
     ...createUpdateInfo("0.46.317"),
@@ -461,43 +484,51 @@ it("rejects a changed beta distribution on the downloaded event", async () => {
     },
   };
 
-  updater.updateCheckResult = { ...result, updateInfo };
-  const feed = publicBetaUpdateFeed();
-
-  const owner = createDesktopAutoUpdateService({
-    async verifyInstalledArtifact() {},
-    currentVersion: "0.46.316+private.1",
-    enabled: true,
-    feedConfig: feed,
-    appId: "dev.omnyo.beta",
-    forceDevUpdateConfig: false,
-    logger: createLogger(createLoggerMessages()),
-    platform: "macos",
-    updater,
-  });
-
+  updater.updateCheckResult = {
+    ...createUpdateCheckResult("0.46.317"),
+    updateInfo,
+  };
   await owner.checkForUpdates();
+  expect(updater.checkForUpdatesCalls).toBe(1);
   expect(updater.downloadUpdateCalls).toBe(1);
-  feed.url = "https://github.com/other/repo/releases/download/macos/";
-  updater.emitUpdateDownloaded({
-    ...updateInfo,
-    downloadedFile: "/synthetic/beta.zip",
-  });
-  expect(owner.getInfo().downloadState).toBe("failed");
-  expect(() => owner.getDownloadedCandidate()).toThrow();
+  expect(owner.getInfo().updateAvailable).toBe(true);
   owner.stop();
 });
 
-it("clears a previously downloaded candidate when a later policy verification fails", async () => {
+it("disables differential downloads for both private latest and public-beta feeds", async () => {
+  const { createElectronAutoUpdaterAdapter } =
+    await import("../src/desktop-auto-update.js");
+
+  for (const config of [
+    {
+      provider: "generic" as const,
+      channel: "latest" as const,
+      url: "https://fixture.invalid/private/",
+    },
+    publicBetaUpdateFeed(),
+  ]) {
+    const fakeUpdater = {
+      disableDifferentialDownload: false,
+      setFeedURL: vi.fn(),
+    };
+
+    const adapter = createElectronAutoUpdaterAdapter(fakeUpdater as never);
+    adapter.setFeedURL(config);
+    expect(fakeUpdater.disableDifferentialDownload).toBe(true);
+    expect(fakeUpdater.setFeedURL).toHaveBeenCalledWith(config);
+  }
+});
+
+it("detects untagged 1.0.283 -> 1.0.284 releases and logs up-to-date transitions without repetition", async () => {
   const updater = new DesktopAutoUpdaterAdapterStub();
-  updater.updateCheckResult = createUpdateCheckResult("0.0.2");
-  let allowPolicy = true;
+  const messages = createLoggerMessages();
+  updater.updateCheckResult = createUpdateCheckResult("1.0.283", {
+    isUpdateAvailable: false,
+    runtimeVersion: "1.0.283",
+  });
 
   const owner = createDesktopAutoUpdateService({
-    async verifyInstalledArtifact() {
-      if (!allowPolicy) throw new Error("Distribution changed");
-    },
-    currentVersion: "0.0.1",
+    currentVersion: "1.0.283",
     enabled: true,
     feedConfig: {
       provider: "generic",
@@ -505,23 +536,86 @@ it("clears a previously downloaded candidate when a later policy verification fa
       url: "https://fixture.invalid/releases/",
     },
     forceDevUpdateConfig: false,
-    logger: createLogger(createLoggerMessages()),
+    logger: createLogger(messages),
+    platform: "macos",
+    updater,
+  });
+
+  owner.start();
+  await owner.checkForUpdates();
+  await owner.checkForUpdates();
+
+  const upToDateLogs = messages.infos.filter((line) =>
+    line.includes("up to date"),
+  );
+
+  expect(upToDateLogs).toHaveLength(1);
+  expect(upToDateLogs[0]).toContain("current=1.0.283, feed=1.0.283");
+
+  const next = createUpdateCheckResult("1.0.284", {
+    runtimeVersion: "1.0.284",
+  });
+
+  updater.updateCheckResult = next;
+  await owner.checkForUpdates();
+  updater.emitUpdateDownloaded({
+    ...next.updateInfo,
+    downloadedFile: "/tmp/omnyo-1.0.284.zip",
+  });
+  expect(owner.getInfo()).toMatchObject({
+    version: "1.0.283",
+    latestVersion: "1.0.284",
+    pendingVersion: "1.0.284",
+    updateAvailable: true,
+    updateDownloaded: true,
+    downloadState: "downloaded",
+  });
+  expect(
+    messages.infos.some((line) => line.includes("1.0.283 -> 1.0.284")),
+  ).toBe(true);
+  expect(
+    messages.infos.some((line) =>
+      line.includes("Desktop update ready (1.0.284)"),
+    ),
+  ).toBe(true);
+  owner.stop();
+});
+
+it("ignores an unsolicited or mismatched downloaded candidate and surfaces validation failure cleanly", async () => {
+  const updater = new DesktopAutoUpdaterAdapterStub();
+  const baseInfo = createUpdateInfo("0.46.317");
+  updater.updateCheckResult = {
+    ...createUpdateCheckResult("0.46.317"),
+    updateInfo: baseInfo,
+  };
+  const messages = createLoggerMessages();
+
+  const owner = createDesktopAutoUpdateService({
+    currentVersion: "0.46.316+private.1",
+    enabled: true,
+    feedConfig: {
+      provider: "generic",
+      channel: "latest",
+      url: "https://fixture.invalid/releases/",
+    },
+    forceDevUpdateConfig: false,
+    logger: createLogger(messages),
     platform: "macos",
     updater,
   });
 
   await owner.checkForUpdates();
-  updater.emitUpdateDownloaded(createDownloadedEvent("0.0.2"));
-  expect(owner.getInfo().updateDownloaded).toBe(true);
+  expect(updater.downloadUpdateCalls).toBe(1);
 
-  allowPolicy = false;
-  updater.updateCheckResult = createUpdateCheckResult("0.0.3");
-  await owner.checkForUpdates();
-  expect(owner.getInfo()).toMatchObject({
-    downloadState: "failed",
-    updateDownloaded: false,
-    pendingVersion: null,
-  });
+  const mismatchedDownloadedEvent = {
+    ...baseInfo,
+    omnyoPrivate: { ...baseInfo.omnyoPrivate, teamId: "OTHERTEAM1" },
+    downloadedFile: "/synthetic/invalid.zip",
+  };
+
+  updater.emitUpdateDownloaded(mismatchedDownloadedEvent);
+  expect(owner.getInfo().downloadState).toBe("failed");
   expect(() => owner.getDownloadedCandidate()).toThrow();
+  expect(messages.errors.join(" ")).toContain("teamId");
   owner.stop();
 });

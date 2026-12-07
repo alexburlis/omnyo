@@ -261,7 +261,6 @@ import {
   type DesktopAutoUpdateLogger,
   type DesktopAutoUpdateService,
 } from "./desktop-auto-update.js";
-import { mergeDesktopUpdateInfo } from "./desktop-update-info.js";
 import {
   OMNYO_DESKTOP_CHECK_FOR_UPDATES_CHANNEL,
   OMNYO_DESKTOP_GET_INFO_CHANNEL,
@@ -899,10 +898,7 @@ async function showAboutDialog(): Promise<void> {
 }
 
 function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
-  const info = mergeDesktopUpdateInfo({
-    autoInfo: desktopAutoUpdateService?.getInfo() ?? null,
-    feedInfo: null,
-  });
+  const info = desktopAutoUpdateService?.getInfo() ?? null;
 
   if (info === null) {
     return null;
@@ -4148,44 +4144,37 @@ async function runDesktopApp(): Promise<void> {
     resolveDesktopBuildPlatform(process.platform),
   ).appId;
 
-  let installedArtifact: Promise<PrivateUpdateArtifact> | null = null;
+  const updaterCurrentVersion = app.isPackaged
+    ? app.getVersion()
+    : desktopVersion;
 
-  const inspectInstalledArtifact = (): Promise<PrivateUpdateArtifact> => {
-    if (installedArtifact !== null) return installedArtifact;
-    installedArtifact = (async () => {
-      try {
-        const installed =
-          desktopPlatform === "windows"
-            ? await inspectInstalledPrivateWindowsUpdate(
-                dirname(process.execPath),
-              )
-            : await inspectInstalledPrivateUpdate(
-                resolve(process.execPath, "../../.."),
-              );
+  const inspectInstalledArtifact = async (): Promise<PrivateUpdateArtifact> => {
+    try {
+      const installed =
+        desktopPlatform === "windows"
+          ? await inspectInstalledPrivateWindowsUpdate(
+              dirname(process.execPath),
+            )
+          : await inspectInstalledPrivateUpdate(
+              resolve(process.execPath, "../../.."),
+            );
 
-        if (
-          installed.appId !== expectedAppId ||
-          installed.runtimeVersion !== desktopVersion ||
-          installed.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION
-        )
-          throw new Error(
-            "Private installed update bootstrap identity is invalid",
-          );
-
-        return installed;
-      } catch (error) {
-        desktopLogger.error(
-          "Private updates are disabled: configuration or signed bootstrap identity is invalid.",
+      if (
+        installed.appId !== expectedAppId ||
+        installed.runtimeVersion !== updaterCurrentVersion ||
+        installed.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION
+      )
+        throw new Error(
+          "Private installed update bootstrap identity is invalid",
         );
-        throw error;
-      }
-    })();
 
-    return installedArtifact;
-  };
-
-  const verifyInstalledArtifact = async (): Promise<void> => {
-    await inspectInstalledArtifact();
+      return installed;
+    } catch (error) {
+      desktopLogger.error(
+        `Private installed update identity check failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      throw error;
+    }
   };
 
   if (
@@ -4203,11 +4192,11 @@ async function runDesktopApp(): Promise<void> {
         privateFeed !== null &&
         privateFeed.channel !== DESKTOP_RELEASE_CHANNEL
       )
-        throw new Error();
-    } catch {
+        throw new Error("Private update configuration is invalid (channel)");
+    } catch (error) {
       privateFeed = null;
       desktopLogger.error(
-        "Private updates are disabled: configuration or signed bootstrap identity is invalid.",
+        `Private updates disabled: ${error instanceof Error ? error.message : "invalid configuration"}`,
       );
     }
   }
@@ -4221,10 +4210,9 @@ async function runDesktopApp(): Promise<void> {
   });
 
   desktopAutoUpdateService = createDesktopAutoUpdateService({
-    verifyInstalledArtifact,
     feedConfig: privateFeed,
     appId: expectedAppId,
-    currentVersion: desktopVersion,
+    currentVersion: updaterCurrentVersion,
     enabled:
       desktopUpdateSupport.autoUpdate &&
       shouldEnableDesktopAutoUpdate({
@@ -4256,9 +4244,8 @@ async function runDesktopApp(): Promise<void> {
     };
 
     privateUpdateInstaller = createPrivateDesktopUpdateInstaller({
-      verifyInstalledArtifact,
       journalPath: join(userDataPath, "private-update-handoff.json"),
-      currentVersion: () => desktopVersion,
+      currentVersion: () => updaterCurrentVersion,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
       runtime(): PrivateDesktopUpdateRuntime {
         return resolvePrivateDesktopUpdateRuntime({
@@ -4287,7 +4274,7 @@ async function runDesktopApp(): Promise<void> {
 
         const artifact = await inspect({
           ...installCandidate,
-          currentVersion: desktopVersion,
+          currentVersion: updaterCurrentVersion,
           expectedAppId,
           expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
         });
@@ -4564,7 +4551,7 @@ async function runDesktopApp(): Promise<void> {
     desktopLogger.info(
       DESKTOP_RELEASE_CHANNEL === "public-beta"
         ? "Updates are unavailable in this build."
-        : "Private updates are disabled until a valid feed and signed bootstrap are configured.",
+        : "Private updates are disabled until a valid feed is configured.",
     );
   }
 
@@ -4647,7 +4634,15 @@ async function runDesktopApp(): Promise<void> {
     connectServerSync.syncNow().catch(() => {});
   }
 
-  await privateUpdateInstaller?.recover();
+  if (privateUpdateInstaller !== null) {
+    try {
+      await privateUpdateInstaller.recover();
+    } catch (error) {
+      desktopLogger.error(
+        `Private update handoff recovery failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+    }
+  }
 }
 
 void runDesktopApp().catch((error) => {
