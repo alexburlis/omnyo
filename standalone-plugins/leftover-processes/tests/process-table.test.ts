@@ -12,6 +12,7 @@ import {
   parseTagRow,
   parseTopRow,
   withMemory,
+  withAcpUsageOwners,
   type ClassifiedProcess,
   type CommandRow,
   type ExecutableRow,
@@ -230,6 +231,42 @@ const AGENT_CHAIN: RowSpec[] = [
     environment: TAG,
   },
 ];
+
+describe("ACP usage ownership", () => {
+  const artifact =
+    DATA_DIR + "/plugin-host-artifacts/omnyo--provider-acp-next/" + "a".repeat(64) + "/host.mjs";
+
+  const rows = table([
+    { pid: 100, ppid: 1, command: BRIDGE + " " + artifact + " bridge" },
+    { pid: 101, ppid: 100 },
+    { pid: 102, ppid: 101, command: "/bin/node " + artifact + " --mcp-stdio" },
+    { pid: 103, ppid: 101 },
+    { pid: 104, ppid: 100 },
+  ]);
+
+  const owners = new Map([[102, "thr_acp"]]);
+  const context = { dataDir: DATA_DIR, selfPid: 999_999 };
+
+  it("measures only the session subtree and keeps cleanup independent", () => {
+    const attributed = withAcpUsageOwners(rows, owners, DATA_DIR);
+    expect(classifyProcesses(attributed, context).map((p) => [p.pid, p.threadId])).toEqual([
+      [101, "thr_acp"],
+      [102, "thr_acp"],
+      [103, "thr_acp"],
+    ]);
+    expect(classifyProcesses(rows, context)).toEqual([]);
+    expect(withAcpUsageOwners(rows, owners, DATA_DIR + "-other")).toEqual(rows);
+  });
+
+  it("rejects conflicting proxies and tags on non-proxy processes", () => {
+    const proxy = rows.find((r) => r.pid === 102)!;
+    const twice = [...rows, { ...proxy, pid: 105 }];
+    expect(withAcpUsageOwners(twice, new Map([...owners, [105, "thr_other"]]), DATA_DIR)).toEqual(
+      twice,
+    );
+    expect(withAcpUsageOwners(rows, new Map([[103, "thr_wrong"]]), DATA_DIR)).toEqual(rows);
+  });
+});
 
 describe("ownership", () => {
   it("holds a conflicting process and descendants without hiding other owners", () => {

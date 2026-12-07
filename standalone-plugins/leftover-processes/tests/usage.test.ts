@@ -94,6 +94,19 @@ describe("chat usage", () => {
     }
   });
 
+  it("keeps measured CPU when a sibling exits during sampling", () => {
+    const result = summarizeUsage(
+      scan([processRow(1, "agent"), processRow(2, "workload")]),
+      [sample(1, 1), sample(2, 3)],
+      [sample(1, 1.25)],
+      500,
+    );
+
+    expect(result.coverage).toBe("partial");
+    expect(result.threads[0]?.cpuPercent).toBe(50);
+    expect(result.threads[0]?.tasks[1]?.cpuPercent).toBeNull();
+  });
+
   it("keeps partial ownership coverage even when observed CPU is zero", () => {
     expect(summarizeUsage(scan([], ["ownership conflict"]), [], [], 250)).toEqual({
       coverage: "partial",

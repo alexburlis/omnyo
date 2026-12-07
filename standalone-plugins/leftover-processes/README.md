@@ -65,6 +65,10 @@ counter. Missing, refused or invalid GPU counters never become estimated utiliza
 The [NVIDIA counter definition](https://docs.nvidia.com/deploy/nvidia-smi/) differs from
 Windows engine utilization, so percentages need not match Task Manager.
 
+For ACP sessions, the usage scan matches the thread ID on the session’s Omnyo tool
+proxy to its provider process and descendants. The cleanup scan uses its existing
+ownership tags.
+
 Chat and task CPU is the change in process CPU time over a fresh interval of at least
 250 ms, as a percentage of one core. Parallel work can exceed 100%. Chat memory sums
 RSS, so shared pages can be counted more than once. These totals exclude unowned
@@ -77,7 +81,8 @@ memoryBytes, tasks: [{pid, name, cpuPercent, memoryBytes}]}]}]}`. Every known ho
 represented. Process attribution is macOS-only: Windows can report machine metrics
 while chat coverage remains `unsupported`. Unreachable hosts report `failed` and null
 machine metrics. Ownership conflicts or process identity changes report `partial`;
-an unavailable CPU sample is `null`, not zero. An absent chat has zero observed usage
+each task with an unavailable CPU sample reports `null`. A chat reports the sum of
+its measured tasks, or `null` when none could be sampled. An absent chat has zero observed usage
 only on a host with complete attribution coverage. Coverage describes chat attribution;
 check each machine field for `null` independently.
 

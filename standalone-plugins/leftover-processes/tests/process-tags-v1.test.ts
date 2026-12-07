@@ -26,7 +26,7 @@ print JSON::PP->new->canonical->encode(\%tags);
   );
 }
 
-async function readOwnedChild(tags: Record<string, string>) {
+async function readOwnedChild(tags: Record<string, string>, usage = false) {
   const child = spawn(
     process.execPath,
     ["-e", "process.stdout.write('ready');setInterval(()=>{},1000)"],
@@ -39,11 +39,15 @@ async function readOwnedChild(tags: Record<string, string>) {
   try {
     await once(child.stdout, "data", { signal: AbortSignal.timeout(1000) });
 
-    return spawnSync("/usr/bin/perl", ["-e", READ_TAGS_PERL, String(child.pid)], {
-      encoding: "utf8",
-      timeout: 1000,
-      env: { PATH: "/usr/bin:/bin" },
-    });
+    return spawnSync(
+      "/usr/bin/perl",
+      ["-e", READ_TAGS_PERL, "--", ...(usage ? ["--usage"] : []), String(child.pid)],
+      {
+        encoding: "utf8",
+        timeout: 1000,
+        env: { PATH: "/usr/bin:/bin" },
+      },
+    );
   } finally {
     const exited = once(child, "exit", { signal: AbortSignal.timeout(1000) });
     child.kill("SIGTERM");
@@ -95,6 +99,14 @@ describe.runIf(process.platform === "darwin")("finite process-tag adoption", () 
       });
     },
   );
+
+  it("reads the ACP proxy identity exclusively for measurement", async () => {
+    const tags = { OMNYO_ACP_DYNAMIC_TOOL_THREAD_ID: THREAD_ID };
+    expect((await readOwnedChild(tags, true)).stdout).toMatch(
+      new RegExp("^!acp\\t\\d+\\t" + THREAD_ID + "\\n$"),
+    );
+    expect((await readOwnedChild(tags)).stdout).toBe("");
+  });
 
   it("the real kernel reader holds a conflicting owner without aborting inspection", async () => {
     const result = await readOwnedChild({ BB_THREAD_ID: "thr_legacy", OMNYO_THREAD_ID: THREAD_ID });
