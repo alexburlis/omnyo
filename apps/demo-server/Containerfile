@@ -4,9 +4,12 @@ WORKDIR /repo
 # Runtime-only sources are copied into the final image below.
 COPY --exclude=apps/demo-server/server.mjs --exclude=apps/demo-server/fixtures.mjs --exclude=apps/demo-server/reviewer.mjs --exclude=apps/demo-server/reviewer.test.mjs --exclude=apps/demo-server/test.mjs . .
 RUN corepack enable && pnpm install --store-dir=/tmp/omnyo-pnpm-store --network-concurrency=4 --fetch-retries=3 --frozen-lockfile --ignore-scripts --filter omnyo --filter '@omnyo/app...' --filter 'omnyo-plugin-thread-list...' && \
-    OMNYO_WEB_SOURCE_REVISION="$(cat apps/demo-server/source-revision)" NODE_OPTIONS=--max-old-space-size=1408 pnpm exec turbo run @omnyo/app#build @omnyo/plugin-build#generate @omnyo/plugin-sdk#build --concurrency=1 --env-mode=loose && pnpm exec tsx apps/demo-server/build-thread-list.mjs && \
+    rm -rf /tmp/omnyo-pnpm-store && \
+    RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 pnpm exec turbo run @omnyo/plugin-build#generate @omnyo/plugin-sdk#build --concurrency=1 --env-mode=loose && \
+    OMNYO_WEB_SOURCE_REVISION="$(cat apps/demo-server/source-revision)" node apps/demo-server/build-app.mjs && \
+    pnpm exec tsx apps/demo-server/build-thread-list.mjs && \
     find /repo -type d -name node_modules -prune -exec rm -rf -- {} + && \
-    rm -rf /tmp/omnyo-pnpm-store /repo/.turbo
+    rm -rf /repo/.turbo
 
 FROM ${NODE_IMAGE}
 RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client && \
