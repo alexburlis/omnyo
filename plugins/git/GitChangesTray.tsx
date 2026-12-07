@@ -3,7 +3,6 @@ import {
   experimental_ThreadMergeBasePicker as ThreadMergeBasePicker,
   experimental_useThreadGit as useThreadGit,
   experimental_useThreadInspector as useThreadInspector,
-  UrlLink,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
@@ -206,75 +205,6 @@ function openPullRequest(git: ReadyThreadGit) {
     : null;
 }
 
-function ReadyGitTray({ git }: { git: ReadyThreadGit }) {
-  const { commit, workingTree } = git;
-  const pullRequest = openPullRequest(git);
-
-  return (
-    <div
-      data-git-changes-tray=""
-      className="flex min-h-[38px] w-full min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-0 border-b border-border-hairline pl-2 pr-2.5"
-    >
-      <ChangesPopover
-        git={git}
-        trigger={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="min-w-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground"
-          >
-            <span className="truncate">
-              {pluralize(workingTree.fileCount, "file", "files")} changed
-            </span>
-            <DiffTally
-              tally={{
-                insertions: workingTree.insertions,
-                deletions: workingTree.deletions,
-                complete: workingTree.lineStatsComplete,
-              }}
-            />
-          </Button>
-        }
-      />
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="font-normal text-muted-foreground hover:text-foreground"
-          aria-keyshortcuts="Meta+D"
-          onClick={git.openDiffPanel}
-        >
-          View changes
-        </Button>
-        {pullRequest !== null ? (
-          <Button
-            asChild
-            size="sm"
-            variant="ghost"
-            className="font-normal text-muted-foreground hover:text-foreground"
-          >
-            <UrlLink href={pullRequest.url} target="_blank" rel="noreferrer">
-              View PR #{pullRequest.number}
-            </UrlLink>
-          </Button>
-        ) : commit === null ? null : (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="font-normal text-muted-foreground hover:text-foreground"
-            onClick={commit}
-          >
-            Ask chat to commit
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
   const { workingTree } = git;
   const pullRequest = openPullRequest(git);
@@ -323,13 +253,6 @@ function useVisibleGit(): ReadyThreadGit | null {
   return git.workingTree.fileCount === 0 && openPullRequest(git) === null
     ? null
     : git;
-}
-
-export function GitChangesTray() {
-  const git = useVisibleGit();
-  const compact = useIsCompactViewport();
-
-  return git === null || !compact ? null : <ReadyGitTray git={git} />;
 }
 
 export function GitChangesChip() {

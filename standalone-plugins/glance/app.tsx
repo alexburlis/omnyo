@@ -1,3 +1,4 @@
+import "./components/glance.css";
 import { z } from "zod";
 import {
   definePluginApp,
