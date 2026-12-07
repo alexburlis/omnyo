@@ -343,6 +343,7 @@ export function startBeatStepper({
   let animating = false;
   let expected = 0;
   let cancelNativeScroll: (() => void) | null = null;
+  let pinnedTimer = 0;
   let pending = 0;
   let gesture: Gesture = "released";
   let gestureSum = 0;
@@ -446,6 +447,8 @@ export function startBeatStepper({
     cancelNativeScroll?.();
     cancelNativeScroll = null;
     cancelAnimationFrame(raf);
+    window.clearTimeout(pinnedTimer);
+    pinnedTimer = 0;
     raf = 0;
     animating = false;
     release();
@@ -494,6 +497,20 @@ export function startBeatStepper({
       }
     };
 
+    // INVARIANT: the landed Mac stays pinned across stops while the caption, rail and desktop animate independently.
+    if (
+      !entering &&
+      pace !== "touch" &&
+      !coarse.matches &&
+      pin.hasAttribute("data-landed")
+    ) {
+      expected = to;
+      window.scrollTo({ top: to, behavior: "instant" });
+      pinnedTimer = window.setTimeout(complete, duration);
+
+      return;
+    }
+
     if (entering && pace !== "touch" && "onscrollend" in document) {
       const ended = () => {
         if (Math.abs(window.scrollY - to) > 1) {
@@ -534,7 +551,6 @@ export function startBeatStepper({
       const t = Math.min(1, Math.max(0, (now - startedAt) / duration));
       expected = from + distance * curve(t);
       window.scrollTo({ top: expected, behavior: "instant" });
-      expected = window.scrollY;
 
       if (t < 1) {
         raf = requestAnimationFrame(frame);
@@ -833,6 +849,11 @@ export function startBeatStepper({
   };
 
   const handleScroll = () => {
+    if (pinnedTimer && Math.abs(window.scrollY - expected) > TOLERANCE) {
+      pending = 0;
+      finish();
+    }
+
     if (animating || steer()) return;
     sync();
   };

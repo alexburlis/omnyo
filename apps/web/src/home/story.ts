@@ -651,8 +651,42 @@ export function startStory(
     );
   };
 
+  const advanceCamera = (climb: number) => {
+    const tiltTarget = smooth(
+      clamp01((climb - MAC_TILT[0]) / (MAC_TILT[1] - MAC_TILT[0])),
+    );
+
+    const tiltAt = performance.now();
+
+    if (macAt === 0) {
+      macTilt = tiltTarget;
+    } else {
+      const dt = Math.min(64, tiltAt - macAt) / 1000;
+      const gap = macTilt - tiltTarget;
+      const pull = macSpeed + MAC_SPRING * gap;
+      const decay = Math.exp(-MAC_SPRING * dt);
+
+      macTilt = tiltTarget + (gap + pull * dt) * decay;
+      macSpeed = (macSpeed - MAC_SPRING * pull * dt) * decay;
+    }
+
+    macAt = tiltAt;
+    macMoving =
+      Math.abs(tiltTarget - macTilt) > 0.0015 || Math.abs(macSpeed) > 0.004;
+
+    if (!macMoving) {
+      macTilt = tiltTarget;
+      macSpeed = 0;
+    }
+
+    if (mac) setNumber(mac, "--mac", macTilt);
+
+    flag(productPin, "landed", macTilt >= MAC_LANDED ? "" : null);
+  };
+
   let pinnedRange: {
     start: number;
+    travel: number;
     end: number;
     heroIdleAfter: number;
   } | null = null;
@@ -734,35 +768,6 @@ export function startStory(
     const [from, to, t] = legs[leg] ?? legs[0] ?? [KIND.markA, KIND.markA, 0];
 
     const climb = app.rect && app.rect.top > 0 ? app.e : 1 + app.p;
-
-    const tiltTarget = smooth(
-      clamp01((climb - MAC_TILT[0]) / (MAC_TILT[1] - MAC_TILT[0])),
-    );
-
-    const tiltAt = performance.now();
-
-    if (macAt === 0) {
-      macTilt = tiltTarget;
-    } else {
-      const dt = Math.min(64, tiltAt - macAt) / 1000;
-      const gap = macTilt - tiltTarget;
-      const pull = macSpeed + MAC_SPRING * gap;
-      const decay = Math.exp(-MAC_SPRING * dt);
-
-      macTilt = tiltTarget + (gap + pull * dt) * decay;
-      macSpeed = (macSpeed - MAC_SPRING * pull * dt) * decay;
-    }
-
-    macAt = tiltAt;
-    macMoving =
-      Math.abs(tiltTarget - macTilt) > 0.0015 || Math.abs(macSpeed) > 0.004;
-
-    if (!macMoving) {
-      macTilt = tiltTarget;
-      macSpeed = 0;
-    }
-
-    const tilt = macTilt;
 
     if (particles && to === KIND.frame && t > MAC_DOTS[0] && t < 1) {
       corners.forEach((corner, index) => {
@@ -1261,9 +1266,7 @@ export function startStory(
 
     if (productFrame) setNumber(productFrame, "--arrive", arrive);
 
-    if (mac) setNumber(mac, "--mac", tilt);
-
-    if (productPin) flag(productPin, "landed", tilt >= MAC_LANDED ? "" : null);
+    advanceCamera(climb);
 
     onProductProgress?.(app.rect && app.rect.top <= 0 ? app.p : 0);
     placeCanvas(place);
@@ -1277,8 +1280,6 @@ export function startStory(
       scenes.app?.dataset.progress === "steps" &&
       app.rect &&
       hero.rect &&
-      !macMoving &&
-      macTilt === 1 &&
       !moving &&
       to === KIND.frame &&
       t === 1
@@ -1286,12 +1287,12 @@ export function startStory(
       const y = window.scrollY;
       const top = y + app.rect.top;
       const travel = Math.max(0, app.rect.height - vh);
-      const start = top + travel * (MAC_TILT[1] - 1);
       const end = top + travel - IDLE_MARGIN * vh;
 
-      if (y >= start && y < end) {
+      if (travel > 0 && y >= top && y < end) {
         pinnedRange = {
-          start,
+          start: top,
+          travel,
           end,
           heroIdleAfter: y + hero.rect.bottom + IDLE_MARGIN * vh,
         };
@@ -1364,11 +1365,15 @@ export function startStory(
       scrollY >= pinnedRange.start &&
       scrollY < pinnedRange.end
     ) {
+      const climb = 1 + (scrollY - pinnedRange.start) / pinnedRange.travel;
+      advanceCamera(climb);
       flag(
         scenes.hero,
         "idle",
         scrollY > pinnedRange.heroIdleAfter ? "" : null,
       );
+
+      if (macMoving) schedule();
 
       return;
     }
