@@ -324,6 +324,54 @@ it("rejects incomplete, changed, unsafe and incompatible uploads while retaining
   expect(await (await app.request("/")).text()).toBe("packaged interface");
 });
 
+it("refuses a retained asset path with different bytes as a conflict and keeps the active shell", async () => {
+  await sdk.system.webUpdateApply(await stage("b"));
+  const active = await sdk.system.webUpdateStatus();
+
+  const files = new Map([
+    ["index.html", "<!doctype html><p>c</p>"],
+    ["assets/c.js", 'globalThis.build = "c";'],
+    ["assets/b.js", 'globalThis.build = "b, recompressed";'],
+  ]);
+
+  const descriptor: WebBuild = {
+    schema: 1,
+    sourceCommit: "c".repeat(40),
+    compatibilityHash,
+    files: [...files].map(([path, bytes]) => ({
+      path,
+      size: Buffer.byteLength(bytes),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    })),
+  };
+
+  const { uploadId } = await sdk.system.webUpdateBegin({
+    build: descriptor,
+    expectedActive: active.active?.id ?? null,
+  });
+
+  for (const [path, bytes] of files)
+    await sdk.system.webUpdateUpload({
+      uploadId,
+      path,
+      content: Buffer.from(bytes).toString("base64"),
+    });
+
+  const response = await app.request("/api/v1/system/web-update/apply", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ uploadId, expectedActive: active.active?.id }),
+  });
+
+  expect(response.status).toBe(409);
+  expect(JSON.stringify(await response.json())).toContain("assets/b.js");
+  expect(await (await app.request("/")).text()).toContain("<p>b</p>");
+  expect((await app.request("/assets/c.js")).status).not.toBe(200);
+  expect(await (await app.request("/assets/b.js")).text()).toBe(
+    build("b").files.get("assets/b.js"),
+  );
+});
+
 it("rejects competing publication and leaves the winning generation active", async () => {
   const first = await stage("b");
   const second = await stage("c");

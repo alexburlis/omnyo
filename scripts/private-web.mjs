@@ -18,14 +18,28 @@ const distDirectory = join(repoRoot, "apps", "app", "dist");
 
 const omnyo = process.env.OMNYO_CLI || "omnyo";
 
+/**
+ * Retained web assets keep their names across publishes, so their .br and .gz
+ * bytes must match earlier publishes, which used these settings.
+ */
+const RETAINED_ASSET_PRECOMPRESSION = {
+  OMNYO_PRECOMPRESS_BROTLI_QUALITY: "10",
+  OMNYO_PRECOMPRESS_GZIP_LEVEL: "9",
+};
+
 function fail(message) {
   process.stderr.write(`private:web: ${message}\n`);
   process.exit(1);
 }
 
-function run(command, args) {
+function run(command, args, env = process.env) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, { cwd: repoRoot, stdio: "inherit" });
+    const child = spawn(command, args, {
+      cwd: repoRoot,
+      env,
+      stdio: "inherit",
+    });
+
     child.on("error", reject);
     child.on("close", (code) =>
       code === 0
@@ -154,7 +168,10 @@ if (!prepareOnly) {
 
 await run("pnpm", ["exec", "turbo", "run", "build", "--filter=@omnyo/app^..."]);
 
-await run("pnpm", ["--filter", "@omnyo/app", "run", "build"]);
+await run("pnpm", ["--filter", "@omnyo/app", "run", "build"], {
+  ...process.env,
+  ...RETAINED_ASSET_PRECOMPRESSION,
+});
 
 const build = await writeWebBuildManifest({ repoRoot, distDirectory });
 
