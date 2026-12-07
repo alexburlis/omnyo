@@ -12,24 +12,25 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@omnyo/config": "workspace:*",
-    "@omnyo/domain": "workspace:*",
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@fontsource-variable/inter": "^5.2.8",
     "@hugeicons/core-free-icons": "^4.3.4",
     "@hugeicons/react": "^1.1.6",
+    "@omnyo/config": "workspace:*",
+    "@omnyo/domain": "workspace:*",
     "@omnyo/shared-ui": "workspace:*",
-    "omnyo-plugin-plugin-api-docs": "workspace:*",
     "@sentry/browser": "11.10.0",
     "@sentry/core": "11.10.0",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-start": "1.168.60",
     "clsx": "^2.1.1",
+    "omnyo-plugin-plugin-api-docs": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.4.0"
+    "tailwind-merge": "^3.4.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
@@ -37,6 +38,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "^6.0.1",
     "tailwindcss": "^4.3.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

@@ -192,7 +192,7 @@
 .lab-launch .walkthrough {
   --mac-w: min(
     calc(100vw - 2 * var(--pad)),
-    calc((100svh - 272px) * 1.45),
+    calc((100svh - 292px) * 1.277),
     1560px
   );
   --stage-mix: inherit;
@@ -208,7 +208,7 @@
 .lab-launch .walk-copy {
   position: relative;
   z-index: 3;
-  width: min(100%, max(calc(var(--mac-w) * 1.06), 920px));
+  width: min(100%, max(calc(var(--mac-w) * 1.3), 920px));
 }
 .lab-launch .walk-copy .kinetic-word {
   grid-template-columns: minmax(0, 1fr) minmax(0, 36ch);
@@ -229,12 +229,11 @@
 /* The component's own full-width rule would otherwise win, so the class pair sizes the Mac to the stage. */
 .lab-launch .walk-mac {
   --mac-drop: -88%;
-  --mac-perspective: calc(var(--mac-w) * 5.44);
 
   position: relative;
   z-index: 2;
   width: var(--mac-w);
-  align-self: end;
+  align-self: center;
 }
 .lab-open-5.lab-combined-kinetic.lab-launch .walk-rail {
   position: relative;

@@ -56,6 +56,7 @@ import {
   memo,
   useEffect,
   useRef,
+  useState,
 } from "react";
 
 import { APPLE_LOGO } from "../landing/download";
@@ -1382,6 +1383,7 @@ const SCENES: Record<DeskScene, () => ReactNode> = {
  */
 export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
   const Scene = SCENES[scene];
 
   useEffect(() => {
@@ -1394,12 +1396,12 @@ export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
 
       if (width === 0) return;
 
-      const compact = width < COMPACT_BELOW;
+      const small = width < COMPACT_BELOW;
 
-      screen.classList.toggle("is-compact", compact);
+      setCompact(small);
       screen.style.setProperty(
         "--desk-fit",
-        String(width / (compact ? COMPACT_WIDTH : DESIGN_WIDTH)),
+        String(width / (small ? COMPACT_WIDTH : DESIGN_WIDTH)),
       );
     };
 
@@ -1413,7 +1415,11 @@ export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
   }, []);
 
   return (
-    <div ref={ref} className={`desk-screen is-${scene}`} aria-hidden="true">
+    <div
+      ref={ref}
+      className={`desk-screen is-${scene}${compact ? " is-compact" : ""}`}
+      aria-hidden="true"
+    >
       <div className="desk">
         <MenuBar />
         <div className="walk-window" data-anchor="product-frame">
