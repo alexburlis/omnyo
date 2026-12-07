@@ -1,5 +1,24 @@
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -225,6 +244,7 @@ export function Canvas(props: CanvasProps) {
   const hoverTimer = useRef<number | null>(null);
   const lastUserPan = useRef(0);
   const userAdjusted = useRef(false);
+  const contextPointRef = useRef<Point | null>(null);
   const interactive = mode !== "preview";
   const editable = mode === "edit" && edit !== undefined;
   const multi = props.multiSelection ?? new Set<string>();
@@ -1109,351 +1129,509 @@ export function Canvas(props: CanvasProps) {
     onSelect({ kind: "transition", id });
   };
 
+  const viewportCenterPoint = (): Point => ({
+    x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
+    y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
+  });
+
   return (
     <div
       className={`stm-canvas stm-canvas--${mode}${live !== undefined && live.instance.lifecycle === "paused" ? " stm-canvas--paused" : ""}`}
       style={occludedStyle(occluded ? panelOcclusion(size.width) : 0)}
     >
-      <div
-        ref={containerRef}
-        className="stm-canvas-viewport"
-        role="group"
-        aria-roledescription="state graph"
-        aria-label={canvasLabel}
-        aria-hidden={mode === "preview" ? true : undefined}
-        onPointerDown={onBackgroundPointerDown}
-        onPointerMove={onBackgroundPointerMove}
-        onPointerUp={onBackgroundPointerUp}
-        onPointerCancel={onBackgroundPointerCancel}
-        onKeyDown={onKeyDown}
-      >
-        <div
-          className="stm-canvas-world"
-          style={{
-            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
-          }}
+      <ContextMenu modal={false}>
+        <ContextMenuTrigger
+          asChild
+          disabled={!interactive}
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(
+              event.target,
+              "[data-node-id], [data-edge-id], .stm-edge, .stm-toolbar, button",
+            )
+          }
         >
-          <svg
-            className="absolute overflow-visible"
-            width={world.x + world.width + 400}
-            height={world.y + world.height + 400}
-            aria-hidden="true"
-            style={{ left: 0, top: 0 }}
+          <div
+            ref={containerRef}
+            className="stm-canvas-viewport"
+            role="group"
+            aria-roledescription="state graph"
+            aria-label={canvasLabel}
+            aria-hidden={mode === "preview" ? true : undefined}
+            onContextMenuCapture={(event) => {
+              const bounds = containerRef.current?.getBoundingClientRect();
+
+              contextPointRef.current =
+                bounds && bounds.width > 0
+                  ? {
+                      x: (event.clientX - bounds.left - viewport.x) / viewport.zoom - 112,
+                      y: (event.clientY - bounds.top - viewport.y) / viewport.zoom - 30,
+                    }
+                  : null;
+            }}
+            onPointerDown={onBackgroundPointerDown}
+            onPointerMove={onBackgroundPointerMove}
+            onPointerUp={onBackgroundPointerUp}
+            onPointerCancel={onBackgroundPointerCancel}
+            onKeyDown={onKeyDown}
           >
-            <rect
-              data-background="true"
-              x={world.x - 4000}
-              y={world.y - 4000}
-              width={world.width + 8000}
-              height={world.height + 8000}
-              fill="transparent"
-            />
-            {initial !== null && definition.initialStateId !== null ? (
-              <InitialEdge point={initial} target={rects.get(definition.initialStateId)} />
-            ) : null}
-            {drawOrder.map((edge) => {
-              const tier = tierOf(edge.id);
-              const diffMark = props.diff?.get(`tr:${edge.id}`);
-              const problem = props.problems?.get(`tr:${edge.id}`);
+            <div
+              className="stm-canvas-world"
+              style={{
+                transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+              }}
+            >
+              <svg
+                className="absolute overflow-visible"
+                width={world.x + world.width + 400}
+                height={world.y + world.height + 400}
+                aria-hidden="true"
+                style={{ left: 0, top: 0 }}
+              >
+                <rect
+                  data-background="true"
+                  x={world.x - 4000}
+                  y={world.y - 4000}
+                  width={world.width + 8000}
+                  height={world.height + 8000}
+                  fill="transparent"
+                />
+                {initial !== null && definition.initialStateId !== null ? (
+                  <InitialEdge point={initial} target={rects.get(definition.initialStateId)} />
+                ) : null}
+                {drawOrder.map((edge) => {
+                  const tier = tierOf(edge.id);
+                  const diffMark = props.diff?.get(`tr:${edge.id}`);
+                  const problem = props.problems?.get(`tr:${edge.id}`);
 
-              const classes = [
-                "stm-edge",
-                `stm-edge--${tier}`,
-                lastTakenId === edge.id ? "stm-edge--last" : "",
-                selectedTransitionId === edge.id ? "stm-edge--selected" : "",
-                diffMark === undefined ? "" : `stm-edge--diff-${diffMark}`,
-                problem === "error" ? "stm-edge--problem" : "",
-              ]
-                .filter((name) => name.length > 0)
-                .join(" ");
-
-              return (
-                <g key={edge.id} data-route-id={edge.id} className={classes}>
-                  <path
-                    className="stm-edge-hit"
-                    d={pathData(edge.points)}
-                    onClick={() => interactive && onSelect({ kind: "transition", id: edge.id })}
-                    onPointerEnter={() => holdHover({})}
-                    onPointerLeave={releaseHover}
-                  />
-                  <path className="stm-edge-line" d={pathData(trimEnd(edge.points))} />
-                  <path className="stm-edge-arrow" d={arrowHead(edge.points)} />
-                </g>
-              );
-            })}
-            {connectLine !== null ? (
-              <path className="stm-edge-connecting" d={pathData(connectLine)} />
-            ) : null}
-          </svg>
-          {labelGroups.flatMap((group) => {
-            const expanded =
-              group.members.length > 1 &&
-              (hover.bundle === group.key ||
-                group.members.some(
-                  (edge) => edge.id === selectedTransitionId || edge.id === focusedEdge,
-                ));
-
-            const shown = expanded
-              ? group.members
-              : [group.members.find((edge) => edge.id === lastTakenId) ?? group.members[0]];
-
-            // The expanded pills drop the "+N" and leave gaps between them, so the spot
-            // that opened the bundle may sit on none of them. This backdrop over the whole
-            // stack keeps the pointer inside, or the bundle would close and reopen under it.
-            const box = group.members[0]?.bundleBox;
-
-            const backdrop =
-              expanded && hover.bundle === group.key && box !== undefined
-                ? [
-                    <div
-                      key={`${group.key}:hover`}
-                      className="stm-bundle-hover"
-                      aria-hidden="true"
-                      style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
-                      onPointerEnter={() => holdHover({ bundle: group.key })}
-                      onPointerLeave={releaseHover}
-                    />,
+                  const classes = [
+                    "stm-edge",
+                    `stm-edge--${tier}`,
+                    lastTakenId === edge.id ? "stm-edge--last" : "",
+                    selectedTransitionId === edge.id ? "stm-edge--selected" : "",
+                    diffMark === undefined ? "" : `stm-edge--diff-${diffMark}`,
+                    problem === "error" ? "stm-edge--problem" : "",
                   ]
-                : [];
+                    .filter((name) => name.length > 0)
+                    .join(" ");
 
-            return [
-              ...backdrop,
-              ...shown.flatMap((edge) => {
-                const transition = edge === undefined ? undefined : transitionsById.get(edge.id);
+                  return (
+                    <g key={edge.id} data-route-id={edge.id} className={classes}>
+                      <path
+                        className="stm-edge-hit"
+                        d={pathData(edge.points)}
+                        onClick={() => interactive && onSelect({ kind: "transition", id: edge.id })}
+                        onPointerEnter={() => holdHover({})}
+                        onPointerLeave={releaseHover}
+                      />
+                      <path className="stm-edge-line" d={pathData(trimEnd(edge.points))} />
+                      <path className="stm-edge-arrow" d={arrowHead(edge.points)} />
+                    </g>
+                  );
+                })}
+                {connectLine !== null ? (
+                  <path className="stm-edge-connecting" d={pathData(connectLine)} />
+                ) : null}
+              </svg>
+              {labelGroups.flatMap((group) => {
+                const expanded =
+                  group.members.length > 1 &&
+                  (hover.bundle === group.key ||
+                    group.members.some(
+                      (edge) => edge.id === selectedTransitionId || edge.id === focusedEdge,
+                    ));
 
-                if (edge === undefined || transition === undefined) return [];
+                const shown = expanded
+                  ? group.members
+                  : [group.members.find((edge) => edge.id === lastTakenId) ?? group.members[0]];
 
-                const single = edge.bundleSize === 1 || expanded;
+                // The expanded pills drop the "+N" and leave gaps between them, so the spot
+                // that opened the bundle may sit on none of them. This backdrop over the whole
+                // stack keeps the pointer inside, or the bundle would close and reopen under it.
+                const box = group.members[0]?.bundleBox;
 
-                const at = single
-                  ? edge.label
-                  : {
-                      x: edge.bundleBox.x + edge.bundleBox.width / 2,
-                      y: edge.bundleBox.y + edge.bundleBox.height / 2,
-                    };
-
-                const others = expanded
-                  ? []
-                  : group.members.flatMap((member) => {
-                      const sibling = member === edge ? undefined : transitionsById.get(member.id);
-
-                      return sibling === undefined
-                        ? []
-                        : [canvasEdgeLabel(sibling, definition.layout.edgeLabels)];
-                    });
+                const backdrop =
+                  expanded && hover.bundle === group.key && box !== undefined
+                    ? [
+                        <div
+                          key={`${group.key}:hover`}
+                          className="stm-bundle-hover"
+                          aria-hidden="true"
+                          style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+                          onPointerEnter={() => holdHover({ bundle: group.key })}
+                          onPointerLeave={releaseHover}
+                        />,
+                      ]
+                    : [];
 
                 return [
-                  <EdgeLabel
-                    key={edge.id}
-                    edgeId={edge.id}
-                    at={at}
-                    transition={transition}
-                    labels={definition.layout.edgeLabels}
-                    from={titles.get(transition.from) ?? transition.from}
-                    to={titles.get(edge.to) ?? edge.to}
-                    tier={group.tier}
-                    hidden={others}
-                    last={lastTakenId === edge.id}
-                    selected={selectedTransitionId === edge.id}
-                    focusable={interactive}
-                    focused={focusedEdge === edge.id}
-                    onSelect={() => selectEdge(edge.id)}
-                    onActivate={() => props.onActivate?.({ kind: "transition", id: edge.id })}
-                    onPointerEnter={() => holdHover({ bundle: group.key })}
-                    onPointerLeave={releaseHover}
-                  />,
+                  ...backdrop,
+                  ...shown.flatMap((edge) => {
+                    const transition =
+                      edge === undefined ? undefined : transitionsById.get(edge.id);
+
+                    if (edge === undefined || transition === undefined) return [];
+
+                    const single = edge.bundleSize === 1 || expanded;
+
+                    const at = single
+                      ? edge.label
+                      : {
+                          x: edge.bundleBox.x + edge.bundleBox.width / 2,
+                          y: edge.bundleBox.y + edge.bundleBox.height / 2,
+                        };
+
+                    const others = expanded
+                      ? []
+                      : group.members.flatMap((member) => {
+                          const sibling =
+                            member === edge ? undefined : transitionsById.get(member.id);
+
+                          return sibling === undefined
+                            ? []
+                            : [canvasEdgeLabel(sibling, definition.layout.edgeLabels)];
+                        });
+
+                    const labelText = canvasEdgeLabel(transition, definition.layout.edgeLabels);
+
+                    return [
+                      <ResourceContextMenu
+                        key={edge.id}
+                        disabled={!interactive}
+                        label={labelText}
+                        items={[
+                          {
+                            label: "Select transition",
+                            icon: "Check",
+                            onSelect: () => selectEdge(edge.id),
+                          },
+                          ...(editable
+                            ? [
+                                {
+                                  label: "Delete transition",
+                                  icon: "Trash2" as const,
+                                  tone: "destructive" as const,
+                                  onSelect: () =>
+                                    edit.onDelete({ kind: "transition", id: edge.id }, []),
+                                },
+                              ]
+                            : []),
+                          { kind: "separator" },
+                          {
+                            label: "Copy label",
+                            icon: "Copy",
+                            onSelect: () => void experimental_copyToClipboard({ text: labelText }),
+                          },
+                          {
+                            label: "Copy transition ID",
+                            icon: "Copy",
+                            onSelect: () => void experimental_copyToClipboard({ text: edge.id }),
+                          },
+                        ]}
+                      >
+                        <EdgeLabel
+                          edgeId={edge.id}
+                          at={at}
+                          transition={transition}
+                          labels={definition.layout.edgeLabels}
+                          from={titles.get(transition.from) ?? transition.from}
+                          to={titles.get(edge.to) ?? edge.to}
+                          tier={group.tier}
+                          hidden={others}
+                          last={lastTakenId === edge.id}
+                          selected={selectedTransitionId === edge.id}
+                          focusable={interactive}
+                          focused={focusedEdge === edge.id}
+                          onSelect={() => selectEdge(edge.id)}
+                          onActivate={() => props.onActivate?.({ kind: "transition", id: edge.id })}
+                          onPointerEnter={() => holdHover({ bundle: group.key })}
+                          onPointerLeave={releaseHover}
+                        />
+                      </ResourceContextMenu>,
+                    ];
+                  }),
                 ];
-              }),
-            ];
-          })}
-          {definition.states.map((state) => {
-            const rect = rects.get(state.id);
+              })}
+              {definition.states.map((state) => {
+                const rect = rects.get(state.id);
 
-            if (rect === undefined) return null;
+                if (rect === undefined) return null;
 
-            const status = statuses.get(state.id) ?? null;
+                const status = statuses.get(state.id) ?? null;
 
-            const selected =
-              (selection?.kind === "state" && selection.id === state.id) || multi.has(state.id);
+                const selected =
+                  (selection?.kind === "state" && selection.id === state.id) || multi.has(state.id);
 
-            const diffMark = props.diff?.get(`state:${state.id}`);
-            const problem = props.problems?.get(`state:${state.id}`);
+                const diffMark = props.diff?.get(`state:${state.id}`);
+                const problem = props.problems?.get(`state:${state.id}`);
 
-            const connecting =
-              (gesture.kind === "pointer-connect" || gesture.kind === "keyboard-connect") &&
-              gesture.target === state.id;
+                const connecting =
+                  (gesture.kind === "pointer-connect" || gesture.kind === "keyboard-connect") &&
+                  gesture.target === state.id;
 
-            const quiet =
-              flow.offPath.has(state.id) &&
-              !revealedStates.has(state.id) &&
-              !selected &&
-              status?.isCurrent !== true &&
-              hover.node !== state.id &&
-              focusedId !== state.id;
+                const quiet =
+                  flow.offPath.has(state.id) &&
+                  !revealedStates.has(state.id) &&
+                  !selected &&
+                  status?.isCurrent !== true &&
+                  hover.node !== state.id &&
+                  focusedId !== state.id;
 
-            const exits = hiddenExits.get(state.id) ?? 0;
+                const exits = hiddenExits.get(state.id) ?? 0;
 
-            return (
-              <button
-                key={state.id}
-                type="button"
-                data-node-id={state.id}
-                data-state-id={state.id}
-                tabIndex={interactive && rovingId === state.id ? 0 : -1}
-                aria-pressed={selected}
-                aria-label={nodeAccessibleName(
-                  state,
-                  status,
-                  outgoingCount.get(state.id) ?? 0,
-                  exits,
-                )}
-                aria-current={status?.isCurrent === true ? "step" : undefined}
-                className={[
-                  "stm-node",
-                  `stm-node--${status?.visual ?? "idle"}`,
-                  status !== null && statusTone(status) === "paused" ? "stm-node--paused" : "",
-                  quiet ? "stm-node--off-path" : "",
-                  selected ? "stm-node--selected" : "",
-                  diffMark === undefined ? "" : `stm-node--diff-${diffMark}`,
-                  problem === undefined ? "" : `stm-node--problem-${problem}`,
-                  connecting ? "stm-node--connect-target" : "",
-                  editable ? "stm-node--editable" : "",
-                ]
-                  .filter((name) => name.length > 0)
-                  .join(" ")}
-                style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
-                onPointerDown={(event) => onNodePointerDown(event, state.id)}
-                onPointerMove={onNodePointerMove}
-                onPointerUp={(event) => onNodePointerUp(event, state.id)}
-                onPointerCancel={onNodePointerCancel}
-                onPointerEnter={() => holdHover({ node: state.id })}
-                onPointerLeave={releaseHover}
-                onFocus={() => setFocus({ kind: "node", id: state.id })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
+                return (
+                  <ResourceContextMenu
+                    key={state.id}
+                    disabled={!interactive}
+                    dragging={dragging}
+                    label={state.title}
+                    items={[
+                      {
+                        label: "Inspect",
+                        icon: "Check",
+                        onSelect: () => {
+                          onSelect({ kind: "state", id: state.id });
+                          props.onActivate?.({ kind: "state", id: state.id });
+                        },
+                      },
+                      ...(editable
+                        ? [
+                            {
+                              label: "Rename",
+                              icon: "Edit" as const,
+                              onSelect: () => edit.onRename(state.id),
+                            },
+                            {
+                              label: "Duplicate",
+                              icon: "Copy" as const,
+                              onSelect: () => edit.onDuplicate(state.id),
+                            },
+                            {
+                              label: "Delete",
+                              icon: "Trash2" as const,
+                              tone: "destructive" as const,
+                              onSelect: () =>
+                                edit.onDelete(
+                                  { kind: "state", id: state.id },
+                                  multi.has(state.id) ? [...multi] : [],
+                                ),
+                            },
+                          ]
+                        : []),
+                      { kind: "separator" },
+                      {
+                        label: "Copy state title",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: state.title }),
+                      },
+                      {
+                        label: "Copy state ID",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: state.id }),
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      data-node-id={state.id}
+                      data-state-id={state.id}
+                      tabIndex={interactive && rovingId === state.id ? 0 : -1}
+                      aria-pressed={selected}
+                      aria-label={nodeAccessibleName(
+                        state,
+                        status,
+                        outgoingCount.get(state.id) ?? 0,
+                        exits,
+                      )}
+                      aria-current={status?.isCurrent === true ? "step" : undefined}
+                      className={[
+                        "stm-node",
+                        `stm-node--${status?.visual ?? "idle"}`,
+                        status !== null && statusTone(status) === "paused"
+                          ? "stm-node--paused"
+                          : "",
+                        quiet ? "stm-node--off-path" : "",
+                        selected ? "stm-node--selected" : "",
+                        diffMark === undefined ? "" : `stm-node--diff-${diffMark}`,
+                        problem === undefined ? "" : `stm-node--problem-${problem}`,
+                        connecting ? "stm-node--connect-target" : "",
+                        editable ? "stm-node--editable" : "",
+                      ]
+                        .filter((name) => name.length > 0)
+                        .join(" ")}
+                      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+                      onPointerDown={(event) => onNodePointerDown(event, state.id)}
+                      onPointerMove={onNodePointerMove}
+                      onPointerUp={(event) => onNodePointerUp(event, state.id)}
+                      onPointerCancel={onNodePointerCancel}
+                      onPointerEnter={() => holdHover({ node: state.id })}
+                      onPointerLeave={releaseHover}
+                      onFocus={() => setFocus({ kind: "node", id: state.id })}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
 
-                    if (event.key === " " && editable && event.shiftKey) {
-                      selectNode(state.id, true);
+                          if (event.key === " " && editable && event.shiftKey) {
+                            selectNode(state.id, true);
 
-                      return;
-                    }
+                            return;
+                          }
 
-                    onSelect({ kind: "state", id: state.id });
-                    props.onActivate?.({ kind: "state", id: state.id });
-                  }
-                }}
-                onDoubleClick={() => editable && edit.onRename(state.id)}
-              >
-                <KindGlyph kind={state.kind} failure={isFailureEnd(state)} />
-                <span className="stm-node-body">
-                  <span className="stm-node-head">
-                    <span className="stm-node-title">{state.title}</span>
-                    <NodeBadges state={state} status={status} problem={problem} diff={diffMark} />
-                  </span>
-                  <span className="stm-node-line">
-                    {status?.isCurrent === true ? (
-                      <span
-                        className={`stm-node-status stm-node-status--${statusTone(status)}`}
-                        title={status.meta}
-                      >
-                        {status.paused ? (
-                          <Icon name="Pause" className="stm-node-status-icon" aria-hidden />
-                        ) : (
-                          <span className="stm-node-status-dot" aria-hidden="true" />
-                        )}
-                        <span className="stm-node-status-text">{status.meta}</span>
+                          onSelect({ kind: "state", id: state.id });
+                          props.onActivate?.({ kind: "state", id: state.id });
+                        }
+                      }}
+                      onDoubleClick={() => editable && edit.onRename(state.id)}
+                    >
+                      <KindGlyph kind={state.kind} failure={isFailureEnd(state)} />
+                      <span className="stm-node-body">
+                        <span className="stm-node-head">
+                          <span className="stm-node-title">{state.title}</span>
+                          <NodeBadges
+                            state={state}
+                            status={status}
+                            problem={problem}
+                            diff={diffMark}
+                          />
+                        </span>
+                        <span className="stm-node-line">
+                          {status?.isCurrent === true ? (
+                            <span
+                              className={`stm-node-status stm-node-status--${statusTone(status)}`}
+                              title={status.meta}
+                            >
+                              {status.paused ? (
+                                <Icon name="Pause" className="stm-node-status-icon" aria-hidden />
+                              ) : (
+                                <span className="stm-node-status-dot" aria-hidden="true" />
+                              )}
+                              <span className="stm-node-status-text">{status.meta}</span>
+                            </span>
+                          ) : (
+                            <span
+                              className={`stm-node-sub${monoSubtitle(state) ? " stm-node-sub--mono" : ""}`}
+                              title={stateSubtitle(state)}
+                            >
+                              {stateSubtitle(state)}
+                            </span>
+                          )}
+                          {exits > 0 ? (
+                            <span
+                              className="stm-node-exits"
+                              title={`${plural(exits, "error path")} — hover to show`}
+                              aria-hidden="true"
+                            >
+                              <Icon name="CornerDownRight" aria-hidden />
+                              {exits}
+                            </span>
+                          ) : null}
+                        </span>
                       </span>
-                    ) : (
-                      <span
-                        className={`stm-node-sub${monoSubtitle(state) ? " stm-node-sub--mono" : ""}`}
-                        title={stateSubtitle(state)}
-                      >
-                        {stateSubtitle(state)}
-                      </span>
-                    )}
-                    {exits > 0 ? (
-                      <span
-                        className="stm-node-exits"
-                        title={`${plural(exits, "error path")} — hover to show`}
-                        aria-hidden="true"
-                      >
-                        <Icon name="CornerDownRight" aria-hidden />
-                        {exits}
-                      </span>
-                    ) : null}
-                  </span>
-                </span>
-                {editable ? (
-                  <>
-                    {(["top", "right", "bottom", "left"] as const).map((side) => (
-                      <span
-                        key={side}
-                        className={`stm-handle stm-handle--${side}`}
-                        aria-hidden="true"
-                        onPointerDown={(event) => startConnect(event, state.id)}
-                      />
-                    ))}
-                  </>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-        {definition.states.length === 0 && editable ? (
-          <div className="stm-canvas-hint">
-            <p className="m-0 font-medium">Add your first state</p>
-            <Button
-              variant="default"
-              size="sm"
-              className="stm-button stm-button--primary"
-              onClick={() => setAddMenu(true)}
-            >
-              Add state
-            </Button>
+                      {editable ? (
+                        <>
+                          {(["top", "right", "bottom", "left"] as const).map((side) => (
+                            <span
+                              key={side}
+                              className={`stm-handle stm-handle--${side}`}
+                              aria-hidden="true"
+                              onPointerDown={(event) => startConnect(event, state.id)}
+                            />
+                          ))}
+                        </>
+                      ) : null}
+                    </button>
+                  </ResourceContextMenu>
+                );
+              })}
+            </div>
+            {definition.states.length === 0 && editable ? (
+              <div className="stm-canvas-hint">
+                <p className="m-0 font-medium">Add your first state</p>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="stm-button stm-button--primary"
+                  onClick={() => setAddMenu(true)}
+                >
+                  Add state
+                </Button>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label="Canvas actions">
+          {editable ? (
+            <>
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>Add state</ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  {STATE_KINDS.map((kind) => (
+                    <ContextMenuItem
+                      key={kind}
+                      onSelect={() => {
+                        edit.onAddState(kind, contextPointRef.current ?? viewportCenterPoint());
+                      }}
+                    >
+                      <KindGlyph kind={kind} size="sm" />
+                      <span>{KIND_LABEL[kind]}</span>
+                    </ContextMenuItem>
+                  ))}
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+              <ContextMenuSeparator />
+            </>
+          ) : null}
+          <ContextMenuItem onSelect={fit}>Fit graph</ContextMenuItem>
+          <ContextMenuItem onSelect={() => zoomBy(1.2)}>Zoom in</ContextMenuItem>
+          <ContextMenuItem onSelect={() => zoomBy(1 / 1.2)}>Zoom out</ContextMenuItem>
+          {secondaryCount > 0 ? (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={toggleShowAllPaths}>
+                {showAllPaths ? "Hide error paths" : "Show all error paths"}
+              </ContextMenuItem>
+            </>
+          ) : null}
+        </ContextMenuContent>
+      </ContextMenu>
       {interactive ? (
         <div className="stm-toolbar" role="toolbar" aria-label="Canvas">
           {editable ? (
             <>
-              <div className="stm-toolbar-anchor">
-                <button
-                  type="button"
-                  className="stm-tool stm-tool--text"
-                  aria-haspopup="menu"
-                  aria-expanded={addMenu}
-                  onClick={() => setAddMenu((value) => !value)}
+              <DropdownMenu open={addMenu} onOpenChange={setAddMenu}>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="stm-tool stm-tool--text">
+                    <Icon name="Plus" aria-hidden />
+                    <span>Add state</span>
+                    <Icon name="ChevronDown" className="stm-tool-caret" aria-hidden />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  size="wide"
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  aria-label="Add state"
                 >
-                  <Icon name="Plus" aria-hidden />
-                  <span>Add state</span>
-                  <Icon name="ChevronDown" className="stm-tool-caret" aria-hidden />
-                </button>
-                {addMenu ? (
-                  <div className="stm-toolbar-menu" role="menu" aria-label="Add state">
-                    {STATE_KINDS.map((kind) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        role="menuitem"
-                        className="stm-menu-item"
-                        onClick={() => {
-                          setAddMenu(false);
-                          edit.onAddState(kind, {
-                            x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
-                            y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
-                          });
-                        }}
-                      >
-                        <KindGlyph kind={kind} size="sm" />
-                        <span>{KIND_LABEL[kind]}</span>
-                        <kbd className="stm-kbd ml-auto">N {KIND_SHORTCUT[kind].toUpperCase()}</kbd>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+                  {STATE_KINDS.map((kind) => (
+                    <DropdownMenuItem
+                      key={kind}
+                      onSelect={() => {
+                        setAddMenu(false);
+                        edit.onAddState(kind, {
+                          x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
+                          y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
+                        });
+                      }}
+                    >
+                      <KindGlyph kind={kind} size="sm" />
+                      <span>{KIND_LABEL[kind]}</span>
+                      <DropdownMenuShortcut>
+                        N {KIND_SHORTCUT[kind].toUpperCase()}
+                      </DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <button
                 type="button"
                 className="stm-tool"

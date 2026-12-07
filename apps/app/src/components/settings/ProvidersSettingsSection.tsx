@@ -17,6 +17,10 @@ import {
 } from "@omnyo/shared-ui/dropdown-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
 import { Switch } from "@omnyo/shared-ui/switch";
 import {
   SettingsBadge,
@@ -202,38 +206,64 @@ function SortableProviderRow({
     generalSettings.defaultProviderId === provider.id ||
     (generalSettings.defaultProviderId === null && index === 0);
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Make default",
+      icon: "Star",
+      disabled: disabled || isDefault || !provider.available,
+      onSelect: () => {
+        void onGeneralSettingsChange({
+          defaultProviderId: provider.id,
+        });
+      },
+    },
+    { kind: "separator" },
+    {
+      label: "Disable",
+      icon: "Ban",
+      tone: "destructive",
+      disabled,
+      onSelect: onDisable,
+    },
+  ];
+
   return (
-    <SettingsRow
-      ref={setNodeRef}
-      style={style}
-      className={cn("group/provider-row", liftClassName)}
+    <ResourceContextMenu
+      label={provider.displayName}
+      items={contextMenuItems}
     >
-      {handle}
-      <ProviderRowIcon provider={provider} />
-      <span className="min-w-0 flex-1 truncate font-medium">
-        {provider.displayName}
-      </span>
-      {!provider.available ? (
-        <ProviderUnavailableLink pluginId={provider.pluginId} />
-      ) : isDefault ? (
-        <SettingsBadge>Default</SettingsBadge>
-      ) : null}
-      <ProviderActionsMenu
-        provider={provider}
-        isDefault={isDefault}
-        disabled={disabled}
-        onDisable={onDisable}
-        onMakeDefault={
-          provider.available
-            ? () => {
-                void onGeneralSettingsChange({
-                  defaultProviderId: provider.id,
-                });
-              }
-            : null
-        }
-      />
-    </SettingsRow>
+      <SettingsRow
+        ref={setNodeRef}
+        style={style}
+        className={cn("group/provider-row", liftClassName)}
+      >
+        {handle}
+        <ProviderRowIcon provider={provider} />
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {provider.displayName}
+        </span>
+        {!provider.available ? (
+          <ProviderUnavailableLink pluginId={provider.pluginId} />
+        ) : isDefault ? (
+          <SettingsBadge>Default</SettingsBadge>
+        ) : null}
+        <ProviderActionsMenu
+          provider={provider}
+          isDefault={isDefault}
+          disabled={disabled}
+          onDisable={onDisable}
+          onMakeDefault={
+            provider.available
+              ? () => {
+                  void onGeneralSettingsChange({
+                    defaultProviderId: provider.id,
+                  });
+                }
+              : null
+          }
+        />
+      </SettingsRow>
+    </ResourceContextMenu>
   );
 }
 
@@ -254,27 +284,50 @@ function CompletedTurnDisplayRow({
     generalSettings.providerCompletedTurnDisplay[provider.id] ??
     provider.completedTurnDisplay;
 
+  const isCollapsed = display === "collapse";
+
   return (
-    <SettingsRow>
-      <ProviderRowIcon provider={provider} />
-      <span className="min-w-0 flex-1 truncate font-medium">
-        {provider.displayName}
-      </span>
-      <Switch
-        checked={display === "collapse"}
-        disabled={disabled}
-        aria-label={`Collapse finished ${provider.displayName} turns`}
-        onCheckedChange={(checked) =>
-          onGeneralSettingsChange(
-            withProviderCompletedTurnDisplay(
-              generalSettings,
-              provider,
-              checked ? "collapse" : "flat",
+    <ResourceContextMenu
+      label={`${provider.displayName} completed turns`}
+      items={[
+        {
+          label: isCollapsed
+            ? "Expand finished turns"
+            : "Collapse finished turns",
+          icon: isCollapsed ? "ChevronsUpDown" : "Minimize2",
+          disabled,
+          onSelect: () =>
+            void onGeneralSettingsChange(
+              withProviderCompletedTurnDisplay(
+                generalSettings,
+                provider,
+                isCollapsed ? "flat" : "collapse",
+              ),
             ),
-          )
-        }
-      />
-    </SettingsRow>
+        },
+      ]}
+    >
+      <SettingsRow>
+        <ProviderRowIcon provider={provider} />
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {provider.displayName}
+        </span>
+        <Switch
+          checked={isCollapsed}
+          disabled={disabled}
+          aria-label={`Collapse finished ${provider.displayName} turns`}
+          onCheckedChange={(checked) =>
+            onGeneralSettingsChange(
+              withProviderCompletedTurnDisplay(
+                generalSettings,
+                provider,
+                checked ? "collapse" : "flat",
+              ),
+            )
+          }
+        />
+      </SettingsRow>
+    </ResourceContextMenu>
   );
 }
 

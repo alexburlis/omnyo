@@ -10,19 +10,23 @@ import type {
   AgentExecutionUpdate,
 } from "./src/rpc-types";
 import {
+  experimental_copyToClipboard,
   experimental_PermissionModePicker as PermissionModePicker,
   experimental_ProviderIcon as ProviderIcon,
   experimental_ProviderModelPicker as ProviderModelPicker,
   type ExperimentalProviderModelPickerRouting,
   type ExperimentalProviderModelPickerValue,
 } from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@/components/ui/hover-reveal";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { Icon, type IconName } from "@/components/ui/icon";
 import {
   ResourceActionButton,
   ResourceActivitySection,
+  ResourceContextMenu,
   ResourceDefinitionSection,
   ResourceDetailCollection,
   ResourceDetailPage,
@@ -31,6 +35,7 @@ import {
   ResourceDetailStack,
   ResourceMeta,
   useResourceRouteLabel,
+  type ResourceOverflowMenuItem,
 } from "@/components/ui/resource-list";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -485,8 +490,55 @@ export function RunRow({
     </RowTag>
   );
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(openable && run.threadId !== null
+      ? [
+          {
+            label: "Open chat",
+            icon: "ArrowUpRight" as const,
+            onSelect: () => onOpenThread(run.threadId!),
+          },
+        ]
+      : []),
+    ...(run.output
+      ? [
+          {
+            label: "Copy output",
+            icon: "Copy" as const,
+            onSelect: () => {
+              void experimental_copyToClipboard({ text: run.output ?? "" }).then(
+                (ok) => {
+                  if (ok) toast.success("Copied output");
+                },
+              );
+            },
+          },
+        ]
+      : []),
+    ...(run.error
+      ? [
+          {
+            label: "Copy error",
+            icon: "Copy" as const,
+            onSelect: () => {
+              void experimental_copyToClipboard({ text: run.error ?? "" }).then(
+                (ok) => {
+                  if (ok) toast.success("Copied error");
+                },
+              );
+            },
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="overflow-hidden rounded-sm">
+    <ResourceContextMenu
+      label={formatScheduleRunTime(run.startedAt)}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={contextMenuItems}
+    >
+      <div className="overflow-hidden rounded-sm">
       {line}
       {showOutput ? (
         <pre
@@ -502,7 +554,8 @@ export function RunRow({
               : (run.output ?? ""))}
         </pre>
       ) : null}
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 

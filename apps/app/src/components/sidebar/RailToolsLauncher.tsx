@@ -6,11 +6,14 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { RailToolContextMenuItems } from "./rail-context-menus";
 import {
   Popover,
   PopoverContent,
@@ -248,20 +251,18 @@ export function RailToolsLauncher({
                   </div>
                 </div>
               </ContextMenuTrigger>
-              <ContextMenuContent aria-label={`${tool.label} options`}>
-                {!isCompact && tool.action.kind === "open-plugin-panel" ? (
-                  <ContextMenuItem
-                    disabled={disabled}
-                    onSelect={() => openTool(tool, true)}
-                  >
-                    <Icon name="Columns2" aria-hidden="true" />
-                    {openBesideLabel}
-                  </ContextMenuItem>
-                ) : null}
-                <ContextMenuItem onSelect={() => togglePin(tool)}>
-                  <Icon name={isPinned ? "PinOff" : "Pin"} aria-hidden="true" />
-                  {isPinned ? "Unpin from rail" : "Pin to rail"}
-                </ContextMenuItem>
+              <ContextMenuContent
+                size="default"
+                aria-label={truncateMenuLabel(`${tool.label} options`)}
+              >
+                <RailToolContextMenuItems
+                  showOpenBeside={!isCompact && tool.action.kind === "open-plugin-panel"}
+                  openBesideDisabled={disabled}
+                  openBesideLabel={openBesideLabel}
+                  onOpenBeside={() => openTool(tool, true)}
+                  togglePinLabel={isPinned ? "Unpin from rail" : "Pin to rail"}
+                  onTogglePin={() => togglePin(tool)}
+                />
               </ContextMenuContent>
             </ContextMenu>
           );
@@ -271,44 +272,65 @@ export function RailToolsLauncher({
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              ref={buttonRef}
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-nav-rail-tools=""
-              aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
-              aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-              className={cn(
-                "relative size-7 shrink-0 rounded-md text-(--chrome-foreground) data-[state=open]:bg-state-active",
-                arranging && "omnyo-rail-wiggle",
-              )}
-              {...appCommandTarget("tools.open")}
-            >
-              <span
-                aria-hidden="true"
-                data-rail-badge-face=""
-                className="grid grid-cols-3 gap-[2px]"
-              >
-                {DOTS.map((dot) => (
-                  <span
-                    key={dot}
-                    className="size-[3px] rounded-full bg-current"
-                  />
-                ))}
-              </span>
-              <RailBadge kind="tool" badge={triggerBadge} />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent side="right">
-          Tools{badgeLabel ? ` · ${badgeLabel}` : ""}
-          {shortcut ? ` ${shortcut.label}` : ""}
-        </TooltipContent>
-      </Tooltip>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <span className="flex">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <Button
+                    ref={buttonRef}
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    data-nav-rail-tools=""
+                    aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
+                    aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                    className={cn(
+                      "relative size-7 shrink-0 rounded-md text-(--chrome-foreground) data-[state=open]:bg-state-active",
+                      arranging && "omnyo-rail-wiggle",
+                    )}
+                    {...appCommandTarget("tools.open")}
+                  >
+                    <span
+                      aria-hidden="true"
+                      data-rail-badge-face=""
+                      className="grid grid-cols-3 gap-[2px]"
+                    >
+                      {DOTS.map((dot) => (
+                        <span
+                          key={dot}
+                          className="size-[3px] rounded-full bg-current"
+                        />
+                      ))}
+                    </span>
+                    <RailBadge kind="tool" badge={triggerBadge} />
+                  </Button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                Tools{badgeLabel ? ` · ${badgeLabel}` : ""}
+                {shortcut ? ` ${shortcut.label}` : ""}
+              </TooltipContent>
+            </Tooltip>
+          </span>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="compact" aria-label="Tools launcher options">
+          <ContextMenuItem onSelect={() => changeOpen(true)}>
+            <Icon name="GridView" aria-hidden="true" />
+            Open tools
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={onOpenPlugins}>
+            <Icon name="Puzzle" aria-hidden="true" />
+            Plugins…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={onCustomize}>
+            <Icon name="SlidersHorizontal" aria-hidden="true" />
+            Customize rail
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       <PopoverContent
         side="right"
         align="end"

@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import {
   memoryLabel,
   processName,
@@ -68,41 +70,76 @@ function ChatTasks({
   if (!titleMatches && tasks.length === 0) return null;
 
   return (
-    <details className="ct-task-chat" open={query && !titleMatches ? true : undefined}>
-      <summary
-        className="ct-task-chat-title"
-        aria-label={`${title}, CPU ${supported ? percent(thread.cpuPercent) : "unavailable"}, RAM ${supported ? memoryLabel(thread.memoryBytes) : "unavailable"}`}
-      >
-        <span className="ct-task-name">
-          <Icon name="ChevronRight" aria-hidden className="ct-task-chevron" />
-          <strong title={title}>{title}</strong>
-        </span>
-        <span aria-label={`CPU ${percent(thread.cpuPercent)}`}>
-          {supported ? percent(thread.cpuPercent) : "—"}
-        </span>
-        <span aria-label={`RAM ${memoryLabel(thread.memoryBytes)}`}>
-          {supported ? memoryLabel(thread.memoryBytes) : "—"}
-        </span>
-      </summary>
-      {tasks.length ? (
-        tasks.map((task) => (
-          <div className="ct-task-process" key={task.pid}>
-            <span
-              className="min-w-0 truncate"
-              title={`${processName(task.name)} · PID ${task.pid}`}
+    <ResourceContextMenu
+      label={title}
+      items={[
+        {
+          label: "Copy chat title",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: title }),
+        },
+        {
+          label: "Copy chat ID",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: thread.threadId }),
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, ".ct-task-process")}
+    >
+      <details className="ct-task-chat" open={query && !titleMatches ? true : undefined}>
+        <summary
+          className="ct-task-chat-title"
+          aria-label={`${title}, CPU ${supported ? percent(thread.cpuPercent) : "unavailable"}, RAM ${supported ? memoryLabel(thread.memoryBytes) : "unavailable"}`}
+        >
+          <span className="ct-task-name">
+            <Icon name="ChevronRight" aria-hidden className="ct-task-chevron" />
+            <strong title={title}>{title}</strong>
+          </span>
+          <span aria-label={`CPU ${percent(thread.cpuPercent)}`}>
+            {supported ? percent(thread.cpuPercent) : "—"}
+          </span>
+          <span aria-label={`RAM ${memoryLabel(thread.memoryBytes)}`}>
+            {supported ? memoryLabel(thread.memoryBytes) : "—"}
+          </span>
+        </summary>
+        {tasks.length ? (
+          tasks.map((task) => (
+            <ResourceContextMenu
+              key={task.pid}
+              label={`${processName(task.name)} (${task.pid})`}
+              items={[
+                {
+                  label: "Copy process name",
+                  icon: "Copy",
+                  onSelect: () =>
+                    void experimental_copyToClipboard({ text: processName(task.name) }),
+                },
+                {
+                  label: "Copy PID",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: String(task.pid) }),
+                },
+              ]}
             >
-              {processName(task.name)} <small>{task.pid}</small>
-            </span>
-            <span>{supported ? percent(task.cpuPercent) : "—"}</span>
-            <span>{supported ? memoryLabel(task.memoryBytes) : "—"}</span>
-          </div>
-        ))
-      ) : (
-        <p className="ct-task-coverage">
-          {thread.tasks ? "No processes recorded." : "Process details unavailable."}
-        </p>
-      )}
-    </details>
+              <div className="ct-task-process">
+                <span
+                  className="min-w-0 truncate"
+                  title={`${processName(task.name)} · PID ${task.pid}`}
+                >
+                  {processName(task.name)} <small>{task.pid}</small>
+                </span>
+                <span>{supported ? percent(task.cpuPercent) : "—"}</span>
+                <span>{supported ? memoryLabel(task.memoryBytes) : "—"}</span>
+              </div>
+            </ResourceContextMenu>
+          ))
+        ) : (
+          <p className="ct-task-coverage">
+            {thread.tasks ? "No processes recorded." : "Process details unavailable."}
+          </p>
+        )}
+      </details>
+    </ResourceContextMenu>
   );
 }
 

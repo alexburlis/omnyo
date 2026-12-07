@@ -16,8 +16,16 @@ import {
 } from "react";
 import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { useAtomValue } from "jotai";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
@@ -34,7 +42,12 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  copyRouteLinkToClipboard,
+  copyToClipboardWithToast,
+} from "@/lib/clipboard";
+import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
+import { PaneHeaderMenuItems } from "./PaneHeaderContextMenu";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { useSidebarRename } from "@/components/sidebar/SidebarInlineRename";
@@ -246,59 +259,109 @@ export function ThreadDetailHeader({
     </div>
   );
 
+  const threadHeaderContextMenu = (
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(
+            event.target,
+            'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+          )
+        }
+      >
+        <div
+          data-pane-header-focus-tab={
+            isSplitPaneHeader && isFocused ? "" : undefined
+          }
+          className={cn(
+            "relative min-w-0",
+            !isSplitPaneHeader &&
+              !isCompactViewport &&
+              !isEditing &&
+              "flex flex-1 items-baseline gap-2.5",
+            isSplitPaneHeader &&
+              "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
+            isSplitPaneHeader && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
+          )}
+        >
+          <p
+            data-testid="thread-header-title"
+            className={cn(
+              "relative min-w-0 transition-colors",
+              isCompactViewport
+                ? "text-sm font-normal"
+                : "text-[13.5px] font-semibold",
+              !isEditing &&
+                !isSplitPaneHeader &&
+                !isCompactViewport &&
+                "shrink truncate",
+              isEditing && "overflow-visible",
+              isSplitPaneHeader &&
+                !isFocused &&
+                dimsInactiveSplits &&
+                CONTEXT_INACTIVE_TEXT_CLASS,
+              usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+              beginPaneDrag && !isEditing && "touch-none select-none",
+            )}
+            onDoubleClick={handleTitleDoubleClick}
+            onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
+          >
+            {isEditing ? editor : <ThreadTitle title={threadTitle} />}
+          </p>
+          {isSplitPaneHeader && !isCompactViewport ? <PaneScopeChip /> : null}
+          {isSplitPaneHeader || isCompactViewport ? null : (
+            <ThreadHeaderMeta
+              checkout={checkout}
+              environmentLabel={environmentLabel}
+              inline={!isEditing}
+              threadId={threadId}
+              usesDesktopChrome={usesDesktopChrome}
+            />
+          )}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${threadTitle} header options`)}
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(threadTitle, {
+              successMessage: "Copied title",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy title
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            copyRouteLinkToClipboard(
+              typeof window !== "undefined"
+                ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+                : `/t/${threadId}`,
+            )
+          }
+        >
+          <Icon name="Link" aria-hidden="true" />
+          Copy thread link
+        </ContextMenuItem>
+        {!isEditing ? (
+          <ContextMenuItem onSelect={startEditing}>
+            <Icon name="Edit" aria-hidden="true" />
+            Rename
+          </ContextMenuItem>
+        ) : null}
+        <PaneHeaderMenuItems surface="context" separatorBefore />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+
   const center = (
     <>
       {isCompactViewport ? null : <ThreadProjectGlyph threadId={threadId} />}
-      <div
-        data-pane-header-focus-tab={
-          isSplitPaneHeader && isFocused ? "" : undefined
-        }
-        className={cn(
-          "relative min-w-0",
-          !isSplitPaneHeader &&
-            !isCompactViewport &&
-            !isEditing &&
-            "flex flex-1 items-baseline gap-2.5",
-          isSplitPaneHeader &&
-            "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
-          isSplitPaneHeader && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
-        )}
-      >
-        <p
-          data-testid="thread-header-title"
-          className={cn(
-            "relative min-w-0 transition-colors",
-            isCompactViewport
-              ? "text-sm font-normal"
-              : "text-[13.5px] font-semibold",
-            !isEditing &&
-              !isSplitPaneHeader &&
-              !isCompactViewport &&
-              "shrink truncate",
-            isEditing && "overflow-visible",
-            isSplitPaneHeader &&
-              !isFocused &&
-              dimsInactiveSplits &&
-              CONTEXT_INACTIVE_TEXT_CLASS,
-            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-            beginPaneDrag && !isEditing && "touch-none select-none",
-          )}
-          onDoubleClick={handleTitleDoubleClick}
-          onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
-        >
-          {isEditing ? editor : <ThreadTitle title={threadTitle} />}
-        </p>
-        {isSplitPaneHeader && !isCompactViewport ? <PaneScopeChip /> : null}
-        {isSplitPaneHeader || isCompactViewport ? null : (
-          <ThreadHeaderMeta
-            checkout={checkout}
-            environmentLabel={environmentLabel}
-            inline={!isEditing}
-            threadId={threadId}
-            usesDesktopChrome={usesDesktopChrome}
-          />
-        )}
-      </div>
+      {threadHeaderContextMenu}
       {isCompactViewport ? null : <ThreadShelvedBadge threadId={threadId} />}
       {isCompactViewport ? menu : null}
     </>
@@ -371,7 +434,7 @@ function ThreadProjectGlyph({ threadId }: { threadId: string }) {
       ? navigation.personalProject
       : navigation?.projects.find((project) => project.id === thread.projectId);
 
-  return (
+  const glyph = (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
@@ -384,6 +447,38 @@ function ThreadProjectGlyph({ threadId }: { threadId: string }) {
       </TooltipTrigger>
       <TooltipContent>{project?.name}</TooltipContent>
     </Tooltip>
+  );
+
+  if (!project) return glyph;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex">{glyph}</span>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${project.name} options`)}
+      >
+        <ProjectActionsMenuItems
+          project={project}
+          surface="context"
+          showManagementActions={false}
+          extraActions={() => (
+            <ContextMenuItem
+              onSelect={() => {
+                void copyToClipboardWithToast(project.name, {
+                  successMessage: "Copied project name",
+                });
+              }}
+            >
+              <Icon name="Copy" aria-hidden="true" />
+              Copy project name
+            </ContextMenuItem>
+          )}
+        />
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -510,33 +605,71 @@ function ThreadHeaderCheckout({
 
   if (copyValue === null) {
     return (
-      <span className={THREAD_HEADER_CHECKOUT_CLASS} title={checkout.title}>
-        {content}
-      </span>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <span className={THREAD_HEADER_CHECKOUT_CLASS} title={checkout.title}>
+            {content}
+          </span>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="compact" aria-label="Checkout options">
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(checkout.label, {
+                successMessage: "Copied checkout",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            {`Copy ${checkout.rowLabel.toLowerCase()}`}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     );
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            THREAD_HEADER_CHECKOUT_CLASS,
-            "cursor-pointer rounded-xs transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-          )}
-          onClick={() => {
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  THREAD_HEADER_CHECKOUT_CLASS,
+                  "cursor-pointer rounded-xs transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                )}
+                onClick={() => {
+                  void copyToClipboardWithToast(copyValue, {
+                    successMessage:
+                      checkout.copySuccessMessage ?? "Value copied",
+                    errorMessage:
+                      checkout.copyErrorMessage ?? "Failed to copy value",
+                  });
+                }}
+              >
+                {content}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{checkout.title}</TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Checkout options">
+        <ContextMenuItem
+          onSelect={() => {
             void copyToClipboardWithToast(copyValue, {
               successMessage: checkout.copySuccessMessage ?? "Value copied",
-              errorMessage: checkout.copyErrorMessage ?? "Failed to copy value",
+              errorMessage:
+                checkout.copyErrorMessage ?? "Failed to copy value",
             });
           }}
         >
-          {content}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent>{checkout.title}</TooltipContent>
-    </Tooltip>
+          <Icon name="Copy" aria-hidden="true" />
+          {`Copy ${checkout.rowLabel.toLowerCase()}`}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

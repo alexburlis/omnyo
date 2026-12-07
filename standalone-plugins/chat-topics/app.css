@@ -2288,48 +2288,6 @@
 .ct-hint[data-side="above"] {
   transform: translateY(-100%);
 }
-@keyframes ct-hint-in {
-  from {
-    opacity: 0;
-  }
-}
-.ct-view-menu {
-  z-index: 70;
-  min-width: 176px;
-  overflow: hidden;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
-  transform-origin: var(--radix-context-menu-content-transform-origin);
-  animation: ct-hint-in 0.12s ease-out;
-}
-.ct-view-menu-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 32px 5px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 16px;
-  cursor: default;
-  user-select: none;
-  outline: none;
-}
-.ct-view-menu-item[data-highlighted] {
-  background: var(--state-hover);
-  color: var(--foreground);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
-.ct-view-menu-item[data-disabled] {
-  pointer-events: none;
-  opacity: 0.5;
-}
 @media (prefers-reduced-motion: reduce) {
   .ct-thread-usage,
   .ct-tip,
@@ -2337,8 +2295,7 @@
   .ctf-row-mark-spin,
   .ctl svg[data-icon="Spinner"],
   .ctl-panel svg[data-icon="Spinner"],
-  .ct-hint,
-  .ct-view-menu {
+  .ct-hint {
     animation: none;
   }
   .ct-dot-ring,
@@ -2348,7 +2305,6 @@
   .ctl-face,
   .ct-list,
   .ct-hint,
-  .ct-view-menu,
   .ct-section-fold {
     transition: none;
   }

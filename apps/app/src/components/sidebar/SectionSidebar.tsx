@@ -4,9 +4,17 @@ import type {
   MouseEvent as ReactMouseEvent,
   ReactNode,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useInRouterContext, useNavigate } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyRouteLinkToClipboard } from "@/lib/clipboard";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -23,6 +31,23 @@ import { CHROME_SECTION_LABEL_CLASS } from "@omnyo/shared-ui/chrome-style-tokens
 
 export function SectionSidebarIcon({ name }: { name: IconName }) {
   return <Icon name={name} className={COARSE_POINTER_ICON_SIZE_CLASS} />;
+}
+
+function SectionSidebarOpenItem({ to }: { to: string }) {
+  const navigate = useNavigate();
+  const closeOnMobile = useCloseMobileSidebar();
+
+  return (
+    <ContextMenuItem
+      onSelect={() => {
+        void navigate(to);
+        closeOnMobile();
+      }}
+    >
+      <Icon name="ArrowUpRight" aria-hidden="true" />
+      Open
+    </ContextMenuItem>
+  );
 }
 
 export function SectionSidebarRow({
@@ -42,28 +67,43 @@ export function SectionSidebarRow({
   to: string;
 }) {
   const closeOnMobile = useCloseMobileSidebar();
+  const inRouter = useInRouterContext();
 
   return (
-    <Button
-      asChild
-      size="sm"
-      variant="ghost"
-      className={cn(
-        PROJECT_LIST_ACTION_BUTTON_CLASS,
-        "w-full",
-        active && "bg-sidebar-accent text-sidebar-foreground",
-      )}
-    >
-      <Link
-        to={to}
-        {...intent}
-        onClick={closeOnMobile}
-        aria-current={active ? "page" : undefined}
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <Button
+          asChild
+          size="sm"
+          variant="ghost"
+          className={cn(
+            PROJECT_LIST_ACTION_BUTTON_CLASS,
+            "w-full",
+            active && "bg-sidebar-accent text-sidebar-foreground",
+          )}
+        >
+          <Link
+            to={to}
+            {...intent}
+            onClick={closeOnMobile}
+            aria-current={active ? "page" : undefined}
+          >
+            {children}
+            <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+          </Link>
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${label} options`)}
       >
-        {children}
-        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-      </Link>
-    </Button>
+        {inRouter ? <SectionSidebarOpenItem to={to} /> : null}
+        <ContextMenuItem onSelect={() => copyRouteLinkToClipboard(to)}>
+          <Icon name="Link" aria-hidden="true" />
+          Copy link
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -81,19 +121,37 @@ export function SectionSidebarActionRow({
   const closeOnMobile = useCloseMobileSidebar();
 
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      data-testid={testId}
-      className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-full")}
-      onClick={() => {
-        closeOnMobile();
-        onClick();
-      }}
-    >
-      {children}
-      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-    </Button>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid={testId}
+          className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-full")}
+          onClick={() => {
+            closeOnMobile();
+            onClick();
+          }}
+        >
+          {children}
+          <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${label} options`)}
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            closeOnMobile();
+            onClick();
+          }}
+        >
+          <Icon name="ArrowUpRight" aria-hidden="true" />
+          Open
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -114,11 +172,13 @@ export function SectionSidebar({
   children,
   isResizing,
   onResizeMouseDown,
+  onResetSidebarWidth,
   testIdPrefix,
 }: {
   children: ReactNode;
   isResizing: boolean;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   testIdPrefix: string;
 }) {
   return (
@@ -137,6 +197,7 @@ export function SectionSidebar({
         testId={`${testIdPrefix}-sidebar-resize-handle`}
         isResizing={isResizing}
         onMouseDown={onResizeMouseDown}
+        onResetWidth={onResetSidebarWidth}
       />
     </div>
   );

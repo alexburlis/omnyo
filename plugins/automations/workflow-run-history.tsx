@@ -1,9 +1,14 @@
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import { Icon } from "@/components/ui/icon";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import {
+  ResourceContextMenu,
   ResourceListPanel,
   ResourceListState,
+  type ResourceOverflowMenuItem,
 } from "@/components/ui/resource-list";
 import { DISCLOSURE_CHEVRON_TRANSITION } from "@/components/ui/motion";
 import { StatusBadge } from "@/components/ui/status-row";
@@ -110,8 +115,56 @@ function RunRow({
 }) {
   const { result, tone, label } = describeRun(run);
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(result?.contentStatus === "complete" && !showing
+      ? [
+          {
+            label: "Open drafts",
+            icon: "FileText" as const,
+            disabled: loading,
+            onSelect: onLoad,
+          },
+        ]
+      : []),
+    ...(run.output
+      ? [
+          {
+            label: "Copy output",
+            icon: "Copy" as const,
+            onSelect: () => {
+              void experimental_copyToClipboard({ text: run.output ?? "" }).then(
+                (ok) => {
+                  if (ok) toast.success("Copied output");
+                },
+              );
+            },
+          },
+        ]
+      : []),
+    ...(run.error
+      ? [
+          {
+            label: "Copy error",
+            icon: "Copy" as const,
+            onSelect: () => {
+              void experimental_copyToClipboard({ text: run.error ?? "" }).then(
+                (ok) => {
+                  if (ok) toast.success("Copied error");
+                },
+              );
+            },
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-3 gap-y-1 py-3">
+    <ResourceContextMenu
+      label={label}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={contextMenuItems}
+    >
+      <div className="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-3 gap-y-1 py-3">
       <span className="mt-0.5 flex items-start">
         <RunGlyph tone={tone} />
       </span>
@@ -184,7 +237,8 @@ function RunRow({
           </details>
         )}
       </div>
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 

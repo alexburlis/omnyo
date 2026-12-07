@@ -198,13 +198,18 @@ vi.mock("@/hooks/useLocalPathPicker", () => ({
   usePathPickerHost: () => ({ hostId: null, hostName: null }),
 }));
 
-vi.mock("@/components/project/ProjectActionsProvider", () => ({
-  useProjectActions: () => ({
+vi.mock("@/components/project/ProjectActionsProvider", () => {
+  const actions = {
     requestRename: vi.fn(),
     requestDelete: vi.fn(),
     requestAddLocalPath: vi.fn(),
-  }),
-}));
+  };
+
+  return {
+    useProjectActions: () => actions,
+    useOptionalProjectActions: () => actions,
+  };
+});
 
 vi.mock("@/lib/thread-actions/thread-actions-context", () => ({
   useThreadActions: () => ({

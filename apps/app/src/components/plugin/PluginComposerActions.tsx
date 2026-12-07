@@ -2,7 +2,10 @@ import { getComposerEditorBridge } from "@/lib/composer-editor-registry";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import type { ComposerPlusMenuItem, ComposerView } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
-import { DropdownMenuItem } from "@omnyo/shared-ui/dropdown-menu";
+import {
+  ActionMenuItem,
+  type ActionMenuSurface,
+} from "@omnyo/shared-ui/action-menu-items";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -300,10 +303,12 @@ export function PluginComposerPlusMenuEntry({
   contribution,
   onSelected,
   slotKind = "composerPlusMenuItem",
+  surface = "dropdown",
 }: {
   contribution: PluginComposerPlusMenuContribution;
   onSelected?(selection: PluginComposerPlusMenuSelection): void;
   slotKind?: "composerPlusMenuItem" | "composerSendMenuItem";
+  surface?: ActionMenuSurface;
 }) {
   const { key, pluginId, customizationId, item } = contribution;
 
@@ -319,6 +324,7 @@ export function PluginComposerPlusMenuEntry({
         pluginId={pluginId}
         item={item}
         onSelected={onSelected}
+        surface={surface}
       />
     </PluginSlotMount>
   );
@@ -328,10 +334,12 @@ function PluginComposerPlusMenuEntryContent({
   pluginId,
   item,
   onSelected,
+  surface = "dropdown",
 }: {
   pluginId: string;
   item: ComposerPlusMenuItem;
   onSelected?(selection: PluginComposerPlusMenuSelection): void;
+  surface?: ActionMenuSurface;
 }) {
   const { composer, value: disabled } = useComposerDerivedValue((current) =>
     typeof item.disabled === "function"
@@ -353,9 +361,9 @@ function PluginComposerPlusMenuEntryContent({
   };
 
   return (
-    <DropdownMenuItem
+    <ActionMenuItem
+      surface={surface}
       disabled={disabled}
-      aria-description={item.description}
       onSelect={() => {
         onSelected?.({
           restoreComposerFocus: () => {
@@ -373,6 +381,6 @@ function PluginComposerPlusMenuEntryContent({
         <PluginIcon pluginId={pluginId} icon={null} />
       )}
       {item.label}
-    </DropdownMenuItem>
+    </ActionMenuItem>
   );
 }

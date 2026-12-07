@@ -39,6 +39,7 @@ import {
   ResourceSortMenu,
   ResourceTemplateBrowseCard,
   ResourceToolbar,
+  type ResourceOverflowMenuItem,
 } from "@/components/ui/resource-list";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,10 @@ import {
   PERSONAL_PROJECT_ID,
 } from "./lib/format-schedule.js";
 import { AutomationMetadataItem, automationErrorMessage } from "./metadata.js";
-import { AutomationActionsMenu } from "./actions-menu.js";
+import {
+  AutomationActionsMenu,
+  buildAutomationActionItems,
+} from "./actions-menu.js";
 import { WorkflowCopies, WorkflowGraphs } from "./workflow-panel";
 
 const AUTOMATION_STATUS_FILTER_OPTIONS = [
@@ -403,6 +407,34 @@ export function OverviewRow({
 
   const lifecycleLocked = !oneShotLifecycleAllowsToggle(oneShotLifecycle);
 
+  const actionItems = buildAutomationActionItems({
+    onRunNow: () => {
+      void onRunNow(route);
+    },
+    onDelete: () => onDelete(route, automation.name),
+  });
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Open",
+      icon: "ArrowUpRight",
+      onSelect: () => onNavigate(route),
+    },
+    ...(!lifecycleLocked
+      ? [
+          {
+            label: automation.enabled ? "Disable" : "Enable",
+            icon: "Power" as const,
+            onSelect: () => {
+              void onEnabledChange(!automation.enabled, route);
+            },
+          },
+        ]
+      : []),
+    { kind: "separator" },
+    ...actionItems,
+  ];
+
   return (
     <ResourceRow
       leading={<AutomationRowLeading automation={automation} />}
@@ -411,6 +443,8 @@ export function OverviewRow({
         <AutomationRowMetadata automation={automation} project={project} />
       }
       muted={lifecycleLocked}
+      contextMenuLabel={automation.name}
+      contextMenuItems={contextMenuItems}
       onOpen={() => onNavigate(route)}
       actions={
         <AutomationActionsMenu
@@ -464,6 +498,25 @@ function AutomationProblemRow({
 
   const problemLabel = automationProblemLabel(automation);
   const route = routeOf(automation);
+  const openOptions = repairTarget === null ? undefined : { editing: true };
+  const runDisabledReason =
+    repairTarget !== null
+      ? "Add a prompt before running this automation."
+      : "The stored configuration cannot be read.";
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: repairTarget !== null ? "Repair" : "Open",
+      icon: "ArrowUpRight",
+      onSelect: () => onNavigate(route, openOptions),
+    },
+    { kind: "separator" },
+    ...buildAutomationActionItems({
+      runDisabledReason,
+      onRunNow: () => {},
+      onDelete: () => onDelete(route, automation.name),
+    }),
+  ];
 
   return (
     <ResourceRow
@@ -496,18 +549,14 @@ function AutomationProblemRow({
         <AutomationRowMetadata automation={repairTarget} project={project} />
       }
       className="items-start"
-      onOpen={() =>
-        onNavigate(route, repairTarget === null ? undefined : { editing: true })
-      }
+      contextMenuLabel={automation.name}
+      contextMenuItems={contextMenuItems}
+      onOpen={() => onNavigate(route, openOptions)}
       actions={
         <AutomationActionsMenu
           name={automation.name}
           pending={false}
-          runDisabledReason={
-            repairTarget !== null
-              ? "Add a prompt before running this automation."
-              : "The stored configuration cannot be read."
-          }
+          runDisabledReason={runDisabledReason}
           onRunNow={() => {}}
           onDelete={() => onDelete(route, automation.name)}
         />

@@ -28,6 +28,7 @@ vi.mock("@/hooks/useLocalPathPicker", () => ({
 
 vi.mock("./ProjectActionsProvider", () => ({
   useProjectActions: () => mockProjectActions,
+  useOptionalProjectActions: () => mockProjectActions,
 }));
 
 describe("ProjectActionsMenu", () => {

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { useRpc, type PluginRpcResult } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_useAppNavigate,
+  useRpc,
+  type PluginRpcResult,
+} from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import type { Item } from "../app-logic.js";
 import { errorText } from "../data.js";
@@ -8,6 +13,8 @@ import type { githubRpcContract } from "../server.js";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { StateGlyph } from "./glyphs.js";
 import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import {
   Dialog,
   DialogContent,
@@ -75,6 +82,7 @@ export function BulkMergeDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const rpc = useRpc<typeof githubRpcContract>();
+  const navigate = experimental_useAppNavigate();
   const [phase, setPhase] = useState<BulkMergePhase>({ kind: "closed" });
   const [preferred, setPreferred] = useState<MergeMethod>("squash");
   const latestPullsRef = useRef(pulls);
@@ -311,48 +319,80 @@ export function BulkMergeDialog({
                   : null;
 
             return (
-              <li
+              <ResourceContextMenu
                 key={key}
-                className="grid min-h-9 grid-cols-[1rem_1rem_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-border-seam px-2.5 py-1 last:border-b-0"
+                label={`${repoName(pull.repo)} #${pull.number}`}
+                items={[
+                  ...(row.phase === "ready"
+                    ? [
+                        {
+                          label: row.selected ? "Deselect PR" : "Select PR",
+                          disabled: running,
+                          onSelect: () => toggle(key),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Open on GitHub",
+                    icon: "ExternalLink",
+                    onSelect: () => navigate.openUrl(pull.url),
+                  },
+                  {
+                    label: "Copy PR URL",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: pull.url }),
+                  },
+                  {
+                    label: `Copy #${pull.number}`,
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: `#${pull.number}` }),
+                  },
+                ]}
+                shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
               >
-                <input
-                  type="checkbox"
-                  aria-label={`Merge ${pull.repo}#${pull.number}`}
-                  checked={row.phase === "ready" && row.selected}
-                  disabled={running || row.phase !== "ready"}
-                  onChange={() => toggle(key)}
-                  className="size-3.5 accent-current"
-                />
-                <StateGlyph kind="pr" state={row.phase === "merged" ? "MERGED" : pull.state} />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm text-foreground">{pull.title}</span>
-                  <span className="block truncate text-xs text-subtle-foreground">
-                    {repoName(pull.repo)} #{pull.number}
-                    {method === null ? "" : ` · ${methodNames[method]}`}
+                <li className="grid min-h-9 grid-cols-[1rem_1rem_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-border-seam px-2.5 py-1 last:border-b-0">
+                  <input
+                    type="checkbox"
+                    aria-label={`Merge ${pull.repo}#${pull.number}`}
+                    checked={row.phase === "ready" && row.selected}
+                    disabled={running || row.phase !== "ready"}
+                    onChange={() => toggle(key)}
+                    className="size-3.5 accent-current"
+                  />
+                  <StateGlyph kind="pr" state={row.phase === "merged" ? "MERGED" : pull.state} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm text-foreground">{pull.title}</span>
+                    <span className="block truncate text-xs text-subtle-foreground">
+                      {repoName(pull.repo)} #{pull.number}
+                      {method === null ? "" : ` · ${methodNames[method]}`}
+                    </span>
                   </span>
-                </span>
-                <span
-                  className={cn(
-                    "max-w-48 truncate text-right text-xs",
-                    row.phase === "merged" && "text-foreground",
-                    (row.phase === "failed" || row.phase === "blocked") && "text-destructive-text",
-                    (row.phase === "checking" || row.phase === "merging") &&
-                      "text-subtle-foreground",
-                    row.phase === "ready" && "text-muted-foreground",
-                  )}
-                  title={row.phase === "failed" || row.phase === "blocked" ? row.reason : undefined}
-                >
-                  {row.phase === "checking"
-                    ? "Checking…"
-                    : row.phase === "ready"
-                      ? "Ready"
-                      : row.phase === "merging"
-                        ? "Merging…"
-                        : row.phase === "merged"
-                          ? "Merged"
-                          : row.reason}
-                </span>
-              </li>
+                  <span
+                    className={cn(
+                      "max-w-48 truncate text-right text-xs",
+                      row.phase === "merged" && "text-foreground",
+                      (row.phase === "failed" || row.phase === "blocked") &&
+                        "text-destructive-text",
+                      (row.phase === "checking" || row.phase === "merging") &&
+                        "text-subtle-foreground",
+                      row.phase === "ready" && "text-muted-foreground",
+                    )}
+                    title={
+                      row.phase === "failed" || row.phase === "blocked" ? row.reason : undefined
+                    }
+                  >
+                    {row.phase === "checking"
+                      ? "Checking…"
+                      : row.phase === "ready"
+                        ? "Ready"
+                        : row.phase === "merging"
+                          ? "Merging…"
+                          : row.phase === "merged"
+                            ? "Merged"
+                            : row.reason}
+                  </span>
+                </li>
+              </ResourceContextMenu>
             );
           })}
         </ul>

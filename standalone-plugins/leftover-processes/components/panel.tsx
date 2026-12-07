@@ -1,7 +1,11 @@
 import { CuaResources } from "./cua-resources";
 import { inspectionStatus, inspectionSummary } from "../lib/inspection";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { experimental_useAppNavigate, type PluginNavPanelProps } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_useAppNavigate,
+  type PluginNavPanelProps,
+} from "@omnyo/plugin-sdk/app";
 import type {
   HistoryEntry,
   HostGroup,
@@ -131,6 +135,46 @@ function ProcessRow({
       tone={state.tone}
       title={row.executable}
       status={showStatus ? state.text : undefined}
+      contextMenuLabel={row.executable}
+      contextMenuItems={[
+        ...(row.ownKeep
+          ? [
+              {
+                label: "Unkeep",
+                icon: "Clock" as const,
+                disabled,
+                onSelect: () => actions.unkeep(row),
+              },
+            ]
+          : row.disposition.kind === "kept"
+            ? []
+            : [
+                {
+                  label: "Keep running",
+                  icon: "Clock" as const,
+                  disabled,
+                  onSelect: () => actions.keep(row),
+                },
+              ]),
+        {
+          label: "Stop process",
+          icon: "X",
+          tone: "destructive",
+          disabled,
+          onSelect: () => actions.stop(row),
+        },
+        { kind: "separator" },
+        {
+          label: "Copy command",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: row.command }),
+        },
+        {
+          label: "Copy PID",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: String(row.pid) }),
+        },
+      ]}
       meta={[
         memoryText(row),
         ...(row.ageSeconds === null ? [] : [`up ${formatDuration(row.ageSeconds * 1000)}`]),
@@ -300,6 +344,14 @@ function RecentStops({ entries }: { entries: readonly HistoryEntry[] }) {
             <StatusRow
               key={`${entry.at}:${entry.command}`}
               tone={failed ? "error" : "neutral"}
+              contextMenuLabel="Stopped process"
+              contextMenuItems={[
+                {
+                  label: "Copy command",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: entry.command }),
+                },
+              ]}
               title={
                 <span title={entry.command} className="font-mono text-xs">
                   {entry.command}

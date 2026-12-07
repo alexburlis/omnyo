@@ -6,6 +6,12 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   LIST_HOVER_TRANSITION,
@@ -544,6 +550,10 @@ const SidebarShowingContext = React.createContext<boolean | null>(null);
 const SidebarCollapsedRailWidthContext = React.createContext<string | null>(
   null,
 );
+
+function useOptionalSidebar() {
+  return React.useContext(SidebarContext);
+}
 
 function useSidebar() {
   const context = React.useContext(SidebarContext);
@@ -1336,27 +1346,39 @@ const SidebarTrigger = React.forwardRef<
 >(({ className, onClick, "aria-expanded": ariaExpanded, ...props }, ref) => {
   const { isCompactViewport, open, openMobile, toggleSidebar } = useSidebar();
 
+  const isExpanded = isCompactViewport ? openMobile : open;
+
   return (
-    <Button
-      ref={ref}
-      data-sidebar="trigger"
-      variant="ghost"
-      size="icon"
-      className={cn(
-        COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-        "select-none",
-        className,
-      )}
-      aria-expanded={ariaExpanded ?? (isCompactViewport ? openMobile : open)}
-      onClick={(event) => {
-        onClick?.(event);
-        toggleSidebar();
-      }}
-      {...props}
-    >
-      <Icon name="PanelLeft" />
-      <span className="sr-only">Toggle Sidebar</span>
-    </Button>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <Button
+          ref={ref}
+          data-sidebar="trigger"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+            "select-none",
+            className,
+          )}
+          aria-expanded={ariaExpanded ?? isExpanded}
+          onClick={(event) => {
+            onClick?.(event);
+            toggleSidebar();
+          }}
+          {...props}
+        >
+          <Icon name="PanelLeft" />
+          <span className="sr-only">Toggle Sidebar</span>
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Sidebar options">
+        <ContextMenuItem onSelect={toggleSidebar}>
+          <Icon name="PanelLeft" aria-hidden="true" />
+          {isExpanded ? "Hide sidebar" : "Show sidebar"}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });
 
@@ -1880,6 +1902,7 @@ export {
   useIsSidebarFramed,
   useIsSidebarShowing,
   useOptionalIsSidebarShowing,
+  useOptionalSidebar,
   useSidebar,
   useSidebarKeepsCollapsedRail,
   useSidebarWidth,

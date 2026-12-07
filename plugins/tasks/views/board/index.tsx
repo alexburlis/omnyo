@@ -1,11 +1,5 @@
 import { experimental_usePaneContentDrag } from "@omnyo/plugin-sdk/app";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import {
   useEffect,
   useRef,
   useState,
@@ -15,6 +9,7 @@ import {
 import { toast } from "sonner";
 import {
   type Label,
+  type Project,
   type Task,
   type TaskStatus,
   type TaskThread,
@@ -23,6 +18,7 @@ import { errorMessage } from "../../shared/errors.js";
 import {
   listAllTasks,
   signalTaskIds,
+  useProjects,
   useTasksQuery,
   type TaskSignal,
   useTasksRpc,
@@ -44,6 +40,9 @@ import {
 import { PriorityIcon, StatusIcon } from "../../shared/icons.js";
 import { isActiveThread } from "../detail/meta.js";
 import { PRIORITY_LABELS, STATUS_LABELS } from "../list/lib.js";
+import { editedTasks } from "../list/optimistic.js";
+import { TaskContextMenu, type EditFn } from "../list/property-menus.js";
+import { useListTaskEdits } from "../list/use-task-edits.js";
 import { Button } from "@/components/ui/button";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
@@ -345,6 +344,10 @@ interface TaskCardProps {
   task: Task;
   labelsById: Map<string, Label>;
   meta: BoardCardMeta;
+  projectLabels?: readonly Label[];
+  projects?: readonly Project[];
+  onEdit?: EditFn;
+  onMoveToProject?: (task: Task, targetProjectId: string) => void;
   ghost?: boolean;
   dragging?: boolean;
   cardRef?: (element: HTMLDivElement | null) => void;
@@ -356,6 +359,10 @@ function TaskCard({
   task,
   labelsById,
   meta,
+  projectLabels,
+  projects,
+  onEdit,
+  onMoveToProject,
   ghost = false,
   dragging = false,
   cardRef,
@@ -478,20 +485,25 @@ function TaskCard({
     </div>
   );
 
-  if (ghost || !pane.canOpenBeside) return card;
+  if (ghost || !onEdit || !projects || !onMoveToProject) return card;
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem
-          textValue={pane.openBesideLabel}
-          onSelect={() => onClick?.(pane.openBeside)}
-        >
-          {pane.openBesideLabel}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+    <TaskContextMenu
+      task={task}
+      onEdit={onEdit}
+      projectLabels={projectLabels ?? []}
+      projects={projects}
+      onMoveToProject={onMoveToProject}
+      onOpen={onClick ? () => onClick() : undefined}
+      onOpenBeside={
+        pane.canOpenBeside && onClick
+          ? () => onClick(pane.openBeside)
+          : undefined
+      }
+      openBesideLabel={pane.openBesideLabel}
+    >
+      {card}
+    </TaskContextMenu>
   );
 }
 
@@ -535,6 +547,7 @@ interface BoardViewProps {
 export function BoardView({ projectId }: BoardViewProps) {
   const rpc = useTasksRpc();
   const navigation = useTasksNavigation();
+  const projectsQuery = useProjects();
 
   const board = useTasksQuery<BoardData>(
     (queryRpc) => fetchBoard(queryRpc, projectId),
@@ -545,6 +558,71 @@ export function BoardView({ projectId }: BoardViewProps) {
         patchBoard(queryRpc, projectId, current, signals),
     },
   );
+
+  const edits = useListTaskEdits(board.data?.tasks, (message) =>
+    toast.error(message),
+  );
+
+  const moveToProject = (task: Task, targetProjectId: string) => {
+    const previous = board.data;
+    const gen = board.beginMutation();
+
+    if (targetProjectId !== projectId) {
+      board.mutate((current) =>
+        current
+          ? {
+              ...current,
+              tasks: current.tasks.filter((entry) => entry.id !== task.id),
+            }
+          : current,
+      );
+    }
+
+    void rpc
+      .call("moveTaskToProject", {
+        taskId: task.id,
+        projectId: targetProjectId,
+      })
+      .then(
+        (result) => {
+          if (!result.ok) {
+            if (board.currentMutationGen() === gen) {
+              board.mutate(() => previous);
+            }
+
+            toast.error(result.error.message);
+
+            return;
+          }
+
+          if (
+            board.currentMutationGen() === gen &&
+            targetProjectId === projectId
+          ) {
+            board.mutate((current) =>
+              current
+                ? {
+                    ...current,
+                    tasks: current.tasks.map((entry) =>
+                      entry.id === task.id ? result.task : entry,
+                    ),
+                  }
+                : current,
+            );
+          }
+        },
+        (error: unknown) => {
+          if (board.currentMutationGen() === gen) {
+            board.mutate(() => previous);
+          }
+
+          toast.error(errorMessage(error));
+        },
+      )
+      .finally(() => {
+        board.endMutation();
+      });
+  };
 
   const [columns, setColumns] = useState<ColumnMap | undefined>(undefined);
   useEffect(() => {
@@ -867,18 +945,25 @@ export function BoardView({ projectId }: BoardViewProps) {
   }
 
   const labelsById = board.data?.labelsById ?? new Map<string, Label>();
+  const projectLabels = [...labelsById.values()];
+  const projects = projectsQuery.data ?? [];
 
   const metaByTaskId =
     board.data?.metaByTaskId ?? new Map<string, BoardCardMeta>();
 
+  const displayedColumns =
+    edits.entries.size === 0
+      ? columns
+      : groupColumns(editedTasks(Object.values(columns).flat(), edits.entries));
+
   const ghostTask = drag
-    ? Object.values(columns)
+    ? Object.values(displayedColumns)
         .flat()
         .find((task) => task.id === drag.taskId)
     : undefined;
 
   const renderColumn = (status: TaskStatus) => {
-    const cards = columns[status];
+    const cards = displayedColumns[status];
     const isDragOver = drag !== null && drag.overStatus === status;
 
     const remaining = drag
@@ -906,6 +991,10 @@ export function BoardView({ projectId }: BoardViewProps) {
           task={task}
           labelsById={labelsById}
           meta={metaByTaskId.get(task.id) ?? EMPTY_META}
+          projectLabels={projectLabels}
+          projects={projects}
+          onEdit={edits.edit}
+          onMoveToProject={moveToProject}
           dragging={drag?.taskId === task.id}
           cardRef={(element) => {
             if (element) cardRefs.current.set(task.id, element);
@@ -972,7 +1061,7 @@ export function BoardView({ projectId }: BoardViewProps) {
         drag !== null && "cursor-grabbing",
       )}
     >
-      {visibleBoardStatuses(columns).map(renderColumn)}
+      {visibleBoardStatuses(displayedColumns).map(renderColumn)}
       {drag && ghostTask ? (
         <div
           ref={(element) => {

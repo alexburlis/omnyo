@@ -5608,6 +5608,9 @@ importers:
 
   standalone-plugins/branch-tree:
     dependencies:
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
       '@tanstack/react-virtual':
         specifier: 3.14.13
         version: 3.14.13(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -5624,9 +5627,6 @@ importers:
       '@oxlint/plugins':
         specifier: 1.79.0
         version: 1.79.0
-      '@radix-ui/react-dropdown-menu':
-        specifier: ^2.1.20
-        version: 2.1.20(@types/react-dom@19.2.3(@types/react@19.2.13))(@types/react@19.2.13)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       '@types/better-sqlite3':
         specifier: 7.6.12
         version: 7.6.12
@@ -5806,6 +5806,9 @@ importers:
 
   standalone-plugins/chat-topics:
     dependencies:
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
       '@tanstack/react-virtual':
         specifier: 3.14.13
         version: 3.14.13(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -5822,9 +5825,6 @@ importers:
       '@oxlint/plugins':
         specifier: 1.79.0
         version: 1.79.0
-      '@radix-ui/react-context-menu':
-        specifier: 2.3.3
-        version: 2.3.3(@types/react-dom@19.2.3(@types/react@19.2.13))(@types/react@19.2.13)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       '@types/better-sqlite3':
         specifier: 7.6.12
         version: 7.6.12
@@ -6257,6 +6257,9 @@ importers:
 
   standalone-plugins/project-actions:
     dependencies:
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
       sonner:
         specifier: ^1.7.4
         version: 1.7.4(patch_hash=b3647936dfe287379204fb2f424b465f06981a4783cc63cd9453e81071cd29f2)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -6522,6 +6525,9 @@ importers:
 
   standalone-plugins/sentry:
     dependencies:
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -6598,6 +6604,9 @@ importers:
 
   standalone-plugins/skill-discovery:
     dependencies:
+      '@omnyo/shared-ui':
+        specifier: workspace:*
+        version: link:../../packages/shared-ui
       '@radix-ui/react-checkbox':
         specifier: ^1.3.7
         version: 1.3.7(@types/react-dom@19.2.3(@types/react@19.2.13))(@types/react@19.2.13)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)

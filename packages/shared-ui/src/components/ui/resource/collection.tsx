@@ -3,7 +3,11 @@ import { Button, type ButtonProps } from "../button";
 import { ScrollArea } from "../scroll-area";
 import { cn } from "../../../lib/utils";
 import { ResourceSectionTitle } from "./detail-shell";
-import { ResourceActionButton } from "./row";
+import {
+  ResourceActionButton,
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "./row";
 import { ResourceTabDescription } from "./toolbar";
 
 export interface ResourceCollectionMode<Mode extends string> {
@@ -312,6 +316,8 @@ type ResourceBrowseCardProps = {
   footerMeta?: ReactNode;
   footer?: ReactNode;
   pointerOnlyOpen?: boolean;
+  contextMenuLabel?: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
 } & (
   | { openLabel: string; onOpen: (trigger: HTMLButtonElement) => void }
   | { openLabel?: undefined; onOpen?: undefined }
@@ -329,13 +335,15 @@ export function ResourceBrowseCard({
   footerMeta,
   footer,
   pointerOnlyOpen = false,
+  contextMenuLabel,
+  contextMenuItems,
   openLabel,
   onOpen,
 }: ResourceBrowseCardProps) {
   const hasLeading =
     leading !== undefined && leading !== null && leading !== false;
 
-  return (
+  const card = (
     <div
       className={cn(
         "group relative grid min-h-28 w-full grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr_auto] gap-2 rounded-lg border border-border bg-card p-3 text-left",
@@ -415,6 +423,19 @@ export function ResourceBrowseCard({
       </span>
     );
   }
+
+  if (contextMenuItems && contextMenuItems.length > 0) {
+    return (
+      <ResourceContextMenu
+        label={contextMenuLabel ?? (typeof title === "string" ? `${title} actions` : "Actions")}
+        items={contextMenuItems}
+      >
+        {card}
+      </ResourceContextMenu>
+    );
+  }
+
+  return card;
 }
 
 export function ResourceTemplateBrowseCard({

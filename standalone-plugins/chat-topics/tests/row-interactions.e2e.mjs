@@ -212,6 +212,29 @@ try {
       const react = load("react");
       const MenuState = react.createContext(null);
 
+      const renderItem =
+        (onSelect) =>
+        ({ children, onSelect: fn, disabled, ...props }) => {
+          const menu = react.useContext(MenuState);
+
+          return react.createElement(
+            "div",
+            {
+              ...props,
+              role: "menuitem",
+              "data-disabled": disabled ? "" : undefined,
+              onClick: () => {
+                if (disabled) return;
+                onSelect?.(props);
+                fn?.(new Event("select"));
+                menu.setOpen(false);
+                menu.closeFocus.current?.({ preventDefault: () => {} });
+              },
+            },
+            children,
+          );
+        };
+
       const contextMenu = groupsOnly
         ? {
             Root: ({ children }) => {
@@ -245,29 +268,83 @@ try {
                 children,
               );
             },
-            Item: ({ children, onSelect, ...props }) => {
+            Item: renderItem(),
+            CheckboxItem: ({ children, onCheckedChange, checked, disabled, ...props }) => {
               const menu = react.useContext(MenuState);
 
               return react.createElement(
                 "div",
                 {
                   ...props,
-                  role: "menuitem",
+                  role: "menuitemcheckbox",
+                  "aria-checked": Boolean(checked),
+                  "data-disabled": disabled ? "" : undefined,
                   onClick: () => {
-                    onSelect?.(new Event("select"));
+                    if (disabled) return;
+                    onCheckedChange?.(!checked);
                     menu.setOpen(false);
-                    menu.closeFocus.current?.({ preventDefault: () => {} });
                   },
                 },
                 children,
               );
             },
+            ItemIndicator: ({ children }) => children,
+            Label: ({ children, ...props }) => react.createElement("div", props, children),
+            Separator: (props) => react.createElement("div", { role: "separator", ...props }),
+            Sub: ({ children }) => children,
+            SubTrigger: renderItem(),
+            SubContent: ({ children, ...props }) => react.createElement("div", props, children),
+            RadioGroup: ({ children, ...props }) => react.createElement("div", props, children),
+            RadioItem: renderItem(),
           }
         : {
             Root: ({ children }) => children,
             Trigger: ({ children }) => children,
             Portal: () => null,
+            Content: () => null,
+            Item: () => null,
+            CheckboxItem: () => null,
+            ItemIndicator: () => null,
+            Label: () => null,
+            Separator: () => null,
+            Sub: ({ children }) => children,
+            SubTrigger: () => null,
+            SubContent: () => null,
+            RadioGroup: () => null,
+            RadioItem: () => null,
           };
+
+      const IconStub = ({ name, className, ...props }) =>
+        react.createElement(
+          "svg",
+          { ...props, className, "data-icon": name, viewBox: "0 0 24 24" },
+          name === "ChevronRight"
+            ? react.createElement("path", {
+                d: "M9 6L15 12L9 18",
+                fill: "none",
+                stroke: "currentColor",
+                strokeWidth: 1.5,
+              })
+            : name === "MoreHorizontal"
+              ? [5, 12, 19].map((cx) =>
+                  react.createElement("circle", {
+                    key: cx,
+                    cx,
+                    cy: 12,
+                    r: 1.5,
+                    fill: "currentColor",
+                  }),
+                )
+              : react.createElement("circle", { cx: 6, cy: 6, r: 5 }),
+        );
+
+      const joinClasses = (...inputs) =>
+        inputs
+          .flat(Infinity)
+          .filter(Boolean)
+          .map((value) => String(value).trim())
+          .filter(Boolean)
+          .join(" ");
 
       globalThis.__omnyoPluginRuntime = {
         react,
@@ -275,30 +352,29 @@ try {
         reactDomClient: load("react-dom/client"),
         sonner: load("sonner"),
         jsxRuntime: load("react/jsx-runtime"),
+        clsx: { clsx: joinClasses, default: joinClasses },
+        tailwindMerge: {
+          extendTailwindMerge:
+            () =>
+            (...inputs) =>
+              joinClasses(inputs),
+        },
+        sharedUiIcon: { Icon: IconStub },
+        nativeContextMenu: {
+          ContextMenuShortcut: ({ children }) => react.createElement("span", null, children),
+          NativeContextMenuContent: () => null,
+          NativeContextMenuItem: () => null,
+          NativeContextMenuLabel: () => null,
+          NativeContextMenuRadioGroup: () => null,
+          NativeContextMenuRoot: ({ children }) => children,
+          NativeContextMenuSeparator: () => null,
+          NativeContextMenuSub: ({ children }) => children,
+          NativeContextMenuTrigger: ({ children }) => children,
+          NativeMenuBridgeContext: react.createContext(null),
+          NativeMenuRootContext: react.createContext(null),
+        },
         pluginSdkApp: {
-          experimental_Icon: ({ name, className, ...props }) =>
-            react.createElement(
-              "svg",
-              { ...props, className, "data-icon": name, viewBox: "0 0 24 24" },
-              name === "ChevronRight"
-                ? react.createElement("path", {
-                    d: "M9 6L15 12L9 18",
-                    fill: "none",
-                    stroke: "currentColor",
-                    strokeWidth: 1.5,
-                  })
-                : name === "MoreHorizontal"
-                  ? [5, 12, 19].map((cx) =>
-                      react.createElement("circle", {
-                        key: cx,
-                        cx,
-                        cy: 12,
-                        r: 1.5,
-                        fill: "currentColor",
-                      }),
-                    )
-                  : react.createElement("circle", { cx: 6, cy: 6, r: 5 }),
-            ),
+          experimental_Icon: IconStub,
           experimental_ResponsiveDrawerShell: ({ open, srLabel, children }) =>
             open
               ? react.createElement("div", { role: "dialog", "aria-label": srLabel }, children)

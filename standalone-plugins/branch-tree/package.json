@@ -21,6 +21,7 @@
     "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "@tanstack/react-virtual": "3.14.13",
     "zod": "^4.6.5"
   },
@@ -28,7 +29,6 @@
     "@omnyo/plugin-build": "workspace:*",
     "@omnyo/plugin-sdk": "workspace:*",
     "@oxlint/plugins": "1.79.0",
-    "@radix-ui/react-dropdown-menu": "^2.1.20",
     "@types/better-sqlite3": "7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

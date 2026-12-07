@@ -10,14 +10,22 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   buildFavoriteBars,
   buildModelBars,
@@ -703,12 +711,47 @@ function TrackModelSegment({
     </button>
   );
 
-  return reason === null ? (
-    button
-  ) : (
-    <ReasonTooltip reason={reason} reasonId={reasonId}>
-      {button}
-    </ReasonTooltip>
+  const content =
+    reason === null ? (
+      button
+    ) : (
+      <span className="inline-flex">
+        <ReasonTooltip reason={reason} reasonId={reasonId}>
+          {button}
+        </ReasonTooltip>
+      </span>
+    );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${model.modelLabel} options`)}
+      >
+        <ContextMenuItem
+          disabled={model.current || model.landing.state !== "ready"}
+          onSelect={() => {
+            if (!model.current && model.landing.state === "ready") {
+              onPick(model.landing.selection);
+            }
+          }}
+        >
+          <Icon name="Check" aria-hidden="true" />
+          {truncateMenuLabel(`Select ${model.modelLabel}`)}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(model.modelLabel, {
+              successMessage: "Copied model name",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy model name
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -734,18 +777,41 @@ function TrackGroup({
       data-favorite-group={group.key}
       className="flex shrink-0 items-center gap-px"
     >
-      <button
-        type="button"
-        aria-label={`Change model (${group.modelLabel})`}
-        aria-haspopup="dialog"
-        onClick={onOpenModels}
-        className={cn(
-          "h-7 rounded-md outline-none hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring",
-          LIST_HOVER_TRANSITION,
-        )}
-      >
-        <FavoriteGroupCaption group={group} id={captionId} />
-      </button>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Change model (${group.modelLabel})`}
+            aria-haspopup="dialog"
+            onClick={onOpenModels}
+            className={cn(
+              "h-7 rounded-md outline-none hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring",
+              LIST_HOVER_TRANSITION,
+            )}
+          >
+            <FavoriteGroupCaption group={group} id={captionId} />
+          </button>
+        </ContextMenuTrigger>
+        <ContextMenuContent
+          size="compact"
+          aria-label={truncateMenuLabel(`${group.modelLabel} options`)}
+        >
+          <ContextMenuItem onSelect={onOpenModels}>
+            <Icon name="SlidersHorizontal" aria-hidden="true" />
+            Change model…
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(group.modelLabel, {
+                successMessage: "Copied model name",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy model name
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       {group.segments.map((segment) =>
         segment.kind === "pick" ? (
           <TrackPickSegment key={segment.key} pick={segment} onPick={onPick} />
@@ -817,15 +883,46 @@ function TrackChip({
     </button>
   );
 
-  return (
-    <div data-favorite-group={group.key} className="flex shrink-0 items-center">
-      {reason === null ? (
-        button
-      ) : (
+  const content =
+    reason === null ? (
+      button
+    ) : (
+      <span className="inline-flex">
         <ReasonTooltip reason={reason} reasonId={reasonId}>
           {button}
         </ReasonTooltip>
-      )}
+      </span>
+    );
+
+  return (
+    <div data-favorite-group={group.key} className="flex shrink-0 items-center">
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+        <ContextMenuContent
+          size="compact"
+          aria-label={truncateMenuLabel(`${group.modelLabel} options`)}
+        >
+          <ContextMenuItem
+            disabled={landing === null}
+            onSelect={() => {
+              if (landing !== null) onPick(landing.selection);
+            }}
+          >
+            <Icon name="Check" aria-hidden="true" />
+            {truncateMenuLabel(`Select ${group.modelLabel}`)}
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(group.modelLabel, {
+                successMessage: "Copied model name",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy model name
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
   );
 }
@@ -993,12 +1090,35 @@ function TrackPickSegment({
     </button>
   );
 
-  return reason === null ? (
-    button
-  ) : (
-    <ReasonTooltip reason={reason} reasonId={reasonId}>
-      {button}
-    </ReasonTooltip>
+  const content =
+    reason === null ? (
+      button
+    ) : (
+      <span className="inline-flex">
+        <ReasonTooltip reason={reason} reasonId={reasonId}>
+          {button}
+        </ReasonTooltip>
+      </span>
+    );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${pick.effortLabel} options`)}
+      >
+        <ContextMenuItem
+          disabled={reason !== null}
+          onSelect={() => {
+            if (reason === null) onPick(pick.selection);
+          }}
+        >
+          <Icon name="Check" aria-hidden="true" />
+          {truncateMenuLabel(`Select ${pick.effortLabel}`)}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -1035,11 +1155,30 @@ function KeepSegment({
     </button>
   );
 
-  return full ? (
-    <ReasonTooltip reason={FAVORITES_FULL_REASON} reasonId={reasonId}>
-      {button}
-    </ReasonTooltip>
+  const content = full ? (
+    <span className="inline-flex">
+      <ReasonTooltip reason={FAVORITES_FULL_REASON} reasonId={reasonId}>
+        {button}
+      </ReasonTooltip>
+    </span>
   ) : (
     button
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Favorite action options">
+        <ContextMenuItem
+          disabled={full}
+          onSelect={() => {
+            if (!full) onKeep(selection, { focused: false });
+          }}
+        >
+          <Icon name="Star" aria-hidden="true" />
+          Add to favorites
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

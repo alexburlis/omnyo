@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import { cn } from "@/lib/utils";
 
 export type SaveIndicator = "clean" | "dirty" | "saving" | "error";
@@ -28,41 +33,87 @@ export function FileToolbar({
   isFilesOpen,
   onToggleFiles,
 }: FileToolbarProps) {
+  const fileName = path.split("/").at(-1) ?? path;
+
+  const copyToolbarText = (text: string, label: string) => {
+    void experimental_copyToClipboard({ text }).then((ok) => {
+      if (ok) toast.success(`Copied ${label}`);
+      else toast.error(`Failed to copy ${label}`);
+    });
+  };
+
+  const toolbarItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Copy file path",
+      icon: "Copy",
+      onSelect: () => copyToolbarText(path, "file path"),
+    },
+    {
+      label: "Copy file name",
+      icon: "FileText",
+      onSelect: () => copyToolbarText(fileName, "file name"),
+    },
+    { kind: "separator" },
+    {
+      label: isRefreshing ? "Reloading file" : "Reload from disk",
+      icon: "RotateCcw",
+      disabled: isRefreshing,
+      onSelect: onRefresh,
+    },
+    {
+      label: indicator === "saving" ? "Saving…" : "Save",
+      icon: "Check",
+      disabled: saveDisabled || Boolean(saveConflict),
+      onSelect: onSave,
+    },
+    {
+      label: isFilesOpen ? "Hide files" : "Show in files",
+      icon: "Folder",
+      onSelect: onToggleFiles,
+    },
+  ];
+
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 bg-surface-raised px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <FileGlyph
-          path={path}
-          className="size-3.5 shrink-0 text-subtle-foreground"
-        />
-        <CopyablePath path={path} />
+    <ResourceContextMenu
+      label="File toolbar"
+      items={toolbarItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 bg-surface-raised px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <FileGlyph
+            path={path}
+            className="size-3.5 shrink-0 text-subtle-foreground"
+          />
+          <CopyablePath path={path} menuItems={toolbarItems} />
+          <ToolbarButton
+            label={isRefreshing ? "Reloading file" : "Reload from disk"}
+            onClick={onRefresh}
+            disabled={isRefreshing}
+          >
+            <RotateIcon className={cn(isRefreshing && "animate-spin")} />
+          </ToolbarButton>
+        </div>
+        <SaveDot indicator={indicator} />
         <ToolbarButton
-          label={isRefreshing ? "Reloading file" : "Reload from disk"}
-          onClick={onRefresh}
-          disabled={isRefreshing}
+          label={indicator === "saving" ? "Saving…" : "Save"}
+          onClick={onSave}
+          disabled={saveDisabled}
+          unavailableReason={
+            saveConflict ? "Resolve the file conflict below" : undefined
+          }
         >
-          <RotateIcon className={cn(isRefreshing && "animate-spin")} />
+          <SaveIcon />
+        </ToolbarButton>
+        <ToolbarButton
+          label={isFilesOpen ? "Hide files" : "Show in files"}
+          onClick={onToggleFiles}
+          pressed={isFilesOpen}
+        >
+          <TreeIcon />
         </ToolbarButton>
       </div>
-      <SaveDot indicator={indicator} />
-      <ToolbarButton
-        label={indicator === "saving" ? "Saving…" : "Save"}
-        onClick={onSave}
-        disabled={saveDisabled}
-        unavailableReason={
-          saveConflict ? "Resolve the file conflict below" : undefined
-        }
-      >
-        <SaveIcon />
-      </ToolbarButton>
-      <ToolbarButton
-        label={isFilesOpen ? "Hide files" : "Show in files"}
-        onClick={onToggleFiles}
-        pressed={isFilesOpen}
-      >
-        <TreeIcon />
-      </ToolbarButton>
-    </div>
+    </ResourceContextMenu>
   );
 }
 
@@ -98,7 +149,13 @@ function SaveDot({ indicator }: { indicator: SaveIndicator }) {
   );
 }
 
-function CopyablePath({ path }: { path: string }) {
+function CopyablePath({
+  path,
+  menuItems,
+}: {
+  path: string;
+  menuItems: readonly ResourceOverflowMenuItem[];
+}) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -125,20 +182,22 @@ function CopyablePath({ path }: { path: string }) {
   }, [path]);
 
   return (
-    <button
-      type="button"
-      onClick={copy}
-      title={copied ? "Copied" : "Copy file path"}
-      aria-label="Copy file path"
-      className={cn(
-        "min-w-0 cursor-pointer truncate rounded-sm text-left font-mono text-sm",
-        "font-medium leading-5 text-file-accent underline-offset-2",
-        "hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-      )}
-      style={{ direction: "rtl", textAlign: "left" }}
-    >
-      <bdi>{path}</bdi>
-    </button>
+    <ResourceContextMenu label="File path" items={menuItems}>
+      <button
+        type="button"
+        onClick={copy}
+        title={copied ? "Copied" : "Copy file path"}
+        aria-label="Copy file path"
+        className={cn(
+          "min-w-0 cursor-pointer truncate rounded-sm text-left font-mono text-sm",
+          "font-medium leading-5 text-file-accent underline-offset-2",
+          "hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        )}
+        style={{ direction: "rtl", textAlign: "left" }}
+      >
+        <bdi>{path}</bdi>
+      </button>
+    </ResourceContextMenu>
   );
 }
 

@@ -13,6 +13,10 @@ import {
 } from "@/components/ui/settings-section";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
+import {
   BUILT_IN_FILE_OPENER_PREFERENCE,
   buildFileOpenerRef,
   useFileOpenerPreference,
@@ -109,45 +113,55 @@ function ExtensionOpenerControl({
 
   if (selected === undefined) return null;
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = options.map((option) => ({
+    label: option.label,
+    icon: selected.key === option.key ? "Check" : undefined,
+    onSelect: () => onSelect(option.key),
+  }));
+
   return (
-    <SettingsWithControl label={`.${extension} files`}>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className={SETTINGS_DROPDOWN_TRIGGER_CLASS}
-            aria-label={`Default opener for .${extension} files`}
-          >
-            <span className="min-w-0 truncate">{selected.label}</span>
-            <Icon
-              name="ChevronDown"
-              className="size-3.5 text-muted-foreground"
-            />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className={SETTINGS_DROPDOWN_CONTENT_CLASS}
-        >
-          {options.map((option) => (
-            <DropdownMenuItem
-              key={option.key}
-              onSelect={() => onSelect(option.key)}
+    <ResourceContextMenu label={`.${extension} files`} items={contextMenuItems}>
+      <div>
+        <SettingsWithControl label={`.${extension} files`}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className={SETTINGS_DROPDOWN_TRIGGER_CLASS}
+                aria-label={`Default opener for .${extension} files`}
+              >
+                <span className="min-w-0 truncate">{selected.label}</span>
+                <Icon
+                  name="ChevronDown"
+                  className="size-3.5 text-muted-foreground"
+                />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className={SETTINGS_DROPDOWN_CONTENT_CLASS}
             >
-              <span className="min-w-0 truncate">{option.label}</span>
-              <Icon
-                name="Check"
-                className={cn(
-                  "ml-auto",
-                  selected.key !== option.key && "opacity-0",
-                  COARSE_POINTER_ICON_SIZE_CLASS,
-                )}
-              />
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SettingsWithControl>
+              {options.map((option) => (
+                <DropdownMenuItem
+                  key={option.key}
+                  onSelect={() => onSelect(option.key)}
+                >
+                  <span className="min-w-0 truncate">{option.label}</span>
+                  <Icon
+                    name="Check"
+                    className={cn(
+                      "ml-auto",
+                      selected.key !== option.key && "opacity-0",
+                      COARSE_POINTER_ICON_SIZE_CLASS,
+                    )}
+                  />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SettingsWithControl>
+      </div>
+    </ResourceContextMenu>
   );
 }

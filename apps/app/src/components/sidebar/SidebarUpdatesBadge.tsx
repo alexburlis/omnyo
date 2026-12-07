@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
@@ -29,6 +36,7 @@ import { useUpdateInventory } from "@/hooks/useUpdateInventory";
 import { useMachineAttention } from "@/hooks/useMachineAttention";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getProviderIconInfo } from "@/lib/provider-icon";
 import { getSettingsRoutePath } from "@/lib/route-paths";
 
@@ -111,6 +119,7 @@ export function SidebarUpdatesBadge({
   onNavigate,
   compact = false,
 }: SidebarUpdatesBadgeProps) {
+  const navigate = useNavigate();
   const inventory = useUpdateInventory();
   const providers = useSystemProviders().data;
   const [confirmingUpdateNow, setConfirmingUpdateNow] = useState(false);
@@ -256,66 +265,132 @@ export function SidebarUpdatesBadge({
     failure !== null ||
     (appUpdate?.blocked !== null && appUpdate?.blocked !== undefined);
 
+  const openUpdatesSettings = () => {
+    onNavigate?.();
+    void navigate(updatesRoutePath);
+  };
+
   if (compact) {
     return (
       <SidebarMenuItem className="flex min-w-0 items-center gap-1">
         {machineAttention.label !== null ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                to={getSettingsRoutePath("machines")}
-                onClick={() => {
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <span className="inline-flex">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={getSettingsRoutePath("machines")}
+                      onClick={() => {
+                        machineAttention.acknowledge();
+                        onNavigate?.();
+                      }}
+                      aria-label={machineAttention.label}
+                      data-testid="sidebar-machines-attention-badge"
+                      className={COMPACT_WARNING_CLASS}
+                    >
+                      <Icon name="AlertTriangle" className="size-3.5" />
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{machineAttention.label}</TooltipContent>
+                </Tooltip>
+              </span>
+            </ContextMenuTrigger>
+            <ContextMenuContent size="default" aria-label="Machine warning actions">
+              <ContextMenuItem
+                onSelect={() => {
                   machineAttention.acknowledge();
                   onNavigate?.();
+                  void navigate(getSettingsRoutePath("machines"));
                 }}
-                aria-label={machineAttention.label}
-                data-testid="sidebar-machines-attention-badge"
-                className={COMPACT_WARNING_CLASS}
               >
-                <Icon name="AlertTriangle" className="size-3.5" />
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="top">{machineAttention.label}</TooltipContent>
-          </Tooltip>
+                <Icon name="Laptop" aria-hidden />
+                Machines settings
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => machineAttention.acknowledge()}>
+                <Icon name="Check" aria-hidden />
+                Dismiss warning
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         ) : null}
         {hasAnyUpdate ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                to={updatesRoutePath}
-                onClick={onNavigate}
-                aria-label={unifiedTooltip}
-                data-testid="sidebar-updates-badge"
-                className={
-                  unifiedHasError && !unifiedIsUpdating
-                    ? COMPACT_WARNING_CLASS
-                    : COMPACT_CHIP_CLASS
-                }
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <span className="inline-flex">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={updatesRoutePath}
+                      onClick={onNavigate}
+                      aria-label={unifiedTooltip}
+                      data-testid="sidebar-updates-badge"
+                      className={
+                        unifiedHasError && !unifiedIsUpdating
+                          ? COMPACT_WARNING_CLASS
+                          : COMPACT_CHIP_CLASS
+                      }
+                    >
+                      {unifiedIsUpdating ? (
+                        <Icon
+                          name="Loading"
+                          className="size-3.5 animate-spin text-muted-foreground"
+                        />
+                      ) : unifiedHasError ? (
+                        <Icon name="AlertTriangle" className="size-3.5" />
+                      ) : (
+                        <UpdateChipContent
+                          compact
+                          icon={
+                            desktopUpdateReady &&
+                            !omnyoUpdateAvailable &&
+                            staleProviders.length === 0
+                              ? "ArrowReloadHorizontal"
+                              : "Download"
+                          }
+                          label="Updates"
+                        />
+                      )}
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
+                </Tooltip>
+              </span>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="default"
+              aria-label={truncateMenuLabel("Update actions")}
+            >
+              <ContextMenuItem onSelect={openUpdatesSettings}>
+                <Icon name="Download" aria-hidden />
+                Update details
+              </ContextMenuItem>
+              {desktopUpdateReady ? (
+                <ContextMenuItem
+                  onSelect={() => {
+                    const desktopApi = getOmnyoDesktopInfo();
+
+                    if (desktopApi !== null)
+                      relaunchIntoDesktopUpdate(desktopApi);
+                  }}
+                >
+                  <Icon name="ArrowReloadHorizontal" aria-hidden />
+                  Relaunch Desktop
+                </ContextMenuItem>
+              ) : null}
+              <ContextMenuItem
+                onSelect={() => {
+                  void copyToClipboardWithToast(unifiedTooltip, {
+                    successMessage: "Update summary copied",
+                    errorMessage: "Failed to copy update summary",
+                  });
+                }}
               >
-                {unifiedIsUpdating ? (
-                  <Icon
-                    name="Loading"
-                    className="size-3.5 animate-spin text-muted-foreground"
-                  />
-                ) : unifiedHasError ? (
-                  <Icon name="AlertTriangle" className="size-3.5" />
-                ) : (
-                  <UpdateChipContent
-                    compact
-                    icon={
-                      desktopUpdateReady &&
-                      !omnyoUpdateAvailable &&
-                      staleProviders.length === 0
-                        ? "ArrowReloadHorizontal"
-                        : "Download"
-                    }
-                    label="Updates"
-                  />
-                )}
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
-          </Tooltip>
+                <Icon name="Copy" aria-hidden />
+                Copy update summary
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         ) : null}
       </SidebarMenuItem>
     );
@@ -327,7 +402,9 @@ export function SidebarUpdatesBadge({
     (staleProviders.length > 0 ? 1 : 0);
 
   return (
-    <SidebarMenuItem className="flex min-w-0 items-center gap-1">
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <SidebarMenuItem className="flex min-w-0 items-center gap-1">
       {machineAttention.label !== null ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -563,6 +640,46 @@ export function SidebarUpdatesBadge({
           ) : null}
         </>
       )}
-    </SidebarMenuItem>
+        </SidebarMenuItem>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel("Updates actions")}
+      >
+        <ContextMenuItem onSelect={openUpdatesSettings}>
+          <Icon name="Download" aria-hidden />
+          Update details
+        </ContextMenuItem>
+        {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
+          <ContextMenuItem onSelect={() => setConfirmingUpdateNow(true)}>
+            <Icon name="Download" aria-hidden />
+            {failure === null ? "Update Server" : "Retry Server"}
+          </ContextMenuItem>
+        ) : null}
+        {desktopUpdateReady ? (
+          <ContextMenuItem
+            onSelect={() => {
+              const desktopApi = getOmnyoDesktopInfo();
+
+              if (desktopApi !== null) relaunchIntoDesktopUpdate(desktopApi);
+            }}
+          >
+            <Icon name="ArrowReloadHorizontal" aria-hidden />
+            Relaunch Desktop
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(unifiedTooltip, {
+              successMessage: "Update summary copied",
+              errorMessage: "Failed to copy update summary",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy update summary
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

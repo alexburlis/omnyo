@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   definePluginApp,
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   useRpc,
@@ -8,6 +9,7 @@ import {
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -16,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import { useResourceRouteLabel } from "@/components/ui/resource-route-label";
 import type { teamChatRpcContract } from "./contract";
 import {
@@ -1303,66 +1306,94 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 <div className="space-y-3">
                   {(activeChannel.bookmarks?.length ?? 0) > 0 ? (
                     <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                      {(activeChannel.bookmarks ?? []).map((bm) => (
-                        <div
-                          key={bm.id}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-medium text-foreground">
-                              {bm.emoji ? `${bm.emoji} ` : ""}
-                              {bm.title}
-                            </p>
-                            <p className="truncate text-caption text-muted-foreground">
-                              {bm.url}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            className="shrink-0 text-muted-foreground hover:text-destructive-text"
-                            onClick={() => {
-                              const channelId = activeChannel.id;
-                              const bookmarkId = bm.id;
-                              setChannelDetailsError(null);
+                      {(activeChannel.bookmarks ?? []).map((bm) => {
+                        const removeBookmark = () => {
+                          const channelId = activeChannel.id;
+                          const bookmarkId = bm.id;
+                          setChannelDetailsError(null);
 
-                              const tx = beginBootstrapOptimistic(
-                                rpc,
-                                (current) => ({
-                                  ...current,
-                                  channels: current.channels.map((ch) =>
-                                    ch.id === channelId
-                                      ? {
-                                          ...ch,
-                                          bookmarks: (
-                                            ch.bookmarks ?? []
-                                          ).filter((b) => b.id !== bookmarkId),
-                                        }
-                                      : ch,
-                                  ),
-                                }),
-                              );
+                          const tx = beginBootstrapOptimistic(rpc, (current) => ({
+                            ...current,
+                            channels: current.channels.map((ch) =>
+                              ch.id === channelId
+                                ? {
+                                    ...ch,
+                                    bookmarks: (ch.bookmarks ?? []).filter(
+                                      (b) => b.id !== bookmarkId,
+                                    ),
+                                  }
+                                : ch,
+                            ),
+                          }));
 
-                              void rpc
-                                .call("bookmarks.delete", { bookmarkId })
-                                .then(
-                                  () => {
-                                    tx.commit();
-                                  },
-                                  (err: unknown) => {
-                                    tx.rollback();
-                                    setChannelDetailsError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not remove bookmark",
-                                    );
-                                  },
+                          void rpc
+                            .call("bookmarks.delete", { bookmarkId })
+                            .then(
+                              () => {
+                                tx.commit();
+                              },
+                              (err: unknown) => {
+                                tx.rollback();
+                                setChannelDetailsError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Could not remove bookmark",
                                 );
-                            }}
+                              },
+                            );
+                        };
+
+                        return (
+                          <ResourceContextMenu
+                            key={bm.id}
+                            label={bm.title}
+                            shouldOpen={(event) =>
+                              isContainerContextMenuTarget(event.target)
+                            }
+                            items={[
+                              {
+                                label: "Copy URL",
+                                icon: "Copy",
+                                onSelect: () => {
+                                  void experimental_copyToClipboard({
+                                    text: bm.url,
+                                  });
+                                },
+                              },
+                              ...(!activeChannel.archivedAt
+                                ? [
+                                    { kind: "separator" as const },
+                                    {
+                                      label: "Remove bookmark",
+                                      icon: "Trash2" as const,
+                                      tone: "destructive" as const,
+                                      onSelect: removeBookmark,
+                                    },
+                                  ]
+                                : []),
+                            ]}
                           >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-medium text-foreground">
+                                  {bm.emoji ? `${bm.emoji} ` : ""}
+                                  {bm.title}
+                                </p>
+                                <p className="truncate text-caption text-muted-foreground">
+                                  {bm.url}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                className="shrink-0 text-muted-foreground hover:text-destructive-text"
+                                onClick={removeBookmark}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </ResourceContextMenu>
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="py-2 text-xs text-muted-foreground">
@@ -1630,10 +1661,51 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                   const author = profilesById.get(msg.authorUserId);
 
                   return (
-                    <div
+                    <ResourceContextMenu
                       key={msg.id}
-                      className="space-y-1.5 rounded-xl border border-border bg-card p-3 text-xs"
+                      label="Pinned message"
+                      shouldOpen={(event) =>
+                        isContainerContextMenuTarget(event.target)
+                      }
+                      items={[
+                        {
+                          label: "Jump to message",
+                          icon: "ArrowUpRight",
+                          onSelect: () => {
+                            setPinsOpen(false);
+                            jumpToMessage(
+                              msg.channelId,
+                              msg.id,
+                              msg.parentMessageId,
+                            );
+                          },
+                        },
+                        ...(msg.body
+                          ? [
+                              {
+                                label: "Copy message",
+                                icon: "Copy" as const,
+                                onSelect: () => {
+                                  void experimental_copyToClipboard({
+                                    text: msg.body,
+                                  });
+                                },
+                              },
+                            ]
+                          : []),
+                        ...(!activeChannel.archivedAt
+                          ? [
+                              { kind: "separator" as const },
+                              {
+                                label: "Unpin",
+                                icon: "PinOff" as const,
+                                onSelect: () => handleTogglePin(msg.id, false),
+                              },
+                            ]
+                          : []),
+                      ]}
                     >
+                      <div className="space-y-1.5 rounded-xl border border-border bg-card p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-foreground">
                           {author?.displayName ?? msg.authorUserId}
@@ -1676,7 +1748,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                           </Button>
                         ) : null}
                       </div>
-                    </div>
+                      </div>
+                    </ResourceContextMenu>
                   );
                 })
               )}

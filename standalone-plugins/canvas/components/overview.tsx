@@ -4,11 +4,13 @@ import { CanvasSidebarView, useCanvasGroups } from "./canvas-sidebar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_useSidebarThreads,
   experimental_useViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { Board } from "../contract";
 import type { Rect, Viewport } from "../lib/layout";
 import { bufferedWorldWindow } from "../lib/spatial";
@@ -225,38 +227,70 @@ function OwnerCanvasOverview() {
           data-overview={overview}
           style={{ left: offset.x, top: offset.y }}
         >
-          <button
-            type="button"
-            className="cnv-overview-group"
-            aria-label={`Zoom to ${name} canvas`}
-            style={rectStyle(translate(bounds, -offset.x, -offset.y))}
-            onClick={() => zoomTo(bounds, first && translate(first.rect, offset.x, offset.y))}
+          <ResourceContextMenu
+            label={name}
+            items={[
+              {
+                label: `Zoom to ${name}`,
+                icon: "Maximize2",
+                onSelect: () => zoomTo(bounds, first && translate(first.rect, offset.x, offset.y)),
+              },
+              {
+                label: "Copy project name",
+                icon: "Copy",
+                onSelect: () => void experimental_copyToClipboard({ text: name }),
+              },
+            ]}
           >
-            <span className="cnv-overview-group-title">{name}</span>
-          </button>
+            <button
+              type="button"
+              className="cnv-overview-group"
+              aria-label={`Zoom to ${name} canvas`}
+              style={rectStyle(translate(bounds, -offset.x, -offset.y))}
+              onClick={() => zoomTo(bounds, first && translate(first.rect, offset.x, offset.y))}
+            >
+              <span className="cnv-overview-group-title">{name}</span>
+            </button>
+          </ResourceContextMenu>
           {sections.map(({ section, board, rect, layout }) => {
             const worldRect = translate(rect, offset.x, offset.y);
 
             return (
               <div key={section.id} data-project-section-id={section.id}>
-                <section
-                  className="cnv-project-section cnv-overview-section"
-                  style={rectStyle({
-                    x: rect.x - 16,
-                    y: rect.y - overviewSectionHeaderHeight,
-                    width: rect.width + 32,
-                    height: rect.height + overviewSectionHeaderHeight + 16,
-                  })}
-                  aria-label={section.title}
+                <ResourceContextMenu
+                  label={section.title}
+                  items={[
+                    {
+                      label: "Zoom to section",
+                      icon: "Maximize2",
+                      onSelect: () => zoomTo(worldRect),
+                    },
+                    {
+                      label: "Copy section title",
+                      icon: "Copy",
+                      onSelect: () => void experimental_copyToClipboard({ text: section.title }),
+                    },
+                  ]}
                 >
-                  <button
-                    type="button"
-                    className="cnv-overview-section-title"
-                    onClick={() => zoomTo(worldRect)}
+                  <section
+                    className="cnv-project-section cnv-overview-section"
+                    style={rectStyle({
+                      x: rect.x - 16,
+                      y: rect.y - overviewSectionHeaderHeight,
+                      width: rect.width + 32,
+                      height: rect.height + overviewSectionHeaderHeight + 16,
+                    })}
+                    aria-label={section.title}
                   >
-                    {section.title}
-                  </button>
-                </section>
+                    <button
+                      type="button"
+                      className="cnv-overview-section-title"
+                      onClick={() => zoomTo(worldRect)}
+                    >
+                      {section.title}
+                    </button>
+                  </section>
+                </ResourceContextMenu>
                 {showContent && board ? (
                   <div inert={overview}>
                     <ProjectSectionLayer
@@ -298,28 +332,60 @@ function OwnerCanvasOverview() {
             );
           })}
           {chats.map(({ id, label, rect }) => (
-            <button
+            <ResourceContextMenu
               key={id}
-              type="button"
-              className="cnv-overview-item"
-              style={rectStyle(rect)}
-              onClick={() => navigate.toThread(id)}
+              label={label}
+              items={[
+                {
+                  label: "Open chat",
+                  icon: "ArrowUpRight",
+                  onSelect: () => navigate.toThread(id),
+                },
+                {
+                  label: "Copy chat title",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: label }),
+                },
+              ]}
             >
-              <Icon name="MessageCircle" className="cnv-project-icon" aria-hidden />
-              <span>{label}</span>
-            </button>
+              <button
+                type="button"
+                className="cnv-overview-item"
+                style={rectStyle(rect)}
+                onClick={() => navigate.toThread(id)}
+              >
+                <Icon name="MessageCircle" className="cnv-project-icon" aria-hidden />
+                <span>{label}</span>
+              </button>
+            </ResourceContextMenu>
           ))}
           {views.map(({ id, title, rect }) => (
-            <button
+            <ResourceContextMenu
               key={id}
-              type="button"
-              className="cnv-overview-item"
-              style={rectStyle(rect)}
-              onClick={() => zoomTo(translate(rect, offset.x, offset.y))}
+              label={title}
+              items={[
+                {
+                  label: "Zoom to view",
+                  icon: "Maximize2",
+                  onSelect: () => zoomTo(translate(rect, offset.x, offset.y)),
+                },
+                {
+                  label: "Copy view title",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: title }),
+                },
+              ]}
             >
-              <Icon name="Pin" className="cnv-project-icon" aria-hidden />
-              <span>{title}</span>
-            </button>
+              <button
+                type="button"
+                className="cnv-overview-item"
+                style={rectStyle(rect)}
+                onClick={() => zoomTo(translate(rect, offset.x, offset.y))}
+              >
+                <Icon name="Pin" className="cnv-project-icon" aria-hidden />
+                <span>{title}</span>
+              </button>
+            </ResourceContextMenu>
           ))}
         </div>
       );

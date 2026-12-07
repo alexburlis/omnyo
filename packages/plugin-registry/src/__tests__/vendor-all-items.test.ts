@@ -61,7 +61,10 @@ describe("plugin component registry", () => {
         await readFile(path.join(registryDir, fileName), "utf8"),
       ) as RegistryItem;
 
-      if (item.name === "native-presentation-context")
+      if (
+        item.name === "native-presentation-context" ||
+        item.name === "native-context-menu"
+      )
         expect(item.dependencies ?? []).not.toContain("@omnyo/shared-ui");
 
       itemNames.push(item.name);
@@ -147,6 +150,7 @@ describe("plugin component registry", () => {
       "radixAlertDialog",
       "vaul",
       "nativePresentation",
+      "nativeContextMenu",
     ]) {
       expect(js).toContain(`.${slot}`);
     }

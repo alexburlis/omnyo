@@ -10,6 +10,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
+import {
+  MENU_CONTENT_SIZE_CLASSES,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  MENU_LABEL_BASE_CLASS,
+  MENU_SEPARATOR_BASE_CLASS,
+  MENU_SHORTCUT_BASE_CLASS,
+} from "@omnyo/shared-ui/menu-styles";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -23,7 +31,6 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRef } from "react";
 import type { SplitSide } from "@/lib/split-layout";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { usePaneContext } from "./PaneContext";
 
 const ARRANGEMENT_ACTIONS: ReadonlyArray<{
@@ -37,8 +44,9 @@ const ARRANGEMENT_ACTIONS: ReadonlyArray<{
 ];
 
 const MENU_ITEM_CLASS = cn(
-  "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-foreground outline-none hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-  LIST_HOVER_TRANSITION,
+  MENU_ITEM_BASE_CLASS,
+  MENU_ITEM_NEUTRAL_STATE_CLASS,
+  "w-full text-left hover:bg-(--system-accent) hover:text-(--system-accent-foreground) focus-visible:bg-(--system-accent) focus-visible:text-(--system-accent-foreground)",
 );
 
 const ARRANGEMENT_REGION_CLASS: Record<SplitSide, string> = {
@@ -193,7 +201,7 @@ export function PaneArrangementButton({
         side="bottom"
         align="end"
         sideOffset={6}
-        className="w-52 space-y-1 rounded-lg p-1.5"
+        className={cn(MENU_CONTENT_SIZE_CLASSES.wide, "space-y-1 p-[5px]")}
         {...contentHoverProps}
       >
         <button
@@ -208,15 +216,14 @@ export function PaneArrangementButton({
           <Icon name="Maximize2" />
           <span className="flex-1">{label}</span>
           {shortcut ? (
-            <span className="text-subtle-foreground">{shortcut.label}</span>
+            <span className={MENU_SHORTCUT_BASE_CLASS}>{shortcut.label}</span>
           ) : null}
         </button>
         {onMoveToSide ? (
-          <div className="border-t border-border-hairline pt-1.5">
-            <div className="px-2 pb-0.5 text-2xs font-medium text-subtle-foreground">
-              Move
-            </div>
-            <div className="grid grid-cols-4 gap-1" aria-label="Move pane">
+          <div>
+            <div role="separator" className={MENU_SEPARATOR_BASE_CLASS} />
+            <div className={MENU_LABEL_BASE_CLASS}>Move</div>
+            <div className="grid grid-cols-4 gap-1 px-1 pb-0.5" aria-label="Move pane">
               {ARRANGEMENT_ACTIONS.map((action) => (
                 <Tooltip key={action.side}>
                   <TooltipTrigger asChild>

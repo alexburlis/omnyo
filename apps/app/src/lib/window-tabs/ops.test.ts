@@ -4,7 +4,9 @@ import {
   adjacentTabId,
   closeOtherTabs,
   closeTab,
+  closeTabsToRight,
   createInitialState,
+  duplicateTab,
   MAX_WINDOW_TABS,
   openTab,
   reconcileOnBoot,
@@ -110,6 +112,35 @@ describe("window tab operations", () => {
 
     expect(tabIds(next)).toEqual(["tab-3"]);
     expect(next.activeTabId).toBe("tab-3");
+  });
+
+  it("closes tabs to the right and preserves an active left tab", () => {
+    const state = stateWithTabs(4, 0);
+    const next = closeTabsToRight(state, "tab-2");
+
+    expect(tabIds(next)).toEqual(["tab-1", "tab-2"]);
+    expect(next.activeTabId).toBe("tab-1");
+    expect(closeTabsToRight(state, "tab-4")).toBe(state);
+  });
+
+  it("activates the clicked tab when closing active tabs to the right", () => {
+    const next = closeTabsToRight(stateWithTabs(4, 3), "tab-2");
+
+    expect(tabIds(next)).toEqual(["tab-1", "tab-2"]);
+    expect(next.activeTabId).toBe("tab-2");
+  });
+
+  it("duplicates a tab right after itself within the tab limit", () => {
+    const next = duplicateTab(stateWithTabs(3, 0), "tab-2");
+
+    expect(next.tabs).toHaveLength(4);
+    expect(next.tabs[2]).toMatchObject({ url: "/place-2", title: "Place 2" });
+    expect(next.tabs[2]?.id).not.toBe("tab-2");
+    expect(next.activeTabId).toBe(next.tabs[2]?.id);
+
+    const full = stateWithTabs(MAX_WINDOW_TABS);
+
+    expect(duplicateTab(full, "tab-1")).toBe(full);
   });
 
   it("activates only known tabs", () => {

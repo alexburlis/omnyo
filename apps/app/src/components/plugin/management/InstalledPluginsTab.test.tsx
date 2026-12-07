@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -29,16 +30,18 @@ function renderRow(
   const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
 
   return render(
-    <MemoryRouter>
-      <QueryClientWrapper>
-        <InstalledPluginRow
-          plugin={item}
-          catalogEntry={catalogEntry}
-          onUpdateClick={vi.fn()}
-          onOpenPlugin={vi.fn()}
-        />
-      </QueryClientWrapper>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter>
+        <QueryClientWrapper>
+          <InstalledPluginRow
+            plugin={item}
+            catalogEntry={catalogEntry}
+            onUpdateClick={vi.fn()}
+            onOpenPlugin={vi.fn()}
+          />
+        </QueryClientWrapper>
+      </MemoryRouter>
+    </TooltipProvider>,
   );
 }
 

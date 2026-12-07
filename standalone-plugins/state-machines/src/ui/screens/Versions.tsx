@@ -1,3 +1,5 @@
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -76,39 +78,81 @@ export function VersionList({ machineId }: { machineId: string }) {
             </thead>
             <tbody>
               {sorted.map((version, index) => (
-                <tr key={version.versionId} className="stm-table-row">
-                  <td className="stm-table-primary">
-                    <button
-                      type="button"
-                      className="stm-row-link stm-row-link--inline"
-                      onClick={() =>
+                <ResourceContextMenu
+                  key={version.versionId}
+                  label={`v${version.number}`}
+                  items={[
+                    {
+                      label: "Open version",
+                      icon: "ArrowUpRight",
+                      onSelect: () =>
                         go({
                           screen: "version",
                           machineId,
                           versionId: version.versionId,
                           compareWith: null,
                           selection: null,
-                        })
-                      }
-                    >
-                      <span className="stm-row-title">v{version.number}</span>
-                      {index === 0 ? <Chip tone="success">Latest</Chip> : null}
-                    </button>
-                  </td>
-                  <td className="text-muted-foreground">
-                    <TimeAgo at={version.publishedAt} now={now} />
-                  </td>
-                  <td className="stm-hide-compact">
-                    {version.note.length > 0 ? (
-                      <span className="stm-row-sub" title={version.note}>
-                        {version.note}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td className="stm-table-end tabular-nums">{version.instanceCount}</td>
-                </tr>
+                        }),
+                    },
+                    { kind: "separator" },
+                    {
+                      label: "Copy version number",
+                      icon: "Copy",
+                      onSelect: () =>
+                        void experimental_copyToClipboard({ text: `v${version.number}` }),
+                    },
+                    {
+                      label: "Copy version ID",
+                      icon: "Copy",
+                      onSelect: () =>
+                        void experimental_copyToClipboard({ text: version.versionId }),
+                    },
+                    ...(version.note.length > 0
+                      ? [
+                          {
+                            label: "Copy note",
+                            icon: "FileText" as const,
+                            onSelect: () =>
+                              void experimental_copyToClipboard({ text: version.note }),
+                          },
+                        ]
+                      : []),
+                  ]}
+                >
+                  <tr className="stm-table-row">
+                    <td className="stm-table-primary">
+                      <button
+                        type="button"
+                        className="stm-row-link stm-row-link--inline"
+                        onClick={() =>
+                          go({
+                            screen: "version",
+                            machineId,
+                            versionId: version.versionId,
+                            compareWith: null,
+                            selection: null,
+                          })
+                        }
+                      >
+                        <span className="stm-row-title">v{version.number}</span>
+                        {index === 0 ? <Chip tone="success">Latest</Chip> : null}
+                      </button>
+                    </td>
+                    <td className="text-muted-foreground">
+                      <TimeAgo at={version.publishedAt} now={now} />
+                    </td>
+                    <td className="stm-hide-compact">
+                      {version.note.length > 0 ? (
+                        <span className="stm-row-sub" title={version.note}>
+                          {version.note}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="stm-table-end tabular-nums">{version.instanceCount}</td>
+                  </tr>
+                </ResourceContextMenu>
               ))}
             </tbody>
           </table>

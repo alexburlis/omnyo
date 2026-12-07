@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import {
   definePluginApp,
+  experimental_copyToClipboard,
   experimental_useAppNavigate,
   useRealtime,
   useRealtimeConnectionState,
@@ -15,6 +16,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { rpcContract, RecordItem } from "./server";
 import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +24,7 @@ import {
   DialogDescription,
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 
 type Status = "open" | "snoozed" | "done" | "dismissed" | "all";
 type Edit = {
@@ -222,6 +225,7 @@ export function useResource<T>(fetcher: () => Promise<T>) {
   };
 }
 function useOverview() {
+  const nav = experimental_useAppNavigate();
   const rpc = useRpc<typeof rpcContract>();
   return useResource(useCallback(() => rpc.call("overview"), [rpc]));
 }
@@ -521,6 +525,7 @@ function RecordRow({
   refresh: () => Promise<void>;
   onNavigate?: () => void;
 }) {
+  const nav = experimental_useAppNavigate();
   const rpc = useRpc<typeof rpcContract>();
   const [mutation, dispatchMutation] = useReducer(transitionRowMutation, {
     tag: "idle",
@@ -584,14 +589,99 @@ function RecordRow({
   const overdue = !!item.dueAt && new Date(item.dueAt) < new Date();
   const sleeping =
     !!item.snoozedUntil && new Date(item.snoozedUntil) > new Date();
+  const firstLiveSource = item.sources.find((s) => !s.deleted);
+
   return (
-    <article
-      className={isAction ? "wd-row wd-card" : "wd-row wd-entry"}
-      data-priority={isAction ? priority : undefined}
-      data-outcome={isAction ? undefined : item.outcome}
-      data-important={!isAction && item.important ? "true" : undefined}
-      data-resolved={isAction && item.status !== "open" ? "true" : undefined}
+    <ResourceContextMenu
+      label={item.summary}
+      items={[
+        ...(isAction && item.status === "open" && item.approval && !item.decision
+          ? [
+              {
+                label: "Approve",
+                icon: "Check" as const,
+                disabled: pending,
+                onSelect: () => void decide("approved"),
+              },
+              {
+                label: "Decline",
+                icon: "X" as const,
+                tone: "destructive" as const,
+                disabled: pending,
+                onSelect: () => void decide("declined"),
+              },
+            ]
+          : isAction && item.status === "open" && !item.approval
+            ? [
+                {
+                  label: "Mark done",
+                  icon: "Check" as const,
+                  disabled: pending,
+                  onSelect: () => void change({ id: item.id, operation: "done" }),
+                },
+                {
+                  label: "Dismiss",
+                  icon: "CircleX" as const,
+                  disabled: pending,
+                  onSelect: () =>
+                    void change({ id: item.id, operation: "dismiss" }),
+                },
+              ]
+            : isAction && !item.decision
+              ? [
+                  {
+                    label: "Reopen",
+                    icon: "RotateCcw" as const,
+                    disabled: pending,
+                    onSelect: () =>
+                      void change({ id: item.id, operation: "reopen" }),
+                  },
+                ]
+              : []),
+        ...(!isAction && item.important && !item.seenAt
+          ? [
+              {
+                label: "Mark seen",
+                icon: "Check" as const,
+                disabled: pending,
+                onSelect: () => void change({ id: item.id, operation: "seen" }),
+              },
+            ]
+          : []),
+        ...(firstLiveSource
+          ? [
+              {
+                label: "Open source chat",
+                icon: "MessageSquare" as const,
+                onSelect: () => {
+                  onNavigate?.();
+                  nav.toThread(firstLiveSource.threadId);
+                },
+              },
+            ]
+          : []),
+        { kind: "separator" },
+        {
+          label: "Copy summary",
+          icon: "Copy",
+          onSelect: () =>
+            void experimental_copyToClipboard({ text: item.summary }),
+        },
+        {
+          label: "Copy ID",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: item.id }),
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
     >
+      <article
+        className={isAction ? "wd-row wd-card" : "wd-row wd-entry"}
+        data-priority={isAction ? priority : undefined}
+        data-outcome={isAction ? undefined : item.outcome}
+        data-important={!isAction && item.important ? "true" : undefined}
+        data-resolved={isAction && item.status !== "open" ? "true" : undefined}
+      >
       {!isAction && (
         <div className="wd-tick">
           <span className="wd-dot" aria-hidden="true" />
@@ -822,7 +912,8 @@ function RecordRow({
           <Icon name="Check" className="size-3.5" />
         </button>
       )}
-    </article>
+      </article>
+    </ResourceContextMenu>
   );
 }
 
@@ -845,6 +936,7 @@ type RecordsProps =
     };
 
 function Records(props: RecordsProps) {
+  const nav = experimental_useAppNavigate();
   const rpc = useRpc<typeof rpcContract>();
   const search = props.search ?? "";
   const status = props.kind === "action" ? (props.status ?? "open") : "open";

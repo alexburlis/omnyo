@@ -2,6 +2,7 @@ import { useState } from "react";
 import { z } from "zod";
 import {
   experimental_Icon as Icon,
+  experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_usePluginId,
   experimental_useSidebarThreads,
   experimental_useAppNavigate,
@@ -218,81 +219,93 @@ export function GlancePage() {
 
                       return (
                         <li key={card.threadId}>
-                          <a
-                            href={thread.href}
-                            data-glance-thread={card.threadId}
-                            className={cn(
-                              "block min-w-0 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors duration-(--motion-duration-fast) hover:border-input hover:bg-state-hover",
-                              FOCUS_RING_CLASS,
-                            )}
-                            onClick={(event) => {
-                              if (
-                                event.button !== 0 ||
-                                event.metaKey ||
-                                event.ctrlKey ||
-                                event.shiftKey ||
-                                event.altKey
-                              )
-                                return;
-                              event.preventDefault();
-                              navigate.toThread(card.threadId);
+                          <ThreadActionsContextMenu
+                            thread={{
+                              ...thread,
+                              shelvedAt: thread.experimental_shelvedAt,
+                              environment: thread.environment?.id
+                                ? { id: thread.environment.id, path: thread.environment.path }
+                                : null,
                             }}
                           >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                                {presentation.status === "done" && card.sidebarSummary !== null
-                                  ? card.sidebarSummary
-                                  : presentation.headline}
-                              </span>
-                              {ready ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 text-xs font-medium text-success-foreground">
-                                  <Icon name="Archive" className="size-3" aria-hidden="true" />
-                                  {readyLabel}
-                                </span>
-                              ) : (
-                                <PhaseLane phase={card.phase} status={presentation.status} />
+                            <a
+                              href={thread.href}
+                              data-glance-thread={card.threadId}
+                              className={cn(
+                                "block min-w-0 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors duration-(--motion-duration-fast) hover:border-input hover:bg-state-hover",
+                                FOCUS_RING_CLASS,
                               )}
-                              {card.unseen ? (
-                                <span
-                                  role="img"
-                                  className="size-2 shrink-0 rounded-full bg-timeline-accent"
-                                  aria-label="Changed since you last looked"
-                                  title="Changed since you last looked"
-                                />
-                              ) : null}
-                            </div>
-                            <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                              <span className="min-w-0 flex-1 truncate">{thread.displayTitle}</span>
-                              {card.stale ? (
-                                <span className="text-warning-text">Chat moved on</span>
-                              ) : null}
-                              <time dateTime={new Date(card.updatedAt).toISOString()}>
-                                {relativeTime(card.updatedAt)}
-                              </time>
-                            </div>
-                            {zoom === "lines" ? null : (
-                              <div className="mt-2.5 border-t border-border pt-2.5">
-                                <SummaryRows
-                                  goal={card.goal}
-                                  goalThreadId={null}
-                                  headline={presentation.headline}
-                                  next={nextLines(presentation, readiness)}
-                                />
-                                {presentation.lastReported === null ? null : (
-                                  <section
-                                    aria-label="Last reported"
-                                    className="mt-2 text-xs text-muted-foreground"
-                                  >
-                                    <h3>Last reported</h3>
-                                    <p>{presentation.lastReported.headline}</p>
-                                    {presentation.lastReported.next === null ? null : (
-                                      <p>{presentation.lastReported.next}</p>
-                                    )}
-                                  </section>
+                              onClick={(event) => {
+                                if (
+                                  event.button !== 0 ||
+                                  event.metaKey ||
+                                  event.ctrlKey ||
+                                  event.shiftKey ||
+                                  event.altKey
+                                )
+                                  return;
+                                event.preventDefault();
+                                navigate.toThread(card.threadId);
+                              }}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                                  {presentation.status === "done" && card.sidebarSummary !== null
+                                    ? card.sidebarSummary
+                                    : presentation.headline}
+                                </span>
+                                {ready ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 text-xs font-medium text-success-foreground">
+                                    <Icon name="Archive" className="size-3" aria-hidden="true" />
+                                    {readyLabel}
+                                  </span>
+                                ) : (
+                                  <PhaseLane phase={card.phase} status={presentation.status} />
                                 )}
+                                {card.unseen ? (
+                                  <span
+                                    role="img"
+                                    className="size-2 shrink-0 rounded-full bg-timeline-accent"
+                                    aria-label="Changed since you last looked"
+                                    title="Changed since you last looked"
+                                  />
+                                ) : null}
                               </div>
-                            )}
-                          </a>
+                              <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                                <span className="min-w-0 flex-1 truncate">
+                                  {thread.displayTitle}
+                                </span>
+                                {card.stale ? (
+                                  <span className="text-warning-text">Chat moved on</span>
+                                ) : null}
+                                <time dateTime={new Date(card.updatedAt).toISOString()}>
+                                  {relativeTime(card.updatedAt)}
+                                </time>
+                              </div>
+                              {zoom === "lines" ? null : (
+                                <div className="mt-2.5 border-t border-border pt-2.5">
+                                  <SummaryRows
+                                    goal={card.goal}
+                                    goalThreadId={null}
+                                    headline={presentation.headline}
+                                    next={nextLines(presentation, readiness)}
+                                  />
+                                  {presentation.lastReported === null ? null : (
+                                    <section
+                                      aria-label="Last reported"
+                                      className="mt-2 text-xs text-muted-foreground"
+                                    >
+                                      <h3>Last reported</h3>
+                                      <p>{presentation.lastReported.headline}</p>
+                                      {presentation.lastReported.next === null ? null : (
+                                        <p>{presentation.lastReported.next}</p>
+                                      )}
+                                    </section>
+                                  )}
+                                </div>
+                              )}
+                            </a>
+                          </ThreadActionsContextMenu>
                           {zoom === "cards" && card.visuals.length > 0 ? (
                             <div
                               className="grid gap-3 border-x border-b border-border px-3 py-2 sm:grid-cols-2"

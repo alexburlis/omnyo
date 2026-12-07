@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import * as menu from "../../../../../packages/shared-ui/src/components/ui/menu-styles";
+import * as menu from "@omnyo/shared-ui/menu-styles";
 import { buttonVariants } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -9,6 +9,17 @@ it("uses native menu pitch, padding, separators, captions and accent highlights"
   expect(menu.MENU_CONTENT_BASE_CLASS).toContain(
     "[backdrop-filter:var(--material-raised-filter)]",
   );
+  expect(menu.MENU_CONTENT_SIZE_CLASSES).toEqual({
+    auto: "",
+    compact: "min-w-40",
+    default: "min-w-44",
+    wide: "min-w-52",
+  });
+  expect(menu.MENU_CONTENT_SCROLLABLE_CLASS).toContain("overflow-y-auto");
+  expect(menu.MENU_LABEL_TRUNCATE_CLASS).toContain("truncate");
+  expect(menu.MENU_HINT_LABEL_CLASS).toContain("text-muted-foreground");
+  expect(menu.truncateMenuLabel("  Hello   world  ")).toBe("Hello world");
+  expect(menu.truncateMenuLabel("a".repeat(120), 10)).toBe(`${"a".repeat(9)}…`);
 
   for (const classes of [
     menu.MENU_ITEM_BASE_CLASS,

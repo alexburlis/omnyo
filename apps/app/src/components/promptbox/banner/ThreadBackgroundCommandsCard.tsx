@@ -9,7 +9,16 @@ import {
   PromptStackCard,
 } from "@/components/promptbox/banner/PromptStackCard";
 import { LiveDurationText } from "@/components/thread/timeline/LiveDurationText";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   activityIconClass,
@@ -281,20 +290,39 @@ function BackgroundCommandsCard({
             )}
           </button>
         ) : (
-          <div
-            className={activityRowClass(
-              "active",
-              "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3 py-1.5 text-xs text-foreground",
-            )}
-            aria-label={backgroundActivityAriaLabel(primary)}
-          >
-            <Icon
-              name={primaryDisplay.icon}
-              className={activityIconClass("active", "size-3.5 shrink-0")}
-              aria-hidden="true"
-            />
-            <BackgroundActivitySummary row={primary} showDuration />
-          </div>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <div
+                className={activityRowClass(
+                  "active",
+                  "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3 py-1.5 text-xs text-foreground",
+                )}
+                aria-label={backgroundActivityAriaLabel(primary)}
+              >
+                <Icon
+                  name={primaryDisplay.icon}
+                  className={activityIconClass("active", "size-3.5 shrink-0")}
+                  aria-hidden="true"
+                />
+                <BackgroundActivitySummary row={primary} showDuration />
+              </div>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="compact"
+              aria-label={truncateMenuLabel(primaryDisplay.label)}
+            >
+              <ContextMenuItem
+                onSelect={() => {
+                  void copyToClipboardWithToast(primary.description, {
+                    successMessage: "Copied description",
+                  });
+                }}
+              >
+                <Icon name="Copy" aria-hidden="true" />
+                Copy description
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         )}
       </div>
       {canExpand ? (
@@ -319,45 +347,82 @@ function BackgroundCommandsCard({
               );
 
               return (
-                <div
-                  key={row.id}
-                  className={cn(
-                    "flex min-h-6 min-w-0 gap-2 px-3 py-0.5 text-xs",
-                    useCompactSummary ? "items-start" : "items-center",
-                    stagger.className,
-                  )}
-                  style={stagger.style}
-                >
-                  <span className="flex h-[1lh] shrink-0 items-center">
-                    <Icon
-                      name={display.icon}
-                      className="size-3.5 text-subtle-foreground"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 text-foreground",
-                      useCompactSummary ? "line-clamp-2 break-all" : "truncate",
-                    )}
-                    title={row.description}
+                <ContextMenu key={row.id}>
+                  <ContextMenuTrigger
+                    asChild
+                    shouldOpen={(event) =>
+                      isContainerContextMenuTarget(event.target, "button, a")
+                    }
                   >
-                    {row.description}
-                  </span>
-                  {model ? (
-                    <span
-                      className="shrink-0 whitespace-nowrap font-mono text-2xs text-subtle-foreground"
-                      title={`Model: ${model}`}
+                    <div
+                      className={cn(
+                        "flex min-h-6 min-w-0 gap-2 px-3 py-0.5 text-xs",
+                        useCompactSummary ? "items-start" : "items-center",
+                        stagger.className,
+                      )}
+                      style={stagger.style}
                     >
-                      {model}
-                    </span>
-                  ) : null}
-                  <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
-                    {isExpanded ? (
-                      <LiveDurationText startedAt={row.startedAt} />
+                      <span className="flex h-[1lh] shrink-0 items-center">
+                        <Icon
+                          name={display.icon}
+                          className="size-3.5 text-subtle-foreground"
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 text-foreground",
+                          useCompactSummary
+                            ? "line-clamp-2 break-all"
+                            : "truncate",
+                        )}
+                        title={row.description}
+                      >
+                        {row.description}
+                      </span>
+                      {model ? (
+                        <span
+                          className="shrink-0 whitespace-nowrap font-mono text-2xs text-subtle-foreground"
+                          title={`Model: ${model}`}
+                        >
+                          {model}
+                        </span>
+                      ) : null}
+                      <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
+                        {isExpanded ? (
+                          <LiveDurationText startedAt={row.startedAt} />
+                        ) : null}
+                      </span>
+                    </div>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent
+                    size="compact"
+                    aria-label={truncateMenuLabel(display.label)}
+                  >
+                    <ContextMenuItem
+                      onSelect={() => {
+                        void copyToClipboardWithToast(row.description, {
+                          successMessage: "Copied description",
+                        });
+                      }}
+                    >
+                      <Icon name="Copy" aria-hidden="true" />
+                      Copy description
+                    </ContextMenuItem>
+                    {model ? (
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void copyToClipboardWithToast(model, {
+                            successMessage: "Copied model",
+                          });
+                        }}
+                      >
+                        <Icon name="Copy" aria-hidden="true" />
+                        Copy model
+                      </ContextMenuItem>
                     ) : null}
-                  </span>
-                </div>
+                  </ContextMenuContent>
+                </ContextMenu>
               );
             })}
           </div>

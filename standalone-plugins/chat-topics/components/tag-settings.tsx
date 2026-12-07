@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_Icon as Icon,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { rpcContract } from "../lib/contract.ts";
 import { MAX_TAGS, type Tag, type TagPatch } from "../lib/tags.ts";
 import { useTagList } from "../lib/use-tags.ts";
@@ -114,57 +120,97 @@ function TagRow({ tag, index, count, busy, onUpdate, onMove, onRemove }: TagRowP
   };
 
   return (
-    <li
-      className="grid grid-cols-[72px_minmax(80px,1fr)_minmax(120px,2fr)_9ch_auto] items-center gap-1.5"
-      data-tag={tag.id}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) commit();
-      }}
+    <ResourceContextMenu
+      label={tag.label}
+      items={[
+        ...(index > 0
+          ? [
+              {
+                label: "Move up",
+                icon: "ArrowUp" as const,
+                disabled: busy,
+                onSelect: () => onMove(tag.id, index - 1),
+              },
+            ]
+          : []),
+        ...(index < count - 1
+          ? [
+              {
+                label: "Move down",
+                icon: "ArrowDown" as const,
+                disabled: busy,
+                onSelect: () => onMove(tag.id, index + 1),
+              },
+            ]
+          : []),
+        {
+          label: "Copy tag ID",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: tag.id }),
+        },
+        { kind: "separator" },
+        {
+          label: "Delete",
+          icon: "Trash2",
+          tone: "destructive",
+          disabled: busy,
+          onSelect: () => onRemove(tag.id),
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
     >
-      <TagFields
-        draft={draft}
-        name={tag.label}
-        disabled={busy}
-        onChange={setDraft}
-        onCommit={commit}
-      />
-      <code
-        className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap text-muted-foreground"
-        title="Id for the CLI and the agent"
+      <li
+        className="grid grid-cols-[72px_minmax(80px,1fr)_minmax(120px,2fr)_9ch_auto] items-center gap-1.5"
+        data-tag={tag.id}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) commit();
+        }}
       >
-        {tag.id}
-      </code>
-      <span className="inline-flex gap-0.5">
-        <button
-          type="button"
-          className="ct-tags-button"
-          aria-label={`Move ${tag.label} up`}
-          disabled={busy || index === 0}
-          onClick={() => onMove(tag.id, index - 1)}
-        >
-          <Icon name="ArrowUp" aria-hidden className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          className="ct-tags-button"
-          aria-label={`Move ${tag.label} down`}
-          disabled={busy || index === count - 1}
-          onClick={() => onMove(tag.id, index + 1)}
-        >
-          <Icon name="ArrowDown" aria-hidden className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          className="ct-tags-button"
-          aria-label={`Delete ${tag.label}`}
-          title="Delete. Its chats become untagged."
+        <TagFields
+          draft={draft}
+          name={tag.label}
           disabled={busy}
-          onClick={() => onRemove(tag.id)}
+          onChange={setDraft}
+          onCommit={commit}
+        />
+        <code
+          className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap text-muted-foreground"
+          title="Id for the CLI and the agent"
         >
-          <Icon name="Trash2" aria-hidden className="size-3.5" />
-        </button>
-      </span>
-    </li>
+          {tag.id}
+        </code>
+        <span className="inline-flex gap-0.5">
+          <button
+            type="button"
+            className="ct-tags-button"
+            aria-label={`Move ${tag.label} up`}
+            disabled={busy || index === 0}
+            onClick={() => onMove(tag.id, index - 1)}
+          >
+            <Icon name="ArrowUp" aria-hidden className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className="ct-tags-button"
+            aria-label={`Move ${tag.label} down`}
+            disabled={busy || index === count - 1}
+            onClick={() => onMove(tag.id, index + 1)}
+          >
+            <Icon name="ArrowDown" aria-hidden className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className="ct-tags-button"
+            aria-label={`Delete ${tag.label}`}
+            title="Delete. Its chats become untagged."
+            disabled={busy}
+            onClick={() => onRemove(tag.id)}
+          >
+            <Icon name="Trash2" aria-hidden className="size-3.5" />
+          </button>
+        </span>
+      </li>
+    </ResourceContextMenu>
   );
 }
 

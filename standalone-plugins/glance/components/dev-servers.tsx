@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
+  experimental_useAppNavigate,
   experimental_usePluginId,
   experimental_useThreadBootstrapData,
   type ExperimentalThreadBootstrapData,
@@ -22,6 +24,7 @@ import {
 } from "../contract";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { StatusDot, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
+import type { ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 export const devServersPopupId = "dev-servers";
@@ -173,14 +176,16 @@ function ServerRow({
   recent: boolean;
   restart: () => void;
 }) {
+  const navigate = experimental_useAppNavigate();
   const { state, endpoint, guidance } = view;
   const canRestart = state === "stopped" || state === "error";
   const history = serverHistory(row, recent);
+  const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
 
   const actions =
     state === "online" ? (
       <UrlLink
-        href={new URL(row.preview.remoteUrl, window.location.href).href}
+        href={remoteHref}
         className={buttonVariants({ variant: "soft", size: "xs" })}
         aria-label={`Open ${endpoint}`}
       >
@@ -205,6 +210,32 @@ function ServerRow({
       </Button>
     ) : undefined;
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(state === "online"
+      ? [
+          {
+            label: "Open",
+            icon: "ArrowUpRight" as const,
+            onSelect: () => navigate.openUrl(remoteHref),
+          },
+        ]
+      : []),
+    ...(canRestart
+      ? [
+          {
+            label: "Restart",
+            icon: "RotateCcw" as const,
+            onSelect: restart,
+          },
+        ]
+      : []),
+    {
+      label: "Copy URL",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: row.preview.url }),
+    },
+  ];
+
   return (
     <StatusRow
       tone={statusTones[state]}
@@ -220,6 +251,8 @@ function ServerRow({
       error={guidance.error ?? undefined}
       detail={guidance.hint ?? undefined}
       actions={actions}
+      contextMenuLabel={endpoint}
+      contextMenuItems={contextMenuItems}
     />
   );
 }

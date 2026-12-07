@@ -15,7 +15,13 @@ import {
 } from "./responsive-overlay.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
+  MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS,
+  MENU_COMPACT_ITEM_BASE_CLASS,
+  MENU_COMPACT_LABEL_BASE_CLASS,
+  MENU_COMPACT_SEPARATOR_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
+  MENU_CONTENT_SCROLLABLE_CLASS,
+  MENU_CONTENT_SIZE_CLASSES,
   MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
@@ -26,12 +32,12 @@ import {
   MENU_SEPARATOR_BASE_CLASS,
   MENU_SHORTCUT_BASE_CLASS,
   MENU_SUB_TRIGGER_BASE_CLASS,
+  type MenuContentSize,
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
 import {
   FLOATING_FADE_MOTION,
   FLOATING_MENU_MOTION,
-  LIST_HOVER_TRANSITION,
 } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
 
@@ -57,6 +63,8 @@ const DropdownMenuContent = React.forwardRef<
   HTMLDivElement,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content> & {
     mobileTitle?: string;
+    size?: MenuContentSize;
+    scrollable?: boolean;
   }
 >(
   (
@@ -66,6 +74,8 @@ const DropdownMenuContent = React.forwardRef<
       collisionPadding = 8,
       children,
       mobileTitle,
+      size = "auto",
+      scrollable = false,
       onCloseAutoFocus,
       ...props
     },
@@ -114,6 +124,8 @@ const DropdownMenuContent = React.forwardRef<
           className={cn(
             "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
             MENU_CONTENT_BASE_CLASS,
+            MENU_CONTENT_SIZE_CLASSES[size],
+            scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
             FLOATING_MENU_MOTION,
             className,
           )}
@@ -192,8 +204,7 @@ const DropdownMenuItem = React.forwardRef<
           aria-disabled={disabled || undefined}
           aria-checked={ariaChecked}
           className={cn(
-            "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 max-md:pointer-coarse:py-2 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
-            LIST_HOVER_TRANSITION,
+            MENU_COMPACT_ITEM_BASE_CLASS,
             inset && "pl-7",
             variant === "destructive" && MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
             className,
@@ -284,11 +295,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           }
           disabled={disabled}
           aria-disabled={disabled || undefined}
-          className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-lg py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-            LIST_HOVER_TRANSITION,
-            className,
-          )}
+          className={cn(MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS, className)}
           data-disabled={disabled ? "" : undefined}
           onClick={() => {
             if (disabled) return;
@@ -425,11 +432,7 @@ const DropdownMenuRadioItem = React.forwardRef<
           aria-disabled={disabled || undefined}
           data-disabled={disabled ? "" : undefined}
           data-state={checked ? "checked" : "unchecked"}
-          className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-lg py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-            LIST_HOVER_TRANSITION,
-            className,
-          )}
+          className={cn(MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS, className)}
           onClick={() => {
             if (disabled) return;
             const event = createSelectEvent();
@@ -493,7 +496,7 @@ const DropdownMenuLabel = React.forwardRef<
       <div
         ref={ref}
         className={cn(
-          "px-2 pt-1 pb-0.5 max-md:pointer-coarse:py-1.5 text-caption leading-[14px] font-semibold text-muted-foreground",
+          MENU_COMPACT_LABEL_BASE_CLASS,
           inset && "pl-7",
           className,
         )}
@@ -526,7 +529,7 @@ const DropdownMenuSeparator = React.forwardRef<
     return (
       <hr
         ref={ref as React.RefCallback<HTMLHRElement> | null}
-        className={cn("mx-2 my-1 h-px border-0 bg-border-hairline", className)}
+        className={cn(MENU_COMPACT_SEPARATOR_BASE_CLASS, className)}
       />
     );
   }
@@ -610,23 +613,40 @@ DropdownMenuSubTrigger.displayName =
 
 const DropdownMenuSubContent = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.SubContent>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
->(({ className, children, collisionPadding = 8, ...props }, ref) => (
-  <DropdownMenuPrimitive.SubContent
-    ref={ref}
-    {...usePortalScopeProps()}
-    collisionPadding={collisionPadding}
-    className={cn(
-      "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
-      MENU_CONTENT_BASE_CLASS,
-      FLOATING_FADE_MOTION,
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent> & {
+    size?: MenuContentSize;
+    scrollable?: boolean;
+  }
+>(
+  (
+    {
       className,
-    )}
-    {...props}
-  >
-    <MenuHoverProvider>{children}</MenuHoverProvider>
-  </DropdownMenuPrimitive.SubContent>
-));
+      children,
+      collisionPadding = 8,
+      size = "auto",
+      scrollable = false,
+      ...props
+    },
+    ref,
+  ) => (
+    <DropdownMenuPrimitive.SubContent
+      ref={ref}
+      {...usePortalScopeProps()}
+      collisionPadding={collisionPadding}
+      className={cn(
+        "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
+        MENU_CONTENT_BASE_CLASS,
+        MENU_CONTENT_SIZE_CLASSES[size],
+        scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
+        FLOATING_FADE_MOTION,
+        className,
+      )}
+      {...props}
+    >
+      <MenuHoverProvider>{children}</MenuHoverProvider>
+    </DropdownMenuPrimitive.SubContent>
+  ),
+);
 
 DropdownMenuSubContent.displayName =
   DropdownMenuPrimitive.SubContent.displayName;

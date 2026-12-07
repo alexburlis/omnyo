@@ -78,6 +78,15 @@ export function CommitsSection({
                   });
                 },
               },
+              {
+                icon: "Copy",
+                label: "Copy commit message",
+                onSelect: () => {
+                  void copyToClipboardWithToast(commit.subject, {
+                    successMessage: "Commit message copied",
+                  });
+                },
+              },
             ]}
             trailing={
               <InfoRowTime

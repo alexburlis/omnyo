@@ -472,6 +472,7 @@ beforeEach(() => {
   resetPluginFrontendBootStateForTest();
   markPluginFrontendsSettled();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -510,6 +511,7 @@ afterEach(() => {
   resetPluginFrontendBootStateForTest();
   resetPluginSlotStoreForTest();
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 describe("AppNavRail", () => {
@@ -1615,5 +1617,34 @@ describe("space Open beside", () => {
     expect(listPanes(store.get(splitLayoutAtom)!.root)).toHaveLength(1);
     fireEvent.pointerDown(railButton("Team"), { button: 0 });
     expect(mocks.beginSplitDrag).not.toHaveBeenCalled();
+  });
+
+  it("opens context menus for the Tools launcher and navigation rail background", async () => {
+    renderRail("/");
+
+    const toolsButton = screen.getByRole("button", { name: /^Tools/ });
+    fireEvent.contextMenu(toolsButton, { button: 2 });
+
+    const toolsMenu = await screen.findByRole("menu", {
+      name: "Tools launcher options",
+    });
+
+    expect(toolsMenu.textContent).toContain("Open tools");
+    expect(toolsMenu.textContent).toContain("Plugins…");
+    expect(toolsMenu.textContent).toContain("Customize rail");
+
+    const railNav = screen.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+
+    fireEvent.contextMenu(railNav, { button: 2 });
+
+    const railMenu = await screen.findByRole("menu", {
+      name: "Navigation rail options",
+    });
+
+    expect(railMenu.textContent).toContain("New chat");
+    expect(railMenu.textContent).toContain("Customize rail");
+    expect(railMenu.textContent).toContain("Plugins");
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { experimental_useAppNavigate as useAppNavigate } from "./plugin-sdk-hooks";
@@ -270,7 +271,9 @@ describe("useRouteStateHistoryNavigation", () => {
   it("updates the actual sidebar arrow buttons after Tools route clicks", async () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
-        <SidebarControlsHarness />
+        <TooltipProvider delayDuration={0}>
+          <SidebarControlsHarness />
+        </TooltipProvider>
       </MemoryRouter>,
     );
 
@@ -283,7 +286,19 @@ describe("useRouteStateHistoryNavigation", () => {
     await expectSidebarButtonState("Go forward", true);
 
     await clickAndExpectPath(TOOL_SKILL_DETAIL_ROUTE, TOOL_SKILL_DETAIL_ROUTE);
-    await clickAndExpectPath("Go back", "/skills");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Go back" }), {
+      button: 2,
+    });
+
+    const backMenu = await screen.findByRole("menu", {
+      name: "Go back options",
+    });
+
+    expect(backMenu.textContent).toContain("History");
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Go back/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId("path").textContent).toBe("/skills");
+    });
 
     await expectSidebarButtonState("Go forward", false);
   });

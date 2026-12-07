@@ -14,6 +14,8 @@ import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { Pill } from "@omnyo/shared-ui/pill";
+import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
+import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import { ThreadUnarchiveButton } from "@/components/thread/ThreadUnarchiveButton";
 import { useUnarchiveThread } from "@/hooks/mutations/thread-state-mutations";
 import {
@@ -319,10 +321,11 @@ export function ArchivedThreadsSettingsSection() {
               </div>
               <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
                 {threads.map((thread) => (
-                  <div
+                  <ThreadActionsContextMenu
                     key={thread.id}
-                    className="flex min-h-14 items-center gap-3 px-4 py-2.5"
+                    thread={threadListEntryActionTarget(thread)}
                   >
+                    <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
                     <RouteAnchor
                       className="min-w-0 flex-1"
                       href={getThreadRoutePath({
@@ -362,7 +365,8 @@ export function ArchivedThreadsSettingsSection() {
                         unarchiveThread.mutate({ id: thread.id })
                       }
                     />
-                  </div>
+                    </div>
+                  </ThreadActionsContextMenu>
                 ))}
               </div>
             </section>

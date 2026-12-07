@@ -1,5 +1,7 @@
 import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { PaneHeaderContextMenu } from "@/views/thread-detail/PaneHeaderContextMenu";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -150,9 +152,19 @@ export function PluginPanelPageHeader({
   return (
     <AppPageHeader
       center={
-        <div className="relative flex min-w-0 flex-1 items-center">
-          {center}
-        </div>
+        <PaneHeaderContextMenu
+          label="Panel options"
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(
+              event.target,
+              'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+            )
+          }
+        >
+          <div className="relative flex min-w-0 flex-1 items-center">
+            {center}
+          </div>
+        </PaneHeaderContextMenu>
       }
       actions={
         panel === undefined ? (

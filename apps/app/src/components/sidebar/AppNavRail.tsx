@@ -23,10 +23,12 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  isContainerContextMenuTarget,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Popover,
   PopoverAnchor,
@@ -39,6 +41,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
+import {
+  AccountContextMenu,
+  openSettingsDestination,
+} from "@/components/layout/AccountContextMenu";
 import { useIsSidebarFramed, useSidebar } from "@/components/ui/sidebar.js";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
@@ -52,7 +58,10 @@ import {
   MACOS_WINDOW_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import { getPluginPanelRoutePluginId } from "@/lib/route-paths";
+import {
+  getPluginPanelRoutePluginId,
+  SETTINGS_ROUTE_PATH,
+} from "@/lib/route-paths";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
   FRAMED_RAIL_BOTTOM_SPACING_CLASS,
@@ -105,6 +114,7 @@ import { useIsChatOnlyMember } from "@/lib/team";
 import { useAtom } from "jotai";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
+import { RailToolContextMenuItems } from "./rail-context-menus";
 import { RailSpaceTile } from "./RailSpaceTile";
 import { RailBadge } from "./RailBadge";
 import {
@@ -257,56 +267,35 @@ function RailItem({
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent
-        aria-label={
-          isPluginItem ? `${item.label} panel options` : `${item.label} options`
-        }
+        size="default"
+        aria-label={truncateMenuLabel(
+          isPluginItem ? `${item.label} panel options` : `${item.label} options`,
+        )}
         onCloseAutoFocus={onMenuCloseAutoFocus}
       >
-        {isPluginItem ? (
-          <>
-            {split.isAvailable ? (
-              <ContextMenuItem
-                onSelect={() =>
-                  actions.activate(item.id, { openInSplit: true })
+        <RailToolContextMenuItems
+          showOpenBeside={isPluginItem && split.isAvailable}
+          openBesideLabel={besideLabel}
+          onOpenBeside={() => actions.activate(item.id, { openInSplit: true })}
+          onViewDetails={
+            isPluginItem ? () => actions.openDetails(item.id) : undefined
+          }
+          togglePinLabel="Unpin from rail"
+          onTogglePin={onUnpin}
+          onCustomize={onCustomize}
+          disablePending={disablePending}
+          onDisable={
+            isPluginItem
+              ? () => {
+                  setDisablePending(true);
+                  actions
+                    .disablePlugin(item.id)
+                    .catch(() => {})
+                    .finally(() => setDisablePending(false));
                 }
-              >
-                <Icon name="Columns2" aria-hidden="true" />
-                {besideLabel}
-              </ContextMenuItem>
-            ) : null}
-            <ContextMenuItem onSelect={() => actions.openDetails(item.id)}>
-              <Icon name="Info" aria-hidden="true" />
-              View details
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-          </>
-        ) : null}
-        <ContextMenuItem onSelect={onUnpin}>
-          <Icon name="PinOff" aria-hidden="true" />
-          Unpin from rail
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={onCustomize}>
-          <Icon name="SlidersHorizontal" aria-hidden="true" />
-          Customize rail
-        </ContextMenuItem>
-        {isPluginItem ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              disabled={disablePending}
-              onSelect={() => {
-                setDisablePending(true);
-                actions
-                  .disablePlugin(item.id)
-                  .catch(() => {})
-                  .finally(() => setDisablePending(false));
-              }}
-            >
-              <Icon name="Unavailable" aria-hidden="true" />
-              Disable
-            </ContextMenuItem>
-          </>
-        ) : null}
+              : undefined
+          }
+        />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -604,21 +593,31 @@ export function AppNavRail({
   };
 
   return (
-    <div
-      ref={railRef}
-      data-testid="app-nav-rail"
-      onDragOver={folderDrop.onDragOver}
-      onDrop={folderDrop.onDrop}
-      className={cn(
-        "relative z-10 flex min-h-0 flex-1 flex-col [--omnyo-rail-caption-size:10px] pointer-coarse:[--omnyo-rail-caption-size:11px]",
-        NAV_RAIL_WIDTH_CLASS,
-        isFramed
-          ? "[--omnyo-rail-surface:var(--window-backdrop)]"
-          : "[--omnyo-rail-surface:var(--canvas)]",
-        !isFramed &&
-          "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
-      )}
-    >
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(
+            event.target,
+            'button, a, [role="button"], [role="link"]',
+          )
+        }
+      >
+        <div
+          ref={railRef}
+          data-testid="app-nav-rail"
+          onDragOver={folderDrop.onDragOver}
+          onDrop={folderDrop.onDrop}
+          className={cn(
+            "relative z-10 flex min-h-0 flex-1 flex-col [--omnyo-rail-caption-size:10px] pointer-coarse:[--omnyo-rail-caption-size:11px]",
+            NAV_RAIL_WIDTH_CLASS,
+            isFramed
+              ? "[--omnyo-rail-surface:var(--window-backdrop)]"
+              : "[--omnyo-rail-surface:var(--canvas)]",
+            !isFramed &&
+              "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
+          )}
+        >
       {observers}
       {reservesChromeRow ? (
         <div
@@ -806,7 +805,48 @@ export function AppNavRail({
           )}
         </Popover>
       </nav>
-    </div>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Navigation rail options">
+        {!isChatOnlyMember ? (
+          <>
+            <ContextMenuItem
+              onSelect={() =>
+                actions.activate(NEW_THREAD_NAVIGATION_ITEM_ID, {
+                  openInSplit: false,
+                })
+              }
+            >
+              <Icon name="MessageSquarePlus" aria-hidden="true" />
+              New chat
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => customize.onOpenChange(true)}>
+              <Icon name="SlidersHorizontal" aria-hidden="true" />
+              Customize rail
+            </ContextMenuItem>
+            <ContextMenuItem
+              onSelect={() =>
+                actions.activate(PLUGINS_NAVIGATION_ITEM_ID, {
+                  openInSplit: false,
+                })
+              }
+            >
+              <Icon name="Puzzle" aria-hidden="true" />
+              Plugins
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        ) : null}
+        <ContextMenuItem
+          onSelect={() =>
+            openSettingsDestination(SETTINGS_ROUTE_PATH, navigate)
+          }
+        >
+          <Icon name="Settings" aria-hidden="true" />
+          Settings
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -821,26 +861,36 @@ export function NavRailSettingsButton({
   const settingsShortcut = useAppCommandShortcut("settings.open");
 
   return (
-    <RailButton
-      label={
-        settingsShortcut ? `Settings (${settingsShortcut.label})` : "Settings"
-      }
-      active={isSettingsActive}
-      aria-pressed={isSettingsActive}
-      className="h-8 max-md:pointer-coarse:h-9"
-      {...appCommandTarget("settings.open")}
-      aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
-      {...getSettingsRouteIntent(settingsToggleRoutePath)}
-      onClick={() => void navigate(settingsToggleRoutePath)}
+    <AccountContextMenu
+      isSettingsActive={isSettingsActive}
+      settingsToggleRoutePath={settingsToggleRoutePath}
     >
-      <Icon name="Settings" aria-hidden="true" />
-    </RailButton>
+      <span className="flex">
+        <RailButton
+          label={
+            settingsShortcut
+              ? `Settings (${settingsShortcut.label})`
+              : "Settings"
+          }
+          active={isSettingsActive}
+          aria-pressed={isSettingsActive}
+          className="h-8 max-md:pointer-coarse:h-9"
+          {...appCommandTarget("settings.open")}
+          aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
+          {...getSettingsRouteIntent(settingsToggleRoutePath)}
+          onClick={() => void navigate(settingsToggleRoutePath)}
+        >
+          <Icon name="Settings" aria-hidden="true" />
+        </RailButton>
+      </span>
+    </AccountContextMenu>
   );
 }
 
 export function NavRailNewThreadButton() {
   const { items, actions, isShortcutModifierHeld } = useSidebarNavigation();
   const split = useSidebarNavigationSplit(NEW_THREAD_NAVIGATION_ITEM_ID);
+  const openBesideLabel = useOpenBesideLabel();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
 
   const item = items.find(
@@ -851,32 +901,57 @@ export function NavRailNewThreadButton() {
   const shortcut = isShortcutModifierHeld ? item.shortcut : null;
 
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      className={cn(
-        PROJECT_LIST_ACTION_BUTTON_CLASS,
-        "w-auto flex-1",
-        shouldUseMacosDesktopChrome(desktopInfo) &&
-          MACOS_CHROME_CONTROL_AXIS_CLASS,
-      )}
-      disabled={item.isDisabled}
-      {...appCommandTarget("thread.new")}
-      aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
-      aria-label={
-        item.shortcut ? `${item.label} (${item.shortcut.label})` : undefined
-      }
-      {...split.splitProps}
-      onClick={(event) =>
-        actions.activate(item.id, {
-          openInSplit: event.metaKey || event.ctrlKey,
-        })
-      }
-    >
-      <SidebarNavigationIcon icon={item.icon} />
-      <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-      {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
-    </Button>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={cn(
+            PROJECT_LIST_ACTION_BUTTON_CLASS,
+            "w-auto flex-1",
+            shouldUseMacosDesktopChrome(desktopInfo) &&
+              MACOS_CHROME_CONTROL_AXIS_CLASS,
+          )}
+          disabled={item.isDisabled}
+          {...appCommandTarget("thread.new")}
+          aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
+          aria-label={
+            item.shortcut ? `${item.label} (${item.shortcut.label})` : undefined
+          }
+          {...split.splitProps}
+          onClick={(event) =>
+            actions.activate(item.id, {
+              openInSplit: event.metaKey || event.ctrlKey,
+            })
+          }
+        >
+          <SidebarNavigationIcon icon={item.icon} />
+          <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+          {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${item.label} options`)}
+      >
+        <ContextMenuItem
+          disabled={item.isDisabled}
+          onSelect={() => actions.activate(item.id, { openInSplit: false })}
+        >
+          <Icon name="MessageSquarePlus" aria-hidden="true" />
+          {item.label}
+        </ContextMenuItem>
+        {split.isAvailable ? (
+          <ContextMenuItem
+            disabled={item.isDisabled}
+            onSelect={() => actions.activate(item.id, { openInSplit: true })}
+          >
+            <Icon name="Columns2" aria-hidden="true" />
+            {openBesideLabel}
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

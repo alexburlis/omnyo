@@ -1219,6 +1219,9 @@ export function AppLayout({ children }: AppLayoutProps) {
                     }
                     pluginSidebar={activePluginSidebar}
                     onResizeMouseDown={handleResizeMouseDown}
+                    onResetSidebarWidth={() =>
+                      store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
+                    }
                     isResizing={isSidebarResizing}
                     settingsToggleRoutePath={
                       isGlobalSettingsView ? appRoutePath : settingsRoutePath

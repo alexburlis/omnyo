@@ -123,7 +123,7 @@ export function WebLinkContextMenuItems({
               <Icon name="Settings" className="size-4" />
               Always open links in
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-48">
+            <ContextMenuSubContent size="wide">
               <ContextMenuRadioGroup
                 value={linkOpenBehaviorFromPreference(openLinksInAppBrowser)}
                 onValueChange={handleBehaviorChange}

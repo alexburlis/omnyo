@@ -91,6 +91,7 @@
   ],
   "pluginFlavors": {
     "components/ui/native-presentation-context.tsx": "flavors/components/ui/native-presentation-context.tsx",
+    "components/ui/native-context-menu.tsx": "flavors/components/ui/native-context-menu.tsx",
     "components/ui/icon.tsx": "flavors/components/ui/icon.tsx",
     "components/ui/question-form-host.tsx": "flavors/components/ui/question-form-host.tsx",
     "components/ui/voice-input-textarea.tsx": "flavors/components/ui/voice-input-textarea.tsx"

@@ -689,3 +689,19 @@ it("collects the real project rail menu and invokes its new-chat callback native
   expect(reportError).not.toHaveBeenCalled();
   expect(screen.queryByRole("menu")).toBeNull();
 });
+
+  it("opens the Add project tile context menu and invokes Add project", async () => {
+    renderRail();
+
+    const addButton = screen.getByRole("button", { name: "Add project" });
+    fireEvent.contextMenu(addButton, { button: 2 });
+
+    const menu = await screen.findByRole("menu", {
+      name: "Add project options",
+    });
+
+    expect(menu.textContent).toContain("Manage projects");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add project" }));
+    expect(mocks.openCreateDialog).toHaveBeenCalledTimes(1);
+  });

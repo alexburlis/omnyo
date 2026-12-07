@@ -10,6 +10,10 @@ import {
 import { cn } from "@/lib/utils";
 import { Icon } from "@/components/ui/icon";
 import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
+import {
   DISCLOSURE_CHEVRON_TRANSITION,
   LIST_HOVER_TRANSITION,
 } from "@/components/ui/motion";
@@ -69,6 +73,7 @@ export interface TopLevelSidebarSectionProps {
   stickyHeader?: boolean;
   status?: ReactNode;
   actions?: ReactNode;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
   actionsAlwaysVisible?: boolean;
   actionsMobileAlways?: boolean;
   actionsOpen?: boolean;
@@ -92,6 +97,7 @@ export function TopLevelSidebarSection({
   stickyHeader = true,
   status,
   actions,
+  contextMenuItems,
   actionsAlwaysVisible = false,
   actionsMobileAlways = false,
   actionsOpen = false,
@@ -192,6 +198,154 @@ export function TopLevelSidebarSection({
     }
   }, []);
 
+  const sectionContextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(collapseControl
+      ? [
+          {
+            label: collapseControl.isCollapsed ? "Expand" : "Collapse",
+            icon: (collapseControl.isCollapsed
+              ? "ChevronDown"
+              : "ChevronRight") as "ChevronDown" | "ChevronRight",
+            onSelect: collapseControl.onToggleCollapsed,
+          },
+        ]
+      : []),
+    ...(onRename
+      ? [
+          {
+            label: "Rename",
+            icon: "Edit" as const,
+            onSelect: onRename,
+          },
+        ]
+      : []),
+    ...(contextMenuItems ?? []),
+  ];
+
+  const headerTier = (
+    <SidebarStickyTier
+      ref={dragBindings?.setActivatorNodeRef}
+      tier="label"
+      className={cn(
+        SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
+        SECTION_LABEL_CLASS,
+        SIDEBAR_STANDARD_ROW_PADDING_CLASS,
+        "rounded-md pr-0 transition-colors",
+        !stickyHeader && "relative top-auto",
+        dragBindings && !dragBindings.disabled && "select-none",
+      )}
+      {...dragBindings?.attributes}
+      {...(dragBindings?.listeners ?? {})}
+    >
+      <span className="relative z-10 flex min-w-0 flex-1 items-center gap-1 text-left">
+        {labelEditor ?? (
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              toggleFromLabel && "cursor-pointer",
+            )}
+            title={label}
+            onClick={toggleFromLabel ? handleCollapseControlClick : undefined}
+            onDoubleClick={
+              onRename
+                ? (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onRename();
+                  }
+                : undefined
+            }
+          >
+            {label}
+          </span>
+        )}
+        {hiddenCount > 0 && !labelEditor ? (
+          <span
+            data-sidebar-section-hidden-count=""
+            className={cn(SECTION_COUNT_CLASS, "ml-0.5")}
+          >
+            <span aria-hidden="true">{hiddenCount}</span>
+            <span className="sr-only">
+              {hiddenCount === 1
+                ? "1 thread hidden"
+                : `${hiddenCount} threads hidden`}
+            </span>
+          </span>
+        ) : null}
+        {collapseControl ? (
+          <button
+            type="button"
+            disabled={Boolean(labelEditor)}
+            data-sidebar-rename-anchor=""
+            aria-expanded={!collapseControl.isCollapsed}
+            data-sidebar-hover-actions-mobile={
+              SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
+            }
+            aria-label={
+              collapseControl.isCollapsed
+                ? `Expand ${label} section`
+                : `Collapse ${label} section`
+            }
+            className={cn(
+              !collapseControl.isCollapsed && SIDEBAR_HOVER_ACTIONS_CLASS,
+              "relative z-20 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none ring-sidebar-ring focus-visible:ring-2",
+              SIDEBAR_CONTROL_STATE_CLASS,
+              LIST_HOVER_TRANSITION,
+              labelEditor && "hidden",
+            )}
+            onClick={handleCollapseControlClick}
+            onPointerDown={stopCollapseControlPointerDown}
+            onKeyDown={stopCollapseControlKeyDown}
+          >
+            <Icon
+              name="ChevronRight"
+              className={cn(
+                "size-3",
+                DISCLOSURE_CHEVRON_TRANSITION,
+                !collapseControl.isCollapsed && "rotate-90",
+              )}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
+      </span>
+      {status || actions || collapsedActivityIndicator ? (
+        <span
+          data-sidebar-trailing-controls=""
+          className={cn(
+            "relative z-20 inline-flex h-7 shrink-0 items-center max-md:pointer-coarse:h-9",
+            labelEditor && "hidden",
+            SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
+          )}
+          onClick={status || actions ? stopActionsClick : undefined}
+        >
+          {status}
+          {collapsedActivityIndicator}
+          {actions ? (
+            <span
+              data-sidebar-hover-actions-open={
+                actionsOpen ? "true" : undefined
+              }
+              data-sidebar-hover-actions-mobile={
+                actionsMobileAlways
+                  ? SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
+                  : undefined
+              }
+              className={cn(
+                "inline-flex shrink-0 items-center",
+                SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
+                !actionsAlwaysVisible && SIDEBAR_HOVER_ACTIONS_CLASS,
+                collapseControl?.isCollapsed && "[@media(hover:none)]:hidden",
+              )}
+            >
+              {actions}
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+    </SidebarStickyTier>
+  );
+
   return (
     <SidebarStickyGroup
       ref={sectionRef}
@@ -209,127 +363,13 @@ export function TopLevelSidebarSection({
       {threadDropState ? (
         <SectionDropTargetOverlay state={threadDropState} />
       ) : null}
-      <SidebarStickyTier
-        ref={dragBindings?.setActivatorNodeRef}
-        tier="label"
-        className={cn(
-          SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
-          SECTION_LABEL_CLASS,
-          SIDEBAR_STANDARD_ROW_PADDING_CLASS,
-          "rounded-md pr-0 transition-colors",
-          !stickyHeader && "relative top-auto",
-          dragBindings && !dragBindings.disabled && "select-none",
-        )}
-        {...dragBindings?.attributes}
-        {...(dragBindings?.listeners ?? {})}
+      <ResourceContextMenu
+        label={label}
+        items={sectionContextMenuItems}
+        disabled={Boolean(labelEditor)}
       >
-        <span className="relative z-10 flex min-w-0 flex-1 items-center gap-1 text-left">
-          {labelEditor ?? (
-            <span
-              className={cn(
-                "min-w-0 truncate",
-                toggleFromLabel && "cursor-pointer",
-              )}
-              title={label}
-              onClick={toggleFromLabel ? handleCollapseControlClick : undefined}
-              onDoubleClick={
-                onRename
-                  ? (event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      onRename();
-                    }
-                  : undefined
-              }
-            >
-              {label}
-            </span>
-          )}
-          {hiddenCount > 0 && !labelEditor ? (
-            <span
-              data-sidebar-section-hidden-count=""
-              className={cn(SECTION_COUNT_CLASS, "ml-0.5")}
-            >
-              <span aria-hidden="true">{hiddenCount}</span>
-              <span className="sr-only">
-                {hiddenCount === 1
-                  ? "1 thread hidden"
-                  : `${hiddenCount} threads hidden`}
-              </span>
-            </span>
-          ) : null}
-          {collapseControl ? (
-            <button
-              type="button"
-              disabled={Boolean(labelEditor)}
-              data-sidebar-rename-anchor=""
-              aria-expanded={!collapseControl.isCollapsed}
-              data-sidebar-hover-actions-mobile={
-                SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
-              }
-              aria-label={
-                collapseControl.isCollapsed
-                  ? `Expand ${label} section`
-                  : `Collapse ${label} section`
-              }
-              className={cn(
-                !collapseControl.isCollapsed && SIDEBAR_HOVER_ACTIONS_CLASS,
-                "relative z-20 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none ring-sidebar-ring focus-visible:ring-2",
-                SIDEBAR_CONTROL_STATE_CLASS,
-                LIST_HOVER_TRANSITION,
-                labelEditor && "hidden",
-              )}
-              onClick={handleCollapseControlClick}
-              onPointerDown={stopCollapseControlPointerDown}
-              onKeyDown={stopCollapseControlKeyDown}
-            >
-              <Icon
-                name="ChevronRight"
-                className={cn(
-                  "size-3",
-                  DISCLOSURE_CHEVRON_TRANSITION,
-                  !collapseControl.isCollapsed && "rotate-90",
-                )}
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
-        </span>
-        {status || actions || collapsedActivityIndicator ? (
-          <span
-            data-sidebar-trailing-controls=""
-            className={cn(
-              "relative z-20 inline-flex h-7 shrink-0 items-center max-md:pointer-coarse:h-9",
-              labelEditor && "hidden",
-              SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
-            )}
-            onClick={status || actions ? stopActionsClick : undefined}
-          >
-            {status}
-            {collapsedActivityIndicator}
-            {actions ? (
-              <span
-                data-sidebar-hover-actions-open={
-                  actionsOpen ? "true" : undefined
-                }
-                data-sidebar-hover-actions-mobile={
-                  actionsMobileAlways
-                    ? SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
-                    : undefined
-                }
-                className={cn(
-                  "inline-flex shrink-0 items-center",
-                  SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
-                  !actionsAlwaysVisible && SIDEBAR_HOVER_ACTIONS_CLASS,
-                  collapseControl?.isCollapsed && "[@media(hover:none)]:hidden",
-                )}
-              >
-                {actions}
-              </span>
-            ) : null}
-          </span>
-        ) : null}
-      </SidebarStickyTier>
+        {headerTier}
+      </ResourceContextMenu>
       {collapseControl?.isCollapsed || children == null ? null : (
         <div className="mt-1">{children}</div>
       )}

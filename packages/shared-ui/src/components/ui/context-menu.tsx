@@ -1,5 +1,6 @@
 import * as React from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
+import { Slot } from "@radix-ui/react-slot";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
@@ -7,6 +8,8 @@ import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
+  MENU_CONTENT_SCROLLABLE_CLASS,
+  MENU_CONTENT_SIZE_CLASSES,
   MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
@@ -16,6 +19,7 @@ import {
   MENU_SEPARATOR_BASE_CLASS,
   MENU_SUB_TRIGGER_BASE_CLASS,
   preventSecondaryPointerUp,
+  type MenuContentSize,
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
 import { FLOATING_FADE_MOTION } from "./motion.js";
@@ -50,7 +54,10 @@ type ContextMenuSubContentElement = React.ComponentRef<
 
 type ContextMenuSubContentProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.SubContent
->;
+> & {
+  size?: MenuContentSize;
+  scrollable?: boolean;
+};
 
 type ContextMenuContentElement = React.ComponentRef<
   typeof ContextMenuPrimitive.Content
@@ -58,7 +65,10 @@ type ContextMenuContentElement = React.ComponentRef<
 
 type ContextMenuContentProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Content
->;
+> & {
+  size?: MenuContentSize;
+  scrollable?: boolean;
+};
 
 type ContextMenuItemElement = React.ComponentRef<
   typeof ContextMenuPrimitive.Item
@@ -127,16 +137,118 @@ function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
   );
 }
 
+const DEFAULT_IGNORED_CONTAINER_CONTEXT_TARGET_SELECTOR =
+  'a[href], input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-no-context-menu]';
+
+function isContainerContextMenuTarget(
+  target: EventTarget | null,
+  extraIgnoredSelector?: string,
+): boolean {
+  const element =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  if (element === null) return false;
+
+  if (
+    element.closest(DEFAULT_IGNORED_CONTAINER_CONTEXT_TARGET_SELECTOR) !== null
+  ) {
+    return false;
+  }
+
+  if (
+    extraIgnoredSelector &&
+    element.closest(extraIgnoredSelector) !== null
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+type ContextMenuTriggerProps = React.ComponentPropsWithoutRef<
+  typeof ContextMenuPrimitive.Trigger
+> & {
+  shouldOpen?: (event: React.MouseEvent) => boolean;
+};
+
 const ContextMenuTrigger = React.forwardRef<
   React.ComponentRef<typeof ContextMenuPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Trigger>
->((props, ref) => {
+  ContextMenuTriggerProps
+>(({ shouldOpen, asChild, disabled, onContextMenu, children, ...props }, ref) => {
   const root = React.useContext(NativeMenuRootContext);
+  const hiddenTriggerRef = React.useRef<HTMLSpanElement | null>(null);
 
-  return root ? (
-    <NativeContextMenuTrigger root={root} ref={ref} {...props} />
-  ) : (
-    <ContextMenuPrimitive.Trigger ref={ref} {...props} />
+  if (root) {
+    return (
+      <NativeContextMenuTrigger
+        root={root}
+        ref={ref}
+        asChild={asChild}
+        disabled={disabled}
+        shouldOpen={shouldOpen}
+        onContextMenu={onContextMenu}
+        {...props}
+      >
+        {children}
+      </NativeContextMenuTrigger>
+    );
+  }
+
+  if (!shouldOpen) {
+    return (
+      <ContextMenuPrimitive.Trigger
+        ref={ref}
+        asChild={asChild}
+        disabled={disabled}
+        onContextMenu={onContextMenu}
+        {...props}
+      >
+        {children}
+      </ContextMenuPrimitive.Trigger>
+    );
+  }
+
+  const TriggerWrapper = asChild ? Slot : "span";
+
+  return (
+    <>
+      <TriggerWrapper
+        ref={ref}
+        onContextMenu={(event: React.MouseEvent<HTMLSpanElement>) => {
+          onContextMenu?.(event);
+
+          if (event.defaultPrevented || disabled || !shouldOpen(event)) return;
+
+          event.preventDefault();
+          hiddenTriggerRef.current?.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              screenX: event.screenX,
+              screenY: event.screenY,
+              button: 2,
+            }),
+          );
+        }}
+        {...props}
+      >
+        {children}
+      </TriggerWrapper>
+      <ContextMenuPrimitive.Trigger asChild disabled={disabled}>
+        <span
+          ref={hiddenTriggerRef}
+          aria-hidden="true"
+          tabIndex={-1}
+          className="pointer-events-none fixed top-0 left-0 size-0"
+        />
+      </ContextMenuPrimitive.Trigger>
+    </>
   );
 });
 
@@ -224,7 +336,15 @@ const HtmlContextMenuSubContent = React.forwardRef<
   ContextMenuSubContentProps
 >(
   (
-    { className, children, collisionPadding = 8, onPointerUpCapture, ...props },
+    {
+      className,
+      children,
+      collisionPadding = 8,
+      size = "auto",
+      scrollable = false,
+      onPointerUpCapture,
+      ...props
+    },
     ref,
   ) => (
     <ContextMenuPrimitive.Portal>
@@ -235,6 +355,8 @@ const HtmlContextMenuSubContent = React.forwardRef<
         className={cn(
           CONTEXT_MENU_LAYER_CLASS,
           MENU_CONTENT_BASE_CLASS,
+          MENU_CONTENT_SIZE_CLASSES[size],
+          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
           "origin-(--radix-context-menu-content-transform-origin)",
           FLOATING_FADE_MOTION,
           className,
@@ -256,7 +378,15 @@ const HtmlContextMenuContent = React.forwardRef<
   ContextMenuContentProps
 >(
   (
-    { className, children, collisionPadding = 8, onPointerUpCapture, ...props },
+    {
+      className,
+      children,
+      collisionPadding = 8,
+      size = "auto",
+      scrollable = false,
+      onPointerUpCapture,
+      ...props
+    },
     ref,
   ) => (
     <ContextMenuPrimitive.Portal>
@@ -267,6 +397,8 @@ const HtmlContextMenuContent = React.forwardRef<
         className={cn(
           CONTEXT_MENU_LAYER_CLASS,
           MENU_CONTENT_BASE_CLASS,
+          MENU_CONTENT_SIZE_CLASSES[size],
+          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
           "origin-(--radix-context-menu-content-transform-origin)",
           FLOATING_FADE_MOTION,
           className,
@@ -570,6 +702,7 @@ ContextMenuSeparator.displayName = HtmlContextMenuSeparator.displayName;
 
 export {
   NativeMenuBridgeContext,
+  isContainerContextMenuTarget,
   ContextMenu,
   ContextMenuTrigger,
   ContextMenuContent,

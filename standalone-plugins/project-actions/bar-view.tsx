@@ -1,4 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { Action, Run, State } from "./contract";
 import { isRunBusy } from "./app-state";
 import type { Snapshot } from "./state";
@@ -263,89 +266,138 @@ export function ProjectActionsBarView({
       );
 
     return (
-      <div
+      <ResourceContextMenu
         key={action.id}
-        className={`pa-group${running ? " pa-running" : ""}${done ? " pa-done" : ""}${failed ? " pa-failed" : ""}`}
+        label={action.label}
+        items={[
+          {
+            label: failed ? "Retry" : action.kind === "url" ? "Open" : "Run",
+            icon: action.kind === "url" ? "ExternalLink" : "Zap",
+            disabled: running,
+            onSelect: () => onExecute(action),
+          },
+          ...(canStop
+            ? [
+                {
+                  label: `Force quit ${action.label}`,
+                  icon: "X" as const,
+                  tone: "destructive" as const,
+                  onSelect: () => onArmStop(action.id),
+                },
+              ]
+            : []),
+          { kind: "separator" },
+          ...(action.kind === "url"
+            ? [
+                {
+                  label: "Copy URL",
+                  icon: "Copy" as const,
+                  onSelect: () => void experimental_copyToClipboard({ text: action.url }),
+                },
+              ]
+            : [
+                {
+                  label: "Copy command",
+                  icon: "Copy" as const,
+                  onSelect: () =>
+                    void experimental_copyToClipboard({ text: action.argv.join(" ") }),
+                },
+              ]),
+          {
+            label: "Refresh actions",
+            icon: "RotateCcw",
+            onSelect: onRefresh,
+          },
+        ]}
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target, ".pa-stop")}
       >
-        <button
-          type="button"
-          className="pa-button"
-          disabled={running}
-          aria-busy={running}
-          aria-expanded={!inOverflow && failed ? errorPopoverOpen : undefined}
-          aria-describedby={
-            (state && isRunBusy(state)) || checked || (failed && !inOverflow) ? statusId : undefined
-          }
-          title={running || checked || failed ? undefined : (state?.detail ?? action.label)}
-          onClick={() => {
-            setLoadPopoverOpen(false);
-
-            if (!inOverflow && failed) {
-              if (errorPopoverOpen) onCloseError();
-              else onOpenError(action.id);
-
-              return;
-            }
-
-            onExecute(action);
-          }}
+        <div
+          className={`pa-group${running ? " pa-running" : ""}${done ? " pa-done" : ""}${failed ? " pa-failed" : ""}`}
         >
-          <ActionGlyph kind={glyph} />
-          <span className="pa-label">{stopping ? `Quitting ${action.label}` : action.label}</span>
-          {checked ? <span className={`pa-dot pa-dot-${checked.tone}`} aria-hidden="true" /> : null}
-          {elapsed ? <span className="pa-elapsed">{elapsed}</span> : null}
-        </button>
-        {canStop ? (
           <button
             type="button"
-            className="pa-button pa-stop"
-            aria-label={`Force quit ${action.label}`}
-            title={`Force quit ${action.label}`}
-            onClick={() => onArmStop(action.id)}
-          >
-            <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-            </svg>
-          </button>
-        ) : null}
-        {state && isRunBusy(state) ? (
-          <ActionStatus id={statusId} run={state} elapsed={elapsed} />
-        ) : null}
-        {!errorPopoverOpen && checked ? (
-          <CheckStatus id={statusId} state={checked} failure={failureMessage} />
-        ) : null}
-        {!errorPopoverOpen && !inOverflow && !checked && failed ? (
-          <span id={statusId} className="pa-status pa-status-failed">
-            <span className="pa-status-error">{failureMessage}</span>
-          </span>
-        ) : null}
-        {errorPopoverOpen && failureMessage ? (
-          <FailurePopover
-            title={`${action.label} failed`}
-            message={failureMessage}
-            retryLabel="Retry"
-            onRetry={() => onExecute(action)}
-            onDismiss={() =>
-              onDismissError(action.id, state?.status === "failed" ? state.detail : null)
+            className="pa-button"
+            disabled={running}
+            aria-busy={running}
+            aria-expanded={!inOverflow && failed ? errorPopoverOpen : undefined}
+            aria-describedby={
+              (state && isRunBusy(state)) || checked || (failed && !inOverflow)
+                ? statusId
+                : undefined
             }
-            onClose={onCloseError}
-          />
-        ) : null}
-        {inOverflow && failed && failureMessage ? (
-          <div className="pa-inline-error" role="alert">
-            <span className="pa-inline-error-text">{failureMessage}</span>
+            title={running || checked || failed ? undefined : (state?.detail ?? action.label)}
+            onClick={() => {
+              setLoadPopoverOpen(false);
+
+              if (!inOverflow && failed) {
+                if (errorPopoverOpen) onCloseError();
+                else onOpenError(action.id);
+
+                return;
+              }
+
+              onExecute(action);
+            }}
+          >
+            <ActionGlyph kind={glyph} />
+            <span className="pa-label">{stopping ? `Quitting ${action.label}` : action.label}</span>
+            {checked ? (
+              <span className={`pa-dot pa-dot-${checked.tone}`} aria-hidden="true" />
+            ) : null}
+            {elapsed ? <span className="pa-elapsed">{elapsed}</span> : null}
+          </button>
+          {canStop ? (
             <button
               type="button"
-              className="pa-inline-dismiss"
-              onClick={() =>
+              className="pa-button pa-stop"
+              aria-label={`Force quit ${action.label}`}
+              title={`Force quit ${action.label}`}
+              onClick={() => onArmStop(action.id)}
+            >
+              <svg className="pa-glyph" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+              </svg>
+            </button>
+          ) : null}
+          {state && isRunBusy(state) ? (
+            <ActionStatus id={statusId} run={state} elapsed={elapsed} />
+          ) : null}
+          {!errorPopoverOpen && checked ? (
+            <CheckStatus id={statusId} state={checked} failure={failureMessage} />
+          ) : null}
+          {!errorPopoverOpen && !inOverflow && !checked && failed ? (
+            <span id={statusId} className="pa-status pa-status-failed">
+              <span className="pa-status-error">{failureMessage}</span>
+            </span>
+          ) : null}
+          {errorPopoverOpen && failureMessage ? (
+            <FailurePopover
+              title={`${action.label} failed`}
+              message={failureMessage}
+              retryLabel="Retry"
+              onRetry={() => onExecute(action)}
+              onDismiss={() =>
                 onDismissError(action.id, state?.status === "failed" ? state.detail : null)
               }
-            >
-              Dismiss
-            </button>
-          </div>
-        ) : null}
-      </div>
+              onClose={onCloseError}
+            />
+          ) : null}
+          {inOverflow && failed && failureMessage ? (
+            <div className="pa-inline-error" role="alert">
+              <span className="pa-inline-error-text">{failureMessage}</span>
+              <button
+                type="button"
+                className="pa-inline-dismiss"
+                onClick={() =>
+                  onDismissError(action.id, state?.status === "failed" ? state.detail : null)
+                }
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </ResourceContextMenu>
     );
   }
 

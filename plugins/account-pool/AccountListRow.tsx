@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,6 +8,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
+import {
+  ResourceContextMenu,
+  ResourceOverflowMenuItems,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import { cn } from "@/lib/utils";
 
 export function SettingsBadge({ children }: { children: ReactNode }) {
@@ -80,6 +86,8 @@ export function AccountListRow({
   refreshing = false,
   disabled = false,
   actions,
+  actionItems,
+  contextMenuItems,
   missingUsage,
   onOpen,
   rowRef,
@@ -99,6 +107,8 @@ export function AccountListRow({
   refreshing?: boolean;
   disabled?: boolean;
   actions?: ReactNode;
+  actionItems?: readonly ResourceOverflowMenuItem[];
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
   missingUsage?: ReactNode;
   onOpen?: () => void;
   rowRef?: Ref<HTMLDivElement>;
@@ -108,6 +118,21 @@ export function AccountListRow({
   error?: string | null;
   errorAction?: ReactNode;
 }) {
+  const resolvedContextItems: readonly ResourceOverflowMenuItem[] =
+    contextMenuItems ??
+    [
+      ...(onOpen
+        ? [
+            {
+              label: "Open details",
+              icon: "ArrowUpRight" as const,
+              onSelect: onOpen,
+            },
+          ]
+        : []),
+      ...(actionItems ?? []),
+    ];
+
   const identityClass = "min-w-0 flex-1 space-y-1 text-left";
 
   const identity = (
@@ -133,6 +158,76 @@ export function AccountListRow({
     </>
   );
 
+  const hasDropdown = actions !== undefined || (actionItems?.length ?? 0) > 0;
+
+  const rowBody = (
+    <div
+      className={cn(
+        "relative -mx-2 flex select-none items-center gap-2 rounded-md px-2 py-2.5 hover:bg-state-hover focus-within:bg-state-hover",
+        LIST_HOVER_TRANSITION,
+        disabled && "opacity-55",
+      )}
+    >
+      <div className="grid min-w-0 flex-1 items-center gap-y-1.5 @min-[32rem]/account-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/account-row:gap-x-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {onOpen === undefined ? (
+            <div className={identityClass}>{identity}</div>
+          ) : (
+            <button
+              type="button"
+              className={cn(
+                identityClass,
+                "rounded-md outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+              aria-label={`Open ${name} details`}
+              onClick={onOpen}
+            >
+              {identity}
+            </button>
+          )}
+          {reorderHandle}
+        </div>
+        {slots.length === 0 ? (
+          missingUsage
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 @min-[32rem]/account-row:flex-nowrap @min-[32rem]/account-row:gap-1">
+            {slots.map((slot) => (
+              <QuotaValue
+                key={slot.key}
+                slot={slot}
+                threshold={threshold}
+                refreshing={refreshing}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      {!hasDropdown ? null : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              data-row-action=""
+              variant="ghost"
+              size="icon"
+              className="relative h-7 w-7 shrink-0 data-[state=open]:bg-state-active"
+              aria-label={`${name} actions`}
+            >
+              <Icon name="MoreHorizontal" className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            {actions ?? (
+              <ResourceOverflowMenuItems
+                items={actionItems!}
+                surface="dropdown"
+              />
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={rowRef}
@@ -142,65 +237,25 @@ export function AccountListRow({
         dragging && "relative z-10 rounded-md bg-card opacity-90 shadow-lift",
       )}
     >
-      <div
-        className={cn(
-          "relative -mx-2 flex select-none items-center gap-2 rounded-md px-2 py-2.5 hover:bg-state-hover focus-within:bg-state-hover",
-          LIST_HOVER_TRANSITION,
-          disabled && "opacity-55",
-        )}
-      >
-        <div className="grid min-w-0 flex-1 items-center gap-y-1.5 @min-[32rem]/account-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/account-row:gap-x-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {onOpen === undefined ? (
-              <div className={identityClass}>{identity}</div>
-            ) : (
-              <button
-                type="button"
-                className={cn(
-                  identityClass,
-                  "rounded-md outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:ring-2 focus-visible:ring-ring",
-                )}
-                aria-label={`Open ${name} details`}
-                onClick={onOpen}
-              >
-                {identity}
-              </button>
-            )}
-            {reorderHandle}
-          </div>
-          {slots.length === 0 ? (
-            missingUsage
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 @min-[32rem]/account-row:flex-nowrap @min-[32rem]/account-row:gap-1">
-              {slots.map((slot) => (
-                <QuotaValue
-                  key={slot.key}
-                  slot={slot}
-                  threshold={threshold}
-                  refreshing={refreshing}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-        {actions === undefined ? null : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="relative h-7 w-7 shrink-0 data-[state=open]:bg-state-active"
-                aria-label={`${name} actions`}
-              >
-                <Icon name="MoreHorizontal" className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              {actions}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </div>
+      {resolvedContextItems.length > 0 ? (
+        <ResourceContextMenu
+          label={`${name} actions`}
+          items={resolvedContextItems}
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(event.target, "[data-row-action]") ||
+            Boolean(
+              onOpen &&
+              event.target instanceof Element &&
+              event.target.closest("button[aria-label]")?.getAttribute("aria-label") ===
+                `Open ${name} details`,
+            )
+          }
+        >
+          {rowBody}
+        </ResourceContextMenu>
+      ) : (
+        rowBody
+      )}
       {error == null ? null : (
         <div
           role="alert"

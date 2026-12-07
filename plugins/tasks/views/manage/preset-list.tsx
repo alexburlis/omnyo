@@ -1,10 +1,13 @@
 import type { Preset } from "../../shared/contract.js";
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import {
   PERMISSION_LABELS,
   describePresetEnvironment,
 } from "./preset-dialog.js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import { StatusBadge } from "@/components/ui/status-row";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
 import { Hint } from "../../components/hint.js";
@@ -43,7 +46,36 @@ export function PresetList({
       className="divide-y divide-border-hairline overflow-hidden rounded-lg border border-border bg-card"
     >
       {presets.map((preset) => (
-        <li key={preset.id} className="flex items-start gap-3 px-3.5 py-3">
+        <ResourceContextMenu
+          key={preset.id}
+          label={preset.name}
+          items={[
+            {
+              label: "Edit preset",
+              icon: "Edit",
+              onSelect: () => onEdit(preset),
+            },
+            {
+              label: "Copy preset name",
+              icon: "Copy",
+              onSelect: () => {
+                void experimental_copyToClipboard({ text: preset.name }).then(
+                  (ok) => {
+                    if (ok) toast.success("Copied preset name");
+                  },
+                );
+              },
+            },
+            { kind: "separator" },
+            {
+              label: "Delete preset",
+              icon: "Trash2",
+              tone: "destructive",
+              onSelect: () => onDelete(preset),
+            },
+          ]}
+        >
+          <li className="flex items-start gap-3 px-3.5 py-3">
           <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-state-hover text-muted-foreground">
             <Icon name="Bot" aria-hidden="true" className="size-4" />
           </span>
@@ -115,7 +147,8 @@ export function PresetList({
               </Button>
             </Hint>
           </div>
-        </li>
+          </li>
+        </ResourceContextMenu>
       ))}
     </ul>
   );

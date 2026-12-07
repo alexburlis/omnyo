@@ -238,4 +238,35 @@ describe("WindowTabStrip", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByRole("button", { name: "New tab" })).toBeNull();
   });
+
+  it("opens context menus for window tabs and the new-tab button", async () => {
+    const store = createStore();
+    store.set(windowTabsAtom, twoTabs());
+    renderStrip(store);
+
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "Settings" }), {
+      button: 2,
+    });
+
+    const tabMenu = await screen.findByRole("menu", {
+      name: "Settings tab options",
+    });
+
+    expect(tabMenu.textContent).toContain("Copy link");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate tab" }));
+
+    expect(tabIds(store)).toHaveLength(3);
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "New tab" }), {
+      button: 2,
+    });
+
+    const newTabMenu = await screen.findByRole("menu", {
+      name: "New tab options",
+    });
+
+    expect(newTabMenu.textContent).toContain("Settings");
+    fireEvent.click(screen.getByRole("menuitem", { name: /^New tab/ }));
+    expect(tabIds(store)).toHaveLength(4);
+  });
 });

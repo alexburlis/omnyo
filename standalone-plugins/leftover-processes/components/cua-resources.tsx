@@ -1,3 +1,4 @@
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
 import type { CuaResourceView } from "../cua-contract";
 import { formatBytes, formatDuration } from "../lib/format";
 import { Button } from "@omnyo/shared-ui/button";
@@ -45,6 +46,31 @@ export function CuaResources({
               tone={reason.tone}
               title={resource.sandbox.name}
               status={reason.text}
+              contextMenuLabel={resource.sandbox.name}
+              contextMenuItems={[
+                {
+                  label: "Open owning chat",
+                  icon: "MessageSquare",
+                  onSelect: () => onOpenThread(resource.ownerThreadId),
+                },
+                ...(resource.ownership === "managed" && resource.transition.kind === "stable"
+                  ? [
+                      {
+                        label: resource.keepRequested ? "Allow cleanup" : "Keep running",
+                        icon: "Clock" as const,
+                        disabled: busyKey !== null,
+                        onSelect: () => onKeep(resource),
+                      },
+                    ]
+                  : []),
+                { kind: "separator" },
+                {
+                  label: "Copy sandbox name",
+                  icon: "Copy",
+                  onSelect: () =>
+                    void experimental_copyToClipboard({ text: resource.sandbox.name }),
+                },
+              ]}
               meta={[
                 resource.lastObserved?.memory.kind === "footprint"
                   ? `Last measured ${formatBytes(resource.lastObserved.memory.bytes)}, ${formatDuration(Date.now() - resource.lastObserved.at)} ago`

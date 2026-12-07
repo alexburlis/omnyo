@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
+  experimental_useAppNavigate,
   experimental_usePluginId,
   experimental_useThreadActions,
   Markdown,
@@ -21,6 +23,8 @@ import {
 } from "./shared";
 import { ProjectImagePreview } from "./project-image";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { readGlanceExpansion, writeGlanceExpansion } from "../lib/expansion-storage";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -89,65 +93,98 @@ const proofKinds = {
 
 function ProofRow({ entry, link }: ProofRowProps) {
   const kind = proofKinds[entry.kind];
+  const command = link?.linked ? link.command : entry.command;
+
+  const proofItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Copy claim",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: entry.claim }),
+    },
+    ...(command
+      ? [
+          {
+            label: "Copy command",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: command }),
+          },
+        ]
+      : []),
+    ...(entry.ref !== undefined
+      ? [
+          {
+            label: "Copy reference",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: entry.ref! }),
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <details className="group rounded-2xl border border-border text-sm open:bg-surface-recessed">
-      <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-state-hover [&::-webkit-details-marker]:hidden">
-        <Icon
-          name="ChevronRight"
-          className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground transition-transform duration-(--motion-duration-base) ease-(--motion-ease-smooth) group-open:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-        <span title={kind.explain} className="shrink-0">
-          <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
-        </span>{" "}
-        <span className="min-w-0 break-words">{entry.claim}</span>
-      </summary>
-      <div className="space-y-2 px-2.5 pb-2.5 pl-8">
-        {link?.linked ? (
-          <>
-            <p
-              className={
-                link.exitCode !== null && link.exitCode !== 0
-                  ? "text-xs text-destructive-text"
-                  : "text-xs text-muted-foreground"
-              }
-            >
-              Event {link.eventSeq}
-              {link.status === null ? "" : ` · ${link.status}`}
-              {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
-            </p>
-            {link.command === null ? null : (
-              <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised-solid px-2 py-1.5 font-mono text-xs">
-                {link.command}
-              </pre>
-            )}
-            {link.cwd === null ? null : (
-              <p className="break-all text-xs text-muted-foreground">{link.cwd}</p>
-            )}
-            {link.excerptUnavailable ? (
-              <p className="text-xs text-muted-foreground">Output excerpt unavailable.</p>
-            ) : link.excerpt === null || link.excerpt === "" ? (
-              <p className="text-xs text-muted-foreground">No text output.</p>
-            ) : (
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised-solid px-2 py-1.5 font-mono text-xs">
-                {link.excerpt}
-              </pre>
-            )}
-          </>
-        ) : (
-          <>
-            <p className="text-xs text-muted-foreground">Not linked</p>
-            {entry.command === undefined ? null : (
-              <pre className="whitespace-pre-wrap break-words text-xs">{entry.command}</pre>
-            )}
-          </>
-        )}
-        {entry.ref === undefined ? null : (
-          <p className="break-words text-xs text-muted-foreground">{entry.ref}</p>
-        )}
-      </div>
-    </details>
+    <ResourceContextMenu
+      label="Evidence item"
+      items={proofItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "summary, pre")}
+    >
+      <details className="group rounded-2xl border border-border text-sm open:bg-surface-recessed">
+        <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-state-hover [&::-webkit-details-marker]:hidden">
+          <Icon
+            name="ChevronRight"
+            className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground transition-transform duration-(--motion-duration-base) ease-(--motion-ease-smooth) group-open:rotate-90 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+          <span title={kind.explain} className="shrink-0">
+            <StatusBadge tone={kind.tone}>{kind.label}</StatusBadge>
+          </span>{" "}
+          <span className="min-w-0 break-words">{entry.claim}</span>
+        </summary>
+        <div className="space-y-2 px-2.5 pb-2.5 pl-8">
+          {link?.linked ? (
+            <>
+              <p
+                className={
+                  link.exitCode !== null && link.exitCode !== 0
+                    ? "text-xs text-destructive-text"
+                    : "text-xs text-muted-foreground"
+                }
+              >
+                Event {link.eventSeq}
+                {link.status === null ? "" : ` · ${link.status}`}
+                {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
+              </p>
+              {link.command === null ? null : (
+                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised-solid px-2 py-1.5 font-mono text-xs">
+                  {link.command}
+                </pre>
+              )}
+              {link.cwd === null ? null : (
+                <p className="break-all text-xs text-muted-foreground">{link.cwd}</p>
+              )}
+              {link.excerptUnavailable ? (
+                <p className="text-xs text-muted-foreground">Output excerpt unavailable.</p>
+              ) : link.excerpt === null || link.excerpt === "" ? (
+                <p className="text-xs text-muted-foreground">No text output.</p>
+              ) : (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-raised-solid px-2 py-1.5 font-mono text-xs">
+                  {link.excerpt}
+                </pre>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">Not linked</p>
+              {entry.command === undefined ? null : (
+                <pre className="whitespace-pre-wrap break-words text-xs">{entry.command}</pre>
+              )}
+            </>
+          )}
+          {entry.ref === undefined ? null : (
+            <p className="break-words text-xs text-muted-foreground">{entry.ref}</p>
+          )}
+        </div>
+      </details>
+    </ResourceContextMenu>
   );
 }
 
@@ -171,6 +208,8 @@ function CardFacts({ card }: { card: Card }) {
 }
 
 function CardDeliverables({ card }: { card: Card }) {
+  const navigate = experimental_useAppNavigate();
+
   if (card.deliverables.length === 0) return null;
 
   return (
@@ -179,22 +218,37 @@ function CardDeliverables({ card }: { card: Card }) {
         Deliverables
       </h3>
       {card.deliverables.map((deliverable) => (
-        <div
+        <ResourceContextMenu
           key={`${deliverable.title}:${deliverable.href}`}
-          className="min-w-0 break-words text-sm"
+          label={deliverable.title}
+          items={[
+            {
+              label: "Open",
+              icon: "ArrowUpRight",
+              onSelect: () => navigate.openUrl(deliverable.href),
+            },
+            {
+              label: "Copy target",
+              icon: "Copy",
+              onSelect: () => void experimental_copyToClipboard({ text: deliverable.href }),
+            },
+          ]}
+          shouldOpen={(event) => isContainerContextMenuTarget(event.target, "a, button")}
         >
-          <Markdown content={`[${escapeLinkTitle(deliverable.title)}](<${deliverable.href}>)`} />
-          {deliverable.meta === undefined ? null : (
-            <p className="text-xs text-muted-foreground">{deliverable.meta}</p>
-          )}
-          {deliverable.preview === undefined ? null : (
-            <ProjectImagePreview
-              key={`${deliverable.preview.projectId}:${deliverable.preview.path}`}
-              image={deliverable.preview}
-              title={deliverable.title}
-            />
-          )}
-        </div>
+          <div className="min-w-0 break-words text-sm">
+            <Markdown content={`[${escapeLinkTitle(deliverable.title)}](<${deliverable.href}>)`} />
+            {deliverable.meta === undefined ? null : (
+              <p className="text-xs text-muted-foreground">{deliverable.meta}</p>
+            )}
+            {deliverable.preview === undefined ? null : (
+              <ProjectImagePreview
+                key={`${deliverable.preview.projectId}:${deliverable.preview.path}`}
+                image={deliverable.preview}
+                title={deliverable.title}
+              />
+            )}
+          </div>
+        </ResourceContextMenu>
       ))}
     </section>
   );
@@ -667,122 +721,156 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
   };
 
   return (
-    <section
-      data-glance-card=""
-      data-glance-complete={complete || undefined}
-      className={`min-w-0 overflow-hidden rounded-2xl border border-border bg-surface-raised-solid ${open ? "basis-full" : "grow basis-64"}`}
+    <ResourceContextMenu
+      label="Chat card"
+      items={[
+        {
+          label: open ? "Collapse card" : "Expand card",
+          icon: open ? "ChevronUp" : "ChevronDown",
+          onSelect: () => setOpen(!open),
+        },
+        {
+          label: "Copy status",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: line }),
+        },
+        ...(presentation.headline !== line
+          ? [
+              {
+                label: "Copy headline",
+                icon: "Copy" as const,
+                onSelect: () => void experimental_copyToClipboard({ text: presentation.headline }),
+              },
+            ]
+          : []),
+      ]}
+      shouldOpen={(event) =>
+        isContainerContextMenuTarget(event.target, "a, details") ||
+        Boolean(
+          event.target instanceof Element &&
+          event.target.closest("button[data-glance-card-toggle]") !== null,
+        )
+      }
     >
-      <LastLoaded current={current} loading={loading} />
-      <StaleStatus stale={card.stale} />
-      {archive !== null ? (
-        <div className="flex min-w-0 items-center gap-3 py-2 pr-2 pl-3">
+      <section
+        data-glance-card=""
+        data-glance-complete={complete || undefined}
+        className={`min-w-0 overflow-hidden rounded-2xl border border-border bg-surface-raised-solid ${open ? "basis-full" : "grow basis-64"}`}
+      >
+        <LastLoaded current={current} loading={loading} />
+        <StaleStatus stale={card.stale} />
+        {archive !== null ? (
+          <div className="flex min-w-0 items-center gap-3 py-2 pr-2 pl-3">
+            <button
+              data-glance-card-toggle=""
+              type="button"
+              aria-label="Chat card"
+              aria-expanded={open}
+              aria-controls={bodyId}
+              aria-describedby={`${lineId} ${readyId} ${freshnessId}`}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={() => setOpen(!open)}
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-background">
+                <Icon name="Check" className="size-3" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span
+                  id={lineId}
+                  className="block whitespace-normal break-words text-sm font-medium max-md:truncate"
+                  title={line}
+                >
+                  {line}
+                </span>
+                {open || compact || presentation.headline === line ? null : (
+                  <span
+                    className="line-clamp-2 block whitespace-normal break-words text-xs text-muted-foreground"
+                    title={presentation.headline}
+                  >
+                    {presentation.headline}
+                  </span>
+                )}
+              </span>
+              <span id={readyId} className="sr-only">
+                {readyLabel}
+              </span>
+              <span id={freshnessId} className="sr-only">
+                {freshness}
+              </span>
+            </button>
+
+            {showArchiveAction ? (
+              <>
+                <NotReadyButton thread={archive} compact={compact} />
+                <ArchiveButton thread={archive} compact={compact} />
+              </>
+            ) : null}
+          </div>
+        ) : (
           <button
+            data-glance-card-toggle=""
             type="button"
             aria-label="Chat card"
             aria-expanded={open}
             aria-controls={bodyId}
-            aria-describedby={`${lineId} ${readyId} ${freshnessId}`}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            aria-describedby={
+              open
+                ? `${phaseId} ${freshnessId}`
+                : `${lineId}${ready ? ` ${readyId}` : ""} ${freshnessId}`
+            }
+            className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-state-hover focus-visible:bg-state-hover"
             onClick={() => setOpen(!open)}
           >
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-background">
-              <Icon name="Check" className="size-3" aria-hidden="true" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span
-                id={lineId}
-                className="block whitespace-normal break-words text-sm font-medium max-md:truncate"
-                title={line}
-              >
-                {line}
-              </span>
-              {open || compact || presentation.headline === line ? null : (
-                <span
-                  className="line-clamp-2 block whitespace-normal break-words text-xs text-muted-foreground"
-                  title={presentation.headline}
-                >
-                  {presentation.headline}
-                </span>
-              )}
-            </span>
-            <span id={readyId} className="sr-only">
-              {readyLabel}
-            </span>
-            <span id={freshnessId} className="sr-only">
-              {freshness}
-            </span>
-          </button>
+            <StatusChip status={presentation.status} />
 
-          {showArchiveAction ? (
-            <>
-              <NotReadyButton thread={archive} compact={compact} />
-              <ArchiveButton thread={archive} compact={compact} />
-            </>
+            {open ? (
+              <span className="flex min-w-0 flex-1 overflow-hidden">
+                <PhaseLane id={phaseId} phase={view.card.phase} status={presentation.status} />
+              </span>
+            ) : (
+              <>
+                <span
+                  id={lineId}
+                  className="min-w-0 flex-1 truncate text-sm font-medium"
+                  title={line}
+                >
+                  {line}
+                </span>
+                {ready || presentation.next === null ? null : <NextHint next={presentation.next} />}
+                {ready ? (
+                  <span
+                    id={readyId}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 font-medium text-success-foreground"
+                  >
+                    <Icon name="Archive" className="size-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">{readyLabel}</span>
+                    <span className="sr-only sm:hidden">{readyLabel}</span>
+                  </span>
+                ) : null}
+              </>
+            )}
+            <Freshness id={freshnessId} card={card} current={current} loading={loading} />
+            <Icon
+              name={open ? "ChevronUp" : "ChevronDown"}
+              className="size-3.5 shrink-0 text-subtle-foreground"
+              aria-hidden="true"
+            />
+          </button>
+        )}
+        <CardAlert error={error} seenError={seenError} refresh={refresh} className="px-3 pb-2" />
+        <div id={bodyId} hidden={!open} className="border-t border-border">
+          {open ? (
+            <CardBody
+              view={view}
+              diff={diff}
+              readiness={readiness}
+              changed={changed}
+              presentation={presentation}
+              complete={complete}
+            />
           ) : null}
         </div>
-      ) : (
-        <button
-          type="button"
-          aria-label="Chat card"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          aria-describedby={
-            open
-              ? `${phaseId} ${freshnessId}`
-              : `${lineId}${ready ? ` ${readyId}` : ""} ${freshnessId}`
-          }
-          className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-state-hover focus-visible:bg-state-hover"
-          onClick={() => setOpen(!open)}
-        >
-          <StatusChip status={presentation.status} />
-
-          {open ? (
-            <span className="flex min-w-0 flex-1 overflow-hidden">
-              <PhaseLane id={phaseId} phase={view.card.phase} status={presentation.status} />
-            </span>
-          ) : (
-            <>
-              <span
-                id={lineId}
-                className="min-w-0 flex-1 truncate text-sm font-medium"
-                title={line}
-              >
-                {line}
-              </span>
-              {ready || presentation.next === null ? null : <NextHint next={presentation.next} />}
-              {ready ? (
-                <span
-                  id={readyId}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-1.5 py-0.5 font-medium text-success-foreground"
-                >
-                  <Icon name="Archive" className="size-3" aria-hidden="true" />
-                  <span className="hidden sm:inline">{readyLabel}</span>
-                  <span className="sr-only sm:hidden">{readyLabel}</span>
-                </span>
-              ) : null}
-            </>
-          )}
-          <Freshness id={freshnessId} card={card} current={current} loading={loading} />
-          <Icon
-            name={open ? "ChevronUp" : "ChevronDown"}
-            className="size-3.5 shrink-0 text-subtle-foreground"
-            aria-hidden="true"
-          />
-        </button>
-      )}
-      <CardAlert error={error} seenError={seenError} refresh={refresh} className="px-3 pb-2" />
-      <div id={bodyId} hidden={!open} className="border-t border-border">
-        {open ? (
-          <CardBody
-            view={view}
-            diff={diff}
-            readiness={readiness}
-            changed={changed}
-            presentation={presentation}
-            complete={complete}
-          />
-        ) : null}
-      </div>
-    </section>
+      </section>
+    </ResourceContextMenu>
   );
 }

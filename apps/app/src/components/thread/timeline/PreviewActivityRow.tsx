@@ -18,7 +18,16 @@ import {
 } from "@/components/ui/managed-preview-link";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useRewriteLocalhostLinksPreference } from "@/lib/localhost-link-rewrite-preference";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
@@ -120,46 +129,95 @@ export function PreviewActivityRow({
     routedHref !== undefined && !removed && !UNOPENABLE_STATES.has(state);
 
   return (
-    <TimelineLedgerStaticRow
-      horizontalPadding={horizontalPadding}
-      glyph={
-        <TimelineRowDotGlyph
-          toneClassName={DOT_TONE_CLASS_NAMES[removed ? "removed" : state]}
-        />
-      }
-      figure={
-        openable ? (
-          <a
-            href={routedHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open ${previewActivityDisplayUrl(url)}`}
-            className={cn(
-              "ml-auto -mr-1.5 shrink-0 rounded-md px-1.5 text-xs leading-5.5 text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              CONTROL_PRESS_TRANSITION,
-              CONTROL_PRESS_FEEDBACK,
-            )}
-            onClick={(event) =>
-              openManagedPreviewInApp(event, routedHref, onOpenLink)
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "button, a")
+        }
+      >
+        <div>
+          <TimelineLedgerStaticRow
+            horizontalPadding={horizontalPadding}
+            glyph={
+              <TimelineRowDotGlyph
+                toneClassName={
+                  DOT_TONE_CLASS_NAMES[removed ? "removed" : state]
+                }
+              />
+            }
+            figure={
+              openable ? (
+                <a
+                  href={routedHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${previewActivityDisplayUrl(url)}`}
+                  className={cn(
+                    "ml-auto -mr-1.5 shrink-0 rounded-md px-1.5 text-xs leading-5.5 text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    CONTROL_PRESS_TRANSITION,
+                    CONTROL_PRESS_FEEDBACK,
+                  )}
+                  onClick={(event) =>
+                    openManagedPreviewInApp(event, routedHref, onOpenLink)
+                  }
+                >
+                  Open
+                </a>
+              ) : undefined
             }
           >
-            Open
-          </a>
-        ) : undefined
-      }
-    >
-      <TimelineTitleView
-        title={title}
-        onTitleAction={onTitleAction}
-        ledger="row"
-      />
-      <span
-        ref={ref}
-        data-preview-activity-state={removed ? "removed" : state}
-        className="shrink-0 whitespace-nowrap text-xs text-timeline-meta"
-      >
-        {meta}
-      </span>
-    </TimelineLedgerStaticRow>
+            <TimelineTitleView
+              title={title}
+              onTitleAction={onTitleAction}
+              ledger="row"
+            />
+            <span
+              ref={ref}
+              data-preview-activity-state={removed ? "removed" : state}
+              className="shrink-0 whitespace-nowrap text-xs text-timeline-meta"
+            >
+              {meta}
+            </span>
+          </TimelineLedgerStaticRow>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Preview options">
+        {openable && routedHref ? (
+          <ContextMenuItem
+            onSelect={() => {
+              if (!onOpenLink?.({ href: routedHref })) {
+                window.open(routedHref, "_blank", "noopener,noreferrer");
+              }
+            }}
+          >
+            <Icon name="ArrowUpRight" aria-hidden="true" />
+            Open preview
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(routedHref ?? url, {
+              successMessage: "Copied preview URL",
+            });
+          }}
+        >
+          <Icon name="Link" aria-hidden="true" />
+          Copy preview URL
+        </ContextMenuItem>
+        {host.length > 0 ? (
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(host, {
+                successMessage: "Copied host",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy host
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import {
+  experimental_copyToClipboard,
   experimental_matchesShortcutKey as matchesShortcutKey,
   type ExperimentalShortcutKeyEvent,
 } from "@omnyo/plugin-sdk/app";
@@ -11,6 +13,7 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from "../../shared/contract.js";
+import { PANEL_PATH, tasksRouteToSubPath } from "../../shell/routes.js";
 import { CONTROL_HOVER_TRANSITION } from "@/components/ui/motion";
 import {
   DropdownMenu,
@@ -268,6 +271,9 @@ export function TaskContextMenu({
   onMoveToProject,
   onOpenBeside,
   openBesideLabel = "Open beside",
+  disabled = false,
+  onOpen,
+  onDelete,
   children,
 }: {
   task: Task;
@@ -277,6 +283,9 @@ export function TaskContextMenu({
   onMoveToProject: (task: Task, projectId: string) => void;
   onOpenBeside?: () => void;
   openBesideLabel?: "Open beside" | "Replace this chat";
+  disabled?: boolean;
+  onOpen?: () => void;
+  onDelete?: () => void;
   children: ReactNode;
 }) {
   const toggleLabel = (labelId: string) => {
@@ -289,26 +298,35 @@ export function TaskContextMenu({
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent aria-label="Task actions" className="min-w-44">
+      <ContextMenuTrigger asChild disabled={disabled}>
+        {children}
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label="Task actions" size="default">
+        {onOpen ? (
+          <ContextMenuItem onSelect={onOpen}>
+            <Icon name="ArrowUpRight" aria-hidden />
+            Open
+          </ContextMenuItem>
+        ) : null}
         {onOpenBeside ? (
           <>
             <ContextMenuItem
               textValue={openBesideLabel}
               onSelect={onOpenBeside}
             >
+              <Icon name="Columns2" aria-hidden />
               {openBesideLabel}
             </ContextMenuItem>
-            <ContextMenuSeparator />
           </>
         ) : null}
+        {onOpen || onOpenBeside ? <ContextMenuSeparator /> : null}
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <StatusIcon status={task.status} />
             <span>Status</span>
             <ContextMenuShortcut>S</ContextMenuShortcut>
           </ContextMenuSubTrigger>
-          <ContextMenuSubContent className="min-w-48">
+          <ContextMenuSubContent size="wide">
             {TASK_STATUSES.map((status) => (
               <ContextMenuItem
                 key={status}
@@ -338,7 +356,7 @@ export function TaskContextMenu({
             <span>Priority</span>
             <ContextMenuShortcut>P</ContextMenuShortcut>
           </ContextMenuSubTrigger>
-          <ContextMenuSubContent className="min-w-44">
+          <ContextMenuSubContent size="default">
             {PRIORITY_MENU_ORDER.map((priority) => (
               <ContextMenuItem
                 key={priority}
@@ -367,7 +385,7 @@ export function TaskContextMenu({
             <Icon name="Clock" />
             <span>Due date</span>
           </ContextMenuSubTrigger>
-          <ContextMenuSubContent className="min-w-44">
+          <ContextMenuSubContent size="default">
             {DUE_DATE_PRESETS.map(([label, days]) => {
               const value = localIsoDate(days);
 
@@ -403,7 +421,7 @@ export function TaskContextMenu({
               <Icon name="ListTodo" />
               <span>Labels</span>
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="min-w-48">
+            <ContextMenuSubContent size="wide">
               {projectLabels.map((label) => (
                 <ContextMenuCheckboxItem
                   key={label.id}
@@ -429,7 +447,7 @@ export function TaskContextMenu({
               <Icon name="ArrowUpRight" />
               <span>Move to project</span>
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="min-w-48">
+            <ContextMenuSubContent size="wide">
               {projects.map((project) => (
                 <ContextMenuItem
                   key={project.id}
@@ -464,6 +482,49 @@ export function TaskContextMenu({
               ))}
             </ContextMenuSubContent>
           </ContextMenuSub>
+        ) : null}
+
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            void experimental_copyToClipboard({ text: task.key }).then(
+              (ok) => {
+                if (ok) toast.success(`Copied ${task.key}`);
+              },
+            );
+          }}
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy key
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const subPath = tasksRouteToSubPath({
+              kind: "task",
+              taskKey: task.key,
+            });
+
+            const origin =
+              typeof window !== "undefined" ? window.location.origin : "";
+
+            void experimental_copyToClipboard({
+              text: `${origin}/plugins/tasks/${PANEL_PATH}/${subPath}`,
+            }).then((ok) => {
+              if (ok) toast.success("Copied link");
+            });
+          }}
+        >
+          <Icon name="Link2" aria-hidden />
+          Copy link
+        </ContextMenuItem>
+        {onDelete ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onSelect={onDelete}>
+              <Icon name="Trash2" aria-hidden />
+              Delete task
+            </ContextMenuItem>
+          </>
         ) : null}
       </ContextMenuContent>
     </ContextMenu>

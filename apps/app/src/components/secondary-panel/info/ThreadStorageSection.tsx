@@ -13,6 +13,7 @@ import {
   formatLifecycleErrorDescription,
 } from "@/lib/lifecycle-errors";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { resolveRightPanelFileIconName } from "../rightPanelFileVisuals";
 import type { ThreadStorageBrowserController } from "../useThreadStorageBrowser";
 import {
@@ -183,6 +184,17 @@ export function ThreadStorageSection({
                   onSelect: () => toggleFolder(node.chainPaths),
                 }
           }
+          actions={[
+            {
+              icon: "Copy",
+              label: "Copy folder path",
+              onSelect: () => {
+                void copyToClipboardWithToast(node.path, {
+                  successMessage: "Copied folder path",
+                });
+              },
+            },
+          ]}
         />
       );
     }
@@ -207,6 +219,15 @@ export function ThreadStorageSection({
             icon: "ExternalLink",
             label: "Open file in tab",
             onSelect: () => selectPath(node.path),
+          },
+          {
+            icon: "Copy",
+            label: "Copy path",
+            onSelect: () => {
+              void copyToClipboardWithToast(node.path, {
+                successMessage: "Copied path",
+              });
+            },
           },
         ]}
       />

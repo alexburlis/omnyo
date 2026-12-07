@@ -3,10 +3,18 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   useCloseMobileSidebar,
   useIsSidebarFramed,
+  useOptionalSidebar,
 } from "@/components/ui/sidebar.js";
 import {
   CHROME_ROW_CLASS,
@@ -59,13 +67,17 @@ export function SidebarTopReserveRow({
 export function SidebarResizeHandle({
   isResizing,
   onMouseDown,
+  onResetWidth,
   testId,
 }: {
   isResizing: boolean;
   onMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetWidth?: () => void;
   testId: string;
 }) {
-  return (
+  const sidebar = useOptionalSidebar();
+
+  const handle = (
     <div
       data-testid={testId}
       className={cn(
@@ -75,5 +87,27 @@ export function SidebarResizeHandle({
       )}
       onMouseDown={onMouseDown}
     />
+  );
+
+  if (!onResetWidth && !sidebar) return handle;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{handle}</ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Sidebar divider options">
+        {onResetWidth ? (
+          <ContextMenuItem onSelect={onResetWidth}>
+            <Icon name="RotateCcw" aria-hidden="true" />
+            Reset sidebar width
+          </ContextMenuItem>
+        ) : null}
+        {sidebar ? (
+          <ContextMenuItem onSelect={sidebar.toggleSidebar}>
+            <Icon name="PanelLeft" aria-hidden="true" />
+            {sidebar.open ? "Hide sidebar" : "Show sidebar"}
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

@@ -6,21 +6,73 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 
 const provedRoots = {
+  "apps/app/src/components/git-diff/GitDiffCardHeader.tsx": 1,
+  "apps/app/src/components/layout/AccountContextMenu.tsx": 1,
+  "apps/app/src/components/layout/AppBreadcrumbs.tsx": 2,
+  "apps/app/src/components/layout/AppFooter.tsx": 3,
+  "apps/app/src/components/layout/PaneScopeChip.tsx": 1,
+  "apps/app/src/components/layout/WindowRightPanelToggle.tsx": 1,
+  "apps/app/src/components/layout/WindowTabStrip.tsx": 2,
+  "apps/app/src/components/notifications/NotificationCenter.tsx": 1,
+  "apps/app/src/components/pickers/ModelFavoritesBar.tsx": 5,
   "apps/app/src/components/pickers/ModelPickerMatrix.tsx": 1,
   "apps/app/src/components/plugin/ExperimentalFileLink.tsx": 1,
-  "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx": 1,
+  "apps/app/src/components/plugin/PluginSidebarEntry.tsx": 1,
+  "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx": 2,
+  "apps/app/src/components/promptbox/AttachmentPreview.tsx": 2,
+  "apps/app/src/components/promptbox/ComposerSendMenu.tsx": 1,
+  "apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx": 1,
+  "apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx": 2,
+  "apps/app/src/components/promptbox/dock/NewChatDock.tsx": 1,
+  "apps/app/src/components/secondary-panel/BrowserNewTabScreen.tsx": 1,
+  "apps/app/src/components/secondary-panel/FilePreviewChrome.tsx": 1,
+  "apps/app/src/components/secondary-panel/NewTabFileSearch.tsx": 2,
   "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx": 1,
-  "apps/app/src/components/sidebar/AppNavRail.tsx": 2,
-  "apps/app/src/components/sidebar/ProjectRail.tsx": 1,
+  "apps/app/src/components/secondary-panel/info/info-list.tsx": 1,
+  "apps/app/src/components/sidebar/AppNavRail.tsx": 3,
+  "apps/app/src/components/sidebar/ProjectRail.tsx": 3,
+  "apps/app/src/components/sidebar/RailSpaceTile.tsx": 1,
+  "apps/app/src/components/sidebar/RailToolsLauncher.tsx": 2,
+  "apps/app/src/components/sidebar/ScopedProject.tsx": 1,
+  "apps/app/src/components/sidebar/SectionSidebar.tsx": 2,
+  "apps/app/src/components/sidebar/SidebarChrome.tsx": 1,
+  "apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx": 1,
+  "apps/app/src/components/sidebar/SidebarPluginAttentionGlyph.tsx": 1,
+  "apps/app/src/components/sidebar/SidebarScopeHeader.tsx": 1,
+  "apps/app/src/components/sidebar/SidebarUnreadNavigation.tsx": 1,
+  "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx": 3,
   "apps/app/src/components/thread/ThreadActionsMenu.tsx": 1,
+  "apps/app/src/components/thread/ThreadWorkspaceOpenButton.tsx": 1,
+  "apps/app/src/components/thread/WorkspaceChangesList.tsx": 1,
   "apps/app/src/components/thread/terminal/ThreadTerminalView.tsx": 1,
+  "apps/app/src/components/thread/timeline/ChildActivityRow.tsx": 1,
+  "apps/app/src/components/thread/timeline/ConversationAttachments.tsx": 2,
+  "apps/app/src/components/thread/timeline/PreviewActivityRow.tsx": 1,
+  "apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx": 1,
+  "apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx": 1,
+  "apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx": 1,
+  "apps/app/src/components/thread/timeline/TurnGitPill.tsx": 3,
+  "apps/app/src/components/thread/timeline/message-actions.tsx": 1,
+  "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx": 1,
   "apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx": 1,
-  "apps/app/src/components/ui/markdown-preview.tsx": 1,
-  "plugins/docs/app.tsx": 1,
+  "apps/app/src/components/ui/copy-button.tsx": 1,
+  "apps/app/src/components/ui/markdown-preview.tsx": 3,
+  "apps/app/src/components/ui/sidebar.tsx": 1,
+  "apps/app/src/views/NeedsYouPage.tsx": 1,
+  "apps/app/src/views/RootComposeStartingChats.tsx": 1,
+  "apps/app/src/views/home-orientation/HomeOrientation.tsx": 1,
+  "apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx": 1,
+  "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx": 4,
+  "plugins/docs/app.tsx": 2,
+  "plugins/git/FileRow.tsx": 1,
+  "plugins/monaco-editor/components/FileTreePanel.tsx": 2,
   "plugins/tasks/views/list/property-menus.tsx": 1,
+  "plugins/tasks/views/work/list.tsx": 1,
+  "plugins/tasks/views/work/slip.tsx": 1,
   "plugins/thread-list/app/list/ChatGroupRow.tsx": 1,
   "plugins/thread-list/app/list/ProjectActionsMenu.tsx": 1,
   "plugins/thread-list/app/list/ProjectRow.tsx": 1,
+  "plugins/thread-list/app/list/ProjectSidebarItems.tsx": 1,
   "plugins/thread-list/app/list/SidebarSectionRow.tsx": 1,
   "plugins/thread-list/app/list/SidebarVisibilityControls.tsx": 1,
 };
@@ -121,4 +173,64 @@ it("accounts for every in-tree shared context menu or its explicit HTML opt-out"
   }
 
   expect(Object.fromEntries(actual)).toEqual(provedRoots);
+});
+
+it("disallows direct @radix-ui/react-context-menu imports outside shared-ui and plugin shims", () => {
+  const root = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../..",
+  );
+
+  const files = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      "apps/app/src",
+      "plugins",
+      "standalone-plugins",
+    ],
+    { cwd: root, encoding: "utf8" },
+  ).split("\0");
+
+  const directImports: string[] = [];
+
+  for (const file of files) {
+    if (
+      !/\.(?:ts|tsx)$/.test(file) ||
+      /\.(?:test|stories)\.(?:ts|tsx)$/.test(file) ||
+      file === "apps/app/src/lib/plugin-frontend.ts"
+    ) {
+      continue;
+    }
+
+    const text = readFileSync(join(root, file), "utf8");
+
+    if (!text.includes("@radix-ui/react-context-menu")) continue;
+
+    const source = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+
+    for (const statement of source.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === "@radix-ui/react-context-menu"
+      ) {
+        directImports.push(file);
+        break;
+      }
+    }
+  }
+
+  expect(directImports).toEqual([]);
 });

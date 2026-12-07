@@ -11,6 +11,9 @@ export const SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER =
 export const SHARED_UI_NATIVE_PRESENTATION_SPECIFIER =
   "@omnyo/shared-ui/native-presentation-context";
 
+export const SHARED_UI_NATIVE_CONTEXT_MENU_SPECIFIER =
+  "@omnyo/shared-ui/native-context-menu";
+
 export const RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
   react: "react",
   "react-dom": "reactDom",
@@ -36,6 +39,7 @@ export const RUNTIME_SLOT_BY_SPECIFIER = Object.freeze({
   "tailwind-merge": "tailwindMerge",
   "class-variance-authority": "classVarianceAuthority",
   [SHARED_UI_NATIVE_PRESENTATION_SPECIFIER]: "nativePresentation",
+  [SHARED_UI_NATIVE_CONTEXT_MENU_SPECIFIER]: "nativeContextMenu",
   [SHARED_UI_ICON_SPECIFIER]: "sharedUiIcon",
   [SHARED_UI_QUESTION_FORM_HOST_SPECIFIER]: "questionFormHost",
   [SHARED_UI_VOICE_INPUT_TEXTAREA_SPECIFIER]: "voiceInputTextarea",

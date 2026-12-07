@@ -1,14 +1,27 @@
 import { useMemo } from "react";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { SECTION_COUNT_CLASS } from "@omnyo/shared-ui/section-header";
 import { StatusDot } from "@omnyo/shared-ui/status-row";
 import { useProjectRailCatalog } from "@/components/sidebar/project-rail-catalog";
+import {
+  copyRouteLinkToClipboard,
+  copyToClipboardWithToast,
+} from "@/lib/clipboard";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { getThreadRoutePath } from "@/lib/route-paths";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import {
   HOME_CARD_KIND_DESCRIPTION,
@@ -107,6 +120,7 @@ function HomeNeedsRowButton({
   projectName,
   now,
   onOpen,
+  onOpenSplit,
   failed = false,
 }: {
   failed?: boolean;
@@ -114,41 +128,82 @@ function HomeNeedsRowButton({
   projectName: string | null;
   now: number;
   onOpen: (row: HomeNeedsRow) => void;
+  onOpenSplit?: (row: HomeNeedsRow) => void;
 }) {
   const age = formatRelativeTime({ timestamp: row.at, now });
   const kind = failed ? "failed" : row.kind;
 
   return (
     <li>
-      <button
-        type="button"
-        aria-label={`Open ${row.title}`}
-        aria-description={
-          kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
-        }
-        onClick={() => onOpen(row)}
-        className={HOME_STATUS_ROW_CLASS}
-      >
-        {kind === null ? null : (
-          <span
-            title={HOME_CARD_KIND_DESCRIPTION[kind]}
-            className={cn(HOME_STATUS_KIND_CLASS, HOME_KIND_TONE_CLASS[kind])}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Open ${row.title}`}
+            aria-description={
+              kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
+            }
+            onClick={() => onOpen(row)}
+            className={HOME_STATUS_ROW_CLASS}
           >
-            {kind === "failed" ? "Failed" : HOME_CARD_KIND_LABEL[kind]}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-          {row.title}
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {projectName === null ? age : `${projectName} · ${age}`}
-        </span>
-        <Icon
-          name="ChevronRight"
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-        />
-      </button>
+            {kind === null ? null : (
+              <span
+                title={HOME_CARD_KIND_DESCRIPTION[kind]}
+                className={cn(HOME_STATUS_KIND_CLASS, HOME_KIND_TONE_CLASS[kind])}
+              >
+                {kind === "failed" ? "Failed" : HOME_CARD_KIND_LABEL[kind]}
+              </span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+              {row.title}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {projectName === null ? age : `${projectName} · ${age}`}
+            </span>
+            <Icon
+              name="ChevronRight"
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-subtle-foreground"
+            />
+          </button>
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label={truncateMenuLabel(row.title)}>
+          <ContextMenuItem onSelect={() => onOpen(row)}>
+            <Icon name="ArrowUpRight" aria-hidden />
+            Open
+          </ContextMenuItem>
+          {onOpenSplit ? (
+            <ContextMenuItem onSelect={() => onOpenSplit(row)}>
+              <Icon name="Columns2" aria-hidden />
+              Open beside
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() =>
+              void copyToClipboardWithToast(row.title, {
+                successMessage: "Copied title",
+              })
+            }
+          >
+            <Icon name="Copy" aria-hidden />
+            Copy title
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() =>
+              copyRouteLinkToClipboard(
+                getThreadRoutePath({
+                  projectId: row.projectId,
+                  threadId: row.threadId,
+                }),
+              )
+            }
+          >
+            <Icon name="Link2" aria-hidden />
+            Copy link
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </li>
   );
 }
@@ -221,6 +276,7 @@ export interface HomeStatusPanelProps {
   projectNames: ReadonlyMap<string, string>;
   now: number;
   onOpenRow: (row: HomeNeedsRow) => void;
+  onOpenSplitRow?: (row: HomeNeedsRow) => void;
   onOpenInbox: () => void;
 }
 
@@ -234,6 +290,7 @@ export function HomeStatusPanel({
   projectNames,
   now,
   onOpenRow,
+  onOpenSplitRow,
   onOpenInbox,
 }: HomeStatusPanelProps) {
   const quietCounts = homeQuietCountsLine({ running, ready });
@@ -285,6 +342,7 @@ export function HomeStatusPanel({
               projectName={projectNames.get(row.projectId) ?? null}
               now={now}
               onOpen={onOpenRow}
+              onOpenSplit={onOpenSplitRow}
             />
           ))}
         </ul>
@@ -326,6 +384,7 @@ export function HomeStatusPanel({
                 projectName={projectNames.get(row.projectId) ?? null}
                 now={now}
                 onOpen={onOpenRow}
+                onOpenSplit={onOpenSplitRow}
               />
             ))}
           </ul>
@@ -362,6 +421,10 @@ export function HomeStatusCards() {
     openThread({ projectId, threadId }, "replace");
   };
 
+  const openSplitStatusChat = ({ projectId, threadId }: HomeNeedsRow) => {
+    openThread({ projectId, threadId }, "right");
+  };
+
   const projectNames = useMemo(
     () =>
       new Map(catalog.entries.map(({ project }) => [project.id, project.name])),
@@ -391,6 +454,7 @@ export function HomeStatusCards() {
       projectNames={projectNames}
       now={now}
       onOpenRow={openStatusChat}
+      onOpenSplitRow={openSplitStatusChat}
       onOpenInbox={openInbox}
     />
   );

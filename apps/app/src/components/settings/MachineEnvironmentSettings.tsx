@@ -14,9 +14,15 @@ import {
   type MachineEnvironmentVariable,
 } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { Input } from "@omnyo/shared-ui/input";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
 import { SettingsSection } from "@/components/ui/settings-section";
 import { getSettingsSectionRoutePath } from "@/components/settings/settings-sections";
@@ -503,8 +509,41 @@ export function MachineEnvironmentAutomaticRow({
   const dimmed = !enabled || overridden;
   const missing = git?.status === "not logged in";
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Copy variable name",
+      icon: "Copy",
+      onSelect: () =>
+        void copyToClipboardWithToast("GH_TOKEN", {
+          successMessage: "Copied GH_TOKEN",
+        }),
+    },
+    ...(projectScope
+      ? [
+          {
+            label: "Override GH_TOKEN",
+            icon: "Edit" as const,
+            disabled: overrideDisabled,
+            onSelect: onOverride,
+          },
+        ]
+      : [
+          {
+            label: enabled ? "Disable automatic GH_TOKEN" : "Enable automatic GH_TOKEN",
+            icon: "Power" as const,
+            disabled: switchDisabled,
+            onSelect: () => onSetEnabled(!enabled),
+          },
+        ]),
+  ];
+
   return (
-    <div className="@container/variable space-y-2">
+    <ResourceContextMenu
+      label="GH_TOKEN"
+      items={contextMenuItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+    >
+      <div className="@container/variable space-y-2">
       <div className={ROW_GRID_CLASS_NAME}>
         <Input
           className={`col-span-2 font-mono @min-[32rem]/variable:col-span-1 ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
@@ -582,7 +621,8 @@ export function MachineEnvironmentAutomaticRow({
           ) : null}
         </span>
       </p>
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 
@@ -596,7 +636,27 @@ export function MachineEnvironmentInheritedRow({
   onOverride: () => void;
 }) {
   return (
-    <div className="@container/variable space-y-2">
+    <ResourceContextMenu
+      label={variable.name}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={[
+        {
+          label: "Copy variable name",
+          icon: "Copy",
+          onSelect: () =>
+            void copyToClipboardWithToast(variable.name, {
+              successMessage: `Copied ${variable.name}`,
+            }),
+        },
+        {
+          label: `Override ${variable.name}`,
+          icon: "Edit",
+          disabled,
+          onSelect: onOverride,
+        },
+      ]}
+    >
+      <div className="@container/variable space-y-2">
       <div className={ROW_GRID_CLASS_NAME}>
         <Input
           className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
@@ -629,7 +689,8 @@ export function MachineEnvironmentInheritedRow({
           </>
         )}
       </p>
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 
@@ -658,8 +719,57 @@ export function MachineEnvironmentVariableRow({
   onToggleReveal: () => void;
   onRemove: () => void;
 }) {
+  const rowLabel = row.name || `Variable ${index + 1}`;
+  const valueText = row.value;
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(row.name
+      ? [
+          {
+            label: "Copy variable name",
+            icon: "Copy" as const,
+            onSelect: () =>
+              void copyToClipboardWithToast(row.name, {
+                successMessage: `Copied ${row.name}`,
+              }),
+          },
+        ]
+      : []),
+    ...(revealed && valueText !== null && valueText.length > 0
+      ? [
+          {
+            label: "Copy value",
+            icon: "Copy" as const,
+            onSelect: () =>
+              void copyToClipboardWithToast(valueText, {
+                successMessage: "Copied value",
+              }),
+          },
+        ]
+      : []),
+    {
+      label: revealed ? "Hide value" : "Show value",
+      icon: revealed ? "EyeOff" : "Eye",
+      disabled: disabled || valueText === null,
+      onSelect: onToggleReveal,
+    },
+    { kind: "separator" },
+    {
+      label: `Remove ${row.name || "variable"}`,
+      icon: "Trash2",
+      tone: "destructive",
+      disabled,
+      onSelect: onRemove,
+    },
+  ];
+
   return (
-    <div className="@container/variable space-y-2">
+    <ResourceContextMenu
+      label={rowLabel}
+      items={contextMenuItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+    >
+      <div className="@container/variable space-y-2">
       <div className={ROW_GRID_CLASS_NAME}>
         <Input
           className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
@@ -713,6 +823,7 @@ export function MachineEnvironmentVariableRow({
           {error}
         </p>
       )}
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }

@@ -11,7 +11,15 @@ import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/Work
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 
 interface ThreadWorkspaceOpenButtonProps {
   onOpenPreferredTarget: () => Promise<void>;
@@ -84,21 +92,55 @@ export function ThreadWorkspaceOpenButton({
   }));
 
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <AppCommandShortcutHint shortcut={shortcut} />
-      <SplitButton
-        disabled={isPending}
-        className={cn(
-          "border-transparent bg-transparent px-1 shadow-none hover:bg-state-hover",
-          CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-        )}
-        primaryAction={primaryAction}
-        primaryTooltip={`Open in ${preferredTarget.label}`}
-        secondaryActions={secondaryActions}
-        triggerLabel="Choose another app to open workspace"
-        triggerTooltip="Choose another app"
-        mobileTitle="Open Workspace"
-      />
-    </span>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex items-center gap-1.5">
+          <AppCommandShortcutHint shortcut={shortcut} />
+          <SplitButton
+            disabled={isPending}
+            className={cn(
+              "border-transparent bg-transparent px-1 shadow-none hover:bg-state-hover",
+              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+            )}
+            primaryAction={primaryAction}
+            primaryTooltip={`Open in ${preferredTarget.label}`}
+            secondaryActions={secondaryActions}
+            triggerLabel="Choose another app to open workspace"
+            triggerTooltip="Choose another app"
+            mobileTitle="Open Workspace"
+          />
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="default" aria-label="Open workspace options">
+        <ContextMenuItem
+          disabled={isPending}
+          onSelect={() => {
+            void openTarget(preferredTarget, onOpenPreferredTarget);
+          }}
+        >
+          <WorkspaceOpenTargetIcon
+            target={preferredTarget}
+            className="size-4 shrink-0"
+          />
+          {truncateMenuLabel(`Open in ${preferredTarget.label}`)}
+        </ContextMenuItem>
+        {targets.length > 0 ? <ContextMenuSeparator /> : null}
+        {targets.map((target) => (
+          <ContextMenuItem
+            key={target.id}
+            disabled={isPending}
+            onSelect={() => {
+              void openTarget(target, () => onOpenTarget(target.id));
+            }}
+          >
+            <WorkspaceOpenTargetIcon
+              target={target}
+              className="size-4 shrink-0"
+            />
+            {truncateMenuLabel(target.label)}
+          </ContextMenuItem>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

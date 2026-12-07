@@ -126,7 +126,9 @@ import {
   CONTEXT_INACTIVE_TEXT_CLASS,
   CONTEXT_SELECTION_SURFACE_CLASS,
 } from "@omnyo/shared-ui/context-selection";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { PaneMaximizeButton } from "./PaneMaximizeButton";
+import { PaneHeaderContextMenu } from "./PaneHeaderContextMenu";
 import { wsManager } from "@/lib/ws";
 import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import { PluginDetailOpenerBoundary } from "@/components/plugin/plugin-detail-opener";
@@ -1616,45 +1618,55 @@ function NonThreadPaneContent({
           ownsWindowTopLeft={ownsWindowTopLeft}
           className={isBoundedPane ? "z-[21]" : undefined}
           center={
-            <div
-              data-pane-header-focus-tab={
-                isBoundedPane && isFocused ? "" : undefined
+            <PaneHeaderContextMenu
+              label={`${label} options`}
+              shouldOpen={(event) =>
+                isContainerContextMenuTarget(
+                  event.target,
+                  'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+                )
               }
-              className={cn(
-                "relative flex min-w-0 flex-1 items-center",
-                isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
-                isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
-                beginPaneDrag &&
-                  cn(
-                    "touch-none select-none",
-                    usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                  ),
-              )}
-              onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
             >
-              {automationBreadcrumbs ? (
-                <AppBreadcrumbs
-                  breadcrumbs={automationBreadcrumbs}
-                  usesDesktopChrome={usesDesktopChrome}
-                />
-              ) : panelChrome ? (
-                <PluginPanelHeaderCenter chrome={panelChrome} />
-              ) : (
-                <p
-                  className={cn(
-                    "relative truncate text-sm font-normal transition-colors",
-                    isBoundedPane &&
-                      !isFocused &&
-                      dimsInactiveSplits &&
-                      CONTEXT_INACTIVE_TEXT_CLASS,
-                  )}
-                >
-                  {content.kind === "plugin-detail"
-                    ? "Extension"
-                    : "New thread"}
-                </p>
-              )}
-            </div>
+              <div
+                data-pane-header-focus-tab={
+                  isBoundedPane && isFocused ? "" : undefined
+                }
+                className={cn(
+                  "relative flex min-w-0 flex-1 items-center",
+                  isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
+                  isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
+                  beginPaneDrag &&
+                    cn(
+                      "touch-none select-none",
+                      usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                    ),
+                )}
+                onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
+              >
+                {automationBreadcrumbs ? (
+                  <AppBreadcrumbs
+                    breadcrumbs={automationBreadcrumbs}
+                    usesDesktopChrome={usesDesktopChrome}
+                  />
+                ) : panelChrome ? (
+                  <PluginPanelHeaderCenter chrome={panelChrome} />
+                ) : (
+                  <p
+                    className={cn(
+                      "relative truncate text-sm font-normal transition-colors",
+                      isBoundedPane &&
+                        !isFocused &&
+                        dimsInactiveSplits &&
+                        CONTEXT_INACTIVE_TEXT_CLASS,
+                    )}
+                  >
+                    {content.kind === "plugin-detail"
+                      ? "Extension"
+                      : "New thread"}
+                  </p>
+                )}
+              </div>
+            </PaneHeaderContextMenu>
           }
           actions={actions}
         />

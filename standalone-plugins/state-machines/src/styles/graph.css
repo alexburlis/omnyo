@@ -755,27 +755,6 @@
   background: var(--border);
 }
 
-.stm-toolbar-anchor {
-  position: relative;
-  display: inline-flex;
-}
-
-.stm-toolbar-menu {
-  position: absolute;
-  left: -3px;
-  bottom: calc(100% + 8px);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 220px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
-}
-
 .stm-zoom {
   min-width: 40px;
   text-align: center;

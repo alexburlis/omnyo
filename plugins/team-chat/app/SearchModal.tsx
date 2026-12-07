@@ -1,5 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_Icon as Icon,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import {
   Dialog,
   DialogContent,
@@ -7,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import type { teamChatRpcContract } from "../contract";
 import type {
   ChannelSummary,
@@ -367,10 +372,29 @@ export const SearchModal = memo(function SearchModal({
                 const isSelected = idx === clampedIndex;
 
                 return (
-                  <button
+                  <ResourceContextMenu
                     key={item.message.id}
-                    type="button"
-                    aria-selected={isSelected}
+                    label="Search result"
+                    items={[
+                      {
+                        label: "Jump to message",
+                        icon: "ArrowUpRight",
+                        onSelect: () => selectResult(item),
+                      },
+                      {
+                        label: "Copy message snippet",
+                        icon: "Copy",
+                        onSelect: () => {
+                          void experimental_copyToClipboard({
+                            text: item.snippet,
+                          });
+                        },
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      aria-selected={isSelected}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => selectResult(item)}
                     className={`block w-full rounded-xl border p-2.5 text-left transition-colors duration-(--motion-duration-fast) ${
@@ -419,7 +443,8 @@ export const SearchModal = memo(function SearchModal({
                         />
                       </span>
                     </p>
-                  </button>
+                    </button>
+                  </ResourceContextMenu>
                 );
               })
             )}

@@ -1,7 +1,15 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getBrowserUrlHost } from "@/lib/browser-url";
 import { formatRelativeTime } from "@/lib/relative-time";
 import type { BrowserHistoryEntry } from "@/lib/browser-history";
@@ -34,29 +42,64 @@ function BrowserRecentRow({ entry, now, onNavigate }: BrowserRecentRowProps) {
   const relativeTime = formatRelativeTime({ timestamp: entry.visitedAt, now });
 
   return (
-    <button
-      type="button"
-      onClick={() => onNavigate(entry.url)}
-      title={entry.url}
-      className={cn(LAUNCHER_ROW_BASE_CLASS, "hover:bg-state-hover")}
-    >
-      <span className={LAUNCHER_ROW_ICON_CLASS}>
-        <Icon
-          name="Browser"
-          className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
-          aria-hidden
-        />
-      </span>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="truncate text-foreground">{primary}</span>
-        {primary !== host ? (
-          <span className="truncate font-mono text-muted-foreground [flex-shrink:9999]">
-            {host}
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onNavigate(entry.url)}
+          title={entry.url}
+          className={cn(LAUNCHER_ROW_BASE_CLASS, "hover:bg-state-hover")}
+        >
+          <span className={LAUNCHER_ROW_ICON_CLASS}>
+            <Icon
+              name="Browser"
+              className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
+              aria-hidden
+            />
           </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="truncate text-foreground">{primary}</span>
+            {primary !== host ? (
+              <span className="truncate font-mono text-muted-foreground [flex-shrink:9999]">
+                {host}
+              </span>
+            ) : null}
+          </span>
+          <LauncherRowTrailing idle={relativeTime} isActive={false} />
+        </button>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${primary} options`)}
+      >
+        <ContextMenuItem onSelect={() => onNavigate(entry.url)}>
+          <Icon name="ArrowUpRight" aria-hidden="true" />
+          Open
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(entry.url, {
+              successMessage: "Copied URL",
+            });
+          }}
+        >
+          <Icon name="Link" aria-hidden="true" />
+          Copy URL
+        </ContextMenuItem>
+        {title && title.length > 0 ? (
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(title, {
+                successMessage: "Copied title",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy title
+          </ContextMenuItem>
         ) : null}
-      </span>
-      <LauncherRowTrailing idle={relativeTime} isActive={false} />
-    </button>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

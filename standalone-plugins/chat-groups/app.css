@@ -337,30 +337,6 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.cg-menu {
-  z-index: 100;
-  min-width: 160px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: 0 4px 12px #0002;
-}
-.cg-menu-item {
-  padding: 6px 9px;
-  border-radius: 4px;
-  font-size: 12px;
-  outline: none;
-  cursor: pointer;
-}
-.cg-menu-item[data-highlighted] {
-  background: var(--accent);
-  color: var(--accent-foreground);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
 .cg-project-pill {
   display: inline-flex;
   align-items: center;

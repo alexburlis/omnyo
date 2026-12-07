@@ -1,8 +1,18 @@
 import { useState, type KeyboardEvent } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { NotificationHistory } from "@/components/notifications/NotificationCenter";
@@ -38,12 +48,17 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
   };
 
   return (
-    <li
-      tabIndex={0}
-      data-needs-you-item={row.id}
-      className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-      onKeyDown={handleRowKey}
-    >
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      >
+        <li
+          tabIndex={0}
+          data-needs-you-item={row.id}
+          className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          onKeyDown={handleRowKey}
+        >
       <Icon
         name={row.kind === "failed" ? "CircleAlert" : "Circle"}
         className={
@@ -103,6 +118,52 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
         </Button>
       </div>
     </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={truncateMenuLabel(row.title)}>
+        <ContextMenuItem onSelect={row.open}>
+          <Icon name="ArrowUpRight" aria-hidden />
+          Open
+        </ContextMenuItem>
+        {row.actions?.map((action) => (
+          <ContextMenuItem
+            key={action.label}
+            onSelect={() => {
+              void Promise.resolve()
+                .then(action.run)
+                .catch((error: unknown) => {
+                  appToast.error("Could not complete the action", {
+                    description:
+                      error instanceof Error ? error.message : undefined,
+                  });
+                });
+            }}
+          >
+            <Icon name="Play" aria-hidden />
+            {action.label}
+          </ContextMenuItem>
+        ))}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            void copyToClipboardWithToast(
+              row.description ? `${row.title}\n${row.description}` : row.title,
+              { successMessage: "Copied item" },
+            )
+          }
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy details
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={pending.has(row.key)}
+          onSelect={() => archive(row)}
+        >
+          <Icon name="Archive" aria-hidden />
+          Archive
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

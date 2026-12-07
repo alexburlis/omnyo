@@ -57,6 +57,8 @@ it.each(["Status", "Priority", "Due date", "Labels", "Move to project"])(
         "Due date",
         "Labels",
         "Move to project",
+        "Copy key",
+        "Copy link",
       ]);
 
       const menu = items.find(

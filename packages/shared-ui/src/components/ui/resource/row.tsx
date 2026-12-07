@@ -1,14 +1,18 @@
-import type { ReactNode } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import {
+  ActionMenuItem,
+  ActionMenuSeparator,
+  type ActionMenuSurface,
+} from "../action-menu-items";
 import { Button } from "../button";
 import { EmptyStatePanel } from "../empty-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../dropdown-menu";
 import { Icon, type IconName } from "../icon";
+import { ResponsiveContextMenu } from "../responsive-context-menu";
 import { Skeleton } from "../skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { cn } from "../../../lib/utils";
@@ -39,6 +43,72 @@ export type ResourceOverflowMenuItem =
     }
   | { kind: "separator" };
 
+export function ResourceOverflowMenuItems({
+  items,
+  surface,
+}: {
+  items: readonly ResourceOverflowMenuItem[];
+  surface: ActionMenuSurface;
+}) {
+  return items.map((item, index) => {
+    if (item.kind === "separator") {
+      return <ActionMenuSeparator key={`separator-${index}`} surface={surface} />;
+    }
+
+    const usesDropdownDisabledReasonTooltip =
+      surface === "dropdown" &&
+      item.disabled === true &&
+      item.disabledReason !== undefined;
+
+    const menuItem = (
+      <ActionMenuItem
+        key={`${item.label}-${index}`}
+        surface={surface}
+        variant={item.tone === "destructive" ? "destructive" : "default"}
+        disabled={
+          item.disabled === true && !usesDropdownDisabledReasonTooltip
+        }
+        aria-disabled={item.disabled || undefined}
+        textValue={item.label}
+        className={cn(
+          item.disabled && "text-muted-foreground",
+          usesDropdownDisabledReasonTooltip &&
+            "cursor-not-allowed focus:bg-transparent",
+        )}
+        onSelect={(event) => {
+          if (item.disabled) {
+            event.preventDefault();
+
+            return;
+          }
+
+          item.onSelect();
+        }}
+      >
+        {item.icon ? (
+          <Icon
+            name={item.icon}
+            className={cn("size-4 shrink-0", item.disabled && "opacity-50")}
+            aria-hidden
+          />
+        ) : null}
+        <span className="min-w-0 truncate">{item.label}</span>
+      </ActionMenuItem>
+    );
+
+    if (!usesDropdownDisabledReasonTooltip) {
+      return menuItem;
+    }
+
+    return (
+      <Tooltip key={`${item.label}-${index}`}>
+        <TooltipTrigger asChild>{menuItem}</TooltipTrigger>
+        <TooltipContent side="left">{item.disabledReason}</TooltipContent>
+      </Tooltip>
+    );
+  });
+}
+
 export function ResourceOverflowMenu({
   label,
   disabled = false,
@@ -67,59 +137,46 @@ export function ResourceOverflowMenu({
         className="w-max min-w-32 max-w-72"
         mobileTitle={label}
       >
-        {items.map((item, index) => {
-          if (item.kind === "separator") {
-            return <DropdownMenuSeparator key={`separator-${index}`} />;
-          }
-
-          const menuItem = (
-            <DropdownMenuItem
-              key={item.label}
-              variant={item.tone === "destructive" ? "destructive" : "default"}
-              disabled={item.disabled && item.disabledReason === undefined}
-              aria-disabled={item.disabled || undefined}
-              className={cn(
-                item.disabled && "text-muted-foreground",
-                item.disabledReason !== undefined &&
-                  "cursor-not-allowed focus:bg-transparent",
-              )}
-              onSelect={(event) => {
-                if (item.disabled) {
-                  event.preventDefault();
-
-                  return;
-                }
-
-                item.onSelect();
-              }}
-            >
-              {item.icon ? (
-                <Icon
-                  name={item.icon}
-                  className={cn(
-                    "size-4 shrink-0",
-                    item.disabled && "opacity-50",
-                  )}
-                  aria-hidden
-                />
-              ) : null}
-              <span className="min-w-0 truncate">{item.label}</span>
-            </DropdownMenuItem>
-          );
-
-          if (!item.disabled || item.disabledReason === undefined) {
-            return menuItem;
-          }
-
-          return (
-            <Tooltip key={item.label}>
-              <TooltipTrigger asChild>{menuItem}</TooltipTrigger>
-              <TooltipContent side="left">{item.disabledReason}</TooltipContent>
-            </Tooltip>
-          );
-        })}
+        <ResourceOverflowMenuItems items={items} surface="dropdown" />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+export function ResourceContextMenu({
+  label,
+  items,
+  disabled = false,
+  dragging = false,
+  shouldOpen,
+  children,
+}: {
+  label: string;
+  items: readonly ResourceOverflowMenuItem[];
+  disabled?: boolean;
+  dragging?: boolean;
+  shouldOpen?: (event: ReactMouseEvent) => boolean;
+  children: ReactNode;
+}) {
+  const hasInteractiveItem = items.some((item) => item.kind !== "separator");
+
+  if (!hasInteractiveItem || typeof document === "undefined") {
+    return children;
+  }
+
+  return (
+    <ResponsiveContextMenu
+      label={label}
+      disabled={disabled}
+      dragging={dragging}
+      shouldOpen={shouldOpen}
+      contentClassName="w-max min-w-32 max-w-72"
+      renderItems={({ surface }) => (
+        <ResourceOverflowMenuItems items={items} surface={surface} />
+      )}
+    >
+      {children}
+    </ResponsiveContextMenu>
   );
 }
 
@@ -198,6 +255,8 @@ export function ResourceRow({
   trailingVisual,
   actionsVisibility = "hover",
   className,
+  contextMenuLabel,
+  contextMenuItems,
   openLabel,
   onOpen,
 }: {
@@ -214,6 +273,8 @@ export function ResourceRow({
   trailingVisual?: ReactNode;
   actionsVisibility?: "hover" | "always";
   className?: string;
+  contextMenuLabel?: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
   openLabel?: string;
   onOpen: () => void;
 }) {
@@ -244,7 +305,7 @@ export function ResourceRow({
     </button>
   );
 
-  return (
+  const row = (
     <div
       data-resource-row
       className={cn(
@@ -315,6 +376,19 @@ export function ResourceRow({
         </span>
       ) : null}
     </div>
+  );
+
+  if (contextMenuItems === undefined || contextMenuItems.length === 0) {
+    return row;
+  }
+
+  return (
+    <ResourceContextMenu
+      label={contextMenuLabel ?? openLabel ?? "Actions"}
+      items={contextMenuItems}
+    >
+      {row}
+    </ResourceContextMenu>
   );
 }
 

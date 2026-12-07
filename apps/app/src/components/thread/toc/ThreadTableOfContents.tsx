@@ -16,7 +16,14 @@ import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMention
 import { PROMPT_MENTION_PILL_CLASS } from "@/components/promptbox/mentions/prompt-mention-display";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reveal";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   FLOATING_POPOVER_MOTION,
   LIST_HOVER_TRANSITION,
@@ -781,37 +788,61 @@ function TocPanelContents({
             {items.map((item) => {
               const active = item.id === activeId;
               const pending = item.id === pendingJumpId;
+              const copyText = item.text ?? item.label;
 
               return (
                 <li key={item.id}>
-                  <button
-                    ref={(node) => {
-                      if (node) itemEls.current.set(item.id, node);
-                      else itemEls.current.delete(item.id);
-                    }}
-                    type="button"
-                    aria-current={active ? "location" : undefined}
-                    aria-busy={pending}
-                    onClick={() => onSelectItem(item.id)}
-                    className={cn(
-                      "flex w-full cursor-pointer rounded-md px-2 py-1.5 text-left",
-                      LIST_HOVER_TRANSITION,
-                      active ? "bg-state-hover" : "hover:bg-state-hover",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "text-xs leading-snug",
-                        active ? "text-foreground" : "text-muted-foreground",
-                        pending && "motion-safe:animate-pulse",
-                      )}
+                  <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                      <button
+                        ref={(node) => {
+                          if (node) itemEls.current.set(item.id, node);
+                          else itemEls.current.delete(item.id);
+                        }}
+                        type="button"
+                        aria-current={active ? "location" : undefined}
+                        aria-busy={pending}
+                        onClick={() => onSelectItem(item.id)}
+                        className={cn(
+                          "flex w-full cursor-pointer rounded-md px-2 py-1.5 text-left",
+                          LIST_HOVER_TRANSITION,
+                          active ? "bg-state-hover" : "hover:bg-state-hover",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "text-xs leading-snug",
+                            active ? "text-foreground" : "text-muted-foreground",
+                            pending && "motion-safe:animate-pulse",
+                          )}
+                        >
+                          <TocItemPreview
+                            item={item}
+                            senderThreadMetadataById={senderThreadMetadataById}
+                          />
+                        </span>
+                      </button>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent
+                      size="compact"
+                      aria-label="Outline item options"
                     >
-                      <TocItemPreview
-                        item={item}
-                        senderThreadMetadataById={senderThreadMetadataById}
-                      />
-                    </span>
-                  </button>
+                      <ContextMenuItem onSelect={() => onSelectItem(item.id)}>
+                        <Icon name="CornerDownRight" aria-hidden="true" />
+                        Jump to message
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void copyToClipboardWithToast(copyText, {
+                            successMessage: "Copied text",
+                          });
+                        }}
+                      >
+                        <Icon name="Copy" aria-hidden="true" />
+                        Copy message text
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 </li>
               );
             })}

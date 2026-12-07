@@ -6,7 +6,16 @@ import {
   ImageLightbox,
   getWrappedImageIndex,
 } from "../../ui/image-lightbox.js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
@@ -194,64 +203,98 @@ export function ConversationAttachments({
       {imageItems.length > 0 ? (
         <div className={cn("flex flex-wrap gap-2", justifyClassName)}>
           {imageItems.map((imageItem, index) => (
-            <button
-              type="button"
-              key={`${imageItem.src}-${index}`}
-              className={cn(
-                "relative cursor-zoom-in overflow-hidden rounded-md border transition-[box-shadow,scale] [transition-duration:var(--motion-duration-fast),var(--motion-duration-base)] [transition-timing-function:var(--motion-ease-standard),var(--motion-ease-snappy)] active:[transition-duration:var(--motion-duration-fast)]",
-                CONTROL_PRESS_FEEDBACK,
-                "data-[image-anchor-active=true]:ring-2 data-[image-anchor-active=true]:ring-ring",
-                align === "end"
-                  ? "border-surface-selected-border bg-surface-raised"
-                  : "border-border bg-surface-recessed",
-              )}
-              onClick={() => setExpandedImageIndex(index)}
-              onPointerEnter={() => {
-                if (!imageItem.localPreviewSrc) {
-                  prefetchImageUrl(imageItem.src);
-                }
-              }}
-              onPointerDown={() => {
-                if (!imageItem.localPreviewSrc) {
-                  prefetchImageUrl(imageItem.src);
-                }
-              }}
-              {...(imageItem.anchorLabel
-                ? {
-                    "aria-label": `${imageItem.anchorLabel}, ${imageItem.alt}`,
-                    [IMAGE_ANCHOR_ATTR]: imageItem.anchorLabel,
-                  }
-                : { title: imageItem.alt })}
-            >
-              {imageItem.anchorLabel ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-1 left-1 rounded-sm bg-background/85 px-1 text-xs leading-4 font-medium text-foreground"
+            <ContextMenu key={`${imageItem.src}-${index}`}>
+              <ContextMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "relative cursor-zoom-in overflow-hidden rounded-md border transition-[box-shadow,scale] [transition-duration:var(--motion-duration-fast),var(--motion-duration-base)] [transition-timing-function:var(--motion-ease-standard),var(--motion-ease-snappy)] active:[transition-duration:var(--motion-duration-fast)]",
+                    CONTROL_PRESS_FEEDBACK,
+                    "data-[image-anchor-active=true]:ring-2 data-[image-anchor-active=true]:ring-ring",
+                    align === "end"
+                      ? "border-surface-selected-border bg-surface-raised"
+                      : "border-border bg-surface-recessed",
+                  )}
+                  onClick={() => setExpandedImageIndex(index)}
+                  onPointerEnter={() => {
+                    if (!imageItem.localPreviewSrc) {
+                      prefetchImageUrl(imageItem.src);
+                    }
+                  }}
+                  onPointerDown={() => {
+                    if (!imageItem.localPreviewSrc) {
+                      prefetchImageUrl(imageItem.src);
+                    }
+                  }}
+                  {...(imageItem.anchorLabel
+                    ? {
+                        "aria-label": `${imageItem.anchorLabel}, ${imageItem.alt}`,
+                        [IMAGE_ANCHOR_ATTR]: imageItem.anchorLabel,
+                      }
+                    : { title: imageItem.alt })}
                 >
-                  {imageItem.anchorLabel}
-                </span>
-              ) : null}
-              <img
-                src={
-                  imageItem.localPreviewSrc ??
-                  imageItem.thumbnail?.src ??
-                  imageItem.src
-                }
-                srcSet={
-                  imageItem.localPreviewSrc
-                    ? undefined
-                    : imageItem.thumbnail?.srcSet
-                }
-                alt={imageItem.alt}
-                className={cn(
-                  "object-cover",
-                  align === "end" ? "h-20 w-36" : "h-16 w-24",
-                )}
-                loading={imagePriority}
-                decoding="async"
-                fetchPriority={imagePriority === "eager" ? "high" : undefined}
-              />
-            </button>
+                  {imageItem.anchorLabel ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1 left-1 rounded-sm bg-background/85 px-1 text-xs leading-4 font-medium text-foreground"
+                    >
+                      {imageItem.anchorLabel}
+                    </span>
+                  ) : null}
+                  <img
+                    src={
+                      imageItem.localPreviewSrc ??
+                      imageItem.thumbnail?.src ??
+                      imageItem.src
+                    }
+                    srcSet={
+                      imageItem.localPreviewSrc
+                        ? undefined
+                        : imageItem.thumbnail?.srcSet
+                    }
+                    alt={imageItem.alt}
+                    className={cn(
+                      "object-cover",
+                      align === "end" ? "h-20 w-36" : "h-16 w-24",
+                    )}
+                    loading={imagePriority}
+                    decoding="async"
+                    fetchPriority={imagePriority === "eager" ? "high" : undefined}
+                  />
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent
+                size="compact"
+                aria-label={truncateMenuLabel(`${imageItem.alt} options`)}
+              >
+                <ContextMenuItem onSelect={() => setExpandedImageIndex(index)}>
+                  <Icon name="Maximize2" aria-hidden="true" />
+                  View image
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => {
+                    void copyToClipboardWithToast("", {
+                      imageUrl: imageItem.localPreviewSrc ?? imageItem.src,
+                      successMessage: "Copied image",
+                      errorMessage: "Failed to copy image",
+                    });
+                  }}
+                >
+                  <Icon name="Copy" aria-hidden="true" />
+                  Copy image
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => {
+                    void copyToClipboardWithToast(imageItem.src, {
+                      successMessage: "Copied image URL",
+                    });
+                  }}
+                >
+                  <Icon name="Link" aria-hidden="true" />
+                  Copy image URL
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           ))}
         </div>
       ) : null}
@@ -266,10 +309,11 @@ export function ConversationAttachments({
             );
 
             const detail = fileDetails.find((file) => file.path === path);
+            const fileName = detail?.name ?? fileNameFromPath(path);
 
             const label = (
               <span className="truncate">
-                {detail?.name ?? fileNameFromPath(path)}
+                {fileName}
                 {detail?.sizeBytes == null
                   ? ""
                   : ` · ${formatByteSize(detail.sizeBytes)}`}
@@ -278,15 +322,24 @@ export function ConversationAttachments({
 
             const attachmentHref = projectAttachmentHref(path, projectId);
 
-            if (attachmentHref && openAttachment && projectId) {
-              return (
+            const canOpenAttachment = Boolean(
+              attachmentHref && openAttachment && projectId,
+            );
+
+            const canOpenLocal = Boolean(
+              !attachmentHref &&
+                onOpenLocalFileLink &&
+                isAbsoluteLocalPath({ path }),
+            );
+
+            const pill =
+              attachmentHref && openAttachment && projectId ? (
                 <button
-                  key={path}
                   type="button"
                   className={cn(className, INTERACTIVE_ATTACHMENT_PILL_CLASS)}
                   onClick={() =>
                     openAttachment({
-                      name: detail?.name ?? fileNameFromPath(path),
+                      name: fileName,
                       path,
                       projectId,
                     })
@@ -294,13 +347,8 @@ export function ConversationAttachments({
                 >
                   {label}
                 </button>
-              );
-            }
-
-            if (attachmentHref) {
-              return (
+              ) : attachmentHref ? (
                 <a
-                  key={path}
                   href={attachmentHref}
                   target="_blank"
                   rel="noreferrer"
@@ -308,32 +356,93 @@ export function ConversationAttachments({
                 >
                   {label}
                 </a>
-              );
-            }
-
-            if (!onOpenLocalFileLink || !isAbsoluteLocalPath({ path })) {
-              return (
-                <span key={path} className={cn(className, "cursor-default")}>
+              ) : !onOpenLocalFileLink || !isAbsoluteLocalPath({ path }) ? (
+                <span className={cn(className, "cursor-default")}>
                   {label}
                 </span>
+              ) : (
+                <button
+                  type="button"
+                  className={cn(className, INTERACTIVE_ATTACHMENT_PILL_CLASS)}
+                  onClick={() => {
+                    onOpenLocalFileLink({
+                      lineRange: null,
+                      openTargetId: null,
+                      path,
+                    });
+                  }}
+                >
+                  {label}
+                </button>
               );
-            }
 
             return (
-              <button
-                key={path}
-                type="button"
-                className={cn(className, INTERACTIVE_ATTACHMENT_PILL_CLASS)}
-                onClick={() => {
-                  onOpenLocalFileLink({
-                    lineRange: null,
-                    openTargetId: null,
-                    path,
-                  });
-                }}
-              >
-                {label}
-              </button>
+              <ContextMenu key={path}>
+                <ContextMenuTrigger asChild>{pill}</ContextMenuTrigger>
+                <ContextMenuContent
+                  size="default"
+                  aria-label={truncateMenuLabel(`${fileName} options`)}
+                >
+                  {canOpenAttachment && openAttachment && projectId ? (
+                    <ContextMenuItem
+                      onSelect={() =>
+                        openAttachment({
+                          name: fileName,
+                          path,
+                          projectId,
+                        })
+                      }
+                    >
+                      <Icon name="ArrowUpRight" aria-hidden="true" />
+                      Open
+                    </ContextMenuItem>
+                  ) : null}
+                  {canOpenLocal && onOpenLocalFileLink ? (
+                    <ContextMenuItem
+                      onSelect={() =>
+                        onOpenLocalFileLink({
+                          lineRange: null,
+                          openTargetId: null,
+                          path,
+                        })
+                      }
+                    >
+                      <Icon name="ArrowUpRight" aria-hidden="true" />
+                      Open
+                    </ContextMenuItem>
+                  ) : null}
+                  {attachmentHref ? (
+                    <ContextMenuItem
+                      onSelect={() => {
+                        window.open(attachmentHref, "_blank", "noopener,noreferrer");
+                      }}
+                    >
+                      <Icon name="ExternalLink" aria-hidden="true" />
+                      Open in new tab
+                    </ContextMenuItem>
+                  ) : null}
+                  <ContextMenuItem
+                    onSelect={() => {
+                      void copyToClipboardWithToast(path, {
+                        successMessage: "Copied path",
+                      });
+                    }}
+                  >
+                    <Icon name="Copy" aria-hidden="true" />
+                    Copy path
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    onSelect={() => {
+                      void copyToClipboardWithToast(fileName, {
+                        successMessage: "Copied filename",
+                      });
+                    }}
+                  >
+                    <Icon name="File" aria-hidden="true" />
+                    Copy filename
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             );
           })}
         </div>

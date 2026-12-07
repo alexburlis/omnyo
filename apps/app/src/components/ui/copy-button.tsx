@@ -4,9 +4,16 @@ import {
   type ReactNode,
 } from "react";
 import { useClipboardCopy, type ClipboardCopyOptions } from "@/lib/clipboard";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reveal";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 
 const COPY_GLYPH_CLASS =
@@ -120,25 +127,42 @@ export function CopyableInlineLabel({
   });
 
   return (
-    <button
-      type="button"
-      className={`group/copy inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md text-left text-foreground ${CONTROL_HOVER_TRANSITION} hover:text-foreground`}
-      onClick={() => {
-        void copy();
-      }}
-      aria-label={label}
-    >
-      <span className="min-w-0 truncate" title={title ?? text}>
-        {children ?? text}
-      </span>
-      <CopyGlyph
-        copied={copied}
-        className={cn(
-          "shrink-0 text-subtle-foreground transition-opacity group-hover/copy:opacity-100 group-focus-visible/copy:opacity-100",
-          HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-          copied ? "opacity-100" : "opacity-0",
-        )}
-      />
-    </button>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          className={`group/copy inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md text-left text-foreground ${CONTROL_HOVER_TRANSITION} hover:text-foreground`}
+          onClick={() => {
+            void copy();
+          }}
+          aria-label={label}
+        >
+          <span className="min-w-0 truncate" title={title ?? text}>
+            {children ?? text}
+          </span>
+          <CopyGlyph
+            copied={copied}
+            className={cn(
+              "shrink-0 text-subtle-foreground transition-opacity group-hover/copy:opacity-100 group-focus-visible/copy:opacity-100",
+              HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+              copied ? "opacity-100" : "opacity-0",
+            )}
+          />
+        </button>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(label)}
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            void copy();
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          {truncateMenuLabel(label)}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

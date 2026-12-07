@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import {
+  experimental_copyToClipboard,
   experimental_useProjectSidebarItems,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   type ExperimentalProjectSidebarGroup,
@@ -8,11 +9,21 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ActionMenuItem } from "@/components/ui/action-menu-items";
+import {
+  ActionMenuItem,
+  ActionMenuSeparator,
+  type ActionMenuSurface,
+} from "@/components/ui/action-menu-items";
+import { truncateMenuLabel } from "@/components/ui/menu-styles";
 import { useSidebarRename } from "../rows/SidebarInlineRename.js";
 
 const dragType = "application/x-omnyo-project-sidebar-item";
@@ -94,14 +105,79 @@ function ItemRow({
 
   const children = item.children ?? [];
   const canReorder = onReorder !== undefined;
+  const hasMenuActions = Boolean(
+    item.onRename || item.menuItems?.length || canReorder,
+  );
+
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    localStorage.setItem(storageKey, next ? "collapsed" : "expanded");
+    setCollapsed(next);
+  };
+
+  const renderItemActions = (surface: ActionMenuSurface) => (
+    <>
+      {item.onRename && (
+        <ActionMenuItem
+          surface={surface}
+          icon="Edit"
+          onSelect={rename.startEditingFromMenu}
+        >
+          Rename
+        </ActionMenuItem>
+      )}
+      {canReorder &&
+        [-1, 1].map((direction) => (
+          <ActionMenuItem
+            key={direction}
+            icon={direction < 0 ? "ArrowUp" : "ArrowDown"}
+            surface={surface}
+            disabled={
+              siblings.findIndex((sibling) => sibling.id === item.id) +
+                direction <
+                0 ||
+              siblings.findIndex((sibling) => sibling.id === item.id) +
+                direction >=
+                siblings.length
+            }
+            onSelect={() => {
+              const ids = siblings.map((sibling) => sibling.id);
+              const index = ids.indexOf(item.id);
+              const target = index + direction;
+              const other = ids[target];
+
+              if (other === undefined || !onReorder) return;
+              ids[index] = other;
+              ids[target] = item.id;
+              runAction(() => onReorder(ids));
+            }}
+          >
+            {direction < 0 ? "Move up" : "Move down"}
+          </ActionMenuItem>
+        ))}
+      {item.menuItems?.map((entry) => (
+        <ActionMenuItem
+          key={entry.id}
+          surface={surface}
+          icon={entry.icon ?? "Dot"}
+          variant={entry.destructive ? "destructive" : undefined}
+          onSelect={() => runAction(entry.run)}
+        >
+          {entry.label}
+        </ActionMenuItem>
+      ))}
+    </>
+  );
 
   return (
     <li
       role="treeitem"
       aria-expanded={children.length > 0 ? !collapsed : undefined}
     >
-      <div
-        className="group flex min-h-8 items-center gap-1 rounded-md px-2 hover:bg-accent"
+      <ContextMenu>
+        <ContextMenuTrigger asChild disabled={rename.isEditing}>
+          <div
+            className="group flex min-h-8 items-center gap-1 rounded-md px-2 hover:bg-accent"
         style={{ paddingLeft: `${8 + depth * 12}px` }}
         draggable={canReorder || item.threadId !== undefined}
         onDragStart={(event) => {
@@ -240,60 +316,45 @@ function ItemRow({
             >
               <Icon name="MoreHorizontal" className="size-4" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              {item.onRename && (
-                <ActionMenuItem
-                  surface="dropdown"
-                  icon="Edit"
-                  onSelect={rename.startEditingFromMenu}
-                >
-                  Rename
-                </ActionMenuItem>
-              )}
-              {canReorder &&
-                [-1, 1].map((direction) => (
-                  <ActionMenuItem
-                    key={direction}
-                    icon={direction < 0 ? "ArrowUp" : "ArrowDown"}
-                    surface="dropdown"
-                    disabled={
-                      siblings.findIndex((sibling) => sibling.id === item.id) +
-                        direction <
-                        0 ||
-                      siblings.findIndex((sibling) => sibling.id === item.id) +
-                        direction >=
-                        siblings.length
-                    }
-                    onSelect={() => {
-                      const ids = siblings.map((sibling) => sibling.id);
-                      const index = ids.indexOf(item.id);
-                      const target = index + direction;
-                      const other = ids[target];
-
-                      if (other === undefined || !onReorder) return;
-                      ids[index] = other;
-                      ids[target] = item.id;
-                      runAction(() => onReorder(ids));
-                    }}
-                  >
-                    {direction < 0 ? "Move up" : "Move down"}
-                  </ActionMenuItem>
-                ))}
-              {item.menuItems?.map((entry) => (
-                <ActionMenuItem
-                  key={entry.id}
-                  surface="dropdown"
-                  icon={entry.icon ?? "Dot"}
-                  variant={entry.destructive ? "destructive" : undefined}
-                  onSelect={() => runAction(entry.run)}
-                >
-                  {entry.label}
-                </ActionMenuItem>
-              ))}
-            </DropdownMenuContent>
+            <DropdownMenuContent>{renderItemActions("dropdown")}</DropdownMenuContent>
           </DropdownMenu>
         )}
-      </div>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label={truncateMenuLabel(item.label)}>
+          {children.length > 0 ? (
+            <ActionMenuItem
+              surface="context"
+              icon={collapsed ? "ChevronRight" : "ChevronDown"}
+              onSelect={toggleCollapsed}
+            >
+              {collapsed ? "Expand" : "Collapse"}
+            </ActionMenuItem>
+          ) : null}
+          <ActionMenuItem
+            surface="context"
+            icon="Link2"
+            onSelect={() => {
+              const url =
+                typeof window !== "undefined"
+                  ? new URL(item.href, window.location.origin).toString()
+                  : item.href;
+
+              void experimental_copyToClipboard({ text: url }).then((ok) => {
+                if (ok) toast.success("Copied link");
+              });
+            }}
+          >
+            Copy link
+          </ActionMenuItem>
+          {hasMenuActions ? (
+            <>
+              <ActionMenuSeparator surface="context" />
+              {renderItemActions("context")}
+            </>
+          ) : null}
+        </ContextMenuContent>
+      </ContextMenu>
       {children.length > 0 && !collapsed && (
         <ul role="group">
           {children.map((child) => (

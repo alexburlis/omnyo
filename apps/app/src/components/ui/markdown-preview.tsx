@@ -31,7 +31,11 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
   ContextMenuTrigger,
+  isContainerContextMenuTarget,
 } from "@omnyo/shared-ui/context-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { isHttpOrHttpsUrl } from "@/lib/in-app-browser-link-preference";
 import type {
   Components,
   ExtraProps,
@@ -857,7 +861,7 @@ function MarkdownPlainAnchor({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
-      <ContextMenuContent aria-label="File link actions" className="min-w-44">
+      <ContextMenuContent aria-label="File link actions" size="default">
         {contextMenuItems.map(renderMarkdownLocalFileContextMenuItem)}
       </ContextMenuContent>
     </ContextMenu>
@@ -878,7 +882,7 @@ function renderMarkdownLocalFileContextMenuItem(
           {item.icon}
           {item.label}
         </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="min-w-44">
+        <ContextMenuSubContent size="default">
           {item.items.map(renderMarkdownLocalFileContextMenuItem)}
         </ContextMenuSubContent>
       </ContextMenuSub>
@@ -941,69 +945,118 @@ function MarkdownCodeBlock({
   const collapsed = collapsible && !expanded;
 
   return (
-    <div className={MARKDOWN_BLOCK_SURFACE_CLASS}>
-      <div className="flex items-center justify-between pl-4 pr-2 pt-2.5">
-        <span className="font-mono text-xs lowercase text-muted-foreground">
-          {language ?? ""}
-        </span>
-        <div
-          className={cn(
-            MARKDOWN_BLOCK_CONTROLS_CLASS,
-            HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-          )}
-        >
-          <button
-            type="button"
-            aria-pressed={softWrap}
-            aria-label={softWrap ? "Disable line wrap" : "Wrap long lines"}
-            onClick={() => {
-              setSoftWrap((value) => !value);
-            }}
-            className="inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground aria-pressed:text-foreground"
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+      >
+        <div className={MARKDOWN_BLOCK_SURFACE_CLASS}>
+          <div className="flex items-center justify-between pl-4 pr-2 pt-2.5">
+            <span className="font-mono text-xs lowercase text-muted-foreground">
+              {language ?? ""}
+            </span>
+            <div
+              className={cn(
+                MARKDOWN_BLOCK_CONTROLS_CLASS,
+                HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+              )}
+            >
+              <button
+                type="button"
+                aria-pressed={softWrap}
+                aria-label={softWrap ? "Disable line wrap" : "Wrap long lines"}
+                onClick={() => {
+                  setSoftWrap((value) => !value);
+                }}
+                className="inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground aria-pressed:text-foreground"
+              >
+                <Icon name="TextWrap" className="size-3" />
+              </button>
+              <CopyButton text={codeText} label="Copy code" />
+            </div>
+          </div>
+          <pre
+            data-markdown-code-collapsed={collapsed ? "" : undefined}
+            className={cn(
+              "omnyo-code-highlight px-4 pb-3.5 pt-1",
+              softWrap
+                ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                : "overflow-x-auto",
+              collapsed &&
+                "max-h-80 overflow-y-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]",
+            )}
           >
-            <Icon name="TextWrap" className="size-3" />
-          </button>
-          <CopyButton text={codeText} label="Copy code" />
+            {highlightedMarkup === null ? (
+              <code className="font-mono text-sm leading-5" {...codeProps}>
+                {codeText}
+              </code>
+            ) : (
+              <code
+                className={cn(
+                  "font-mono text-sm leading-5",
+                  language ? `language-${language}` : "",
+                )}
+                dangerouslySetInnerHTML={highlightedMarkup}
+                {...codeProps}
+              />
+            )}
+          </pre>
+          {collapsible ? (
+            <div className="-mt-2 px-4 pb-2.5">
+              <ConversationMessageOverflowToggle
+                collapsedLabel={`Show all ${lineCount} lines`}
+                expanded={expanded}
+                onToggle={() => {
+                  setExpanded((value) => !value);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
-      </div>
-      <pre
-        data-markdown-code-collapsed={collapsed ? "" : undefined}
-        className={cn(
-          "omnyo-code-highlight px-4 pb-3.5 pt-1",
-          softWrap
-            ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
-            : "overflow-x-auto",
-          collapsed &&
-            "max-h-80 overflow-y-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]",
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(
+          language ? `${language} code actions` : "Code actions",
         )}
       >
-        {highlightedMarkup === null ? (
-          <code className="font-mono text-sm leading-5" {...codeProps}>
-            {codeText}
-          </code>
-        ) : (
-          <code
-            className={cn(
-              "font-mono text-sm leading-5",
-              language ? `language-${language}` : "",
-            )}
-            dangerouslySetInnerHTML={highlightedMarkup}
-            {...codeProps}
-          />
-        )}
-      </pre>
-      {collapsible ? (
-        <div className="-mt-2 px-4 pb-2.5">
-          <ConversationMessageOverflowToggle
-            collapsedLabel={`Show all ${lineCount} lines`}
-            expanded={expanded}
-            onToggle={() => {
-              setExpanded((value) => !value);
-            }}
-          />
-        </div>
-      ) : null}
-    </div>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(codeText, {
+              successMessage: "Copied code",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy code
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const fence = `\`\`\`${language ?? ""}\n${codeText}\n\`\`\``;
+            void copyToClipboardWithToast(fence, {
+              successMessage: "Copied Markdown block",
+            });
+          }}
+        >
+          <Icon name="Code" aria-hidden="true" />
+          Copy as Markdown
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => setSoftWrap((value) => !value)}>
+          <Icon name="TextWrap" aria-hidden="true" />
+          {softWrap ? "Disable line wrap" : "Wrap long lines"}
+        </ContextMenuItem>
+        {collapsible ? (
+          <ContextMenuItem onSelect={() => setExpanded((value) => !value)}>
+            <Icon
+              name={expanded ? "ChevronUp" : "ChevronDown"}
+              aria-hidden="true"
+            />
+            {expanded ? "Collapse" : `Show all ${lineCount} lines`}
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -1316,6 +1369,7 @@ function MarkdownRenderedImage({
 }: MarkdownImageRendererArgs) {
   const openGallery = useContext(InlineImageGalleryContext);
   const imagePriority = useContext(TimelineImagePriorityContext);
+  const imgRef = useRef<HTMLImageElement>(null);
   const imageUrl = typeof src === "string" ? src : "";
 
   if (!imageUrl) return null;
@@ -1325,77 +1379,131 @@ function MarkdownRenderedImage({
   const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
     imageAttributes;
 
+  const altText = typeof alt === "string" && alt.length > 0 ? alt : "Image";
+
+  const openImagePreview = (element: HTMLImageElement | null) => {
+    if (!element) {
+      setExpandedImage({
+        imagePlaceholders: [imageUrl],
+        imageSources: [imageUrl],
+        index: 0,
+        placeholderUrl: imageUrl,
+        url: imageUrl,
+      });
+
+      return;
+    }
+
+    if (openGallery) {
+      openGallery(element);
+
+      return;
+    }
+
+    const markdownElement = element.closest("[data-markdown-preview]");
+    const images = Array.from(markdownElement?.querySelectorAll("img") ?? []);
+    const imageIndex = images.indexOf(element);
+
+    const imageSources = images.map(
+      (image) =>
+        image.getAttribute("data-markdown-image-original-src") ??
+        image.getAttribute("src") ??
+        image.src,
+    );
+
+    const imagePlaceholders = images.map(
+      (image) => image.currentSrc || image.getAttribute("src") || image.src,
+    );
+
+    setExpandedImage({
+      imagePlaceholders,
+      imageSources,
+      index: imageIndex,
+      placeholderUrl:
+        element.currentSrc || element.getAttribute("src") || imageUrl,
+      url:
+        element.getAttribute("data-markdown-image-original-src") ??
+        element.getAttribute("src") ??
+        imageUrl,
+    });
+  };
+
   return (
-    <img
-      {...restAttributes}
-      src={fastPreview?.src ?? imageUrl}
-      srcSet={fastPreview?.srcSet ?? srcSet}
-      sizes={fastPreview?.sizes ?? sizes}
-      alt={typeof alt === "string" ? alt : "Image"}
-      className={cn(
-        "my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain",
-        !(
-          Number(imageAttributes.width) > 0 &&
-          Number(imageAttributes.height) > 0
-        ) && "aspect-video w-full",
-      )}
-      loading={loading ?? imagePriority}
-      decoding="async"
-      fetchPriority={
-        fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
-      }
-      data-markdown-image=""
-      data-markdown-image-offset={sourceOffset}
-      data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
-      onPointerEnter={
-        fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
-      }
-      onPointerDown={fastPreview ? () => prefetchImageUrl(imageUrl) : undefined}
-      onClick={(event) => {
-        if (openGallery) {
-          openGallery(event.currentTarget);
-
-          return;
-        }
-
-        const markdownElement = event.currentTarget.closest(
-          "[data-markdown-preview]",
-        );
-
-        const images = Array.from(
-          markdownElement?.querySelectorAll("img") ?? [],
-        );
-
-        const imageIndex = images.indexOf(event.currentTarget);
-
-        const imageSources = images.map(
-          (image) =>
-            image.getAttribute("data-markdown-image-original-src") ??
-            image.getAttribute("src") ??
-            image.src,
-        );
-
-        const imagePlaceholders = images.map(
-          (image) => image.currentSrc || image.getAttribute("src") || image.src,
-        );
-
-        setExpandedImage({
-          imagePlaceholders,
-          imageSources,
-          index: imageIndex,
-          placeholderUrl:
-            event.currentTarget.currentSrc ||
-            event.currentTarget.getAttribute("src") ||
-            imageUrl,
-          url:
-            event.currentTarget.getAttribute(
-              "data-markdown-image-original-src",
-            ) ??
-            event.currentTarget.getAttribute("src") ??
-            imageUrl,
-        });
-      }}
-    />
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <img
+          ref={imgRef}
+          {...restAttributes}
+          src={fastPreview?.src ?? imageUrl}
+          srcSet={fastPreview?.srcSet ?? srcSet}
+          sizes={fastPreview?.sizes ?? sizes}
+          alt={typeof alt === "string" ? alt : "Image"}
+          className={cn(
+            "my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain",
+            !(
+              Number(imageAttributes.width) > 0 &&
+              Number(imageAttributes.height) > 0
+            ) && "aspect-video w-full",
+          )}
+          loading={loading ?? imagePriority}
+          decoding="async"
+          fetchPriority={
+            fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
+          }
+          data-markdown-image=""
+          data-markdown-image-offset={sourceOffset}
+          data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
+          onPointerEnter={
+            fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+          }
+          onPointerDown={
+            fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+          }
+          onClick={(event) => openImagePreview(event.currentTarget)}
+        />
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${altText} options`)}
+      >
+        <ContextMenuItem onSelect={() => openImagePreview(imgRef.current)}>
+          <Icon name="Maximize2" aria-hidden="true" />
+          View image
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast("", {
+              imageUrl,
+              successMessage: "Copied image",
+              errorMessage: "Failed to copy image",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy image
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(imageUrl, {
+              successMessage: "Copied image URL",
+            });
+          }}
+        >
+          <Icon name="Link" aria-hidden="true" />
+          Copy image URL
+        </ContextMenuItem>
+        {isHttpOrHttpsUrl(imageUrl) ? (
+          <ContextMenuItem
+            onSelect={() => {
+              window.open(imageUrl, "_blank", "noopener,noreferrer");
+            }}
+          >
+            <Icon name="ExternalLink" aria-hidden="true" />
+            Open in browser
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

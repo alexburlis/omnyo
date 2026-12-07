@@ -92,6 +92,7 @@ function unreadThreadIds(threads: ThreadListEntry[]): ReadonlySet<string> {
 
 interface AppSidebarProps {
   onResizeMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
   isBodyHidden: boolean;
   renderRail: (customize: NavRailCustomizeState) => ReactNode;
@@ -124,6 +125,7 @@ function readAddComputerCardDismissed(userId: string | undefined): boolean {
 
 export function AppSidebar({
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
   isBodyHidden,
   renderRail,
@@ -431,6 +433,7 @@ export function AppSidebar({
         testId="app-sidebar-resize-handle"
         isResizing={isResizing}
         onMouseDown={onResizeMouseDown}
+        onResetWidth={onResetSidebarWidth}
       />
     </>
   );

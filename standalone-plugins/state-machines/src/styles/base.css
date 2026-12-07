@@ -523,57 +523,6 @@
   accent-color: var(--attention);
 }
 
-/* Menus */
-
-.stm-menu {
-  box-shadow: var(--shadow-md);
-}
-
-.stm-menu--end {
-  right: 0;
-  left: auto;
-}
-
-.stm-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.stm-menu-item svg {
-  width: 14px;
-  height: 14px;
-}
-
-.stm-menu-item:hover,
-.stm-menu-item:focus-visible {
-  background: var(--state-hover);
-  outline: none;
-}
-
-.stm-menu-item:disabled {
-  color: var(--muted-foreground);
-  cursor: default;
-}
-
-.stm-menu-item:disabled:hover {
-  background: transparent;
-}
-
-.stm-menu-item--danger {
-  color: var(--destructive-text);
-}
-
 .stm-shortcut-row {
   display: grid;
   grid-template-columns: 132px 1fr;

@@ -1,6 +1,7 @@
 import type { WorkspaceFileStatus, WorkspaceStatus } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { directoryFromPath } from "@omnyo/thread-view";
 import {
   DiffSizeBar,
@@ -171,17 +172,26 @@ function ChangedFileRow({
             }
           : null
       }
-      actions={
-        onOpenChangedFile && file.status !== "D"
+      actions={[
+        ...(onOpenChangedFile && file.status !== "D"
           ? [
               {
-                icon: "ExternalLink",
+                icon: "ExternalLink" as const,
                 label: "Open file in tab",
                 onSelect: () => onOpenChangedFile(file.path),
               },
             ]
-          : []
-      }
+          : []),
+        {
+          icon: "Copy",
+          label: "Copy relative path",
+          onSelect: () => {
+            void copyToClipboardWithToast(file.path, {
+              successMessage: "Copied path",
+            });
+          },
+        },
+      ]}
       trailing={
         lineStats ? (
           <span

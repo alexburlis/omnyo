@@ -1,5 +1,11 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
-import { useId, useState } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
+import { useState } from "react";
 
 import type { InstanceView, StepView } from "../data/contract.js";
 import { ACTIVE_STEP_STATUSES, displayStepStatus, stepStatusText } from "../data/projection.js";
@@ -39,7 +45,6 @@ export function RunControls({
   onStartNew(): void;
 }) {
   const [overlay, setOverlay] = useState<RunControlOverlay>({ kind: "none" });
-  const menuId = useId();
   const pendingLabel = control.pending === null ? null : PENDING_LABEL[control.pending];
   const busy = control.pending !== null;
   const running = activeSteps(instance);
@@ -61,53 +66,36 @@ export function RunControls({
           >
             {control.pending === "pause" ? pendingLabel : "Pause"}
           </Button>
-          <div className="relative">
-            <Button
-              icon="MoreHorizontal"
-              ariaLabel="More run controls"
-              disabled={busy}
-              onClick={() =>
-                setOverlay((current) =>
-                  current.kind === "menu" ? { kind: "none" } : { kind: "menu" },
-                )
-              }
-            />
-            {overlay.kind === "menu" ? (
-              <div
-                id={menuId}
-                className="stm-menu stm-menu--end absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
-                role="menu"
-                aria-label="Run controls"
+          <DropdownMenu
+            open={overlay.kind === "menu"}
+            onOpenChange={(open) =>
+              setOverlay((current) =>
+                open ? { kind: "menu" } : current.kind === "menu" ? { kind: "none" } : current,
+              )
+            }
+          >
+            <DropdownMenuTrigger asChild>
+              <Button icon="MoreHorizontal" ariaLabel="More run controls" disabled={busy} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent size="wide" align="end" aria-label="Run controls">
+              <DropdownMenuItem
+                disabled={instance.pauseAfterStep}
+                onSelect={() => {
+                  setOverlay({ kind: "none" });
+                  void control.run({ kind: "pause-after-step" });
+                }}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="stm-menu-item"
-                  disabled={instance.pauseAfterStep}
-                  onClick={() => {
-                    setOverlay({ kind: "none" });
-                    void control.run({ kind: "pause-after-step" });
-                  }}
-                >
-                  <Icon name="Pause" aria-hidden />
-                  <span>
-                    {instance.pauseAfterStep
-                      ? "Pausing after this step"
-                      : "Pause after current step"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="stm-menu-item stm-menu-item--danger"
-                  onClick={() => setOverlay({ kind: "stop" })}
-                >
-                  <Icon name="Square" aria-hidden />
-                  <span>Stop…</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+                <Icon name="Pause" aria-hidden />
+                <span>
+                  {instance.pauseAfterStep ? "Pausing after this step" : "Pause after current step"}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setOverlay({ kind: "stop" })}>
+                <Icon name="Square" aria-hidden />
+                <span>Stop…</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </>
       ) : null}
       {instance.lifecycle === "paused" ? (

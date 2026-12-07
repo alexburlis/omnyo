@@ -1,10 +1,19 @@
 import { useState, type KeyboardEvent } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   type ExperimentalProjectSidebarGroup,
   type ExperimentalProjectSidebarItem,
 } from "@omnyo/plugin-sdk/app";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
+import { useInlineTextEdit } from "./title-edit.tsx";
 
 function showsUnread(item: ExperimentalProjectSidebarItem): boolean {
   return item.unread === true || (item.children ?? []).some(showsUnread);
@@ -24,30 +33,38 @@ function ItemRow({
   const [collapsed, setCollapsed] = useState(() => item.experimental_defaultCollapsed === true);
   const children = item.children ?? [];
   const unread = item.unread === true && (collapsed || !children.some(showsUnread));
+  const menuItems = item.menuItems ?? [];
 
-  return (
-    <div role="treeitem" aria-expanded={children.length > 0 ? !collapsed : undefined}>
-      <div
-        className="ct-row"
-        data-active={item.threadId !== undefined && item.threadId === activeThreadId}
-        data-depth={depth}
-        style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
-      >
-        {children.length > 0 ? (
-          <button
-            type="button"
-            className="ct-kids"
-            aria-label={`${collapsed ? "Expand" : "Collapse"} ${item.label}`}
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <Icon
-              name={collapsed ? "ChevronRight" : "ChevronDown"}
-              aria-hidden
-              className="size-3"
-            />
-          </button>
-        ) : null}
+  const nameEdit = useInlineTextEdit({
+    read: () => (item.onRename ? item.label : null),
+    commit: async (value) => {
+      await item.onRename?.(value);
+    },
+    label: `Rename ${item.label}`,
+    emptyError: "Name cannot be empty",
+    failure: "Could not rename item",
+    className: "min-w-0 flex-1 bg-transparent text-xs outline-none",
+  });
+
+  const row = (
+    <div
+      className="ct-row"
+      data-active={item.threadId !== undefined && item.threadId === activeThreadId}
+      data-depth={depth}
+      style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
+    >
+      {children.length > 0 ? (
+        <button
+          type="button"
+          className="ct-kids"
+          aria-label={`${collapsed ? "Expand" : "Collapse"} ${item.label}`}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden className="size-3" />
+        </button>
+      ) : null}
+      {nameEdit.editor ?? (
         <a
           href={item.href}
           className="ct-row-link"
@@ -85,7 +102,55 @@ function ItemRow({
             <span className="ct-count">{item.count}</span>
           ) : null}
         </a>
-      </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div role="treeitem" aria-expanded={children.length > 0 ? !collapsed : undefined}>
+      <ContextMenu modal={false}>
+        <ContextMenuTrigger asChild disabled={nameEdit.isEditing}>
+          {row}
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label={`${item.label} actions`} size="compact">
+          {children.length > 0 ? (
+            <ContextMenuItem onSelect={() => setCollapsed(!collapsed)}>
+              <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden />
+              {collapsed ? "Expand" : "Collapse"}
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuItem
+            onSelect={() => {
+              const target =
+                typeof window !== "undefined"
+                  ? new URL(item.href, window.location.origin).href
+                  : item.href;
+
+              void experimental_copyToClipboard({ text: target });
+            }}
+          >
+            <Icon name="Copy" aria-hidden />
+            Copy link
+          </ContextMenuItem>
+          {item.onRename ? (
+            <ContextMenuItem onSelect={() => nameEdit.start()}>
+              <Icon name="Edit" aria-hidden />
+              Rename
+            </ContextMenuItem>
+          ) : null}
+          {menuItems.length > 0 ? <ContextMenuSeparator /> : null}
+          {menuItems.map((entry) => (
+            <ContextMenuItem
+              key={entry.id}
+              variant={entry.destructive ? "destructive" : "default"}
+              onSelect={() => void entry.run()}
+            >
+              {entry.icon ? <Icon name={entry.icon} aria-hidden /> : null}
+              {entry.label}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuContent>
+      </ContextMenu>
       {!collapsed && children.length > 0 ? (
         <div role="group">
           {children.map((child) => (

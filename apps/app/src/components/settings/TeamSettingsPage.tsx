@@ -25,6 +25,7 @@ import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
+import { type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import {
   StatusBadge,
   StatusList,
@@ -42,7 +43,10 @@ import {
   type TeamMemberAssignableRole,
   type TeamMemberOperation,
 } from "@/hooks/cache-owners/team-cache-owner";
-import { copyToClipboard } from "@/lib/clipboard";
+import {
+  copyToClipboard,
+  copyToClipboardWithToast,
+} from "@/lib/clipboard";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { GitHubAppSettingsSection } from "@/components/settings/GitHubAppSettingsSection";
@@ -307,6 +311,59 @@ function MemberRow({
       ]}
       detail={detail}
       actions={actions}
+      contextMenuLabel={member.displayName}
+      contextMenuItems={[
+        {
+          label: `Copy @${member.handle}`,
+          icon: "Copy",
+          onSelect: () =>
+            void copyToClipboardWithToast(`@${member.handle}`, {
+              successMessage: "Copied handle",
+            }),
+        },
+        ...(!checking && removalPending && canRemove
+          ? [
+              { kind: "separator" as const },
+              {
+                label: busy ? "Retrying…" : "Retry removal",
+                icon: "RotateCcw" as const,
+                disabled: busy,
+                onSelect: onRetryRemoval,
+              },
+            ]
+          : !checking && !removalPending && (canChangeRole || canRemove)
+            ? [
+                { kind: "separator" as const },
+                ...(canChangeRole
+                  ? [
+                      {
+                        label:
+                          member.role === "admin"
+                            ? "Make member"
+                            : "Make admin",
+                        icon: "Shield" as const,
+                        disabled: busy,
+                        onSelect: () =>
+                          onChangeRole(
+                            member.role === "admin" ? "member" : "admin",
+                          ),
+                      },
+                    ]
+                  : []),
+                ...(canRemove
+                  ? [
+                      {
+                        label: `Remove ${member.displayName}`,
+                        icon: "Trash2" as const,
+                        tone: "destructive" as const,
+                        disabled: busy,
+                        onSelect: onRemove,
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
+      ]}
     />
   );
 }
@@ -879,12 +936,49 @@ export function TeamSettingsPage() {
                     const joinUrl = operations.inviteLinks[invite.id];
                     const showCopy = status.open && joinUrl !== undefined;
 
+                    const inviteContextMenuItems: ResourceOverflowMenuItem[] = [
+                      ...(showCopy
+                        ? [
+                            {
+                              label: "Copy invite link",
+                              icon: "Copy" as const,
+                              onSelect: () =>
+                                void copyToClipboardWithToast(joinUrl, {
+                                  successMessage: "Copied invite link",
+                                }),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: "Copy invite name",
+                        icon: "Copy",
+                        onSelect: () =>
+                          void copyToClipboardWithToast(inviteTitle(invite), {
+                            successMessage: "Copied invite name",
+                          }),
+                      },
+                      ...(status.open
+                        ? [
+                            { kind: "separator" as const },
+                            {
+                              label: "Revoke invite",
+                              icon: "Trash2" as const,
+                              tone: "destructive" as const,
+                              onSelect: () =>
+                                void handleRevokeInvite(invite.id),
+                            },
+                          ]
+                        : []),
+                    ];
+
                     return (
                       <StatusRow
                         key={invite.id}
                         tone={status.tone}
                         title={inviteTitle(invite)}
                         status={status.label}
+                        contextMenuLabel={inviteTitle(invite)}
+                        contextMenuItems={inviteContextMenuItems}
                         meta={[
                           invite.role === "admin" ? (
                             <RoleBadge key="role" role="admin" />

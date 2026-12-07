@@ -1,8 +1,12 @@
 import { usePluginEnabledMutation } from "@/components/plugin/usePluginEnabledMutation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Switch } from "@omnyo/shared-ui/switch";
-import { ResourceIconFrame } from "@omnyo/shared-ui/resource-list";
+import {
+  ResourceIconFrame,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 import { pluginNeedsAttention } from "@/hooks/usePluginAttention";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -123,12 +127,63 @@ export function InstalledPluginRow({
         ? "text-warning-text"
         : "text-muted-foreground";
 
+  const rowRef = useRef<HTMLDivElement>(null);
+
   const openDetail = (trigger: HTMLButtonElement) =>
     onOpenPlugin(plugin.id, trigger);
 
+  const triggerOpenDetail = () => {
+    const button = rowRef.current?.querySelector("button");
+
+    if (button instanceof HTMLButtonElement) {
+      openDetail(button);
+    }
+  };
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Open details",
+      icon: "Info",
+      onSelect: triggerOpenDetail,
+    },
+    {
+      label: enabled ? "Disable" : "Enable",
+      icon: "Power",
+      onSelect: () => toggle.mutate(!enabled),
+    },
+    ...(updateSignal !== null
+      ? [
+          {
+            label: "Update",
+            icon: "RefreshCw" as const,
+            onSelect: onUpdateClick,
+          },
+        ]
+      : []),
+    { kind: "separator" },
+    {
+      label: "Copy plugin ID",
+      icon: "Copy",
+      onSelect: () =>
+        void copyToClipboardWithToast(plugin.id, {
+          successMessage: "Copied plugin ID",
+        }),
+    },
+    {
+      label: "Copy source",
+      icon: "Link2",
+      onSelect: () =>
+        void copyToClipboardWithToast(plugin.source, {
+          successMessage: "Copied source",
+        }),
+    },
+  ];
+
   return (
-    <div data-testid={`plugin-row-${plugin.id}`}>
+    <div ref={rowRef} data-testid={`plugin-row-${plugin.id}`}>
       <PluginCard
+        contextMenuLabel={plugin.name ?? plugin.id}
+        contextMenuItems={contextMenuItems}
         leading={
           <PluginSignalLogo signal={statusSignal} onStatusClick={openDetail}>
             <ResourceIconFrame className="size-6 rounded border border-border bg-muted/40 text-muted-foreground">

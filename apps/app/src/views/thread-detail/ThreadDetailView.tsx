@@ -68,9 +68,9 @@ import type {
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoHttpError } from "@/lib/sdk";
 import {
-  copyFileNameToClipboard,
-  copyFilePathToClipboard,
-} from "@/lib/file-link-clipboard";
+  buildLocalFileContextMenuItems,
+  matchingFileOpeners,
+} from "@/components/ui/file-context-menu-items";
 import type { ThreadSecondaryPanel as ThreadSecondaryPanelTab } from "@/lib/thread-secondary-panel";
 import {
   PluginDetailPanelContext,
@@ -255,9 +255,7 @@ import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { usePluginSlots } from "@/lib/plugin-slots";
-import { getFileExtension } from "@/lib/plugin-slot-resolvers";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
 import {
   getOmnyoDesktopInfo,
   isDesktopBrowserAvailable,
@@ -269,7 +267,6 @@ import {
   type AppFixedTabOpenIntent,
 } from "@/lib/app-navigation-host";
 import { openAppFixedTabFromDestinations } from "@/lib/app-fixed-tab-navigation";
-import { getFileBasename } from "@/lib/live-file-navigation";
 import { getFilePreviewLineRangeStart } from "@omnyo/client-core";
 import {
   useThreadStorageBrowser,
@@ -298,7 +295,6 @@ import {
   MarkdownLocalFileContextMenuContext,
   MarkdownLocalFileOpenTargetsContext,
   type MarkdownLinkRouting,
-  type MarkdownLocalFileContextMenuItem,
   type MarkdownLocalFileLinkRouting,
 } from "@/components/ui/markdown-link-routing";
 import {
@@ -2588,24 +2584,17 @@ function ThreadDetailViewInternal(
 
   const getLocalFileContextMenuItems = useCallback(
     (link: ThreadTimelineLocalFileLink) => {
-      const extension = getFileExtension(link.path);
-
-      const matching =
-        extension === null
-          ? []
-          : pluginFileOpeners.filter((opener) =>
-              opener.extensions.includes(extension),
-            );
+      const matching = matchingFileOpeners(pluginFileOpeners, link.path);
 
       const lineNumber = getFilePreviewLineRangeStart({
         lineRange: link.lineRange,
       });
 
-      const openTargetItems = fileOpenTargets.map((target) => ({
-        icon: <WorkspaceOpenTargetIcon target={target} className="size-4" />,
-        id: `open-target:${target.id}`,
-        label: target.label,
-        onSelect: () => {
+      return buildLocalFileContextMenuItems({
+        path: link.path,
+        fileOpenTargets,
+        matchingOpeners: matching,
+        onOpenInTarget: (target) => {
           void openPathInFileTarget({
             lineNumber,
             path: link.path,
@@ -2613,71 +2602,15 @@ function ThreadDetailViewInternal(
             targetId: target.id,
           });
         },
-      }));
-
-      const items: MarkdownLocalFileContextMenuItem[] = [];
-
-      if (openTargetItems.length > 0) {
-        items.push({
-          icon: <Icon name="AppWindow" className="size-4" />,
-          id: "open-in",
-          items: openTargetItems,
-          label: "Open in",
-          type: "submenu",
-        });
-      }
-
-      if (matching.length > 0) {
-        if (items.length > 0) {
-          items.push({ id: "open-with-separator", type: "separator" });
-        }
-
-        items.push(
-          {
-            icon: <Icon name="Eye" className="size-4" />,
-            id: "builtin",
-            label: "Open in Omnyo preview",
-            onSelect: () => {
-              handleOpenTimelineLocalFileLink(link, { viewer: "builtin" });
-            },
-          },
-          ...matching.map((opener) => ({
-            icon: <Icon name="FileText" className="size-4" />,
-            id: `${opener.pluginId}:${opener.id}`,
-            label: `Open with ${opener.title}`,
-            onSelect: () => {
-              handleOpenTimelineLocalFileLink(link, {
-                viewer: { pluginId: opener.pluginId, openerId: opener.id },
-              });
-            },
-          })),
-        );
-      }
-
-      if (items.length > 0) {
-        items.push({ id: "copy-separator", type: "separator" });
-      }
-
-      items.push(
-        {
-          icon: <Icon name="Copy" className="size-4" />,
-          id: "copy-path",
-          label: "Copy file path",
-          onSelect: () => {
-            void copyFilePathToClipboard(link.path);
-          },
+        onOpenBuiltinPreview: () => {
+          handleOpenTimelineLocalFileLink(link, { viewer: "builtin" });
         },
-        {
-          icon: <Icon name="FileText" className="size-4" />,
-          id: "copy-name",
-          label: "Copy file name",
-          onSelect: () => {
-            void copyFileNameToClipboard(getFileBasename(link.path));
-          },
+        onOpenWithOpener: (opener) => {
+          handleOpenTimelineLocalFileLink(link, {
+            viewer: { pluginId: opener.pluginId, openerId: opener.id },
+          });
         },
-      );
-
-      return items;
+      });
     },
     [
       fileOpenTargets,

@@ -1,9 +1,18 @@
 import type { WorkspaceStatus } from "@omnyo/domain";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
 import { EmptyState } from "@omnyo/shared-ui/empty-state";
 import { FilePathLink } from "@/components/ui/file-path-link.js";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   formatOmittedChangedFilesLabel,
   formatWorkspaceFileStatus,
@@ -57,11 +66,9 @@ function WorkspaceChangesListItem({
     </>
   );
 
-  if (!onFileClick) {
-    return <div className={WORKSPACE_CHANGE_ROW_CLASS}>{rowContent}</div>;
-  }
-
-  return (
+  const item = !onFileClick ? (
+    <div className={WORKSPACE_CHANGE_ROW_CLASS}>{rowContent}</div>
+  ) : (
     <button
       type="button"
       className={cn(
@@ -74,6 +81,33 @@ function WorkspaceChangesListItem({
     >
       {rowContent}
     </button>
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{item}</ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${file.path} options`)}
+      >
+        {onFileClick ? (
+          <ContextMenuItem onSelect={() => onFileClick(file)}>
+            <Icon name="File" aria-hidden="true" />
+            Open file
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(file.path, {
+              successMessage: "Copied path",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy path
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

@@ -6,6 +6,13 @@ import {
   useState,
   type RefObject,
 } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { prefersReducedMotion } from "@omnyo/shared-ui/motion";
@@ -319,28 +326,55 @@ export function SidebarUnreadNavigation({
 
   return (["up", "down"] as const).map((direction) => {
     const visible = navigation[direction] !== null;
+    const isUp = direction === "up";
+
+    const jumpLabel = isUp
+      ? "Jump to unread above"
+      : "Jump to unread below";
+
+    const edgeLabel = isUp ? "Scroll to top" : "Scroll to bottom";
 
     return (
-      <button
-        key={direction}
-        type="button"
-        data-sidebar-unread-direction={direction}
-        data-state={visible ? "open" : "closed"}
-        aria-hidden={!visible}
-        inert={!visible}
-        className={cn(
-          "absolute inset-x-2 z-[60] flex h-8 cursor-pointer items-center justify-center rounded-md border border-success/25 bg-sidebar text-success-foreground shadow-sm hover:border-success/50 hover:text-success-foreground focus-visible:text-success-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring max-md:pointer-coarse:h-10",
-          direction === "up" ? "top-1" : "bottom-1",
-          visible ? UNREAD_PILL_OPEN_CLASS : UNREAD_PILL_CLOSED_CLASS,
-        )}
-        aria-label={`Scroll to unread chats ${direction === "up" ? "above" : "below"}`}
-        onClick={() => scroll(direction)}
-      >
-        <Icon
-          name={direction === "up" ? "ArrowUp" : "ArrowDown"}
-          className="size-4"
-        />
-      </button>
+      <ContextMenu key={direction}>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            data-sidebar-unread-direction={direction}
+            data-state={visible ? "open" : "closed"}
+            aria-hidden={!visible}
+            inert={!visible}
+            className={cn(
+              "absolute inset-x-2 z-[60] flex h-8 cursor-pointer items-center justify-center rounded-md border border-success/25 bg-sidebar text-success-foreground shadow-sm hover:border-success/50 hover:text-success-foreground focus-visible:text-success-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring max-md:pointer-coarse:h-10",
+              isUp ? "top-1" : "bottom-1",
+              visible ? UNREAD_PILL_OPEN_CLASS : UNREAD_PILL_CLOSED_CLASS,
+            )}
+            aria-label={`Scroll to unread chats ${isUp ? "above" : "below"}`}
+            onClick={() => scroll(direction)}
+          >
+            <Icon name={isUp ? "ArrowUp" : "ArrowDown"} className="size-4" />
+          </button>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="compact" aria-label="Unread navigation options">
+          <ContextMenuItem onSelect={() => scroll(direction)}>
+            <Icon name={isUp ? "ArrowUp" : "ArrowDown"} aria-hidden="true" />
+            {jumpLabel}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => {
+              const root = scrollRef.current;
+
+              if (root === null) return;
+              root.scrollTo({
+                top: isUp ? 0 : root.scrollHeight,
+                behavior: prefersReducedMotion() ? "instant" : "smooth",
+              });
+            }}
+          >
+            {edgeLabel}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     );
   });
 }

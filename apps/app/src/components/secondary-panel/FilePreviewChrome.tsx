@@ -5,6 +5,12 @@ import {
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
   COARSE_POINTER_TEXT_SM_CLASS,
 } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -51,27 +57,58 @@ export function FilePreviewPath({
   );
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            className,
-            "cursor-pointer rounded-sm text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-          )}
-          aria-label={label}
-          onClick={() => {
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex min-w-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  className,
+                  "cursor-pointer rounded-sm text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                )}
+                aria-label={label}
+                onClick={() => {
+                  void copyToClipboardWithToast(copyTarget, {
+                    successMessage: "File path copied",
+                    errorMessage: "Failed to copy file path",
+                  });
+                }}
+              >
+                <TruncateStart>{path}</TruncateStart>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{label}</TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="File path options">
+        <ContextMenuItem
+          onSelect={() => {
             void copyToClipboardWithToast(copyTarget, {
               successMessage: "File path copied",
               errorMessage: "Failed to copy file path",
             });
           }}
         >
-          <TruncateStart>{path}</TruncateStart>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
+          <Icon name="Copy" aria-hidden="true" />
+          Copy file path
+        </ContextMenuItem>
+        {copyPath && copyPath !== path ? (
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(path, {
+                successMessage: "Copied relative path",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy relative path
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

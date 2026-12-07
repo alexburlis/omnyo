@@ -8,6 +8,7 @@ import {
 } from "./plugin-portal-retention";
 import { preload } from "react-dom";
 import * as nativePresentation from "@omnyo/shared-ui/native-presentation-context";
+import * as nativeContextMenu from "@omnyo/shared-ui/native-context-menu";
 import * as questionFormHost from "@omnyo/shared-ui/question-form-host";
 import * as voiceInputTextarea from "@omnyo/shared-ui/voice-input-textarea";
 import * as react from "react";
@@ -245,6 +246,7 @@ interface OmnyoPluginRuntime {
   classVarianceAuthority: unknown;
   sharedUiIcon: unknown;
   nativePresentation: typeof nativePresentation;
+  nativeContextMenu: typeof nativeContextMenu;
   questionFormHost: typeof questionFormHost;
   voiceInputTextarea: typeof voiceInputTextarea;
   zod: unknown;
@@ -293,6 +295,7 @@ export function installPluginRuntime(): void {
     classVarianceAuthority,
     sharedUiIcon,
     nativePresentation,
+    nativeContextMenu,
     questionFormHost,
     voiceInputTextarea,
     zod,

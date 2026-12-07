@@ -764,6 +764,13 @@ function AssistantConversationMessage({
       actions={actions}
       timestamp={timestamp}
       canSelectText={text.length > 0}
+      onAddSelectionToChat={
+        onAddToChat
+          ? (selected) => {
+              onAddToChat(selected);
+            }
+          : undefined
+      }
     >
       <div
         ref={columnRef}

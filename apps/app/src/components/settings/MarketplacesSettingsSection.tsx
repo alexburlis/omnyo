@@ -4,7 +4,12 @@ import type { PluginMarketplace } from "@omnyo/server-contract";
 import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
 import { Input } from "@omnyo/shared-ui/input";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
 import { SettingsSection } from "@/components/ui/settings-section";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -211,11 +216,49 @@ export function MarketplacesSettingsSection() {
       </div>
 
       <ul className="space-y-2 pt-3">
-        {marketplaces.map((marketplace) => (
-          <li
-            key={marketplace.name}
-            className="flex items-start gap-3 rounded-md border border-border p-3"
-          >
+        {marketplaces.map((marketplace) => {
+          const items: ResourceOverflowMenuItem[] = [
+            {
+              label: "Refresh",
+              icon: "RefreshCw",
+              onSelect: () => refresh.mutate(marketplace.name),
+            },
+            {
+              label: "Copy source",
+              icon: "Copy",
+              onSelect: () =>
+                void copyToClipboardWithToast(marketplace.source, {
+                  successMessage: "Copied source",
+                }),
+            },
+            {
+              label: "Copy name",
+              icon: "Copy",
+              onSelect: () =>
+                void copyToClipboardWithToast(marketplace.name, {
+                  successMessage: "Copied name",
+                }),
+            },
+            ...(marketplace.official
+              ? []
+              : [
+                  { kind: "separator" as const },
+                  {
+                    label: "Remove",
+                    icon: "Trash2" as const,
+                    tone: "destructive" as const,
+                    onSelect: () => setRemoving(marketplace),
+                  },
+                ]),
+          ];
+
+          return (
+            <ResourceContextMenu
+              key={marketplace.name}
+              label={marketplace.displayName}
+              items={items}
+            >
+              <li className="flex items-start gap-3 rounded-md border border-border p-3">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-2 text-sm text-foreground">
                 {marketplace.displayName}
@@ -261,8 +304,10 @@ export function MarketplacesSettingsSection() {
                 </Button>
               )}
             </div>
-          </li>
-        ))}
+              </li>
+            </ResourceContextMenu>
+          );
+        })}
       </ul>
 
       <ConfirmDeleteDialog

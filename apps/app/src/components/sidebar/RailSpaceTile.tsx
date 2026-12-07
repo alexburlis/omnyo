@@ -26,12 +26,13 @@ import {
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailBadge } from "./RailBadge";
+import { RailSpaceContextMenuItems } from "./rail-context-menus";
 import { railBadgeLabel } from "./rail-badge-data";
 import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
@@ -187,20 +188,16 @@ export function RailSpaceTile({
           </Tooltip>
         </span>
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label={`${label} panel options`}>
-        <ContextMenuItem
-          disabled={isCompactViewport || item?.isDisabled || item?.isLoading}
-          onSelect={() => open(true)}
-        >
-          <Icon name="Columns2" />
-          {besideLabel}
-        </ContextMenuItem>
-        {item && isOwner ? (
-          <ContextMenuItem onSelect={() => actions.openDetails(item.id)}>
-            <Icon name="Info" />
-            View details
-          </ContextMenuItem>
-        ) : null}
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${label} panel options`)}
+      >
+        <RailSpaceContextMenuItems
+          besideDisabled={isCompactViewport || item?.isDisabled || item?.isLoading}
+          besideLabel={besideLabel}
+          onOpenBeside={() => open(true)}
+          onViewDetails={item && isOwner ? () => actions.openDetails(item.id) : undefined}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );

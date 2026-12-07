@@ -287,3 +287,14 @@ export function useClipboardCopy({
 
   return { copied, copy };
 }
+
+export function copyRouteLinkToClipboard(path: string): void {
+  const url =
+    typeof window !== "undefined"
+      ? new URL(path, window.location.origin).toString()
+      : path;
+
+  void copyToClipboardWithToast(url, {
+    successMessage: "Copied link",
+  });
+}

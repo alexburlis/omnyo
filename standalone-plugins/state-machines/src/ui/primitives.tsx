@@ -68,6 +68,8 @@ export function Button({
   icon,
   ariaLabel,
   pending = false,
+  className,
+  ...rest
 }: {
   children?: ReactNode;
   onClick?: () => void;
@@ -78,13 +80,21 @@ export function Button({
   icon?: string;
   ariaLabel?: string;
   pending?: boolean;
-}) {
+} & Omit<
+  React.ComponentPropsWithRef<typeof SharedButton>,
+  "variant" | "size" | "type" | "disabled" | "onClick" | "aria-label"
+>) {
   const button = (
     <SharedButton
+      {...rest}
       type={type}
       variant={BUTTON_VARIANTS[variant]}
       size="sm"
-      className={`stm-button stm-button--${variant}`}
+      className={
+        className
+          ? `stm-button stm-button--${variant} ${className}`
+          : `stm-button stm-button--${variant}`
+      }
       disabled={disabled || pending}
       aria-disabled={disabled || pending}
       aria-busy={pending || undefined}

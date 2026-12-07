@@ -18,6 +18,8 @@ import {
   adjacentTabId,
   closeOtherTabs,
   closeTab,
+  closeTabsToRight,
+  duplicateTab,
   findActiveTab,
   setActiveTabLocation,
 } from "./ops";
@@ -32,9 +34,11 @@ interface LatestPlaceTitle {
 export interface WindowTabActions {
   select: (id: string) => boolean;
   openNew: () => boolean;
+  duplicate: (id: string) => boolean;
   close: (id: string) => boolean;
   closeActive: () => boolean;
   closeOthers: (id: string) => boolean;
+  closeToRight: (id: string) => boolean;
   cycle: (direction: WindowTabDirection) => boolean;
 }
 
@@ -184,6 +188,44 @@ export function useWindowTabActions(): WindowTabActions {
     [showActiveTab, store],
   );
 
+  const closeToRight = useCallback(
+    (id: string) => {
+      const state = store.get(windowTabsAtom);
+
+      if (state === null) return false;
+
+      const next = closeTabsToRight(state, id);
+
+      if (next === state) return false;
+
+      showActiveTab(state, next);
+
+      return true;
+    },
+    [showActiveTab, store],
+  );
+
+  const duplicate = useCallback(
+    (id: string) => {
+      const state = store.get(windowTabsAtom);
+
+      if (state === null) return false;
+
+      const next = duplicateTab(state, id);
+
+      if (next === state) return false;
+
+      store.set(pendingWindowTabActivationAtom, next.activeTabId);
+      store.set(windowTabsAtom, next);
+      const active = findActiveTab(next);
+
+      if (active !== null) activate(active.url);
+
+      return true;
+    },
+    [activate, store],
+  );
+
   const cycle = useCallback(
     (direction: WindowTabDirection) => {
       const state = store.get(windowTabsAtom);
@@ -195,7 +237,25 @@ export function useWindowTabActions(): WindowTabActions {
   );
 
   return useMemo(
-    () => ({ select, openNew, close, closeActive, closeOthers, cycle }),
-    [close, closeActive, closeOthers, cycle, openNew, select],
+    () => ({
+      select,
+      openNew,
+      duplicate,
+      close,
+      closeActive,
+      closeOthers,
+      closeToRight,
+      cycle,
+    }),
+    [
+      close,
+      closeActive,
+      closeOthers,
+      closeToRight,
+      cycle,
+      duplicate,
+      openNew,
+      select,
+    ],
   );
 }

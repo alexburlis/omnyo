@@ -1,28 +1,33 @@
 import type { ButtonHTMLAttributes } from "react";
 import { experimental_usePaneContentDrag } from "@omnyo/plugin-sdk/app";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import { buildChannelSubPath } from "./types";
 
 interface ChannelPaneButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  channelId: string;
+  channelId?: string;
+  subPath?: string;
   paneTitle: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
 }
 
 export function ChannelPaneButton({
   channelId,
+  subPath,
   paneTitle,
+  contextMenuItems,
   onPointerDown,
   onClick,
   ...props
 }: ChannelPaneButtonProps) {
+  const resolvedSubPath =
+    subPath ?? (channelId !== undefined ? buildChannelSubPath(channelId) : "");
+
   const pane = experimental_usePaneContentDrag({
     panelPath: "chat",
-    subPath: buildChannelSubPath(channelId),
+    subPath: resolvedSubPath,
     title: paneTitle,
   });
 
@@ -45,19 +50,25 @@ export function ChannelPaneButton({
     />
   );
 
-  if (!pane.canOpenBeside) return button;
+  const items: ResourceOverflowMenuItem[] = [
+    ...(contextMenuItems ?? []),
+    ...(pane.canOpenBeside
+      ? [
+          ...(contextMenuItems && contextMenuItems.length > 0
+            ? [{ kind: "separator" as const }]
+            : []),
+          {
+            label: pane.openBesideLabel,
+            icon: "Columns2" as const,
+            onSelect: () => pane.openBeside(),
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem
-          textValue={pane.openBesideLabel}
-          onSelect={() => pane.openBeside()}
-        >
-          {pane.openBesideLabel}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+    <ResourceContextMenu label={paneTitle} items={items}>
+      {button}
+    </ResourceContextMenu>
   );
 }

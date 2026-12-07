@@ -65,6 +65,36 @@ export function closeOtherTabs(
   return { tabs: [kept], activeTabId: kept.id };
 }
 
+export function closeTabsToRight(
+  state: WindowTabsState,
+  id: string,
+): WindowTabsState {
+  const index = state.tabs.findIndex((tab) => tab.id === id);
+
+  if (index === -1 || index >= state.tabs.length - 1) return state;
+
+  const tabs = state.tabs.slice(0, index + 1);
+  const activeStillPresent = tabs.some((tab) => tab.id === state.activeTabId);
+
+  return { tabs, activeTabId: activeStillPresent ? state.activeTabId : id };
+}
+
+export function duplicateTab(
+  state: WindowTabsState,
+  id: string,
+): WindowTabsState {
+  const index = state.tabs.findIndex((tab) => tab.id === id);
+  const source = index === -1 ? undefined : state.tabs[index];
+
+  if (source === undefined || state.tabs.length >= MAX_WINDOW_TABS) return state;
+
+  const duplicated = { ...source, id: createWindowTabId() };
+  const tabs = state.tabs.slice();
+  tabs.splice(index + 1, 0, duplicated);
+
+  return { tabs, activeTabId: duplicated.id };
+}
+
 export function activateTab(
   state: WindowTabsState,
   id: string,

@@ -17,7 +17,7 @@ export function useAccountConnection() {
 
   const label = problem?.label ?? `Connected to ${status.host ?? "the server"}`;
 
-  return { data, connection, label };
+  return { data, connection, host: status.host ?? null, label };
 }
 
 export function AccountAvatar({

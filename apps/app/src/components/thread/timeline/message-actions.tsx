@@ -6,11 +6,21 @@ import {
   type ReactElement,
 } from "react";
 import { Slot } from "@radix-ui/react-slot";
+import {
+  ActionMenuItem,
+  type ActionMenuSurface,
+} from "@omnyo/shared-ui/action-menu-items";
 import { CompactLongPressMenu } from "@omnyo/shared-ui/compact-long-press-menu";
 import {
-  DropdownMenuItem,
-  DropdownMenuLabel,
-} from "@omnyo/shared-ui/dropdown-menu";
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import { DropdownMenuLabel } from "@omnyo/shared-ui/dropdown-menu";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -170,19 +180,23 @@ export function MessageActionIcon({
 
 export function MessageActionMenuItems({
   actions,
+  surface = "dropdown",
 }: {
   actions: readonly MessageAction[];
+  surface?: ActionMenuSurface;
 }) {
   return actions.map((action) => (
-    <DropdownMenuItem
+    <ActionMenuItem
       key={action.key ?? action.label}
+      surface={surface}
+      icon={action.plugin === undefined ? action.icon : undefined}
       disabled={action.disabled}
       onSelect={action.onSelect}
       textValue={action.label}
     >
-      <MessageActionIcon action={action} />
+      {action.plugin === undefined ? null : <MessageActionIcon action={action} />}
       {action.label}
-    </DropdownMenuItem>
+    </ActionMenuItem>
   ));
 }
 
@@ -220,14 +234,82 @@ interface MessageTouchActionsProps {
   actions: readonly MessageAction[];
   timestamp: number;
   canSelectText: boolean;
+  onAddSelectionToChat?: (selectedText: string) => void;
   children: ReactElement;
+}
+
+const DESKTOP_MESSAGE_CONTEXT_IGNORED_SELECTOR =
+  'img, video, audio, button, [role="button"], [role="link"], [data-no-message-long-press]';
+
+function MessageDesktopContextMenu({
+  actions,
+  timestamp,
+  onAddSelectionToChat,
+  children,
+}: MessageTouchActionsProps) {
+  const [selectedText, setSelectedText] = useState("");
+
+  const captureSelection = () => {
+    const selection = window.getSelection()?.toString().trim() ?? "";
+    setSelectedText(selection);
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(
+            event.target,
+            DESKTOP_MESSAGE_CONTEXT_IGNORED_SELECTOR,
+          )
+        }
+        onContextMenu={captureSelection}
+      >
+        {children}
+      </ContextMenuTrigger>
+      <ContextMenuContent size="default" aria-label="Message actions">
+        {selectedText.length > 0 ? (
+          <>
+            <ContextMenuItem
+              onSelect={() => {
+                void copyToClipboardWithToast(selectedText, {
+                  successMessage: "Copied selection",
+                  errorMessage: "Failed to copy selection",
+                });
+              }}
+            >
+              <Icon name="Copy" aria-hidden="true" />
+              Copy selection
+            </ContextMenuItem>
+            {onAddSelectionToChat ? (
+              <ContextMenuItem
+                onSelect={() => onAddSelectionToChat(selectedText)}
+              >
+                <Icon name="MessageSquarePlus" aria-hidden="true" />
+                Quote in chat
+              </ContextMenuItem>
+            ) : null}
+            <ContextMenuSeparator />
+          </>
+        ) : null}
+        <MessageActionMenuItems actions={actions} surface="context" />
+        <ContextMenuSeparator />
+        <ContextMenuLabel>{formatSheetSentTime(timestamp)}</ContextMenuLabel>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 }
 
 export function MessageTouchActions(props: MessageTouchActionsProps) {
   const isPointerCoarse = usePointerCoarse();
 
-  if (!isPointerCoarse || props.actions.length === 0) {
+  if (props.actions.length === 0) {
     return props.children;
+  }
+
+  if (!isPointerCoarse) {
+    return <MessageDesktopContextMenu {...props} />;
   }
 
   return <MessageActionSheet {...props} />;

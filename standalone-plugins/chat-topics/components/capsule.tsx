@@ -10,11 +10,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_ProjectIcon as ProjectIcon,
   experimental_useSidebarThreads,
   experimental_useAppNavigate,
 } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type {
   ExperimentalSidebarFooterCardProps,
   PluginSidebarThread,
@@ -467,36 +469,70 @@ function LiveRow({ node, thread, phaseCard, now, need, onOpen }: LiveRowProps) {
   const reason = need ? rootAttention(node).reason : null;
 
   return (
-    <a
-      href={thread.href}
-      className="ctl-row"
-      data-live-row={need ? undefined : ""}
-      data-need-row={need ? "" : undefined}
-      onClick={(event) => openFromClick(event, (split) => onOpen(node, split))}
+    <ResourceContextMenu
+      label={thread.displayTitle}
+      items={[
+        {
+          label: "Open",
+          icon: "ArrowUpRight",
+          onSelect: () => onOpen(node, false),
+        },
+        {
+          label: "Open in split",
+          icon: "Columns2",
+          onSelect: () => onOpen(node, true),
+        },
+        { kind: "separator" },
+        {
+          label: "Copy title",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: thread.displayTitle }),
+        },
+        {
+          label: "Copy link",
+          icon: "Copy",
+          onSelect: () => {
+            const url =
+              typeof window !== "undefined"
+                ? new URL(thread.href, window.location.origin).href
+                : thread.href;
+
+            void experimental_copyToClipboard({ text: url });
+          },
+        },
+      ]}
     >
-      <span className="inline-flex text-[var(--pr-merged,var(--muted-foreground))]" aria-hidden>
-        {need ? (
-          <StateDot kind="need" label={null} />
-        ) : (
-          <Icon name="Spinner" className="size-3.5" />
-        )}
-      </span>
-      {reason === null ? (
-        <span className="ctl-row-title">{thread.displayTitle}</span>
-      ) : (
-        <span className="flex flex-1 flex-col gap-px min-w-0">
+      <a
+        href={thread.href}
+        className="ctl-row"
+        data-live-row={need ? undefined : ""}
+        data-need-row={need ? "" : undefined}
+        onClick={(event) => openFromClick(event, (split) => onOpen(node, split))}
+      >
+        <span className="inline-flex text-[var(--pr-merged,var(--muted-foreground))]" aria-hidden>
+          {need ? (
+            <StateDot kind="need" label={null} />
+          ) : (
+            <Icon name="Spinner" className="size-3.5" />
+          )}
+        </span>
+        {reason === null ? (
           <span className="ctl-row-title">{thread.displayTitle}</span>
-          <span className="ctl-row-reason">{reason}</span>
+        ) : (
+          <span className="flex flex-1 flex-col gap-px min-w-0">
+            <span className="ctl-row-title">{thread.displayTitle}</span>
+            <span className="ctl-row-reason">{reason}</span>
+          </span>
+        )}
+        {phase === null ? null : (
+          <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-[color-mix(in_oklab,white_8%,transparent)] text-[color-mix(in_oklab,white_70%,transparent)]">
+            {PHASE_LABEL[phase]}
+          </span>
+        )}
+        <span className="text-[11px] tabular-nums text-[color-mix(in_oklab,white_55%,transparent)]">
+          {age(now, node.attentionAt)}
         </span>
-      )}
-      {phase === null ? null : (
-        <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-[color-mix(in_oklab,white_8%,transparent)] text-[color-mix(in_oklab,white_70%,transparent)]">
-          {PHASE_LABEL[phase]}
-        </span>
-      )}
-      <span className="text-[11px] tabular-nums text-[color-mix(in_oklab,white_55%,transparent)]">
-        {age(now, node.attentionAt)}
-      </span>
-    </a>
+      </a>
+    </ResourceContextMenu>
   );
 }
