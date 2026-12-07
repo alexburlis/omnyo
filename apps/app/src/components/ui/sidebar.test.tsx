@@ -974,6 +974,7 @@ describe("mobile sidebar persistence", () => {
 
     fireTouch(backdrop, "touchstart", createTouch(360, 160));
     fireTouch(window, "touchmove", createTouch(180, 164));
+    vi.advanceTimersByTime(180);
     fireTouchEnd(window, createTouch(180, 164));
     expect(panel.getAttribute("data-vaul-animate")).toBe("false");
     expect(inset.style.translate).toBe("");
@@ -992,7 +993,7 @@ describe("mobile sidebar persistence", () => {
     });
   });
 
-  it("ignores tiny backward lift-off jitter and still opens a committed swipe with detent + commit haptics", () => {
+  it("ignores tiny backward lift-off jitter and avoids double-buzzing right after crossing the open detent", () => {
     vi.useFakeTimers();
     const shell = installNativeShellForTest();
     renderSelectableSwipeHarness();
@@ -1008,13 +1009,33 @@ describe("mobile sidebar persistence", () => {
     vi.advanceTimersByTime(4);
     fireTouchEnd(window, createTouch(206, 160));
 
-    expect(shell.messages()).toEqual([
-      { type: "haptic", kind: "selection" },
-      { type: "haptic", kind: "impact-light" },
-    ]);
+    expect(shell.messages()).toEqual([{ type: "haptic", kind: "selection" }]);
 
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("open");
+  });
+
+  it("fires a crisp un-latch selection tick when backing out across the open threshold", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+
+    fireTouch(prose, "touchstart", createTouch(30, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    vi.advanceTimersByTime(40);
+    fireTouch(window, "touchmove", createTouch(80, 160));
+    vi.advanceTimersByTime(120);
+    fireTouchEnd(window, createTouch(80, 160));
+
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "selection" },
+      { type: "haptic", kind: "selection" },
+    ]);
+
+    settleMobileToggle();
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
   });
 
   it("allows an immediate swipe-open while a close settle is still in flight", () => {

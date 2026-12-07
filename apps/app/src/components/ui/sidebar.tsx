@@ -67,6 +67,9 @@ const SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO = 0.72;
 /** Hysteresis band so a finger hovering near the threshold does not chatter. */
 const SIDEBAR_MOBILE_HAPTIC_HYSTERESIS = 0.08;
 
+/** Suppresses a redundant commit thud right after a threshold detent tick. */
+const SIDEBAR_MOBILE_HAPTIC_COMMIT_COOLDOWN_MS = 160;
+
 /** A release after this long without movement carries no momentum. */
 const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 
@@ -1361,6 +1364,7 @@ const SidebarMobilePanel = React.forwardRef<
 
     const { cancelMobileMotion, registerMobileMotion } = useSidebar();
     const closeDetentArmedRef = React.useRef(false);
+    const lastCloseDetentTimeRef = React.useRef(-Infinity);
 
     const { beginPointerDrag, beginTouchDrag } = useHorizontalDismissDrag({
       direction: "left",
@@ -1370,26 +1374,32 @@ const SidebarMobilePanel = React.forwardRef<
       onDragStart: () => {
         cancelMobileMotion();
         closeDetentArmedRef.current = false;
+        lastCloseDetentTimeRef.current = -Infinity;
       },
       onClear: () => {
         registerMobileMotion(null, null);
         closeDetentArmedRef.current = false;
+        lastCloseDetentTimeRef.current = -Infinity;
         clearSidebarMobileDragStyles();
       },
       onDismiss: () => {
         registerMobileMotion(null, null);
         closeDetentArmedRef.current = false;
+        lastCloseDetentTimeRef.current = -Infinity;
         onOpenChange(false);
       },
       getSettleMs: () => getSidebarMobileSettle(0, 1).durationMs,
       shouldDismiss: shouldCloseSidebarMobileSwipe,
       onProgress: ({ progress, fromProgress, velocityX, settling }) => {
+        const now = performance.now();
+
         if (!settling) {
           if (
             !closeDetentArmedRef.current &&
             progress <= SIDEBAR_MOBILE_SWIPE_CLOSE_RATIO
           ) {
             closeDetentArmedRef.current = true;
+            lastCloseDetentTimeRef.current = now;
             shellHaptic("selection");
           } else if (
             closeDetentArmedRef.current &&
@@ -1398,10 +1408,18 @@ const SidebarMobilePanel = React.forwardRef<
                 SIDEBAR_MOBILE_HAPTIC_HYSTERESIS
           ) {
             closeDetentArmedRef.current = false;
+            lastCloseDetentTimeRef.current = now;
+            shellHaptic("selection");
           }
         } else if (progress === 0) {
           registerMobileMotion("closing", null);
-          shellHaptic("impact-light");
+
+          if (
+            now - lastCloseDetentTimeRef.current >=
+            SIDEBAR_MOBILE_HAPTIC_COMMIT_COOLDOWN_MS
+          ) {
+            shellHaptic("impact-light");
+          }
         } else {
           registerMobileMotion("opening", null);
         }
@@ -1582,6 +1600,7 @@ const SidebarInset = React.forwardRef<
   const wheelSwipeDeltaRef = React.useRef(0);
   const wheelSwipeResetTimeoutRef = React.useRef<number | null>(null);
   const openDetentArmedRef = React.useRef(false);
+  const lastOpenDetentTimeRef = React.useRef(-Infinity);
 
   const scheduleSettleRef = React.useRef<
     ((settleMs: number, onSettled: () => void) => void) | null
@@ -1649,6 +1668,7 @@ const SidebarInset = React.forwardRef<
     onDragStart: () => {
       cancelMobileMotion();
       openDetentArmedRef.current = false;
+      lastOpenDetentTimeRef.current = -Infinity;
       flushSync(() => {
         setSuppressMobileOpenAnimation(true);
         setSuppressMobileCloseAnimation(false);
@@ -1661,11 +1681,14 @@ const SidebarInset = React.forwardRef<
         settle: null,
       });
 
+      const now = performance.now();
+
       if (
         !openDetentArmedRef.current &&
         session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO
       ) {
         openDetentArmedRef.current = true;
+        lastOpenDetentTimeRef.current = now;
         shellHaptic("selection");
       } else if (
         openDetentArmedRef.current &&
@@ -1673,6 +1696,8 @@ const SidebarInset = React.forwardRef<
           SIDEBAR_MOBILE_SWIPE_OPEN_RATIO - SIDEBAR_MOBILE_HAPTIC_HYSTERESIS
       ) {
         openDetentArmedRef.current = false;
+        lastOpenDetentTimeRef.current = now;
+        shellHaptic("selection");
       }
     },
     onDragEnd: (session, event) => {
@@ -1688,13 +1713,18 @@ const SidebarInset = React.forwardRef<
 
       if (
         shouldOpen &&
-        (event.type === "pointerup" || event.type === "touchend")
+        (event.type === "pointerup" || event.type === "touchend") &&
+        performance.now() - lastOpenDetentTimeRef.current >=
+          SIDEBAR_MOBILE_HAPTIC_COMMIT_COOLDOWN_MS
       ) {
         shellHaptic("impact-light");
       }
+
+      lastOpenDetentTimeRef.current = -Infinity;
     },
     onDragCancel: (session, event) => {
       openDetentArmedRef.current = false;
+      lastOpenDetentTimeRef.current = -Infinity;
 
       const velocityX = getSidebarMobileReleaseVelocity(
         session,
