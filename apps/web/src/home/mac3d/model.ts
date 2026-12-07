@@ -1,5 +1,4 @@
 import {
-  AdditiveBlending,
   CanvasTexture,
   CylinderGeometry,
   Group,
@@ -10,6 +9,7 @@ import {
   PlaneGeometry,
   RepeatWrapping,
   SRGBColorSpace,
+  ShaderChunk,
   type BufferGeometry,
   type Material,
   type Texture,
@@ -20,21 +20,21 @@ import { fillet, merge, outline, plate, slab, sweep } from "./geometry";
 import { KEYS_DEPTH, KEYS_WIDTH, KEYS_Z, layout, type Key } from "./keys";
 
 /**
- * The 14-inch MacBook Pro in millimetres. The corner radius was measured off photographs of the machine; the lid's
+ * The 15-inch MacBook Air in millimetres. The footprint follows Apple’s specifications; the lid's
  * hinge-side corners are tighter, and sit below the deck when the lid is open.
  */
 export const MAC = {
-  width: 312.6,
-  depth: 221.2,
-  corner: 6.6,
-  foot: 0.9,
-  base: 11.2,
-  lidHeight: 214,
-  lidDepth: 4.1,
+  width: 340.4,
+  depth: 237.6,
+  corner: 8,
+  foot: 1.0,
+  base: 7.2,
+  lidHeight: 234.6,
+  lidDepth: 3,
   lidFoot: 2,
-  screenWidth: 302.5,
-  screenHeight: 196.5,
-  screenTop: 4.6,
+  screenWidth: 326.6,
+  screenHeight: 211.4,
+  screenTop: 5.2,
 } as const;
 
 /** Height of the deck's top surface above the floor. */
@@ -49,8 +49,8 @@ export const HINGE = {
   y: -2.2,
   z: 2.4,
   radius: 2.3,
-  ear: 32,
-  pocket: 5.6,
+  ear: 26,
+  pocket: 4.1,
 } as const;
 
 /**
@@ -68,46 +68,12 @@ const WELL_DEPTH = KEYS_DEPTH + WELL_PAD * 2;
 
 const WELL_Z = KEYS_Z - WELL_PAD;
 
-const KEY_HEIGHT = 0.8;
+const KEY_HEIGHT = 0.2;
 
-const PAD = { width: 131, depth: 81, front: 5 } as const;
+const PAD = { width: 149, depth: 91, front: 5.8 } as const;
 
 const FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Helvetica Neue", Arial, sans-serif';
-
-type Theme = {
-  body: number;
-  pad: number;
-  logo: number;
-  glow: number;
-  glowAlpha: number;
-  legend: number;
-  scoop: number;
-  scoopAlpha: number;
-};
-
-const THEMES: { dark: Theme; light: Theme } = {
-  dark: {
-    body: 0x303032,
-    pad: 0x2b2b2d,
-    logo: 0x1c1c1f,
-    glow: 0xaab4ee,
-    glowAlpha: 0.22,
-    legend: 0xd9dce6,
-    scoop: 0xffffff,
-    scoopAlpha: 0.1,
-  },
-  light: {
-    body: 0xd7d9dd,
-    pad: 0xcdcfd4,
-    logo: 0xf4f5f7,
-    glow: 0xf2f4ff,
-    glowAlpha: 0.3,
-    legend: 0xf1f2f5,
-    scoop: 0x000000,
-    scoopAlpha: 0.1,
-  },
-};
 
 function canvas(width: number, height: number) {
   const element = document.createElement("canvas");
@@ -286,7 +252,7 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
     };
 
     if (key.kind === "letter") {
-      text(key.label, 5.6, cx, cy + mm(0.2), "center");
+      text(key.label, 5.3, cx, cy + mm(0.2), "center", 500);
 
       return;
     }
@@ -318,18 +284,7 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
       return;
     }
 
-    if (key.kind === "touch") {
-      context.save();
-      context.globalAlpha = 0.32;
-      context.strokeStyle = "#fff";
-      context.lineWidth = mm(0.35);
-      context.beginPath();
-      context.arc(cx, cy, mm(key.depth * 0.34), 0, Math.PI * 2);
-      context.stroke();
-      context.restore();
-
-      return;
-    }
+    if (key.kind === "touch") return;
 
     if (key.kind === "word") {
       const inset = mm(2.3);
@@ -363,31 +318,6 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
   return textureOf(element, anisotropy);
 }
 
-function grille(anisotropy: number): Texture {
-  const { element, context } = canvas(64, 64);
-
-  context.fillStyle = "#000";
-
-  for (const [x, y] of [
-    [16, 16],
-    [48, 16],
-    [0, 48],
-    [32, 48],
-    [64, 48],
-  ] as const) {
-    context.beginPath();
-    context.arc(x, y, 9, 0, Math.PI * 2);
-    context.fill();
-  }
-
-  const texture = textureOf(element, anisotropy);
-
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-
-  return texture;
-}
-
 function logo(anisotropy: number): Texture {
   const { element, context } = canvas(512, 512);
   const fit = 512 / 24;
@@ -401,7 +331,7 @@ function logo(anisotropy: number): Texture {
   return textureOf(element, anisotropy);
 }
 
-/** A soft-edged blob: the contact shadow under the base and the light the screen throws on the floor. */
+/** A soft-edged footprint for the contact and penumbra layers under the feet. */
 function blob(
   width: number,
   height: number,
@@ -434,22 +364,6 @@ function blob(
   return texture;
 }
 
-function crescent(): Texture {
-  const { element, context } = canvas(256, 32);
-  const fade = context.createLinearGradient(0, 0, 0, 32);
-
-  fade.addColorStop(0, "#fff");
-  fade.addColorStop(1, "#333");
-  context.fillStyle = "#000";
-  context.fillRect(0, 0, 256, 32);
-  context.fillStyle = fade;
-  context.beginPath();
-  context.ellipse(128, 0, 127, 30, 0, 0, Math.PI);
-  context.fill();
-
-  return textureOf(element, 4);
-}
-
 function lie<T extends BufferGeometry>(
   geometry: T,
   x: number,
@@ -466,7 +380,7 @@ function lie<T extends BufferGeometry>(
  * Builds the MacBook: `rig` holds the whole machine standing on its floor, `hinge` turns the lid, and `lid` is the
  * lid's face frame (x across, y up from its lower edge, z out of the glass).
  */
-export function buildMac(anisotropy: number) {
+export function buildMac(anisotropy: number, environment: Texture) {
   const keys = layout();
   const disposables: (BufferGeometry | Material | Texture)[] = [];
 
@@ -477,34 +391,98 @@ export function buildMac(anisotropy: number) {
   };
 
   const body = keep(
-    new MeshStandardMaterial({ metalness: 1, roughness: 0.44 }),
+    new MeshStandardMaterial({
+      color: 0x52606c,
+      metalness: 0.83,
+      roughness: 0.45,
+    }),
   );
 
-  const pad = keep(new MeshStandardMaterial({ metalness: 1, roughness: 0.36 }));
+  const pad = keep(
+    new MeshStandardMaterial({
+      color: 0x4e5a66,
+      metalness: 0.77,
+      roughness: 0.49,
+    }),
+  );
+
+  const { element: tile, context: pen } = canvas(128, 128);
+  const pixels = pen.createImageData(128, 128);
+  let seed = 12345;
+
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const shade = seed >>> 24;
+    pixels.data.set([shade, shade, shade, 255], i);
+  }
+
+  pen.putImageData(pixels, 0, 0);
+  const grain = keep(new CanvasTexture(tile));
+  grain.wrapS = grain.wrapT = RepeatWrapping;
+  grain.anisotropy = anisotropy;
+
+  const finish: MeshStandardMaterial["onBeforeCompile"] = (shader) => {
+    shader.uniforms.metalGrain = { value: grain };
+    shader.vertexShader =
+      "varying vec3 vMetalPoint; varying vec3 vStudioPosition;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvMetalPoint = position; vStudioPosition = (modelMatrix * vec4(position, 1.0)).xyz - vec3(0.0, 80.0, 110.0);",
+      );
+    shader.fragmentShader =
+      "varying vec3 vMetalPoint; varying vec3 vStudioPosition; uniform sampler2D metalGrain;\n" +
+      `vec3 studioDirection(vec3 ray) {
+        float along = dot(vStudioPosition, ray);
+        float exitDistance = sqrt(max(0.0, along * along + 400.0 * 400.0 - dot(vStudioPosition, vStudioPosition))) - along;
+        return normalize(vStudioPosition + ray * exitDistance);
+      }\n` +
+      shader.fragmentShader
+        .replace(
+          "#include <envmap_physical_pars_fragment>",
+          ShaderChunk.envmap_physical_pars_fragment.replace(
+            "envMapRotation * reflectVec, roughnessToMip",
+            "envMapRotation * studioDirection(reflectVec), roughnessToMip",
+          ),
+        )
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `#include <roughnessmap_fragment>
+      vec2 grainUV = vec2(vMetalPoint.x + vMetalPoint.y * 0.21, vMetalPoint.z + vMetalPoint.y);
+      float fleck = texture2D(metalGrain, grainUV / 25.0).r - 0.5;
+      roughnessFactor += fleck * 0.037;
+      diffuseColor.rgb *= 1.0 + fleck * 0.032;`,
+        );
+  };
+
+  body.onBeforeCompile = finish;
+  pad.onBeforeCompile = finish;
 
   const glass = keep(
     new MeshStandardMaterial({
       color: 0x020203,
       metalness: 0,
       roughness: 0.07,
+      envMap: environment,
       envMapIntensity: 0.22,
     }),
   );
 
   const cap = keep(
     new MeshStandardMaterial({
-      color: 0x0b0b0c,
+      color: 0x242428,
       metalness: 0,
-      roughness: 0.56,
-      envMapIntensity: 0.7,
+      roughness: 0.62,
+      envMap: environment,
+      envMapIntensity: 0.72,
     }),
   );
 
   const well = keep(
     new MeshStandardMaterial({
-      color: 0x030304,
+      color: 0x10151a,
       metalness: 0,
       roughness: 0.85,
+      envMap: environment,
       envMapIntensity: 0.35,
     }),
   );
@@ -514,14 +492,18 @@ export function buildMac(anisotropy: number) {
       color: 0x060607,
       metalness: 0,
       roughness: 0.5,
+      envMap: environment,
       envMapIntensity: 0.35,
     }),
   );
 
-  const ink = keep(new MeshBasicMaterial({ color: 0x030304 }));
+  const ink = keep(
+    new MeshStandardMaterial({ color: 0x040506, roughness: 0.85 }),
+  );
 
   const badge = keep(
     new MeshStandardMaterial({
+      color: 0x28323c,
       metalness: 1,
       roughness: 0.12,
       transparent: true,
@@ -534,45 +516,26 @@ export function buildMac(anisotropy: number) {
     new MeshBasicMaterial({
       map: keep(legends(keys, anisotropy)),
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.97,
       depthWrite: false,
       toneMapped: false,
     }),
   );
 
-  const holes = keep(grille(anisotropy));
-
-  const perforated = keep(
-    new MeshBasicMaterial({
-      map: holes,
-      transparent: true,
-      opacity: 0.7,
-      depthWrite: false,
-    }),
-  );
-
-  const scoop = keep(
-    new MeshBasicMaterial({
-      alphaMap: keep(crescent()),
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-
   const shade = keep(
     new MeshBasicMaterial({
-      map: keep(blob(512, 384, 96, 60, "rgb(0 0 0 / 0.92)")),
+      map: keep(blob(512, 384, 74, 27, "rgb(0 0 0 / 0.9)")),
       transparent: true,
       depthWrite: false,
     }),
   );
 
-  const glow = keep(
+  const contact = keep(
     new MeshBasicMaterial({
-      map: keep(blob(512, 256, 70, 60, "rgb(255 255 255 / 1)")),
+      map: keep(blob(512, 384, 20, 9, "rgb(0 0 0 / 0.9)")),
       transparent: true,
       depthWrite: false,
-      blending: AdditiveBlending,
+      opacity: 0.88,
     }),
   );
 
@@ -584,6 +547,10 @@ export function buildMac(anisotropy: number) {
     const item = new Mesh(keep(geometry), material);
 
     item.renderOrder = order;
+    item.castShadow =
+      material === body || material === cap || material === plastic;
+    item.receiveShadow =
+      item.castShadow || material === pad || material === well;
 
     return item;
   };
@@ -597,10 +564,7 @@ export function buildMac(anisotropy: number) {
     halfWidth,
     halfDepth,
     MAC.corner,
-    [
-      ...fillet(3.4, MAC.foot, "bottom", 10),
-      { inset: 0, y: floor, out: 1, up: 0 },
-    ],
+    [...fillet(2.1, MAC.foot, "bottom", 10), ...fillet(0.28, floor, "top", 3)],
     14,
   );
 
@@ -611,21 +575,63 @@ export function buildMac(anisotropy: number) {
   const corner = halfWidth - MAC.corner;
   const side = halfDepth - MAC.corner;
 
+  const perimeter = outline(
+    [
+      [corner, side, MAC.corner, 0, 90],
+      [-corner, side, MAC.corner, 90, 180],
+      [-corner, -side, MAC.corner, 180, 270],
+      [-inner - ear, rear + ear, ear, 270, 360],
+      [-inner + step, rear + HINGE.pocket - step, step, 360, 270],
+      [inner - step, rear + HINGE.pocket - step, step, 270, 180],
+      [inner + ear, rear + ear, ear, 180, 270],
+      [corner, -side, MAC.corner, 270, 360],
+    ],
+    14,
+  );
+
+  const thumbCut = (x: number) => {
+    const t = Math.min(1, Math.max(0, (39 - Math.abs(x)) / 8));
+
+    return 2.5 * t * t * (3 - 2 * t);
+  };
+
+  const front = Array.from({ length: 33 }, (_, i) => {
+    const x = 40 - i * 2.5;
+    const slope = (thumbCut(x + 0.1) - thumbCut(x - 0.1)) / 0.2;
+    const length = Math.hypot(1, slope);
+
+    return {
+      cx: x,
+      cz: halfDepth - thumbCut(x),
+      cos: slope / length,
+      sin: 1 / length,
+      r: 0,
+    };
+  });
+
+  const padZ = MAC.depth - PAD.front - PAD.depth / 2;
+
   const deck = sweep(
-    outline(
-      [
-        [corner, side, MAC.corner, 0, 90],
-        [-corner, side, MAC.corner, 90, 180],
-        [-corner, -side, MAC.corner, 180, 270],
-        [-inner - ear, rear + ear, ear, 270, 360],
-        [-inner + step, rear + HINGE.pocket - step, step, 360, 270],
-        [inner - step, rear + HINGE.pocket - step, step, 270, 180],
-        [inner + ear, rear + ear, ear, 180, 270],
-        [corner, -side, MAC.corner, 270, 360],
-      ],
-      14,
-    ),
-    [{ inset: 0, y: floor, out: 1, up: 0 }, ...fillet(0.8, DECK, "top", 5)],
+    [...perimeter.slice(0, 15), ...front, ...perimeter.slice(15)],
+    [{ inset: 0, y: floor, out: 1, up: 0 }, ...fillet(0.55, DECK, "top", 5)],
+    [
+      {
+        x: 0,
+        z: WELL_Z + WELL_DEPTH / 2 - halfDepth,
+        width: WELL_WIDTH,
+        depth: WELL_DEPTH,
+        radius: 4,
+        drop: 1.6,
+      },
+      {
+        x: 0,
+        z: padZ - halfDepth,
+        width: PAD.width + 1.55,
+        depth: PAD.depth + 1.55,
+        radius: 5.75,
+        drop: 0.65,
+      },
+    ],
   );
 
   shell.translate(0, 0, halfDepth);
@@ -636,7 +642,7 @@ export function buildMac(anisotropy: number) {
     mesh(
       plate(WELL_WIDTH / 2, WELL_DEPTH / 2, 2.6, 5).translate(
         0,
-        DECK + 0.03,
+        DECK - 1.55,
         WELL_Z + WELL_DEPTH / 2,
       ),
       well,
@@ -647,16 +653,87 @@ export function buildMac(anisotropy: number) {
     slab(
       key.width / 2,
       key.depth / 2,
-      1.5,
+      2,
       [
-        { inset: 0, y: DECK + 0.03, out: 1, up: 0 },
-        ...fillet(0.45, DECK + KEY_HEIGHT, "top", 3),
+        { inset: 0, y: DECK - 1.5, out: 1, up: 0 },
+        { inset: 0.2, y: DECK - 0.57, out: 1, up: 0.25 },
+        ...fillet(0.65, DECK + KEY_HEIGHT, "top", 5).map((p) => ({
+          ...p,
+          inset: p.inset + 0.3,
+        })),
+
+        { inset: 1.05, y: DECK + KEY_HEIGHT - 0.035, out: -0.065, up: 1 },
+        {
+          inset: 1.05,
+          scale: 0.7,
+          y: DECK + KEY_HEIGHT - 0.16,
+          out: -0.045,
+          up: 1,
+        },
+        {
+          inset: 1.05,
+          scale: 0.36,
+          y: DECK + KEY_HEIGHT - 0.24,
+          out: -0.015,
+          up: 1,
+        },
+        {
+          inset: 1.05,
+          scale: 0.12,
+          y: DECK + KEY_HEIGHT - 0.26,
+          out: 0,
+          up: 1,
+        },
       ],
-      3,
+      6,
     ).translate(key.x, 0, key.z),
   );
 
   machine.add(mesh(merge(caps), cap));
+
+  for (const key of keys) {
+    if (key.kind === "touch") {
+      const radius = key.depth * 0.34;
+
+      const ring = new MeshStandardMaterial({
+        color: 0x58616b,
+        metalness: 0.78,
+        roughness: 0.34,
+      });
+
+      const y = DECK + KEY_HEIGHT + 0.025;
+      machine.add(
+        mesh(
+          plate(radius, radius, radius - 0.01, 10).translate(key.x, y, key.z),
+          keep(ring),
+        ),
+        mesh(
+          plate(radius - 0.28, radius - 0.28, radius - 0.29, 10).translate(
+            key.x,
+            y + 0.025,
+            key.z,
+          ),
+          plastic,
+        ),
+      );
+    }
+
+    if (key.label === "F" || key.label === "J") {
+      machine.add(
+        mesh(
+          slab(
+            1.65,
+            0.36,
+            0.34,
+            fillet(0.26, DECK + KEY_HEIGHT + 0.17, "top", 3),
+            4,
+          ).translate(key.x, 0, key.z + key.depth * 0.31),
+          cap,
+        ),
+      );
+    }
+  }
+
   machine.add(
     mesh(
       lie(
@@ -670,49 +747,18 @@ export function buildMac(anisotropy: number) {
     ),
   );
 
-  const padZ = MAC.depth - PAD.front - PAD.depth / 2;
-
   machine.add(
     mesh(
-      plate(PAD.width / 2 + 0.35, PAD.depth / 2 + 0.35, 5.2, 6).translate(
+      plate(PAD.width / 2 + 0.78, PAD.depth / 2 + 0.78, 5.75, 6).translate(
         0,
-        DECK + 0.02,
+        DECK - 0.64,
         padZ,
       ),
       ink,
     ),
     mesh(
-      plate(PAD.width / 2, PAD.depth / 2, 5, 6).translate(0, DECK + 0.04, padZ),
+      plate(PAD.width / 2, PAD.depth / 2, 5, 6).translate(0, DECK - 0.22, padZ),
       pad,
-      1,
-    ),
-  );
-
-  const grilleWidth = 9.4;
-  const grilleDepth = 108;
-  const grilleX = halfWidth - 4.2 - grilleWidth / 2;
-
-  holes.repeat.set(grilleWidth / 1.5, grilleDepth / 1.5);
-
-  for (const sign of [-1, 1]) {
-    machine.add(
-      mesh(
-        lie(
-          new PlaneGeometry(grilleWidth, grilleDepth),
-          sign * grilleX,
-          DECK + 0.03,
-          KEYS_Z + grilleDepth / 2 + 1.5,
-        ),
-        perforated,
-        1,
-      ),
-    );
-  }
-
-  machine.add(
-    mesh(
-      new PlaneGeometry(74, 2.3).translate(0, DECK - 1.2, MAC.depth + 0.02),
-      scoop,
       1,
     ),
   );
@@ -743,10 +789,19 @@ export function buildMac(anisotropy: number) {
   port(-1, 20, 17.4, 5);
   port(-1, 42, 9, 3.4);
   port(-1, 57, 9, 3.4);
-  port(-1, 74, 4.2, 4.2);
-  port(1, 22, 15.2, 5.6);
-  port(1, 44, 9, 3.4);
-  port(1, 72, 25, 2.8);
+  port(1, 28, 3.8, 3.8);
+
+  const feet = [-1, 1].flatMap((sign) =>
+    [16, MAC.depth - 16].map((z) =>
+      slab(7.7, 7.7, 7.6, fillet(0.8, 0, "bottom", 4), 6).translate(
+        sign * (halfWidth - 17),
+        0,
+        z,
+      ),
+    ),
+  );
+
+  machine.add(mesh(merge(feet), plastic));
 
   machine.add(
     mesh(
@@ -760,8 +815,13 @@ export function buildMac(anisotropy: number) {
       -2,
     ),
     mesh(
-      lie(new PlaneGeometry(MAC.width * 1.16, 120), 0, 0.04, MAC.depth + 34),
-      glow,
+      lie(
+        new PlaneGeometry(MAC.width * 1.074, MAC.depth * 1.1),
+        0,
+        0.04,
+        halfDepth + 1.4,
+      ),
+      contact,
       -1,
     ),
   );
@@ -809,24 +869,7 @@ export function buildMac(anisotropy: number) {
   rig.add(machine);
 
   const setDark = (dark: boolean) => {
-    const theme = dark ? THEMES.dark : THEMES.light;
-
-    body.color.setHex(theme.body, SRGBColorSpace);
-    pad.color.setHex(theme.pad, SRGBColorSpace);
-    badge.color.setHex(theme.logo, SRGBColorSpace);
-    legend.color.setHex(theme.legend, SRGBColorSpace);
-    scoop.color.setHex(theme.scoop, SRGBColorSpace);
-    scoop.opacity = theme.scoopAlpha;
-    glow.color.setHex(theme.glow, SRGBColorSpace);
-    glow.opacity = theme.glowAlpha;
-  };
-
-  const lit = [body, pad, glass, cap, well, plastic, badge];
-
-  const setEnvironment = (texture: Texture) => {
-    lit.forEach((material) => {
-      material.envMap = texture;
-    });
+    shade.opacity = dark ? 0.72 : 0.36;
   };
 
   const dispose = () => {
@@ -835,5 +878,5 @@ export function buildMac(anisotropy: number) {
     });
   };
 
-  return { rig, hinge, lid, setDark, setEnvironment, dispose };
+  return { rig, hinge, lid, setDark, dispose };
 }

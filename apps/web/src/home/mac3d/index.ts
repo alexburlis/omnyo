@@ -3,6 +3,8 @@ import {
   BackSide,
   Color,
   DoubleSide,
+  DirectionalLight,
+  PointLight,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -24,16 +26,16 @@ const LEAN = 8 * RAD;
 const OPEN = Math.PI / 2 + LEAN;
 
 /** A long lens: the front of the base reads only a little wider than the lid, as in a product photograph. */
-const DISTANCE = 3200;
+const DISTANCE = 1100;
 
 /** A ceiling on the drawing buffer, so a very large window does not ask the GPU for a 4K multisampled target. */
 const MAX_PIXELS = 6_500_000;
 
 /** The pose the Mac waits in beside the hero copy: turned toward the text and seen a little from above. */
 const HERO = {
-  open: OPEN + 9 * RAD,
-  pitch: 12 * RAD,
-  yaw: -25 * RAD,
+  open: OPEN + 8 * RAD,
+  pitch: 20 * RAD,
+  yaw: -15 * RAD,
 } as const;
 
 /** The Mac opens into view when the page loads: the lid starts nearly shut and the machine rises as it opens. */
@@ -57,32 +59,16 @@ type Panel = readonly [
   position: readonly [number, number, number],
 ];
 
-/** The studio the aluminium reflects: a soft box overhead, a cool rim high behind, a strip either side and a front fill. */
+/** Large photographic sources shape the metal; the unlit gaps act as black flags along the edges. */
 const STUDIO: readonly Panel[] = [
-  [9, 5, [1, 0.97, 0.93], 6, [0, 6, 1.5]],
-  [13, 1.4, [0.86, 0.91, 1], 11, [0, 7, -6]],
-  [1, 5, [1, 0.84, 0.7], 8, [-7, 1.6, 1]],
-  [1, 5, [0.84, 0.9, 1], 8, [7, 1.6, 1]],
+  [8, 5, [1, 0.94, 0.85], 4.8, [-5, 6, 3]],
+  [8, 3, [0.82, 0.91, 1], 3.4, [4, 4, -6]],
+  [1.4, 6, [0.88, 0.94, 1], 4.8, [-7, 1.5, -1]],
+  [2.5, 5, [1, 0.9, 0.83], 2.5, [7, 2, 3]],
+  [8, 1.1, [0.87, 0.91, 1], 1.8, [-1, -0.6, 6]],
 ];
 
-/**
- * Lights that differ by finish. What the deck sees behind it is the display, so the display's own light joins the
- * studio; Space Black also needs a stronger front fill than Silver to hold its front edge against a dark page.
- */
-const FINISH: { dark: readonly Panel[]; light: readonly Panel[] } = {
-  dark: [
-    [3.4, 2, [0.82, 0.86, 1], 0.38, [0, 1.1, -3.4]],
-    [10, 6, [1, 1, 1], 3.8, [0, 0.2, 8]],
-    [8, 2, [1, 0.96, 0.92], 1, [0, -2, 6]],
-  ],
-  light: [
-    [3.4, 2, [1, 1, 1], 2.2, [0, 1.1, -3.4]],
-    [10, 6, [1, 1, 1], 2.2, [0, 0.2, 8]],
-    [8, 2, [1, 0.96, 0.92], 1.3, [0, -2, 6]],
-  ],
-};
-
-function studio(renderer: WebGLRenderer, dark: boolean) {
+function studio(renderer: WebGLRenderer) {
   const scene = new Scene();
   const made: { dispose(): void }[] = [];
 
@@ -94,25 +80,23 @@ function studio(renderer: WebGLRenderer, dark: boolean) {
   add(
     new Mesh(
       new SphereGeometry(40, 24, 12),
-      new MeshBasicMaterial({ color: 0x040405, side: BackSide }),
+      new MeshBasicMaterial({ color: 0x606671, side: BackSide }),
     ),
   );
 
-  [...STUDIO, ...(dark ? FINISH.dark : FINISH.light)].forEach(
-    ([width, height, [r, g, b], power, [x, y, z]]) => {
-      const mesh = new Mesh(
-        new PlaneGeometry(width, height),
-        new MeshBasicMaterial({
-          color: new Color(r * power, g * power, b * power),
-          side: DoubleSide,
-        }),
-      );
+  STUDIO.forEach(([width, height, [r, g, b], power, [x, y, z]]) => {
+    const mesh = new Mesh(
+      new PlaneGeometry(width, height),
+      new MeshBasicMaterial({
+        color: new Color(r * power, g * power, b * power),
+        side: DoubleSide,
+      }),
+    );
 
-      mesh.position.set(x, y, z);
-      mesh.lookAt(0, 0, 0);
-      add(mesh);
-    },
-  );
+    mesh.position.set(x, y, z);
+    mesh.lookAt(0, 0, 0);
+    add(mesh);
+  });
 
   const generator = new PMREMGenerator(renderer);
   const target = generator.fromScene(scene, 0.035);
@@ -204,19 +188,50 @@ export function createMac3D({
   renderer.setClearColor(0x000000, 0);
 
   let dark = root.classList.contains("dark");
-  let environment = studio(renderer, dark);
+  const environment = studio(renderer);
   const scene = new Scene();
   const camera = new PerspectiveCamera();
-  const mac = buildMac(renderer.capabilities.getMaxAnisotropy());
+
+  const mac = buildMac(
+    renderer.capabilities.getMaxAnisotropy(),
+    environment.texture,
+  );
+
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const narrow = matchMedia("(max-width: 820px)");
 
+  scene.environment = environment.texture;
+  const key = new DirectionalLight(0xfff2dd, 1.55);
+  key.position.set(-190, 320, 140);
+  key.castShadow = true;
+  Object.assign(key.shadow.camera, {
+    left: -220,
+    right: 220,
+    top: 235,
+    bottom: -160,
+    near: 5,
+    far: 780,
+  });
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.normalBias = 0.08;
+  key.shadow.bias = -0.00012;
+  key.shadow.radius = 3;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
+
+  let shadowAngle = NaN;
+  mac.rig.add(key, key.target);
+  const bounce = new PointLight(0xe3edff, 24000);
+  bounce.position.set(165, 190, -75);
+  scene.add(mac.rig, bounce);
+
   const dress = () => {
-    mac.setEnvironment(environment.texture);
+    scene.environmentIntensity = dark ? 0.9 : 1.12;
+    bounce.intensity = dark ? 20000 : 26500;
     mac.setDark(dark);
   };
 
-  scene.add(mac.rig);
   dress();
 
   const up = new Vector3(0, Math.cos(LEAN), -Math.sin(LEAN));
@@ -363,12 +378,19 @@ export function createMac3D({
     mac.rig.rotation.set(pitch, yaw, 0);
     mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);
     mac.rig.updateMatrixWorld(true);
+
+    if (mac.hinge.rotation.x !== shadowAngle) {
+      shadowAngle = mac.hinge.rotation.x;
+      renderer.shadowMap.needsUpdate = true;
+    }
+
     renderer.render(scene, camera);
     wake(enter);
 
     if (away < 0.0005 && entered) {
       lid.style.transform = "";
       lid.style.opacity = "";
+      lid.style.removeProperty("--glass-angle");
 
       return;
     }
@@ -384,8 +406,11 @@ export function createMac3D({
     toward.copy(camera.position).sub(corner).normalize();
     facing.set(0, 0, 1).transformDirection(mac.lid.matrixWorld);
 
+    const incidence = facing.dot(toward);
+    lid.style.setProperty("--glass-angle", clamp(1 - incidence).toFixed(3));
+
     const matrix =
-      facing.dot(toward) > 0.03
+      incidence > 0.03
         ? homography(frame.lidWidth, frame.lidHeight, quad)
         : null;
 
@@ -450,8 +475,6 @@ export function createMac3D({
 
     if (next === dark) return;
     dark = next;
-    environment.dispose();
-    environment = studio(renderer, dark);
     dress();
     draw();
   });
@@ -490,6 +513,8 @@ export function createMac3D({
     rig?.style.removeProperty("--mac-on");
     lid.style.transform = "";
     lid.style.opacity = "";
+    lid.style.removeProperty("--glass-angle");
+    key.shadow.dispose();
     mac.dispose();
     environment.dispose();
     renderer.dispose();

@@ -6,6 +6,7 @@ export type ProfilePoint = {
   y: number;
   out: number;
   up: number;
+  scale?: number;
 };
 
 /** One sample of a plan outline: the centre of the corner it belongs to, the wall's outward normal, and the corner's
@@ -84,17 +85,20 @@ const at = (sample: Sample, inset: number) => {
   ] as const;
 };
 
-/** Triangulates a plan ring so the triangles face up (+Y) or down; the ring may be concave. */
-function cap(ring: readonly (readonly [number, number])[], up: boolean) {
+type Ring = readonly (readonly [number, number])[];
+
+function cap(ring: Ring, up: boolean, holes: readonly Ring[] = []) {
+  const all = [ring, ...holes].flat();
+
   const triangles = ShapeUtils.triangulateShape(
     ring.map(([x, z]) => new Vector2(x, z)),
-    [],
+    holes.map((hole) => hole.map(([x, z]) => new Vector2(x, z))),
   );
 
   return triangles.map(([a, b, c]) => {
-    const [ax, az] = ring[a] ?? [0, 0];
-    const [bx, bz] = ring[b] ?? [0, 0];
-    const [cx, cz] = ring[c] ?? [0, 0];
+    const [ax, az] = all[a] ?? [0, 0];
+    const [bx, bz] = all[b] ?? [0, 0];
+    const [cx, cz] = all[c] ?? [0, 0];
     const turn = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
 
     return turn < 0 === up ? [a, b, c] : [a, c, b];
@@ -140,6 +144,14 @@ export function fillet(
 export function sweep(
   plan: Outline,
   profile: readonly ProfilePoint[],
+  pockets: readonly {
+    x: number;
+    z: number;
+    width: number;
+    depth: number;
+    radius: number;
+    drop: number;
+  }[] = [],
 ): BufferGeometry {
   const count = plan.length;
   const positions: number[] = [];
@@ -152,7 +164,7 @@ export function sweep(
     plan.forEach((sample) => {
       const [x, z] = at(sample, point.inset);
 
-      positions.push(x, point.y, z);
+      positions.push(x * (point.scale ?? 1), point.y, z * (point.scale ?? 1));
       normals.push(
         (sample.cos * point.out) / length,
         point.up / length,
@@ -175,13 +187,28 @@ export function sweep(
 
   const lid = (point: ProfilePoint, up: boolean) => {
     const start = positions.length / 3;
-    const ring = plan.map((sample) => at(sample, point.inset));
 
-    ring.forEach(([x, z]) => {
+    const ring = plan.map((sample) => {
+      const [x, z] = at(sample, point.inset);
+
+      return [x * (point.scale ?? 1), z * (point.scale ?? 1)] as const;
+    });
+
+    const holes = up
+      ? pockets.map(({ x, z, width, depth, radius }) =>
+          roundedRect(width / 2, depth / 2, radius).map((sample) => {
+            const [px, pz] = at(sample, 0);
+
+            return [x + px, z + pz] as const;
+          }),
+        )
+      : [];
+
+    [ring, ...holes].flat().forEach(([x, z]) => {
       positions.push(x, point.y, z);
       normals.push(0, up ? 1 : -1, 0);
     });
-    cap(ring, up).forEach((triangle) => {
+    cap(ring, up, holes).forEach((triangle) => {
       indices.push(...triangle.map((index) => start + index));
     });
   };
@@ -191,7 +218,40 @@ export function sweep(
 
   if (first) lid(first, false);
 
-  if (last) lid(last, true);
+  if (last) {
+    lid(last, true);
+
+    for (const pocket of pockets) {
+      const rim = roundedRect(
+        pocket.width / 2,
+        pocket.depth / 2,
+        pocket.radius,
+      );
+
+      const lip = Math.min(pocket.drop, 0.55);
+      const start = positions.length / 3;
+
+      for (let row = 0; row <= 5; row++) {
+        const angle = (Math.min(row, 4) * Math.PI) / 8;
+        const inset = lip * Math.sin(angle);
+        const drop = row === 5 ? pocket.drop : lip * (1 - Math.cos(angle));
+        rim.forEach((sample, i) => {
+          const [x, z] = at(sample, inset);
+          positions.push(x + pocket.x, last.y - drop, z + pocket.z);
+          normals.push(
+            -sample.cos * Math.sin(angle),
+            Math.cos(angle),
+            -sample.sin * Math.sin(angle),
+          );
+
+          if (row === 5) return;
+          const a = start + row * rim.length + i;
+          const b = start + row * rim.length + ((i + 1) % rim.length);
+          indices.push(a, a + rim.length, b, b, a + rim.length, b + rim.length);
+        });
+      }
+    }
+  }
 
   const geometry = new BufferGeometry();
 

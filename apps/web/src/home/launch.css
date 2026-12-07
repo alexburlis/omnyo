@@ -256,7 +256,7 @@
   left: var(--slot-x, 0);
   width: var(--slot-w, 0);
 }
-/* Where the Mac waits in the hero: turned toward the copy, its base running off the bottom of the first screen. */
+/* Where the Mac waits in the hero: angled toward the copy with room beneath the front lip for its contact shadow. */
 .lab-open-5.lab-launch .hero {
   z-index: 3;
 }
@@ -271,9 +271,10 @@
 }
 .lab-launch .hero-spot {
   position: absolute;
-  top: calc(33svh - 84px);
-  left: -22%;
-  width: min(var(--mac-w), 150%);
+  top: 48%;
+  left: 45%;
+  width: min(101%, 80svh);
+  translate: -50% -50%;
   aspect-ratio: 336 / 263;
 }
 .lab-open-5.lab-combined-kinetic.lab-launch .walk-rail {

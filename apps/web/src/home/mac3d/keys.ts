@@ -12,14 +12,14 @@ export type Key = {
 
 const PITCH = 19;
 
-const GAP = 2.5;
+const GAP = 2.05;
 
 const CAP = PITCH - GAP;
 
 const UNITS = 14.5;
 
 /** Where the first row of keys starts, measured from the rear edge of the base. */
-export const KEYS_Z = 15;
+export const KEYS_Z = 20;
 
 export const KEYS_WIDTH = UNITS * PITCH - GAP;
 
@@ -80,7 +80,7 @@ function kindOf(label: string): Key["kind"] {
   return "word";
 }
 
-/** The ANSI layout of the 14-inch MacBook Pro: six full-height rows and an inverted-T arrow cluster. */
+/** The ANSI layout of the 15-inch MacBook Air: six full-height rows and an inverted-T arrow cluster. */
 export function layout(): Key[] {
   const keys: Key[] = [];
   const left = -KEYS_WIDTH / 2;

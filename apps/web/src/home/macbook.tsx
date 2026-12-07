@@ -10,7 +10,7 @@ const loadModel = () => (model ??= import("./mac3d"));
 if (typeof window !== "undefined") void loadModel().catch(() => {});
 
 /**
- * A 14-inch MacBook Pro. The machine is a WebGL model (mac3d); the display is ordinary DOM laid over the
+ * A 15-inch MacBook Air. The machine is a WebGL model (mac3d); the display is ordinary DOM laid over the
  * model's glass, so whatever is passed as children runs as the Mac's screen. Without WebGL the lid is drawn flat.
  */
 export function MacBook({
