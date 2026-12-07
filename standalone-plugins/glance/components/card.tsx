@@ -234,7 +234,7 @@ function CardFacts({ facts, changed }: { facts: Card["facts"]; changed: boolean 
     <section className="space-y-1.5">
       <SectionLabel label="Facts" count={facts.length} changed={changed} />
       <dl
-        className="grid grid-cols-2 gap-1.5 @[22rem]:grid-cols-3 @[30rem]:grid-cols-4"
+        className="grid grid-cols-2 grid-flow-row-dense gap-1.5 @[30rem]:grid-cols-4"
         aria-label="Facts"
       >
         {facts.map((fact) => {

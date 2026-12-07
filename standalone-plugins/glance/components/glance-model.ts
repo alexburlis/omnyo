@@ -129,7 +129,9 @@ export function isWideFactValue(value: string): boolean {
 
   if (trimmed.length > 12) return true;
 
-  return !METRIC_VALUE_PATTERN.test(trimmed);
+  if (METRIC_VALUE_PATTERN.test(trimmed)) return false;
+
+  return /[,.;:]/u.test(trimmed);
 }
 
 export function changedFields(diff: CardDiff | null): ReadonlySet<string> {
