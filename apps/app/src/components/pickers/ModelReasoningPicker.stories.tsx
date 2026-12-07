@@ -41,6 +41,7 @@ import { getProviderIconInfo } from "@/lib/provider-icon";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import codexLogoUrl from "../../../../../plugins/provider-codex/icons/codex.svg";
 import claudeCodeLogoUrl from "../../../../../plugins/provider-claude-code/icons/claude-code.svg";
+import antigravityLogoUrl from "../../../../../plugins/provider-acp-next/icons/antigravity.svg";
 import type {
   ModelPickerPresentation,
   ModelPickerSelects,
@@ -132,6 +133,24 @@ const CLAUDE_PROVIDER: ProviderInfo = makeProviderInfo({
   logoUrl: claudeCodeLogoUrl,
   strings: storyStrings("https://claude.com/claude-code", "Claude "),
 });
+
+const ANTIGRAVITY_PROVIDER: ProviderInfo = makeProviderInfo({
+  id: "acp-antigravity",
+  displayName: "Antigravity",
+  logoUrl: antigravityLogoUrl,
+  strings: {
+    signInHint: "Run `agy acp --login` on the machine to sign in.",
+    expiredHint: "Run `agy acp --login` on the machine to sign in again.",
+    installUrl: "https://antigravity.google/docs/getting-started",
+  },
+});
+
+const ANTIGRAVITY_EFFORTS: readonly ReasoningLevel[] = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+];
 
 const FAST_ONLY = [{ id: "fast" }];
 
@@ -231,19 +250,65 @@ const WIDE_CATALOGS: StoryCatalogs = {
 
 const PROVIDERS: ProviderInfo[] = [CODEX_PROVIDER, CLAUDE_PROVIDER];
 
-const PROVIDER_OPTIONS: readonly ProviderPickerOption[] = PROVIDERS.map(
-  (provider) => ({
-    value: provider.id,
-    label: provider.displayName,
-    icon: getProviderIconInfo("agent", provider.id, provider).icon,
-    ...(provider.strings?.brandPrefix === undefined
-      ? {}
-      : { brandPrefix: provider.strings.brandPrefix }),
-    ...(provider.strings?.installUrl === undefined
-      ? {}
-      : { installUrl: provider.strings.installUrl }),
-  }),
-);
+function toProviderOptions(
+  providers: readonly ProviderInfo[],
+): readonly ProviderPickerOption[] {
+  return providers.map((provider) => {
+    const option: ProviderPickerOption = {
+      value: provider.id,
+      label: provider.displayName,
+      icon: getProviderIconInfo("agent", provider.id, provider).icon,
+    };
+
+    if (provider.strings?.brandPrefix !== undefined) {
+      option.brandPrefix = provider.strings.brandPrefix;
+    }
+
+    if (provider.strings?.installUrl !== undefined) {
+      option.installUrl = provider.strings.installUrl;
+    }
+
+    return option;
+  });
+}
+
+const PROVIDER_OPTIONS: readonly ProviderPickerOption[] =
+  toProviderOptions(PROVIDERS);
+
+const TRIGGER_SHOWCASE_PROVIDERS: ProviderInfo[] = [
+  ANTIGRAVITY_PROVIDER,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+];
+
+const TRIGGER_SHOWCASE_CATALOGS = {
+  "acp-antigravity": {
+    provider: ANTIGRAVITY_PROVIDER,
+    models: [
+      storyModel(
+        "gemini-pro-orchestrator-neon",
+        "Orchestrator (Neon)",
+        ANTIGRAVITY_EFFORTS,
+        { isDefault: true },
+      ),
+      storyModel(
+        "antigravity-orchestrator",
+        "Orchestrator",
+        ANTIGRAVITY_EFFORTS,
+      ),
+      storyModel("gemini-4-neon", "Gemini 4 Neon", ANTIGRAVITY_EFFORTS),
+    ],
+    selectedOnlyModels: [],
+  },
+  "claude-code": {
+    ...CLAUDE_CATALOG,
+    models: [
+      storyModel("claude-opus-4-7[1m]", "Claude Opus 4.7 (1M)", CLAUDE_EFFORTS),
+      ...CLAUDE_CATALOG.models,
+    ],
+  },
+  codex: codexCatalog(WIDE_CODEX_EFFORTS),
+} satisfies StoryCatalogs;
 
 const FAVORITES: ModelPickerFavorite[] = [
   {
@@ -335,9 +400,10 @@ const OPENAI_USED_UP_NOTICE: SystemExecutionOptionsModelNotice = {
 function executionOptions(
   catalog: StoryCatalog,
   modelNotice: SystemExecutionOptionsModelNotice | null,
+  providers: ProviderInfo[] = PROVIDERS,
 ): SystemExecutionOptionsResponse {
   return {
-    providers: PROVIDERS,
+    providers,
     models: catalog.models,
     selectedOnlyModels: catalog.selectedOnlyModels,
     permissionCeiling: "full",
@@ -350,6 +416,7 @@ function createPickerQueryClient(
   catalogs: StoryCatalogs,
   allowFastServiceTier: boolean,
   notice: SystemExecutionOptionsModelNotice | null,
+  providers: ProviderInfo[] = PROVIDERS,
 ): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -367,6 +434,7 @@ function createPickerQueryClient(
       executionOptions(
         catalog,
         notice?.providerId === providerId ? notice : null,
+        providers,
       ),
     );
   }
@@ -393,6 +461,7 @@ function createPickerQueryClient(
 
 function PickerStoryProviders({
   catalogs = CATALOGS,
+  providers = PROVIDERS,
   favorites = FAVORITES,
   allowFastServiceTier = true,
   footerFavorites = true,
@@ -400,6 +469,7 @@ function PickerStoryProviders({
   children,
 }: {
   catalogs?: StoryCatalogs;
+  providers?: ProviderInfo[];
   favorites?: ModelPickerFavorite[];
   allowFastServiceTier?: boolean;
   footerFavorites?: boolean;
@@ -407,8 +477,14 @@ function PickerStoryProviders({
   children: ReactNode;
 }) {
   const queryClient = useMemo(
-    () => createPickerQueryClient(catalogs, allowFastServiceTier, notice),
-    [catalogs, allowFastServiceTier, notice],
+    () =>
+      createPickerQueryClient(
+        catalogs,
+        allowFastServiceTier,
+        notice,
+        providers,
+      ),
+    [catalogs, allowFastServiceTier, notice, providers],
   );
 
   const store = useMemo(() => {
@@ -468,15 +544,23 @@ function initialStorySelection(chat: StoryChat): StorySelection {
 
 function StoryPicker({
   catalogs,
+  providers = PROVIDERS,
   chat,
   presentation,
   selects,
 }: {
   catalogs: StoryCatalogs;
+  providers?: ProviderInfo[];
   chat: StoryChat;
   presentation?: ModelPickerPresentation;
   selects?: ModelPickerSelects;
 }) {
+  const providerOptions = useMemo(
+    () =>
+      providers === PROVIDERS ? PROVIDER_OPTIONS : toProviderOptions(providers),
+    [providers],
+  );
+
   const [selection, setSelection] = useState<StorySelection>(
     initialStorySelection(chat),
   );
@@ -554,8 +638,8 @@ function StoryPicker({
 
   return (
     <ModelReasoningPicker
-      providers={PROVIDERS}
-      providerOptions={PROVIDER_OPTIONS}
+      providers={providers}
+      providerOptions={providerOptions}
       selectedProviderId={selection.providerId}
       onSelectedProviderChange={selectProvider}
       hasMultipleProviders
@@ -592,12 +676,14 @@ function StoryComposer({
   className,
   containerRef,
   catalogs = CATALOGS,
+  providers = PROVIDERS,
   chat = { kind: "new" },
   selects,
 }: {
   className: string;
   containerRef?: RefObject<HTMLDivElement | null>;
   catalogs?: StoryCatalogs;
+  providers?: ProviderInfo[];
   chat?: StoryChat;
   selects?: ModelPickerSelects;
 }) {
@@ -616,7 +702,12 @@ function StoryComposer({
           aria-live="polite"
           className="flex min-w-9 flex-1 flex-row items-center gap-1"
         >
-          <StoryPicker catalogs={catalogs} chat={chat} selects={selects} />
+          <StoryPicker
+            catalogs={catalogs}
+            providers={providers}
+            chat={chat}
+            selects={selects}
+          />
         </div>
         <span
           aria-hidden
@@ -945,6 +1036,93 @@ export function ExistingChatActiveHandoff() {
           handoffActive: true,
         }}
       />
+    </PickerStoryProviders>
+  );
+}
+
+const TRIGGER_SHOWCASE_CASES: readonly {
+  label: string;
+  selection: StorySelection;
+}[] = [
+  {
+    label: "Antigravity · Orchestrator (Neon) · High",
+    selection: {
+      providerId: "acp-antigravity",
+      model: "gemini-pro-orchestrator-neon",
+      reasoningLevel: "high",
+      serviceTier: "default",
+    },
+  },
+  {
+    label: "Antigravity · Bare Orchestrator · xHigh",
+    selection: {
+      providerId: "acp-antigravity",
+      model: "antigravity-orchestrator",
+      reasoningLevel: "xhigh",
+      serviceTier: "default",
+    },
+  },
+  {
+    label: "Antigravity · Gemini 4 Neon · High",
+    selection: {
+      providerId: "acp-antigravity",
+      model: "gemini-4-neon",
+      reasoningLevel: "high",
+      serviceTier: "default",
+    },
+  },
+  {
+    label: "Claude · Opus 4.7 (1M) · Ultracode",
+    selection: {
+      providerId: "claude-code",
+      model: "claude-opus-4-7[1m]",
+      reasoningLevel: "ultracode",
+      serviceTier: "default",
+    },
+  },
+  {
+    label: "Codex · GPT-5.6-Sol · xHigh",
+    selection: {
+      providerId: "codex",
+      model: "gpt-5.6-sol",
+      reasoningLevel: "xhigh",
+      serviceTier: "default",
+    },
+  },
+];
+
+export function TriggerResponsiveStates() {
+  return (
+    <PickerStoryProviders
+      catalogs={TRIGGER_SHOWCASE_CATALOGS}
+      providers={TRIGGER_SHOWCASE_PROVIDERS}
+      footerFavorites={false}
+    >
+      <div className="flex flex-col gap-6 p-6">
+        {TRIGGER_SHOWCASE_CASES.map(({ label, selection }) => (
+          <div key={label} className="flex flex-col gap-2">
+            <div className="text-xs font-medium text-muted-foreground">
+              {label}
+            </div>
+            <div className="flex flex-wrap items-start gap-4">
+              <StoryComposer
+                className="w-[640px]"
+                catalogs={TRIGGER_SHOWCASE_CATALOGS}
+                providers={TRIGGER_SHOWCASE_PROVIDERS}
+                chat={{ kind: "new", initial: selection }}
+              />
+              <CompactViewportOverrideProvider isCompactViewport>
+                <StoryComposer
+                  className="w-[375px]"
+                  catalogs={TRIGGER_SHOWCASE_CATALOGS}
+                  providers={TRIGGER_SHOWCASE_PROVIDERS}
+                  chat={{ kind: "new", initial: selection }}
+                />
+              </CompactViewportOverrideProvider>
+            </div>
+          </div>
+        ))}
+      </div>
     </PickerStoryProviders>
   );
 }

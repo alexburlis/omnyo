@@ -101,3 +101,48 @@ export function reasoningLadderLabels(
     ? labels
     : stripped;
 }
+
+/**
+ * Returns an ultra-short badge label for compact composer triggers.
+ */
+export function shortReasoningLevelLabel(
+  level: ReasoningLevel,
+  label: string,
+): string {
+  const trimmed = label.trim() || level;
+
+  switch (trimmed.toLowerCase()) {
+    case "none":
+    case "off":
+      return "Off";
+    case "low":
+      return "L";
+    case "medium":
+    case "med":
+      return "M";
+    case "high":
+      return "H";
+    case "xhigh":
+    case "extra high":
+      return "xH";
+    case "max":
+    case "maximum":
+      return "Max";
+    case "ultra":
+      return "Ult";
+    case "ultracode":
+      return "UC";
+    case "minimal":
+      return "Min";
+    default:
+      break;
+  }
+
+  if (trimmed.length <= 3) {
+    return trimmed;
+  }
+
+  const firstWord = trimmed.split(/\s+/u)[0] ?? trimmed;
+
+  return firstWord.slice(0, 3);
+}

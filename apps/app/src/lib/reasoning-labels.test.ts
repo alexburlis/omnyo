@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { reasoningLadderLabels, reasoningLevelLabel } from "./reasoning-labels";
+import {
+  reasoningLadderLabels,
+  reasoningLevelLabel,
+  shortReasoningLevelLabel,
+} from "./reasoning-labels";
 import { getProviderIconTintStyle } from "./provider-icon";
 
 describe("declared provider labels", () => {
@@ -96,5 +100,32 @@ describe("reasoningLadderLabels", () => {
         undefined,
       ),
     ).toEqual(["Depth: ", "Depth: deep"]);
+  });
+});
+
+describe("shortReasoningLevelLabel", () => {
+  it("maps standard reasoning labels and aliases to compact codes", () => {
+    expect(shortReasoningLevelLabel("none", "None")).toBe("Off");
+    expect(shortReasoningLevelLabel("off", "Off")).toBe("Off");
+    expect(shortReasoningLevelLabel("low", "Low")).toBe("L");
+    expect(shortReasoningLevelLabel("medium", "Medium")).toBe("M");
+    expect(shortReasoningLevelLabel("medium", "Med")).toBe("M");
+    expect(shortReasoningLevelLabel("high", "High")).toBe("H");
+    expect(shortReasoningLevelLabel("xhigh", "xHigh")).toBe("xH");
+    expect(shortReasoningLevelLabel("xhigh", "Extra High")).toBe("xH");
+    expect(shortReasoningLevelLabel("max", "Max")).toBe("Max");
+    expect(shortReasoningLevelLabel("max", "Maximum")).toBe("Max");
+    expect(shortReasoningLevelLabel("ultra", "Ultra")).toBe("Ult");
+    expect(shortReasoningLevelLabel("ultracode", "Ultracode")).toBe("UC");
+    expect(shortReasoningLevelLabel("minimal", "Minimal")).toBe("Min");
+    expect(shortReasoningLevelLabel("high", "   ")).toBe("H");
+  });
+
+  it("shortens custom provider labels from the displayed label instead of the underlying level", () => {
+    expect(shortReasoningLevelLabel("low", "S")).toBe("S");
+    expect(shortReasoningLevelLabel("medium", "Pro")).toBe("Pro");
+    expect(shortReasoningLevelLabel("low", "Quick")).toBe("Qui");
+    expect(shortReasoningLevelLabel("high", "Deep")).toBe("Dee");
+    expect(shortReasoningLevelLabel("high", "Think Harder")).toBe("Thi");
   });
 });

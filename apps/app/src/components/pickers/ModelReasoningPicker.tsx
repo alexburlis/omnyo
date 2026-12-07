@@ -60,12 +60,12 @@ import {
   modelPickerNavEntries,
   modelPickerRowKey,
   modelPickerVisibleRows,
-  splitModelLabelTag,
   stepRowReasoningLevel,
   type ModelPickerMatrixBody,
   type ModelPickerMatrixGroup,
   type ModelPickerMatrixRow,
 } from "./model-picker-menu";
+import { resolveModelTriggerDisplay } from "./model-trigger-display";
 import {
   resolveModelPickerNotice,
   type ModelPickerNotice,
@@ -484,10 +484,15 @@ export function ModelReasoningPicker({
     ? serviceTierOptions
     : EMPTY_SERVICE_TIER_OPTIONS;
 
+  const isStreamerPlaceholder =
+    selectedModelOption === undefined &&
+    modelValue.length > 0 &&
+    systemConfig.data?.generalSettings.streamerMode !== false;
+
   const selectedModelLabel =
     selectedModelOption?.label ??
     (modelValue
-      ? systemConfig.data?.generalSettings.streamerMode !== false
+      ? isStreamerPlaceholder
         ? "Selected model"
         : formatModelLabel(modelValue)
       : "");
@@ -964,9 +969,6 @@ export function ModelReasoningPicker({
   const triggerModelValueIsDestructive =
     triggerModelLabel === FAILED_TO_LOAD_MODELS_LABEL;
 
-  const { base: triggerModelBase, tag: triggerModelTag } =
-    splitModelLabelTag(triggerModelLabel);
-
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
@@ -975,6 +977,15 @@ export function ModelReasoningPicker({
     hasSelectedModel && showsEffort
       ? (selectedReasoningOption?.label ?? null)
       : null;
+
+  const triggerDisplay = resolveModelTriggerDisplay({
+    modelValue,
+    modelLabel: triggerModelLabel,
+    hasSelectedModel,
+    isStreamerPlaceholder,
+    reasoningValue,
+    reasoningLabel: triggerReasoningLabel,
+  });
 
   const serviceTierModelReady =
     modelOptions.length > 0 &&
@@ -1630,40 +1641,100 @@ export function ModelReasoningPicker({
               />
             ) : null}
           </>
-        ) : selectedServiceTierOption && disabled ? (
-          <span
-            role="img"
-            aria-label={`${selectedServiceTierOption.label} mode`}
-            className="inline-flex shrink-0 text-subtle-foreground"
-          >
-            <ModelSpeedIcon tier={selectedServiceTierOption.id} active />
-          </span>
-        ) : TriggerIcon ? (
-          <TriggerIcon className="size-4 shrink-0" />
-        ) : null}
-        {modelIsLoading ? null : (
+        ) : (
           <>
-            <span
-              className={cn(
-                "min-w-0 truncate",
-                triggerModelValueIsDestructive && "text-destructive-text",
-              )}
-            >
-              {triggerModelBase}
-            </span>
-            {triggerModelTag ? (
-              <span className="shrink-0 text-subtle-foreground">
-                {triggerModelTag}
+            {TriggerIcon ? <TriggerIcon className="size-4 shrink-0" /> : null}
+            {triggerDisplay.shortModel !== null &&
+            triggerDisplay.longModel !== null ? (
+              <>
+                <span
+                  data-promptbox-full-label=""
+                  className={cn(
+                    "min-w-0 truncate",
+                    triggerModelValueIsDestructive && "text-destructive-text",
+                  )}
+                >
+                  {triggerDisplay.longModel}
+                </span>
+                <span
+                  data-promptbox-compact-label=""
+                  className={cn(
+                    "min-w-0 truncate",
+                    triggerModelValueIsDestructive && "text-destructive-text",
+                  )}
+                >
+                  {triggerDisplay.shortModel}
+                </span>
+              </>
+            ) : triggerDisplay.longModel !== null ? (
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  triggerModelValueIsDestructive && "text-destructive-text",
+                )}
+              >
+                {triggerDisplay.longModel}
+              </span>
+            ) : null}
+            {triggerDisplay.longTag ? (
+              <span
+                className="shrink-0 text-subtle-foreground"
+                data-promptbox-hide-compact=""
+              >
+                {triggerDisplay.longTag}
+              </span>
+            ) : null}
+            {triggerDisplay.isOrchestrator ? (
+              <span
+                data-model-picker-orchestrator=""
+                title="Orchestrator mode"
+                className="inline-flex h-4 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm bg-state-hover px-1 text-2xs font-medium leading-none text-muted-foreground"
+              >
+                <Icon name="Workflow" className="size-3 shrink-0" aria-hidden />
+                <span data-promptbox-full-label="">Orchestrator</span>
+                {triggerDisplay.longModel === null ? (
+                  <span data-promptbox-compact-chip="" className="items-center">
+                    Orch
+                  </span>
+                ) : null}
               </span>
             ) : null}
             {loadingSelectedReasoning && showsEffort ? (
               <ReasoningLoadingIndicator />
             ) : triggerReasoningLabel ? (
+              triggerDisplay.shortReasoning !== null &&
+              triggerDisplay.shortReasoning !== triggerReasoningLabel ? (
+                <>
+                  <span
+                    className="shrink-0 text-subtle-foreground"
+                    data-promptbox-full-label=""
+                  >
+                    {triggerReasoningLabel}
+                  </span>
+                  <span
+                    data-promptbox-compact-chip=""
+                    data-model-picker-compact-reasoning=""
+                    className="h-4 shrink-0 items-center whitespace-nowrap rounded-sm bg-state-hover px-1 text-2xs font-medium leading-none text-muted-foreground"
+                  >
+                    {triggerDisplay.shortReasoning}
+                  </span>
+                </>
+              ) : (
+                <span
+                  data-model-picker-reasoning-same=""
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  {triggerReasoningLabel}
+                </span>
+              )
+            ) : null}
+            {selectedServiceTierOption && disabled ? (
               <span
-                className="shrink-0 text-subtle-foreground"
-                data-promptbox-hide-compact=""
+                role="img"
+                aria-label={`${selectedServiceTierOption.label} mode`}
+                className="inline-flex shrink-0 text-subtle-foreground"
               >
-                {triggerReasoningLabel}
+                <ModelSpeedIcon tier={selectedServiceTierOption.id} active />
               </span>
             ) : null}
           </>
