@@ -48,9 +48,6 @@ const ENTER = {
   sink: 26,
 } as const;
 
-/** While it waits the Mac is never quite still: a slow sway, plus a small turn toward the pointer. */
-const DRIFT = { yaw: 1.3 * RAD, pitch: 0.55 * RAD, ms: 9200 } as const;
-
 const LOOK = { yaw: 3.2 * RAD, pitch: 1.8 * RAD, ms: 380 } as const;
 
 type Panel = readonly [
@@ -292,7 +289,6 @@ export function createMac3D({
   let entered = false;
   let seen = true;
   let drawnAt = 0;
-  let scrolledAt = 0;
   let raf = 0;
 
   const measure = () => {
@@ -330,19 +326,24 @@ export function createMac3D({
     camera.far = DISTANCE + 800;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    renderer.setPixelRatio(
-      Math.min(
-        window.devicePixelRatio || 1,
-        2,
-        Math.sqrt(MAX_PIXELS / (frame.width * frame.height)),
-      ),
+
+    const ratio = Math.min(
+      window.devicePixelRatio || 1,
+      2,
+      Math.sqrt(MAX_PIXELS / (frame.width * frame.height)),
     );
-    renderer.setSize(frame.width, frame.height, false);
+
+    if (
+      canvas.width !== Math.floor(frame.width * ratio) ||
+      canvas.height !== Math.floor(frame.height * ratio)
+    ) {
+      renderer.setDrawingBufferSize(frame.width, frame.height, ratio);
+    }
   };
 
   const project = (x: number, v: number, index: number) => {
     corner.set(x, v, 0);
-    mac.lid.localToWorld(corner).project(camera);
+    corner.applyMatrix4(mac.lid.matrixWorld).project(camera);
     quad[index * 2] = (corner.x * 0.5 + 0.5) * frame.width - frame.left;
     quad[index * 2 + 1] = (0.5 - corner.y * 0.5) * frame.height - frame.top;
   };
@@ -389,17 +390,13 @@ export function createMac3D({
     look.y += (look.toY - look.y) * follow;
     drawnAt = now;
 
-    const phase = ((now - born) / DRIFT.ms) * Math.PI * 2;
     const alive = away * eased;
 
-    const yaw =
-      HERO.yaw * away +
-      (Math.sin(phase) * DRIFT.yaw + look.x * LOOK.yaw) * alive;
+    const yaw = HERO.yaw * away + look.x * LOOK.yaw * alive;
 
     const pitch =
       HERO.pitch * away +
-      (Math.sin(phase * 0.71 + 1.3) * DRIFT.pitch + look.y * LOOK.pitch) *
-        alive +
+      look.y * LOOK.pitch * alive +
       ENTER.pitch * (1 - eased);
 
     const open = OPEN + (HERO.open - OPEN) * away;
@@ -408,9 +405,12 @@ export function createMac3D({
       Math.PI / 2 - (ENTER.shut + (open - ENTER.shut) * eased);
     mac.rig.rotation.set(pitch, yaw, 0);
     mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);
-    mac.rig.updateMatrixWorld(true);
 
-    if (mac.hinge.rotation.x !== shadowAngle) {
+    if (
+      !Number.isFinite(shadowAngle) ||
+      Math.abs(mac.hinge.rotation.x - shadowAngle) > 0.0015 ||
+      (waking && entered)
+    ) {
       shadowAngle = mac.hinge.rotation.x;
       renderer.shadowMap.needsUpdate = true;
     }
@@ -436,7 +436,7 @@ export function createMac3D({
     project(half, 0, 2);
     project(-half, 0, 3);
     corner.set(0, MAC.lidHeight / 2, 0);
-    mac.lid.localToWorld(corner);
+    corner.applyMatrix4(mac.lid.matrixWorld);
     toward.copy(camera.position).sub(corner).normalize();
     facing.set(0, 0, 1).transformDirection(mac.lid.matrixWorld);
 
@@ -453,36 +453,29 @@ export function createMac3D({
     lid.style.opacity = matrix ? "" : "0";
   };
 
-  /** True while the Mac moves on its own: opening at load, or swaying where it waits in the hero. */
+  /** The resting hero glides as one composited layer. Only a change of 3D pose needs another render. */
   const moving = () =>
     !entered ||
-    (seen && !document.hidden && !isStill() && clamp(progress) < 0.99);
+    (!isStill() &&
+      progress < 0.99 &&
+      Math.max(Math.abs(look.toX - look.x), Math.abs(look.toY - look.y)) >
+        0.0005);
+
+  const run = () => {
+    if (!raf && !disposed && seen && !document.hidden)
+      raf = requestAnimationFrame(tick);
+  };
 
   const tick = () => {
     raf = 0;
 
-    if (disposed) return;
-
-    // INVARIANT: while the page scrolls, read() already draws once a frame; the loop only fills the frames between.
-    if (performance.now() - scrolledAt > 80) draw();
-
-    if (moving()) raf = requestAnimationFrame(tick);
-  };
-
-  const run = () => {
-    if (raf === 0 && !disposed && moving()) raf = requestAnimationFrame(tick);
-  };
-
-  const read = () => {
+    if (disposed || !seen || document.hidden) return;
     const value = Number.parseFloat(host.style.getPropertyValue("--mac"));
 
-    if (Number.isFinite(value) && value !== progress) {
-      progress = value;
-      scrolledAt = performance.now();
-    }
-
+    if (Number.isFinite(value)) progress = value;
     draw();
-    run();
+
+    if (moving()) run();
   };
 
   const point = (event: PointerEvent) => {
@@ -490,6 +483,8 @@ export function createMac3D({
 
     look.toX = (event.clientX / window.innerWidth) * 2 - 1;
     look.toY = (event.clientY / window.innerHeight) * 2 - 1;
+
+    if (moving()) run();
   };
 
   const shown = new IntersectionObserver(([entry]) => {
@@ -499,10 +494,10 @@ export function createMac3D({
 
   const refit = () => {
     measure();
-    draw();
+    run();
   };
 
-  const styled = new MutationObserver(read);
+  const styled = new MutationObserver(run);
 
   const themed = new MutationObserver(() => {
     const next = root.classList.contains("dark");
@@ -510,7 +505,7 @@ export function createMac3D({
     if (next === dark) return;
     dark = next;
     dress();
-    draw();
+    run();
   });
 
   const sized = new ResizeObserver(refit);
@@ -520,13 +515,13 @@ export function createMac3D({
   sized.observe(canvas);
   sized.observe(lid);
   shown.observe(canvas);
-  reduce.addEventListener("change", draw);
+  reduce.addEventListener("change", run);
   narrow.addEventListener("change", refit);
-  canvas.addEventListener("webglcontextrestored", draw);
+  canvas.addEventListener("webglcontextrestored", run);
   window.addEventListener("pointermove", point, { passive: true });
   document.addEventListener("visibilitychange", run);
   measure();
-  read();
+  tick();
   host.dataset.gl = "";
 
   return () => {
@@ -536,9 +531,9 @@ export function createMac3D({
     sized.disconnect();
     shown.disconnect();
     cancelAnimationFrame(raf);
-    reduce.removeEventListener("change", draw);
+    reduce.removeEventListener("change", run);
     narrow.removeEventListener("change", refit);
-    canvas.removeEventListener("webglcontextrestored", draw);
+    canvas.removeEventListener("webglcontextrestored", run);
     window.removeEventListener("pointermove", point);
     document.removeEventListener("visibilitychange", run);
     delete host.dataset.gl;

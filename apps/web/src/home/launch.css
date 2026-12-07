@@ -109,17 +109,27 @@
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 55%, transparent);
+  position: relative;
+}
+
+.lab-launch .hero-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
   animation: hero-live 2.4s ease-out infinite;
 }
 
 @keyframes hero-live {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 55%, transparent);
+  from {
+    transform: scale(1);
+    opacity: 0.55;
   }
   70%,
-  100% {
-    box-shadow: 0 0 0 7px color-mix(in oklab, var(--accent) 0%, transparent);
+  to {
+    transform: scale(3);
+    opacity: 0;
   }
 }
 
@@ -164,8 +174,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lab-launch .hero-live {
+  .lab-launch .hero-live::after {
     animation: none;
+    opacity: 0;
   }
 
   .lab-launch .hero-count::before {

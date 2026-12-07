@@ -243,6 +243,9 @@ export function startStory(
 
   const veil = root.querySelector<HTMLElement>("[data-veil]");
 
+  const veilRing = veil?.querySelector<HTMLElement>(".veil-ring");
+  const veilFill = veil?.querySelector<HTMLElement>(".veil-fill");
+
   const disc = (name: string) =>
     root.querySelector<HTMLElement>(`[data-disc="${name}"]`);
 
@@ -752,11 +755,13 @@ export function startStory(
 
     const tilt = macTilt;
 
-    corners.forEach((corner, index) => {
-      const rect = corner.getBoundingClientRect();
-      quad[index * 2] = rect.left;
-      quad[index * 2 + 1] = rect.top;
-    });
+    if (particles && to === KIND.frame && t > MAC_DOTS[0] && t < 1) {
+      corners.forEach((corner, index) => {
+        const rect = corner.getBoundingClientRect();
+        quad[index * 2] = rect.left;
+        quad[index * 2 + 1] = rect.top;
+      });
+    }
 
     const heroCenter = centerOf(heroRect, vw, vh);
     const storyCenter = centerOf(storyRect, vw, vh);
@@ -1039,52 +1044,52 @@ export function startStory(
       }
     }
 
-    for (const layer of [veil, navShade]) {
-      if (!layer) continue;
+    if (veil && veilRing && veilFill) {
+      const grows = moving && !phone;
 
-      if (layer === veil && phone) {
-        setVar(layer, "--vr", current && !moving && !held ? "99999px" : "0px");
-        setVar(layer, "--v-in", bgAt(toStage));
-        setVar(layer, "--v-out", bgAt(current ? fromStage : 0));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
+      const settledTone =
+        current && (!phone || (!moving && !held)) ? toStage : fromStage;
 
-      if (layer === navShade && navStage !== null) {
-        setVar(layer, "--vr", "99999px");
-        setVar(layer, "--v-in", bgAt(navStage));
-        setVar(layer, "--v-out", bgAt(navStage));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
-
-      if (
-        layer === navShade &&
-        phone &&
-        current?.disc &&
-        discRuns.has(current.disc)
-      ) {
-        setVar(layer, "--vr", moving || held ? "0px" : "99999px");
-        setVar(layer, "--v-in", bgAt(toStage));
-        setVar(layer, "--v-out", bgAt(fromStage));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
-
-      if (moving) {
-        setVar(layer, "--vx", `${vx.toFixed(1)}px`);
-        setVar(layer, "--vy", `${vy.toFixed(1)}px`);
-        setVar(layer, "--vr", `${vr.toFixed(1)}px`);
-      } else {
-        setVar(layer, "--vr", current ? "99999px" : "0px");
-      }
-
-      setVar(layer, "--v-in", bgAt(toStage));
-      setVar(layer, "--v-out", bgAt(current ? fromStage : 0));
-      setNumber(layer, "--v-edge", moving ? 1 : 0);
+      setVar(veil, "--v-out", bgAt(grows ? fromStage : settledTone));
+      setVar(veil, "--v-in", bgAt(toStage));
+      const center = `translate3d(${vx.toFixed(1)}px, ${vy.toFixed(1)}px, 0)`;
+      setVar(
+        veilRing,
+        "transform",
+        grows ? `${center} scale(${(vr + 2.5) / 256})` : "scale(0)",
+      );
+      setVar(
+        veilFill,
+        "transform",
+        grows ? `${center} scale(${vr / 256})` : "scale(0)",
+      );
     }
 
     if (navShade) {
+      if (navStage !== null) {
+        setVar(navShade, "--vr", "99999px");
+        setVar(navShade, "--v-in", bgAt(navStage));
+        setVar(navShade, "--v-out", bgAt(navStage));
+        setNumber(navShade, "--v-edge", 0);
+      } else if (phone && current?.disc && discRuns.has(current.disc)) {
+        setVar(navShade, "--vr", moving || held ? "0px" : "99999px");
+        setVar(navShade, "--v-in", bgAt(toStage));
+        setVar(navShade, "--v-out", bgAt(fromStage));
+        setNumber(navShade, "--v-edge", 0);
+      } else {
+        if (moving) {
+          setVar(navShade, "--vx", `${vx.toFixed(1)}px`);
+          setVar(navShade, "--vy", `${vy.toFixed(1)}px`);
+          setVar(navShade, "--vr", `${vr.toFixed(1)}px`);
+        } else {
+          setVar(navShade, "--vr", current ? "99999px" : "0px");
+        }
+
+        setVar(navShade, "--v-in", bgAt(toStage));
+        setVar(navShade, "--v-out", bgAt(current ? fromStage : 0));
+        setNumber(navShade, "--v-edge", moving ? 1 : 0);
+      }
+
       setVar(
         navShade,
         "--foot-top",

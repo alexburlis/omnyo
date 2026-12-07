@@ -177,7 +177,12 @@ export function KineticShell({
       ref={rootRef}
       className={`lab-open-5 ${className} ${reduced ? "is-reduced" : ""}`}
     >
-      {reduced ? null : <div className="veil" data-veil aria-hidden="true" />}
+      {reduced ? null : (
+        <div className="veil" data-veil aria-hidden="true">
+          <i className="veil-ring" />
+          <i className="veil-fill" />
+        </div>
+      )}
       {reduced ? null : (
         <canvas className="particles" data-particles aria-hidden="true" />
       )}

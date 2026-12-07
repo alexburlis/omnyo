@@ -129,14 +129,26 @@ body:has(.lab-open-5) {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: radial-gradient(
-    circle at var(--vx, 50%) var(--vy, 50%),
-    var(--v-in, var(--base-bg)) var(--vr, 0px),
-    var(--accent) var(--vr, 0px),
-    var(--accent) calc(var(--vr, 0px) + var(--v-edge, 0) * 2px),
-    var(--v-out, var(--base-bg))
-      calc(var(--vr, 0px) + var(--v-edge, 0) * 2.75px)
-  );
+  overflow: hidden;
+  background: var(--v-out, var(--base-bg));
+}
+
+.lab-open-5 .veil > i {
+  position: absolute;
+  left: -256px;
+  top: -256px;
+  width: 512px;
+  height: 512px;
+  border-radius: 50%;
+  transform: scale(0);
+  will-change: transform;
+}
+
+.lab-open-5 .veil-ring {
+  background: var(--accent);
+}
+.lab-open-5 .veil-fill {
+  background: var(--v-in);
 }
 
 .lab-open-5

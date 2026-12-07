@@ -25,8 +25,7 @@ const island = { width: 11.6, height: 6.2, top: 1.7 };
 const panelStyle = {
   "--island-width": percent(island.width, MAC.screenWidth),
   "--island-height": percent(island.height, MAC.screenHeight),
-  "--island-position": percent(island.top, MAC.screenHeight - island.height),
-  "--lens-center": percent(island.top + island.height / 2, MAC.screenHeight),
+  "--island-position": percent(island.top, MAC.screenHeight),
   top: percent(MAC.screenTop, MAC.lidHeight),
   left: percent(side, MAC.width),
   width: percent(MAC.screenWidth, MAC.width),
