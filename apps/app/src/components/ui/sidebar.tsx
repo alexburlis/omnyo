@@ -35,6 +35,7 @@ import {
 } from "./gesture-dom.js";
 import { useHorizontalDismissDrag } from "./use-horizontal-dismiss-drag.js";
 import {
+  HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX,
   useHorizontalSwipeGesture,
   type HorizontalSwipeSession,
 } from "./use-horizontal-swipe-gesture.js";
@@ -257,7 +258,11 @@ function applySidebarMobileDragStyles({
     (clamped - SIDEBAR_MOBILE_PANEL_LAG) / (1 - SIDEBAR_MOBILE_PANEL_LAG),
   );
 
-  const contentBlurPx = reducedMotion
+  const blurPanelContent =
+    !reducedMotion &&
+    !document.documentElement.hasAttribute("data-native-tab-bar");
+
+  const contentBlurPx = !blurPanelContent
     ? 0
     : Math.max(
         0,
@@ -279,7 +284,7 @@ function applySidebarMobileDragStyles({
   }
 
   if (content !== null) {
-    if (reducedMotion) {
+    if (!blurPanelContent) {
       content.style.filter = "";
       content.style.transition = "";
       content.style.willChange = "";
@@ -404,6 +409,13 @@ function springSidebarMobileProgress(from: number, to: number): number {
   applySidebarMobileDragStyles({ progress: to, settle });
 
   return settle.durationMs;
+}
+
+function isNativeTabBackSwipeStart(clientX: number): boolean {
+  return (
+    document.documentElement.hasAttribute("data-native-tab-bar") &&
+    clientX < HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX
+  );
 }
 
 function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
@@ -1778,6 +1790,8 @@ const SidebarInset = React.forwardRef<
       target: EventTarget | null;
       canPreventDefault: boolean;
     }) => {
+      if (isNativeTabBackSwipeStart(args.x)) return;
+
       if (openMobile) {
         if (
           !swipeSessionRef.current?.dragging &&

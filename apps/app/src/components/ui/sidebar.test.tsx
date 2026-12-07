@@ -1802,6 +1802,50 @@ describe("mobile sidebar text-selection arbitration", () => {
   });
 });
 
+describe("iPhone tab sidebar swipe", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.nativeTabBar;
+    vi.unstubAllGlobals();
+  });
+
+  it("leaves the left edge for Back and immediately follows swipes inside the page in both directions", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("innerWidth", 390);
+    document.documentElement.dataset.nativeTabBar = "chats";
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+
+    fireTouch(prose, "touchstart", createTouch(10, 160));
+    fireTouch(window, "touchmove", createTouch(170, 160));
+    fireTouchEnd(window, createTouch(170, 160));
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+
+    fireTouch(prose, "touchstart", createTouch(60, 160, 2));
+    fireTouch(window, "touchmove", createTouch(220, 160, 2));
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    const content = getMobilePanel()?.querySelector('[data-sidebar="sidebar"]');
+
+    if (!(content instanceof HTMLElement))
+      throw new Error("Expected drawer content");
+    expect(content.style.filter).toBe("");
+    fireTouchEnd(window, createTouch(220, 160, 2));
+    settleMobileToggle();
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected the drawer to open");
+    expect(panel.dataset.state).toBe("open");
+
+    fireTouch(panel, "touchstart", createTouch(250, 160, 3));
+    fireTouch(window, "touchmove", createTouch(90, 160, 3));
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_OPEN_TRANSLATE);
+    fireTouchEnd(window, createTouch(90, 160, 3));
+    settleMobileToggle();
+    expect(panel.dataset.state).toBe("closed");
+  });
+});
+
 describe("full-width sidebar swipe", () => {
   afterEach(() => vi.unstubAllGlobals());
   it.each([0, 0.5, 0.9, 0.96])(

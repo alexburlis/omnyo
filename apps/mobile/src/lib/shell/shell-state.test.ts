@@ -267,6 +267,7 @@ describe("resolveShellLoadPath", () => {
           scope: firstScope,
           path: "/projects/p1/threads/thr_new",
         },
+        rootPath: "/",
       }),
     ).toBe("/projects/p1/threads/thr_notified");
   });
@@ -280,6 +281,7 @@ describe("resolveShellLoadPath", () => {
           scope: firstScope,
           path: "/projects/p1/threads/thr_new",
         },
+        rootPath: "/",
       }),
     ).toBe("/projects/p1/threads/thr_new");
   });
@@ -290,6 +292,7 @@ describe("resolveShellLoadPath", () => {
         scope: firstScope,
         openPath: null,
         visitedPath: null,
+        rootPath: "/",
       }),
     ).toBe("/");
   });
@@ -300,6 +303,7 @@ describe("resolveShellLoadPath", () => {
         scope: firstScope,
         openPath: { scope: firstScope, path: "/threads/thr_notified" },
         visitedPath: null,
+        rootPath: "/",
       }),
     ).toBe("/threads/thr_notified");
   });
@@ -308,10 +312,20 @@ describe("resolveShellLoadPath", () => {
     const openPath = { scope: secondScope, path: "/threads/thr_second" };
     const visitedPath = { scope: firstScope, path: "/threads/thr_first" };
     expect(
-      resolveShellLoadPath({ scope: firstScope, openPath, visitedPath }),
+      resolveShellLoadPath({
+        scope: firstScope,
+        openPath,
+        visitedPath,
+        rootPath: "/",
+      }),
     ).toBe("/threads/thr_first");
     expect(
-      resolveShellLoadPath({ scope: secondScope, openPath, visitedPath }),
+      resolveShellLoadPath({
+        scope: secondScope,
+        openPath,
+        visitedPath,
+        rootPath: "/",
+      }),
     ).toBe("/threads/thr_second");
   });
 
@@ -321,8 +335,20 @@ describe("resolveShellLoadPath", () => {
         scope: secondScope,
         openPath: null,
         visitedPath: { scope: firstScope, path: "/threads/thr_first" },
+        rootPath: "/",
       }),
     ).toBe("/");
+  });
+
+  it("opens a native tab's own root page on a cold start", () => {
+    expect(
+      resolveShellLoadPath({
+        scope: firstScope,
+        openPath: null,
+        visitedPath: null,
+        rootPath: "/native/chats",
+      }),
+    ).toBe("/native/chats");
   });
 });
 

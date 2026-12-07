@@ -322,6 +322,7 @@ export function registerSystemRoutes(
       voiceTranscriptionEnabled: resolveVoiceTranscriptionEnabled(deps),
       dataDir: deps.config.dataDir,
       appVersion: deps.config.appVersion,
+      nativeTabPages: true,
       diagnostics: {
         release: deps.config.appVersion,
         ...(deps.config.errorReportingDsn === undefined

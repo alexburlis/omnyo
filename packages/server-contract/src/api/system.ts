@@ -551,6 +551,7 @@ export const systemConfigResponseSchema = z.object({
     z.array(providerCommandSchema),
   ),
   appVersion: z.string().optional(),
+  nativeTabPages: z.literal(true).optional(),
   diagnostics: systemDiagnosticsConfigSchema.optional(),
   serverAccess: serverAccessStatusSchema,
   generalSettings: appSettingsSchema.extend({

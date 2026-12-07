@@ -118,6 +118,8 @@ import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
 import { DesktopUpdatePromptHost } from "./components/app-update/DesktopUpdatePromptHost";
 import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
+import { defineSplit } from "./lib/define-split";
+import { NATIVE_SHELL_ROUTE_PATH } from "./components/native-shell/native-shell-routes";
 import { LazyPluginsView as PluginsView } from "./views/ToolsViewSplits";
 import {
   preloadSettingsRoute,
@@ -162,7 +164,20 @@ function OwnerOnlyGlobalHosts() {
   );
 }
 
+const NativeShellRoute = defineSplit({
+  id: "native-shell-route",
+  load: () =>
+    import("./components/native-shell/NativeShellRoute").then(
+      (module) => module.default,
+    ),
+  loading: () => null,
+});
+
 if (typeof window !== "undefined") {
+  if (matchPath(NATIVE_SHELL_ROUTE_PATH, window.location.pathname) !== null) {
+    void trackCriticalLoad(NativeShellRoute.preload());
+  }
+
   const settingsLoad = preloadSettingsRoute(window.location);
 
   if (settingsLoad !== undefined) void trackCriticalLoad(settingsLoad);
@@ -591,6 +606,10 @@ export function AppRoutes() {
           <Route path={PLUGINS_ROUTE_PATH} element={<PluginsRoute />} />
           <Route path={PLUGIN_DETAIL_ROUTE_PATH} element={<PluginsRoute />} />
           <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
+          <Route
+            path={NATIVE_SHELL_ROUTE_PATH}
+            element={<NativeShellRoute />}
+          />
           <Route
             path="*"
             element={

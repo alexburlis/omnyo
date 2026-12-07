@@ -17,6 +17,6 @@ env:
 # Page content, not native chrome: the shell is really rendering the server's
 # web interface.
 - extendedWaitUntil:
-    visible: ".*Ask anything.*"
+    visible: ".*(Ask anything|Chats).*"
     timeout: 60000
 - takeScreenshot: shell-launch

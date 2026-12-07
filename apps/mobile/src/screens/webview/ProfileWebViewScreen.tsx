@@ -10,6 +10,7 @@ import CookieManager from "@react-native-cookies/cookies";
 import {
   Redirect,
   useFocusEffect,
+  useIsFocused,
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
@@ -36,19 +37,23 @@ import { revealApp, useProfiles } from "@/app-shell";
 import { describeError } from "@/lib/describe-error";
 import { nativeSessionCache } from "@/lib/native";
 import {
+  buildNativeTabBarScript,
   buildShellUrl,
   clearWebsiteData,
   decideShellNavigation,
+  joinInjectedScripts,
   resolveShellLoadPath,
   resolveShellOpen,
   resolveShellScreenState,
   revealsShellFailure,
+  runShellCommandOnce,
   SHELL_ORIGIN_WHITELIST,
   shellPathFromUrl,
   shouldReloadForSession,
   subscribeToShellCommands,
   type ShellLoadPhase,
   type ShellPath,
+  type ShellTab,
 } from "@/lib/shell";
 import type { ShellScreenState } from "@/lib/shell/shell-state";
 import {
@@ -68,11 +73,34 @@ const ANDROID_VERSION_CODE = Number(nativeBuildVersion);
 
 const IDLE_SESSION = { status: "idle" } as const;
 
-export function ProfileWebViewScreen() {
+const APP_ROOT_PATH = "/";
+
+interface ProfileWebViewScreenProps {
+  /**
+   * The native tab hosting this page, or null when one page is the whole app
+   * (Android and iPad, where the web sidebar provides navigation).
+   */
+  tab: ShellTab | null;
+}
+
+export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   const { tokens, setAppearance } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
+  const isFocused = useIsFocused();
+
+  /**
+   * Native tabs render every tab's content up front. A tab loads its page the
+   * first time it is selected, so unvisited tabs cost no WebView.
+   */
+  const [activated, setActivated] = useState(tab === null || isFocused);
+
+  useEffect(() => {
+    if (isFocused) setActivated(true);
+  }, [isFocused]);
+
+  const rootPath = tab?.rootPath ?? APP_ROOT_PATH;
 
   const params = useLocalSearchParams<{
     profileId?: string;
@@ -145,10 +173,11 @@ export function ProfileWebViewScreen() {
       scope: loadScope,
       openPath,
       visitedPath: visited,
+      rootPath,
     });
 
     return buildShellUrl(profile.serverUrl, path);
-  }, [loadScope, openPath, profile, visited]);
+  }, [loadScope, openPath, profile, rootPath, visited]);
 
   const rememberPath = useCallback(
     (path: string) => {
@@ -247,35 +276,58 @@ export function ProfileWebViewScreen() {
     openRequest(requestedProfileId, requestedPath);
   }, [requestedPath, requestedProfileId, router, status]);
 
+  const showTabRoot = useEffectEvent(() => {
+    if (
+      tab === null ||
+      load.kind !== "ready" ||
+      !pageNavigates.current ||
+      webViewRef.current === null
+    ) {
+      return;
+    }
+
+    bridge.send({ type: "navigate", path: tab.rootPath });
+    rememberPath(tab.rootPath);
+  });
+
   const connectProfileId = profile?.mode === "connect" ? profile.id : null;
   useEffect(
     () =>
       subscribeToShellCommands((command) => {
+        if (command.kind === "show-tab-root") {
+          if (command.tab === tab?.id) showTabRoot();
+
+          return;
+        }
+
         setLoad({ kind: "loading" });
 
-        if (command.kind !== "clear-website-data") {
+        if (command.kind === "reload") {
           setReloadKey((value) => value + 1);
 
           return;
         }
 
         webViewRef.current?.clearCache(true);
-        void clearWebsiteData(connectProfileId, {
-          clearCookies: (useWebKit) => CookieManager.clearAll(useWebKit),
-          clearSessionCache: (profileId) => nativeSessionCache.clear(profileId),
-          renewSession,
-        })
-          .then(
-            () => toast.success("Cleared"),
+        void runShellCommandOnce(command, () =>
+          clearWebsiteData(connectProfileId, {
+            clearCookies: (useWebKit) => CookieManager.clearAll(useWebKit),
+            clearSessionCache: (profileId) =>
+              nativeSessionCache.clear(profileId),
+            renewSession,
+          }).then(
+            () => {
+              toast.success("Cleared");
+            },
             (error: unknown) => {
               toast.error("Could not clear website data", {
                 description: describeError(error),
               });
             },
-          )
-          .finally(() => setReloadKey((value) => value + 1));
+          ),
+        ).finally(() => setReloadKey((value) => value + 1));
       }),
-    [connectProfileId, renewSession],
+    [connectProfileId, renewSession, tab?.id],
   );
 
   const safeArea = useMemo(
@@ -373,8 +425,13 @@ export function ProfileWebViewScreen() {
 
   const injectionScript = useMemo(
     () =>
-      handshake === null ? undefined : buildBridgeInjectionScript(handshake),
-    [handshake],
+      handshake === null
+        ? undefined
+        : joinInjectedScripts([
+            buildBridgeInjectionScript(handshake),
+            tab === null ? null : buildNativeTabBarScript(tab.id),
+          ]),
+    [handshake, tab],
   );
 
   const retry = useCallback(() => {
@@ -412,8 +469,19 @@ export function ProfileWebViewScreen() {
     if (showsFailure) revealApp();
   }, [showsFailure]);
 
-  if (screen.kind === "no-profile") {
+  /**
+   * Every tab renders this screen, so only the visible one redirects to Add
+   * server when the last server is removed.
+   */
+  const redirectsToAddServer =
+    screen.kind === "no-profile" && (tab === null || isFocused);
+
+  if (redirectsToAddServer) {
     return <Redirect href="/settings/servers/add" />;
+  }
+
+  if (!activated || screen.kind === "no-profile") {
+    return <View className="flex-1 bg-background" />;
   }
 
   if (screen.kind === "loading" || screen.kind === "reconnecting") {
@@ -520,7 +588,7 @@ export function ProfileWebViewScreen() {
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
         hideKeyboardAccessoryView
-        allowsBackForwardNavigationGestures={false}
+        allowsBackForwardNavigationGestures={tab !== null}
         bounces={false}
         overScrollMode="never"
         setBuiltInZoomControls={false}

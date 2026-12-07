@@ -32,12 +32,15 @@ describe("ThreadOpenSignalHandler", () => {
     mocks.pathname = "/settings/device";
   });
 
-  it("lets the visible WebView handle realtime opens without native navigation", () => {
-    mocks.pathname = "/webview";
-    ThreadOpenSignalHandler();
-    expect(mocks.onThreadOpen).not.toHaveBeenCalled();
-    expect(mocks.push).not.toHaveBeenCalled();
-  });
+  it.each(["/webview", "/webview/inbox", "/webview/team"])(
+    "lets the visible WebView at %s handle realtime opens without native navigation",
+    (pathname) => {
+      mocks.pathname = pathname;
+      ThreadOpenSignalHandler();
+      expect(mocks.onThreadOpen).not.toHaveBeenCalled();
+      expect(mocks.push).not.toHaveBeenCalled();
+    },
+  );
 
   it("brings a thread forward from native settings using the originating server", () => {
     ThreadOpenSignalHandler();

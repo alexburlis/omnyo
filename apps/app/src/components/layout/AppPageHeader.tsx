@@ -153,6 +153,9 @@ export function AppPageHeader({
           isCompactViewport && "pointer-events-none",
           usesDesktopChrome && MACOS_CHROME_CONTROL_AXIS_CLASS,
           windowTopLeftReserveClassName,
+          isCompactViewport &&
+            ownsWindowTopLeft &&
+            "[html:has([data-native-tab-leading=pair])_&]:pl-[88px]",
         )}
       >
         {center ? (

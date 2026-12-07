@@ -3,7 +3,7 @@
 Native iOS/Android client for Omnyo (Expo SDK 57, React Native 0.86, Expo
 Router, NativeWind v5).
 
-Status: a native shell around the web interface (#2515). `app/webview.tsx`
+Status: a native shell around the web interface (#2515). `app/webview/`
 loads the active server's web app in `react-native-webview` and talks to it
 over `@omnyo/mobile-bridge` (handshake, haptics, app-icon badge, share, open
 external links, open native screens). Threads, projects, plugins and server
@@ -17,6 +17,19 @@ External links use the web app's `shellOpenExternal` helper and the native
 bridge to open through the OS URL handler. The `Mobile E2E` GitHub workflow
 drives the shell flows.
 
+On iPhone the shell is a native iOS 26 tab bar (`expo-router/unstable-native-tabs`,
+a real `UITabBarController`): Chats, Inbox, Team, Apps and a separate Search
+tab. Each tab hosts its own WebView, created the first time the tab is
+selected, at its web page: `/native/chats`, `/native/inbox`,
+`/plugins/team-chat/chat`, `/native/apps` and `/native/search`
+(`src/lib/shell/shell-tabs.ts`). Each page is flagged with
+`document.documentElement.dataset.nativeTabBar = "<tab id>"` before it loads,
+so the web app hides its drawer. Selecting the current tab again returns its
+page to the tab's root, and the WebView's back swipe walks the page's history.
+`/webview?path=` links (deep links, notification taps, share intents) open in
+the Chats tab. Android and iPad keep one WebView with the web app's own
+sidebar.
+
 ## Structure
 
 ```
@@ -28,7 +41,10 @@ app/                     Expo Router routes (thin: each file re-exports a screen
                          ShareIntentHandler, QuickActionsHandler,
                          PushNotificationsHost, Toaster
   index.tsx              redirects to Add server (no profiles) or the shell
-  webview.tsx            the WebView shell (`?profileId=&path=`)
+  webview/               the WebView shell (`?profileId=&path=`): _layout.tsx is
+                         the iPhone tab bar (a plain Slot on Android and iPad);
+                         index.tsx (Chats, and the whole app elsewhere),
+                         inbox.tsx, team.tsx, apps.tsx, search.tsx
   connect/index.tsx      Omnyo connect enrollment (QR / code) — also the re-pair
                          target (`?profileId=`) and the `omnyo://connect?code=…` link
   settings/              device (the Servers hub), appearance, notifications,
@@ -84,8 +100,9 @@ src/
                          expo-camera QR, AccountServersList), settings/ (the Servers
                          hub in DeviceSettingsScreen with useServerActions,
                          Appearance, Notifications, Add server, the
-                         grouped-list rows), shell/ (RootNavigator, connection
-                         banner, header glass, route error boundary, hrefs.ts —
+                         grouped-list rows), shell/ (RootNavigator, ShellTabs —
+                         the iPhone tab bar, connection banner, header glass,
+                         route error boundary, hrefs.ts —
                          typed-route boundary), webview/ (ProfileWebViewScreen,
                          useShellBridge)
   theme/                 generated tokens, ThemeProvider, fonts (see src/ui/README.md)

@@ -126,12 +126,13 @@ export function resolveShellLoadPath(input: {
   scope: string | null;
   openPath: ShellPath | null;
   visitedPath: ShellPath | null;
+  rootPath: string;
 }): string {
   if (input.openPath?.scope === input.scope) return input.openPath.path;
 
   if (input.visitedPath?.scope === input.scope) return input.visitedPath.path;
 
-  return "/";
+  return input.rootPath;
 }
 
 export function resolveShellOpen(input: {

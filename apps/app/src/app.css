@@ -141,6 +141,10 @@
     }
   }
 
+  html[data-native-platform="ios"][data-native-tab-bar] {
+    --omnyo-ios-bottom-trim: 0px;
+  }
+
   html.omnyo-app-shell-root,
   body.omnyo-app-shell {
     overflow: hidden;

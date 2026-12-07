@@ -18,6 +18,14 @@ import { waitForThreadStatus } from "../helpers/assertions.js";
 
 const DEFAULT_PORT = 41999;
 
+/**
+ * Builtins the mobile shell renders. The harness installs only the project
+ * checkout environment by default, and the Chats tab's body is the
+ * thread-list plugin's sidebar, so without it the tab shows "Thread list
+ * unavailable" instead of the seeded threads.
+ */
+const MOBILE_SHELL_BUILTIN_PLUGINS = ["thread-list"] as const;
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 function readStaticDir(): string | undefined {
@@ -201,6 +209,7 @@ async function main(): Promise<void> {
     bindHost,
     serverPort,
     staticDir: readStaticDir(),
+    builtinPlugins: MOBILE_SHELL_BUILTIN_PLUGINS,
   });
 
   const shutdown = async (signal: string) => {
