@@ -72,22 +72,34 @@ export function ComposerSuggestion({
         </>
       );
 
+      // INVARIANT: max-height, not line-clamp, caps the text at two lines (WebKit's -webkit-box drops the floats); touch padding fits the 2rem buttons.
       return (
-        <SuggestionBlock
-          status={engaged ? "shadow" : "ready"}
-          body={
-            <p
-              className={cn(
-                "whitespace-pre-wrap break-words",
-                CONTROL_HOVER_TRANSITION,
-                engaged ? SHADOW_TEXT_CLASS : READY_TEXT_CLASS,
-              )}
-            >
-              {suggestion.text}
-            </p>
-          }
-          actions={actions}
-        />
+        <div
+          data-composer-suggestion={engaged ? "shadow" : "ready"}
+          className="pointer-events-none flex min-w-0 select-none"
+        >
+          <p
+            className={cn(
+              "min-w-0 flex-1 whitespace-pre-wrap break-words",
+              touch && "pb-[max(0px,(2rem-1lh)/2)]",
+              !engaged &&
+                (touch
+                  ? "max-h-[calc(2lh+max(0px,(2rem-1lh)/2))] overflow-hidden"
+                  : "max-h-[2lh] overflow-hidden"),
+              CONTROL_HOVER_TRANSITION,
+              engaged ? SHADOW_TEXT_CLASS : READY_TEXT_CLASS,
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className="float-right h-[calc(100%-1lh)]"
+            />
+            <span className="float-right clear-right flex h-lh items-center gap-0.5 pl-2">
+              {actions}
+            </span>
+            {suggestion.text}
+          </p>
+        </div>
       );
     }
 
@@ -221,7 +233,7 @@ function SuggestionBlock({
   caption,
   actions,
 }: {
-  status: "ready" | "shadow" | "loading" | "failed" | "none";
+  status: "loading" | "failed" | "none";
   title?: ReactNode;
   body?: ReactNode;
   caption?: ReactNode;
