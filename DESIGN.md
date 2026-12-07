@@ -324,7 +324,7 @@ icons, which need 3:1.
 ## Navigation
 
 - The rail has three zones in order. Spaces lead, projects fill the well, and tools sit at the foot. The account avatar opens Settings from the first cell of the desktop status bar.
-- The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill and filled tile.
+- The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill, a filled chip behind its icon and a semibold caption; the caption stays on the rail surface. Agents uses the Sparkles icon.
 - The project well holds visible projects in saved order, "+N" for hidden projects, and Add. Selecting a project puts a 2 px ring on it; clicking it again, clicking Agents while in Agents, or dismissing the scope chip clears the scope back to all projects. Fades appear at an edge while tiles sit beyond it.
 - GitHub, Sentry and Workflows are the default pinned tools when available. Search and pin the remaining tools in Tools. If there is room for fewer than six project tiles, pinned tools fold into the launcher from the end.
 - A mark signals work waiting on the owner. A space or tool has one amber count, or red when an item failed. A project has one amber or red dot. Other counts appear in tooltips and the launcher.

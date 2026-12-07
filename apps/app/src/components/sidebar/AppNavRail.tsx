@@ -142,7 +142,7 @@ const RAIL_MENU_SIDE_OFFSET = 12;
 const RAIL_BUTTON_CLASS = cn(
   "size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-(--chrome-foreground) ring-sidebar-ring",
   "hover:bg-state-hover hover:text-sidebar-foreground focus-visible:ring-2",
-  "aria-[current=page]:bg-state-active aria-[current=page]:text-sidebar-foreground",
+  "aria-[current=page]:bg-state-active aria-[current=page]:text-foreground aria-[current=page]:shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_10%,transparent),inset_0_1px_0_var(--material-highlight)]",
   "data-[state=open]:bg-state-active data-[state=open]:text-sidebar-foreground",
   "[&_[data-icon-root]]:size-(--omnyo-sidebar-control-icon-size)",
 );

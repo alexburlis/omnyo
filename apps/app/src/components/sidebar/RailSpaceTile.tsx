@@ -41,6 +41,17 @@ import type { RailAttentionCounts } from "./railAttention";
 
 const SPACES = ["agents", "team", "work", "canvas"];
 
+const RAIL_SPACE_CHIP_CLASS = cn(
+  "relative flex h-7 w-9 items-center justify-center rounded-[9px]",
+  "transition-[background-color,box-shadow] duration-(--motion-duration-fast) ease-(--motion-ease-standard)",
+  "pointer-fine:group-active/space:bg-[image:linear-gradient(var(--state-active),var(--state-active))]",
+);
+
+const RAIL_SPACE_CHIP_ACTIVE_CLASS = cn(
+  "bg-state-active shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_10%,transparent),inset_0_1px_0_var(--material-highlight)]",
+  "before:absolute before:top-1/2 before:-left-2.5 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-foreground",
+);
+
 const PATHS: Record<string, string> = {
   team: "/plugins/team-chat/chat",
   work: "/plugins/tasks/tasks",
@@ -155,19 +166,22 @@ export function RailSpaceTile({
                 )}
                 onClick={(event) => open(event.metaKey || event.ctrlKey)}
                 className={cn(
-                  "relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-state-hover focus-visible:ring-2 aria-[current=page]:bg-state-active aria-[current=page]:text-foreground",
-                  active &&
-                    "before:absolute before:-left-2 before:h-4 before:w-0.5 before:rounded-full before:bg-foreground",
+                  "group/space relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-transparent hover:text-foreground pointer-fine:active:not-data-[state=open]:bg-none focus-visible:ring-2 aria-[current=page]:text-foreground",
                 )}
               >
                 <span
                   data-rail-badge-face
-                  className="flex size-6 items-center justify-center"
+                  className={cn(
+                    RAIL_SPACE_CHIP_CLASS,
+                    active
+                      ? RAIL_SPACE_CHIP_ACTIVE_CLASS
+                      : "group-hover/space:bg-state-hover",
+                  )}
                 >
                   <Icon
                     name={
                       id === "agents"
-                        ? "Bot"
+                        ? "Sparkles"
                         : id === "team"
                           ? "MessageSquare"
                           : id === "work"
@@ -178,7 +192,12 @@ export function RailSpaceTile({
                     aria-hidden="true"
                   />
                 </span>
-                <span className="text-(length:--omnyo-rail-caption-size) leading-3 font-medium">
+                <span
+                  className={cn(
+                    "text-(length:--omnyo-rail-caption-size) leading-3",
+                    active ? "font-semibold" : "font-medium",
+                  )}
+                >
                   {label}
                 </span>
                 <RailBadge kind="space" badge={badge} />
