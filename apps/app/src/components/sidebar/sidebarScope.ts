@@ -15,9 +15,15 @@ import {
   createJsonLocalStorage,
   createTabScopedStorage,
 } from "@/lib/browser-storage";
-import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
+import {
+  PLUGIN_PANEL_ROUTE_PATH,
+  PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
+  THREAD_DETAIL_ROUTE_PATH,
+} from "@/lib/route-paths";
 
 const SIDEBAR_SCOPE_STORAGE_KEY = "omnyo.sidebar.scope";
+
+const SIDEBAR_PROJECT_ROUTES_STORAGE_KEY = "omnyo.sidebar.projectRoutes";
 
 const sidebarScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("inbox") }).strict(),
@@ -67,16 +73,19 @@ function catalogHasProject(
   );
 }
 
-function catalogThreadProjectId(
+type CatalogThread =
+  SidebarBootstrapResponse["projects"][number]["threads"][number];
+
+function catalogThread(
   catalog: SidebarBootstrapResponse,
   threadId: string,
-): string | undefined {
+): CatalogThread | undefined {
   for (const project of [...catalog.projects, catalog.personalProject]) {
     const thread = project.threads.find(
       (candidate) => candidate.id === threadId,
     );
 
-    if (thread !== undefined) return thread.projectId;
+    if (thread !== undefined) return thread;
   }
 
   return undefined;
@@ -113,6 +122,12 @@ export function useSetSidebarScope(): (scope: SidebarScope) => void {
 export interface LocationProject {
   key: string;
   projectId: string;
+}
+
+const CHAT_LOCATION_KEY_PREFIX = "thread:";
+
+function isChatLocationKey(key: string | undefined): boolean {
+  return key?.startsWith(CHAT_LOCATION_KEY_PREFIX) === true;
 }
 
 const PROJECT_ROUTE_PATH = "/projects/:projectId/*";
@@ -162,10 +177,10 @@ export function resolveLocationProject({
 
   if (route.threadId !== undefined) {
     const projectId =
-      catalogThreadProjectId(catalog, route.threadId) ?? route.projectId;
+      catalogThread(catalog, route.threadId)?.projectId ?? route.projectId;
 
     return projectId !== undefined && catalogHasProject(catalog, projectId)
-      ? { key: `thread:${route.threadId}`, projectId }
+      ? { key: `${CHAT_LOCATION_KEY_PREFIX}${route.threadId}`, projectId }
       : null;
   }
 
@@ -217,13 +232,14 @@ export function useSidebarScopeFollowsLocation(): void {
   const locationProjectId = location?.projectId;
 
   useEffect(() => {
-    if (
-      locationKey === undefined ||
-      locationProjectId === undefined ||
-      locationKey === lastKeyRef.current
-    ) {
+    if (locationKey === undefined || locationProjectId === undefined) {
+      // INVARIANT: a return to a chat from a page with no project syncs again.
+      if (isChatLocationKey(lastKeyRef.current)) lastKeyRef.current = undefined;
+
       return;
     }
+
+    if (locationKey === lastKeyRef.current) return;
 
     lastKeyRef.current = locationKey;
 
@@ -337,6 +353,85 @@ export function useSidebarSpaceRoutes() {
   }, [path, setLast, setRoutes, space]);
 
   return routes;
+}
+
+export type SidebarProjectRoutes = Readonly<Record<string, string>>;
+
+function routeThreadId(path: string): string | null {
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+
+  return (
+    matchPath(`${THREAD_DETAIL_ROUTE_PATH}/*`, pathname)?.params.threadId ??
+    matchPath(`${PROJECTLESS_THREAD_DETAIL_ROUTE_PATH}/*`, pathname)?.params
+      .threadId ??
+    null
+  );
+}
+
+function isProjectRoutes(value: unknown): value is SidebarProjectRoutes {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+
+  return Object.values(value).every(
+    (path) => typeof path === "string" && routeThreadId(path) !== null,
+  );
+}
+
+const projectRoutesAtom = atomWithStorage<SidebarProjectRoutes>(
+  SIDEBAR_PROJECT_ROUTES_STORAGE_KEY,
+  {},
+  createJsonLocalStorage(isProjectRoutes),
+  { getOnInit: true },
+);
+
+/**
+ * The chat a project opens to: the last chat opened in it, while that chat
+ * still belongs to the project and is not archived. `null` means the project
+ * opens to its new-chat composer.
+ */
+export function projectHomeRoute(
+  projectId: string,
+  routes: SidebarProjectRoutes,
+  catalog: SidebarBootstrapResponse | undefined,
+): string | null {
+  const remembered = routes[projectId];
+
+  if (remembered === undefined || catalog === undefined) return null;
+
+  const threadId = routeThreadId(remembered);
+
+  const thread =
+    threadId === null ? undefined : catalogThread(catalog, threadId);
+
+  return thread?.projectId === projectId && thread.archivedAt === null
+    ? remembered
+    : null;
+}
+
+/** Remembers each project's last open chat and resolves where a project opens. */
+export function useSidebarProjectRoutes(): (
+  projectId: string,
+) => string | null {
+  const location = useLocation();
+  const locationProject = useLocationProject();
+  const catalog = useLoadedSidebarCatalog();
+  const [routes, setRoutes] = useAtom(projectRoutesAtom);
+  const path = `${location.pathname}${location.search}${location.hash}`;
+
+  const chatProjectId = isChatLocationKey(locationProject?.key)
+    ? locationProject?.projectId
+    : undefined;
+
+  useEffect(() => {
+    if (chatProjectId === undefined) return;
+    setRoutes((current) =>
+      current[chatProjectId] === path
+        ? current
+        : { ...current, [chatProjectId]: path },
+    );
+  }, [chatProjectId, path, setRoutes]);
+
+  return (projectId) => projectHomeRoute(projectId, routes, catalog);
 }
 
 export function useSidebarContentPathname(): string {

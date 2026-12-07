@@ -157,9 +157,9 @@ export default definePluginApp((app) => {
 ### A nav panel page for one project
 
 A `navPanel` page whose sub-path starts with a project ID
-(`/plugins/<pluginId>/<path>/<projectId>/...`) belongs to that project. The
-rail marks the project's tile as the current location, a rail scoped to
-another project moves to it, and `activeProjectId` in a replaced thread list
+(`/plugins/<pluginId>/<path>/<projectId>/...`) belongs to that project.
+While another project is open, opening the page opens its project in the
+rail and sidebar instead, and `activeProjectId` in a replaced thread list
 names it. Pass the project ID raw, exactly as the sidebar lists it, as the
 first segment of `toPluginPanel(path, { subPath })`, which encodes each
 segment itself. Canvas uses `<projectId>/<kind>/<id>`.

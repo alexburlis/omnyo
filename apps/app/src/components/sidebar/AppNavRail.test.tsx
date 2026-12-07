@@ -442,10 +442,10 @@ function currentRailLabels(): (string | null)[] {
   );
 }
 
-function pressedRailLabels(): (string | null)[] {
+function openProjectLabels(): (string | null)[] {
   return Array.from(
     document.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="app-nav-rail"] button[aria-pressed="true"]',
+      '[data-testid="app-nav-rail"] button[data-rail-scope-target][aria-current]',
     ),
     (button) => button.getAttribute("aria-label")?.split(" · ")[0] ?? null,
   );
@@ -567,26 +567,28 @@ describe("AppNavRail", () => {
     expect(mocks.openCreateDialogForLocalFolder).not.toHaveBeenCalled();
   });
 
-  it("jumps through rendered projects using the same scope action and toggles off", () => {
+  it("jumps through rendered projects using the same open action and never closes one", () => {
     renderRail(THREAD_PATH);
 
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["Empty"]);
-    expect(pathname()).toBe(THREAD_PATH);
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(pathname()).toBe("/");
     act(() => {
       expect(mocks.railJump?.(1)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(pathname()).toBe("/");
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["One"]);
+    expect(openProjectLabels()).toEqual(["One"]);
+    expect(pathname()).toBe(THREAD_PATH);
     act(() => {
       expect(mocks.railJump?.(2)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["Personal"]);
+    expect(openProjectLabels()).toEqual(["Personal"]);
     act(() => {
       expect(mocks.railJump?.(3)).toBe(false);
     });
@@ -601,7 +603,7 @@ describe("AppNavRail", () => {
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["Empty"]);
+    expect(openProjectLabels()).toEqual(["Empty"]);
   });
 
   it("returns from settings and opens the list through a numbered project", () => {
@@ -609,7 +611,7 @@ describe("AppNavRail", () => {
     act(() => {
       expect(mocks.railJump?.(0)).toBe(true);
     });
-    expect(pressedRailLabels()).toEqual(["One"]);
+    expect(openProjectLabels()).toEqual(["One"]);
     expect(threadListShowing()).toBe("true");
     expect(pathname()).toBe("/");
   });
@@ -641,31 +643,50 @@ describe("AppNavRail", () => {
     },
   );
 
-  it("scopes the list from the project tiles and clears on Agents or selected project re-click", () => {
+  it("opens projects from their tiles, keeps one open on re-click and shows all projects from Agents", () => {
     renderRail(THREAD_PATH);
+    expect(railButton("Agents").getAttribute("aria-current")).toBe("page");
 
     fireEvent.click(railButton("Empty"));
-    expect(pressedRailLabels()).toEqual(["Empty"]);
+    expect(openProjectLabels()).toEqual(["Empty"]);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
     ).toEqual({ kind: "project", projectId: "proj_empty" });
+    expect(pathname()).toBe("/");
+    expect(railButton("Agents").hasAttribute("aria-current")).toBe(false);
+    expect(railButton("Empty").getAttribute("aria-current")).toBe("page");
+
+    fireEvent.click(railButton("Empty"));
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(pathname()).toBe("/");
+
+    fireEvent.click(railButton("One"));
+    expect(openProjectLabels()).toEqual(["One"]);
     expect(pathname()).toBe(THREAD_PATH);
 
     fireEvent.click(railButton("Agents"));
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual([]);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
     ).toEqual({ kind: "inbox" });
     expect(pathname()).toBe(THREAD_PATH);
+    expect(railButton("Agents").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens a project at the last chat opened in it, not at another project's chat", () => {
+    renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("Empty"));
-    expect(pressedRailLabels()).toEqual(["Empty"]);
-    fireEvent.click(railButton("Empty"));
-    expect(pressedRailLabels()).toEqual([]);
-    expect(
-      JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
-    ).toEqual({ kind: "inbox" });
+    expect(pathname()).toBe("/");
+
+    fireEvent.click(railButton("Settings"));
+    fireEvent.click(railButton("One"));
     expect(pathname()).toBe(THREAD_PATH);
+
+    fireEvent.click(railButton("Settings"));
+    fireEvent.click(railButton("Empty"));
+    expect(pathname()).toBe("/");
+    expect(openProjectLabels()).toEqual(["Empty"]);
   });
 
   it("keeps the list open when the selected tile is clicked again", () => {
@@ -675,7 +696,7 @@ describe("AppNavRail", () => {
     fireEvent.click(railButton("Agents"));
     fireEvent.click(railButton("Agents"));
     expect(threadListShowing()).toBe("true");
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual([]);
     expect(pathname()).toBe(THREAD_PATH);
   });
 
@@ -719,7 +740,9 @@ describe("AppNavRail", () => {
         }),
       );
     });
-    expect(pressedRailLabels()).toEqual(["Empty"]);
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(railButton("Docs").getAttribute("aria-current")).toBe("page");
+    expect(railButton("Empty").getAttribute("aria-current")).toBe("true");
 
     fireEvent.click(railButton("Personal"));
 
@@ -730,7 +753,23 @@ describe("AppNavRail", () => {
         subPath: "proj_empty/v/view_board",
       }),
     );
-    expect(pressedRailLabels()).toEqual(["Personal"]);
+    expect(openProjectLabels()).toEqual(["Personal"]);
+  });
+
+  it("points the new-chat composer at the open project when its tile is clicked again", () => {
+    window.localStorage.setItem(
+      "omnyo.sidebar.scope",
+      JSON.stringify({ kind: "project", projectId: "proj_empty" }),
+    );
+    window.sessionStorage.setItem("omnyo.root-compose.project-id", "proj_one");
+    renderRail("/");
+
+    fireEvent.click(railButton("Empty"));
+
+    expect(pathname()).toBe("/");
+    expect(window.sessionStorage.getItem("omnyo.root-compose.project-id")).toBe(
+      "proj_empty",
+    );
   });
 
   it("returns a project tile to the last chat from Settings", () => {
@@ -740,21 +779,21 @@ describe("AppNavRail", () => {
     fireEvent.click(railButton("One"));
 
     expect(pathname()).toBe(THREAD_PATH);
-    expect(pressedRailLabels()).toEqual(["One"]);
+    expect(openProjectLabels()).toEqual(["One"]);
   });
 
   it("keeps the selected project scoped when clicked from Settings", () => {
     renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("One"));
-    expect(pressedRailLabels()).toEqual(["One"]);
+    expect(openProjectLabels()).toEqual(["One"]);
 
     fireEvent.click(railButton("Settings"));
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
 
     fireEvent.click(railButton("One"));
     expect(pathname()).toBe(THREAD_PATH);
-    expect(pressedRailLabels()).toEqual(["One"]);
+    expect(openProjectLabels()).toEqual(["One"]);
   });
 
   it("keeps a plugin panel highlighted on its nested routes", () => {
@@ -772,7 +811,7 @@ describe("AppNavRail", () => {
 
     expect(pathname()).toBe(THREAD_PATH);
     expect(currentRailLabels()).toEqual(["Agents"]);
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual([]);
   });
 
   it("returns Agents to the last thread after settings navigation closes the compact sidebar", () => {
@@ -898,7 +937,7 @@ describe("Spaces rail", () => {
       "Settings",
     ]);
     expect(screen.queryByRole("button", { name: /^All projects/u })).toBeNull();
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual([]);
     expect(currentRailLabels()).toEqual(["Agents"]);
     expect(screen.getByTestId("nav-rail-projects").className).not.toContain(
       "max-h-max",
@@ -996,18 +1035,23 @@ describe("Spaces rail", () => {
     expect(projects.hasAttribute("data-fade-top")).toBe(false);
   });
 
-  it("preserves project scope when switching from another space to Agents, then clears on a second click", () => {
+  it("keeps a space while switching projects, opens the open project's chats, and shows all projects from Agents", () => {
     registerSpacePanels();
     renderRail("/plugins/tasks/tasks");
     fireEvent.click(railButton("Empty"));
-    expect(pressedRailLabels()).toEqual(["Empty"]);
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(pathname()).toBe("/plugins/tasks/tasks");
+    expect(currentRailLabels()).toEqual(["Work", "Empty"]);
 
+    fireEvent.click(railButton("Empty"));
+    expect(pathname()).toBe("/");
+    expect(openProjectLabels()).toEqual(["Empty"]);
+    expect(currentRailLabels()).toEqual(["Empty"]);
+
+    fireEvent.click(railButton("Work"));
     fireEvent.click(railButton("Agents"));
     expect(currentRailLabels()).toEqual(["Agents"]);
-    expect(pressedRailLabels()).toEqual(["Empty"]);
-
-    fireEvent.click(railButton("Agents"));
-    expect(pressedRailLabels()).toEqual([]);
+    expect(openProjectLabels()).toEqual([]);
   });
 
   it("keeps unpinned tools and Plugins reachable through the launcher", async () => {
@@ -1426,15 +1470,15 @@ it("keeps the active space when a project is selected and opens its canvas", () 
   renderRail("/plugins/tasks/tasks/board?view=board");
   fireEvent.click(railButton("Empty"));
   expect(pathname()).toBe("/plugins/tasks/tasks/board");
-  expect(pressedRailLabels()).toEqual(["Empty"]);
+  expect(openProjectLabels()).toEqual(["Empty"]);
   fireEvent.click(railButton("Canvas"));
   expect(pathname()).toBe("/plugins/canvas/p/proj_empty");
   fireEvent.click(railButton("One"));
   expect(pathname()).toBe("/plugins/canvas/p/proj_one");
-  expect(pressedRailLabels()).toEqual(["One"]);
+  expect(openProjectLabels()).toEqual(["One"]);
 });
 
-it("scopes the Agents capsule while project attention stays global", () => {
+it("keeps the Agents capsule on all projects while each project shows its own attention", () => {
   const project = CATALOG.projects[0]!;
   const original = project.threads;
   project.threads = [
@@ -1456,7 +1500,9 @@ it("scopes the Agents capsule while project attention stays global", () => {
       railButton("Agents").querySelector("[data-rail-badge]")?.textContent,
     ).toBe("1");
     fireEvent.click(railButton("Empty"));
-    expect(railButton("Agents").querySelector("[data-rail-badge]")).toBeNull();
+    expect(
+      railButton("Agents").querySelector("[data-rail-badge]")?.textContent,
+    ).toBe("1");
     expect(
       railButton("One").querySelector('[data-rail-badge="project"]'),
     ).not.toBeNull();

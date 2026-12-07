@@ -63,7 +63,7 @@ vi.mock("@/lib/sdk", () => ({
   },
 }));
 
-function Harness({ currentProjectId }: { currentProjectId: string | null }) {
+function Harness() {
   const catalog = useProjectRailCatalog();
   const scope = useSidebarScope();
   const setScope = useSetSidebarScope();
@@ -75,8 +75,8 @@ function Harness({ currentProjectId }: { currentProjectId: string | null }) {
       <ProjectRailTiles
         entries={catalog.entries}
         scope={scope}
-        currentProjectId={currentProjectId}
-        onSelectScope={setScope}
+        showsProjectPage
+        onOpenProject={(projectId) => setScope({ kind: "project", projectId })}
       />
       <output data-testid="location">{location.pathname}</output>
       <output data-testid="location-state">
@@ -90,7 +90,6 @@ function Harness({ currentProjectId }: { currentProjectId: string | null }) {
 function renderRail(
   store = createStore(),
   isCompactViewport = false,
-  currentProjectId: string | null = null,
   nativeBridge: ContextType<typeof NativeMenuBridgeContext> = null,
 ) {
   return render(
@@ -105,7 +104,7 @@ function renderRail(
                 <CompactViewportOverrideProvider
                   isCompactViewport={isCompactViewport}
                 >
-                  <Harness currentProjectId={currentProjectId} />
+                  <Harness />
                 </CompactViewportOverrideProvider>
               </SidebarProvider>
             </TooltipProvider>
@@ -196,11 +195,11 @@ describe("ProjectRail", () => {
     expect(document.querySelector("[data-rail-tile-pill]")).toBeNull();
   });
 
-  it("selects scopes with a ring, toggles off on re-click, and keeps attention click-through", () => {
+  it("opens a project with a ring, stays open on re-click, and keeps attention click-through", () => {
     renderRail();
-    expect(
-      tiles().some((button) => button.getAttribute("aria-pressed") === "true"),
-    ).toBe(false);
+    expect(tiles().some((button) => button.hasAttribute("aria-current"))).toBe(
+      false,
+    );
     expect(tiles().some((button) => button.classList.contains("ring-2"))).toBe(
       false,
     );
@@ -208,28 +207,29 @@ describe("ProjectRail", () => {
 
     if (!dot) throw new Error("Missing failed project dot");
     fireEvent.click(dot);
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
+    expect(tile("proj_web").getAttribute("aria-current")).toBe("page");
     expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
     ).toEqual({ kind: "project", projectId: "proj_web" });
     fireEvent.click(tile("proj_web"));
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("false");
-    expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
+    expect(tile("proj_web").getAttribute("aria-current")).toBe("page");
+    expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
     expect(
       JSON.parse(window.localStorage.getItem("omnyo.sidebar.scope") ?? ""),
-    ).toEqual({ kind: "inbox" });
+    ).toEqual({ kind: "project", projectId: "proj_web" });
   });
 
-  it("keeps page location on the space while project tiles expose only scope selection", () => {
-    renderRail(createStore(), false, "proj_web");
-    expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("false");
-    expect(tile("proj_web").classList.contains("ring-2")).toBe(false);
+  it("marks only the open project as the current page, never as a toggle", () => {
+    renderRail();
+    expect(tile("proj_web").hasAttribute("aria-pressed")).toBe(false);
+    expect(tile("proj_web").hasAttribute("aria-current")).toBe(false);
     fireEvent.click(tile("proj_web"));
-    expect(tile("proj_web").getAttribute("aria-current")).toBeNull();
-    expect(tile("proj_web").getAttribute("aria-pressed")).toBe("true");
-    expect(tile("proj_web").classList.contains("ring-2")).toBe(true);
+    expect(tile("proj_web").hasAttribute("aria-pressed")).toBe(false);
+    expect(tile("proj_web").getAttribute("aria-current")).toBe("page");
+    fireEvent.click(tile("proj_omnyo"));
+    expect(tile("proj_web").hasAttribute("aria-current")).toBe(false);
+    expect(tile("proj_omnyo").getAttribute("aria-current")).toBe("page");
   });
 
   it("opens the add-project dialog from the last rail tile", () => {
@@ -565,7 +565,7 @@ describe("ProjectRail arrangement", () => {
     expect(hiddenProjectsTile().getAttribute("aria-label")).toBe(
       "Hidden projects, 1 needs you, 3 running",
     );
-    expect(hiddenProjectsTile().hasAttribute("aria-pressed")).toBe(false);
+    expect(hiddenProjectsTile().hasAttribute("aria-current")).toBe(false);
     expect(hiddenProjectsTile().textContent).toContain("+2");
 
     fireEvent.keyDown(hiddenProjectsTile(), { key: "Enter" });
@@ -634,7 +634,7 @@ describe("ProjectRail arrangement", () => {
         individualChoices.getByRole("menuitem", { name: "empty" }),
       );
       expect(tileOrder()).toEqual(["proj_omnyo", "proj_web", "proj_empty"]);
-      expect(tile("proj_empty").getAttribute("aria-pressed")).toBe("true");
+      expect(tile("proj_empty").getAttribute("aria-current")).toBe("page");
 
       openHiddenProjects();
       const allChoices = await openRestoreChoices();
@@ -676,7 +676,7 @@ it("collects the real project rail menu and invokes its new-chat callback native
     );
   });
 
-  renderRail(createStore(), false, null, {
+  renderRail(createStore(), false, {
     show,
     navigate: vi.fn(),
     reportError,
@@ -690,18 +690,18 @@ it("collects the real project rail menu and invokes its new-chat callback native
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-  it("opens the Add project tile context menu and invokes Add project", async () => {
-    renderRail();
+it("opens the Add project tile context menu and invokes Add project", async () => {
+  renderRail();
 
-    const addButton = screen.getByRole("button", { name: "Add project" });
-    fireEvent.contextMenu(addButton, { button: 2 });
+  const addButton = screen.getByRole("button", { name: "Add project" });
+  fireEvent.contextMenu(addButton, { button: 2 });
 
-    const menu = await screen.findByRole("menu", {
-      name: "Add project options",
-    });
-
-    expect(menu.textContent).toContain("Manage projects");
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "Add project" }));
-    expect(mocks.openCreateDialog).toHaveBeenCalledTimes(1);
+  const menu = await screen.findByRole("menu", {
+    name: "Add project options",
   });
+
+  expect(menu.textContent).toContain("Manage projects");
+
+  fireEvent.click(screen.getByRole("menuitem", { name: "Add project" }));
+  expect(mocks.openCreateDialog).toHaveBeenCalledTimes(1);
+});

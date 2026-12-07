@@ -76,11 +76,10 @@ import {
   sumRailAttention,
   type RailAttentionCounts,
 } from "./railAttention";
-import { INBOX_SIDEBAR_SCOPE, type SidebarScope } from "./sidebarScope";
+import type { SidebarScope } from "./sidebarScope";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { monogramStyle, ProjectFace, useConnectedHostIds } from "./ProjectFace";
-import { sidebarProjectColor } from "./SidebarScopeHeader";
-import { projectMonogram } from "./useProjectIcon";
+import { projectMonogram, sidebarProjectColor } from "./useProjectIcon";
 import { RailBadge } from "./RailBadge";
 import { railAttentionBadge } from "./rail-badge-data";
 import type { ProjectRailEntry } from "./project-rail-catalog";
@@ -129,7 +128,8 @@ interface RailTileProps extends Omit<
   label?: string;
   counts: RailAttentionCounts;
   isSelected: boolean;
-  isToggle?: boolean;
+  /** A selected tile is the current page only while the main pane shows it. */
+  isPage?: boolean;
   isQuiet: boolean;
   face: ReactNode;
   faceStyle?: "raised" | "flat";
@@ -145,7 +145,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
       label,
       counts,
       isSelected,
-      isToggle = true,
+      isPage = true,
       isQuiet,
       face,
       faceStyle = "raised",
@@ -165,7 +165,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
             ref={ref}
             type="button"
             aria-label={label ?? railAttentionLabel(name, counts)}
-            aria-pressed={isToggle ? isSelected : undefined}
+            aria-current={isSelected ? (isPage ? "page" : "true") : undefined}
             aria-keyshortcuts={
               [shortcut?.ariaKeyshortcuts, keyShortcuts]
                 .filter(Boolean)
@@ -234,21 +234,21 @@ interface RailTileArrangement {
 function ProjectRailTile({
   entry,
   isSelected,
-  canToggleOff,
+  isPage,
   connectedHostIds,
   arrangement,
   shortcut,
   command,
-  onSelectScope,
+  onOpenProject,
 }: {
   entry: ProjectRailEntry;
   isSelected: boolean;
-  canToggleOff: boolean;
+  isPage: boolean;
   connectedHostIds: ReadonlySet<string>;
   arrangement: RailTileArrangement;
   shortcut: AppShortcutPresentation | null;
   command: KeyboardCommandId | undefined;
-  onSelectScope: (scope: SidebarScope) => void;
+  onOpenProject: (projectId: string) => void;
 }) {
   const { project, counts } = entry;
   const navigate = useNavigate();
@@ -302,6 +302,7 @@ function ProjectRailTile({
             }
             counts={counts}
             isSelected={isSelected}
+            isPage={isPage}
             style={
               isSelected
                 ? ({
@@ -323,13 +324,7 @@ function ProjectRailTile({
             className={onMove === null ? undefined : "touch-manipulation"}
             {...pointerListeners}
             onKeyDown={handleKeyDown}
-            onClick={() =>
-              onSelectScope(
-                isSelected && canToggleOff
-                  ? INBOX_SIDEBAR_SCOPE
-                  : { kind: "project", projectId: project.id },
-              )
-            }
+            onClick={() => onOpenProject(project.id)}
           />
         </span>
       </ContextMenuTrigger>
@@ -389,11 +384,11 @@ function ProjectRailTile({
 
 function HiddenProjectsMenu({
   entries,
-  onSelectScope,
+  onOpenProject,
   onShow,
 }: {
   entries: readonly ProjectRailEntry[];
-  onSelectScope: (scope: SidebarScope) => void;
+  onOpenProject: (projectId: string) => void;
   onShow: (projectIds: readonly string[]) => void;
 }) {
   const isCompactViewport = useIsCompactViewport();
@@ -442,7 +437,6 @@ function HiddenProjectsMenu({
                 name="Hidden projects"
                 counts={counts}
                 isSelected={false}
-                isToggle={false}
                 isQuiet={false}
                 data-rail-hidden-projects=""
                 face={
@@ -464,11 +458,9 @@ function HiddenProjectsMenu({
           {entries.slice(0, 12).map(({ project }) => (
             <ContextMenuItem
               key={project.id}
-              onSelect={() =>
-                onSelectScope({ kind: "project", projectId: project.id })
-              }
+              onSelect={() => onOpenProject(project.id)}
             >
-              {truncateMenuLabel(`Focus ${project.name}`)}
+              {truncateMenuLabel(`Open ${project.name}`)}
             </ContextMenuItem>
           ))}
         </ContextMenuContent>
@@ -502,9 +494,7 @@ function HiddenProjectsMenu({
                 <DropdownMenuItem
                   key={project.id}
                   aria-label={railAttentionLabel(project.name, projectCounts)}
-                  onSelect={() =>
-                    onSelectScope({ kind: "project", projectId: project.id })
-                  }
+                  onSelect={() => onOpenProject(project.id)}
                 >
                   <span
                     aria-hidden="true"
@@ -599,7 +589,6 @@ function AddProjectRailTile() {
             name="Add project"
             counts={EMPTY_RAIL_ATTENTION}
             isSelected={false}
-            isToggle={false}
             isQuiet={false}
             disabled={!quickCreateProject.isAvailable}
             data-rail-add-project=""
@@ -669,11 +658,11 @@ export const ProjectRailTiles = forwardRef<
   {
     entries: readonly ProjectRailEntry[];
     scope: SidebarScope;
-    currentProjectId: string | null;
-    canToggleOff?: boolean;
-    onSelectScope: (scope: SidebarScope) => void;
+    /** Whether the main pane shows the open project's chats. */
+    showsProjectPage: boolean;
+    onOpenProject: (projectId: string) => void;
   }
->(({ entries, scope, canToggleOff = true, onSelectScope }, ref) => {
+>(({ entries, scope, showsProjectPage, onOpenProject }, ref) => {
   const connectedHostIds = useConnectedHostIds();
   const shortcuts = useAppCommandShortcuts(RAIL_JUMP_APP_COMMAND_IDS);
   const { hiddenIds, hide, show } = useHiddenRailProjects();
@@ -775,10 +764,10 @@ export const ProjectRailTiles = forwardRef<
         isSelected={
           scope.kind === "project" && scope.projectId === entry.project.id
         }
-        canToggleOff={canToggleOff}
+        isPage={showsProjectPage}
         connectedHostIds={connectedHostIds}
         arrangement={arrangementOf(entry)}
-        onSelectScope={onSelectScope}
+        onOpenProject={onOpenProject}
       />
     );
   };
@@ -802,7 +791,7 @@ export const ProjectRailTiles = forwardRef<
       {hidden.length > 0 ? (
         <HiddenProjectsMenu
           entries={hidden}
-          onSelectScope={onSelectScope}
+          onOpenProject={onOpenProject}
           onShow={(projectIds) => projectIds.forEach(show)}
         />
       ) : null}

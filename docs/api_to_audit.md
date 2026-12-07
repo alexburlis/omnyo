@@ -3567,14 +3567,19 @@ sub-path is a project ID in the loaded catalog (Canvas uses
 `<projectId>/<kind>/<id>`). `resolveLocationProject` is the one resolver for
 all three route kinds; it returns nothing while the catalog is placeholder
 data or for IDs outside it. The scope moves only when the resolved location
-changes, so a tile click holds until another location opens. A tile click
-on a page outside home returns to the last chat with
-`SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE` in router state, and the follower
-records that location without moving the scope; Back and Forward ignore the
-marker. The rail marks the resolved project's tile with
-`aria-current="location"` and a shorter pill than the selected one while
-`aria-pressed` keeps marking the scope, and
-`PluginThreadListProps.activeProjectId` carries the same resolved project.
+changes; leaving a chat for a page with no project, such as the new-chat
+composer, lets a return to that chat move it again. A project tile opens the
+project and never clears it: the main pane shows the project's last chat,
+remembered per device under `omnyo.sidebar.projectRoutes`, or its new-chat
+composer, while Team, Work, Canvas and tool pages stay open and follow the
+project. The rail navigates with `SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE` in
+router state, and the follower records that location without moving the
+scope; Back and Forward ignore the marker. The open project's tile has a ring
+and `aria-current="page"` while the main pane shows its chats, and
+`aria-current="true"` beside a space or tool page. Agents is the
+all-projects view and returns the scope to the inbox.
+`PluginThreadListProps.activeProjectId` carries the resolved location
+project.
 In a project scope the header New chat starts in that project. The bundled
 `thread-list` plugin, which core ships as its own list, honors the prop
 through the same path: a project scope lists only that project's chats in

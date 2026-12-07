@@ -454,3 +454,8 @@ export function projectMonogramHue(projectId: string): number {
 
   return hash % 360;
 }
+
+/** The accent that marks a project wherever it is open. */
+export function sidebarProjectColor(projectId: string) {
+  return `oklch(0.62 0.12 ${projectMonogramHue(projectId)})`;
+}

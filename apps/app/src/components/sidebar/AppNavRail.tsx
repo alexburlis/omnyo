@@ -60,8 +60,10 @@ import {
 } from "@/lib/omnyo-desktop";
 import {
   getPluginPanelRoutePluginId,
+  getRootComposeRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
+import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
   FRAMED_RAIL_BOTTOM_SPACING_CLASS,
@@ -77,6 +79,7 @@ import {
   useSetSidebarScope,
   useSidebarScope,
   type SidebarScope,
+  useSidebarProjectRoutes,
   useSidebarSpaceRoutes,
   sidebarSpaceForPath,
   sidebarSpaceRoute,
@@ -435,6 +438,8 @@ export function AppNavRail({
   const catalog = useProjectRailCatalog();
   const sidebarScope = useSidebarScope();
   const spaceRoutes = useSidebarSpaceRoutes();
+  const projectHomeRoute = useSidebarProjectRoutes();
+  const setRootComposeProjectId = useSetRootComposeProjectId();
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
@@ -481,7 +486,9 @@ export function AppNavRail({
     pinned.slice(visibleCount).flatMap((item) => badges.get(item.id) ?? []),
   );
 
+  /** Agents is the all-projects view; an open project lights its own tile. */
   const isHomeActive =
+    sidebarScope.kind === "inbox" &&
     sidebarSpaceForPath(location.pathname) === "agents" &&
     isAppMode &&
     getPluginPanelRoutePluginId(location.pathname) === null &&
@@ -505,35 +512,69 @@ export function AppNavRail({
   };
 
   const handleOpenSpace = (space: SidebarSpace) => {
-    if (
-      space === "agents" &&
-      isHomeActive &&
-      isThreadListShowing &&
-      sidebarScope.kind !== "inbox"
-    ) {
-      setSidebarScope(INBOX_SIDEBAR_SCOPE);
+    if (space !== "agents") {
+      openSpace(space);
 
       return;
     }
 
-    openSpace(space);
+    setSidebarScope(INBOX_SIDEBAR_SCOPE);
+    openSpace("agents", INBOX_SIDEBAR_SCOPE);
   };
 
-  const selectScope = (scope: SidebarScope) => {
+  /**
+   * A project tile opens the project and never closes it. Switching projects
+   * keeps Team, Work, Canvas and tool pages, which follow the open project.
+   * Clicking the open project, or any project from chats or Settings, shows
+   * its chats: the last one opened in it, or its new-chat composer.
+   */
+  const openProject = (projectId: string) => {
+    const scope: SidebarScope = { kind: "project", projectId };
+
+    const isOpenProject =
+      sidebarScope.kind === "project" && sidebarScope.projectId === projectId;
+
     setSidebarScope(scope);
     const activeSpace = sidebarSpaceForPath(location.pathname);
 
-    if (activeSpace !== null) openSpace(activeSpace, scope);
-    else if (getPluginPanelRoutePluginId(location.pathname) === null)
-      openSpace("agents", scope);
+    if (!isOpenProject && activeSpace !== null && activeSpace !== "agents") {
+      openSpace(activeSpace, scope);
+
+      return;
+    }
+
+    if (
+      !isOpenProject &&
+      activeSpace === null &&
+      getPluginPanelRoutePluginId(location.pathname) !== null
+    )
+      return;
+
+    if (!isThreadListShowing) setSidebarOpen(true);
+
+    const isShowingProject =
+      activeSpace === "agents" &&
+      (locationProject === null
+        ? isOpenProject
+        : locationProject.projectId === projectId);
+
+    if (isShowingProject) {
+      if (location.pathname === getRootComposeRoutePath())
+        setRootComposeProjectId(projectId);
+
+      return;
+    }
+
+    const route = projectHomeRoute(projectId);
+
+    if (route === null) setRootComposeProjectId(projectId);
+    const target = route ?? getRootComposeRoutePath();
+
+    if (target !== currentRoutePath)
+      void navigate(target, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
   };
 
-  const agentsCounts =
-    sidebarScope.kind === "inbox"
-      ? catalog.inbox
-      : (catalog.entries.find(
-          ({ project }) => project.id === sidebarScope.projectId,
-        )?.counts ?? { needs: 0, failed: 0, running: 0 });
+  const agentsCounts = catalog.inbox;
 
   const spaces = [
     ...(!isChatOnlyMember
@@ -691,9 +732,11 @@ export function AppNavRail({
                 ref={projectListRef}
                 entries={catalog.entries}
                 scope={sidebarScope}
-                currentProjectId={locationProject?.projectId ?? null}
-                canToggleOff={isAppMode && isThreadListShowing}
-                onSelectScope={selectScope}
+                showsProjectPage={
+                  sidebarSpaceForPath(location.pathname) === "agents" &&
+                  getPluginPanelRoutePluginId(location.pathname) === null
+                }
+                onOpenProject={openProject}
               />
             </div>
           )}

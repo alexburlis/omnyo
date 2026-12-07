@@ -1,25 +1,24 @@
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
-import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
-import {
-  INBOX_SIDEBAR_SCOPE,
-  useSetSidebarScope,
-  useSidebarScopedProject,
-} from "@/components/sidebar/sidebarScope";
-import { sidebarProjectColor } from "@/components/sidebar/SidebarScopeHeader";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { useScopedProjectMenuProps } from "@/components/sidebar/ScopedProject";
+import { useSidebarScopedProject } from "@/components/sidebar/sidebarScope";
+import { sidebarProjectColor } from "@/components/sidebar/useProjectIcon";
 
+/**
+ * Names the open project in a split plugin pane. Plugin panes follow the
+ * sidebar's project; chat panes name their own project with its icon.
+ */
 export function PaneScopeChip() {
-  const project = useSidebarScopedProject();
-  const setScope = useSetSidebarScope();
+  const menuProps = useScopedProjectMenuProps(useSidebarScopedProject());
 
-  if (!project) return null;
+  if (menuProps === null) return null;
+
+  const { project } = menuProps;
 
   return (
     <ContextMenu>
@@ -40,27 +39,9 @@ export function PaneScopeChip() {
       </ContextMenuTrigger>
       <ContextMenuContent
         size="default"
-        aria-label={truncateMenuLabel(`${project.name} scope options`)}
+        aria-label={truncateMenuLabel(`${project.name} options`)}
       >
-        <ProjectActionsMenuItems
-          project={project}
-          surface="context"
-          isScoped
-          onClearScope={() => setScope(INBOX_SIDEBAR_SCOPE)}
-          showManagementActions={false}
-          extraActions={() => (
-            <ContextMenuItem
-              onSelect={() => {
-                void copyToClipboardWithToast(project.name, {
-                  successMessage: "Copied project name",
-                });
-              }}
-            >
-              <Icon name="Copy" aria-hidden="true" />
-              Copy project name
-            </ContextMenuItem>
-          )}
-        />
+        <ProjectActionsMenuItems {...menuProps} surface="context" />
       </ContextMenuContent>
     </ContextMenu>
   );
