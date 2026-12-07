@@ -206,31 +206,32 @@ export function ArchiveRow({
     <div
       role="group"
       aria-label={readyLabel}
-      className={`${className} grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl bg-surface-recessed py-3 pr-2.5 pl-3.5`}
+      className={`${className} flex min-h-12 min-w-0 items-center gap-3 rounded-xl bg-surface-recessed py-2 pr-2 pl-3.5`}
     >
-      <span className="grid h-5 place-items-center text-success-foreground" aria-hidden="true">
-        <Icon name="CircleCheck" className="size-[15px]" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-sm leading-5 font-semibold text-foreground">{readyLabel}</p>
-        {overview.summary ? (
-          <p
-            className="mt-px line-clamp-2 whitespace-normal break-words text-sm leading-5 text-foreground"
-            title={overview.summary}
-          >
-            {overview.summary}
-          </p>
-        ) : null}
-        {overview.reason ? (
-          <p
-            className="mt-px line-clamp-2 whitespace-normal break-words text-xs leading-4 text-muted-foreground"
-            title={overview.reason}
-          >
-            {overview.reason}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <Icon
+        name="CircleCheck"
+        className="size-4 shrink-0 text-success-foreground"
+        aria-hidden="true"
+      />
+      {overview.summary || overview.reason ? (
+        <p
+          className="line-clamp-2 min-w-0 flex-1 whitespace-normal break-words text-sm leading-5 text-foreground"
+          title={[overview.summary, overview.reason].filter(Boolean).join(" · ")}
+        >
+          {overview.summary}
+          {overview.summary && overview.reason ? (
+            <span className="text-muted-foreground" aria-hidden="true">
+              {" · "}
+            </span>
+          ) : null}
+          {overview.reason ? (
+            <span className="text-muted-foreground">{overview.reason}</span>
+          ) : null}
+        </p>
+      ) : (
+        <p className="min-w-0 flex-1 text-sm leading-5 text-foreground">{readyLabel}</p>
+      )}
+      <div className="flex shrink-0 items-center gap-1.5">
         <NotReadyButton thread={thread} quiet />
         <ArchiveButton thread={thread} quiet />
       </div>

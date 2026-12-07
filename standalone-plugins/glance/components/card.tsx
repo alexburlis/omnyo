@@ -535,7 +535,7 @@ export function NotReadyButton({
         }}
         className={
           quiet
-            ? buttonVariants({ variant: "ghost", size: "xs" })
+            ? `${buttonVariants({ variant: "ghost" })} text-muted-foreground`
             : "inline-flex min-h-7 shrink-0 cursor-pointer items-center rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
         }
       >
@@ -612,7 +612,7 @@ export function ArchiveButton({
       }}
       className={
         quiet
-          ? buttonVariants({ variant: "soft", size: "xs" })
+          ? buttonVariants({ variant: "default" })
           : "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
       }
     >

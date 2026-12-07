@@ -1991,9 +1991,9 @@ describe("Glance user journeys", () => {
       },
     );
 
-    expect(screen.queryByText("Ready to archive")).toBeNull();
-    await screen.findByText("Ready to archive");
-    expect(screen.getByRole("group", { name: "Ready to archive" }).textContent).toContain(
+    expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull();
+    const row = await screen.findByRole("group", { name: "Ready to archive" });
+    expect(row.textContent).toContain(
       "The repair is deployed and verified; no further action is evident.",
     );
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(1);
@@ -2001,6 +2001,7 @@ describe("Glance user journeys", () => {
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
     expect(slot.inspection.rpcCalls).toEqual([]);
     const button = screen.getByRole("button", { name: "Archive" });
+    expect(within(row).queryByText("Ready to archive")).toBeNull();
     fireEvent.click(button);
     fireEvent.click(button);
     expect(archive).toHaveBeenCalledTimes(1);
