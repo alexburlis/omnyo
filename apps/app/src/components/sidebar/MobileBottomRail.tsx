@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
+import {
+  PluginFooterCenterCards,
+  PluginFooterSidebarCards,
+  PluginSidebarFooterCards,
+} from "@/components/plugin/PluginSidebarFooterCards";
 import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
 
 export function MobileBottomRail({
@@ -27,8 +31,14 @@ export function MobileBottomRail({
         </div>
         <div className="flex h-11 min-w-0 flex-1 items-center gap-1 pr-1.5">
           <FooterStatusLine>
-            <PluginSidebarFooterCards placement="status" />
+            <div className="flex h-full items-center gap-2 px-1 empty:hidden">
+              <PluginSidebarFooterCards placement="status" />
+              <PluginFooterCenterCards />
+            </div>
           </FooterStatusLine>
+          <div data-footer-region="sidebar" className="contents">
+            <PluginFooterSidebarCards />
+          </div>
           {children}
         </div>
       </div>

@@ -1925,6 +1925,18 @@
   border-top-color: transparent;
 }
 
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-testid="sidebar-bottom-rail"] .ct-task-toggle {
+    width: 36px;
+    height: 36px;
+  }
+
+  [data-testid="sidebar-bottom-rail"] .ct-task-toggle [data-icon-root] {
+    width: 20px;
+    height: 20px;
+  }
+}
+
 /* Full-viewport progressive frosted blur layer. Kept separate from the
    feathered gradient veil with no mask-image so neither Chromium Viz nor
    WebKit ever drops backdrop-filter during GPU-composited drags or settles. */

@@ -66,7 +66,6 @@ import {
   useSidebarFooterBuiltInActions,
   useSidebarFooterState,
 } from "./SidebarFooterState";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { LazySidebarFooterCustomize } from "./LazySidebarFooterCustomize";
 import {
   NavRailNewThreadButton,
@@ -409,14 +408,11 @@ export function AppSidebar({
       {isCompactViewport ? (
         <div
           className={cn(
-            "relative flex flex-col gap-2 has-[[data-sidebar-footer-disclosure]]:px-2",
-            isFooterCustomizing && "px-2 pt-2",
+            "relative flex flex-col gap-2 has-[[data-sidebar-footer-disclosure]]:px-2 has-[[data-sidebar-footer-disclosure]]:pb-2",
+            isFooterCustomizing && "px-2 py-2",
           )}
         >
           <OverflowFade placement="above" tone="sidebar" size="sm" />
-          <div className="px-2 empty:hidden">
-            <PluginSidebarFooterCards />
-          </div>
           {isFooterCustomizing ? (
             <div className="max-h-[50svh] overflow-y-auto">
               <LazySidebarFooterCustomize onDone={footer.finishCustomizing} />
@@ -494,7 +490,7 @@ export function AppSidebar({
                         className={SIDEBAR_FOOTER_ACTION_CLASS}
                         onNavigate={closeOnMobile}
                       />
-                      <SidebarUpdatesBadge onNavigate={closeOnMobile} />
+                      <SidebarUpdatesBadge compact onNavigate={closeOnMobile} />
                     </>
                   ) : null}
                 </SidebarMenu>
