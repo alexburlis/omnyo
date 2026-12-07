@@ -177,7 +177,7 @@ describe("Inbox live cards", () => {
 });
 
 describe("Inbox status group order", () => {
-  it("puts each newcomer first, even if its chat is older than the existing rows", () => {
+  it("always sorts every group newest to oldest, even when a prior order existed", () => {
     const ready = (id: string, at: number) => ({ id, group: "ready", at });
     const oldChat = { id: "old-chat", group: "finished", at: 10 };
     const existing = [ready("older-ready", 20), ready("newer-ready", 30)];
@@ -186,20 +186,36 @@ describe("Inbox status group order", () => {
     assert.deepEqual(start.get("ready"), ["newer-ready", "older-ready"]);
 
     const completed = orderInboxStatusRows(start, [ready(oldChat.id, oldChat.at), ...existing]);
-    assert.deepEqual(completed.get("ready"), ["old-chat", "newer-ready", "older-ready"]);
+    assert.deepEqual(completed.get("ready"), ["newer-ready", "older-ready", "old-chat"]);
 
-    const later = orderInboxStatusRows(completed, [
+    const stalePrior = new Map([["ready", ["older-ready", "old-chat", "newer-ready"]]]);
+
+    const resynced = orderInboxStatusRows(stalePrior, [
+      ready("tie-b", 25),
+      ready("tie-a", 25),
       ...existing,
       ready(oldChat.id, oldChat.at),
-      ready("arrived-later", 5),
+      ready("newest-later", 50),
     ]);
 
-    assert.deepEqual(later.get("ready"), [
-      "arrived-later",
-      "old-chat",
+    assert.deepEqual(resynced.get("ready"), [
+      "newest-later",
       "newer-ready",
+      "tie-a",
+      "tie-b",
       "older-ready",
+      "old-chat",
     ]);
+    assert.equal(
+      orderInboxStatusRows(resynced, [
+        ready("tie-b", 25),
+        ready("tie-a", 25),
+        ...existing,
+        ready(oldChat.id, oldChat.at),
+        ready("newest-later", 50),
+      ]),
+      resynced,
+    );
   });
 
   it("normalizes and compares synced status order maps", () => {

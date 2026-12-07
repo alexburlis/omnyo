@@ -18,6 +18,7 @@ import {
   renderSlot,
   type RenderSlotOptions,
 } from "@omnyo/plugin-sdk/testing/app";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   makePluginProject,
   makeSidebarThread,
@@ -39,6 +40,17 @@ const app = await loadPluginApp(() => import("./app"));
 const registration = app.threadLists[0];
 
 if (!registration) throw new Error("thread-list slot not registered");
+
+const ThreadListSlot = registration.component;
+
+const wrappedRegistration = {
+  ...registration,
+  component: (listProps: PluginThreadListProps) => (
+    <TooltipProvider>
+      <ThreadListSlot {...listProps} />
+    </TooltipProvider>
+  ),
+};
 
 const PERSONAL_PROJECT_ID = "proj_personal";
 
@@ -130,7 +142,7 @@ function renderList(
   options: RenderSlotOptions = {},
   scope?: PluginSidebarScope,
 ) {
-  return renderSlot(registration, props(scope), {
+  return renderSlot(wrappedRegistration, props(scope), {
     sidebarThreads: {
       projects: PROJECTS,
       sections: SECTIONS,
@@ -307,7 +319,7 @@ describe("thread-list plugin", () => {
 
   it("shows the navigation skeleton until preferences load", () => {
     setPreferencesMirrorStorageForTest(null);
-    renderSlot(registration, props(), {
+    renderSlot(wrappedRegistration, props(), {
       sdk: withDisabledWorkflowsSdk(),
       sidebarThreads: {
         projects: PROJECTS,
@@ -644,7 +656,7 @@ describe("thread-list plugin", () => {
   it("calls onNavigate when a thread row is opened", async () => {
     setPreferencesMirrorStorageForTest(null);
     const listProps = props();
-    renderSlot(registration, listProps, {
+    renderSlot(wrappedRegistration, listProps, {
       sdk: withDisabledWorkflowsSdk(),
       sidebarThreads: {
         projects: PROJECTS,
@@ -887,7 +899,10 @@ describe("thread-list Shelf section", () => {
     );
 
     view.rerender(
-      <registration.component {...props()} activeThreadId="thr_shelf_pinned" />,
+      <wrappedRegistration.component
+        {...props()}
+        activeThreadId="thr_shelf_pinned"
+      />,
     );
 
     await waitFor(() =>

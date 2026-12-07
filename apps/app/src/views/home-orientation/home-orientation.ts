@@ -121,11 +121,26 @@ export function homeQuietCountsLine(counts: {
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
+function byNewestEntry(
+  a: InboxSnapshot["inbox"][number],
+  b: InboxSnapshot["inbox"][number],
+) {
+  return (
+    b.sortAt - a.sortAt ||
+    (a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0)
+  );
+}
+
 export function homeInboxSummary(snapshot: InboxSnapshot): HomeInboxSummary {
   const entries = [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting];
-  const needing = entries.filter((entry) => entry.state === "needs-you");
 
-  const failed = entries.filter((entry) => entry.state === "failed");
+  const needing = entries
+    .filter((entry) => entry.state === "needs-you")
+    .sort(byNewestEntry);
+
+  const failed = entries
+    .filter((entry) => entry.state === "failed")
+    .sort(byNewestEntry);
 
   const rows = (items: typeof entries) =>
     items.slice(0, HOME_NEEDS_ROW_LIMIT).map((entry) => ({

@@ -698,4 +698,46 @@ describe("inbox turns on the real server", () => {
       });
     });
   });
+
+  it("orders running chats newest-to-oldest by latest activity including resumed older chats", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-inbox-running-order");
+      const resumed = seedChat(world);
+      const newer = seedChat(world);
+
+      const base = Date.now() - 10_000;
+
+      await ownerSend(world, resumed.id, "Continue older work");
+      await ownerSend(world, newer.id, "Start newer work");
+
+      harness.db
+        .update(threads)
+        .set({
+          createdAt: base,
+          latestAttentionAt: base,
+          lastMessageAt: base + 5000,
+        })
+        .where(eq(threads.id, resumed.id))
+        .run();
+
+      harness.db
+        .update(threads)
+        .set({
+          createdAt: base + 2000,
+          latestAttentionAt: base + 2000,
+          lastMessageAt: base + 2000,
+        })
+        .where(eq(threads.id, newer.id))
+        .run();
+
+      await startSubmittedTurn(world, resumed.id);
+      await startSubmittedTurn(world, newer.id);
+
+      const runningIds = (await snapshot(world)).running.map(
+        (entry) => entry.threadId,
+      );
+
+      expect(runningIds).toEqual([resumed.id, newer.id]);
+    });
+  });
 });

@@ -8,6 +8,7 @@ import type {
   PluginThreadListProps,
 } from "@omnyo/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   makePluginProject,
   makeSidebarThread,
@@ -55,6 +56,17 @@ const app = await loadPluginApp(() => import("../app.js"));
 const registration = app.threadLists[0];
 
 if (!registration) throw new Error("thread-list slot not registered");
+
+const ThreadListSlot = registration.component;
+
+const wrappedRegistration = {
+  ...registration,
+  component: (listProps: PluginThreadListProps) => (
+    <TooltipProvider>
+      <ThreadListSlot {...listProps} />
+    </TooltipProvider>
+  ),
+};
 
 type Work = ReturnType<typeof makeSidebarWork>;
 
@@ -120,7 +132,7 @@ function mountServerWork(
   const read = vi.fn();
   setPreferencesMirrorStorageForTest(null);
 
-  renderSlot(registration, props, {
+  renderSlot(wrappedRegistration, props, {
     sidebarThreads: sidebarState,
     sidebarDraftThreadIds: hasComposerDraft ? ["thr_origin"] : [],
     rpc: {

@@ -353,4 +353,23 @@ describe("calm Running list", () => {
     });
     assert.deepEqual(runningRows([], 5), { rows: [], remaining: 0 });
   });
+
+  it("sorts resumed older running chats into top 5 using custom activity timestamp and deterministic id ties", () => {
+    const items = [
+      { id: "newer-1", entry: { sortAt: 100, threadId: "thr_c" }, activityAt: 100 },
+      { id: "newer-2", entry: { sortAt: 200, threadId: "thr_d" }, activityAt: 200 },
+      { id: "newer-3", entry: { sortAt: 300, threadId: "thr_e" }, activityAt: 300 },
+      { id: "newer-4", entry: { sortAt: 400, threadId: "thr_f" }, activityAt: 400 },
+      { id: "tie-b", entry: { sortAt: 500, threadId: "thr_b" }, activityAt: 500 },
+      { id: "tie-a", entry: { sortAt: 500, threadId: "thr_a" }, activityAt: 500 },
+      { id: "resumed-older", entry: { sortAt: 50, threadId: "thr_old" }, activityAt: 999 },
+    ];
+
+    const result = runningRows(items, 5, (item) => item.activityAt);
+    assert.deepEqual(
+      result.rows.map((item) => item.id),
+      ["resumed-older", "tie-a", "tie-b", "newer-4", "newer-3"],
+    );
+    assert.equal(result.remaining, 2);
+  });
 });

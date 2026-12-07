@@ -617,6 +617,7 @@ export interface InboxFamilyFacts {
   projectId: string;
   title: string;
   createdAt: number;
+  lastActivityAt?: number;
   archivedAt: number | null;
   shelvedAt: number | null;
   automationId: string | null;
@@ -1027,6 +1028,10 @@ function latchOf(card: InboxCard | null, view: InboxView): string {
   ].join("|");
 }
 
+function familyActivityAt(facts: InboxFamilyFacts): number {
+  return Math.max(facts.createdAt, facts.lastActivityAt ?? 0);
+}
+
 function entry(
   facts: InboxFamilyFacts,
   fields: Pick<InboxEntry, "view"> &
@@ -1049,7 +1054,8 @@ function entry(
     running: fields.running ?? null,
     runs: null,
     incident: fields.incident ?? null,
-    sortAt: fields.sortAt ?? card?.since ?? facts.createdAt,
+    sortAt:
+      fields.sortAt ?? Math.max(familyActivityAt(facts), card?.since ?? 0),
     latch: latchOf(card, fields.view),
   };
 }
@@ -1448,27 +1454,29 @@ export function decideInboxState(
 export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
   if (facts.archivedAt !== null) return entry(facts, { view: "archive" });
 
+  const activityAt = familyActivityAt(facts);
+
   if (facts.continuation)
     return entry(facts, {
       view: facts.shelvedAt === null ? "inbox" : "resting",
-      card: baseCard(
-        facts,
-        "result",
-        { kind: "your-call" },
-        [],
-        facts.createdAt,
-      ),
+      card: baseCard(facts, "result", { kind: "your-call" }, [], activityAt),
     });
 
   const receipts = ownerReceipts(facts).sort((a, b) => a.seq - b.seq);
-  const firstAt = receipts[0]?.createdAt ?? facts.createdAt;
+
+  const latestReceiptAt = receipts.reduce(
+    (max, receipt) => Math.max(max, receipt.createdAt),
+    0,
+  );
+
+  const latestAt = Math.max(activityAt, latestReceiptAt);
 
   const open = questionCandidates(facts).filter(
     ({ question }) => question.snoozedUntil === null,
   );
 
   if (open.some(({ mode }) => mode === "required"))
-    return questionEntry(facts, open, receipts, firstAt);
+    return questionEntry(facts, open, receipts, latestAt);
 
   const failed = actionableFailure(facts);
 
@@ -1487,7 +1495,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
           retryAllowed: !failure.outwardEffectRan,
         };
 
-    const card = baseCard(facts, "problem", primary, receipts, firstAt);
+    const card = baseCard(facts, "problem", primary, receipts, latestAt);
 
     return entry(facts, {
       view: "inbox",
@@ -1505,7 +1513,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       "problem",
       { kind: "your-call" },
       receipts,
-      firstAt,
+      latestAt,
     );
 
     return entry(facts, {
@@ -1522,7 +1530,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     });
   }
 
-  if (open.length > 0) return questionEntry(facts, open, receipts, firstAt);
+  if (open.length > 0) return questionEntry(facts, open, receipts, latestAt);
 
   if (ownerAsk(facts) !== null) {
     const card = baseCard(
@@ -1530,7 +1538,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       cardKind(receipts),
       resultPrimary(facts, receipts),
       receipts,
-      firstAt,
+      latestAt,
     );
 
     return entry(facts, { view: "inbox", card });
@@ -1562,7 +1570,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
         "problem",
         { kind: "reply", waiterTitles: [] },
         receipts,
-        firstAt,
+        latestAt,
       ),
     });
 
@@ -1581,7 +1589,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       if (row) return entry(facts, { view: "waiting", waiting: row });
     }
 
-    const card = baseCard(facts, kind, primary, receipts, firstAt);
+    const card = baseCard(facts, kind, primary, receipts, latestAt);
 
     return entry(facts, {
       view: "inbox",
@@ -1614,7 +1622,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     "result",
     resultPrimary(facts, []),
     [],
-    facts.createdAt,
+    activityAt,
   );
 
   return entry(facts, {
@@ -1623,15 +1631,21 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
   });
 }
 
+function byCodepoint(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareNewestFirst(a: InboxEntry, b: InboxEntry): number {
+  return b.sortAt - a.sortAt || byCodepoint(a.threadId, b.threadId);
+}
+
 function compareCards(a: InboxEntry, b: InboxEntry): number {
   const aq = a.card?.kind === "question" ? 0 : 1;
   const bq = b.card?.kind === "question" ? 0 : 1;
 
   if (aq !== bq) return aq - bq;
 
-  if (a.sortAt !== b.sortAt) return a.sortAt - b.sortAt;
-
-  return a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0;
+  return compareNewestFirst(a, b);
 }
 
 function compareWaiting(a: InboxEntry, b: InboxEntry): number {
@@ -1645,7 +1659,7 @@ function compareWaiting(a: InboxEntry, b: InboxEntry): number {
 
   if (ar !== br) return ar - br;
 
-  return a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0;
+  return compareNewestFirst(a, b);
 }
 
 function memberOf(item: InboxEntry): InboxGroupMember {
@@ -1723,10 +1737,8 @@ function groupEntriesBy(
   return { grouped: [...groups.values()], ungrouped };
 }
 
-function sortBySortAtAndThread(members: readonly InboxEntry[]): InboxEntry[] {
-  return [...members].sort(
-    (a, b) => a.sortAt - b.sortAt || a.threadId.localeCompare(b.threadId),
-  );
+function sortByNewestAndThread(members: readonly InboxEntry[]): InboxEntry[] {
+  return [...members].sort(compareNewestFirst);
 }
 
 function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
@@ -1737,40 +1749,45 @@ function groupIncidents(entries: readonly InboxEntry[]): InboxEntry[] {
   );
 
   for (const members of grouped) {
-    const ordered = sortBySortAtAndThread(members);
-    const first = ordered[0];
+    const ordered = sortByNewestAndThread(members);
+    const latest = ordered[0];
 
-    if (members.length < 2 || first?.card == null || first.incident === null) {
+    if (
+      members.length < 2 ||
+      latest?.card == null ||
+      latest.incident === null
+    ) {
       rest.push(...members.map((item) => ({ ...item, incident: null })));
 
       continue;
     }
 
     const resetAt = ordered.every(
-      (item) => item.incident?.resetAt === first.incident?.resetAt,
+      (item) => item.incident?.resetAt === latest.incident?.resetAt,
     )
-      ? first.incident.resetAt
+      ? latest.incident.resetAt
       : null;
 
     const group = ordered.map(memberOf);
 
     rest.push({
-      ...first,
+      ...latest,
       ...strongestMember(ordered),
       card: {
-        ...first.card,
+        ...latest.card,
         actions: [],
         primary:
           resetAt === null
-            ? first.card.primary
+            ? latest.card.primary
             : {
                 kind: "resume-all-at-reset",
                 resetAt,
-                threadIds: ordered.map((item) => item.threadId),
+                threadIds: group.map((member) => member.threadId),
               },
         causes: ordered.flatMap((item) => item.card?.causes ?? []),
       },
-      incident: { ...first.incident, resetAt, members: group },
+      sortAt: latest.sortAt,
+      incident: { ...latest.incident, resetAt, members: group },
       latch: ["incident", ...group.map((member) => member.latch)].join("|"),
     });
   }
@@ -1796,12 +1813,10 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
       continue;
     }
 
-    const ordered = sortBySortAtAndThread(members);
-    const latest = ordered.at(-1);
-    const first = ordered[0];
+    const ordered = sortByNewestAndThread(members);
+    const latest = ordered[0];
 
-    if (latest === undefined || first === undefined || latest.card === null)
-      continue;
+    if (latest === undefined || latest.card === null) continue;
 
     const done = ordered.filter(
       (item) => item.card?.primary.kind === "archive",
@@ -1817,7 +1832,7 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
         : {
             kind: "archive-runs",
             mode: "older",
-            threadIds: ordered.slice(0, -1).map((item) => item.threadId),
+            threadIds: ordered.slice(1).map((item) => item.threadId),
           };
 
     const runs = ordered.map(memberOf);
@@ -1831,10 +1846,10 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
         actions: [],
         primary,
         causes: ordered.flatMap((item) => item.card?.causes ?? []),
-        since: first.sortAt,
+        since: latest.sortAt,
       },
       runs,
-      sortAt: first.sortAt,
+      sortAt: latest.sortAt,
       latch: ["runs", ...runs.map((run) => run.latch)].join("|"),
     });
   }
@@ -1858,11 +1873,11 @@ export function buildInboxSnapshot(args: {
 
   const running = args.entries
     .filter((item) => item.view === "running")
-    .sort((a, b) => a.sortAt - b.sortAt);
+    .sort(compareNewestFirst);
 
   const shelf = args.entries
     .filter((item) => item.shelved)
-    .sort((a, b) => a.sortAt - b.sortAt);
+    .sort(compareNewestFirst);
 
   const nextBackAt = earliest(
     waiting.map((item) =>

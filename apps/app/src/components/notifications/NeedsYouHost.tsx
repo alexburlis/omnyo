@@ -192,7 +192,7 @@ function toInboxRow(
     description: entry.card?.failure?.reason ?? entry.reason.text,
     details: causes.map((cause) => cause.summary).filter(Boolean),
     projectId: entry.projectId,
-    since: entry.card?.since ?? entry.sortAt,
+    since: Math.max(entry.card?.since ?? 0, entry.sortAt),
     open,
     dismiss: () => dismiss({ ...shown, action: "archive", stopRunning: false }),
     actions,

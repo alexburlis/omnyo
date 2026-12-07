@@ -59,65 +59,65 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
           className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           onKeyDown={handleRowKey}
         >
-      <Icon
-        name={row.kind === "failed" ? "CircleAlert" : "Circle"}
-        className={
-          row.kind === "failed"
-            ? "mt-0.5 size-4 shrink-0 text-destructive-text"
-            : "mt-1 size-2 shrink-0 fill-warning stroke-none"
-        }
-        aria-hidden="true"
-      />
-      <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-medium break-words">{row.title}</h3>
-        {row.description ? (
-          <p className="text-xs break-words text-muted-foreground">
-            {row.description}
-          </p>
-        ) : null}
-        {row.details && row.details.length > 0 ? (
-          <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
-            {row.details.map((detail, index) => (
-              <li key={`${index}/${detail}`}>{detail}</li>
+          <Icon
+            name={row.kind === "failed" ? "CircleAlert" : "Circle"}
+            className={
+              row.kind === "failed"
+                ? "mt-0.5 size-4 shrink-0 text-destructive-text"
+                : "mt-1 size-2 shrink-0 fill-warning stroke-none"
+            }
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-medium break-words">{row.title}</h3>
+            {row.description ? (
+              <p className="text-xs break-words text-muted-foreground">
+                {row.description}
+              </p>
+            ) : null}
+            {row.details && row.details.length > 0 ? (
+              <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
+                {row.details.map((detail, index) => (
+                  <li key={`${index}/${detail}`}>{detail}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {row.actions?.slice(0, 2).map((action) => (
+              <Button
+                key={action.label}
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={() => {
+                  void Promise.resolve()
+                    .then(action.run)
+                    .catch((error: unknown) => {
+                      appToast.error("Could not complete the action", {
+                        description:
+                          error instanceof Error ? error.message : undefined,
+                      });
+                    });
+                }}
+              >
+                {action.label}
+              </Button>
             ))}
-          </ul>
-        ) : null}
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {row.actions?.slice(0, 2).map((action) => (
-          <Button
-            key={action.label}
-            variant="ghost"
-            size="sm"
-            type="button"
-            onClick={() => {
-              void Promise.resolve()
-                .then(action.run)
-                .catch((error: unknown) => {
-                  appToast.error("Could not complete the action", {
-                    description:
-                      error instanceof Error ? error.message : undefined,
-                  });
-                });
-            }}
-          >
-            {action.label}
-          </Button>
-        ))}
-        <Button variant="ghost" size="sm" type="button" onClick={row.open}>
-          Open
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          type="button"
-          disabled={pending.has(row.key)}
-          onClick={() => archive(row)}
-        >
-          Archive
-        </Button>
-      </div>
-    </li>
+            <Button variant="ghost" size="sm" type="button" onClick={row.open}>
+              Open
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              disabled={pending.has(row.key)}
+              onClick={() => archive(row)}
+            >
+              Archive
+            </Button>
+          </div>
+        </li>
       </ContextMenuTrigger>
       <ContextMenuContent aria-label={truncateMenuLabel(row.title)}>
         <ContextMenuItem onSelect={row.open}>
@@ -283,7 +283,13 @@ export default function NeedsYouPage() {
                 )
               ) : null}
               {NEEDS_YOU_SECTIONS.map(({ id, label }) => {
-                const items = visible.filter((row) => row.kind === id);
+                const items = visible
+                  .filter((row) => row.kind === id)
+                  .sort(
+                    (a, b) =>
+                      (b.since ?? 0) - (a.since ?? 0) ||
+                      a.key.localeCompare(b.key),
+                  );
 
                 if (items.length === 0) return null;
 

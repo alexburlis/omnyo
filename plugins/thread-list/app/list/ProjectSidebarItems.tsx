@@ -105,6 +105,7 @@ function ItemRow({
 
   const children = item.children ?? [];
   const canReorder = onReorder !== undefined;
+
   const hasMenuActions = Boolean(
     item.onRename || item.menuItems?.length || canReorder,
   );

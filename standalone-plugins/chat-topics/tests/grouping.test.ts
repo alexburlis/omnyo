@@ -446,7 +446,7 @@ const runningTurnActivity = [
   },
 ];
 
-it("puts running chats that ask the owner at the top of Needs you", () => {
+it("keeps all Needs you chats sorted newest to oldest without hoisting older asking chats", () => {
   const question = (id: string) => [{ id, kind: "question" as const, label: `Question ${id}` }];
 
   const tree = buildTree([
@@ -477,16 +477,16 @@ it("puts running chats that ask the owner at the top of Needs you", () => {
   assert.deepEqual(
     sections.map((section) => [section.key, section.entries.map(({ node }) => node.thread.id)]),
     [
-      ["need", ["asks-required", "asks-optional", "idle-need"]],
+      ["need", ["idle-need", "asks-required", "asks-optional"]],
       ["run", ["plain-run"]],
       ["pinned", ["pinned-asks"]],
     ],
   );
   assert.deepEqual(
-    ["asks-required", "asks-optional", "idle-need", "plain-run", "pinned-asks"].map(
+    ["idle-need", "asks-required", "asks-optional", "plain-run", "pinned-asks"].map(
       (id) => rootAttention(tree.nodes.get(id)!).asking,
     ),
-    [true, true, false, false, true],
+    [false, true, true, false, true],
   );
 });
 
@@ -526,4 +526,84 @@ it("keeps required and failed family state ahead of optional siblings", () => {
 
     assert.equal(tree.roots[0]?.state, label === "needs-you" ? "need" : "failed");
   }
+});
+
+it("sorts resumed older chats ahead of newer-created chats by latest activity across sections and projects", () => {
+  const tree = buildTree([
+    chat("run-newer-created", "working", {
+      projectId: "proj_b",
+      createdAt: 500,
+      latestAttentionAt: 500,
+    }),
+    chat("run-resumed-older", "working", {
+      projectId: "proj_a",
+      createdAt: 100,
+      latestAttentionAt: 100,
+      lastMessageAt: 900,
+    }),
+    chat("need-older-created-active", "needs-you", {
+      projectId: "proj_a",
+      createdAt: 200,
+      latestAttentionAt: 800,
+    }),
+    chat("need-newer-created", "needs-you", {
+      projectId: "proj_a",
+      createdAt: 400,
+      latestAttentionAt: 400,
+    }),
+    chat("open-resumed", "open", {
+      projectId: "proj_a",
+      createdAt: 50,
+      latestAttentionAt: 50,
+      lastMessageAt: 750,
+    }),
+    chat("open-fresh", "open", {
+      projectId: "proj_a",
+      createdAt: 300,
+      latestAttentionAt: 300,
+    }),
+    chat("child-resumed", "open", {
+      projectId: "proj_a",
+      parentThreadId: "open-resumed",
+      createdAt: 60,
+      latestAttentionAt: 60,
+      lastMessageAt: 950,
+    }),
+    chat("child-newer", "open", {
+      projectId: "proj_a",
+      parentThreadId: "open-resumed",
+      createdAt: 500,
+      latestAttentionAt: 500,
+    }),
+  ]);
+
+  const projects = groupProjects(tree);
+  assert.deepEqual(
+    projects.map((p) => p.projectId),
+    ["proj_a", "proj_b"],
+  );
+
+  const projASections = projects[0]?.sections ?? [];
+  assert.deepEqual(
+    projASections.map((s) => [s.key, s.entries.map((e) => e.node.thread.id)]),
+    [
+      ["need", ["need-older-created-active", "need-newer-created"]],
+      ["run", ["run-resumed-older"]],
+      ["read", ["open-resumed", "open-fresh"]],
+    ],
+  );
+
+  assert.deepEqual(
+    tree.nodes.get("open-resumed")?.children.map((c) => c.thread.id),
+    ["child-resumed", "child-newer"],
+  );
+
+  assert.deepEqual(
+    inboxSections(tree).map((s) => [s.id, s.roots.map((r) => r.thread.id)]),
+    [
+      ["run", ["run-resumed-older", "run-newer-created"]],
+      ["need", ["need-older-created-active", "need-newer-created"]],
+      ["idle", ["open-resumed", "open-fresh"]],
+    ],
+  );
 });

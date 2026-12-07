@@ -101,6 +101,8 @@ function entry(
 
 const QUESTION = { kind: "question", primary: "answer" };
 
+const PROBLEM = { kind: "problem", primary: "resume" };
+
 const RESULT_READY = { kind: "result", primary: "archive" };
 
 function snapshot(inbox: InboxEntry[]): InboxSnapshot {
@@ -381,6 +383,29 @@ describe("homeInboxSummary", () => {
         kind: "question",
         at: 2,
       },
+    ]);
+  });
+
+  it("sorts unsorted entries newest-to-oldest before keeping the top three", () => {
+    const summary = homeInboxSummary(
+      snapshot([
+        entry("Oldest", QUESTION, false, 1),
+        entry("Third", QUESTION, false, 3),
+        entry("Newest", QUESTION, false, 10),
+        entry("Second", QUESTION, false, 7),
+        entry("Fail Old", PROBLEM, false, 2),
+        entry("Fail New", PROBLEM, false, 9),
+      ]),
+    );
+
+    expect(summary.needsRows.map((row) => row.title)).toEqual([
+      "Newest",
+      "Second",
+      "Third",
+    ]);
+    expect(summary.failedRows.map((row) => row.title)).toEqual([
+      "Fail New",
+      "Fail Old",
     ]);
   });
 

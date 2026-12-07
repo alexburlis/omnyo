@@ -250,4 +250,79 @@ describe("Needs you", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.queryByText("A previous error")).toBeNull();
   });
+
+  it("sorts items within each section newest-to-oldest", async () => {
+    inbox.snapshot = {
+      revision: "rev_order",
+      generatedAt: Date.now(),
+      inbox: [
+        {
+          ...entry("thr_old", "Older inbox question", "needs-you"),
+          sortAt: 100,
+        },
+        {
+          ...entry("thr_new", "Newer inbox question", "needs-you"),
+          sortAt: 300,
+        },
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    const pluginItems: readonly ExperimentalNeedsYouItem[] = [
+      {
+        id: "plug_mid",
+        space: "tools",
+        kind: "waiting",
+        title: "Middle plugin item",
+        since: 200,
+        open: vi.fn(),
+        dismiss: async () => () => {},
+      },
+      {
+        id: "plug_newest",
+        space: "tools",
+        kind: "waiting",
+        title: "Newest plugin item",
+        since: 400,
+        open: vi.fn(),
+        dismiss: async () => () => {},
+      },
+    ];
+
+    setPluginSlotRegistrations(
+      "workdesk",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "actions", useItems: () => pluginItems }],
+      }),
+    );
+
+    renderPage();
+
+    const section = await screen.findByRole("region", {
+      name: "Agents waiting",
+    });
+
+    const titles = within(section)
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+
+    expect(titles).toEqual([
+      "Newest plugin item",
+      "Newer inbox question",
+      "Middle plugin item",
+      "Older inbox question",
+    ]);
+  });
 });

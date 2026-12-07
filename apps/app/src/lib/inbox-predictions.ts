@@ -39,7 +39,7 @@ type Order = (a: InboxEntry, b: InboxEntry) => number;
 const byThread: Order = (a, b) =>
   a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0;
 
-const bySortAt: Order = (a, b) => a.sortAt - b.sortAt;
+const bySortAt: Order = (a, b) => b.sortAt - a.sortAt;
 
 const LIST_ORDER: Readonly<Record<InboxList, Order>> = {
   inbox: (a, b) =>
@@ -51,9 +51,10 @@ const LIST_ORDER: Readonly<Record<InboxList, Order>> = {
       Number(b.waiting?.group !== "on-you") ||
     (a.waiting?.returnAt ?? Number.MAX_SAFE_INTEGER) -
       (b.waiting?.returnAt ?? Number.MAX_SAFE_INTEGER) ||
+    bySortAt(a, b) ||
     byThread(a, b),
-  running: bySortAt,
-  shelf: bySortAt,
+  running: (a, b) => bySortAt(a, b) || byThread(a, b),
+  shelf: (a, b) => bySortAt(a, b) || byThread(a, b),
 };
 
 function earliest(values: readonly (number | null)[]): number | null {
@@ -401,7 +402,11 @@ function fallbackInboxEntry(
   };
 }
 
-function runningEntry(entry: InboxEntry, label: string): InboxEntry {
+function runningEntry(
+  entry: InboxEntry,
+  label: string,
+  at: number,
+): InboxEntry {
   return {
     ...entry,
     state: "working",
@@ -412,6 +417,7 @@ function runningEntry(entry: InboxEntry, label: string): InboxEntry {
     card: null,
     waiting: null,
     running: { label, progress: null },
+    sortAt: Math.max(entry.sortAt, at),
     latch: "running",
   };
 }
@@ -423,6 +429,7 @@ export function startInboxTurn(
     label?: string;
     clearsFailure?: boolean;
     fallback?: InboxFallback;
+    at?: number;
   } = {},
 ): InboxSnapshot {
   const label = options.label ?? "Working";
@@ -447,7 +454,9 @@ export function startInboxTurn(
   )
     return snapshot;
 
-  return recountInbox(placed(snapshot, runningEntry(source, label)));
+  return recountInbox(
+    placed(snapshot, runningEntry(source, label, options.at ?? Date.now())),
+  );
 }
 
 export function queueInboxSend(

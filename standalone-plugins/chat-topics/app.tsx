@@ -64,6 +64,7 @@ import {
   rootAttention,
   rootsInProject,
   showsUnread,
+  threadActivityAt,
   hasFamilyActivity,
   type ChatNode,
   type ChatState,
@@ -414,12 +415,7 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : (
-            <RowAgeSlot
-              at={Math.max(thread.createdAt, thread.lastMessageAt ?? 0)}
-              verb="Last message"
-            />
-          )}
+          {isRenaming ? null : <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />

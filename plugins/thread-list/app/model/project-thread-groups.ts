@@ -115,12 +115,11 @@ function latestSortActivityAt(
   thread: SidebarThread,
   level: "root" | "child",
 ): number {
+  const base = Math.max(thread.latestAttentionAt, thread.lastMessageAt ?? 0);
+
   return level === "child"
-    ? Math.max(
-        thread.latestAttentionAt,
-        thread.experimental_statusChangedAt ?? 0,
-      )
-    : thread.latestAttentionAt;
+    ? Math.max(base, thread.experimental_statusChangedAt ?? 0)
+    : base;
 }
 
 export function isRunningThread(
@@ -143,10 +142,6 @@ export function compareStandardThreads(
 
   if (leftIsRunning !== rightIsRunning) {
     return leftIsRunning ? -1 : 1;
-  }
-
-  if (leftIsRunning) {
-    return compareByCreatedAtDescending(left, right);
   }
 
   const activityDelta =

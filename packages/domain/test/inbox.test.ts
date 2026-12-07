@@ -1118,7 +1118,7 @@ describe("inbox projection", () => {
     expect(projected.waiting?.returnAt).toBe(8000);
   });
 
-  it("orders questions first, then oldest first, and pins On you waits", () => {
+  it("orders questions first, then newest first, and pins On you waits", () => {
     const question = projectInboxFamily(
       family({
         rootId: "c",
@@ -1158,7 +1158,7 @@ describe("inbox projection", () => {
     const back = projectInboxFamily(family({ rootId: "e", waits: [wait()] }));
 
     const snapshot = buildInboxSnapshot({
-      entries: [newer, back, onYou, older, question],
+      entries: [older, back, onYou, newer, question],
       now: 1,
       revision: "r",
       lastMove: null,
@@ -1166,8 +1166,8 @@ describe("inbox projection", () => {
 
     expect(snapshot.inbox.map((item) => item.threadId)).toEqual([
       "c",
-      "a",
       "b",
+      "a",
     ]);
     expect(snapshot.waiting.map((item) => item.threadId)).toEqual(["d", "e"]);
     expect(snapshot.counts).toMatchObject({
@@ -1955,5 +1955,212 @@ it("keeps an automatic-wait family waiting with every unhandled result counted",
     card: null,
     pendingResults: 2,
     reason: { kind: "wait", text: "Google's final data" },
+  });
+});
+
+describe("newest-first inbox snapshot ordering", () => {
+  it("sorts running and shelf entries newest-to-oldest using lastActivityAt", () => {
+    const resumedOlder = projectInboxFamily(
+      family({
+        rootId: "resumed",
+        createdAt: 100,
+        lastActivityAt: 900,
+        chats: [chat({ threadId: "resumed", running: true, working: true })],
+      }),
+    );
+
+    const newerIdleStart = projectInboxFamily(
+      family({
+        rootId: "fresh",
+        createdAt: 500,
+        lastActivityAt: 500,
+        chats: [chat({ threadId: "fresh", running: true, working: true })],
+      }),
+    );
+
+    const shelfOld = projectInboxFamily(
+      family({
+        rootId: "shelf-old",
+        createdAt: 100,
+        lastActivityAt: 200,
+        shelvedAt: 150,
+      }),
+    );
+
+    const shelfNew = projectInboxFamily(
+      family({
+        rootId: "shelf-new",
+        createdAt: 50,
+        lastActivityAt: 800,
+        shelvedAt: 100,
+      }),
+    );
+
+    const snapshot = buildInboxSnapshot({
+      entries: [newerIdleStart, resumedOlder, shelfOld, shelfNew],
+      now: 1000,
+      revision: "r",
+      lastMove: null,
+    });
+
+    expect(snapshot.running.map((item) => item.threadId)).toEqual([
+      "resumed",
+      "fresh",
+    ]);
+    expect(snapshot.shelf.map((item) => item.threadId)).toEqual([
+      "shelf-new",
+      "shelf-old",
+    ]);
+  });
+
+  it("uses the latest receipt timestamp for multi-receipt cards and tie-breaks undated waits newest-first", () => {
+    const multiReceipt = projectInboxFamily(
+      family({
+        rootId: "multi",
+        createdAt: 100,
+        receipts: [
+          receipt("r1", 1, { createdAt: 200 }),
+          receipt("r2", 2, { createdAt: 950 }),
+        ],
+      }),
+    );
+
+    expect(multiReceipt.sortAt).toBe(950);
+    expect(multiReceipt.card?.since).toBe(950);
+
+    const singleNewerThanFirst = projectInboxFamily(
+      family({
+        rootId: "single",
+        createdAt: 500,
+        receipts: [receipt("r3", 1, { createdAt: 600 })],
+      }),
+    );
+
+    const waitOld = projectInboxFamily(
+      family({
+        rootId: "wait-old",
+        createdAt: 100,
+        lastActivityAt: 300,
+        waits: [wait({ kind: "event", deadline: null, nextCheckAt: null })],
+      }),
+    );
+
+    const waitNew = projectInboxFamily(
+      family({
+        rootId: "wait-new",
+        createdAt: 100,
+        lastActivityAt: 700,
+        waits: [wait({ kind: "event", deadline: null, nextCheckAt: null })],
+      }),
+    );
+
+    const snapshot = buildInboxSnapshot({
+      entries: [singleNewerThanFirst, multiReceipt, waitOld, waitNew],
+      now: 1000,
+      revision: "r",
+      lastMove: null,
+    });
+
+    expect(snapshot.inbox.map((item) => item.threadId)).toEqual([
+      "multi",
+      "single",
+    ]);
+    expect(snapshot.waiting.map((item) => item.threadId)).toEqual([
+      "wait-new",
+      "wait-old",
+    ]);
+  });
+
+  it("uses the latest member sortAt and orders runs and incident members newest-first", () => {
+    const oldRun = projectInboxFamily(
+      family({
+        rootId: "run-old",
+        automationId: "auto-1",
+        createdAt: 100,
+        receipts: [receipt("ra", 1, { createdAt: 100 })],
+      }),
+    );
+
+    const newRun = projectInboxFamily(
+      family({
+        rootId: "run-new",
+        automationId: "auto-1",
+        createdAt: 400,
+        receipts: [receipt("rb", 2, { createdAt: 500 })],
+      }),
+    );
+
+    const oldIncident = projectInboxFamily(
+      family({
+        rootId: "inc-old",
+        createdAt: 200,
+        chats: [
+          chat({
+            threadId: "inc-old",
+            failure: {
+              ...failure,
+              incident: { key: "k", label: "K", resetAt: 9000 },
+            },
+          }),
+        ],
+        receipts: [
+          receipt("ia", 1, {
+            threadId: "inc-old",
+            cause: "problem",
+            createdAt: 200,
+          }),
+        ],
+      }),
+    );
+
+    const newIncident = projectInboxFamily(
+      family({
+        rootId: "inc-new",
+        createdAt: 600,
+        chats: [
+          chat({
+            threadId: "inc-new",
+            failure: {
+              ...failure,
+              incident: { key: "k", label: "K", resetAt: 9000 },
+            },
+          }),
+        ],
+        receipts: [
+          receipt("ib", 2, {
+            threadId: "inc-new",
+            cause: "problem",
+            createdAt: 700,
+          }),
+        ],
+      }),
+    );
+
+    const snapshot = buildInboxSnapshot({
+      entries: [oldRun, newRun, oldIncident, newIncident],
+      now: 1000,
+      revision: "r",
+      lastMove: null,
+    });
+
+    expect(snapshot.inbox.map((item) => item.threadId)).toEqual([
+      "inc-new",
+      "run-new",
+    ]);
+    expect(snapshot.inbox[0]?.sortAt).toBe(700);
+    expect(snapshot.inbox[0]?.incident?.members.map((m) => m.threadId)).toEqual(
+      ["inc-new", "inc-old"],
+    );
+    expect(snapshot.inbox[1]?.sortAt).toBe(500);
+    expect(snapshot.inbox[1]?.card?.since).toBe(500);
+    expect(snapshot.inbox[1]?.runs?.map((r) => r.threadId)).toEqual([
+      "run-new",
+      "run-old",
+    ]);
+    expect(snapshot.inbox[1]?.card?.primary).toEqual({
+      kind: "archive-runs",
+      mode: "older",
+      threadIds: ["run-old"],
+    });
   });
 });

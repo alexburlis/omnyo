@@ -237,12 +237,17 @@ export function age(now: number, at: number): string {
   return `${Math.floor(minutes / (24 * 60))}d`;
 }
 
-export function runningRows<T extends { entry: { sortAt: number } }>(
+export function runningRows<T extends { entry: { sortAt: number; threadId?: string } }>(
   items: readonly T[],
   limit: number,
+  sortAtOf: (item: T) => number = (item) => item.entry.sortAt,
 ) {
   const rows = [...items]
-    .sort((left, right) => right.entry.sortAt - left.entry.sortAt)
+    .sort(
+      (left, right) =>
+        sortAtOf(right) - sortAtOf(left) ||
+        (left.entry.threadId ?? "").localeCompare(right.entry.threadId ?? ""),
+    )
     .slice(0, limit);
 
   return { rows, remaining: items.length - rows.length };

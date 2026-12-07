@@ -37,6 +37,14 @@ const EMPTY_PROJECT_RAIL_CATALOG: ProjectRailCatalog = {
   attentionRoots: [],
 };
 
+function railRootActivityAt(root: RailRoot): number {
+  return Math.max(
+    root.thread.createdAt,
+    root.thread.lastMessageAt ?? 0,
+    root.thread.latestAttentionAt,
+  );
+}
+
 export function selectProjectRailCatalog(
   catalog: SidebarBootstrapResponse | undefined,
 ): ProjectRailCatalog {
@@ -49,7 +57,18 @@ export function selectProjectRailCatalog(
   });
 
   const threads = projects.flatMap((project) => project.threads);
-  const roots = railRoots(threads);
+
+  const roots = railRoots(threads).sort(
+    (left, right) =>
+      railRootActivityAt(right) - railRootActivityAt(left) ||
+      right.thread.createdAt - left.thread.createdAt ||
+      (left.thread.id < right.thread.id
+        ? -1
+        : left.thread.id > right.thread.id
+          ? 1
+          : 0),
+  );
+
   const counts = railAttentionByRootProject(roots);
   const rootsByProject = new Map<string, RailRoot[]>();
 

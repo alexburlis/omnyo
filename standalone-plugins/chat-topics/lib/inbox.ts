@@ -895,7 +895,7 @@ function withShelf(snapshot: InboxSnapshot, threadId: string, shelved: boolean):
 
   if (!shelved || source === undefined) return { ...marked, shelf: rest };
   const entry = shelvedEntry(source);
-  const at = rest.findIndex((item) => item.sortAt > entry.sortAt);
+  const at = rest.findIndex((item) => item.sortAt < entry.sortAt);
 
   return {
     ...marked,

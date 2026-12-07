@@ -38,6 +38,7 @@ import {
   familyStopping,
   groupThreadOf,
   hasFamilyActivity,
+  threadActivityAt,
   type ChatNode,
   type ChatTree,
 } from "../lib/grouping.ts";
@@ -290,6 +291,29 @@ function keyOf(section: Section, threadId: string): string {
 
 function itemThreadId(item: Item): string {
   return item.family?.thread.id ?? item.entry.threadId;
+}
+
+function itemActivityAt(
+  item: Item,
+  byId: ReadonlyMap<string, PluginSidebarThread>,
+  tree: ChatTree,
+): number {
+  const id = itemThreadId(item);
+  const node = tree.nodes.get(id);
+  const thread = byId.get(id);
+
+  const latestCause =
+    item.entry.card?.causes.reduce((max, cause) => Math.max(max, cause.at), 0) ?? 0;
+
+  let best = Math.max(item.entry.sortAt, latestCause);
+
+  if (thread !== undefined) best = Math.max(best, threadActivityAt(thread));
+
+  if (node !== undefined) {
+    for (const member of node.family) best = Math.max(best, threadActivityAt(member));
+  }
+
+  return best;
 }
 
 function itemGroup(item: Item): InboxSectionKey | "on-you" {
@@ -588,10 +612,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
             </span>
             <RenameAlert edit={titleEdit} />
             {titleEdit.isEditing ? null : (
-              <RowAgeSlot
-                at={Math.max(thread.createdAt, thread.lastMessageAt ?? 0)}
-                verb="Last message"
-              />
+              <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />
             )}
             <ContinuationMark node={node} />
           </a>
@@ -930,8 +951,8 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
-                  at={card.since ?? thread.createdAt}
-                  verb={card.since === undefined ? "Started" : "Since"}
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
                 />
               )}
               {node === undefined ? null : <ContinuationMark node={node} />}
@@ -1154,8 +1175,8 @@ function FeedRow({
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
-                  at={Math.max(thread.createdAt, thread.lastMessageAt ?? 0)}
-                  verb="Last message"
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
                 />
               )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
@@ -1310,8 +1331,12 @@ function waitingLook(entry: InboxEntry, now: number): WaitingLook {
   };
 }
 
-/** Waiting rows in their titled lanes, soonest first within each lane. */
-function waitingOrder(rows: readonly Item[], now: number): Item[] {
+/** Waiting rows in their titled lanes, soonest first within each lane, newest activity on ties. */
+function waitingOrder(
+  rows: readonly Item[],
+  now: number,
+  activityAt: (item: Item) => number,
+): Item[] {
   const rank = (item: Item) => WAITING_LANES.indexOf(waitingLane(item.entry.waiting));
 
   const at = (item: Item) =>
@@ -1319,7 +1344,13 @@ function waitingOrder(rows: readonly Item[], now: number): Item[] {
       ? Number.MAX_SAFE_INTEGER
       : (waitingNextAt(item.entry.waiting, now) ?? Number.MAX_SAFE_INTEGER);
 
-  return [...rows].sort((a, b) => rank(a) - rank(b) || at(a) - at(b));
+  return [...rows].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      at(a) - at(b) ||
+      activityAt(b) - activityAt(a) ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
 }
 
 interface SectionHeadingProps {
@@ -1709,11 +1740,12 @@ export function InboxFeed({
         id: item.key,
         group: itemGroup(item),
         at:
-          (item.section === "shelf"
-            ? byId.get(itemThreadId(item))?.experimental_shelvedAt
-            : null) ?? item.entry.sortAt,
+          item.section === "shelf"
+            ? (byId.get(itemThreadId(item))?.experimental_shelvedAt ??
+              itemActivityAt(item, byId, tree))
+            : itemActivityAt(item, byId, tree),
       })),
-    [rootItems, byId],
+    [rootItems, byId, tree],
   );
 
   const nextStatusOrder =
@@ -1733,8 +1765,9 @@ export function InboxFeed({
       runningRows(
         rootItems.filter((item) => !item.nested && item.section === "running"),
         runningLimit,
+        (item) => itemActivityAt(item, byId, tree),
       ),
-    [rootItems, runningLimit],
+    [rootItems, runningLimit, byId, tree],
   );
 
   const items = useMemo(() => {
@@ -1768,7 +1801,7 @@ export function InboxFeed({
       for (const item of section === "shelf"
         ? inShelfOrder(rows, tree.shelf, itemThreadId)
         : section === "waiting"
-          ? waitingOrder(rows, now)
+          ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
           : section === "run"
             ? running.rows
             : rows) {
@@ -1789,6 +1822,7 @@ export function InboxFeed({
     running,
     sectionOrder,
     tree,
+    byId,
     expanded,
     now,
   ]);

@@ -155,15 +155,40 @@ describe("getSidebarThreadComparator", () => {
 
       expect(
         order(getSidebarThreadComparator(sort, "ascending"), entries),
-      ).toEqual(["active_old", "active_new", "idle_old", "idle_new"]);
+      ).toEqual(["active_new", "active_old", "idle_old", "idle_new"]);
 
       for (const direction of ["default", "descending"] as const) {
         expect(
           order(getSidebarThreadComparator(sort, direction), entries),
-        ).toEqual(["active_new", "active_old", "idle_new", "idle_old"]);
+        ).toEqual(["active_old", "active_new", "idle_new", "idle_old"]);
       }
     },
   );
+
+  it("orders active threads by latest message or attention activity before creation time", () => {
+    const entries = [
+      thread({
+        id: "new_quiet_active",
+        status: "active",
+        runtimeStatus: "active",
+        createdAt: 500,
+        latestAttentionAt: 500,
+        lastMessageAt: 550,
+      }),
+      thread({
+        id: "old_resumed_active",
+        status: "active",
+        runtimeStatus: "active",
+        createdAt: 100,
+        latestAttentionAt: 100,
+        lastMessageAt: 900,
+      }),
+    ];
+
+    expect(
+      order(getSidebarThreadComparator("updated", "default"), entries),
+    ).toEqual(["old_resumed_active", "new_quiet_active"]);
+  });
 
   it("reverses created dates", () => {
     expect(

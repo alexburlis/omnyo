@@ -258,8 +258,8 @@ describe("buildProjectThreadGroups", () => {
       {
         id: "parent",
         children: [
-          "active-newer",
           "active-older",
+          "active-newer",
           "attention",
           "idle-a",
           "idle-b",
@@ -282,6 +282,50 @@ describe("buildProjectThreadGroups", () => {
         }),
       ),
     ).toBeGreaterThan(0);
+  });
+
+  it("orders active and idle roots newest-first using lastMessageAt as well as attention", () => {
+    const roots = buildProjectThreadGroups([
+      createThread({
+        id: "idle-older-msg",
+        createdAt: 400,
+        latestAttentionAt: 400,
+        lastMessageAt: 450,
+      }),
+      createThread({
+        id: "idle-newer-msg",
+        createdAt: 100,
+        latestAttentionAt: 100,
+        lastMessageAt: 900,
+      }),
+      createThread({
+        id: "active-newer-created-older-msg",
+        status: "active",
+        runtimeStatus: "active",
+        createdAt: 500,
+        latestAttentionAt: 500,
+        lastMessageAt: 550,
+      }),
+      createThread({
+        id: "active-older-created-newer-msg",
+        status: "active",
+        runtimeStatus: "active",
+        createdAt: 50,
+        latestAttentionAt: 50,
+        lastMessageAt: 1200,
+      }),
+    ]);
+
+    expect(
+      roots.map((item) =>
+        item.kind === "thread" ? item.node.thread.id : null,
+      ),
+    ).toEqual([
+      "active-older-created-newer-msg",
+      "active-newer-created-older-msg",
+      "idle-newer-msg",
+      "idle-older-msg",
+    ]);
   });
 
   it("nests threads recursively from parentThreadId regardless of thread type", () => {
@@ -612,8 +656,8 @@ describe("buildProjectThreadGroups", () => {
       {
         id: "root",
         children: [
-          "active-newer-created",
           "active-older-created",
+          "active-newer-created",
           "idle-newer-attention",
           "idle-older-attention",
         ],
@@ -659,7 +703,7 @@ describe("buildProjectThreadGroups", () => {
         {
           id: "root",
           children: running
-            ? ["new-chat", "busy-older", "idle-recent"]
+            ? ["busy-older", "new-chat", "idle-recent"]
             : ["busy-older", "idle-recent", "new-chat"],
         },
       ]);

@@ -30,6 +30,7 @@ import {
   groupThreadOf,
   inboxRoots,
   rootAttention,
+  threadActivityAt,
   type ChatNode,
 } from "../lib/grouping.ts";
 import { DOT_OF_STATE, StateDot } from "./state-dot.tsx";
@@ -425,7 +426,11 @@ export function LiveCapsule({
                   </div>
                 )}
                 {[...groups]
-                  .sort((a, b) => b[1].length - a[1].length)
+                  .sort(
+                    (a, b) =>
+                      threadActivityAt(b[1][0].thread) - threadActivityAt(a[1][0].thread) ||
+                      a[0].localeCompare(b[0]),
+                  )
                   .map(([projectId, list]) => (
                     <div key={projectId} className="ctl-group">
                       <div className="flex items-center gap-1.5 mt-0.5 mx-1 mb-[3px] text-[11px] font-bold text-[color-mix(in_oklab,white_66%,transparent)]">
@@ -530,7 +535,7 @@ function LiveRow({ node, thread, phaseCard, now, need, onOpen }: LiveRowProps) {
           </span>
         )}
         <span className="text-[11px] tabular-nums text-[color-mix(in_oklab,white_55%,transparent)]">
-          {age(now, node.attentionAt)}
+          {age(now, threadActivityAt(node.thread))}
         </span>
       </a>
     </ResourceContextMenu>

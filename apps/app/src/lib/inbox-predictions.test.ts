@@ -534,3 +534,75 @@ it("keeps an existing run when its follow-up waits to send", () => {
     before,
   );
 });
+
+describe("newest-first prediction ordering", () => {
+  it("orders inbox, running, and shelf newest-to-oldest and bumps resumed running chats to the top", () => {
+    const olderInbox = entry("thr_old_inbox", { sortAt: 10 });
+    const newerInbox = entry("thr_new_inbox", { sortAt: 50 });
+
+    const withNewer = withInboxEntry(
+      snapshot({ inbox: [olderInbox] }),
+      "thr_new_inbox",
+      newerInbox,
+    );
+
+    expect(ids(withNewer.inbox)).toEqual(["thr_new_inbox", "thr_old_inbox"]);
+
+    const olderRunning = entry("thr_old_run", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      sortAt: 100,
+    });
+
+    const newerRunning = entry("thr_new_run", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      sortAt: 200,
+    });
+
+    const resumed = startInboxTurn(
+      snapshot({
+        inbox: [olderInbox],
+        running: [newerRunning, olderRunning],
+      }),
+      "thr_old_inbox",
+      { at: 500 },
+    );
+
+    expect(ids(resumed.running)).toEqual([
+      "thr_old_inbox",
+      "thr_new_run",
+      "thr_old_run",
+    ]);
+
+    const midResumed = startInboxTurn(
+      snapshot({
+        inbox: [entry("thr_mid_inbox", { sortAt: 20 })],
+        running: [newerRunning, olderRunning],
+      }),
+      "thr_mid_inbox",
+      { at: 150 },
+    );
+
+    expect(ids(midResumed.running)).toEqual([
+      "thr_new_run",
+      "thr_mid_inbox",
+      "thr_old_run",
+    ]);
+
+    const shelved = shelveInboxThread(
+      snapshot({
+        inbox: [entry("thr_shelf_new", { sortAt: 300 })],
+        shelf: [entry("thr_shelf_old", { shelved: true, sortAt: 100 })],
+      }),
+      "thr_shelf_new",
+      true,
+    );
+
+    expect(ids(shelved.shelf)).toEqual(["thr_shelf_new", "thr_shelf_old"]);
+  });
+});

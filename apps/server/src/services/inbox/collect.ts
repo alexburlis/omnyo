@@ -617,6 +617,18 @@ export function collectInboxEntries(
       projectId: root.projectId,
       title: root.title ?? root.titleFallback ?? "Untitled chat",
       createdAt: root.createdAt,
+      lastActivityAt: Math.max(
+        root.createdAt,
+        root.lastMessageAt ?? 0,
+        root.latestAttentionAt,
+        ...members.map((member) =>
+          Math.max(
+            member.createdAt,
+            member.lastMessageAt ?? 0,
+            member.latestAttentionAt,
+          ),
+        ),
+      ),
       archivedAt: root.archivedAt,
       shelvedAt: root.shelvedAt,
       automationId: automationIds.get(root.id) ?? null,
