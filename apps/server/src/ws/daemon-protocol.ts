@@ -1,4 +1,5 @@
 import { onHostReconnected } from "../services/inbox/waits.js";
+import { recoverHostReconnectThreads } from "../services/threads/auto-recovery.js";
 import { isDirectAccessHeld } from "../services/machines/direct-access-state.js";
 import { reportEnvironmentHookProgress } from "../services/environments/environment-hooks.js";
 import { syncDesktopBrowserTabs } from "../services/desktop-browsers.js";
@@ -164,6 +165,12 @@ export function onDaemonSocketOpen(
         deps.logger.warn(
           { err: error, hostId: args.hostId },
           "Inbox host reconnect wake failed",
+        );
+      });
+      void recoverHostReconnectThreads(deps, args.hostId).catch((error) => {
+        deps.logger.warn(
+          { err: error, hostId: args.hostId },
+          "Automatic host reconnect recovery failed",
         );
       });
 

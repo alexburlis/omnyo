@@ -431,8 +431,18 @@ export function ThreadInboxReason({
 
   const resources = useRawThreadMentionResources(sourceIds);
 
+  const isSelfThreadFailure =
+    entry !== undefined &&
+    entry.threadId === threadId &&
+    ((entry.reason.kind === "failure" && entry.reason.threadId === threadId) ||
+      (entry.incident !== null &&
+        entry.incident.members.every(
+          (member) => member.threadId === threadId,
+        )));
+
   const showReason =
     entry !== undefined &&
+    !isSelfThreadFailure &&
     (entry.state === "needs-you" || entry.state === "waiting") &&
     !(
       entry.reason.kind === "decision" &&

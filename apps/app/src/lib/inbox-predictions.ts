@@ -358,7 +358,7 @@ function canStartTurn(entry: InboxEntry, clearsFailure: boolean): boolean {
       entry.waiting === null ||
       (!entry.waiting.checking &&
         entry.waiting.questionId === null &&
-        entry.waiting.retry === null)
+        (clearsFailure || entry.waiting.retry === null))
     );
 
   const card = entry.card;
@@ -457,6 +457,27 @@ export function startInboxTurn(
   return recountInbox(
     placed(snapshot, runningEntry(source, label, options.at ?? Date.now())),
   );
+}
+
+/**
+ * Transitions multiple failed/retrying threads to running in a single inbox snapshot update.
+ */
+export function startInboxTurns(
+  snapshot: InboxSnapshot,
+  threadIds: readonly string[],
+  options: {
+    label?: string;
+    clearsFailure?: boolean;
+    at?: number;
+  } = {},
+): InboxSnapshot {
+  let next = snapshot;
+
+  for (const threadId of threadIds) {
+    next = startInboxTurn(next, threadId, options);
+  }
+
+  return next;
 }
 
 export function queueInboxSend(

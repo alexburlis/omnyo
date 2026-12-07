@@ -1,14 +1,29 @@
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  onConnected: vi.fn(() => () => undefined),
+  onResumed: vi.fn(() => () => undefined),
+  probeExists: vi.fn(async () => false),
+}));
+
 vi.mock("../ws", () => ({
   wsManager: {
-    onConnected: () => () => undefined,
-    onResumed: () => () => undefined,
+    onConnected: mocks.onConnected,
+    onResumed: mocks.onResumed,
   },
 }));
 
-import { buildOutboxMessageInput } from "./send-outbox";
+vi.mock("./send-outbox-database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./send-outbox-database")>()),
+  indexedDbSendOutboxProbe: {
+    exists: mocks.probeExists,
+    countEntries: vi.fn(async () => 0),
+  },
+}));
+
+import type { QueryClient } from "@tanstack/react-query";
+import { buildOutboxMessageInput, startSendOutbox } from "./send-outbox";
 
 describe("buildOutboxMessageInput", () => {
   it("stages the bytes of uploaded files under a token and leaves files without bytes on their path", async () => {
@@ -67,5 +82,15 @@ describe("buildOutboxMessageInput", () => {
         },
       ],
     });
+  });
+});
+
+describe("startSendOutbox", () => {
+  it("registers wsManager reconnect wake listeners even when offline at boot", async () => {
+    mocks.probeExists.mockResolvedValue(false);
+    await startSendOutbox({} as QueryClient);
+
+    expect(mocks.onConnected).toHaveBeenCalledTimes(1);
+    expect(mocks.onResumed).toHaveBeenCalledTimes(1);
   });
 });

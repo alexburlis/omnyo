@@ -31,6 +31,7 @@ import {
   getLatestSessionForHost,
   getLatestThreadInterruptedReason,
   getLastStoredTurnRequestEvent,
+  getQueuedThreadContinuation,
   getThread,
   hasThreadUpdateBackgroundWork,
   listOpenThreadUpdateWorkRows,
@@ -134,6 +135,8 @@ import { throwThreadNotWritable } from "../lib/lifecycle-api-errors.js";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
 import { queueChildThreadTurnNotificationBestEffort } from "./child-thread-notifications.js";
 import { isParentNotifiableChildThread } from "./thread-parent.js";
+import { retryChain, wasFailedTurnInputAccepted } from "./turn-failed.js";
+import { recordRetryDecision } from "../inbox/engine.js";
 import {
   clearThreadProvisionSchedule,
   getThreadProvisionContext,
@@ -2675,22 +2678,52 @@ function interruptActiveThreads(
 
       const eventArgs: ThreadEventAppendArgs[] = [];
 
+      const recoveryCandidates: Array<{
+        threadId: string;
+        failureMessage: string | null;
+        requestId:
+          | ReturnType<typeof parseStoredTurnRequestEvent>["requestId"]
+          | undefined;
+        canAutoContinue: boolean;
+      }> = [];
+
       for (const thread of args.threads) {
+        const currentThread = getThread(tx, thread.threadId);
         const state = stateByThreadId.get(thread.threadId);
         const activeTurnId = state?.activeTurnId ?? null;
         const providerThreadId = state?.latestProviderThreadId ?? null;
 
-        const continuationQueued =
-          args.continueMissingTurns === true &&
-          activeTurnId !== null &&
-          providerThreadId !== null &&
-          queueMissingTurnContinuationInTransaction(
-            { ...deps, db: tx },
-            thread.threadId,
-          );
-
         const failureMessage =
           threadCommandFailureMessageForInterruption(effectiveReason);
+
+        let requestId:
+          | ReturnType<typeof parseStoredTurnRequestEvent>["requestId"]
+          | undefined;
+
+        const lastRequestRow = getLastStoredTurnRequestEvent(
+          tx,
+          thread.threadId,
+        );
+
+        if (lastRequestRow !== null) {
+          try {
+            requestId = parseStoredTurnRequestEvent(lastRequestRow).requestId;
+          } catch {
+            requestId = undefined;
+          }
+        }
+
+        const canAutoContinue =
+          args.continueMissingTurns === true &&
+          (currentThread?.status === "active" ||
+            currentThread?.status === "starting");
+
+        recoveryCandidates.push({
+          threadId: thread.threadId,
+          failureMessage,
+          requestId,
+          canAutoContinue,
+        });
 
         if (activeTurnId !== null) {
           eventArgs.push({
@@ -2733,7 +2766,7 @@ function interruptActiveThreads(
           },
         });
         results.push({
-          continuationQueued,
+          continuationQueued: false,
           failureEventAppended: failureMessage !== null,
           threadId: thread.threadId,
           interruptedTurnId: activeTurnId,
@@ -2742,21 +2775,46 @@ function interruptActiveThreads(
 
       appendThreadEventsInTransaction(tx, eventArgs);
 
-      for (const thread of args.threads) {
+      for (const candidate of recoveryCandidates) {
         if (
           effectiveReason === "host-removed" &&
-          getThread(tx, thread.threadId)?.status === "active"
+          getThread(tx, candidate.threadId)?.status === "active"
         ) {
           applyLoggedThreadLifecycleEventInTransaction(
             { db: tx, hub: shelfChanges, logger: deps.logger },
-            { event: { type: "stop.requested" }, threadId: thread.threadId },
+            { event: { type: "stop.requested" }, threadId: candidate.threadId },
           );
         }
 
         applyLoggedThreadLifecycleEventInTransaction(
           { db: tx, hub: shelfChanges, logger: deps.logger },
-          { event: lifecycleEvent, threadId: thread.threadId },
+          { event: lifecycleEvent, threadId: candidate.threadId },
+          candidate.failureMessage === null
+            ? undefined
+            : {
+                outcome: "failed",
+                reason: candidate.failureMessage,
+                summary: null,
+                ...(candidate.requestId === undefined
+                  ? {}
+                  : { requestId: candidate.requestId }),
+              },
         );
+
+        if (candidate.canAutoContinue) {
+          const queued = queueMissingTurnContinuationInTransaction(
+            { ...deps, db: tx },
+            candidate.threadId,
+          );
+
+          if (queued) {
+            const target = results.find(
+              (entry) => entry.threadId === candidate.threadId,
+            );
+
+            if (target !== undefined) target.continuationQueued = true;
+          }
+        }
       }
     },
     { behavior: "immediate" },
@@ -2827,13 +2885,15 @@ function interruptActiveThreads(
   return { threads: results };
 }
 
-const AUTOMATIC_CONTINUATION_RESTART_WINDOW_MS = 30 * 60_000;
+const AUTOMATIC_CONTINUATION_RESTART_WINDOW_MS = 10 * 60_000;
 
-function hasRecentDaemonRestartInterruption(
+const MAX_AUTOMATIC_RESTART_RECOVERIES_IN_WINDOW = 3;
+
+function hasExceededDaemonRestartRetryBudget(
   db: DbTransaction,
   threadId: string,
 ): boolean {
-  const row = db
+  const rows = db
     .select({ id: events.id })
     .from(events)
     .where(
@@ -2847,10 +2907,10 @@ function hasRecentDaemonRestartInterruption(
         sql`json_extract(${events.data}, '$.reason') = 'host-daemon-restarted'`,
       ),
     )
-    .limit(1)
-    .get();
+    .limit(MAX_AUTOMATIC_RESTART_RECOVERIES_IN_WINDOW + 1)
+    .all();
 
-  return row !== undefined;
+  return rows.length > MAX_AUTOMATIC_RESTART_RECOVERIES_IN_WINDOW;
 }
 
 type ContinuationTransactionDeps = Omit<
@@ -2869,7 +2929,7 @@ function queueMissingTurnContinuationInTransaction(
   if (
     thread === null ||
     thread === undefined ||
-    thread.status !== "active" ||
+    thread.status !== "error" ||
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
     thread.visibility !== "visible" ||
@@ -2878,18 +2938,27 @@ function queueMissingTurnContinuationInTransaction(
     isThreadContinuationInFlight(threadId) ||
     isThreadQueueAutoSendPaused(deps.db, threadId) ||
     deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(threadId) ||
-    listQueuedThreadMessages(deps.db, threadId).length > 0 ||
-    hasRecentDaemonRestartInterruption(deps.db, threadId)
+    getQueuedThreadContinuation(deps.db, threadId) !== null ||
+    hasExceededDaemonRestartRetryBudget(deps.db, threadId)
   )
     return false;
 
-  return (
-    createInterruptedTurnContinuationInTransaction(
-      deps,
-      threadId,
-      "Please continue.",
-    ) !== null
+  const createdId = createInterruptedTurnContinuationInTransaction(
+    deps,
+    threadId,
+    "Please continue.",
+    { asRetry: true, replayUnacceptedInput: true },
   );
+
+  if (createdId === null) return false;
+
+  recordRetryDecision(deps.db, {
+    threadId,
+    retryQueuedMessageId: createdId,
+    now: Date.now(),
+  });
+
+  return true;
 }
 
 const APP_UPDATE_CONTINUATION_TEXT =
@@ -2972,18 +3041,63 @@ function createInterruptedTurnContinuationInTransaction(
   deps: ContinuationTransactionDeps,
   threadId: string,
   text: string,
+  options?: { asRetry?: boolean; replayUnacceptedInput?: boolean },
 ): string | null {
   const request = getLastStoredTurnRequestEvent(deps.db, threadId);
 
-  if (request === null) return null;
-  let execution: ReturnType<typeof parseStoredTurnRequestEvent>["execution"];
+  if (request === null) {
+    if (!options?.replayUnacceptedInput) return null;
+
+    const startup = readThreadProvisionContext(deps.db, threadId);
+
+    if (
+      startup === null ||
+      startup.request.seedWithoutRun ||
+      startup.request.execution === null ||
+      startup.request.input.length === 0
+    ) {
+      return null;
+    }
+
+    const permissionMode = permissionModeSchema.safeParse(
+      startup.request.execution.permissionMode,
+    ).data;
+
+    if (permissionMode === undefined) return null;
+
+    return createQueuedThreadMessageInTransaction(deps.db, {
+      threadId,
+      position: "first",
+      content: startup.request.input.map((block) => ({
+        ...block,
+        visibility: "agent-only" as const,
+      })),
+      model: startup.request.execution.model,
+      reasoningLevel: startup.request.execution.reasoningLevel,
+      permissionMode,
+      serviceTier: startup.request.execution.serviceTier,
+      waitingOn: null,
+      sendAt: null,
+      payload: options.asRetry
+        ? {
+            kind: "retry",
+            retryOfTurnRequestId: startup.request.clientRequestId,
+            attempt: 2,
+            reason: "Host connection interrupted",
+          }
+        : { kind: "continuation" },
+      systemNotice: null,
+      deliveryMode: "queue",
+    }).id;
+  }
+
+  let interruptedRequest: ReturnType<typeof parseStoredTurnRequestEvent>;
 
   try {
-    const interruptedRequest = parseStoredTurnRequestEvent(request);
+    interruptedRequest = parseStoredTurnRequestEvent(request);
 
     if (isStandaloneBuiltinCompactCommand(interruptedRequest.input))
       return null;
-    execution = interruptedRequest.execution;
   } catch {
     deps.logger.warn(
       { threadId },
@@ -2993,29 +3107,59 @@ function createInterruptedTurnContinuationInTransaction(
     return null;
   }
 
+  const execution = interruptedRequest.execution;
+
   const permissionMode = permissionModeSchema.safeParse(
     execution.permissionMode,
   ).data;
 
   if (permissionMode === undefined) return null;
 
+  const shouldReplayInput =
+    options?.replayUnacceptedInput === true &&
+    !wasFailedTurnInputAccepted(deps.db, {
+      threadId,
+      failed: {
+        request: interruptedRequest,
+        requestSequence: request.sequence,
+      },
+    }) &&
+    interruptedRequest.input.length > 0;
+
+  const content = shouldReplayInput
+    ? interruptedRequest.input.map((block) => ({
+        ...block,
+        visibility: "agent-only" as const,
+      }))
+    : [
+        {
+          type: "text" as const,
+          text,
+          mentions: [],
+          visibility: "agent-only" as const,
+        },
+      ];
+
+  const chain = retryChain(interruptedRequest);
+
   const created = createQueuedThreadMessageInTransaction(deps.db, {
     threadId,
-    content: [
-      {
-        type: "text",
-        text,
-        mentions: [],
-        visibility: "agent-only",
-      },
-    ],
+    ...(options?.asRetry ? { position: "first" as const } : {}),
+    content,
     model: execution.model,
     reasoningLevel: execution.reasoningLevel,
     permissionMode,
     serviceTier: execution.serviceTier,
     waitingOn: null,
     sendAt: null,
-    payload: { kind: "continuation" },
+    payload: options?.asRetry
+      ? {
+          kind: "retry",
+          retryOfTurnRequestId: chain.originalRequestId,
+          attempt: chain.attemptNumber + 1,
+          reason: "Host connection interrupted",
+        }
+      : { kind: "continuation" },
     systemNotice: null,
     deliveryMode: "queue",
   });

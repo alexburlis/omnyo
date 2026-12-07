@@ -11,6 +11,7 @@ import {
   scheduleInboxSend,
   shelveInboxThread,
   startInboxTurn,
+  startInboxTurns,
   queueInboxSend,
   stopInboxTurn,
   withInboxEntry,
@@ -604,5 +605,50 @@ describe("newest-first prediction ordering", () => {
     );
 
     expect(ids(shelved.shelf)).toEqual(["thr_shelf_new", "thr_shelf_old"]);
+  });
+
+  it("moves multiple waiting or failed entries to running in one batch via startInboxTurns", () => {
+    const failedInbox = entry("thr_failed", {
+      state: "failed",
+      card: card({ kind: "problem" }),
+    });
+
+    const retryingWaiting = entry("thr_waiting_retry", {
+      view: "waiting",
+      state: "waiting",
+      card: null,
+      waiting: {
+        group: "comes-back",
+        kind: "retry",
+        reason: "Rate limited",
+        waitId: "wait_1",
+        returnAt: 500,
+        checkAt: null,
+        checkCount: 0,
+        checking: false,
+        guaranteed: true,
+        behind: null,
+        retry: {
+          at: 500,
+          attempt: 2,
+          maxAttempts: 3,
+        },
+        questionId: null,
+      },
+    });
+
+    const base = snapshot({
+      inbox: [failedInbox],
+      waiting: [retryingWaiting],
+    });
+
+    const next = startInboxTurns(base, ["thr_failed", "thr_waiting_retry"], {
+      clearsFailure: true,
+      at: 1000,
+    });
+
+    expect(next.inbox).toEqual([]);
+    expect(next.waiting).toEqual([]);
+    expect(ids(next.running)).toEqual(["thr_failed", "thr_waiting_retry"]);
   });
 });

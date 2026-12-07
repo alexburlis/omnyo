@@ -3353,7 +3353,7 @@ export function getLatestStoredRateLimitsEvent(
 }
 
 function listStoredTurnClientRequestRows(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: {
     afterSequence: number;
     beforeSequence?: number;
@@ -3391,7 +3391,7 @@ function listStoredTurnClientRequestRows(
 }
 
 export function listStoredTurnInputAcceptedRowsByClientRequestIds(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: ListStoredTurnInputAcceptedRowsByClientRequestIdsArgs,
 ): StoredEventRow[] {
   return listStoredTurnClientRequestRows(db, {
@@ -3402,7 +3402,7 @@ export function listStoredTurnInputAcceptedRowsByClientRequestIds(
 }
 
 export function listStoredTurnRejectedRowsByClientRequestIds(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: ListStoredTurnRejectedRowsByClientRequestIdsArgs,
 ): StoredEventRow[] {
   return listStoredTurnClientRequestRows(db, {

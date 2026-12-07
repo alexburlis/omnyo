@@ -28,6 +28,8 @@ import {
 const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   callRpc: vi.fn(),
+  continueThread: vi.fn(),
+  continueAll: vi.fn(),
   setScope: vi.fn(),
   setOpen: vi.fn(),
   openThread: vi.fn(),
@@ -38,6 +40,10 @@ vi.mock("@/lib/sdk", () => ({
   sdk: {
     experimental_inbox: { snapshot: mocks.snapshot },
     plugins: { callRpc: mocks.callRpc },
+    threads: {
+      experimental_continue: mocks.continueThread,
+      experimental_continueAll: mocks.continueAll,
+    },
   },
 }));
 
@@ -157,6 +163,13 @@ beforeEach(() => {
   mocks.snapshot.mockReset();
   mocks.snapshot.mockResolvedValue(snapshot([]));
   mocks.callRpc.mockResolvedValue({ account: null });
+  mocks.continueThread.mockResolvedValue({
+    threadId: "Usage limit",
+    outcome: "sent",
+    queuedMessageId: null,
+    message: null,
+  });
+  mocks.continueAll.mockResolvedValue({ results: [] });
   setCatalogThreads([]);
 });
 
@@ -623,5 +636,28 @@ describe("HomeStatusCards", () => {
     expect(
       await screen.findByRole("button", { name: "Open Inbox" }),
     ).toBeTruthy();
+  });
+
+  it("retries individual failed rows and all failed chats from the home panel", async () => {
+    mocks.snapshot.mockResolvedValue(
+      snapshot([entry("Usage limit", { kind: "problem", primary: "archive" })]),
+    );
+
+    renderWithClient(<HomeStatusCards />);
+
+    const retryOne = await screen.findByRole("button", {
+      name: "Continue Usage limit",
+    });
+
+    fireEvent.click(retryOne);
+    await waitFor(() =>
+      expect(mocks.continueThread).toHaveBeenCalledWith({
+        threadId: "Usage limit",
+        now: true,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry all" }));
+    await waitFor(() => expect(mocks.continueAll).toHaveBeenCalledTimes(1));
   });
 });

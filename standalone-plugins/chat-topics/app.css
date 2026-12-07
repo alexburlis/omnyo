@@ -115,14 +115,29 @@
   width: 24px;
   pointer-events: none;
 }
+.ct-rail[data-action="true"] > .ct-rail-end {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: auto;
+}
 :is(.ct-row, .ctf-row-main, .ctf-kid-row):has([data-ct-trailing]) > .ct-rail {
   padding-inline-end: 24px;
+}
+:is(.ct-row, .ctf-row-main, .ctf-kid-row):has([data-ct-trailing]) > .ct-rail[data-action="true"] {
+  padding-inline-end: 50px;
 }
 .ct-rail-end > .cg-row-menu {
   position: absolute;
   inset: 0;
   margin: auto;
   pointer-events: none;
+}
+.ct-rail[data-action="true"] > .ct-rail-end > .cg-row-menu {
+  position: static;
+  inset: auto;
+  margin: 0;
 }
 .ct-age-slot {
   display: none;
@@ -198,15 +213,28 @@
       :hover,
       :has(:focus-visible),
       :has(.cg-row-menu[data-state="open"])
+    ):has(> .ct-rail[data-action="true"])
+    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
+  :is(
+      .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
+      .ctf-kid-row[data-menu-open="true"]
+    ):has(> .ct-rail[data-action="true"])
+    :is(.ctf-title, .ctf-kid-title) {
+    --ct-cover: calc(var(--ct-age-inset, 0px) + 56px);
+  }
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
+      :hover,
+      :has(:focus-visible),
+      :has(.cg-row-menu[data-state="open"])
     )
     .ct-rail-end
-    > .cg-row-menu,
+    > :is(.cg-row-menu, .ct-retry-button),
   :is(
       .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
       .ctf-kid-row[data-menu-open="true"]
     )
     .ct-rail-end
-    > .cg-row-menu {
+    > :is(.cg-row-menu, .ct-retry-button) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -224,9 +252,13 @@
     width: 48px;
     pointer-events: auto;
   }
-  .ct-rail-end > .cg-row-menu {
+  .ct-rail[data-action="true"] > .ct-rail-end {
+    width: auto;
+  }
+  .ct-rail-end > :is(.cg-row-menu, .ct-retry-button) {
     position: static;
     margin: 0;
+    opacity: 1;
     pointer-events: auto;
   }
 }
@@ -296,9 +328,38 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
+.ct-section-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.ct-section-action {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+}
+.ct-section-action:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--accent);
+}
+.ct-section-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .ct-project-button,
 .ct-section {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -890,7 +951,8 @@
     transform: rotate(360deg);
   }
 }
-.cg-row-menu {
+.cg-row-menu,
+.ct-retry-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -901,6 +963,10 @@
   opacity: 0;
   color: var(--muted-foreground);
   cursor: pointer;
+}
+.ct-retry-button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .ct-more {
   height: 24px;
@@ -1958,6 +2024,8 @@
 .ct-kids:focus-visible,
 .ct-row-link:focus-visible,
 .cg-row-menu:focus-visible,
+.ct-retry-button:focus-visible,
+.ct-section-action:focus-visible,
 .ct-more:focus-visible,
 .ct-task-toggle:focus-visible,
 .ct-tags-button:focus-visible,
@@ -2359,6 +2427,7 @@
 }
 .ct-project-new:hover,
 .cg-row-menu:hover,
+.ct-retry-button:hover:not(:disabled),
 .ct-tags-button:hover:not(:disabled) {
   color: var(--foreground);
   background: var(--muted);

@@ -650,4 +650,70 @@ describe("ThreadInboxReason", () => {
     show(entry({ state: "working" }));
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it("hides duplicate self-thread failures while keeping child failures visible", () => {
+    const view = show(
+      entry({
+        state: "failed",
+        reason: { kind: "failure", text: "Model overloaded", threadId: "root" },
+        card: {
+          kind: "problem",
+          causes: [],
+          primary: {
+            kind: "problem-chooser",
+            targetThreadId: "root",
+            retryAllowed: true,
+          },
+          actions: [],
+          questionIds: [],
+          questionMode: null,
+          questionFrom: null,
+          snoozedQuestionUntil: null,
+          stillOnYou: null,
+          notAssessed: null,
+          failure: {
+            threadId: "root",
+            reason: "Model overloaded",
+            queuedCount: 0,
+            scheduledCount: 0,
+          },
+          since: 0,
+        },
+      }),
+      "root",
+    );
+
+    expect(screen.queryByRole("status")).toBeNull();
+    view.unmount();
+
+    const incidentView = show(
+      entry({
+        state: "failed",
+        reason: { kind: "ask", text: "Check failure", threadId: "root" },
+        incident: {
+          key: "inc_1",
+          label: "Failed",
+          resetAt: null,
+          members: [
+            {
+              threadId: "root",
+              title: "Root",
+              primary: {
+                kind: "problem-chooser",
+                targetThreadId: "root",
+                retryAllowed: true,
+              },
+              causes: [],
+              since: 0,
+              latch: "member",
+            },
+          ],
+        },
+      }),
+      "root",
+    );
+
+    expect(screen.queryByRole("status")).toBeNull();
+    incidentView.unmount();
+  });
 });

@@ -917,11 +917,13 @@ export function buildThreadWorkSummaries(
     for (const entry of queue.get(source.id) ?? []) {
       if (entry.failureReason !== null) continue;
 
+      if (entry.payloadKind === "retry") continue;
+
       const fact = queuedMessageWork(
         {
           id: entry.id,
           pausedAfterStop: !entry.autoSendAllowedAfterStop,
-          sendAt: entry.sendAt,
+          sendAt: entry.payloadKind === "inline" ? entry.sendAt : null,
           waitingOn:
             entry.waitingOn === null
               ? null

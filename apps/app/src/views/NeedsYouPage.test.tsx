@@ -325,4 +325,27 @@ describe("Needs you", () => {
       "Older inbox question",
     ]);
   });
+
+  it("retries all failed items from the Failed section header", async () => {
+    const continueAll = vi
+      .spyOn(sdk.threads, "experimental_continueAll")
+      .mockResolvedValue({
+        results: [
+          {
+            threadId: "thr_problem",
+            outcome: "sent",
+            queuedMessageId: null,
+            message: null,
+          },
+        ],
+      });
+
+    renderPage();
+
+    const failedSection = await screen.findByRole("region", { name: "Failed" });
+    fireEvent.click(
+      within(failedSection).getByRole("button", { name: "Retry all" }),
+    );
+    await waitFor(() => expect(continueAll).toHaveBeenCalledOnce());
+  });
 });

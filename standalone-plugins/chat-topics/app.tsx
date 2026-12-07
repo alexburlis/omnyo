@@ -10,6 +10,7 @@ import {
   experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
   experimental_useProjectSidebarItems,
+  useSdk,
   useSidebarThreadDraft,
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
@@ -134,6 +135,7 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
+  failedThreadIds?: readonly string[];
 }
 
 interface ChatItem {
@@ -280,6 +282,7 @@ interface ChatRowProps {
   compact: boolean;
   scoped: boolean;
   expanded: boolean;
+  onRetry?: (threadId: string) => void;
   onToggle: (id: string) => void;
   onNavigate: () => void;
   onHint: (row: HTMLElement, title: string, summary: string | null) => void;
@@ -298,6 +301,7 @@ const ChatRow = memo(function ChatRow({
   compact,
   scoped,
   expanded,
+  onRetry,
   onToggle,
   onNavigate,
   onHint,
@@ -455,6 +459,24 @@ const ChatRow = memo(function ChatRow({
           </span>
         ) : null}
         <RowRail
+          action={
+            node.state === "failed" && onRetry !== undefined ? (
+              <button
+                type="button"
+                className="ct-retry-button"
+                aria-label={`Continue ${title}`}
+                title="Continue now"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onRetry(thread.id);
+                }}
+              >
+                <Icon name="RotateCcw" className="size-3.5" aria-hidden />
+              </button>
+            ) : null
+          }
           kids={
             node.children.length > 0 ? (
               <SubChatToggle
@@ -542,6 +564,7 @@ function HoverHint({ hint }: { hint: Hint }) {
 function ChatList(props: PluginThreadListProps) {
   const { activeThreadId, onNavigate } = props;
   const { status, threads, projects, shelfPages, experimental_groups } = useShelfSidebarThreads();
+  const sdk = useSdk();
   const chatGroups = experimental_groups ?? NO_GROUPS;
   const navigate = experimental_useAppNavigate();
   const collectedProjectItems = experimental_useProjectSidebarItems();
@@ -752,7 +775,16 @@ function ChatList(props: PluginThreadListProps) {
       const collapsed = isFolded(key, section.folded);
       const more = pages !== null && pages.hasNextPage;
 
-      result.push({
+      const failedThreadIds =
+        section.key === "failed"
+          ? section.rows.flatMap((row) =>
+              row.kind === "chat"
+                ? [row.entry.node.thread.id]
+                : row.members.map((member) => member.node.thread.id),
+            )
+          : undefined;
+
+      const sectionRow: Extract<Item, { kind: "section" }> = {
         kind: "section",
         key,
         section: section.key,
@@ -761,7 +793,13 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-      });
+      };
+
+      if (failedThreadIds !== undefined) {
+        sectionRow.failedThreadIds = failedThreadIds;
+      }
+
+      result.push(sectionRow);
 
       if (collapsed) return;
 
@@ -1022,6 +1060,37 @@ function ChatList(props: PluginThreadListProps) {
         ? "Chats by what needs you"
         : "Chats by project and state";
 
+  const retryOne = useCallback(
+    (threadId: string) => {
+      void sdk.threads.experimental_continue({ threadId, now: true }).catch(() => {});
+    },
+    [sdk],
+  );
+
+  const retryMany = useCallback(
+    async (threadIds: readonly string[]) => {
+      const unique = Array.from(new Set(threadIds));
+      let cursor = 0;
+
+      const workers = Array.from({ length: Math.min(6, unique.length) }, async () => {
+        while (cursor < unique.length) {
+          const id = unique[cursor++];
+
+          if (id === undefined) break;
+
+          try {
+            await sdk.threads.experimental_continue({ threadId: id, now: true });
+          } catch {
+            // Continuation cache owner already rolls back failed items individually.
+          }
+        }
+      });
+
+      await Promise.all(workers);
+    },
+    [sdk],
+  );
+
   const selectionOrder = useMemo(
     () =>
       view === "projects"
@@ -1150,6 +1219,7 @@ function ChatList(props: PluginThreadListProps) {
                         compact={props.isCompactViewport}
                         scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}
+                        onRetry={retryOne}
                         onToggle={toggleSubchats}
                         onNavigate={onNavigate}
                         onHint={startHint}
@@ -1201,25 +1271,43 @@ function ChatList(props: PluginThreadListProps) {
                         </button>
                       </div>
                     ) : item.kind === "section" ? (
-                      <button
-                        type="button"
-                        className="ct-section"
-                        data-section={item.section}
-                        aria-expanded={!item.collapsed}
-                        aria-label={`${item.label}, ${chatCount(item.count, item.more)}`}
-                        onClick={() => toggleFold(item.key, item.folded)}
-                      >
-                        <span className="ct-section-name">{item.label}</span>
-                        <Icon name="ChevronRight" aria-hidden className="ct-section-fold size-3" />
-                        <span
-                          className="flex-1 min-w-3 h-px bg-[color-mix(in_oklab,var(--border)_80%,transparent)]"
-                          aria-hidden
-                        />
-                        <span className="ct-count">
-                          {item.count}
-                          {item.more ? "+" : ""}
-                        </span>
-                      </button>
+                      <div className="ct-section-row" data-section={item.section}>
+                        <button
+                          type="button"
+                          className="ct-section"
+                          data-section={item.section}
+                          aria-expanded={!item.collapsed}
+                          aria-label={`${item.label}, ${chatCount(item.count, item.more)}`}
+                          onClick={() => toggleFold(item.key, item.folded)}
+                        >
+                          <span className="ct-section-name">{item.label}</span>
+                          <Icon
+                            name="ChevronRight"
+                            aria-hidden
+                            className="ct-section-fold size-3"
+                          />
+                          <span
+                            className="flex-1 min-w-3 h-px bg-[color-mix(in_oklab,var(--border)_80%,transparent)]"
+                            aria-hidden
+                          />
+                          <span className="ct-count">
+                            {item.count}
+                            {item.more ? "+" : ""}
+                          </span>
+                        </button>
+                        {item.section === "failed" &&
+                        item.failedThreadIds !== undefined &&
+                        item.failedThreadIds.length > 0 ? (
+                          <button
+                            type="button"
+                            className="ct-section-action"
+                            aria-label="Retry all failed chats"
+                            onClick={() => void retryMany(item.failedThreadIds ?? [])}
+                          >
+                            Retry all
+                          </button>
+                        ) : null}
+                      </div>
                     ) : (
                       <ShelfMore pages={item.pages} className="ct-more" />
                     )}

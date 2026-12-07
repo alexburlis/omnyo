@@ -207,12 +207,28 @@ export default async function plugin(api: PluginApi) {
       return;
     }
 
-    await api.sdk.threads.retry({
-      threadId: event.threadId,
-      turnRequestId: event.requestId,
-      sendAt: decision.sendAt,
-      reason: decision.reason,
-    });
+    try {
+      await api.sdk.threads.retry({
+        threadId: event.threadId,
+        turnRequestId: event.requestId,
+        sendAt: decision.sendAt,
+        reason: decision.reason,
+      });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+
+      if (text.includes("retry_already_queued") || text.includes("409")) {
+        api.log.info(
+          `Automatic retry already scheduled for ${event.threadId}; skipping duplicate queue.`,
+        );
+        await recordDecision();
+
+        return;
+      }
+
+      throw error;
+    }
+
     await recordDecision();
   });
 

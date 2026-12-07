@@ -614,6 +614,35 @@ function RoutedThreadDetailView() {
   );
 }
 
+function isTrailingTerminalErrorRow(row: TimelineRow): boolean {
+  if (row.kind !== "system") return false;
+
+  return (
+    row.systemKind === "error" ||
+    row.systemKind === "reconnect" ||
+    (row.systemKind === "operation" &&
+      row.operationKind === "thread-interrupted")
+  );
+}
+
+/**
+ * Strips trailing terminal error rows while the unified recovery card owns displaying the failure.
+ */
+export function suppressTrailingTerminalErrorRows(
+  rows: TimelineRow[],
+  active: boolean,
+): TimelineRow[] {
+  if (!active || rows.length === 0) return rows;
+
+  let end = rows.length;
+
+  while (end > 0 && isTrailingTerminalErrorRow(rows[end - 1]!)) {
+    end -= 1;
+  }
+
+  return end === rows.length ? rows : rows.slice(0, end);
+}
+
 export function ThreadDetailView(props: ThreadDetailViewProps) {
   if (props.surface === "pane") {
     if (isPendingChatId(props.threadId))
@@ -2678,6 +2707,18 @@ function ThreadDetailViewInternal(
   const timelineNotFound =
     timelineError instanceof OmnyoHttpError && timelineError.status === 404;
 
+  const hasUnifiedRecoveryCard =
+    thread?.status === "error" &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    !isReadOnlyDisplay;
+
+  const displayedTimelineRows = useMemo(
+    () =>
+      suppressTrailingTerminalErrorRows(timelineRows, hasUnifiedRecoveryCard),
+    [timelineRows, hasUnifiedRecoveryCard],
+  );
+
   if (threadNotFound || confirmedThreadNotFound || timelineNotFound) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
@@ -3374,7 +3415,7 @@ function ThreadDetailViewInternal(
                 resolveMentionLink,
                 readOnly: isReadOnlyDisplay,
                 showOngoingIndicator,
-                timelineRows,
+                timelineRows: displayedTimelineRows,
                 isStopping: thread.status === "stopping",
                 stoppingAnchorAt: thread.updatedAt,
                 threadId: thread.id,

@@ -2873,7 +2873,7 @@ describe("finished subtitles", () => {
     });
   });
 
-  it("still renders actionable failure banners in compact phone viewports and replaces unconfirmed owner labels", async () => {
+  it("suppresses duplicate self-failure composer banners while keeping inline companion cards", async () => {
     phoneViewport = true;
     const { rpc } = fixtures();
 
@@ -2893,9 +2893,7 @@ describe("finished subtitles", () => {
       },
     );
 
-    const banner = await screen.findByRole("alert", { name: "Run failed" });
-    expect(banner.textContent).toContain("The run stopped on a sandbox limit.");
-    expect(banner.textContent).not.toContain("Next owner unconfirmed");
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "Run failed" })).toBeNull());
 
     cleanup();
 

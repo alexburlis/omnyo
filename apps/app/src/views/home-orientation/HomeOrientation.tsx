@@ -22,6 +22,10 @@ import {
 } from "@/lib/clipboard";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import {
+  useContinueAllThreads,
+  useContinueThread,
+} from "@/hooks/queries/thread-continuation-queries";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import {
   HOME_CARD_KIND_DESCRIPTION,
@@ -132,9 +136,10 @@ function HomeNeedsRowButton({
 }) {
   const age = formatRelativeTime({ timestamp: row.at, now });
   const kind = failed ? "failed" : row.kind;
+  const continueThread = useContinueThread();
 
   return (
-    <li>
+    <li className="group/home-row relative flex items-center">
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <button
@@ -144,12 +149,19 @@ function HomeNeedsRowButton({
               kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
             }
             onClick={() => onOpen(row)}
-            className={HOME_STATUS_ROW_CLASS}
+            className={cn(
+              HOME_STATUS_ROW_CLASS,
+              "min-w-0 flex-1",
+              failed && "pr-11",
+            )}
           >
             {kind === null ? null : (
               <span
                 title={HOME_CARD_KIND_DESCRIPTION[kind]}
-                className={cn(HOME_STATUS_KIND_CLASS, HOME_KIND_TONE_CLASS[kind])}
+                className={cn(
+                  HOME_STATUS_KIND_CLASS,
+                  HOME_KIND_TONE_CLASS[kind],
+                )}
               >
                 {kind === "failed" ? "Failed" : HOME_CARD_KIND_LABEL[kind]}
               </span>
@@ -172,6 +184,17 @@ function HomeNeedsRowButton({
             <Icon name="ArrowUpRight" aria-hidden />
             Open
           </ContextMenuItem>
+          {failed ? (
+            <ContextMenuItem
+              disabled={continueThread.isPending}
+              onSelect={() =>
+                continueThread.mutate({ threadId: row.threadId, now: true })
+              }
+            >
+              <Icon name="RotateCcw" aria-hidden />
+              Continue now
+            </ContextMenuItem>
+          ) : null}
           {onOpenSplit ? (
             <ContextMenuItem onSelect={() => onOpenSplit(row)}>
               <Icon name="Columns2" aria-hidden />
@@ -204,6 +227,21 @@ function HomeNeedsRowButton({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {failed ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Continue ${row.title}`}
+          disabled={continueThread.isPending}
+          onClick={() =>
+            continueThread.mutate({ threadId: row.threadId, now: true })
+          }
+          className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-focus-within/home-row:pointer-events-auto group-focus-within/home-row:opacity-100 group-hover/home-row:pointer-events-auto group-hover/home-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+        >
+          <Icon name="RotateCcw" aria-hidden className="size-3.5" />
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -293,6 +331,7 @@ export function HomeStatusPanel({
   onOpenSplitRow,
   onOpenInbox,
 }: HomeStatusPanelProps) {
+  const continueAll = useContinueAllThreads();
   const quietCounts = homeQuietCountsLine({ running, ready });
   const hiddenNeeds = needs - needsRows.length;
   const hiddenFailed = failed - failedRows.length;
@@ -363,7 +402,7 @@ export function HomeStatusPanel({
       ) : null}
       {failed > 0 ? (
         <>
-          <div className="flex min-h-10 items-center border-t border-border-hairline px-4">
+          <div className="flex min-h-10 items-center gap-2 border-t border-border-hairline px-4">
             <HomeStatusGroupHeading
               level={3}
               title="Failed"
@@ -374,6 +413,15 @@ export function HomeStatusPanel({
             <span className="ml-auto truncate pl-3 text-xs text-muted-foreground">
               Stopped before finishing
             </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={continueAll.isPending}
+              onClick={() => continueAll.mutate()}
+            >
+              Retry all
+            </Button>
           </div>
           <ul className="divide-y divide-border-hairline border-t border-border-hairline">
             {failedRows.map((row) => (

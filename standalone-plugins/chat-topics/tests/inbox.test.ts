@@ -14,6 +14,8 @@ import {
   moveLabel,
   openTarget,
   pickedDate,
+  predictRetry,
+  predictRetryAll,
   primaryIntent,
   primaryLabel,
   questionThreadId,
@@ -978,4 +980,85 @@ it("preserves retry actions and receipts on failed rows", () => {
     ],
   });
   assert.deepEqual(displayedReceiptIds(failure, false), ["r1"]);
+});
+
+describe("predictRetry and predictRetryAll", () => {
+  it("moves a failed inbox entry (including matching child failureId) to running", () => {
+    const failedCard = card(
+      { kind: "problem-chooser", targetThreadId: "kid_1", retryAllowed: true },
+      {
+        kind: "problem",
+        failure: {
+          threadId: "kid_1",
+          reason: "Connection lost",
+          queuedCount: 0,
+          scheduledCount: 0,
+        },
+      },
+    );
+
+    const failedEntry = entry("root_1", { state: "failed", card: failedCard });
+    const before = snapshot({ inbox: [failedEntry] });
+
+    const next = predictRetry(before, "kid_1");
+
+    assert.equal(next.inbox.length, 0);
+    assert.equal(next.running.length, 1);
+    assert.equal(next.running[0]?.threadId, "root_1");
+    assert.equal(next.running[0]?.state, "working");
+    assert.equal(next.running[0]?.view, "running");
+  });
+
+  it("retries all failed and waiting-retry entries or only a targeted subset", () => {
+    const problemOne = entry("thr_1", {
+      state: "failed",
+      card: card({ kind: "archive" }, { kind: "problem" }),
+    });
+
+    const problemTwo = entry("thr_2", {
+      state: "failed",
+      card: card({ kind: "archive" }, { kind: "problem" }),
+    });
+
+    const questionEntry = entry("thr_q", {
+      state: "needs-you",
+      card: question("q_1"),
+    });
+
+    const retryingWait = waiting("thr_retry_wait", {
+      kind: "retry",
+      retry: {
+        at: Date.now() + 30_000,
+        attempt: 2,
+        maxAttempts: 3,
+      },
+    });
+
+    const base = snapshot({
+      inbox: [problemOne, problemTwo, questionEntry],
+      waiting: [retryingWait],
+    });
+
+    const partial = predictRetryAll(base, ["thr_1"]);
+    assert.deepEqual(
+      partial.running.map((item) => item.threadId),
+      ["thr_1"],
+    );
+    assert.deepEqual(
+      partial.inbox.map((item) => item.threadId),
+      ["thr_2", "thr_q"],
+    );
+    assert.equal(partial.waiting.length, 1);
+
+    const all = predictRetryAll(base);
+    assert.deepEqual(
+      all.running.map((item) => item.threadId),
+      ["thr_retry_wait", "thr_2", "thr_1"],
+    );
+    assert.deepEqual(
+      all.inbox.map((item) => item.threadId),
+      ["thr_q"],
+    );
+    assert.equal(all.waiting.length, 0);
+  });
 });

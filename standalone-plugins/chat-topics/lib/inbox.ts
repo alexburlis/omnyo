@@ -940,8 +940,69 @@ export function predictAct(snapshot: InboxSnapshot, request: InboxActRequest): I
   }
 }
 
+function workingEntry(entry: InboxEntry, at = Date.now()): InboxEntry {
+  return {
+    ...entry,
+    state: "working",
+    reason: { kind: "activity", text: "Working", threadId: entry.threadId },
+    archiveReady: false,
+    optionalQuestion: null,
+    view: "running",
+    card: null,
+    waiting: null,
+    running: { label: "Working", progress: null },
+    sortAt: Math.max(entry.sortAt, at),
+    latch: "running",
+  };
+}
+
 export function predictRetry(snapshot: InboxSnapshot, threadId: string): InboxSnapshot {
-  return recount(withoutThreads(snapshot, new Set([threadId]), CARD_ONLY));
+  const source = [...snapshot.inbox, ...snapshot.waiting, ...snapshot.shelf].find(
+    (entry) => entry.threadId === threadId || entry.card?.failure?.threadId === threadId,
+  );
+
+  if (source === undefined || source.view === "running") {
+    return recount(withoutThreads(snapshot, new Set([threadId]), CARD_ONLY));
+  }
+
+  const removed = withoutThreads(
+    snapshot,
+    new Set([source.threadId]),
+    new Set<InboxList>(["inbox", "waiting"]),
+  );
+
+  const moved = workingEntry(source);
+  const running = [moved, ...removed.running.filter((entry) => entry.threadId !== moved.threadId)];
+
+  return recount({ ...removed, running });
+}
+
+export function predictRetryAll(
+  snapshot: InboxSnapshot,
+  targetThreadIds?: readonly string[],
+): InboxSnapshot {
+  const wanted = targetThreadIds === undefined ? null : new Set(targetThreadIds);
+  let next = snapshot;
+
+  for (const entry of [...snapshot.inbox, ...snapshot.waiting]) {
+    const isFailed =
+      entry.state === "failed" ||
+      entry.card?.kind === "problem" ||
+      entry.reason.kind === "failure" ||
+      entry.waiting?.retry != null;
+
+    if (!isFailed) continue;
+
+    const targetId = entry.card?.failure?.threadId ?? entry.threadId;
+
+    if (wanted !== null && !wanted.has(entry.threadId) && !wanted.has(targetId)) {
+      continue;
+    }
+
+    next = predictRetry(next, targetId);
+  }
+
+  return next;
 }
 
 export function leavesInbox(

@@ -16,7 +16,21 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
   const { threads } = experimental_useSidebarThreads();
   const thread = threads.find((entry) => entry.id === threadId);
 
-  const showBanner = work !== null && hasActionableWorkBanner(work);
+  const isSelfFailure =
+    work !== null &&
+    work.primary.label === "failed" &&
+    work.failures.every((failure) => (failure.sourceId ?? threadId) === threadId);
+
+  const composerWork =
+    work !== null && isSelfFailure && (work.notices?.length ?? 0) > 0
+      ? { ...work, primary: { ...work.primary, label: "open" as const } }
+      : work;
+
+  const showBanner =
+    composerWork !== null && !isSelfFailure && hasActionableWorkBanner(composerWork);
+
+  const showNoticeOnlyBanner =
+    composerWork !== null && isSelfFailure && (composerWork.notices?.length ?? 0) > 0;
 
   const showArchive =
     !compact &&
@@ -25,12 +39,17 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
     !thread.isArchived &&
     serverView?.archiveReady !== false;
 
-  if (!showBanner && !showArchive) return null;
+  if (!showBanner && !showNoticeOnlyBanner && !showArchive) return null;
 
   return (
     <>
-      {showBanner ? (
-        <StatusBanner threadId={threadId} work={work} compact={compact} className="mb-2 w-full" />
+      {(showBanner || showNoticeOnlyBanner) && composerWork !== null ? (
+        <StatusBanner
+          threadId={threadId}
+          work={composerWork}
+          compact={compact}
+          className="mb-2 w-full"
+        />
       ) : null}
       {showArchive ? (
         <ArchiveRow

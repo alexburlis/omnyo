@@ -1204,10 +1204,27 @@ function ThreadRowComponent({
         {lifecycle !== "active" ? (
           <>
             <span
-              className="relative z-10 pointer-events-auto [@media(hover:none)]:hidden"
+              className="relative z-10 pointer-events-auto flex items-center gap-0.5 [@media(hover:none)]:hidden"
               onPointerDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
             >
+              {thread.status === "error" ? (
+                <button
+                  type="button"
+                  className={SIDEBAR_CONTROL_BUTTON_CLASS}
+                  aria-label="Retry chat"
+                  title="Continue now"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void sdk.threads
+                      .experimental_continue({ threadId: thread.id, now: true })
+                      .catch(() => {});
+                  }}
+                >
+                  <Icon name="RotateCcw" className="size-3.5" aria-hidden />
+                </button>
+              ) : null}
               <ThreadRowQuickActions
                 entries={quickActions}
                 className={SIDEBAR_CONTROL_BUTTON_CLASS}
@@ -1309,11 +1326,38 @@ function ThreadRowComponent({
             >
               <SidebarRowControls
                 primaryAction={
-                  <ThreadRowQuickActions
-                    entries={quickActions}
-                    className={SIDEBAR_CONTROL_BUTTON_CLASS}
-                    onMenuOpenChange={setIsDropdownActionsOpen}
-                  />
+                  <>
+                    {thread.status === "error" ? (
+                      <button
+                        type="button"
+                        className={SIDEBAR_CONTROL_BUTTON_CLASS}
+                        aria-label="Retry chat"
+                        title="Continue now"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void sdk.threads
+                            .experimental_continue({
+                              threadId: thread.id,
+                              now: true,
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        <Icon
+                          name="RotateCcw"
+                          className="size-3.5"
+                          aria-hidden
+                        />
+                      </button>
+                    ) : null}
+                    <ThreadRowQuickActions
+                      entries={quickActions}
+                      className={SIDEBAR_CONTROL_BUTTON_CLASS}
+                      onMenuOpenChange={setIsDropdownActionsOpen}
+                    />
+                  </>
                 }
               >
                 <ThreadActionsMenu

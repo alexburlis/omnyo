@@ -18,6 +18,7 @@ import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { NotificationHistory } from "@/components/notifications/NotificationCenter";
 import { appToast } from "@/components/ui/app-toast";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { useContinueAllThreads } from "@/hooks/queries/thread-continuation-queries";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import {
   NEEDS_YOU_SECTIONS,
@@ -101,6 +102,9 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                     });
                 }}
               >
+                {action.label === "Retry" ? (
+                  <Icon name="RotateCcw" aria-hidden className="size-3.5" />
+                ) : null}
                 {action.label}
               </Button>
             ))}
@@ -173,6 +177,7 @@ export default function NeedsYouPage() {
 
   usePageBackgroundRefresh("needs-you", loading);
 
+  const continueAll = useContinueAllThreads();
   const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -295,9 +300,22 @@ export default function NeedsYouPage() {
 
                 return (
                   <section key={id} aria-label={label}>
-                    <h2 className="px-3 pb-1 text-xs font-medium text-subtle-foreground">
-                      {label}
-                    </h2>
+                    <div className="flex items-center justify-between gap-2 px-3 pb-1">
+                      <h2 className="text-xs font-medium text-subtle-foreground">
+                        {label}
+                      </h2>
+                      {id === "failed" ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={continueAll.isPending}
+                          onClick={() => continueAll.mutate()}
+                        >
+                          Retry all
+                        </Button>
+                      ) : null}
+                    </div>
                     <ul className="divide-y divide-hairline rounded-xl border border-hairline">
                       {items.map((row) => (
                         <NeedsYouItemRow key={row.key} row={row} />

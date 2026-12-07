@@ -2433,7 +2433,10 @@ export function listQueuedThreadMessageCountsByThreadIds(
     })
     .from(queuedThreadMessages)
     .where(
-      sql`${queuedThreadMessages.threadId} IN (SELECT value FROM json_each(${JSON.stringify(threadIds)}))`,
+      and(
+        sql`${queuedThreadMessages.threadId} IN (SELECT value FROM json_each(${JSON.stringify(threadIds)}))`,
+        ne(queuedThreadMessages.payloadKind, "retry"),
+      ),
     )
     .groupBy(queuedThreadMessages.threadId)
     .all();

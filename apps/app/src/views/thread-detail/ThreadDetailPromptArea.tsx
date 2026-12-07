@@ -2328,6 +2328,12 @@ export function ThreadDetailPromptArea({
     () =>
       queuedMessages.filter(
         (message) =>
+          message.payload.kind !== "retry" &&
+          !(
+            message.payload.kind === "continuation" &&
+            message.waitingOn?.kind !== "server-update" &&
+            thread.status === "error"
+          ) &&
           !queuedMessageShowsInChat(
             message,
             runtimeDisplayStatus,
@@ -2335,7 +2341,13 @@ export function ThreadDetailPromptArea({
             queuePaused,
           ),
       ),
-    [queuedMessages, runtimeDisplayStatus, turnStartSubmissionIds, queuePaused],
+    [
+      queuedMessages,
+      runtimeDisplayStatus,
+      turnStartSubmissionIds,
+      queuePaused,
+      thread.status,
+    ],
   );
 
   const pendingQueueFollowUps = usePendingQueueFollowUps(
@@ -2573,6 +2585,10 @@ export function ThreadDetailPromptArea({
               key={thread.id}
               threadId={thread.id}
               model={effectiveSelectedModel}
+              modelOptions={modelOptions}
+              moreModelOptions={moreModelOptions}
+              onSelectModel={setSelectedModel}
+              fallbackErrorText={thread.work?.failures?.[0]?.text ?? null}
               modelControl={
                 <ExecutionControls
                   {...compactExecutionConfig}

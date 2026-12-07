@@ -27,8 +27,11 @@ import {
 import { readSidebarNavigation } from "./query-cache";
 import {
   beginContinueThreadTransaction,
+  beginContinueThreadsTransaction,
+  collectCachedFailedThreadIds,
   rollbackContinueThreadTransaction,
   settleContinueThreadTransaction,
+  settleContinueThreadsTransaction,
   threadContinuationQueryKey,
 } from "./thread-continuation-cache-owner";
 
@@ -243,5 +246,107 @@ describe("continuing a paused chat", () => {
       await beginContinueThreadTransaction(held.queryClient, THREAD_ID),
     ).toBeNull();
     expect(sidebarThread(held.queryClient)).toEqual(held.listEntry);
+  });
+
+  it("predicts immediate active transition for uncached or pending retry-queued threads", () => {
+    const uncached = createQueryClientTestHarness();
+    uncached.queryClient.setQueryData(
+      threadQueryKey(THREAD_ID),
+      makeThreadResponse({ id: THREAD_ID, status: "error" }),
+    );
+    uncached.queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      navigation(pausedListEntry()),
+    );
+
+    const tx = beginContinueThreadTransaction(uncached.queryClient, THREAD_ID);
+
+    expect(tx).not.toBeNull();
+    expect(detail(uncached.queryClient)?.status).toBe("active");
+    expect(sidebarThread(uncached.queryClient)?.status).toBe("active");
+
+    const queued = seed("retry-queued");
+    queued.queryClient.setQueryData<ThreadContinueState>(
+      threadContinuationQueryKey(THREAD_ID),
+      {
+        threadId: THREAD_ID,
+        available: false,
+        pending: true,
+        action: "retry-queued",
+        message: "Waiting to retry",
+        retryAt: Date.now() + 60_000,
+        retryAttempt: 2,
+        model: null,
+        canRetryNow: true,
+        cause: null,
+        failureLabel: "Rate limited",
+        permissionMode: null,
+      },
+    );
+
+    const queuedTx = beginContinueThreadTransaction(
+      queued.queryClient,
+      THREAD_ID,
+    );
+
+    expect(queuedTx).not.toBeNull();
+    expect(detail(queued.queryClient)?.status).toBe("active");
+  });
+
+  it("collects cached failed IDs and partially rolls back failed items in batch transactions", () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const secondId = "thr_second_failed";
+    const first = pausedListEntry();
+    const second = makeThreadListEntry({ id: secondId, status: "error" });
+
+    queryClient.setQueryData(
+      threadQueryKey(THREAD_ID),
+      makeThreadResponse({ id: THREAD_ID, status: "error" }),
+    );
+    queryClient.setQueryData(
+      threadQueryKey(secondId),
+      makeThreadResponse({ id: secondId, status: "error" }),
+    );
+    queryClient.setQueryData(
+      sidebarNavigationQueryKey(),
+      makeSidebarBootstrapResponse({
+        projects: [
+          makeProjectWithThreadsResponse({ threads: [first, second] }),
+        ],
+      }),
+    );
+
+    const ids = collectCachedFailedThreadIds(queryClient);
+
+    expect(ids).toEqual([THREAD_ID, secondId]);
+
+    const tx = beginContinueThreadsTransaction(queryClient, ids);
+
+    expect(detail(queryClient)?.status).toBe("active");
+    expect(
+      queryClient.getQueryData<ThreadResponse>(threadQueryKey(secondId))
+        ?.status,
+    ).toBe("active");
+
+    settleContinueThreadsTransaction(queryClient, tx, [
+      {
+        threadId: THREAD_ID,
+        outcome: "sent",
+        queuedMessageId: null,
+        message: null,
+      },
+      {
+        threadId: secondId,
+        outcome: "blocked",
+        queuedMessageId: null,
+        message: "Still blocked",
+      },
+    ]);
+
+    expect(detail(queryClient)?.status).toBe("active");
+    expect(
+      queryClient.getQueryData<ThreadResponse>(threadQueryKey(secondId))
+        ?.status,
+    ).toBe("error");
   });
 });

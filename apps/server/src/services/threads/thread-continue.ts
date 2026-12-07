@@ -130,18 +130,20 @@ export function getThreadContinueState(
 
   const failureLabel =
     category === "rate-limit"
-      ? "Provider usage limit reached"
+      ? "Rate limited"
       : category === "overloaded"
-        ? "The selected model is at capacity"
-        : category === "unauthorized"
-          ? "Provider sign-in is required"
-          : category === "billing" || category === "budget-exceeded"
-            ? "Provider billing needs attention"
-            : category === "context-window-exceeded"
-              ? "The chat reached its context limit"
-              : category === "policy" || category === "bad-request"
-                ? "The provider rejected this request"
-                : "This turn could not finish";
+        ? "Model at capacity"
+        : category === "connection-failed" || category === "stream-disconnected"
+          ? "Connection lost"
+          : category === "unauthorized"
+            ? "Sign-in required"
+            : category === "billing" || category === "budget-exceeded"
+              ? "Billing attention needed"
+              : category === "context-window-exceeded"
+                ? "Context limit reached"
+                : category === "policy" || category === "bad-request"
+                  ? "Request rejected"
+                  : "Run failed";
 
   const base = {
     threadId: thread.id,
@@ -206,21 +208,21 @@ export function getThreadContinueState(
 
   const nextAction =
     category === "unauthorized"
-      ? "Sign in to your provider, then continue."
+      ? "Sign in to your provider to continue."
       : category === "billing" || category === "budget-exceeded"
-        ? "Check your provider’s billing or budget before continuing."
+        ? "Check provider billing or budget to continue."
         : category === "policy" || category === "bad-request"
-          ? "Revise the request before continuing."
+          ? "Revise the request to continue."
           : category === "context-window-exceeded"
-            ? "Compact the chat or start a new chat before continuing."
-            : "Continue when ready.";
+            ? "Compact the chat or start a new one to continue."
+            : "Continue when ready, or switch models.";
 
   const available = {
     ...base,
     cause,
     available: true,
     canRetryNow: true,
-    message: `No automatic retry is scheduled. ${nextAction}`,
+    message: nextAction,
   };
 
   if (queued !== null)
@@ -605,33 +607,49 @@ export function listThreadContinuations(
   };
 }
 
+const CONTINUE_ALL_CONCURRENCY = 6;
+
 export async function continueAllThreads(
   deps: ContinueDeps,
   actor: InboxActor = OWNER_ACTOR,
   ownerUserId?: string,
 ): Promise<ThreadContinueAllResponse> {
-  const results: ThreadContinueResponse[] = [];
-
-  for (const thread of listErroredThreadsForContinuation(
+  const candidates = listErroredThreadsForContinuation(
     deps.db,
     ownerUserId,
-  )) {
-    if (!getThreadContinueState(deps, thread).available) continue;
+  ).filter((thread) => {
+    const state = getThreadContinueState(deps, thread);
 
-    try {
-      results.push(await continueThread(deps, thread.id, { actor }));
-    } catch (error) {
-      results.push(
-        outcome(
-          thread.id,
-          "blocked",
-          error instanceof ApiError &&
-            error.body.code === "interactive_only_provider"
-            ? error.body.message
-            : "This chat could not continue. Try it again individually.",
-        ),
-      );
-    }
+    return state.available || state.canRetryNow;
+  });
+
+  const results: ThreadContinueResponse[] = [];
+
+  for (
+    let offset = 0;
+    offset < candidates.length;
+    offset += CONTINUE_ALL_CONCURRENCY
+  ) {
+    const batch = candidates.slice(offset, offset + CONTINUE_ALL_CONCURRENCY);
+
+    const batchResults = await Promise.all(
+      batch.map(async (thread) => {
+        try {
+          return await continueThread(deps, thread.id, { now: true, actor });
+        } catch (error) {
+          return outcome(
+            thread.id,
+            "blocked",
+            error instanceof ApiError &&
+              error.body.code === "interactive_only_provider"
+              ? error.body.message
+              : "This chat could not continue. Try it again individually.",
+          );
+        }
+      }),
+    );
+
+    results.push(...batchResults);
   }
 
   return { results };

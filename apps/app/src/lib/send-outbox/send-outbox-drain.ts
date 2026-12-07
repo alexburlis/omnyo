@@ -337,30 +337,27 @@ export function createSendOutboxDrainer(
         return;
       }
 
-      const delay = RETRY_DELAYS_MS[currentRetryAttempt];
+      const delay =
+        RETRY_DELAYS_MS[
+          Math.min(currentRetryAttempt, RETRY_DELAYS_MS.length - 1)
+        ] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]!;
 
-      if (delay !== undefined) {
-        const nextRetryAttempt = currentRetryAttempt + 1;
+      const nextRetryAttempt = currentRetryAttempt + 1;
 
-        const timer = setTimeout(() => {
-          if (state.kind !== "retry-scheduled" || state.timer !== timer) {
-            return;
-          }
+      const timer = setTimeout(() => {
+        if (state.kind !== "retry-scheduled" || state.timer !== timer) {
+          return;
+        }
 
-          state = { kind: "idle", retryAttempt: nextRetryAttempt };
-          void run();
-        }, delay);
+        state = { kind: "idle", retryAttempt: nextRetryAttempt };
+        void run();
+      }, delay);
 
-        state = {
-          kind: "retry-scheduled",
-          timer,
-          retryAttempt: nextRetryAttempt,
-        };
-
-        return;
-      }
-
-      state = { kind: "idle", retryAttempt: currentRetryAttempt };
+      state = {
+        kind: "retry-scheduled",
+        timer,
+        retryAttempt: nextRetryAttempt,
+      };
 
       return;
     }

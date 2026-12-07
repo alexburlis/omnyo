@@ -27,8 +27,14 @@ import {
   consumeNotificationCenterRequest,
   useNotificationCenterState,
 } from "@/lib/notifications/notification-store";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
 import { sdk } from "@/lib/sdk";
+import {
+  beginContinueThreadTransaction,
+  rollbackContinueThreadTransaction,
+  settleContinueThreadTransaction,
+} from "@/hooks/cache-owners/thread-continuation-cache-owner";
 import {
   usePluginSlots,
   type ExperimentalNeedsYouSourceSlot,
@@ -94,6 +100,7 @@ function toInboxRow(
   entry: InboxEntry,
   navigate: ReturnType<typeof useNavigate>,
   refresh: () => void,
+  queryClient: QueryClient,
 ): NeedsYouRow {
   const primary = entry.card?.primary;
   const target = entry.card?.failure?.threadId ?? entry.reason.threadId;
@@ -130,11 +137,33 @@ function toInboxRow(
     };
   };
 
-  if (primary?.kind === "problem-chooser" && primary.retryAllowed) {
+  const retryTarget =
+    primary?.kind === "problem-chooser" ? primary.targetThreadId : target;
+
+  if (
+    (primary?.kind === "problem-chooser" && primary.retryAllowed) ||
+    (entry.state === "failed" &&
+      primary?.kind !== "resume" &&
+      primary?.kind !== "answer" &&
+      primary?.kind !== "reply")
+  ) {
     actions.push({
       label: "Retry",
       run: async () => {
-        await sdk.threads.retry({ threadId: primary.targetThreadId });
+        const tx = beginContinueThreadTransaction(queryClient, retryTarget);
+
+        try {
+          const response = await sdk.threads.experimental_continue({
+            threadId: retryTarget,
+            now: true,
+          });
+
+          settleContinueThreadTransaction(queryClient, tx, response.outcome);
+        } catch (error) {
+          rollbackContinueThreadTransaction(queryClient, tx);
+          throw error;
+        }
+
         refresh();
       },
     });
@@ -207,6 +236,7 @@ export function NeedsYouHost({
   enabled: boolean;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { pathname } = useLocation();
 
   const openPage = useCallback(() => {
@@ -268,13 +298,13 @@ export function NeedsYouHost({
   const allRows = useMemo(
     () => [
       ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
-        toInboxRow(entry, navigate, inbox.refresh),
+        toInboxRow(entry, navigate, inbox.refresh, queryClient),
       ),
       ...Array.from(pluginItems, ([key, items]) =>
         items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
       ).flat(),
     ],
-    [inbox.snapshot, inbox.refresh, navigate, pluginItems],
+    [inbox.snapshot, inbox.refresh, navigate, pluginItems, queryClient],
   );
 
   const rows = allRows.filter((row) => !hidden.has(row.key));

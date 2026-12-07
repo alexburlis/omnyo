@@ -3119,4 +3119,34 @@ describe("ThreadDetailPromptArea", () => {
     expect(mocks.createQueuedMessageMutateAsync).not.toHaveBeenCalled();
     expect(mocks.promptDraft.clearIfCurrentMatches).toHaveBeenCalledTimes(1);
   });
+
+  it("hides internal retry rows from QueuedMessagesList while keeping user queued messages", () => {
+    mocks.queuedMessages = [
+      makeQueuedMessage({
+        id: "qmsg_retry",
+        payload: {
+          kind: "retry",
+          retryOfTurnRequestId: "req_1",
+          attempt: 2,
+          reason: "Rate limited",
+        },
+        sendAt: Date.now() + 30_000,
+      }),
+      makeQueuedMessage({
+        id: "qmsg_user",
+        content: [{ type: "text", text: "Follow up", mentions: [] }],
+        payload: { kind: "inline" },
+      }),
+    ];
+
+    renderPromptArea();
+
+    expect(screen.getByTestId("queued-message-count").textContent).toBe("1");
+    expect(
+      screen.getByRole("button", { name: "Send queued message 1 now" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /queued message 2/i }),
+    ).toBeNull();
+  });
 });

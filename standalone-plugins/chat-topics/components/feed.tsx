@@ -43,6 +43,7 @@ import {
   familyStopping,
   groupThreadOf,
   hasFamilyActivity,
+  rootAttention,
   threadActivityAt,
   type ChatNode,
   type ChatTree,
@@ -284,6 +285,7 @@ interface FeedContext {
   submitDate: (item: Item, card: InboxCard, value: string) => void;
   submitEvent: (item: Item, card: InboxCard, value: string) => void;
   stop: (item: Item) => void;
+  retry: (item: Item, targetThreadId: string) => void;
   member: (item: Item, run: InboxRun) => void;
   openThread: (threadId: string, split?: boolean) => void;
   shelfDrag: ShelfDrag;
@@ -472,6 +474,33 @@ function ThreadMenu({
   );
 }
 
+function retryRowButton(
+  item: Item,
+  targetThreadId: string,
+  title: string,
+  context: FeedContext,
+): ReactNode {
+  const disabled = context.pending.has(item.entry.threadId) || context.pending.has(targetThreadId);
+
+  return (
+    <button
+      type="button"
+      className="ct-retry-button"
+      aria-label={`Continue ${title}`}
+      title="Continue now"
+      disabled={disabled}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        context.retry(item, targetThreadId);
+      }}
+    >
+      <Icon name="RotateCcw" className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
 function RowMenu({
   thread,
   tag,
@@ -480,8 +509,10 @@ function RowMenu({
   onRename,
   extra = [],
   meta = null,
+  action = null,
 }: Omit<ThreadMenuProps, "children"> & {
   meta?: ReactNode;
+  action?: ReactNode;
 }) {
   if (thread === undefined) return null;
   const node = context.tree.nodes.get(thread.id);
@@ -494,6 +525,7 @@ function RowMenu({
   return (
     <RowRail
       meta={meta}
+      action={action}
       kids={
         node === undefined || node.children.length === 0 ? null : (
           <SubChatToggle
@@ -969,6 +1001,13 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               onOpenChange={setMenuOpen}
               onRename={rename}
               extra={menuItems}
+              action={
+                entry.state === "failed" ||
+                card.kind === "problem" ||
+                entry.reason.kind === "failure"
+                  ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
+                  : null
+              }
             />
           </div>
           {inboxSection(entry) === "need" ? (
@@ -1196,6 +1235,13 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={item.family === null ? newReplies(entry) : null}
+              action={
+                entry.state === "failed" ||
+                entry.reason.kind === "failure" ||
+                (node !== undefined && rootAttention(node).state === "failed")
+                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  : null
+              }
             />
           </div>
           {detail === null && action === null ? null : (
@@ -2145,6 +2191,15 @@ export function InboxFeed({
     else if (outcome?.kind === "failed") setNotice(FAILED_TEXT);
   };
 
+  const retryAll = async () => {
+    setNotice(null);
+    setOverlay(null);
+    const outcome = await inbox.retryAll();
+
+    if (outcome.kind === "refused") setNotice(outcome.message);
+    else if (outcome.kind === "failed") setNotice(FAILED_TEXT);
+  };
+
   const openThread = (threadId: string, split = false, userInitiated = true) => {
     navigate.toThread(threadId, userInitiated ? chatTapOptions(split) : { split });
     onNavigate();
@@ -2574,6 +2629,7 @@ export function InboxFeed({
     },
     member,
     openThread,
+    retry: (item, targetThreadId) => void retry(item, targetThreadId),
     stop: (item) => void send(item, archiveRequest(item.entry, true, true)),
     shelfDrag,
     shelfRoots,
@@ -2717,7 +2773,18 @@ export function InboxFeed({
 
   const sectionBlocks: Record<InboxSectionKey, ReactNode> = {
     need: block("need", "Needs you", needCount, members(needItems)),
-    failed: block("failed", "Failed", failedCount, members(failedItems)),
+    failed: block("failed", "Failed", failedCount, members(failedItems), {
+      actions:
+        failedCount === 0 ? null : (
+          <button
+            type="button"
+            className="ctf-row-act ctf-heading-action"
+            onClick={() => void retryAll()}
+          >
+            Retry all
+          </button>
+        ),
+    }),
     finished: block("finished", "Finished", finishedCount, members(finishedItems)),
     ready: block("ready", "Ready to archive", readyCount, members(readyItems), {
       actions:

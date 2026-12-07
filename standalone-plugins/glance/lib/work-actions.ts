@@ -114,8 +114,17 @@ export async function dismissWorkFailure(api: PluginApi, input: DismissWorkFailu
   return { ok: true as const };
 }
 
-/** Retries the failed run on the specified thread. */
+/** Retries the failed run on the specified thread immediately. */
 export async function retryWorkFailure(api: PluginApi, input: RetryWorkFailureInput) {
+  if (Reflect.has(api.sdk.threads, "experimental_continue")) {
+    await api.sdk.threads.experimental_continue({
+      threadId: input.threadId,
+      now: true,
+    });
+
+    return { ok: true as const };
+  }
+
   await api.sdk.threads.retry({
     threadId: input.threadId,
     reason: input.reason ?? defaultRetryReason,

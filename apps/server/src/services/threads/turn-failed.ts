@@ -5,7 +5,7 @@ import {
   getThread,
   listStoredTurnInputAcceptedRowsByClientRequestIds,
   listStoredTurnRejectedRowsByClientRequestIds,
-  type DbConnection,
+  type DbQueryConnection,
   type StoredThreadEventDataRow,
 } from "@omnyo/db";
 import {
@@ -40,11 +40,32 @@ const rejectedReasonDataSchema = z.object({
 
 const PROVIDER_PROCESS_EXITED_CODE = "provider_process_exited";
 
-const PROVIDER_PROCESS_EXITED_ERROR_INFO: ProviderErrorInfo = {
-  category: "connection-failed",
-  providerCode: PROVIDER_PROCESS_EXITED_CODE,
-  httpStatusCode: null,
-};
+const TRANSIENT_COMMAND_ERROR_CODES = new Set([
+  "host_unavailable",
+  "command_timeout",
+  "daemon_disconnected",
+  PROVIDER_PROCESS_EXITED_CODE,
+  "connection_failed",
+  "rpc_disconnected",
+  "transport_closed",
+  "server_restarted",
+]);
+
+function transientCommandErrorInfo(
+  commandFailureData: { code?: string; commandErrorCode?: string } | undefined,
+): ProviderErrorInfo | null {
+  const code = commandFailureData?.commandErrorCode ?? commandFailureData?.code;
+
+  if (code === undefined || !TRANSIENT_COMMAND_ERROR_CODES.has(code)) {
+    return null;
+  }
+
+  return {
+    category: "connection-failed",
+    providerCode: code,
+    httpStatusCode: null,
+  };
+}
 
 function parseRowData(row: StoredThreadEventDataRow): unknown {
   try {
@@ -70,7 +91,7 @@ export interface FailedTurnRecord {
 }
 
 export function loadFailedTurn(
-  db: DbConnection,
+  db: DbQueryConnection,
   threadId: string,
 ): FailedTurnRecord | null {
   const row = getLastStoredTurnRequestEvent(db, threadId);
@@ -88,7 +109,7 @@ export function loadFailedTurn(
 }
 
 export function loadFailedTurnErrorMessage(
-  db: DbConnection,
+  db: DbQueryConnection,
   threadId: string,
 ): string | null {
   const failed = loadFailedTurn(db, threadId);
@@ -147,7 +168,7 @@ export function retryChain(request: TurnRequestEventData): {
 }
 
 export function wasFailedTurnInputAccepted(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: { threadId: string; failed: FailedTurnRecord },
 ): boolean {
   return (
@@ -160,7 +181,7 @@ export function wasFailedTurnInputAccepted(
 }
 
 function doorRejectionErrorInfo(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: { threadId: string; failed: FailedTurnRecord },
 ): ProviderErrorInfo | null {
   const row = listStoredTurnRejectedRowsByClientRequestIds(db, {
@@ -188,14 +209,14 @@ function doorRejectionErrorInfo(
         httpStatusCode: null,
       };
     case PROVIDER_PROCESS_EXITED_CODE:
-      return PROVIDER_PROCESS_EXITED_ERROR_INFO;
+      return transientCommandErrorInfo({ code: PROVIDER_PROCESS_EXITED_CODE });
     default:
       return null;
   }
 }
 
 export function loadFailedTurnSystemError(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: { threadId: string; failed: FailedTurnRecord },
 ) {
   const { request, requestSequence } = args.failed;
@@ -220,7 +241,7 @@ export function loadFailedTurnSystemError(
 }
 
 function hostInterruptionErrorInfo(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: { threadId: string; failed: FailedTurnRecord },
 ): ProviderErrorInfo | null {
   const row = getLatestStoredThreadEventOfTypes(db, {
@@ -245,7 +266,7 @@ function hostInterruptionErrorInfo(
 }
 
 export function buildTurnFailedEvent(
-  db: DbConnection,
+  db: DbQueryConnection,
   threadId: string,
 ): PluginTurnFailedEvent | null {
   const thread = getThread(db, threadId);
@@ -283,9 +304,7 @@ export function buildTurnFailedEvent(
       providerErrorInfo ??
       commandFailureData?.errorInfo ??
       doorRejectionErrorInfo(db, { threadId, failed }) ??
-      (commandFailureData?.code === PROVIDER_PROCESS_EXITED_CODE
-        ? PROVIDER_PROCESS_EXITED_ERROR_INFO
-        : null) ??
+      transientCommandErrorInfo(commandFailureData) ??
       hostInterruptionErrorInfo(db, { threadId, failed }),
     inputAccepted: wasFailedTurnInputAccepted(db, { threadId, failed }),
     rateLimits: commandFailureData?.rateLimits ?? latestRateLimits(db, thread),
@@ -294,7 +313,7 @@ export function buildTurnFailedEvent(
 }
 
 function latestRateLimits(
-  db: DbConnection,
+  db: DbQueryConnection,
   thread: Thread,
 ): ProviderRateLimitState | null {
   const row = getLatestStoredRateLimitsEvent(db, {
