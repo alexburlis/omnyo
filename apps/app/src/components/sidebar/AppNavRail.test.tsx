@@ -834,7 +834,7 @@ describe("AppNavRail", () => {
     expect(currentRailLabels()).toEqual(["Agents"]);
   });
 
-  it("opens Agents to a new thread when the session started outside the thread list", () => {
+  it("opens Agents to a new chat when the session started outside the thread list", () => {
     renderRail(SETTINGS_ROUTE_PATH);
 
     expect(currentRailLabels()).toEqual(["Settings"]);
@@ -880,10 +880,10 @@ describe("AppNavRail", () => {
     expect(rail().textContent).not.toContain("492/1");
   });
 
-  it("keeps the header New thread button when stored preferences leave New thread out", () => {
+  it("keeps the header New chat button when stored preferences leave New chat out", () => {
     renderRail(THREAD_PATH, { visibleKeys: ["__core__/extensions"] });
 
-    fireEvent.click(screen.getByRole("button", { name: "New thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(mocks.onNewChat).toHaveBeenCalledTimes(1);
   });
 });
@@ -1110,7 +1110,7 @@ describe("Spaces rail", () => {
     );
     expect(railLabels()).toEqual(railLabelsWith(["Docs"]));
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
-    expect(within(editor).queryByText("New thread")).toBeNull();
+    expect(within(editor).queryByText("New chat")).toBeNull();
     expect(within(editor).queryByText("Search threads")).toBeNull();
     fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
     await waitFor(() =>

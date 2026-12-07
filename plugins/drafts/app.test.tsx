@@ -25,7 +25,7 @@ function fakeComposer(fields: Partial<PluginComposerApi>): PluginComposerApi {
 }
 
 describe("registration", () => {
-  it("adds the draft action to the send menu of thread and new-thread composers", () => {
+  it("adds the draft action to the send menu of thread and new chat composers", () => {
     expect(app.composerCustomizations).toMatchObject([
       {
         id: "drafts",

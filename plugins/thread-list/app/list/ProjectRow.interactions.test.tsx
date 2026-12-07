@@ -1168,7 +1168,7 @@ describe("ProjectRow interactions", () => {
       );
 
       const createButton = screen.getByRole("button", {
-        name: "New thread in environment",
+        name: "New chat in environment",
       });
 
       const actions = createButton.closest(".omnyo-sidebar-hover-actions");
@@ -1366,7 +1366,7 @@ describe("environment creation placement", () => {
       );
 
       fireEvent.click(
-        screen.getByRole("button", { name: "New thread in environment" }),
+        screen.getByRole("button", { name: "New chat in environment" }),
       );
       expect(navigateCalls).toEqual([
         {

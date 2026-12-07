@@ -329,7 +329,7 @@ describe("AppLayout root compose project preference", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <AppLayout>
-          <div>New thread route</div>
+          <div>New chat route</div>
         </AppLayout>
       </MemoryRouter>,
     );
@@ -356,7 +356,7 @@ describe("AppLayout root compose project preference", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <AppLayout>
-          <div>New thread route</div>
+          <div>New chat route</div>
         </AppLayout>
       </MemoryRouter>,
     );

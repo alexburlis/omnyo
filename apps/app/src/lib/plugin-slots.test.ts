@@ -91,7 +91,7 @@ describe("plugin slot store", () => {
     expect(snapshot.composerCustomizations[0]?.generation).toBe(2);
   });
 
-  it("keeps New thread actions separate from thread-scoped actions", () => {
+  it("keeps New chat actions separate from thread-scoped actions", () => {
     const ActionComponent = () => null;
     setPluginSlotRegistrations(
       "demo",

@@ -1109,7 +1109,7 @@ describe("ModelReasoningPicker", () => {
 
     openPicker();
     fireEvent.click(
-      screen.getByRole("button", { name: "Handoff to new thread" }),
+      screen.getByRole("button", { name: "Handoff to new chat" }),
     );
 
     expect(onStart).toHaveBeenCalledOnce();
@@ -1132,7 +1132,7 @@ describe("ModelReasoningPicker", () => {
     openPicker();
 
     expect(
-      screen.queryByRole("button", { name: "Handoff to new thread" }),
+      screen.queryByRole("button", { name: "Handoff to new chat" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Exit handoff" }));
     expect(onExit).toHaveBeenCalledOnce();

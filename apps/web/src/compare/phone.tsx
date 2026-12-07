@@ -260,7 +260,7 @@ function ThreadList() {
           <div className="ph-list-head">
             <span className="ph-new">
               <HugeiconsIcon icon={BubbleChatAddIcon} />
-              New thread
+              New chat
             </span>
             <span className="ph-nav">
               <HugeiconsIcon icon={ArrowLeft01Icon} />

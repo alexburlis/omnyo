@@ -576,7 +576,7 @@ function SidebarEntryRow() {
   return (
     <Mark
       id="sidebar-entry"
-      label="A plugin's labeled row under New thread"
+      label="A plugin's labeled row under New chat"
       className="mx-1.5 flex h-8 items-center gap-2 px-2 text-sm"
     >
       <PluginGlyph className="size-3.5" />
@@ -802,7 +802,7 @@ export function CommandPaletteWireframe({
                 </div>
                 <div className="mt-5 flex items-center gap-2 rounded-md px-2 py-1.5 text-foreground">
                   <MiniIcon icon="MessageSquarePlus" className="size-3.5" />
-                  New thread
+                  New chat
                 </div>
                 <div className="flex items-center gap-2 rounded-md px-2 py-1.5">
                   <MiniIcon icon="Search" className="size-3.5" />
@@ -1151,7 +1151,7 @@ export function AppShellWireframe({
           />
           <MeasuredBadge
             id="sidebar-entry"
-            label="A plugin's labeled row under New thread"
+            label="A plugin's labeled row under New chat"
             anchor='[data-guide-region="sidebar-entry"]'
             at="start"
           />
@@ -1247,7 +1247,7 @@ function AppShellWireframeBody({
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex h-12 items-center gap-3 px-3 text-sm">
               <MiniIcon icon="MessageSquarePlus" />
-              New thread
+              New chat
             </div>
             <SidebarEntryRow />
             {anatomy.appSidebar
@@ -2122,7 +2122,7 @@ export function ComposeScreenWireframe({
         <WindowFrame className={cn("flex flex-col", MOBILE_SCREEN_CLASS)}>
           <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border-seam px-3 text-sm">
             <MiniIcon icon="PanelLeft" className="size-5" />
-            <span className="min-w-0 flex-1">New thread</span>
+            <span className="min-w-0 flex-1">New chat</span>
             <MiniIcon icon="PanelRight" className="size-5" />
           </div>
           {panel ? (
@@ -2141,7 +2141,7 @@ export function ComposeScreenWireframe({
               </div>
               <Mark
                 id="new-thread-panel"
-                label="A plugin action in the new-thread panel launcher"
+                label="A plugin action in the new chat panel launcher"
                 className="flex h-10 items-center gap-2 px-2"
               >
                 <PluginGlyph />
@@ -2179,7 +2179,7 @@ export function ComposeScreenWireframe({
     <div className="relative px-7 pb-2 pt-4">
       <MeasuredBadge
         id="new-thread-panel"
-        label="A plugin action in the new-thread panel launcher"
+        label="A plugin action in the new chat panel launcher"
         anchor='[data-guide-region="new-thread-panel"]'
         at="end"
       />
@@ -2232,7 +2232,7 @@ export function ComposeScreenWireframe({
               </span>
               <Mark
                 id="new-thread-panel"
-                label="A plugin action in the new-thread panel launcher"
+                label="A plugin action in the new chat panel launcher"
                 className="flex h-6.5 items-center gap-2 px-2"
                 showChip={false}
               >

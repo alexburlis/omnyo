@@ -99,16 +99,16 @@ describe("SidebarControlButton", () => {
     let triggerWasFocused = true;
     renderTree(
       <SidebarControlButton
-        label="New thread"
+        label="New chat"
         icon="MessageSquarePlus"
         onClick={() => {
           triggerWasFocused =
             document.activeElement ===
-            screen.getByRole("button", { name: "New thread" });
+            screen.getByRole("button", { name: "New chat" });
         }}
       />,
     );
-    const trigger = screen.getByRole("button", { name: "New thread" });
+    const trigger = screen.getByRole("button", { name: "New chat" });
     trigger.focus();
 
     fireEvent.click(trigger, { detail: 1 });
@@ -120,12 +120,12 @@ describe("SidebarControlButton", () => {
   it("retains section-action focus for keyboard activation", () => {
     renderTree(
       <SidebarControlButton
-        label="New thread"
+        label="New chat"
         icon="MessageSquarePlus"
         onClick={vi.fn()}
       />,
     );
-    const trigger = screen.getByRole("button", { name: "New thread" });
+    const trigger = screen.getByRole("button", { name: "New chat" });
     trigger.focus();
 
     fireEvent.click(trigger, { detail: 0 });
@@ -277,7 +277,7 @@ describe("TopLevelSidebarSection", () => {
           <>
             <button type="button">Display</button>
             <button type="button">Actions</button>
-            <button type="button">New thread</button>
+            <button type="button">New chat</button>
           </>
         }
         actionsAlwaysVisible

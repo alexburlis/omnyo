@@ -1788,7 +1788,7 @@ export function ModelReasoningPicker({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        mobileTitle={handoffActive ? "Handoff to new thread" : "Model"}
+        mobileTitle={handoffActive ? "Handoff to new chat" : "Model"}
         mobileClassName={cn(
           browseView === "all"
             ? COMPACT_SEARCH_DRAWER_CLASS_NAME
@@ -2019,7 +2019,7 @@ function HandoffModeHeader({ onBack }: { onBack: () => void }) {
         <Icon name="X" className="size-3.5" aria-hidden />
       </button>
       <span className="min-w-0 truncate text-xs font-normal text-subtle-foreground">
-        Handoff to new thread
+        Handoff to new chat
       </span>
     </div>
   );

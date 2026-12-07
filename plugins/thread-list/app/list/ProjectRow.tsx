@@ -712,7 +712,7 @@ function EnvironmentThreadGroupHeaderActions({
     <SidebarRowControls
       primaryAction={
         <SidebarControlButton
-          label="New thread in environment"
+          label="New chat in environment"
           icon="MessageSquarePlus"
           onClick={onCreateNewThread}
         />

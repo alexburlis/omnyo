@@ -63,7 +63,7 @@ worktree` only; a provider takes its branch through `--environment-inputs`.
   Use an absolute path (for example, `--file "$PWD/report.pdf"`) for local files.
 - Spawn creates a root thread unless you pass `--parent-thread`.
 - Handoff can target any model, including one from the source provider. In
-  the follow-up picker, choose **Handoff to new thread**; **Exit handoff** in
+  the follow-up picker, choose **Handoff to new chat**; **Exit handoff** in
   the picker or composer restores the source execution settings and retains
   draft edits without the automatic source reference. Closing the picker
   keeps handoff active. The new thread inherits the source title unless an

@@ -341,7 +341,7 @@ export const guide: Guide = {
         <p>
           Each setup runs its own server. To use one Omnyo everywhere, keep the
           server on the computer that stays on, and add the other one from{" "}
-          <Ui icon="settings">Settings → Machines</Ui>. New threads can then run
+          <Ui icon="settings">Settings → Machines</Ui>. New chats can then run
           on either computer.
         </p>
       ),

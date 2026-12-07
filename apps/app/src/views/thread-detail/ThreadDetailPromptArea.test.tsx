@@ -2647,7 +2647,7 @@ describe("ThreadDetailPromptArea", () => {
       permissionMode: "auto",
     });
     expect(host!.getSelection?.()).toEqual(result);
-    expect(screen.getByTestId("submit-label").textContent).toBe("New thread");
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
     expect(screen.getByTestId("command-suggestions").textContent).toBe(
       "claude-code:new-thread",
     );
@@ -2792,7 +2792,7 @@ describe("ThreadDetailPromptArea", () => {
       providerId: "claude-code",
       model: "claude-opus-5",
     });
-    expect(screen.getByTestId("submit-label").textContent).toBe("New thread");
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
     expect(mocks.setReasoningLevel).not.toHaveBeenCalled();
   });
 
@@ -2827,7 +2827,7 @@ describe("ThreadDetailPromptArea", () => {
       screen.getByRole("button", { name: "Select same provider model" }),
     );
     expect(screen.getByTestId("selected-model").textContent).toBe("gpt-5-mini");
-    expect(screen.getByTestId("submit-label").textContent).toBe("New thread");
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
     expect(screen.getByTestId("command-suggestions").textContent).toBe(
       "codex:new-thread",
     );
@@ -2906,7 +2906,7 @@ describe("ThreadDetailPromptArea", () => {
     mocks.promptDraft.text = "Keep going";
     renderPromptArea();
     fireEvent.click(screen.getByRole("button", { name: "Start handoff" }));
-    expect(screen.getByTestId("submit-label").textContent).toBe("New thread");
+    expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
     fireEvent.click(
       screen.getByRole("button", { name: "Select same provider model" }),
     );
@@ -2931,12 +2931,12 @@ describe("ThreadDetailPromptArea", () => {
 
       fireEvent.click(screen.getByRole("button", { name: entryAction }));
 
-      expect(screen.getByTestId("submit-label").textContent).toBe("New thread");
+      expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
       expect(screen.getByTestId("submit-icon").textContent).toBe(
         "MessageSquarePlus",
       );
       expect(screen.getByTestId("submit-title").textContent).toBe(
-        "Create new thread (Enter)",
+        "Create new chat (Enter)",
       );
       expect(screen.getByTestId("selected-model").textContent).toBe(
         "claude-opus-5",

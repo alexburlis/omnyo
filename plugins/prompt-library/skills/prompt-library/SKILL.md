@@ -9,7 +9,7 @@ With Skills 0.6.0 or later running, starred prompts migrate without deleting the
 
 Open **+ → Prompts…** or press **Ctrl+R** in a composer. Search matches
 starred prompts and recent history. Select **Thread**, **Project**, or **All**;
-the scope is remembered per composer kind on this device. The new-thread
+the scope is remembered per composer kind on this device. The new chat
 composer offers Project and All. Arrow keys select, Tab switches scope, Enter
 inserts, and Escape closes. Desktop shows a full Markdown preview beside the
 list; narrow layouts open the preview when a row is tapped, with Back and Insert.
@@ -30,7 +30,7 @@ starred and 30 recent prompts in scope. Without a query, starred prompts come
 first, then recent ones. A query returns one ranked list: prompts that start
 with the query first, then by match type in that order, then starred prompts
 and prompts of the composer's kind (prompts that started a thread in the
-new-thread composer, follow-ups in a thread composer), then by relevance (rarer
+new chat composer, follow-ups in a thread composer), then by relevance (rarer
 words, repeated words, and shorter prompts score higher) decayed by age with a
 seven-day half-life; a starred prompt's age counts from its last use.
 A starred

@@ -126,7 +126,7 @@ export const guide: Guide = {
       body: (
         <Substeps>
           <li>
-            Choose <strong>New thread</strong> and pick your project below the
+            Choose <strong>New chat</strong> and pick your project below the
             message box. If the project is on more than one machine, pick the
             dev box in the machine menu.
           </li>
@@ -263,7 +263,7 @@ export const guide: Guide = {
             <strong>.omnyo-env-setup.sh failed</strong> output.
           </li>
           <li>
-            Fix the script, commit it, and start a new thread. Omnyo removes a
+            Fix the script, commit it, and start a new chat. Omnyo removes a
             worktree whose setup failed.
           </li>
           <li>
@@ -286,7 +286,7 @@ export const guide: Guide = {
             copies them into each new worktree.
           </li>
           <li>
-            Start a new thread. Keep secret values out of preview command
+            Start a new chat. Keep secret values out of preview command
             arguments and links.
           </li>
         </ol>

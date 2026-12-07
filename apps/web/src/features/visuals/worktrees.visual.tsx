@@ -38,7 +38,7 @@ export function Visual() {
       <aside className="fv-worktrees-side">
         <p className="fv-worktrees-new">
           <Glyph d="M12 8v8M8 12h8M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Z" />
-          New thread
+          New chat
         </p>
         <p className="fv-worktrees-head">
           Running

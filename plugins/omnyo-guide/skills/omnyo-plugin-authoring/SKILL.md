@@ -73,7 +73,7 @@ the same change.
 - Read references/frontend-renderer-slots.md for source, diff, message,
   timeline, palette, and provider-icon renderers or actions.
 - Read references/frontend-components.md for ThreadChat, provider controls,
-  source and diff viewers, links, panels, and the new-thread composer.
+  source and diff viewers, links, panels, and the new chat composer.
 - Read references/frontend-hooks-and-ui.md for hooks, composer customization,
   vendored components, runtime shims, styling, and crash isolation.
 

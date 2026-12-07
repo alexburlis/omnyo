@@ -99,7 +99,7 @@ function ToolbarExample() {
     <div className="inline-flex h-9 items-center gap-1 rounded-md border border-border/70 bg-background px-1">
       <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2">
         <Icon name="MessageSquarePlus" />
-        <span>New thread</span>
+        <span>New chat</span>
         <AppCommandShortcutPill shortcut={MAC_SHORTCUTS[0]} />
       </Button>
       <Button

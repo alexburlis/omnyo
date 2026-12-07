@@ -253,7 +253,7 @@ function pluginAppSurfaceItems(
       pluginId,
       slots.sidebarEntries,
       "sidebar-entry",
-      "Adds a labeled row under New thread that opens its page.",
+      "Adds a labeled row under New chat that opens its page.",
     ),
     ...namedSlotItems(
       pluginId,
@@ -290,7 +290,7 @@ function pluginAppSurfaceItems(
       pluginId,
       slots.newThreadPanelActions,
       "new-thread-panel",
-      "Adds an action that opens a panel beside the New thread screen.",
+      "Adds an action that opens a panel beside the New chat screen.",
     ),
     ...namedSlotItems(
       pluginId,

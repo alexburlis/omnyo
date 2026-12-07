@@ -17,7 +17,7 @@ const ACTIONS: readonly PaletteAction[] = [
     id: "app:thread.new",
     bucket: "Threads",
     group: "Threads",
-    title: "New thread",
+    title: "New chat",
     shortcut: shortcut("⌘ N", "Meta+N"),
     run: noop,
   },

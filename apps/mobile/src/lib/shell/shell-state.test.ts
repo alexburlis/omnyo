@@ -286,7 +286,7 @@ describe("resolveShellLoadPath", () => {
     ).toBe("/projects/p1/threads/thr_new");
   });
 
-  it("opens the new-thread page on a cold start", () => {
+  it("opens the new chat page on a cold start", () => {
     expect(
       resolveShellLoadPath({
         scope: firstScope,

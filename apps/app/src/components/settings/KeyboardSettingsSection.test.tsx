@@ -306,33 +306,33 @@ describe("KeyboardSettingsSection", () => {
     });
     const { rerender } = render(<KeyboardSettingsSection />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Reset shortcut for New thread" }),
+      screen.getByRole("button", { name: "Reset shortcut for New chat" }),
     );
     rerender(<KeyboardSettingsSection />);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut ⇧ ⌘ O",
+        name: "Record shortcut for New chat, current shortcut ⇧ ⌘ O",
       }),
     ).toBeTruthy();
     testState.isDesktop = true;
     rerender(<KeyboardSettingsSection />);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut ⌘ N",
+        name: "Record shortcut for New chat, current shortcut ⌘ N",
       }),
     ).toBeTruthy();
     platform.mockReturnValue("Linux");
     rerender(<KeyboardSettingsSection />);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut Ctrl + G",
+        name: "Record shortcut for New chat, current shortcut Ctrl + G",
       }),
     ).toBeTruthy();
     platform.mockReturnValue("Win32");
     rerender(<KeyboardSettingsSection />);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut unassigned",
+        name: "Record shortcut for New chat, current shortcut unassigned",
       }),
     ).toBeTruthy();
   });
@@ -369,7 +369,7 @@ describe("KeyboardSettingsSection", () => {
     render(<KeyboardSettingsSection />);
 
     const recorder = screen.getByRole("button", {
-      name: "Record shortcut for New thread, current shortcut Ctrl + G",
+      name: "Record shortcut for New chat, current shortcut Ctrl + G",
     });
 
     fireEvent.click(recorder);
@@ -386,7 +386,7 @@ describe("KeyboardSettingsSection", () => {
       },
     ]);
     fireEvent.click(
-      screen.getByRole("button", { name: "Clear shortcut for New thread" }),
+      screen.getByRole("button", { name: "Clear shortcut for New chat" }),
     );
     expect(testState.mutate.mock.lastCall?.[0]).toEqual([
       sharedRename,
@@ -396,7 +396,7 @@ describe("KeyboardSettingsSection", () => {
       { command: "thread.new", platform: "windows", shortcut: null },
     ]);
     fireEvent.click(
-      screen.getByRole("button", { name: "Reset shortcut for New thread" }),
+      screen.getByRole("button", { name: "Reset shortcut for New chat" }),
     );
     expect(testState.mutate.mock.lastCall?.[0]).toEqual([
       sharedRename,
@@ -406,12 +406,12 @@ describe("KeyboardSettingsSection", () => {
     ]);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+        name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
       }),
     ).toBeTruthy();
     expect(
       screen
-        .getByRole("button", { name: "Reset shortcut for New thread" })
+        .getByRole("button", { name: "Reset shortcut for New chat" })
         .hasAttribute("disabled"),
     ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
@@ -510,14 +510,14 @@ describe("KeyboardSettingsSection", () => {
     ).toBeDefined();
     expect(
       screen.queryByRole("button", {
-        name: /^Record shortcut for New thread,/,
+        name: /^Record shortcut for New chat,/,
       }),
     ).toBeNull();
 
     fireEvent.change(search, { target: { value: "ctrl+shift+o" } });
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+        name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
       }),
     ).toBeDefined();
 
@@ -554,7 +554,7 @@ describe("KeyboardSettingsSection", () => {
         fireEvent.change(search, { target: { value: query } });
         expect(
           screen.getByRole("button", {
-            name: /^Record shortcut for New thread,/,
+            name: /^Record shortcut for New chat,/,
           }),
         ).toBeDefined();
         expect(
@@ -644,9 +644,7 @@ describe("KeyboardSettingsSection", () => {
     );
     render(<KeyboardSettingsSection />);
     expect(
-      screen.getByText(
-        /Default shortcut left unbound: also used by New thread/,
-      ),
+      screen.getByText(/Default shortcut left unbound: also used by New chat/),
     ).toBeTruthy();
     expect(
       screen.getByRole("button", {
@@ -671,7 +669,7 @@ describe("KeyboardSettingsSection", () => {
 
   it("records, clears, and resets a command shortcut", () => {
     render(<KeyboardSettingsSection />);
-    const defaults = screen.getByLabelText("Default shortcuts for New thread");
+    const defaults = screen.getByLabelText("Default shortcuts for New chat");
     const webLabel = within(defaults).getByText("Web");
     const webGroup = webLabel.parentElement;
     const webDefault = within(webGroup!).getByText("Ctrl + Shift + O");
@@ -684,7 +682,7 @@ describe("KeyboardSettingsSection", () => {
     expect(within(defaults).queryByText("Windows/Linux web")).toBeNull();
 
     const recorder = screen.getByRole("button", {
-      name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+      name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
     });
 
     const recorderShortcut = within(recorder).getByText("Ctrl + Shift + O");
@@ -718,7 +716,7 @@ describe("KeyboardSettingsSection", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Clear shortcut for New thread",
+        name: "Clear shortcut for New chat",
       }),
     );
     expect(testState.mutate).toHaveBeenLastCalledWith(
@@ -728,7 +726,7 @@ describe("KeyboardSettingsSection", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Reset shortcut for New thread",
+        name: "Reset shortcut for New chat",
       }),
     );
     expect(testState.mutate).toHaveBeenLastCalledWith(
@@ -777,7 +775,7 @@ describe("KeyboardSettingsSection", () => {
     const { rerender } = render(<KeyboardSettingsSection />);
 
     const recorder = screen.getByRole("button", {
-      name: /^Record shortcut for New thread,/,
+      name: /^Record shortcut for New chat,/,
     });
 
     fireEvent.click(recorder);
@@ -808,7 +806,7 @@ describe("KeyboardSettingsSection", () => {
     render(<KeyboardSettingsSection />);
 
     const newThreadRecorder = screen.getByRole("button", {
-      name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+      name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
     });
 
     fireEvent.click(newThreadRecorder);
@@ -830,7 +828,7 @@ describe("KeyboardSettingsSection", () => {
       shiftKey: true,
     });
 
-    expect(screen.getByRole("alert").textContent).toContain("New thread");
+    expect(screen.getByRole("alert").textContent).toContain("New chat");
     expect(testState.mutate.mock.lastCall?.[0]).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -857,7 +855,7 @@ describe("KeyboardSettingsSection", () => {
     render(<KeyboardSettingsSection />);
 
     const recorder = screen.getByRole("button", {
-      name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+      name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
     });
 
     fireEvent.click(recorder);
@@ -871,7 +869,7 @@ describe("KeyboardSettingsSection", () => {
     expect(testState.mutate.mock.lastCall?.[0]).toEqual([]);
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut Ctrl + Shift + O",
+        name: "Record shortcut for New chat, current shortcut Ctrl + Shift + O",
       }),
     ).toBeDefined();
 
@@ -882,7 +880,7 @@ describe("KeyboardSettingsSection", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Record shortcut for New thread, current shortcut Ctrl + Shift + U",
+        name: "Record shortcut for New chat, current shortcut Ctrl + Shift + U",
       }),
     ).toBeDefined();
   });

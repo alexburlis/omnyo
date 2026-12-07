@@ -136,7 +136,7 @@ export function buildMessageActions({
       ? [
           {
             icon: "Fork",
-            label: "Fork into new thread",
+            label: "Fork into new chat",
             onSelect: onFork,
             disabled: forkDisabled,
           },
@@ -194,7 +194,9 @@ export function MessageActionMenuItems({
       onSelect={action.onSelect}
       textValue={action.label}
     >
-      {action.plugin === undefined ? null : <MessageActionIcon action={action} />}
+      {action.plugin === undefined ? null : (
+        <MessageActionIcon action={action} />
+      )}
       {action.label}
     </ActionMenuItem>
   ));

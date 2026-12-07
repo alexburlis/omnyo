@@ -64,7 +64,7 @@ export function SidebarHeaderControls({
       primaryAction={
         showNewThread ? (
           <SidebarControlButton
-            label={`New thread in ${label}`}
+            label={`New chat in ${label}`}
             icon="MessageSquarePlus"
             onClick={() => onNewThread?.()}
             disabled={!onNewThread}

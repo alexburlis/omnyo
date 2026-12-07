@@ -253,7 +253,7 @@ afterEach(() => {
 });
 
 describe("RootComposeSecondaryContent desktop layout", () => {
-  it("always offers a new tab from the new-thread right panel", async () => {
+  it("always offers a new tab from the New chat right panel", async () => {
     renderRootCompose({
       isCompactViewport: false,
       isSecondaryPanelOpen: true,

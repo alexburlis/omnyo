@@ -43,7 +43,7 @@ function eightPaneLayout(): SplitLayout {
 }
 
 describe("mixed page navigation", () => {
-  it("keeps New Thread as a singleton and focuses its existing pane", () => {
+  it("keeps New chat as a singleton and focuses its existing pane", () => {
     const withCompose = splitPane(twoPaneLayout(), "pane-2", "bottom", {
       kind: "new-thread",
     });

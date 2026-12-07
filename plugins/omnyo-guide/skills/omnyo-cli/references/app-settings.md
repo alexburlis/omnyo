@@ -184,7 +184,7 @@ value, expectedRevision })` with the revision from
 - Bindings for non-native actions apply in browser and desktop clients. Command
   contexts and native-only availability remain server-owned. Reusing a chord
   can be intentional when contexts do not overlap; the UI identifies reuse.
-- New Thread, New Window, New Tab, Close, and Settings in the desktop menu use
+- New Chat, New Window, New Tab, Close, and Settings in the desktop menu use
   the same resolved shortcuts as renderer commands.
 - The complete default table is in `docs/configuration.md` in the Omnyo source
   repository.
@@ -330,7 +330,7 @@ may support only some modes. Unsupported choices fail rather than expand access.
   every screen size. Home is at the top and returns to the last thread; the
   visible destinations (Plugins, Skills, and plugin panels) follow; More holds
   hidden destinations and Customize rail; Settings is at the bottom.
-- New thread sits in the sidebar header and cannot be hidden. The list beside
+- New chat sits in the sidebar header and cannot be hidden. The list beside
   the rail swaps between the thread list, Plugins, Skills, and Settings.
 - Collapsing the sidebar hides the list beside the rail and leaves the rail in
   place.

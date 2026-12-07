@@ -138,7 +138,7 @@ screen size. Home is at the top and returns to the last thread; the visible
 destinations (Plugins, Skills, and plugin panels) follow; More holds hidden
 destinations and Customize rail; Settings is at the bottom. Customize rail
 makes the destination icons wiggle: drag them (or press Alt+Up/Down) to reorder,
-and switch destinations on or off in the popover beside them. New thread sits in
+and switch destinations on or off in the popover beside them. New chat sits in
 the sidebar header and cannot be hidden. The list beside the rail swaps between the thread list,
 Plugins, Skills, and Settings, and collapsing the sidebar hides that list and
 leaves the rail. Rail order and visibility are `omnyo settings ui` keys
@@ -315,7 +315,7 @@ Reset removes an override and returns to Omnyo's current default; Clear explicit
 disables a command. `Mod` means Command on macOS and Control on Windows/Linux.
 Bindings for non-native actions apply in browser and desktop clients. Command
 contexts and native-only availability remain server-owned, and desktop menu
-accelerators for New Thread, New Window, New Tab, Close, and Settings use the
+accelerators for New Chat, New Window, New Tab, Close, and Settings use the
 same resolved bindings. The complete default table is in docs/configuration.md.
 
   omnyo settings keyboard list

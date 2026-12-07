@@ -43,7 +43,7 @@ interface SurfaceCase {
 
 const SURFACES: readonly SurfaceCase[] = [
   { name: "thread view", available: true },
-  { name: "New thread screen without a thread", available: false },
+  { name: "New chat screen without a thread", available: false },
   { name: "plugin page", available: true },
 ];
 

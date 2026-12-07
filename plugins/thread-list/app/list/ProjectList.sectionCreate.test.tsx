@@ -100,10 +100,10 @@ async function createSectionFrom(actionsLabel: string) {
 }
 
 describe("creating a sidebar section", () => {
-  it("pins new threads from the Pinned header", async () => {
+  it("pins new chats from the Pinned header", async () => {
     const { inspection } = renderCustomSections(true);
     fireEvent.click(
-      await screen.findByRole("button", { name: "New thread in Pinned" }),
+      await screen.findByRole("button", { name: "New chat in Pinned" }),
     );
     expect(inspection.navigateCalls).toContainEqual({
       method: "toCompose",
@@ -118,7 +118,7 @@ describe("creating a sidebar section", () => {
     const { inspection } = renderCustomSections();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "New thread in Alpha section",
+        name: "New chat in Alpha section",
       }),
     );
 

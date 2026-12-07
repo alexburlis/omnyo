@@ -328,7 +328,7 @@ export const CORE_THREAD_ACTIONS: readonly PluginThreadActionRegistration<unknow
       id: "newThreadInEnvironment",
       group: GROUPS.open,
       order: 20,
-      title: "New thread in environment",
+      title: "New chat in environment",
       icon: "MessageSquarePlus",
       item: ({ thread, navigate }) => {
         const environment = thread.environment;
@@ -338,7 +338,7 @@ export const CORE_THREAD_ACTIONS: readonly PluginThreadActionRegistration<unknow
         }
 
         return {
-          label: "New thread in environment",
+          label: "New chat in environment",
           icon: "MessageSquarePlus",
           run: () =>
             navigate.toCompose({

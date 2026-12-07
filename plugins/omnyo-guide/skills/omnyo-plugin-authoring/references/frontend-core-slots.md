@@ -112,7 +112,7 @@ Slot props contracts (versioned, additive-only):
   `label`. Legacy `dot` is unread information and does not create a rail mark.
   Keep icons plain and let the host draw marks; never target rail DOM nodes.
   Omnyo automatically wraps every plugin page in the same host-owned App panel
-  used by New thread and thread pages. The page component supplies only its
+  used by New chat and thread pages. The page component supplies only its
   main body; it must not mount a second panel layout or register Browser and
   Terminal itself. Omnyo owns the desktop split, compact drawer, header/panel
   toggle, resizing, tab strip, persistence, and the shared `panel.toggle`,
@@ -187,7 +187,7 @@ target? })`. Inside the fixed-tab component,
 - `threadPanelAction` → an entry in the thread right panel's new-tab
   Actions list (next to "Start side chat" / "Start terminal"), labeled
   `title` with your compact plugin icon. This slot is only offered for an
-  existing thread; it never renders on the root New thread screen, and its
+  existing thread; it never renders on the root New chat screen, and its
   `threadId` stays required. Registration:
   `{ id, title, icon?, component, layout?, run? }`. Activating it calls
   `run({ threadId, openPanel })` — do anything there (rpc, toast), and/or
@@ -212,7 +212,7 @@ target? })`. Inside the fixed-tab component,
   document-like content; `"flush"` gives it the full tab area (no padding,
   definite height, no host scrolling) — right for app-like content that
   owns its layout, such as `ThreadChat`.
-- `experimental_newThreadPanelAction` → the root New thread counterpart to
+- `experimental_newThreadPanelAction` → the root New chat counterpart to
   `threadPanelAction`. It appears in that screen's right-panel Actions list
   and never appears beside an existing thread. Registration has the same
   `{ id, title, icon?, component, layout?, run? }` shape, but activating it
@@ -254,7 +254,7 @@ target? })`. Inside the fixed-tab component,
 - `experimental_sidebarEntry` → no component; the host draws the row.
   `ExperimentalSidebarEntryRegistration` takes `{ id, title, icon, panel,
 tooltip, useStatus? }`. The host draws one labeled row directly under "New
-  thread" and above the chat list, in every sidebar scope and in the phone
+  chat" and above the chat list, in every sidebar scope and in the phone
   drawer, outside the scrolling list and outside replacement chat lists.
   `panel` is the `id` of one of the plugin's own `navPanel` registrations; the
   row opens it and that page gets no rail icon. `useStatus()` runs inside the
@@ -339,7 +339,7 @@ The user can pin a specific provider under **Settings → Appearance →
 Sidebar**. The choice is per client. Omnyo ships its own list as the bundled
 `thread-list` plugin; there is no separate built-in list.
 
-Your component gets the scrolling list and nothing else. The New-thread button,
+Your component gets the scrolling list and nothing else. The New chat button,
 the navigation rail, and the footer stay host-rendered —
 other plugins live in two of those, so a replaced list must not remove them.
 Put your own controls at the top of your scroll area instead.

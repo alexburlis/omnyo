@@ -1532,7 +1532,7 @@ function NonThreadPaneContent({
 
   const label =
     panelChrome?.title ??
-    (content.kind === "plugin-detail" ? "Extension" : "New thread");
+    (content.kind === "plugin-detail" ? "Extension" : "New chat");
 
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (
@@ -1662,7 +1662,7 @@ function NonThreadPaneContent({
                   >
                     {content.kind === "plugin-detail"
                       ? "Extension"
-                      : "New thread"}
+                      : "New chat"}
                   </p>
                 )}
               </div>

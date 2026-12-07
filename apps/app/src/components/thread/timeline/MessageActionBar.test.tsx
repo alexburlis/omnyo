@@ -234,7 +234,7 @@ describe("MessageActionBar", () => {
       "Edit message",
       "Copy link",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
       "Summarize",
     ]);
     expect(
@@ -296,7 +296,7 @@ describe("MessageActionBar", () => {
     ).toEqual([
       "Copy link",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
       "Summarize",
       "Translate",
     ]);
@@ -327,7 +327,7 @@ describe("MessageActionBar", () => {
       "Copy message",
       "Edit message",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
     ]);
   });
 

@@ -1029,7 +1029,7 @@ four seconds to show hints. Set the preference with
 | Area      | Command                                   | Default                           | Availability             |
 | --------- | ----------------------------------------- | --------------------------------- | ------------------------ |
 | Palette   | Quick palette                             | `Mod+Shift+P`                     | All clients              |
-| Threads   | New thread                                | `Mod+N` / `Mod+Shift+O`           | Desktop / web            |
+| Threads   | New chat                                  | `Mod+N` / `Mod+Shift+O`           | Desktop / web            |
 | Threads   | Search threads                            | `Mod+K`                           | All clients              |
 | Threads   | Rename focused thread                     | Unassigned                        | Thread view              |
 | Threads   | Archive focused thread                    | Unassigned                        | Thread view              |
@@ -1083,7 +1083,7 @@ terminal that still runs a command, here or in the terminal panel, asks first.
 The terminal is an ordinary chat terminal, so `omnyo terminal` lists and drives
 it too; `omnyo terminal foreground` shows what it is running.
 
-The desktop application menu uses the same resolved bindings for New Thread,
+The desktop application menu uses the same resolved bindings for New Chat,
 New Window, New Tab, Close, and Settings. There is no separate menu shortcut
 configuration.
 
@@ -1177,7 +1177,7 @@ star in their corner that never moves the level, and a level the model lacks is
 an empty slot. Clicking a model name there keeps the current
 level when the model offers it, or the closest supported level otherwise. On
 phones, only the selected row and the row under the keyboard cursor show their
-levels. Agent options and Handoff to new thread stay below the list.
+levels. Agent options and Handoff to new chat stay below the list.
 
 Speed is a mode, not part of a model choice. ⚡ beside the model button turns
 fast mode on or off and is filled while it is on. When the model also offers
@@ -1239,8 +1239,8 @@ have no number shortcuts.
 
 In an existing chat, other providers' groups and favorite rows show a New chat
 label, and their favorites appear in the switcher after this provider's, marked
-with a new-chat icon. Choosing one starts a handoff to a new thread; the Handoff
-to new thread header's close button cancels it.
+with a new-chat icon. Choosing one starts a handoff to a new chat; the Handoff
+to new chat header's close button cancels it.
 
 Every desktop composer shows the switcher except these, which keep the model
 button:
@@ -1629,7 +1629,7 @@ screen size. Home is at the top and returns to the last thread; the visible
 destinations (Plugins, Skills, and plugin panels) follow; More holds hidden
 destinations and Customize rail; Settings is at the bottom. Customize rail
 makes the destination icons wiggle: drag them (or press Alt+Up/Down) to reorder,
-and switch destinations on or off in the popover beside them. New thread sits in
+and switch destinations on or off in the popover beside them. New chat sits in
 the sidebar header and cannot be hidden. The list beside the rail swaps between the thread list,
 Plugins, Skills, and Settings, and collapsing the sidebar hides that list and
 leaves the rail. `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`
@@ -2942,7 +2942,7 @@ The bundled Prompt Library plugin is disabled by default. Enable it in
 Settings → Plugins or with `omnyo plugin enable omnyo--prompt-library`. Its
 **Search prompts** command defaults to Ctrl+R and can be rebound in Keyboard
 Settings. Search scope is remembered in browser local storage separately for
-new-thread and follow-up composers. Starred text and mentions persist in the
+new chat and follow-up composers. Starred text and mentions persist in the
 plugin database. See the [Prompt Library skill](../plugins/prompt-library/skills/prompt-library/SKILL.md)
 for CLI and SDK commands.
 

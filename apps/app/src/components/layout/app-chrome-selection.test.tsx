@@ -33,7 +33,7 @@ describe("app chrome opts out of text selection", () => {
     render(
       <SidebarProvider>
         <Sidebar>
-          <span>New thread</span>
+          <span>New chat</span>
         </Sidebar>
         <SidebarTrigger />
         <AppPageHeader center={<p>Thread title</p>} />
@@ -55,7 +55,7 @@ describe("app chrome opts out of text selection", () => {
       <CompactViewportOverrideProvider isCompactViewport>
         <SidebarProvider>
           <Sidebar>
-            <span>New thread</span>
+            <span>New chat</span>
           </Sidebar>
         </SidebarProvider>
       </CompactViewportOverrideProvider>,

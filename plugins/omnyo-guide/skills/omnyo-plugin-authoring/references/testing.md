@@ -203,7 +203,7 @@ schedules run only when driven (no restart timers or cron sweep); storage is
 process-local and secrets stay in memory; `api.sdk` is always bound and
 unstubbed calls throw; cross-plugin collisions are outside one fake host. The
 frontend harness validates SDK registration and synthetic composer behavior.
-Its new-thread component does not reproduce host selection reconciliation,
+Its New chat composer does not reproduce host selection reconciliation,
 persistence, layout/CSS, routing, crash boundaries, or multi-plugin
 arbitration. Use a live loop for those host boundaries.
 
