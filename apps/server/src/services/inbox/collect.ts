@@ -24,6 +24,7 @@ import {
 import type { AppDeps } from "../../types.js";
 import { readWorkContinuations } from "../threads/thread-completion.js";
 import { toThreadListEntryResponses } from "../threads/thread-runtime-display.js";
+import { readActiveRootWorkSignals } from "../threads/thread-work.js";
 import { ThreadWorkFacts } from "../threads/thread-work-facts.js";
 import { isAdmittingToInbox } from "./admission.js";
 import { listFamilyThreads, type InboxThreadRow } from "./family.js";
@@ -425,10 +426,19 @@ export function collectInboxEntries(
     }
   }
 
+  const rootSignalsByRoot = readActiveRootWorkSignals(
+    db,
+    roots.map((root) => root.id),
+    options.now,
+  );
+
   const result: InboxEntry[] = [];
 
   for (const root of roots) {
     const continuation = continuations.get(root.id);
+    const rootSignals = rootSignalsByRoot.get(root.id);
+    const handledChildren = rootSignals?.handledChildThreadIds;
+    const pluginWaits = rootSignals?.pluginWaits ?? [];
 
     const members = [
       root,
@@ -441,7 +451,11 @@ export function collectInboxEntries(
       const entry = entries.get(member.id);
       const work = entry?.work ?? null;
 
-      const failure = failuresByThread.get(member.id)?.at(-1);
+      const failure =
+        member.id !== root.id && handledChildren?.has(member.id)
+          ? undefined
+          : failuresByThread.get(member.id)?.at(-1);
+
       const memberQueued = queuedByThread.get(member.id) ?? [];
 
       const ownerQueued = memberQueued.filter((row) => row.ownerQueued);
@@ -603,6 +617,32 @@ export function collectInboxEntries(
     const work = rootEntry?.work ?? null;
     const assessment = work?.assessment;
 
+    const existingWaitIds = new Set(familyWaits.map((wait) => wait.id));
+
+    for (const wait of pluginWaits) {
+      if (existingWaitIds.has(wait.id)) continue;
+      existingWaitIds.add(wait.id);
+      familyWaits.push({
+        id: wait.id,
+        threadId: root.id,
+        kind: "event",
+        status: "live",
+        forText: wait.reason,
+        createdBy: "agent",
+        ownerAccepted: true,
+        deadline: null,
+        nextCheckAt: null,
+        checkCount: 0,
+        reminderAt: null,
+        readiness: "all",
+        conditions: [],
+        proposalKind: null,
+        proposalReceiptId: null,
+        questionId: null,
+        behindTitle: null,
+      });
+    }
+
     const waiters = (pendingChatConditionsBySource.get(root.id) ?? [])
       .filter(({ condition }) => condition.state !== "met")
       .map(({ wait }) => ({
@@ -636,8 +676,12 @@ export function collectInboxEntries(
       receipts: (receiptsByRoot.get(root.id) ?? [])
         .filter(
           (receipt) =>
-            !isChatStallReceipt(receipt) ||
-            ownerStallReceiptIds.has(receipt.id),
+            !(
+              receipt.threadId !== root.id &&
+              handledChildren?.has(receipt.threadId)
+            ) &&
+            (!isChatStallReceipt(receipt) ||
+              ownerStallReceiptIds.has(receipt.id)),
         )
         .map((receipt) => ({
           id: receipt.id,

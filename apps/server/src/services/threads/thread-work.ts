@@ -111,6 +111,97 @@ const DEPENDENT_WORK_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
   "parent-changed",
 ]);
 
+function readContributorAvailability(
+  db: DbConnection,
+): ReadonlyMap<string, boolean> {
+  return (
+    contributorStates.get(db)?.() ??
+    new Map(
+      db
+        .select({ id: installedPlugins.id, enabled: installedPlugins.enabled })
+        .from(installedPlugins)
+        .all()
+        .map((plugin) => [plugin.id, plugin.enabled]),
+    )
+  );
+}
+
+export interface ActiveRootWorkSignals {
+  readonly handledChildThreadIds: ReadonlySet<string>;
+  readonly pluginWaits: readonly ThreadWorkWait[];
+}
+
+type StoredSignalContribution = (ReturnType<
+  typeof readStoredThreadWork
+> extends Map<string, infer V>
+  ? V
+  : never)["signals"][number];
+
+function isContributionActiveAndValid(
+  contribution: StoredSignalContribution,
+  available: ReadonlyMap<string, boolean>,
+  now: number,
+): boolean {
+  const active = available.get(contribution.pluginId) !== false;
+
+  const valid =
+    contribution.value.validUntil === null
+      ? available.has(contribution.pluginId)
+      : contribution.value.validUntil > now;
+
+  return active && valid;
+}
+
+function activeRootWorkSignalsFromSignals(
+  contributions: readonly StoredSignalContribution[],
+  available: ReadonlyMap<string, boolean>,
+  now: number,
+): ActiveRootWorkSignals {
+  const handledChildThreadIds = new Set<string>();
+  const pluginWaits: ThreadWorkWait[] = [];
+
+  for (const contribution of [...contributions].sort((a, b) =>
+    a.pluginId.localeCompare(b.pluginId),
+  )) {
+    if (!isContributionActiveAndValid(contribution, available, now)) continue;
+
+    for (const handledId of contribution.value.handledChildThreadIds ?? [])
+      handledChildThreadIds.add(handledId);
+
+    pluginWaits.push(...contribution.value.waits);
+  }
+
+  return { handledChildThreadIds, pluginWaits };
+}
+
+export function readActiveRootWorkSignals(
+  db: DbConnection,
+  threadIds: readonly string[],
+  now: number = Date.now(),
+): ReadonlyMap<string, ActiveRootWorkSignals> {
+  if (threadIds.length === 0) return new Map();
+
+  const stored = readStoredThreadWork(db, [...new Set(threadIds)]);
+  const available = readContributorAvailability(db);
+  const result = new Map<string, ActiveRootWorkSignals>();
+
+  for (const [threadId, saved] of stored.entries()) {
+    const signals = activeRootWorkSignalsFromSignals(
+      saved.signals,
+      available,
+      now,
+    );
+
+    if (
+      signals.handledChildThreadIds.size > 0 ||
+      signals.pluginWaits.length > 0
+    )
+      result.set(threadId, signals);
+  }
+
+  return result;
+}
+
 const contributorStates = new WeakMap<
   DbConnection,
   () => ReadonlyMap<string, boolean>
@@ -669,15 +760,7 @@ export function buildThreadWorkSummaries(
     archiveCandidates.map(({ threadId }) => threadId),
   );
 
-  const available =
-    contributorStates.get(db)?.() ??
-    new Map(
-      db
-        .select({ id: installedPlugins.id, enabled: installedPlugins.enabled })
-        .from(installedPlugins)
-        .all()
-        .map((plugin) => [plugin.id, plugin.enabled]),
-    );
+  const available = readContributorAvailability(db);
 
   const interactions = new Map<
     string,
@@ -724,21 +807,11 @@ export function buildThreadWorkSummaries(
       a.pluginId.localeCompare(b.pluginId),
     );
 
-    const handledChildThreadIds = new Set<string>();
-
-    for (const contribution of contributions) {
-      const active = available.get(contribution.pluginId) !== false;
-
-      const valid =
-        contribution.value.validUntil === null
-          ? available.has(contribution.pluginId)
-          : contribution.value.validUntil > now;
-
-      if (!active || !valid) continue;
-
-      for (const handledId of contribution.value.handledChildThreadIds ?? [])
-        handledChildThreadIds.add(handledId);
-    }
+    const { handledChildThreadIds } = activeRootWorkSignalsFromSignals(
+      contributions,
+      available,
+      now,
+    );
 
     const delegated: DependentWork[] = [];
 
@@ -946,12 +1019,11 @@ export function buildThreadWorkSummaries(
     }
 
     for (const contribution of contributions) {
-      const active = available.get(contribution.pluginId) !== false;
-
-      const valid =
-        contribution.value.validUntil === null
-          ? available.has(contribution.pluginId)
-          : contribution.value.validUntil > now;
+      const activeAndValid = isContributionActiveAndValid(
+        contribution,
+        available,
+        now,
+      );
 
       const claimsOwnership =
         contribution.value.activity.length > 0 ||
@@ -968,13 +1040,13 @@ export function buildThreadWorkSummaries(
 
       if (
         !contribution.value.complete ||
-        ((!active || !valid) && claimsOwnership)
+        (!activeAndValid && claimsOwnership)
       ) {
         evidence.coverageComplete = false;
         evidence.unknownReason = `Work owned by ${contribution.pluginId} could not be verified.`;
       }
 
-      if (!active || !valid) continue;
+      if (!activeAndValid) continue;
       evidence.activity.push(...contribution.value.activity);
       evidence.waits.push(...contribution.value.waits);
 

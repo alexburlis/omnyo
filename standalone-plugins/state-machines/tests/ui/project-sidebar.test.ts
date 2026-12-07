@@ -377,7 +377,7 @@ describe("state machine sidebar groups", () => {
 
     const [cycleN, cycle11] = holder.children!;
     expect(cycleN).toMatchObject({
-      id: "sm:mch_sentry:c:asrun_omnyo_n",
+      id: "sm:mch_sentry:i:ins_sentry:c:asrun_omnyo_n",
       label: "OMNYO-N",
       icon: "GitBranch",
       experimental_subtitle: "TypeError in startup-shell-plugins",
@@ -388,7 +388,7 @@ describe("state machine sidebar groups", () => {
       count: 1,
     });
     expect(cycle11).toMatchObject({
-      id: "sm:mch_sentry:c:asrun_omnyo_11",
+      id: "sm:mch_sentry:i:ins_sentry:c:asrun_omnyo_11",
       label: "OMNYO-11",
       icon: "GitBranch",
       experimental_clickToToggle: true,
@@ -506,5 +506,121 @@ describe("state machine sidebar groups", () => {
       "thr_child",
       "thr_home",
     ]);
+  });
+
+  test("keeps item IDs unique when multiple instances share the same cycle key or step thread", () => {
+    const groups = buildStateMachineSidebarGroups({
+      projects: [makeProject()],
+      pluginId: "state-machines",
+      openMachine: vi.fn(),
+      openThread: vi.fn(),
+      threads: [
+        makeThread({ id: "thr_home_1", title: "Root 1", updatedAt: 10 }),
+        makeThread({ id: "thr_step_1", title: "Step A", updatedAt: 20 }),
+        makeThread({ id: "thr_step_2", title: "Step B", updatedAt: 30 }),
+      ],
+      machines: [
+        makeMachine({
+          machineId: "mch_rc",
+          name: "Omnyo Sentry root-cause maintenance",
+          instances: [
+            {
+              instanceId: "ins_old",
+              lifecycle: "stopped",
+              phase: null,
+              stateId: "investigate",
+              stateTitle: "Investigate",
+              homeThreadId: null,
+              stepThreadIds: ["thr_step_1"],
+              cycles: [
+                {
+                  key: "run_8806627f",
+                  label: "Cycle shared",
+                  title: "Old run",
+                  updatedAt: 20,
+                  steps: [
+                    {
+                      invocationId: "inv_1",
+                      threadId: "thr_step_1",
+                      stateId: "investigate",
+                      stateTitle: "Investigate",
+                      status: "cancelled",
+                      attempt: 1,
+                      dispatchedAt: 20,
+                      failureReason: null,
+                      dismissedAt: null,
+                      skipped: false,
+                    },
+                  ],
+                },
+              ],
+              updatedAt: 20,
+            },
+            {
+              instanceId: "ins_new",
+              lifecycle: "completed",
+              phase: null,
+              stateId: "done",
+              stateTitle: "Done",
+              homeThreadId: "thr_home_1",
+              stepThreadIds: ["thr_step_1", "thr_step_2"],
+              cycles: [
+                {
+                  key: "run_8806627f",
+                  label: "Cycle shared",
+                  title: "New run",
+                  updatedAt: 30,
+                  steps: [
+                    {
+                      invocationId: "inv_2a",
+                      threadId: "thr_step_1",
+                      stateId: "investigate",
+                      stateTitle: "Investigate",
+                      status: "succeeded",
+                      attempt: 1,
+                      dispatchedAt: 25,
+                      failureReason: null,
+                      dismissedAt: null,
+                      skipped: false,
+                    },
+                    {
+                      invocationId: "inv_2b",
+                      threadId: "thr_step_2",
+                      stateId: "fix",
+                      stateTitle: "Fix",
+                      status: "succeeded",
+                      attempt: 1,
+                      dispatchedAt: 30,
+                      failureReason: null,
+                      dismissedAt: null,
+                      skipped: false,
+                    },
+                  ],
+                },
+              ],
+              updatedAt: 30,
+            },
+          ],
+        }),
+      ],
+    });
+
+    const holder = groups[0]!.items[0]!;
+    expect(holder.children?.map((child) => child.id)).toEqual([
+      "sm:mch_rc:i:ins_new:c:run_8806627f",
+      "sm:mch_rc:i:ins_old:c:run_8806627f",
+    ]);
+
+    const seenIds = new Set<string>();
+
+    const visit = (items: typeof holder.children) => {
+      for (const item of items ?? []) {
+        expect(seenIds.has(item.id)).toBe(false);
+        seenIds.add(item.id);
+        visit(item.children);
+      }
+    };
+
+    visit([holder]);
   });
 });

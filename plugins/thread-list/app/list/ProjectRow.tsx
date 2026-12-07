@@ -2443,6 +2443,7 @@ function ProjectRowComponent({
           >
             <ProjectSidebarItems
               projectId={project.id}
+              filter="non-coworkers"
               onNavigate={onProjectSelect}
             />
             <ProjectThreadTree

@@ -352,12 +352,12 @@ function buildMachineCycles(args: {
   } = args;
 
   const entries: CycleEntry[] = [];
+  const seenStepThreads = new Set<string>();
   const cycleThreadIds = new Set<string>();
   let runningStepLabel: string | null = null;
 
   for (const instance of machine.instances) {
     for (const cycle of instance.cycles ?? []) {
-      const seenStepThreads = new Set<string>();
       const stepItems: ExperimentalProjectSidebarItem[] = [];
       let hasAttention = false;
       let hasBlockingFailure = false;
@@ -445,7 +445,19 @@ function buildMachineCycles(args: {
       entry.hasAttention || entry.hasBlockingFailure || entry.hasRunning || entry.hasSkippedWarning,
   );
 
+  const seenCycleIds = new Set<string>();
+
   const cycleItems: ExperimentalProjectSidebarItem[] = shown.map((entry) => {
+    const baseCycleId = `${machineItemId}:i:${entry.instanceId}:c:${entry.cycle.key}`;
+    let cycleId = baseCycleId;
+    let suffix = 2;
+
+    while (seenCycleIds.has(cycleId)) {
+      cycleId = `${baseCycleId}:${suffix++}`;
+    }
+
+    seenCycleIds.add(cycleId);
+
     const cycleIndicator: PluginSidebarThreadIndicator | undefined = entry.hasAttention
       ? "waiting-for-input"
       : entry.hasBlockingFailure
@@ -469,7 +481,7 @@ function buildMachineCycles(args: {
       entry.hasAttention || entry.hasBlockingFailure || entry.hasRunning || entry.hasSkippedWarning;
 
     const item: ExperimentalProjectSidebarItem = {
-      id: `${machineItemId}:c:${entry.cycle.key}`,
+      id: cycleId,
       label: entry.cycle.label,
       icon: "GitBranch",
       href: machineHref,

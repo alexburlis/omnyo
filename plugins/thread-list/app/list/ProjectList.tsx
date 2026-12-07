@@ -1,5 +1,6 @@
 import {
   ProjectSidebarItems,
+  SidebarCoworkersSection,
   projectSidebarClaims,
 } from "./ProjectSidebarItems.js";
 import { experimental_useProjectSidebarItems } from "@omnyo/plugin-sdk/app";
@@ -873,6 +874,7 @@ function ProjectModeSections({
           {personalProjectId !== null && (
             <ProjectSidebarItems
               projectId={personalProjectId}
+              filter="non-coworkers"
               onNavigate={onProjectSelect}
             />
           )}
@@ -910,6 +912,7 @@ function ProjectModeSections({
           {personalProjectId !== null && (
             <ProjectSidebarItems
               projectId={personalProjectId}
+              filter="non-coworkers"
               onNavigate={() => {
                 close();
                 onProjectSelect?.();
@@ -948,6 +951,7 @@ function ProjectModeSections({
           <>
             <ProjectSidebarItems
               projectId={row.project.id}
+              filter="non-coworkers"
               onNavigate={() => {
                 close();
                 onProjectSelect?.();
@@ -973,47 +977,53 @@ function ProjectModeSections({
   ];
 
   return (
-    <GroupedModeSections
-      visibilityGroups={visibilityGroups}
-      order={order}
-      persistedOrder={persistedOrder}
-      onOrderChange={onOrderChange}
-      label="Projects"
-      selectedThreadId={selectedThreadId}
-      threadDnd={threadDnd}
-      builtInSections={builtInSections}
-      reorderDisabled={reorderDisabled}
-      collapsedSectionIds={collapsedSectionIds}
-      onToggleCollapsed={onToggleCollapsed}
-      showPinnedSection={showPinnedSection}
-      renderEntitySection={(sectionId, consumeClickSuppression) => {
-        const row = projectRowsBySectionId.get(sectionId);
+    <>
+      <SidebarCoworkersSection
+        projects={projects}
+        onNavigate={onProjectSelect}
+      />
+      <GroupedModeSections
+        visibilityGroups={visibilityGroups}
+        order={order}
+        persistedOrder={persistedOrder}
+        onOrderChange={onOrderChange}
+        label="Projects"
+        selectedThreadId={selectedThreadId}
+        threadDnd={threadDnd}
+        builtInSections={builtInSections}
+        reorderDisabled={reorderDisabled}
+        collapsedSectionIds={collapsedSectionIds}
+        onToggleCollapsed={onToggleCollapsed}
+        showPinnedSection={showPinnedSection}
+        renderEntitySection={(sectionId, consumeClickSuppression) => {
+          const row = projectRowsBySectionId.get(sectionId);
 
-        if (!row) return null;
+          if (!row) return null;
 
-        return (
-          <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
-            <SortableProjectRow
-              sortableId={sectionId}
-              project={row.project}
-              rootItems={projectItemsByProjectId.get(row.project.id)}
-              threadListState={row.threadListState}
-              selectedThreadId={selectedThreadId}
-              isActive={row.isActive}
-              isCollapsed={collapsedProjectIds.has(row.project.id)}
-              collapsedEnvironmentIds={collapsedEnvironmentIds}
-              compareThreads={compareThreads}
-              onProjectSelect={onProjectSelect}
-              onCreateProjectThread={onCreateProjectThread}
-              onToggleProjectCollapsed={toggleProjectCollapsed}
-              onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
-              reorderDisabled={reorderDisabled}
-              consumeProjectClickSuppression={consumeClickSuppression}
-            />
-          </ThreadListVisibilityGroupScope>
-        );
-      }}
-    />
+          return (
+            <ThreadListVisibilityGroupScope key={sectionId} id={sectionId}>
+              <SortableProjectRow
+                sortableId={sectionId}
+                project={row.project}
+                rootItems={projectItemsByProjectId.get(row.project.id)}
+                threadListState={row.threadListState}
+                selectedThreadId={selectedThreadId}
+                isActive={row.isActive}
+                isCollapsed={collapsedProjectIds.has(row.project.id)}
+                collapsedEnvironmentIds={collapsedEnvironmentIds}
+                compareThreads={compareThreads}
+                onProjectSelect={onProjectSelect}
+                onCreateProjectThread={onCreateProjectThread}
+                onToggleProjectCollapsed={toggleProjectCollapsed}
+                onToggleEnvironmentCollapsed={onToggleEnvironmentCollapsed}
+                reorderDisabled={reorderDisabled}
+                consumeProjectClickSuppression={consumeClickSuppression}
+              />
+            </ThreadListVisibilityGroupScope>
+          );
+        }}
+      />
+    </>
   );
 }
 

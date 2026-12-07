@@ -8,6 +8,7 @@ import {
 import { SidebarRenameProvider } from "../rows/SidebarInlineRename.js";
 import {
   ProjectSidebarItems,
+  SidebarCoworkersSection,
   projectSidebarClaims,
 } from "./ProjectSidebarItems.js";
 
@@ -338,4 +339,130 @@ it("claims experimental_claimedThreadIds and supports click-to-toggle and defaul
 
   fireEvent.click(row, { metaKey: true });
   expect(onNavigate).toHaveBeenCalledTimes(1);
+});
+
+it("renders coworker styling, excludes coworkers under non-coworkers filter, and renders SidebarCoworkersSection across projects", () => {
+  const sidebarGroups = [
+    {
+      key: "state-machines/state-machines/p1",
+      projectId: "p1",
+      items: [
+        {
+          id: "sm:m1",
+          label: "Omnyo Sentry Auto-Solve",
+          icon: "Workflow",
+          href: "/plugins/state-machines/machines/m/m1",
+          experimental_presentation: "coworker" as const,
+          experimental_presence: "warning" as const,
+          experimental_subtitle: "Watching · 1 skipped",
+          experimental_badge: { label: "1 skipped", tone: "warning" as const },
+          experimental_inboxScope: "group" as const,
+          children: [
+            {
+              id: "sm:m1:cycle",
+              label: "OMNYO-N",
+              icon: "GitBranch",
+              href: "/plugins/state-machines/machines/m/m1",
+              experimental_badge: {
+                label: "Skipped",
+                tone: "warning" as const,
+              },
+              children: [
+                {
+                  id: "sm:m1:step",
+                  label: "Replicate bug",
+                  icon: "MessageCircle",
+                  href: "/projects/p1/threads/thr_step",
+                  threadId: "thr_step",
+                  experimental_badge: {
+                    label: "Skipped",
+                    tone: "warning" as const,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      key: "canvas/canvas/p1",
+      projectId: "p1",
+      items: [
+        {
+          id: "canvas",
+          label: "Canvas",
+          icon: "Layout",
+          href: "/plugins/canvas/p/p1",
+        },
+      ],
+    },
+    {
+      key: "state-machines/state-machines/p2",
+      projectId: "p2",
+      items: [
+        {
+          id: "sm:m2",
+          label: "GitHub Watcher",
+          icon: "Workflow",
+          href: "/plugins/state-machines/machines/m/m2",
+          experimental_presentation: "coworker" as const,
+          experimental_presence: "watching" as const,
+          experimental_subtitle: "Watching CI",
+          experimental_inboxScope: "group" as const,
+        },
+      ],
+    },
+  ];
+
+  renderSlot(
+    {
+      component: () => (
+        <SidebarRenameProvider>
+          <SidebarCoworkersSection
+            projects={[
+              { id: "p1", name: "omnyo" },
+              { id: "p2", name: "paraspeech" },
+            ]}
+          />
+          <ProjectSidebarItems projectId="p1" filter="non-coworkers" />
+        </SidebarRenameProvider>
+      ),
+    },
+    {},
+    { projectSidebarItems: sidebarGroups },
+  );
+
+  const coworkerRow = document.querySelector(
+    '[data-coworker="true"][data-presence="warning"]',
+  );
+
+  expect(coworkerRow).not.toBeNull();
+  expect(screen.getByText("omnyo · Watching · 1 skipped")).toBeTruthy();
+  expect(screen.getByText("paraspeech · Watching CI")).toBeTruthy();
+  expect(screen.getByText("1 skipped")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "OMNYO-N" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Replicate bug" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Canvas" })).toBeTruthy();
+  expect(
+    document.querySelectorAll('[data-sidebar-coworkers="true"] a[href]'),
+  ).toHaveLength(4);
+
+  cleanup();
+
+  renderSlot(
+    {
+      component: () => (
+        <SidebarRenameProvider>
+          <SidebarCoworkersSection projects={[{ id: "p1", name: "omnyo" }]} />
+        </SidebarRenameProvider>
+      ),
+    },
+    {},
+    { projectSidebarItems: sidebarGroups },
+  );
+
+  expect(screen.queryByText("GitHub Watcher")).toBeNull();
+  expect(screen.getByText("Watching · 1 skipped")).toBeTruthy();
+  expect(screen.queryByText("omnyo · Watching · 1 skipped")).toBeNull();
 });
