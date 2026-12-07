@@ -99,10 +99,17 @@ describe("MobileBottomRail", () => {
     );
 
     const rail = screen.getByTestId("sidebar-bottom-rail");
+    const actions = rail.querySelector("[data-mobile-rail-actions]");
 
     expect(rail.children).toHaveLength(1);
+    expect(actions).not.toBeNull();
     expect(within(rail).getByText("usage:footer")).toBeDefined();
     expect(within(rail).getByText("live:footer")).toBeDefined();
-    expect(within(rail).getByText("task-manager:footer:true")).toBeDefined();
+    expect(
+      within(actions as HTMLElement).getByText("task-manager:footer:true"),
+    ).toBeDefined();
+    expect(
+      within(actions as HTMLElement).getByRole("button", { name: "Action" }),
+    ).toBeDefined();
   });
 });

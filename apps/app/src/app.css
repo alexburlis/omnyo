@@ -1927,13 +1927,26 @@
 
 @media (max-width: 767px) and (pointer: coarse) {
   [data-testid="sidebar-bottom-rail"] .ct-task-toggle {
-    width: 36px;
+    width: 32px;
     height: 36px;
   }
 
   [data-testid="sidebar-bottom-rail"] .ct-task-toggle [data-icon-root] {
     width: 20px;
     height: 20px;
+  }
+
+  [data-testid="sidebar-bottom-rail"]
+    .ct-task-toggle:not([aria-checked="true"])
+    [data-icon-root] {
+    opacity: 0.8;
+  }
+
+  [data-testid="sidebar-bottom-rail"]
+    [data-mobile-rail-actions]
+    [data-sidebar="menu-button"] {
+    width: 32px;
+    height: 36px;
   }
 }
 

@@ -472,7 +472,7 @@ export function AppSidebar({
                 <SidebarMenu
                   aria-label="Footer actions"
                   className={cn(
-                    "w-auto shrink-0 flex-row items-center gap-0.5",
+                    "w-auto shrink-0 flex-row items-center gap-0",
                     isFooterCustomizing && "hidden",
                   )}
                 >

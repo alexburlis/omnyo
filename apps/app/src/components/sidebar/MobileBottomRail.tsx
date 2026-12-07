@@ -29,17 +29,22 @@ export function MobileBottomRail({
         >
           {settings}
         </div>
-        <div className="flex h-11 min-w-0 flex-1 items-center gap-1 pr-1.5">
-          <FooterStatusLine>
-            <div className="flex h-full items-center gap-2 px-1 empty:hidden">
+        <div className="flex h-11 min-w-0 flex-1 items-center gap-1 pr-1">
+          <FooterStatusLine fadePx={12}>
+            <div className="flex h-full items-center gap-1.5 pl-0.5 empty:hidden">
               <PluginSidebarFooterCards placement="status" />
               <PluginFooterCenterCards />
             </div>
           </FooterStatusLine>
-          <div data-footer-region="sidebar" className="contents">
-            <PluginFooterSidebarCards />
+          <div
+            data-mobile-rail-actions=""
+            className="flex shrink-0 items-center"
+          >
+            <div data-footer-region="sidebar" className="contents">
+              <PluginFooterSidebarCards />
+            </div>
+            {children}
           </div>
-          {children}
         </div>
       </div>
     </div>

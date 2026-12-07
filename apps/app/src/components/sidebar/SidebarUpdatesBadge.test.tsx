@@ -604,7 +604,53 @@ describe("SidebarUpdatesBadge", () => {
 
     expect(warning.className).toContain("text-warning-text");
     expect(warning.className).toContain("size-6");
+    expect(warning.className).toContain("max-md:pointer-coarse:h-9");
+    expect(warning.className).toContain("max-md:pointer-coarse:w-8");
+    expect(warning.querySelector('[data-icon="Laptop"]')).not.toBeNull();
+    expect(within(warning).getByTestId("machine-attention-dot")).toBeDefined();
     expect(borderClasses(warning.className)).toEqual([]);
+  });
+
+  it("uses a distinct machine icon alongside the compact update warning triangle", () => {
+    renderBadge(
+      {
+        appUpdateAvailable: true,
+        appUpdate: privateAppUpdate({
+          blocked: {
+            code: "app_update_handoff_uncertain",
+            reason: "update-unreadable",
+            message: "The active web interface changed.",
+          },
+        }),
+        machines: [
+          machine({
+            host: makeHost({
+              id: "offline",
+              name: "3090",
+              status: "disconnected",
+            }),
+          }),
+        ],
+      },
+      { compact: true },
+    );
+
+    const machineWarning = screen.getByTestId(
+      "sidebar-machines-attention-badge",
+    );
+
+    const updateWarning = screen.getByTestId("sidebar-updates-badge");
+
+    expect(machineWarning.querySelector('[data-icon="Laptop"]')).not.toBeNull();
+    expect(
+      machineWarning.querySelector('[data-icon="AlertTriangle"]'),
+    ).toBeNull();
+    expect(
+      within(machineWarning).getByTestId("machine-attention-dot"),
+    ).toBeDefined();
+    expect(
+      updateWarning.querySelector('[data-icon="AlertTriangle"]'),
+    ).not.toBeNull();
   });
 
   it("keeps the footer update failure a labelled borderless warning", () => {

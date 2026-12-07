@@ -58,7 +58,7 @@ const CHIP_CLASS = cn(
 
 const COMPACT_CHIP_CLASS = cn(
   "flex h-6 shrink-0 items-center rounded-md px-1.5",
-  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:min-w-9 max-md:pointer-coarse:justify-center max-md:pointer-coarse:px-2",
+  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:min-w-8 max-md:pointer-coarse:justify-center max-md:pointer-coarse:px-1.5",
   "text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-sidebar-foreground focus-visible:text-sidebar-foreground",
   CONTROL_PRESS_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
@@ -68,7 +68,7 @@ const COMPACT_CHIP_CLASS = cn(
 const COMPACT_WARNING_CLASS = cn(
   "flex size-6 shrink-0 items-center justify-center rounded-md text-warning-text",
   "hover:bg-state-hover hover:text-warning-text",
-  "max-md:pointer-coarse:size-9 max-md:pointer-coarse:[&_[data-icon-root]]:size-5",
+  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:w-8 max-md:pointer-coarse:[&_[data-icon-root]]:size-5",
   CONTROL_PRESS_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
   CHIP_FOCUS_CLASS,
@@ -274,7 +274,7 @@ export function SidebarUpdatesBadge({
 
   if (compact) {
     return (
-      <SidebarMenuItem className="flex min-w-0 items-center gap-1">
+      <SidebarMenuItem className="flex min-w-0 items-center gap-1 max-md:pointer-coarse:gap-0">
         {machineAttention.label !== null ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -291,7 +291,17 @@ export function SidebarUpdatesBadge({
                       data-testid="sidebar-machines-attention-badge"
                       className={COMPACT_WARNING_CLASS}
                     >
-                      <Icon name="AlertTriangle" className="size-3.5" />
+                      <span className="relative flex size-3.5 shrink-0 items-center justify-center max-md:pointer-coarse:size-5">
+                        <Icon
+                          name="Laptop"
+                          className="size-3.5 max-md:pointer-coarse:size-5"
+                        />
+                        <span
+                          aria-hidden
+                          data-testid="machine-attention-dot"
+                          className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning"
+                        />
+                      </span>
                     </Link>
                   </TooltipTrigger>
                   <TooltipContent side="top">
