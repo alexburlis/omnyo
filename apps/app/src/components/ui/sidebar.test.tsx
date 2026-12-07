@@ -1096,7 +1096,7 @@ describe("mobile sidebar persistence", () => {
     expect(panel?.dataset.state).toBe("open");
   });
 
-  it("ignores a closing swipe from the right browser edge", () => {
+  it("closes from the rightmost screen pixel", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
 
@@ -1105,14 +1105,14 @@ describe("mobile sidebar persistence", () => {
 
     const panel = getMobilePanel();
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
-    const startX = window.innerWidth - 12;
+    const startX = window.innerWidth - 1;
 
     fireTouch(backdrop, "touchstart", createTouch(startX, 160));
     fireTouch(window, "touchmove", createTouch(startX - 180, 164));
     fireTouchEnd(window, createTouch(startX - 180, 164));
     settleMobileToggle();
 
-    expect(panel?.dataset.state).toBe("open");
+    expect(panel?.dataset.state).toBe("closed");
   });
 
   it("keeps closed drawer content mounted, inert, and offscreen", () => {
@@ -1802,19 +1802,25 @@ describe("mobile sidebar text-selection arbitration", () => {
   });
 });
 
-describe("native shell edge-start drawer", () => {
-  it.each([
-    { native: true, x: 4, open: true },
-    { native: false, x: 4, open: false },
-    { native: false, x: 30, open: true },
-  ])("handles native=$native start=$x", ({ native, x, open }) => {
-    if (native) installNativeShellForTest();
-    renderSelectableSwipeHarness();
-    const prose = screen.getByText("Selectable message prose");
-    fireTouch(prose, "touchstart", createTouch(x, 160));
-    fireTouch(window, "touchmove", createTouch(220, 164));
-    expect(getMobilePanel()?.dataset.state).toBe(open ? "open" : "closed");
-  });
+describe("full-width sidebar swipe", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([0, 0.5, 0.9, 0.96])(
+    "opens from viewport fraction %s with an on-screen drag",
+    (fraction) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 390);
+      renderSelectableSwipeHarness();
+      const prose = screen.getByText("Selectable message prose");
+      const x = Math.floor(window.innerWidth * fraction);
+      const end = Math.min(x + 180, window.innerWidth - 1);
+      fireTouch(prose, "touchstart", createTouch(x, 160));
+      fireTouch(window, "touchmove", createTouch(end, 164));
+      vi.advanceTimersByTime(200);
+      fireTouchEnd(window, createTouch(end, 164));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("open");
+    },
+  );
 });
 
 describe("drawer and row swipe ownership", () => {
