@@ -353,6 +353,9 @@ uncommitted inputs omits the file and reports web-only updates as unsupported.
 active web update only when that update's commit is an ancestor of the current
 one. A different hash means the change touches the runtime and needs a full
 release. `pnpm private:web --prepare` only builds and writes the manifest.
+It precompresses at Brotli 10 and gzip 9 so unchanged assets keep the bytes
+the server retains for open windows; an asset whose name is unchanged but
+whose bytes differ is refused with a 409 naming the files.
 Open windows use the new interface after a reload.
 
 ## Private desktop updates

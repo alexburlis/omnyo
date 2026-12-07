@@ -1034,19 +1034,41 @@ export class WebUpdateService {
 
       const ownedAssets = [];
 
-      for (const file of session.build.files.filter((file) =>
+      const assetFiles = session.build.files.filter((file) =>
         file.path.startsWith("assets/"),
-      )) {
+      );
+
+      const retained = await Promise.all(
+        assetFiles.map((file) =>
+          regular(join(this.root, "public", file.path)).then(
+            (bytes) => hash(bytes),
+            (cause: unknown) => {
+              if (missing.safeParse(cause).success) return null;
+              throw cause;
+            },
+          ),
+        ),
+      );
+
+      const conflicts = assetFiles
+        .filter(
+          (file, index) =>
+            retained[index] !== null && retained[index] !== file.sha256,
+        )
+        .map((file) => file.path);
+
+      if (conflicts.length > 0)
+        throw new ApiError(
+          409,
+          "conflict",
+          `${conflicts.length} web assets keep their names but change bytes (${conflicts.slice(0, 3).join(", ")}${conflicts.length > 3 ? ", …" : ""}). Rebuild with the precompression settings of the active web build.`,
+        );
+
+      for (const [index, file] of assetFiles.entries()) {
         const target = join(this.root, "public", file.path);
-        await mkdir(dirname(target), { recursive: true });
 
-        try {
-          const existing = await regular(target);
-
-          if (hash(existing) !== file.sha256)
-            throw new Error("A retained web asset has conflicting bytes");
-        } catch (cause) {
-          if (!missing.safeParse(cause).success) throw cause;
+        if (retained[index] === null) {
+          await mkdir(dirname(target), { recursive: true });
           await rename(join(staging, file.path), target);
           knownOwnedAssets.add(file.path);
         }
