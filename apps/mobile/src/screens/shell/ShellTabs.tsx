@@ -60,7 +60,12 @@ export function ShellTabsLayout() {
   });
 
   const waitingForProfile =
-    NATIVE_SHELL_TABS && activeProfile !== null && connection === null;
+    NATIVE_SHELL_TABS &&
+    activeProfile !== null &&
+    (connection?.profile.id !== activeProfile.id ||
+      (activeProfile.mode === "connect" &&
+        (connection.session.status === "idle" ||
+          connection.session.status === "authenticating")));
 
   if (waitingForProfile || (canQuery && config.isPending)) {
     return <View className="flex-1 bg-background" />;
