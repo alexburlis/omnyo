@@ -209,11 +209,11 @@ export type SpringMotion = {
 
 export const MOTION_SPRING = {
   /**
-   * Compact sidebar drawer: crisp interactive spring (0.32 s response, 0.88
-   * damping) that settles decisively without visible bounce at rest and hands
-   * off flick velocity without detaching from the screen edge.
+   * Compact sidebar drawer: SwiftUI `interactiveSpring`'s 0.86 damping with
+   * a 0.4 s response. Settles without a visible bounce at rest and overshoots
+   * only when a fast flick hands over enough velocity.
    */
-  drawer: { response: 0.32, dampingRatio: 0.88, durationMs: 360 },
+  drawer: { response: 0.4, dampingRatio: 0.86, durationMs: 450 },
 } as const satisfies Record<string, SpringMotion>;
 
 /** UIScrollView.DecelerationRate.normal. */
@@ -221,7 +221,7 @@ const SCROLL_DECELERATION_RATE = 0.998;
 
 const SPRING_EASING_SAMPLES = 40;
 
-const SPRING_MAX_INITIAL_VELOCITY = 14;
+const SPRING_MAX_INITIAL_VELOCITY = 30;
 
 /**
  * Where a released gesture would coast to under scroll-view deceleration

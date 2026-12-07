@@ -11,7 +11,6 @@ import { memo } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   installNativeShellForTest,
@@ -20,6 +19,7 @@ import {
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers";
 import {
   SIDEBAR_MOBILE_PANEL_SLIDE_PX,
+  SIDEBAR_MOBILE_SPRING,
   Sidebar,
   SidebarCollapsibleBody,
   SidebarContent,
@@ -40,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
+const MOBILE_TOGGLE_SETTLE_MS = SIDEBAR_MOBILE_SPRING.durationMs;
 
 function settleMobileToggle() {
   act(() => {
@@ -840,11 +840,11 @@ describe("mobile sidebar glass overlay stacking", () => {
     expect(panel.style.translate).toBe("0px");
     expect(panel.style.opacity).toBe("1");
     expect(panel.style.transition).toContain(
-      `translate ${MOTION_SPRING.drawer.durationMs}ms linear(`,
+      `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
     expect(backdrop.style.opacity).toBe("1");
     expect(backdrop.style.transition).toContain(
-      `opacity ${MOTION_SPRING.drawer.durationMs}ms linear(`,
+      `opacity ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
     expect(inset.style.scale).toBe("0.96");
     expect(shell.messages()).toEqual([

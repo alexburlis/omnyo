@@ -15,10 +15,10 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   LIST_HOVER_TRANSITION,
-  MOTION_SPRING,
   prefersReducedMotion,
   projectGestureMomentum,
   springEasing,
+  type SpringMotion,
 } from "@omnyo/shared-ui/motion";
 import {
   Tooltip,
@@ -71,6 +71,13 @@ const SIDEBAR_MOBILE_HAPTIC_HYSTERESIS = 0.08;
 const SIDEBAR_MOBILE_SWIPE_MAX_IDLE_MS = 100;
 
 const SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS = 1000;
+
+/** Crisp interactive spring for the compact drawer (0.32 s response, 0.88 damping). */
+export const SIDEBAR_MOBILE_SPRING: SpringMotion = {
+  response: 0.32,
+  dampingRatio: 0.88,
+  durationMs: 360,
+};
 
 /** The panel drifts in this far while it fades, rather than sliding fully. */
 export const SIDEBAR_MOBILE_PANEL_SLIDE_PX = 128;
@@ -152,8 +159,8 @@ function getSidebarMobileSettle(
   const initialVelocity = Math.min(12, Math.max(-4, rawVelocity));
 
   return {
-    durationMs: MOTION_SPRING.drawer.durationMs,
-    easing: springEasing(MOTION_SPRING.drawer, initialVelocity),
+    durationMs: SIDEBAR_MOBILE_SPRING.durationMs,
+    easing: springEasing(SIDEBAR_MOBILE_SPRING, initialVelocity),
   };
 }
 
