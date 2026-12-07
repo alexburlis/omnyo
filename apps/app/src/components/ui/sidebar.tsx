@@ -25,10 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import {
-  isInsideNativeShell,
-  shellHaptic,
-} from "@/lib/native-shell/native-shell";
+import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
 import { setCompactSidebarDrawerShowing } from "./sidebar-mobile-drawer-visibility.js";
 import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
@@ -49,10 +46,6 @@ const SIDEBAR_MOBILE_VIEWPORT_FRACTION = 0.86;
 const SIDEBAR_MOBILE_MAX_WIDTH_PX = 360;
 
 const SIDEBAR_WIDTH_MOBILE = `min(${SIDEBAR_MOBILE_VIEWPORT_FRACTION * 100}vw, ${SIDEBAR_MOBILE_MAX_WIDTH_PX}px)`;
-
-export function sidebarSwipeEdgeGuardPx(): number {
-  return isInsideNativeShell() ? 0 : 24;
-}
 
 const SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX = 72;
 
@@ -414,9 +407,17 @@ function springSidebarMobileProgress(from: number, to: number): number {
 }
 
 function isSidebarSwipeEdgeZoneTouch(clientX: number): boolean {
+  return clientX < SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX;
+}
+
+function sidebarOpenThreshold(session: HorizontalSwipeSession): number {
+  const travel = Math.min(session.width, window.innerWidth - session.startX);
+
   return (
-    clientX >= sidebarSwipeEdgeGuardPx() &&
-    clientX < SIDEBAR_MOBILE_SWIPE_OPEN_EDGE_ZONE_PX
+    Math.max(
+      SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX,
+      travel * SIDEBAR_MOBILE_SWIPE_OPEN_RATIO,
+    ) / session.width
   );
 }
 
@@ -442,7 +443,7 @@ function shouldOpenSidebarMobileSwipe(
   const projected =
     session.progress + projectGestureMomentum(releaseVelocityX) / session.width;
 
-  return projected >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO;
+  return projected >= sidebarOpenThreshold(session);
 }
 
 function shouldCloseSidebarMobileSwipe(
@@ -1368,6 +1369,7 @@ const SidebarMobilePanel = React.forwardRef<
 
     const { beginPointerDrag, beginTouchDrag } = useHorizontalDismissDrag({
       direction: "left",
+      allowBrowserEdgeStart: true,
       dismissTiming: "settled",
       enabled: open,
       getWidth: getSidebarMobilePanelWidth,
@@ -1464,7 +1466,7 @@ const SidebarMobilePanel = React.forwardRef<
           data-testid="sidebar-mobile-backdrop"
           data-state={open ? "open" : "closed"}
           className={cn(
-            "fixed inset-0 bg-(--material-drawer-scrim) data-[state=open]:opacity-100 data-[state=open]:will-change-[opacity]",
+            "fixed inset-0 touch-pan-y bg-(--material-drawer-scrim) data-[state=open]:opacity-100 data-[state=open]:will-change-[opacity]",
             "data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0",
           )}
           style={{
@@ -1685,7 +1687,7 @@ const SidebarInset = React.forwardRef<
 
       if (
         !openDetentArmedRef.current &&
-        session.progress >= SIDEBAR_MOBILE_SWIPE_OPEN_RATIO
+        session.progress >= sidebarOpenThreshold(session)
       ) {
         openDetentArmedRef.current = true;
         lastOpenDetentTimeRef.current = now;
@@ -1693,7 +1695,10 @@ const SidebarInset = React.forwardRef<
       } else if (
         openDetentArmedRef.current &&
         session.progress <
-          SIDEBAR_MOBILE_SWIPE_OPEN_RATIO - SIDEBAR_MOBILE_HAPTIC_HYSTERESIS
+          Math.max(
+            0,
+            sidebarOpenThreshold(session) - SIDEBAR_MOBILE_HAPTIC_HYSTERESIS,
+          )
       ) {
         openDetentArmedRef.current = false;
         lastOpenDetentTimeRef.current = now;
@@ -1773,10 +1778,6 @@ const SidebarInset = React.forwardRef<
       target: EventTarget | null;
       canPreventDefault: boolean;
     }) => {
-      if (args.x < sidebarSwipeEdgeGuardPx()) {
-        return;
-      }
-
       if (openMobile) {
         if (
           !swipeSessionRef.current?.dragging &&
@@ -1920,7 +1921,6 @@ const SidebarInset = React.forwardRef<
         event.defaultPrevented ||
         !isCompactViewport ||
         openMobile ||
-        event.clientX < sidebarSwipeEdgeGuardPx() ||
         !isSidebarInsetSwipeTarget(event.target) ||
         shouldIgnoreSidebarSwipeTarget(event.target)
       ) {

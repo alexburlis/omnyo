@@ -30,6 +30,7 @@ export type DragProgress = {
 const RELEASE_MAX_IDLE_MS = 100;
 
 type Options = {
+  allowBrowserEdgeStart?: boolean;
   direction: "left" | "right";
   dismissTiming: "immediate" | "settled";
   enabled: boolean;
@@ -162,6 +163,8 @@ export function useHorizontalDismissDrag(options: Options) {
       ) {
         return false;
       }
+
+      if (optionsRef.current.allowBrowserEdgeStart) return true;
 
       const view = boundary.ownerDocument.defaultView;
 
