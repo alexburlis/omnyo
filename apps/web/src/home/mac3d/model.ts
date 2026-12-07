@@ -394,17 +394,17 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const body = keep(
     new MeshStandardMaterial({
-      color: 0x484849,
-      metalness: 0.79,
-      roughness: 0.36,
+      color: 0x454545,
+      metalness: 0.83,
+      roughness: 0.39,
     }),
   );
 
   const pad = keep(
     new MeshStandardMaterial({
-      color: 0x323233,
+      color: 0x393939,
       metalness: 0,
-      roughness: 0.47,
+      roughness: 0.38,
     }),
   );
 
@@ -423,37 +423,55 @@ export function buildMac(anisotropy: number, environment: Texture) {
   grain.wrapS = grain.wrapT = RepeatWrapping;
   grain.anisotropy = anisotropy;
 
-  const finish: MeshStandardMaterial["onBeforeCompile"] = (shader) => {
-    shader.uniforms.metalGrain = { value: grain };
+  const studioReflection: MeshStandardMaterial["onBeforeCompile"] = (
+    shader,
+  ) => {
     shader.vertexShader =
-      "varying vec3 vMetalPoint; varying vec3 vStudioPosition;\n" +
+      "varying vec3 vStudioPosition;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvMetalPoint = position; vStudioPosition = (modelMatrix * vec4(position, 1.0)).xyz - vec3(0.0, 80.0, 110.0);",
+        "#include <begin_vertex>\nvStudioPosition = (modelMatrix * vec4(position, 1.0)).xyz - vec3(0.0, 80.0, 110.0);",
       );
     shader.fragmentShader =
-      "varying vec3 vMetalPoint; varying vec3 vStudioPosition; uniform sampler2D metalGrain;\n" +
+      "varying vec3 vStudioPosition;\n" +
       `vec3 studioDirection(vec3 ray) {
         float along = dot(vStudioPosition, ray);
         float exitDistance = sqrt(max(0.0, along * along + 400.0 * 400.0 - dot(vStudioPosition, vStudioPosition))) - along;
         return normalize(vStudioPosition + ray * exitDistance);
       }\n` +
-      shader.fragmentShader
-        .replace(
-          "#include <envmap_physical_pars_fragment>",
-          ShaderChunk.envmap_physical_pars_fragment.replace(
-            "envMapRotation * reflectVec, roughnessToMip",
-            "envMapRotation * studioDirection(reflectVec), roughnessToMip",
-          ),
-        )
-        .replace(
-          "#include <roughnessmap_fragment>",
-          `#include <roughnessmap_fragment>
-      vec2 grainUV = vec2(vMetalPoint.x + vMetalPoint.y * 0.21, vMetalPoint.z + vMetalPoint.y);
-      float fleck = texture2D(metalGrain, grainUV / 25.0).r - 0.5;
-      roughnessFactor += fleck * 0.12;
-      diffuseColor.rgb *= 1.0 + fleck * 0.06;`,
-        );
+      shader.fragmentShader.replace(
+        "#include <envmap_physical_pars_fragment>",
+        ShaderChunk.envmap_physical_pars_fragment.replace(
+          "envMapRotation * reflectVec, roughnessToMip",
+          "envMapRotation * studioDirection(reflectVec), roughnessToMip",
+        ),
+      );
+  };
+
+  pad.onBeforeCompile = studioReflection;
+
+  const finish: MeshStandardMaterial["onBeforeCompile"] = (
+    shader,
+    renderer,
+  ) => {
+    studioReflection(shader, renderer);
+    shader.uniforms.metalGrain = { value: grain };
+    shader.vertexShader =
+      "varying vec3 vMetalPoint;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvMetalPoint = position;",
+      );
+    shader.fragmentShader =
+      "varying vec3 vMetalPoint; uniform sampler2D metalGrain;\n" +
+      shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+       vec2 grainUV = vec2(vMetalPoint.x + vMetalPoint.y * 0.21, vMetalPoint.z + vMetalPoint.y);
+       float fleck = texture2D(metalGrain, grainUV / 21.0).r - 0.5;
+       roughnessFactor += fleck * 0.16;
+       diffuseColor.rgb *= 1.0 + fleck * 0.025;`,
+      );
   };
 
   body.onBeforeCompile = finish;
@@ -502,6 +520,8 @@ export function buildMac(anisotropy: number, environment: Texture) {
       envMapIntensity: 0.84,
     }),
   );
+
+  cap.onBeforeCompile = studioReflection;
 
   const well = keep(body.clone());
   well.roughness = 0.54;
@@ -786,7 +806,13 @@ export function buildMac(anisotropy: number, environment: Texture) {
       ink,
     ),
     mesh(
-      plate(PAD.width / 2, PAD.depth / 2, 5, 6).translate(0, DECK - 0.22, padZ),
+      slab(
+        PAD.width / 2,
+        PAD.depth / 2,
+        5,
+        fillet(0.24, DECK - 0.22, "top", 3),
+        6,
+      ).translate(0, 0, padZ),
       pad,
       1,
     ),

@@ -79,10 +79,23 @@ function studio(renderer: WebGLRenderer) {
     scene.add(mesh);
   };
 
+  const room = new SphereGeometry(40, 24, 12);
+  const positions = room.getAttribute("position");
+  const ambient = [];
+
+  for (let i = 0; i < positions.count; i++) {
+    const height = positions.getY(i) / 40;
+    const sky = Math.max(0, height);
+    const floor = Math.max(0, -height);
+    const luminance = 0.105 + sky * 0.15 - floor * 0.083;
+    ambient.push(luminance * 1.025, luminance, luminance * 0.98);
+  }
+
+  room.setAttribute("color", new Float32BufferAttribute(ambient, 3));
   add(
     new Mesh(
-      new SphereGeometry(40, 24, 12),
-      new MeshBasicMaterial({ color: 0x606062, side: BackSide }),
+      room,
+      new MeshBasicMaterial({ vertexColors: true, side: BackSide }),
     ),
   );
 
