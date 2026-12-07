@@ -3,6 +3,7 @@ import {
   BackSide,
   Color,
   DoubleSide,
+  Float32BufferAttribute,
   DirectionalLight,
   PointLight,
   Mesh,
@@ -30,7 +31,7 @@ const OPEN = Math.PI / 2 + LEAN;
 const DISTANCE = 1100;
 
 /** A ceiling on the drawing buffer, so a very large window does not ask the GPU for a 4K multisampled target. */
-const MAX_PIXELS = 6_500_000;
+const MAX_PIXELS = 4_000_000;
 
 /** The pose the Mac waits in beside the hero copy: turned toward the text and seen a little from above. */
 const HERO = {
@@ -62,11 +63,11 @@ type Panel = readonly [
 
 /** Large photographic sources shape the metal; the unlit gaps act as black flags along the edges. */
 const STUDIO: readonly Panel[] = [
-  [8, 5, [1, 0.94, 0.85], 4.8, [-5, 6, 3]],
-  [8, 3, [0.95, 0.97, 1], 3.4, [4, 4, -6]],
-  [1.4, 6, [0.96, 0.98, 1], 4.8, [-7, 1.5, -1]],
-  [2.5, 5, [1, 0.9, 0.83], 2.5, [7, 2, 3]],
-  [8, 1.1, [0.96, 0.97, 1], 1.8, [-1, -0.6, 6]],
+  [10, 6, [1, 0.965, 0.92], 4.7, [-4, 6, -4]],
+  [8, 2.6, [0.98, 0.985, 1], 4.3, [5, 3, -5]],
+  [1.2, 7, [1, 0.98, 0.94], 5.8, [-6, 1, 2]],
+  [2, 5, [1, 0.93, 0.87], 2.8, [7, 2, 3]],
+  [9, 1.4, [1, 0.97, 0.94], 3.1, [-1, -0.8, 6]],
 ];
 
 function studio(renderer: WebGLRenderer) {
@@ -86,10 +87,24 @@ function studio(renderer: WebGLRenderer) {
   );
 
   STUDIO.forEach(([width, height, [r, g, b], power, [x, y, z]]) => {
+    const panel = new PlaneGeometry(width, height, 8, 8);
+    const uv = panel.getAttribute("uv");
+    const radiance = [];
+
+    for (let i = 0; i < uv.count; i++) {
+      const u = 2 * uv.getX(i) - 1;
+      const v = 2 * uv.getY(i) - 1;
+      const gain = 0.16 + 0.84 * (1 - u * u) * (1 - v * v);
+      radiance.push(gain, gain, gain);
+    }
+
+    panel.setAttribute("color", new Float32BufferAttribute(radiance, 3));
+
     const mesh = new Mesh(
-      new PlaneGeometry(width, height),
+      panel,
       new MeshBasicMaterial({
         color: new Color(r * power, g * power, b * power),
+        vertexColors: true,
         side: DoubleSide,
       }),
     );
@@ -100,7 +115,7 @@ function studio(renderer: WebGLRenderer) {
   });
 
   const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.035);
+  const target = generator.fromScene(scene);
 
   generator.dispose();
   made.forEach((item) => {
@@ -202,7 +217,7 @@ export function createMac3D({
   const narrow = matchMedia("(max-width: 820px)");
 
   scene.environment = environment.texture;
-  const key = new DirectionalLight(0xfff8ed, 1.55);
+  const key = new DirectionalLight(0xfff7ef, 1.25);
   key.position.set(-190, 320, 140);
   key.castShadow = true;
   Object.assign(key.shadow.camera, {
@@ -223,13 +238,15 @@ export function createMac3D({
 
   let shadowAngle = NaN;
   mac.rig.add(key, key.target);
-  const bounce = new PointLight(0xf9f9fa, 24000);
-  bounce.position.set(165, 190, -75);
-  scene.add(mac.rig, bounce);
+
+  const displayLight = new PointLight(0xf3f5fa);
+  displayLight.position.set(0, MAC.screenHeight * 0.52, 18);
+  mac.lid.add(displayLight);
+  scene.add(mac.rig);
 
   const dress = () => {
     scene.environmentIntensity = dark ? 0.9 : 1.12;
-    bounce.intensity = dark ? 20000 : 26500;
+
     mac.setDark(dark);
   };
 
@@ -253,6 +270,7 @@ export function createMac3D({
   };
 
   const rig = canvas.parentElement;
+  const glass = lid.querySelector<HTMLElement>(".mac-glass");
   const look = { x: 0, y: 0, toX: 0, toY: 0 };
 
   let progress = 0;
@@ -319,7 +337,7 @@ export function createMac3D({
   const isStill = () =>
     reduce.matches || narrow.matches || host.closest(".is-reduced") !== null;
 
-  const wake = (enter: number) => {
+  const wake = (enter: number, screenOn: number) => {
     if (!rig) return;
 
     if (enter >= 1) {
@@ -327,13 +345,10 @@ export function createMac3D({
       rig.style.removeProperty("--mac-on");
     } else {
       rig.style.setProperty("--mac-in", clamp(enter / 0.22).toFixed(3));
-      rig.style.setProperty(
-        "--mac-on",
-        smooth(clamp((enter - 0.46) / 0.4)).toFixed(3),
-      );
+      rig.style.setProperty("--mac-on", screenOn.toFixed(3));
     }
 
-    if (enter > 0.5) host.dataset.on = "";
+    if (enter > 0.5 && !host.hasAttribute("data-on")) host.dataset.on = "";
   };
 
   const draw = () => {
@@ -342,6 +357,8 @@ export function createMac3D({
     const now = performance.now();
     const still = isStill();
     const away = still ? 0 : 1 - clamp(progress);
+
+    const waking = !entered;
 
     if (born === 0) {
       born = now;
@@ -385,13 +402,16 @@ export function createMac3D({
       renderer.shadowMap.needsUpdate = true;
     }
 
+    const screenOn = smooth(clamp((enter - 0.46) / 0.4));
+    displayLight.intensity = (dark ? 1250 : 8200) * screenOn;
     renderer.render(scene, camera);
-    wake(enter);
+
+    if (waking) wake(enter, screenOn);
 
     if (away < 0.0005 && entered) {
       lid.style.transform = "";
       lid.style.opacity = "";
-      lid.style.removeProperty("--glass-angle");
+      glass?.style.removeProperty("--glass-angle");
 
       return;
     }
@@ -408,7 +428,7 @@ export function createMac3D({
     facing.set(0, 0, 1).transformDirection(mac.lid.matrixWorld);
 
     const incidence = facing.dot(toward);
-    lid.style.setProperty("--glass-angle", clamp(1 - incidence).toFixed(3));
+    glass?.style.setProperty("--glass-angle", clamp(1 - incidence).toFixed(2));
 
     const matrix =
       incidence > 0.03
@@ -514,7 +534,7 @@ export function createMac3D({
     rig?.style.removeProperty("--mac-on");
     lid.style.transform = "";
     lid.style.opacity = "";
-    lid.style.removeProperty("--glass-angle");
+    glass?.style.removeProperty("--glass-angle");
     key.shadow.dispose();
     mac.dispose();
     environment.dispose();

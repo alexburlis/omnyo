@@ -394,17 +394,17 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const body = keep(
     new MeshStandardMaterial({
-      color: 0x444446,
-      metalness: 0.83,
-      roughness: 0.45,
+      color: 0x484849,
+      metalness: 0.79,
+      roughness: 0.36,
     }),
   );
 
   const pad = keep(
     new MeshStandardMaterial({
-      color: 0x404042,
-      metalness: 0.77,
-      roughness: 0.49,
+      color: 0x323233,
+      metalness: 0,
+      roughness: 0.47,
     }),
   );
 
@@ -451,14 +451,12 @@ export function buildMac(anisotropy: number, environment: Texture) {
           `#include <roughnessmap_fragment>
       vec2 grainUV = vec2(vMetalPoint.x + vMetalPoint.y * 0.21, vMetalPoint.z + vMetalPoint.y);
       float fleck = texture2D(metalGrain, grainUV / 25.0).r - 0.5;
-      float satin = texture2D(metalGrain, grainUV / vec2(170.0, 54.0)).g - 0.5;
-      roughnessFactor += fleck * 0.055 + satin * 0.027;
-      diffuseColor.rgb *= 1.0 + fleck * 0.053 + satin * 0.027;`,
+      roughnessFactor += fleck * 0.12;
+      diffuseColor.rgb *= 1.0 + fleck * 0.06;`,
         );
   };
 
   body.onBeforeCompile = finish;
-  pad.onBeforeCompile = finish;
 
   const deckMetal = keep(body.clone());
   const bores = keep(grilleTile(anisotropy));
@@ -497,11 +495,11 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const cap = keep(
     new MeshStandardMaterial({
-      color: 0x242428,
+      color: 0x202021,
       metalness: 0,
-      roughness: 0.62,
+      roughness: 0.54,
       envMap: environment,
-      envMapIntensity: 0.72,
+      envMapIntensity: 0.84,
     }),
   );
 
@@ -691,7 +689,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
       [
         { inset: 0, y: DECK - 1.5, out: 1, up: 0 },
         { inset: 0.2, y: DECK - 0.57, out: 1, up: 0.25 },
-        ...fillet(0.65, DECK + KEY_HEIGHT, "top", 5).map((p) => ({
+        ...fillet(0.65, DECK + KEY_HEIGHT, "top", 3).map((p) => ({
           ...p,
           inset: p.inset + 0.3,
         })),
@@ -719,11 +717,9 @@ export function buildMac(anisotropy: number, environment: Texture) {
           up: 1,
         },
       ],
-      6,
+      4,
     ).translate(key.x, 0, key.z),
   );
-
-  machine.add(mesh(merge(caps), cap));
 
   for (const key of keys) {
     if (key.kind === "touch") {
@@ -753,20 +749,19 @@ export function buildMac(anisotropy: number, environment: Texture) {
     }
 
     if (key.label === "F" || key.label === "J") {
-      machine.add(
-        mesh(
-          slab(
-            1.65,
-            0.36,
-            0.34,
-            fillet(0.26, DECK + KEY_HEIGHT + 0.17, "top", 3),
-            4,
-          ).translate(key.x, 0, key.z + key.depth * 0.31),
-          cap,
-        ),
+      caps.push(
+        slab(
+          1.65,
+          0.36,
+          0.34,
+          fillet(0.26, DECK + KEY_HEIGHT + 0.17, "top", 3),
+          4,
+        ).translate(key.x, 0, key.z + key.depth * 0.31),
       );
     }
   }
+
+  machine.add(mesh(merge(caps), cap));
 
   machine.add(
     mesh(
@@ -817,16 +812,21 @@ export function buildMac(anisotropy: number, environment: Texture) {
       MAC.foot + MAC.base / 2 + 0.5,
       z,
     );
-    machine.add(mesh(geometry, ink, 1));
+
+    return geometry;
   };
 
-  port(-1, 20, 17.4, 5);
-  port(-1, 42, 9, 3.4);
-  port(-1, 57, 9, 3.4);
-  port(-1, 75, 3.8, 3.8);
-  port(1, 23, 15, 5.2);
-  port(1, 45, 9, 3.4);
-  port(1, 72, 25, 2.6);
+  const ports = merge([
+    port(-1, 20, 17.4, 5),
+    port(-1, 42, 9, 3.4),
+    port(-1, 57, 9, 3.4),
+    port(-1, 75, 3.8, 3.8),
+    port(1, 23, 15, 5.2),
+    port(1, 45, 9, 3.4),
+    port(1, 72, 25, 2.6),
+  ]);
+
+  machine.add(mesh(ports, ink, 1));
 
   const feet = [-1, 1].flatMap((sign) =>
     [16, MAC.depth - 16].map((z) =>
