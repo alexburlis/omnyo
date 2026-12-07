@@ -69,6 +69,7 @@ html:not(.dark) .mac {
 
 @media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
   .mac[data-gl][data-on] .mac-rig {
+    will-change: transform;
     animation: mac-camera-glide 9.2s ease-in-out infinite;
   }
   .is-reduced .mac[data-gl][data-on] .mac-rig {

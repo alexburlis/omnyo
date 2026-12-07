@@ -342,6 +342,7 @@ export function startBeatStepper({
   let raf = 0;
   let animating = false;
   let expected = 0;
+  let cancelNativeScroll: (() => void) | null = null;
   let pending = 0;
   let gesture: Gesture = "released";
   let gestureSum = 0;
@@ -442,6 +443,8 @@ export function startBeatStepper({
   const overlayScrollbars = () => window.innerWidth === root.clientWidth;
 
   const finish = () => {
+    cancelNativeScroll?.();
+    cancelNativeScroll = null;
     cancelAnimationFrame(raf);
     raf = 0;
     animating = false;
@@ -478,6 +481,43 @@ export function startBeatStepper({
     entering = !insideTrack(from, stops);
     expected = from;
 
+    const complete = () => {
+      finish();
+      const queued = pending;
+      pending = 0;
+
+      if (!queued) return;
+      const move = plan(window.scrollY, queued, geometry());
+
+      if (move.kind === "step" || move.kind === "enter") {
+        go(move.beat, pace === "touch" ? "touch" : "scroll");
+      }
+    };
+
+    if (entering && pace !== "touch" && "onscrollend" in document) {
+      const ended = () => {
+        if (Math.abs(window.scrollY - to) > 1) {
+          pending = 0;
+        }
+
+        document.removeEventListener("scrollend", ended);
+        cancelNativeScroll = null;
+        complete();
+
+        if (!animating) sync();
+      };
+
+      cancelNativeScroll = () => {
+        document.removeEventListener("scrollend", ended);
+        window.scrollTo({ top: window.scrollY, behavior: "instant" });
+      };
+
+      document.addEventListener("scrollend", ended);
+      window.scrollTo({ top: to, behavior: "smooth" });
+
+      return;
+    }
+
     const frame = (now: number) => {
       if (
         frozen === null &&
@@ -502,16 +542,7 @@ export function startBeatStepper({
         return;
       }
 
-      finish();
-      const queued = pending;
-      pending = 0;
-
-      if (!queued) return;
-      const move = plan(window.scrollY, queued, geometry());
-
-      if (move.kind === "step" || move.kind === "enter") {
-        go(move.beat, pace === "touch" ? "touch" : "scroll");
-      }
+      complete();
     };
 
     raf = requestAnimationFrame(frame);

@@ -376,6 +376,9 @@ export function startStory(
 
   const clearMarks = () => {
     delete root.dataset.reveal;
+    delete root.dataset.macVisible;
+    flag(canvas, "empty", null);
+    flag(veil, "wiping", null);
 
     for (const element of toned) {
       if (element) delete element.dataset.tone;
@@ -648,6 +651,12 @@ export function startStory(
     );
   };
 
+  let pinnedRange: {
+    start: number;
+    end: number;
+    heroIdleAfter: number;
+  } | null = null;
+
   const updateDom = (vw: number, vh: number) => {
     if (layoutDirty) {
       layoutRects.clear();
@@ -901,6 +910,17 @@ export function startStory(
       setVar(nav, "--nav-fg", navStage === null ? fgColor : fgAt(navStage));
     }
 
+    if (mac) {
+      flag(
+        root,
+        "macVisible",
+        (hero.rect && hero.rect.bottom > 0) ||
+          (app.rect && app.rect.top < vh && app.rect.bottom > 0)
+          ? ""
+          : null,
+      );
+    }
+
     const moving = wipeT > 0 && wipeT < 1;
 
     const heroOffset =
@@ -1046,6 +1066,7 @@ export function startStory(
 
     if (veil && veilRing && veilFill) {
       const grows = moving && !phone;
+      flag(veil, "wiping", grows ? "" : null);
 
       const settledTone =
         current && (!phone || (!moving && !held)) ? toStage : fromStage;
@@ -1109,11 +1130,13 @@ export function startStory(
       if (!element || !entry.rect) continue;
 
       if (element.dataset.flow === undefined) {
-        setNumber(
-          element,
-          progressVar(element),
-          entry.rect.top > 0 ? entry.e - 1 : entry.p,
-        );
+        if (element.dataset.progress !== "steps") {
+          setNumber(
+            element,
+            progressVar(element),
+            entry.rect.top > 0 ? entry.e - 1 : entry.p,
+          );
+        }
 
         flag(
           element,
@@ -1245,6 +1268,36 @@ export function startStory(
     onProductProgress?.(app.rect && app.rect.top <= 0 ? app.p : 0);
     placeCanvas(place);
 
+    pinnedRange = null;
+
+    if (
+      !phone &&
+      !nav &&
+      !onProductProgress &&
+      scenes.app?.dataset.progress === "steps" &&
+      app.rect &&
+      hero.rect &&
+      !macMoving &&
+      macTilt === 1 &&
+      !moving &&
+      to === KIND.frame &&
+      t === 1
+    ) {
+      const y = window.scrollY;
+      const top = y + app.rect.top;
+      const travel = Math.max(0, app.rect.height - vh);
+      const start = top + travel * (MAC_TILT[1] - 1);
+      const end = top + travel - IDLE_MARGIN * vh;
+
+      if (y >= start && y < end) {
+        pinnedRange = {
+          start,
+          end,
+          heroIdleAfter: y + hero.rect.bottom + IDLE_MARGIN * vh,
+        };
+      }
+    }
+
     return {
       from,
       to,
@@ -1302,6 +1355,23 @@ export function startStory(
     const time = (now - startedAt) / 1000;
     const scrollY = window.scrollY;
     const settled = now - startedAt > INTRO_MS + SETTLE_MS;
+
+    if (
+      pinnedRange &&
+      !layoutDirty &&
+      settled &&
+      !drawn &&
+      scrollY >= pinnedRange.start &&
+      scrollY < pinnedRange.end
+    ) {
+      flag(
+        scenes.hero,
+        "idle",
+        scrollY > pinnedRange.heroIdleAfter ? "" : null,
+      );
+
+      return;
+    }
 
     still =
       scrollY === lastScroll && vw === lastWidth && vh === lastHeight
@@ -1401,6 +1471,8 @@ export function startStory(
 
     if ((t <= 0 && !seen(from)) || (t >= 1 && !seen(to))) alpha = 0;
     alpha *= 1 - ramp(footerE, 0, 0.7);
+
+    flag(canvas, "empty", alpha <= 0 ? "" : null);
 
     if (alpha <= 0 && !drawn) {
       if (macMoving || !settled || still < 3) schedule();

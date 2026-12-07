@@ -272,7 +272,7 @@ function Product({ hero }: { hero: ReactNode }) {
       <section
         ref={sectionRef}
         className="walk-section"
-        data-progress="local"
+        data-progress="steps"
         data-scene="app"
         aria-label="How it works"
         id="how-it-works"

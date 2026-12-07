@@ -32,6 +32,26 @@
   );
 }
 
+/* Avoid sampling the moving scene through the header on every display refresh. */
+@media (min-width: 821px) {
+  .lab-launch[data-mac-visible] > .site-nav::before {
+    --sn-glass: var(--paper);
+    --sn-glass-strong: var(--paper);
+
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .lab-launch .veil {
+    transform: translateZ(0);
+  }
+}
+
+.lab-launch .particles[data-empty],
+.lab-launch .veil:not([data-wiping]) > i {
+  visibility: hidden;
+}
+
 .lab-launch .veil::after {
   content: "";
   position: absolute;
