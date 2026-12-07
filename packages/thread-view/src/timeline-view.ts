@@ -91,6 +91,12 @@ export type TimelineWorkSummaryRow =
 export interface TimelineViewTurnRow extends Omit<TimelineTurnRow, "children"> {
   children: ThreadTimelineViewRow[] | null;
   absorbedRows?: TimelineViewSourceRow[];
+  /**
+   * Set on a row that stands for several finished turns the agent ran
+   * without a new user message; `children` then holds those turns and their
+   * short progress notes in order.
+   */
+  turnGroup?: { turnCount: number };
 }
 
 export type ThreadTimelineViewRow =
