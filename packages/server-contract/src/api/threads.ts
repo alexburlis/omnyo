@@ -1444,6 +1444,7 @@ export const threadListQuerySchema = z.object({
   originPluginId: z.string().min(1).optional(),
   includeHidden: z.enum(["true", "false"]).optional(),
   includePluginHome: z.enum(["true", "false"]).optional(),
+  workspaceLeaseOnly: z.enum(["true", "false"]).optional(),
   threadIds: z
     .string()
     .refine(

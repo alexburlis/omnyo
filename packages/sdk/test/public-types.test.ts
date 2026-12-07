@@ -458,6 +458,7 @@ type ExpectedThreadsKey =
   | "experimental_listStartMachines"
   | "experimental_moveStart"
   | "experimental_reorderShelved"
+  | "experimental_releaseWorkspace"
   | "experimental_listAncestors"
   | "experimental_listDescendants"
   | "experimental_listPluginMetadata"

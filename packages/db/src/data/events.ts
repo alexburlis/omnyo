@@ -5364,7 +5364,7 @@ export function getLatestRequestTokenUsageRow(
 }
 
 export function getLatestThreadOutputEventRow(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: GetLatestThreadOutputEventRowArgs,
 ): StoredEventRow | null {
   return (
@@ -6118,6 +6118,45 @@ export function hasStoredTurnRequestEventSince(
       .limit(1)
       .get() !== undefined
   );
+}
+
+/** Only an original spawn can release its workspace. Edits and retries can replace history. */
+export function getSingleThreadSpawnRequest(
+  db: DbQueryConnection,
+  threadId: string,
+) {
+  const requests = db
+    .select({
+      sequence: events.sequence,
+      environmentId: events.environmentId,
+      type: events.type,
+      requestId: sql<
+        string | null
+      >`json_extract(${events.data}, '$.requestId')`,
+      source: sql<string | null>`json_extract(${events.data}, '$.source')`,
+      target: sql<string | null>`json_extract(${events.data}, '$.target.kind')`,
+      retryOf: sql<
+        string | null
+      >`json_extract(${events.data}, '$.retryOfRequestId')`,
+    })
+    .from(events)
+    .where(sql`
+    ${events.threadId} = ${threadId} AND (${events.type} = 'client/turn/requested' OR (
+      ${events.type} IN ('client/thread/start', 'client/turn/start') AND json_type(${events.data}, '$.input') IS NOT NULL
+    ))
+  `)
+    .limit(2)
+    .all();
+
+  const [request] = requests;
+
+  return requests.length === 1 &&
+    request?.type === "client/turn/requested" &&
+    request.source === "spawn" &&
+    request.target === "thread-start" &&
+    request.retryOf === null
+    ? request
+    : null;
 }
 
 function pruneUsageSnapshots(

@@ -19,6 +19,11 @@ interface FixtureState {
   spawned: string[];
   sent: string[];
   deleted: string[];
+  released: string[];
+  releaseAttempts: { threadId: string; environmentId: string; turnRequestSequence: number }[];
+  releaseError: boolean;
+  releaseResult: "released" | "already-released" | "busy" | "stale";
+  outputSequence: number | null | undefined;
   sendError: boolean;
   started: string[];
   settled: { verdict: string; summary: string }[];
@@ -46,6 +51,23 @@ function stubProducers(host: FakeHost, state: FixtureState) {
         producer: { id: "producer_1", status: verdict === "unmet" ? "active" : "ended" },
         receiptId: verdict === "unmet" ? null : "receipt_1",
       };
+    },
+  );
+}
+
+function stubWorkspaceReleases(host: FakeHost, state: FixtureState) {
+  host.harness.sdk.stub(
+    "threads.experimental_releaseWorkspace",
+    async (input: { threadId: string; environmentId: string; turnRequestSequence: number }) => {
+      state.releaseAttempts.push(input);
+
+      if (state.releaseError) throw new Error("workspace release unavailable");
+
+      if (state.judgeStatus === "active") return "busy";
+
+      if (state.releaseResult === "released") state.released.push(input.threadId);
+
+      return state.releaseResult;
     },
   );
 }
@@ -95,6 +117,11 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
     spawned: [],
     sent: [],
     deleted: [],
+    released: [],
+    releaseAttempts: [],
+    releaseError: false,
+    releaseResult: "released",
+    outputSequence: 1,
     sendError: false,
     started: [],
     settled: [],
@@ -122,12 +149,16 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
                 environmentId: "env_test",
               }),
         spawn: async () => {
-          const id = `thr_judge_${state.spawned.length + 1}`;
+          const offset = storedGoal.evaluation?.judgeThreadId === judgeId ? 2 : 1;
+          const id = `thr_judge_${state.spawned.length + offset}`;
           state.spawned.push(id);
 
           return makeThreadResponse({ id, environmentId: "env_test" });
         },
-        output: async () => ({ output: await state.output() }),
+        output: async () => ({
+          output: await state.output(),
+          turnRequestSequence: state.outputSequence,
+        }),
         send: async ({ threadId }) => {
           state.sent.push(threadId);
           state.effects.push("send");
@@ -145,6 +176,7 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
     },
   });
 
+  stubWorkspaceReleases(host, state);
   stubProducers(host, state);
   await plugin(host.api);
   await host.api.storage.kv.set("goals", { [ownerId]: storedGoal });
@@ -168,6 +200,7 @@ async function setup(t: TestContext, storedGoal: Goal = goal()) {
     async reload() {
       host = await host.harness.lifecycle.reload(plugin);
       stubProducers(host, state);
+      stubWorkspaceReleases(host, state);
     },
     async start() {
       const service = host.harness.behavior.runService("reconcile");
@@ -259,6 +292,8 @@ test("concurrent startup preserves both goals and continues each existing judge 
   await f.start();
   assert.equal(f.state.sent.length, 2);
   assertEffects(f, { spawned: [], deleted: [] });
+  assert.deepEqual(f.state.released.sort(), [judgeId, "thr_judge_2"].sort());
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {});
 });
 
 async function assertUncertainStop(
@@ -349,6 +384,10 @@ test("disposal waits for a blocked goal write before reload exposes its persiste
     assert.deepEqual(saved.evaluation, pending("sending"));
     assert.deepEqual(f.state.sent, []);
     assert.deepEqual(f.state.spawned, []);
+    assert.deepEqual(f.state.released, []);
+    await f.start();
+    assert.deepEqual(f.state.released, [judgeId]);
+    assert.deepEqual(f.state.sent, []);
   } finally {
     held.release();
     await reloading;
@@ -608,6 +647,364 @@ test("archiving drops the goal and never reopens the chat", async (t) => {
   assert.deepEqual(result.errors, []);
   assert.equal(await f.stored(), undefined);
   assert.deepEqual(f.host.harness.sdk.callsTo("threads.unarchive"), []);
+});
+
+test("a consumed verdict releases only its observed workspace and keeps judge history", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  await f.start();
+  assert.deepEqual(f.state.releaseAttempts, [
+    { threadId: judgeId, environmentId: "env_test", turnRequestSequence: 1 },
+  ]);
+  assert.deepEqual(f.host.harness.inspection.sdk.callsTo("threads.output")[0][0], {
+    threadId: judgeId,
+    experimental_includeTurnRequestSequence: true,
+  });
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(f.state.deleted, []);
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-thread-ids"), [judgeId]);
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {});
+  await f.reload();
+  await f.start();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(f.state.sent, [ownerId]);
+});
+
+for (const verdict of ["MET", "UNMET: The final check is missing.", "Unreadable answer."]) {
+  test(`terminal verdict cleanup keeps history: ${verdict}`, async (t) => {
+    const f = await setup(t, { ...goal(), maxIterations: 1, evaluation: pending() });
+    f.state.output = async () => verdict;
+    await f.start();
+    const expected = verdict === "Unreadable answer." ? [judgeId, "thr_judge_2"] : [judgeId];
+    assert.deepEqual(f.state.released, expected);
+    assert.deepEqual(f.state.deleted, []);
+    await f.reload();
+    await f.start();
+    assert.deepEqual(f.state.released, expected);
+  });
+}
+
+for (const sequence of [undefined, 0, -1, 1.5]) {
+  test(`an unproven output token ${sequence} never authorizes cleanup`, async (t) => {
+    const f = await setup(t, { ...goal(), evaluation: pending() });
+    f.state.outputSequence = sequence;
+    f.state.output = async () => "MET";
+    await f.start();
+    assert.equal(await f.stored(), undefined);
+    assert.deepEqual(f.state.releaseAttempts, []);
+    assert.deepEqual(f.state.deleted, []);
+  });
+}
+
+for (const output of ["MET", "UNMET: Unrelated work remains.", "No clear verdict."]) {
+  test(`an unattributable first result is inconclusive even when it says ${output}`, async (t) => {
+    const f = await setup(t, { ...goal(), evaluation: pending() });
+    f.state.outputSequence = null;
+    f.state.output = async () => output;
+    await f.start();
+    const saved = await f.stored();
+    assert.equal(saved?.status, "stopped");
+    assert.equal(saved?.iterations, 0);
+    assert.match(saved?.lastVerdict ?? "", /inconclusive/);
+    assert.deepEqual(f.state.settled, [
+      {
+        verdict: "failed",
+        summary: "Goal stopped: judge result is inconclusive: original turn cannot be verified",
+      },
+    ]);
+    assert.deepEqual(f.state.spawned, []);
+    assert.deepEqual(f.state.sent, []);
+    assert.deepEqual(f.state.releaseAttempts, []);
+    assert.deepEqual(f.state.deleted, []);
+    await f.reload();
+    await f.start();
+    assert.equal(f.state.settled.length, 1);
+    assert.deepEqual(f.state.releaseAttempts, []);
+  });
+}
+
+test("an observed verdict stays bound through owner activity and restart until consumed", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => {
+    f.state.ownerStatus = "active";
+
+    return "UNMET: A check remains.";
+  };
+
+  await f.start();
+  assert.deepEqual(f.state.releaseAttempts, []);
+  assert.ok(await f.host.api.storage.kv.get("judge-workspace-releases"));
+  await f.reload();
+  await f.start();
+  assert.deepEqual(f.state.releaseAttempts, []);
+  f.state.ownerStatus = "idle";
+  f.state.output = async () => "UNMET: A check remains.";
+  await f.idle();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(f.state.sent, [ownerId]);
+});
+
+test("release failure survives goal completion and retries without repeating the verdict", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => "MET";
+  f.state.releaseError = true;
+  await f.start();
+  assert.equal(await f.stored(), undefined);
+  assert.deepEqual(f.state.released, []);
+  const attempts = f.state.releaseAttempts.length;
+  assert.ok(attempts > 0);
+  f.state.releaseError = false;
+  await f.reload();
+  await f.start();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.equal(f.state.settled.length, 1);
+  assert.deepEqual(f.state.sent, []);
+});
+
+test("a failed durable release binding leaves the verdict unconsumed for retry", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  const storage = f.host.api.storage.kv;
+  const originalSet = storage.set.bind(storage);
+  storage.set = async (key, value) => {
+    if (key === "judge-workspace-releases") throw new Error("binding write interrupted");
+    await originalSet(key, value);
+  };
+
+  await f.start();
+  assert.equal((await f.stored()).evaluation?.phase, "judging");
+  assert.equal((await f.stored()).iterations, 0);
+  assert.deepEqual(f.state.sent, []);
+  assert.deepEqual(f.state.settled, []);
+  assert.deepEqual(f.state.released, []);
+  storage.set = originalSet;
+  await f.idle();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(f.state.sent, [ownerId]);
+});
+
+test("a crash after release but before ledger acknowledgement replays idempotently", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => "MET";
+  const storage = f.host.api.storage.kv;
+  const originalSet = storage.set.bind(storage);
+  storage.set = async (key, value) => {
+    if (key === "judge-workspace-releases" && z.strictObject({}).safeParse(value).success) {
+      f.state.releaseResult = "already-released";
+      throw new Error("acknowledgement interrupted");
+    }
+
+    await originalSet(key, value);
+  };
+
+  await f.start();
+  assert.equal(await f.stored(), undefined);
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.ok(await storage.get("judge-workspace-releases"));
+  storage.set = originalSet;
+  await f.reload();
+  await f.start();
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {});
+  assert.equal(f.state.settled.length, 1);
+});
+
+test("a journaled result is protected before a blocked disposition becomes durable", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  const held = await holdSendingWrite(f);
+
+  try {
+    await f.start();
+    assert.equal(held.intentReached, true);
+    assert.deepEqual(f.state.released, []);
+    assert.deepEqual(f.state.sent, []);
+    assert.ok(await f.host.api.storage.kv.get("judge-workspace-releases"));
+    held.release();
+    await flush();
+    assert.deepEqual(f.state.released, [judgeId]);
+    assert.deepEqual(f.state.sent, [ownerId]);
+  } finally {
+    held.release();
+  }
+});
+
+test("concurrent reconciliation and idle events release one journal entry once", async (t) => {
+  const f = await setup(t);
+  await f.host.api.storage.kv.set("goals", {});
+  await f.host.api.storage.kv.set("judge-workspace-releases", {
+    [judgeId]: { environmentId: "env_test", turnRequestSequence: 1, status: "pending" },
+  });
+  let finish!: () => void;
+
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  f.host.harness.sdk.stub(
+    "threads.experimental_releaseWorkspace",
+    async (input: { threadId: string; environmentId: string; turnRequestSequence: number }) => {
+      f.state.releaseAttempts.push(input);
+      await held;
+      f.state.released.push(input.threadId);
+
+      return "released";
+    },
+  );
+  await f.start();
+
+  const idle = f.host.harness.behavior.emitThreadEvent("thread.idle", {
+    thread: makeThreadResponse({ id: judgeId, environmentId: "env_test" }),
+    lastAssistantText: "MET",
+  });
+
+  try {
+    await flush();
+    assert.equal(f.state.releaseAttempts.length, 1);
+    finish();
+    await idle;
+    assert.deepEqual(f.state.released, [judgeId]);
+    assert.equal(f.state.releaseAttempts.length, 1);
+    assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {});
+  } finally {
+    finish();
+    await idle;
+  }
+});
+
+test("a cleanup snapshot serializes new evaluation before reading its release ledger", async (t) => {
+  const f = await setup(t);
+  const storage = f.host.api.storage.kv;
+  const originalGet = storage.get.bind(storage);
+  let finish!: () => void;
+
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  let waiting = false;
+  let intercepted = false;
+  storage.get = async (key) => {
+    if (key === "judge-workspace-releases" && !intercepted) {
+      intercepted = true;
+      waiting = true;
+      await held;
+    }
+
+    return originalGet(key);
+  };
+
+  await f.start();
+  assert.equal(waiting, true);
+  const idle = f.idle();
+
+  try {
+    await flush();
+    const raw = await originalGet<Record<string, Goal>>("goals");
+    assert.equal(raw?.[ownerId]?.evaluation, undefined);
+    assert.deepEqual(f.state.releaseAttempts, []);
+    finish();
+    await idle;
+    assert.deepEqual(f.state.released, [judgeId]);
+  } finally {
+    finish();
+    await idle;
+  }
+});
+
+test("an unsupported release result retains its durable entry for a supported host", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => "MET";
+  f.host.harness.sdk.stub("threads.experimental_releaseWorkspace", async () => undefined);
+  await f.start();
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {
+    [judgeId]: { environmentId: "env_test", turnRequestSequence: 1, status: "pending" },
+  });
+  await f.reload();
+  await f.start();
+  assert.deepEqual(f.state.released, [judgeId]);
+});
+
+test("a restarted judge with newer activity is held without upgrading the release token", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => "MET";
+  f.state.releaseResult = "stale";
+  await f.start();
+  const attempts = [...f.state.releaseAttempts];
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(await f.host.api.storage.kv.get("judge-workspace-releases"), {
+    [judgeId]: { environmentId: "env_test", turnRequestSequence: 1, status: "stale" },
+  });
+  f.state.outputSequence = 2;
+  f.state.releaseResult = "released";
+  await f.reload();
+  await f.start();
+  await f.host.harness.behavior.emitThreadEvent("thread.idle", {
+    thread: makeThreadResponse({ id: judgeId, environmentId: "env_test" }),
+    lastAssistantText: "MET",
+  });
+  assert.deepEqual(f.state.releaseAttempts, attempts);
+  assert.deepEqual(f.state.released, []);
+});
+
+test("a busy release retries on judge idle with the original observed token", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.output = async () => "MET";
+  f.state.releaseResult = "busy";
+  await f.start();
+  assert.deepEqual(f.state.released, []);
+  f.state.outputSequence = 2;
+  f.state.releaseResult = "released";
+  await f.host.harness.behavior.emitThreadEvent("thread.idle", {
+    thread: makeThreadResponse({ id: judgeId, environmentId: "env_test" }),
+    lastAssistantText: "MET",
+  });
+  assert.deepEqual(f.state.released, [judgeId]);
+  assert.ok(f.state.releaseAttempts.every((attempt) => attempt.turnRequestSequence === 1));
+});
+
+for (const action of ["edit", "clear", "archive", "delete"] as const) {
+  test(`${action} discards an observed pending verdict without keeping its workspace`, async (t) => {
+    const f = await setup(t, { ...goal(), evaluation: pending() });
+    f.state.output = async () => {
+      f.state.ownerStatus = "active";
+
+      return "UNMET: A check remains.";
+    };
+
+    await f.start();
+    assert.deepEqual(f.state.released, []);
+
+    if (action === "edit" || action === "clear") {
+      await f.host.harness.behavior.callRpc(
+        action === "edit" ? "pursue_edit_goal" : "pursue_clear_goal",
+        action === "edit"
+          ? { threadId: ownerId, objective: "The replacement passes." }
+          : { threadId: ownerId },
+      );
+    } else {
+      await f.host.harness.behavior.emitThreadEvent(
+        action === "archive" ? "thread.archived" : "thread.deleted",
+        { thread: makeThreadResponse({ id: ownerId }) },
+      );
+    }
+
+    assert.deepEqual(f.state.released, [judgeId]);
+    assert.deepEqual(f.state.deleted, []);
+    assert.deepEqual(f.state.sent, []);
+  });
+}
+
+test("clearing an unobserved running judge never guesses a release token on restart", async (t) => {
+  const f = await setup(t, { ...goal(), evaluation: pending() });
+  f.state.judgeStatus = "active";
+  await f.host.harness.behavior.callRpc("pursue_clear_goal", { threadId: ownerId });
+  await f.reload();
+  await f.start();
+  f.state.judgeStatus = "idle";
+  await f.host.harness.behavior.emitThreadEvent("thread.idle", {
+    thread: makeThreadResponse({ id: judgeId, environmentId: "env_test" }),
+    lastAssistantText: "MET",
+  });
+  assert.deepEqual(f.state.releaseAttempts, []);
+  assert.deepEqual(f.state.deleted, []);
 });
 
 interface FakeWait {

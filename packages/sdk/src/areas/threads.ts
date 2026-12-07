@@ -132,6 +132,8 @@ export interface ThreadListArgs {
   hasParent?: boolean;
   includeHidden?: boolean;
   experimental_includePluginHome?: boolean;
+  /** Only chats currently retaining a workspace lease; omitted by default. */
+  experimental_workspaceLeaseOnly?: boolean;
   /**
    * Page size. A caller that needs every row pages with `offset` until a
    * page comes back shorter than its `limit`.
@@ -190,6 +192,7 @@ export type ThreadResolveMentionsResult = ResolveThreadMentionsResponse;
 
 export interface ThreadOutputResponse {
   output: string | null;
+  turnRequestSequence?: number | null;
 }
 
 export type ThreadMutationResult = ThreadResponse;
@@ -564,6 +567,8 @@ export interface ThreadTimelineArgs extends ThreadTimelineQuery {
 export interface ThreadOutputArgs {
   signal?: AbortSignal;
   threadId: string;
+  /** Requests proof of a single-use chat's first completed turn. Reuse yields null. */
+  experimental_includeTurnRequestSequence?: boolean;
 }
 
 export interface ThreadMessageArgs {
@@ -804,6 +809,12 @@ export interface ThreadsArea {
   paneAction(args: ThreadPaneActionArgs): Promise<ThreadPaneActionResult>;
   message(args: ThreadMessageArgs): Promise<ThreadMessageResult>;
   output(args: ThreadOutputArgs): Promise<ThreadOutputResponse>;
+  /** Release a single-use hidden plugin chat's workspace lease after consuming its completed output. */
+  experimental_releaseWorkspace(args: {
+    threadId: string;
+    environmentId: string;
+    turnRequestSequence: number;
+  }): Promise<"released" | "already-released" | "busy" | "stale">;
   pin(args: ThreadActionArgs): Promise<ThreadMutationResult>;
   promptHistory(
     args: ThreadPromptHistoryArgs,
@@ -894,6 +905,13 @@ function listQuery(args: ThreadListArgs | undefined): ThreadListQuery {
       ? {}
       : {
           includePluginHome: args.experimental_includePluginHome
+            ? "true"
+            : "false",
+        }),
+    ...(args?.experimental_workspaceLeaseOnly === undefined
+      ? {}
+      : {
+          workspaceLeaseOnly: args.experimental_workspaceLeaseOnly
             ? "true"
             : "false",
         }),
@@ -1763,9 +1781,26 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
     async output(input) {
       return transport.readJson(
         transport.api.v1.threads[":id"].output.$get(
-          { param: { id: input.threadId } },
+          {
+            param: { id: input.threadId },
+            query: input.experimental_includeTurnRequestSequence
+              ? { includeTurnRequestSequence: "1" }
+              : {},
+          },
           ...signalRequestArgs(input.signal),
         ),
+      );
+    },
+    async experimental_releaseWorkspace({
+      threadId,
+      environmentId,
+      turnRequestSequence,
+    }) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["release-workspace"].$post({
+          param: { id: threadId },
+          json: { environmentId, turnRequestSequence },
+        }),
       );
     },
     async open(input) {

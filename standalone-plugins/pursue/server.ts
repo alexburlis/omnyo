@@ -34,6 +34,14 @@ type Evaluation = z.infer<typeof evaluationSchema>;
 
 type JudgeSpawnInput = Parameters<PluginApi["sdk"]["threads"]["spawn"]>[0];
 
+const judgeWorkspaceSchema = z.object({
+  environmentId: z.string(),
+  turnRequestSequence: z.number().int().positive(),
+  status: z.enum(["pending", "stale"]).default("pending"),
+});
+
+type JudgeWorkspace = z.infer<typeof judgeWorkspaceSchema>;
+
 const goalSchema = z.object({
   threadId: z.string(),
   projectId: z.string(),
@@ -512,6 +520,8 @@ const LOOPS_KEY = "loops";
 
 const JUDGES_KEY = "judge-thread-ids";
 
+const JUDGE_WORKSPACES_KEY = "judge-workspace-releases";
+
 const DEFAULT_MAX_ITERATIONS = 12;
 
 const JUDGE_TIMEOUT_MS = 240_000;
@@ -577,7 +587,11 @@ function formatMs(ms: number): string {
  * cannot say MET or UNMET has told us nothing about the workspace, and nudging
  * the worker on that basis is how a met goal keeps running.
  */
-type Verdict = { kind: "met" } | { kind: "unmet"; reason: string } | { kind: "unreadable" };
+type Verdict =
+  | { kind: "met" }
+  | { kind: "unmet"; reason: string }
+  | { kind: "unreadable" }
+  | { kind: "inconclusive" };
 
 const VERDICT_PREFIX = /^(?:final\s+answer|verdict|answer|result)\s*[:-]\s*/i;
 
@@ -662,10 +676,12 @@ export default async function plugin(api: PluginApi) {
   api.log.info("pursue loaded");
   const lifetime = new AbortController();
   let goalMutation: Promise<void> = Promise.resolve();
+  let workspaceRelease: Promise<void> = Promise.resolve();
 
   api.onDispose(async () => {
     lifetime.abort();
     await goalMutation;
+    await workspaceRelease;
   });
 
   const settings = api.settings.define({
@@ -746,13 +762,23 @@ export default async function plugin(api: PluginApi) {
     return Object.fromEntries(Object.entries(raw).map(([id, goal]) => [id, decodeGoal(goal)]));
   }
 
+  function withGoalMutation<T>(work: () => Promise<T>): Promise<T> {
+    const mutation = goalMutation.then(work);
+    goalMutation = mutation.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return mutation;
+  }
+
   function mutateGoal(
     threadId: string,
     change: (
       current: GoalDomainState | undefined,
     ) => GoalDomainState | undefined | null | Promise<GoalDomainState | undefined | null>,
   ): Promise<boolean> {
-    const mutation = goalMutation.then(async () => {
+    return withGoalMutation(async () => {
       if (lifetime.signal.aborted) return false;
       const goals = (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
 
@@ -770,14 +796,11 @@ export default async function plugin(api: PluginApi) {
       if (!lifetime.signal.aborted) api.realtime.publish(PURSUE_CHANGED, { threadId });
 
       return true;
+    }).then(async (changed) => {
+      await releaseJudgeWorkspaces();
+
+      return changed;
     });
-
-    goalMutation = mutation.then(
-      () => undefined,
-      () => undefined,
-    );
-
-    return mutation;
   }
 
   function sameGoal(current: GoalDomainState | undefined, expected: GoalDomainState): boolean {
@@ -896,6 +919,102 @@ export default async function plugin(api: PluginApi) {
     const ids = (await api.storage.kv.get<string[]>(JUDGES_KEY)) ?? [];
 
     return ids.includes(threadId);
+  }
+
+  async function rememberJudgeWorkspace(
+    threadId: string,
+    environmentId: string | null,
+    turnRequestSequence: number | null | undefined,
+  ): Promise<void> {
+    const parsed = judgeWorkspaceSchema.safeParse({ environmentId, turnRequestSequence });
+
+    if (!parsed.success) return;
+    await withGoalMutation(async () => {
+      if (lifetime.signal.aborted) return;
+
+      const workspaces =
+        (await api.storage.kv.get<Record<string, JudgeWorkspace>>(JUDGE_WORKSPACES_KEY)) ?? {};
+
+      // The first observed turn is the only authority to release this judge's
+      // workspace. A later turn must never upgrade a stale cleanup request.
+      if (workspaces[threadId] !== undefined) return;
+      workspaces[threadId] = parsed.data;
+      await api.storage.kv.set(JUDGE_WORKSPACES_KEY, workspaces);
+    });
+  }
+
+  function releaseJudgeWorkspaces(): Promise<void> {
+    const run = workspaceRelease.then(async () => {
+      if (lifetime.signal.aborted) return;
+
+      const { needed, workspaces } = await withGoalMutation(async () => {
+        const goals = (await api.storage.kv.get<Record<string, Goal>>(GOALS_KEY)) ?? {};
+
+        const workspaces =
+          (await api.storage.kv.get<Record<string, JudgeWorkspace>>(JUDGE_WORKSPACES_KEY)) ?? {};
+
+        const needed = new Set(
+          Object.values(goals).flatMap((goal) => {
+            const binding = goalBinding(decodeGoal(goal));
+
+            return binding?.phase === "judging" && binding.judgeThreadId !== null
+              ? [binding.judgeThreadId]
+              : [];
+          }),
+        );
+
+        return { needed, workspaces };
+      });
+
+      for (const [threadId, workspace] of Object.entries(workspaces)) {
+        if (lifetime.signal.aborted) return;
+
+        if (needed.has(threadId) || workspace.status === "stale") continue;
+
+        try {
+          const result = await api.sdk.threads.experimental_releaseWorkspace({
+            threadId,
+            environmentId: workspace.environmentId,
+            turnRequestSequence: workspace.turnRequestSequence,
+          });
+
+          if (lifetime.signal.aborted) continue;
+
+          switch (result) {
+            case "busy":
+              continue;
+            case "released":
+            case "already-released":
+            case "stale":
+              break;
+            default:
+              api.log.warn(`judge workspace release deferred for ${threadId}: unknown result`);
+              continue;
+          }
+
+          await withGoalMutation(async () => {
+            if (lifetime.signal.aborted) return;
+
+            const current =
+              (await api.storage.kv.get<Record<string, JudgeWorkspace>>(JUDGE_WORKSPACES_KEY)) ?? {};
+
+            if (result === "stale") {
+              current[threadId] = { ...workspace, status: "stale" };
+              api.log.warn(`judge workspace release held for ${threadId}: its binding changed`);
+            } else delete current[threadId];
+            await api.storage.kv.set(JUDGE_WORKSPACES_KEY, current);
+          });
+        } catch (error) {
+          api.log.warn(`judge workspace release deferred for ${threadId}: ${String(error)}`);
+        }
+      }
+    });
+
+    workspaceRelease = run.catch((error) => {
+      api.log.warn(`judge workspace release deferred: ${String(error)}`);
+    });
+
+    return workspaceRelease;
   }
 
   // --------------------------------------------------------------- producer
@@ -1110,11 +1229,30 @@ export default async function plugin(api: PluginApi) {
         if (judge.status === "error") return { binding, judgeAttempt, verdict: null };
 
         if (judge.status === "idle") {
-          const output = (await api.sdk.threads.output({ threadId: judge.id })).output ?? "";
+          const result = await api.sdk.threads.output({
+            threadId: judge.id,
+            experimental_includeTurnRequestSequence: true,
+          });
+
+          const output = result.output ?? "";
 
           if (lifetime.signal.aborted) return undefined;
 
-          if (output.trim() !== "") return { binding, judgeAttempt, verdict: parseVerdict(output) };
+          if (output.trim() !== "") {
+            if (result.turnRequestSequence === null) {
+              return { binding, judgeAttempt, verdict: { kind: "inconclusive" } };
+            }
+
+            try {
+              await rememberJudgeWorkspace(judge.id, judge.environmentId, result.turnRequestSequence);
+            } catch (error) {
+              api.log.error(`judge workspace binding not saved for ${judge.id}: ${String(error)}`);
+
+              return undefined;
+            }
+
+            return { binding, judgeAttempt, verdict: parseVerdict(output) };
+          }
         }
 
         await sleep(JUDGE_POLL_MS, lifetime.signal);
@@ -1153,9 +1291,13 @@ export default async function plugin(api: PluginApi) {
     if (current === undefined) return;
     const { verdict } = result;
 
-    if (verdict === null || verdict.kind === "unreadable") {
-      const lastVerdict =
-        verdict === null ? "judge unavailable" : "judge returned no clear verdict twice";
+    if (verdict === null || verdict.kind === "unreadable" || verdict.kind === "inconclusive") {
+      let lastVerdict = "judge unavailable";
+
+      if (verdict?.kind === "unreadable") lastVerdict = "judge returned no clear verdict twice";
+
+      if (verdict?.kind === "inconclusive")
+        lastVerdict = "judge result is inconclusive: original turn cannot be verified";
 
       const stopped = transitionGoal(current, { kind: "stop", lastVerdict });
 
@@ -1302,6 +1444,7 @@ export default async function plugin(api: PluginApi) {
         api.log.error(`goal evaluation failed on ${threadId}: ${String(error)}`);
     } finally {
       evaluating.delete(threadId);
+      await releaseJudgeWorkspaces();
     }
   }
 
@@ -1483,7 +1626,12 @@ export default async function plugin(api: PluginApi) {
   // ----------------------------------------------------------------- events
 
   api.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
-    if (await isJudge(thread.id)) return;
+    if (await isJudge(thread.id)) {
+      await releaseJudgeWorkspaces();
+
+      return;
+    }
+
     await plans.initialize(thread);
     await reconcileLoopSafely(thread.id);
     await evaluateThread(thread.id, lastAssistantText);
@@ -1505,6 +1653,7 @@ export default async function plugin(api: PluginApi) {
   api.background.service("reconcile", {
     async start(signal) {
       await reconcileGoals();
+      await releaseJudgeWorkspaces();
 
       for (const threadId of Object.keys(await readLoops())) {
         const loop = await reconcileLoopSafely(threadId);
