@@ -51,6 +51,59 @@ function readSentEvents(envelopes: readonly Envelope[]): Event[] {
 }
 
 describe("scrubErrorReportEvent", () => {
+  it("preserves Local Voice cause and owned frames through repeated scrubbing", () => {
+    const source = "standalone-plugins/local-voice/server.ts";
+    const bundle = `plugins/cache/builtin/identity_v1_${"a".repeat(64)}/dist/server.js`;
+
+    const event = createErrorEvent({
+      contexts: {
+        diagnostic: {
+          operation: "voice-transcription",
+          stage: "complete",
+          failureClass: "sdk-rejected",
+          outcome: "terminal",
+          dependency: "local-voice",
+          voiceFailureCode: "audio_decode_failed",
+        },
+      },
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: "private-message",
+            stacktrace: {
+              frames: [source, bundle, "private-script.js"].map((path) => ({
+                filename: `${homeDir}/${path}?private-query`,
+                function: "private-function",
+                lineno: 42,
+              })),
+            },
+          },
+        ],
+      },
+    });
+
+    const scrubbed = scrubErrorReportEvent(
+      scrubErrorReportEvent(event, homeDir),
+      homeDir,
+    );
+
+    expect(scrubbed.contexts?.diagnostic?.voiceFailureCode).toBe(
+      "audio_decode_failed",
+    );
+    expect(scrubbed.exception?.values?.[0]).toMatchObject({
+      value: "Voice transcription failed: audio_decode_failed",
+      stacktrace: {
+        frames: [source, bundle].map((path) => ({
+          filename: `app:///${path}`,
+          lineno: 42,
+        })),
+      },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("private-");
+    expect(JSON.stringify(scrubbed)).not.toContain(homeDir);
+  });
+
   it("allows only diagnostic fields and owned source locations", () => {
     const marker = "private-customer-draft";
 

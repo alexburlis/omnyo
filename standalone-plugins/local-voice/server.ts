@@ -56,6 +56,15 @@ const stoppedEngine: EngineStatus = { loaded: false, busy: false, pid: null, dic
 
 class Unavailable extends Error {}
 
+class TranscriptionError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function assertNever(value: never): never {
   throw new Error(`Unhandled state/event: ${JSON.stringify(value)}`);
 }
@@ -211,7 +220,10 @@ export default async function plugin(api: PluginApi) {
     }
   }
 
-  async function status(signal = lifetime.signal, withEngine = false): Promise<VoiceStatus> {
+  async function status(
+    signal = lifetime.signal,
+    withEngine = false,
+  ): Promise<VoiceStatus & { hostUnavailable?: true }> {
     let hostId: string;
 
     try {
@@ -224,6 +236,7 @@ export default async function plugin(api: PluginApi) {
       return {
         ...stoppedEngine,
         state: "unavailable",
+        hostUnavailable: true,
         message:
           error instanceof Unavailable
             ? error.message
@@ -380,15 +393,17 @@ export default async function plugin(api: PluginApi) {
     signal.throwIfAborted();
 
     if (audio.size === 0 || audio.size > 20 * 1024 * 1024)
-      throw new Error("Recording is empty or too large.");
+      throw new TranscriptionError("invalid_audio", "Recording is empty or too large.");
 
     const timing = untimed();
     record("local", "start", started, timing);
     const current = await status(signal);
 
     if (current.state !== "ready") {
+      const code = current.hostUnavailable ? "host_unavailable" : "not_ready";
+
       record("local", "error", started, timing, "not_ready");
-      throw new Error(guidance(current));
+      throw new TranscriptionError(code, guidance(current));
     }
 
     const bytes = Buffer.from(await audio.arrayBuffer()).toString("base64");
@@ -430,11 +445,18 @@ export default async function plugin(api: PluginApi) {
     record("local", "error", started, timing, reason);
 
     if (reason === "empty_transcript")
-      throw new Error("Dictation by Paraspeech returned no text for this recording.");
+      throw new TranscriptionError(
+        reason,
+        "Dictation by Paraspeech returned no text for this recording.",
+      );
 
-    if (reason === "timeout") throw new Error("Dictation by Paraspeech took too long. Try again.");
+    if (reason === "timeout")
+      throw new TranscriptionError(reason, "Dictation by Paraspeech took too long. Try again.");
 
-    throw new Error("Dictation by Paraspeech couldn't transcribe this recording. Try again.");
+    throw new TranscriptionError(
+      reason,
+      "Dictation by Paraspeech couldn't transcribe this recording. Try again.",
+    );
   }
 
   const service: DictationService = {

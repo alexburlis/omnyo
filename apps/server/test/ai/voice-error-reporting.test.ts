@@ -63,6 +63,73 @@ describe("voice terminal error reporting", () => {
     });
   });
 
+  it.each([
+    [
+      "local-voice",
+      "local-voice",
+      "host_unavailable",
+      "local-voice",
+      "host_unavailable",
+    ],
+    ["local-voice", "local-voice", "private-code", "local-voice", undefined],
+    [
+      "private-plugin",
+      "local-voice",
+      "host_unavailable",
+      "provider",
+      undefined,
+    ],
+  ])(
+    "reports only allowlisted voice diagnostics for %s/%s (%s)",
+    async (pluginId, id, code, dependency, voiceFailureCode) => {
+      const capture = vi
+        .spyOn(reporting, "captureProcessError")
+        .mockImplementation(() => {});
+
+      await withTestHarness({}, async (harness) => {
+        registerFakeAiService(harness.deps.aiServices, {
+          id,
+          pluginId,
+          transcribe: async () => {
+            throw Object.assign(new Error("private provider failure"), {
+              code,
+            });
+          },
+        });
+        setAiServiceSelection(harness.deps.db, "voice", {
+          mode: "service",
+          pluginId,
+          serviceId: id,
+        });
+        capture.mockClear();
+
+        await expect(
+          transcribeVoiceInput(harness.deps, {
+            file: new File(["synthetic audio"], "private-name.webm"),
+            signal: new AbortController().signal,
+          }),
+        ).rejects.toMatchObject({ status: 502 });
+
+        expect(capture).toHaveBeenCalledTimes(1);
+        const diagnostic = capture.mock.calls[0]?.[1].diagnostic;
+        expect(diagnostic).toMatchObject({
+          operation: "voice-transcription",
+          failureClass: "sdk-rejected",
+          dependency,
+        });
+
+        if (voiceFailureCode === undefined) {
+          expect(diagnostic).not.toHaveProperty("voiceFailureCode");
+        } else {
+          expect(diagnostic).toHaveProperty(
+            "voiceFailureCode",
+            voiceFailureCode,
+          );
+        }
+      });
+    },
+  );
+
   it("does not capture successful or cancelled voice work", async () => {
     const capture = vi
       .spyOn(reporting, "captureProcessError")

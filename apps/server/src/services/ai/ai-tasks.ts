@@ -41,6 +41,7 @@ export type AiTaskOutcome<T> =
       message: string;
       durationMs: number;
       error: unknown;
+      service?: AiServiceRegistration;
     };
 
 type AiTaskDeps = Pick<
@@ -202,12 +203,14 @@ export async function runAiTask<T>(
     reason: AiTaskFailureReason,
     message: string,
     error: unknown = null,
+    service?: AiServiceRegistration,
   ): AiTaskOutcome<T> => ({
     ok: false,
     reason,
     message,
     durationMs: Date.now() - startedAt,
     error,
+    ...(service === undefined ? {} : { service }),
   });
 
   if (selection.mode === "off") {
@@ -234,7 +237,10 @@ export async function runAiTask<T>(
 
   const timeoutMs = args.timeoutMs ?? AI_TASK_TIMEOUT_MS[args.task];
 
-  let last: { reason: AiTaskFailureReason; message: string; error: unknown } = {
+  let last: Pick<
+    Extract<AiTaskOutcome<T>, { ok: false }>,
+    "reason" | "message" | "error" | "service"
+  > = {
     reason: "unavailable",
     message: "No AI service is ready",
     error: null,
@@ -293,6 +299,7 @@ export async function runAiTask<T>(
         reason: "failed",
         message: `${service.displayName} returned an empty reply`,
         error: new AiTaskEmptyResultError(),
+        service,
       };
       deps.logger.warn(fields, `${args.label} returned an empty reply`);
     } catch (error) {
@@ -311,6 +318,7 @@ export async function runAiTask<T>(
           reason: "timeout",
           message: `${service.displayName} timed out after ${timeoutMs}ms`,
           error,
+          service,
         };
         deps.logger.info({ ...fields, timeoutMs }, `${args.label} timed out`);
       } else {
@@ -323,6 +331,7 @@ export async function runAiTask<T>(
           reason: "failed",
           message: `${service.displayName}: ${message}`,
           error,
+          service,
         };
         deps.logger.warn(
           { ...fields, ...runtimeErrorLogFields(deps.config, error) },
@@ -334,7 +343,7 @@ export async function runAiTask<T>(
     }
   }
 
-  return fail(last.reason, last.message, last.error);
+  return fail(last.reason, last.message, last.error, last.service);
 }
 
 export function runTextAiTask(

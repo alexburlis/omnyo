@@ -68,6 +68,22 @@ const dependencies = [
   "storage",
 ] as const;
 
+const localVoiceFailureCodes = [
+  "host_unavailable",
+  "invalid_audio",
+  "not_ready",
+  "unready",
+  "audio_decode_failed",
+  "decode_failed",
+  "empty_transcript",
+  "timeout",
+  "local_failure",
+] as const;
+
+export function readLocalVoiceFailureCode(value: unknown) {
+  return allowed(value, localVoiceFailureCodes);
+}
+
 const transportCodes = [
   "ECONNREFUSED",
   "ECONNRESET",
@@ -375,6 +391,7 @@ interface GeneralErrorDiagnosticContext {
   durationMs?: number;
   status?: number;
   transportCode?: (typeof transportCodes)[number];
+  voiceFailureCode?: (typeof localVoiceFailureCodes)[number];
   commandErrorCode?: (typeof commandErrorCodes)[number];
   failureCode?: (typeof failureCodes)[number];
   reactErrorCode?: number;
@@ -648,6 +665,7 @@ export function readErrorDiagnosticContext(
   const operationId: unknown = Reflect.get(value, "operationId");
   const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
   const failureCode = readAllowedFailureCode(Reflect.get(value, "failureCode"));
+  const dependency = allowed(Reflect.get(value, "dependency"), dependencies);
 
   return assignDefined(context, {
     retryable: typeof retryable === "boolean" ? retryable : undefined,
@@ -686,7 +704,11 @@ export function readErrorDiagnosticContext(
         ? deadlineSite
         : undefined,
     deadlineDelayMs: readBoundedField(value, "deadlineDelayMs", 86_400_000),
-    dependency: allowed(Reflect.get(value, "dependency"), dependencies),
+    dependency,
+    voiceFailureCode:
+      operation === "voice-transcription" && dependency === "local-voice"
+        ? readLocalVoiceFailureCode(Reflect.get(value, "voiceFailureCode"))
+        : undefined,
     itemCount: readBoundedField(value, "itemCount", 100_000),
   });
 }
@@ -826,12 +848,23 @@ function readPluginOverlayContext(value: unknown) {
 function scrubFrame(
   frame: StackFrame,
   overlayAsset: { path: string; origin: string | undefined } | undefined,
+  localVoice: boolean,
 ): StackFrame | undefined {
   const source = frame.filename ?? frame.abs_path ?? "";
 
   const pluginSource =
     overlayAsset !== undefined && source.length <= 1_024
       ? source.split(/[?#]/, 1)[0]
+      : undefined;
+
+  const localVoiceSource =
+    localVoice && source.length <= 1_024
+      ? source
+          .replaceAll("\\", "/")
+          .split(/[?#]/, 1)[0]
+          ?.match(
+            /(?:^|\/)(standalone-plugins\/local-voice\/(?:server\.ts|dist\/server\.js)|plugins\/cache\/builtin\/(?:identity_v1_[a-f0-9]{64}|[a-f0-9]{36})\/dist\/server\.js|plugins\/runtime\/server\/7bc46bf5b13670cef58d9412dae6b06c2098204257a4c962f92d0bae7b53bc4a\/[a-f0-9]{64}\/server\.cjs)$/u,
+          )?.[1]
       : undefined;
 
   const filename =
@@ -841,7 +874,9 @@ function scrubFrame(
       (overlayAsset.origin !== undefined &&
         pluginSource === `${overlayAsset.origin}${overlayAsset.path}`))
       ? `app://${overlayAsset.path}`
-      : ownedErrorSource(source);
+      : localVoiceSource === undefined
+        ? ownedErrorSource(source)
+        : `app:///${localVoiceSource}`;
 
   if (filename === undefined) return undefined;
 
@@ -879,7 +914,7 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
     "web-runtime": "Web runtime error",
   };
 
-  const base = `${labels[context.operation]}: ${context.failureClass}`;
+  const base = `${labels[context.operation]}: ${context.voiceFailureCode ?? context.failureClass}`;
 
   const codeLabel =
     context.failureCode === undefined
@@ -926,7 +961,12 @@ function scrubException(
   }
 
   const frames = exception.stacktrace?.frames?.slice(-80).flatMap((frame) => {
-    const safe = scrubFrame(frame, overlayAsset);
+    const safe = scrubFrame(
+      frame,
+      overlayAsset,
+      context?.operation === "voice-transcription" &&
+        context.dependency === "local-voice",
+    );
 
     return safe === undefined ? [] : [safe];
   });
@@ -1052,6 +1092,12 @@ export function scrubDiagnosticErrorEvent(
       diagnostic.failureClass,
       ...extraFingerprint,
     ];
+
+    if (
+      "voiceFailureCode" in diagnostic &&
+      diagnostic.voiceFailureCode !== undefined
+    )
+      result.fingerprint.push(diagnostic.voiceFailureCode);
   }
 
   if (overlay !== undefined)

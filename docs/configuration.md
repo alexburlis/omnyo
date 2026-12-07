@@ -2742,7 +2742,10 @@ ordinary capture, while fatal and unclassified failures remain reportable.
 The coordinator also excludes the specific Claude Code HTTP 409 response for a
 retired Account Pooler conversation. The conversation still shows the refusal
 and recovery instructions. Other HTTP 409 failures remain reportable.
-Safe fixed summaries identify the failed operation. Web failure context records
+Safe fixed summaries identify the failed operation. Coordinator transcription
+reports distinguish Dictation by Paraspeech from other voice providers and
+retain its allowlisted failure code and recognized server frames when available.
+Web failure context records
 request/body phase, import classification, preflight result and observed online
 state without sending request URLs or browser content. Timeline projection
 failures include bounded sequence/count facts and whether the stored turn start

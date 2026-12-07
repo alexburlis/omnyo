@@ -4,7 +4,11 @@ import {
   captureProcessError,
   type ErrorDiagnosticContext,
 } from "@omnyo/process-utils/error-reporting";
-import { readAllowedTransportCode } from "@omnyo/process-utils/error-reporting-privacy";
+import {
+  readAllowedTransportCode,
+  readLocalVoiceFailureCode,
+} from "@omnyo/process-utils/error-reporting-privacy";
+import type { AiServiceRegistration } from "../ai-services.js";
 import {
   AiTaskEmptyResultError,
   isAiTaskAvailable,
@@ -78,12 +82,24 @@ function classifyVoiceTranscriptionDiagnostic(
   error: unknown,
   durationMs: number,
   diagnostic: VoiceTranscriptionContext | undefined,
+  service?: AiServiceRegistration,
 ): ErrorDiagnosticContext {
+  const localVoice =
+    service?.pluginId === "local-voice" && service.id === "local-voice";
+
+  const voiceFailureCode =
+    localVoice && error instanceof Error && "code" in error
+      ? readLocalVoiceFailureCode(error.code)
+      : undefined;
+
   const base = {
     operation: "voice-transcription" as const,
     stage: "complete" as const,
     outcome: "terminal" as const,
-    dependency: "provider" as const,
+    dependency: (localVoice ? "local-voice" : "provider") as
+      | "local-voice"
+      | "provider",
+    ...(voiceFailureCode === undefined ? {} : { voiceFailureCode }),
     durationMs,
     ...(diagnostic === undefined
       ? {}
@@ -137,6 +153,18 @@ function classifyVoiceTranscriptionDiagnostic(
       failureCode: "voice_upstream_error",
       status,
       retryable: status >= 500 || status === 429,
+    };
+  }
+
+  if (
+    service?.id === "local-voice" ||
+    (error instanceof Error && "code" in error)
+  ) {
+    return {
+      ...base,
+      failureClass: "sdk-rejected",
+      failureCode: "voice_transcription_failed",
+      retryable: false,
     };
   }
 
@@ -195,6 +223,7 @@ export async function transcribeVoiceInput(
           outcome.error,
           outcome.durationMs,
           args.diagnostic,
+          outcome.service,
         ),
       },
     );
