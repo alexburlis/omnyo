@@ -120,6 +120,40 @@ describe("Claude Code authentication and usage", () => {
     });
     expect(result.usage).not.toHaveProperty("windows");
   });
+
+  it("recognizes Free from the matching usage report after a plan change", async () => {
+    state.readUsage.mockResolvedValue({
+      subscription_type: "free",
+      rate_limits_available: false,
+      rate_limits: null,
+    });
+
+    expect(await getClaudeProviderUsage(profileEnv)).toMatchObject({
+      usage: {
+        status: "ok",
+        accountEmail: "claude@example.com",
+        planLabel: "Free",
+        windows: [],
+      },
+    });
+  });
+
+  it("leaves the plan unverified when a paid label has no usage windows", async () => {
+    state.readUsage.mockResolvedValue({
+      subscription_type: "pro",
+      rate_limits_available: true,
+      rate_limits: null,
+    });
+
+    expect(await getClaudeProviderUsage(profileEnv)).toMatchObject({
+      usage: {
+        status: "error",
+        accountEmail: "claude@example.com",
+        planLabel: null,
+      },
+    });
+  });
+
   it("uses only Claude Code's auth status and omits unreported quota windows", async () => {
     expect(await getClaudeProviderUsage()).toEqual({
       supported: true,

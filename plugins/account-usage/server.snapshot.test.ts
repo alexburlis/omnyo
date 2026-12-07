@@ -131,6 +131,52 @@ describe("native Claude profile usage", () => {
     await harness.callRpc("refresh", null);
     expect(usage).toHaveBeenCalledTimes(2);
 
+    harness.sdk.stub("providers.claudeProfiles.usage", () => ({
+      action: "usage",
+      usage: {
+        status: "ok",
+        accountEmail: "claude@example.test",
+        planLabel: "Free",
+        windows: [],
+      },
+    }));
+    await expect(harness.callRpc("refresh", null)).resolves.toMatchObject({
+      groups: [
+        {
+          providerId: "claude-code",
+          readyCount: 0,
+          accounts: [{ plan: "Free", status: "no-access", error: null }],
+          weeklyBars: [{ remainingPercent: null, resetAt: null }],
+        },
+        { providerId: "codex" },
+      ],
+    });
+
+    harness.sdk.stub("providers.claudeProfiles.usage", () => ({
+      action: "usage",
+      usage: {
+        status: "error",
+        accountEmail: "claude@example.test",
+        planLabel: "Max",
+        message: "Claude Code could not read the subscription limits.",
+      },
+    }));
+    await expect(harness.callRpc("refresh", null)).resolves.toMatchObject({
+      groups: [
+        {
+          providerId: "claude-code",
+          readyCount: 0,
+          accounts: [
+            { name: "claude@example.test", plan: null, status: "error" },
+          ],
+        },
+        { providerId: "codex" },
+      ],
+    });
+
+    harness.sdk.stub("providers.claudeProfiles.usage", usage);
+    await harness.callRpc("refresh", null);
+
     harness.sdk.stub("providers.claudeProfiles.list", () => {
       throw new Error("Host went offline");
     });
@@ -404,6 +450,17 @@ describe("native Claude profile usage", () => {
         priority: 0,
         sevenDayUtilization: 0.2,
       },
+      {
+        ...account,
+        id: "3c678519-c7a7-4272-8126-3c992678940a",
+        kind: NATIVE_CLAUDE_KIND,
+        email: "unverified@example.test",
+        subscriptionType: "Max",
+        sevenDayUtilization: null,
+        sevenDayResetAt: null,
+        error: "Claude Code could not read the subscription limits.",
+        status: "error",
+      },
     ]);
 
     harness.sdk.stub("system.config", () => ({
@@ -426,7 +483,12 @@ describe("native Claude profile usage", () => {
         {
           providerId: "claude-code",
           weeklyBars: [
-            { name: "persisted@example.test", remainingPercent: 80 },
+            {
+              name: "persisted@example.test",
+              plan: "Max",
+              remainingPercent: 80,
+            },
+            { name: "unverified@example.test", plan: null, status: "error" },
           ],
         },
       ],

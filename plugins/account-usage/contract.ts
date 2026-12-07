@@ -7,7 +7,11 @@ import {
   codexRedeemResetSchema,
 } from "./lib/codex-reset-contract.ts";
 
-import { creditBalanceSchema, extraUsageSchema } from "./lib/pool-contracts.ts";
+import {
+  accountStatusSchema,
+  creditBalanceSchema,
+  extraUsageSchema,
+} from "./lib/pool-contracts.ts";
 import {
   telemetryInputSchema,
   telemetryReportSchema,
@@ -59,7 +63,7 @@ export const accountRowSchema = z.object({
   canSignInAgain: z.boolean(),
   nativeProfile: z.literal(true).optional(),
   extraUsage: extraUsageSchema.nullish(),
-  status: z.enum(["disabled", "ready", "held", "exhausted", "error"]),
+  status: accountStatusSchema,
   statusLabel: z.string(),
 
   serving: z.enum(["serving", "next", "idle"]),
@@ -86,7 +90,7 @@ export const weeklyBarSchema = z.object({
   resetAt: z.number().nullable(),
 
   windowMinutes: z.number().nullable(),
-  status: z.enum(["disabled", "ready", "held", "exhausted", "error"]),
+  status: accountStatusSchema,
 
   serving: z.enum(["serving", "next", "idle"]),
 

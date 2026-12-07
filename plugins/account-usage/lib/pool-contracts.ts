@@ -53,6 +53,15 @@ export const extraUsageSchema = z.object({
   creditBalance: creditBalanceSchema.nullish(),
 });
 
+export const accountStatusSchema = z.enum([
+  "disabled",
+  "ready",
+  "held",
+  "exhausted",
+  "error",
+  "no-access",
+]);
+
 export const accountSummarySchema = z.object({
   id: z.string(),
   provider: z.enum(POOL_PROVIDERS),
@@ -78,7 +87,7 @@ export const accountSummarySchema = z.object({
   heldUntil: z.number().nullable(),
   error: z.string().nullable(),
   inFlight: z.number(),
-  status: z.enum(["disabled", "ready", "held", "exhausted", "error"]),
+  status: accountStatusSchema,
 });
 
 export type AccountSummary = z.infer<typeof accountSummarySchema>;

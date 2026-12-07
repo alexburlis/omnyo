@@ -61,13 +61,15 @@ function profileAccount(
   const identity =
     usage?.status === "ok" || usage?.status === "error" ? usage : null;
 
+  const free = error === null && identity?.planLabel === "Free";
+
   return {
     id: profile.id,
     kind: NATIVE_CLAUDE_KIND,
     provider: "claude",
     label: profile.label,
     email: identity?.accountEmail ?? null,
-    subscriptionType: identity?.planLabel ?? "Subscription",
+    subscriptionType: error === null ? (identity?.planLabel ?? null) : null,
     enabled: true,
     priority: 0,
     lastUsedAt: null,
@@ -84,7 +86,14 @@ function profileAccount(
     heldUntil: null,
     inFlight: 0,
     error,
-    status: error !== null ? "error" : exhausted ? "exhausted" : "ready",
+    status:
+      error !== null
+        ? "error"
+        : free
+          ? "no-access"
+          : exhausted
+            ? "exhausted"
+            : "ready",
   };
 }
 
@@ -117,13 +126,16 @@ async function readProfile(
       await profiles.usage({ hostId, profileId: profile.id }),
     );
 
-    if (usage.status === "ok" && usage.windows.length > 0)
+    if (
+      usage.status === "ok" &&
+      (usage.planLabel === "Free" || usage.windows.length > 0)
+    )
       return profileAccount(profile, usage, null);
 
     return profileAccount(
       profile,
       usage,
-      "Claude Code could not read the subscription limits.",
+      "Claude Code did not report usage limits. Check your plan in Claude.",
     );
   } catch {
     return profileAccount(

@@ -165,6 +165,7 @@ function NativeClaudeAccountRow({
 
   const email = account?.accountEmail ?? null;
   const name = email ?? profile.label;
+  const free = account?.status === "ok" && account.planLabel === "Free";
 
   const slots =
     ready && usage?.status === "ok"
@@ -191,16 +192,20 @@ function NativeClaudeAccountRow({
       }
       badges={
         <>
-          <SettingsBadge>{account?.planLabel ?? "Subscription"}</SettingsBadge>
+          {account?.status === "ok" && account.planLabel !== null ? (
+            <SettingsBadge>{account.planLabel}</SettingsBadge>
+          ) : null}
           {disabled ? <SettingsBadge>Disabled</SettingsBadge> : null}
         </>
       }
       status={
         disabled
           ? { label: "Revoked for every chat", dot: "bg-muted-foreground" }
-          : atLimit
-            ? { label: "At subscription limit", dot: "bg-destructive" }
-            : STATUS_LABELS[profile.status]
+          : free
+            ? { label: "No Claude Code access", dot: "bg-muted-foreground" }
+            : atLimit
+              ? { label: "At subscription limit", dot: "bg-destructive" }
+              : STATUS_LABELS[profile.status]
       }
       statusDetail={
         <>
@@ -234,7 +239,7 @@ function NativeClaudeAccountRow({
       threshold={threshold}
       refreshing={refreshing}
       missingUsage={
-        ready ? (
+        ready && !free ? (
           <a
             href="https://claude.ai/settings/usage"
             target="_blank"
