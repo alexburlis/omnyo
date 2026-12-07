@@ -121,3 +121,19 @@ describe("app.css mobile bottom rail actions", () => {
     );
   });
 });
+
+describe("app.css desktop scrollbars, iOS safe bottom, and mobile tray cleanup", () => {
+  it("defines custom thin desktop scrollbars without disabling webkit styling globally", () => {
+    expect(css).toContain("--scrollbar-size: 10px;");
+    expect(css).toContain("@supports selector(::-webkit-scrollbar)");
+    expect(css).toContain("@supports not selector(::-webkit-scrollbar)");
+    expect(css).toContain("scrollbar-gutter: stable;");
+    expect(css).toContain("--animate-glance-sweep:");
+  });
+
+  it("tightens the iOS effective safe-bottom floor and hides the legacy mobile git tray", () => {
+    expect(css).toContain("--omnyo-ios-bottom-trim: 22px;");
+    expect(css).toMatch(/max\(\s*12px,/);
+    expect(css).toContain("[data-git-changes-tray]");
+  });
+});

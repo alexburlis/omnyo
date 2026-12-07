@@ -3,12 +3,19 @@ import { Avatar, AvatarFallback, AvatarImage } from "@omnyo/shared-ui/avatar";
 import { Button } from "@omnyo/shared-ui/button";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
 import {
@@ -59,6 +66,25 @@ const PERMISSION_LABELS: Record<ThreadSharePermission, string> = {
   comment: "Can comment",
   edit: "Can edit",
 };
+
+function ShareGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12 3v12" />
+      <path d="m7.5 7.5 4.5-4.5 4.5 4.5" />
+      <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+    </svg>
+  );
+}
 
 function toThreadPermission(value: string): ThreadSharePermission {
   if (value === "edit" || value === "comment") {
@@ -409,36 +435,66 @@ export function SharePopover({
     }
   };
 
+  const shareCount = serverVisibility === "restricted" ? userGrants.length : 0;
+
+  const sharedAriaLabel =
+    serverVisibility === "workspace"
+      ? "Shared chat visibility and access with workspace"
+      : shareCount > 0
+        ? `Shared chat visibility and access (${shareCount} ${shareCount === 1 ? "person" : "people"})`
+        : "Shared chat visibility and access";
+
+  const tooltipText = !isShared
+    ? "Share chat · Private"
+    : serverVisibility === "workspace"
+      ? `Shared with ${workspaceLabel}`
+      : shareCount > 0
+        ? `Shared with ${shareCount} ${shareCount === 1 ? "person" : "people"}`
+        : "Shared chat";
+
+  const triggerButton = (
+    <button
+      type="button"
+      data-thread-visibility-chip=""
+      data-thread-visibility-state={isShared ? "shared" : "private"}
+      aria-label={
+        isShared ? sharedAriaLabel : "Private chat visibility and sharing"
+      }
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md p-0",
+        HEADER_ICON_BUTTON_CLASS,
+        isShared
+          ? "bg-(--timeline-accent)/12 text-(--timeline-accent) ring-1 ring-inset ring-(--timeline-accent)/25 hover:bg-(--timeline-accent)/18 hover:text-(--timeline-accent)"
+          : "text-muted-foreground hover:bg-state-hover hover:text-foreground",
+        CONTROL_HOVER_TRANSITION,
+        FOCUS_RING_CLASS,
+        className,
+      )}
+    >
+      {isShared ? (
+        <Icon
+          name={serverVisibility === "workspace" ? "Globe" : "Users"}
+          className={COARSE_POINTER_ICON_SIZE_CLASS}
+          aria-hidden="true"
+        />
+      ) : (
+        <ShareGlyph className={COARSE_POINTER_ICON_SIZE_CLASS} />
+      )}
+    </button>
+  );
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-thread-visibility-chip=""
-          aria-label={
-            isShared
-              ? "Shared chat visibility and access"
-              : "Private chat visibility and sharing"
-          }
-          className={cn(
-            "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border text-xs font-medium",
-            compact ? "px-2" : "px-2.5",
-            isShared
-              ? "border-border-seam bg-surface-raised text-foreground hover:bg-state-hover"
-              : "border-border-seam bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
-            CONTROL_HOVER_TRANSITION,
-            FOCUS_RING_CLASS,
-            className,
-          )}
-        >
-          <Icon
-            name={isShared ? "Users" : "Lock"}
-            className="size-3.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{isShared ? "Shared" : "Private"}</span>
-        </button>
-      </PopoverTrigger>
+      {compact ? (
+        <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent>{tooltipText}</TooltipContent>
+        </Tooltip>
+      )}
       <PopoverContent
         align={align}
         sideOffset={6}

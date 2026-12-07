@@ -2608,12 +2608,8 @@ export function ThreadDetailPromptArea({
             {pinnedPendingInteractionNode}
           </>
         }
-        stack={
-          <>
-            {pendingInteractionNode ? pendingInteractionStack : promptStack}
-            <ThreadCompanionInlineSlot />
-          </>
-        }
+        stack={pendingInteractionNode ? pendingInteractionStack : promptStack}
+        inlineCompanion={<ThreadCompanionInlineSlot />}
         queue={
           pendingInteractionNode ? null : (
             <>

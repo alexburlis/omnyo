@@ -193,6 +193,7 @@ export interface FollowUpPromptBoxProps {
   attachments: AttachmentsConfig;
   attention: ReactNode | null;
   stack: ReactNode | null;
+  inlineCompanion?: ReactNode;
   queue?: ReactNode | null;
   queuedMessageCount: number;
   activePromptMode?: ThreadTimelineActivePromptMode | null;
@@ -237,12 +238,18 @@ type FollowUpPromptBoxWithComposerProps = Omit<
 function FollowUpPromptBoxStackOnly({
   attention,
   stack,
+  inlineCompanion = null,
   queue = null,
   pluginComposerHost,
   pluginComposerScope,
 }: Pick<
   FollowUpPromptBoxProps,
-  "attention" | "stack" | "queue" | "pluginComposerHost" | "pluginComposerScope"
+  | "attention"
+  | "stack"
+  | "inlineCompanion"
+  | "queue"
+  | "pluginComposerHost"
+  | "pluginComposerScope"
 >) {
   const composerScope =
     pluginComposerScope ?? pluginComposerHost?.scope ?? null;
@@ -258,7 +265,7 @@ function FollowUpPromptBoxStackOnly({
     isSubmitting: false,
   });
 
-  if (!attention && !stack && !queue && !composerScope) {
+  if (!attention && !stack && !inlineCompanion && !queue && !composerScope) {
     return null;
   }
 
@@ -267,6 +274,7 @@ function FollowUpPromptBoxStackOnly({
       <PluginComposerHostProvider value={pluginComposerHost ?? null}>
         <MobilePendingInteractionProvider>
           <div data-promptbox-shell="" className="space-y-2">
+            {inlineCompanion}
             <ComposerBannerStack>
               {composerScope ? (
                 <ComposerBannersSlot attachedToComposer={queue}>
@@ -293,6 +301,7 @@ function FollowUpPromptBoxWithComposer({
   attachments,
   attention,
   stack,
+  inlineCompanion = null,
   queue = null,
   queuedMessageCount,
   activePromptMode = null,
@@ -1117,6 +1126,7 @@ function FollowUpPromptBoxWithComposer({
           showScrollToBottomButton={showScrollToBottomButton}
           attention={attention}
           stack={stack}
+          inlineCompanion={inlineCompanion}
           queue={queue}
           compactFirstNotice={compactFirstNotice}
           statusTray={
@@ -1150,6 +1160,7 @@ interface DefaultFollowUpComposerProps {
   showScrollToBottomButton: boolean;
   attention: ReactNode | null;
   stack: ReactNode | null;
+  inlineCompanion: ReactNode;
   queue: ReactNode | null;
   compactFirstNotice: ReactNode | null;
   statusTray: {
@@ -1175,6 +1186,7 @@ function DefaultFollowUpComposer({
   showScrollToBottomButton,
   attention,
   stack,
+  inlineCompanion,
   queue,
   compactFirstNotice,
   statusTray,
@@ -1262,6 +1274,7 @@ function DefaultFollowUpComposer({
                 </ComposerStatusTray>
               </>
             )}
+            {pendingInteraction === null ? inlineCompanion : null}
             <ComposerWorkingDock>
               <div data-follow-up-composer-anchor="">
                 {showsPluginBanners ? (
@@ -1285,6 +1298,7 @@ export const FollowUpPromptBox = memo(function FollowUpPromptBox(
       <FollowUpPromptBoxStackOnly
         attention={props.attention}
         stack={props.stack}
+        inlineCompanion={props.inlineCompanion}
         queue={props.queue}
         pluginComposerHost={props.pluginComposerHost}
         pluginComposerScope={props.pluginComposerScope}

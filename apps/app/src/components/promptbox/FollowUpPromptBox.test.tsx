@@ -688,6 +688,27 @@ describe("FollowUpPromptBox", () => {
     ).toBeNull();
   });
 
+  it("renders inlineCompanion directly above the phone composer without gating it behind Show chat status", () => {
+    mocks.isCompactViewport = true;
+    render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "ready" })}
+        stack={null}
+        inlineCompanion={
+          <div data-testid="glance-inline-bar">
+            Implementing header controls
+          </div>
+        }
+      />,
+    );
+
+    const bar = screen.getByTestId("glance-inline-bar");
+    expect(bar.closest("[data-composer-status-tray]")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Show chat status" }),
+    ).toBeNull();
+  });
+
   it.each([true, false])(
     "words a forced compaction above the phone composer only while a send would compact (compactFirst: %s)",
     (compactFirst) => {
@@ -1058,6 +1079,7 @@ describe("FollowUpPromptBox", () => {
       name: "Stop run",
       hidden: true,
     });
+
     fireEvent.click(stopButton);
     expect(onStop).toHaveBeenCalledOnce();
   });

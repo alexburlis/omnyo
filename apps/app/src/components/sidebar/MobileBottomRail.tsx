@@ -23,13 +23,13 @@ export function MobileBottomRail({
       <div className="flex items-stretch">
         <div
           className={cn(
-            "flex h-11 shrink-0 items-center justify-center",
+            "flex h-9 shrink-0 items-center justify-center pt-0.5",
             NAV_RAIL_WIDTH_CLASS,
           )}
         >
           {settings}
         </div>
-        <div className="flex h-11 min-w-0 flex-1 items-center gap-1 pr-1">
+        <div className="flex h-9 min-w-0 flex-1 items-center gap-1 pr-1 pt-0.5">
           <FooterStatusLine fadePx={12}>
             <div className="flex h-full items-center gap-1.5 pl-0.5 empty:hidden">
               <PluginSidebarFooterCards placement="status" />
