@@ -221,7 +221,7 @@ export function createMac3D({
 
   const up = new Vector3(0, Math.cos(LEAN), -Math.sin(LEAN));
   const normal = new Vector3(0, Math.sin(LEAN), Math.cos(LEAN));
-  const hinge = new Vector3(0, DECK + MAC.hingeLift, MAC.hingeZ);
+  const origin = new Vector3();
   const corner = new Vector3();
   const facing = new Vector3();
   const toward = new Vector3();
@@ -265,7 +265,13 @@ export function createMac3D({
       MAC.lidHeight / 2 -
       (frame.height / 2 - (frame.top + frame.lidHeight / 2)) / scale;
 
-    const aim = hinge.clone().addScaledVector(up, v);
+    mac.hinge.rotation.x = Math.PI / 2 - OPEN;
+    mac.rig.rotation.set(0, 0, 0);
+    mac.rig.position.set(0, DECK, MAC.depth * 0.45);
+    mac.rig.updateMatrixWorld(true);
+    mac.lid.localToWorld(origin.set(0, 0, 0));
+
+    const aim = origin.clone().addScaledVector(up, v);
 
     aim.x += x;
     camera.position.copy(aim).addScaledVector(normal, DISTANCE);
@@ -352,7 +358,7 @@ export function createMac3D({
 
     const open = OPEN + (HERO.open - OPEN) * away;
 
-    mac.lid.rotation.x =
+    mac.hinge.rotation.x =
       Math.PI / 2 - (ENTER.shut + (open - ENTER.shut) * eased);
     mac.rig.rotation.set(pitch, yaw, 0);
     mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);

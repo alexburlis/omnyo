@@ -5,7 +5,7 @@ export type Key = {
   width: number;
   depth: number;
   label: string;
-  kind: "letter" | "pair" | "word" | "function" | "arrow" | "blank";
+  kind: "letter" | "pair" | "word" | "function" | "arrow" | "touch" | "blank";
   align: "left" | "right" | "center";
   mark?: string;
 };
@@ -37,7 +37,7 @@ const ROWS: readonly (readonly Spec[])[] = [
   [
     [1.5, "esc"],
     ...Array.from({ length: 12 }, (_, index) => [1, `F${index + 1}`] as const),
-    [1, ""],
+    [1, "touch"],
   ],
   [...pairs("~` !1 @2 #3 $4 %5 ^6 &7 *8 (9 )0 _- +="), [1.5, "delete"]],
   [[1.5, "tab"], ...letters("QWERTYUIOP"), ...pairs("{[ }] |\\")],
@@ -66,6 +66,8 @@ const ROWS: readonly (readonly Spec[])[] = [
 
 function kindOf(label: string): Key["kind"] {
   if (label === "") return "blank";
+
+  if (label === "touch") return "touch";
 
   if (/^F\d+$/.test(label)) return "function";
 

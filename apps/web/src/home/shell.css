@@ -51,8 +51,8 @@ body:has(.lab-open-5) {
   --ink: rgb(12 12 13);
   --tone-base-bg: 242 241 236;
   --tone-base-fg: 12 12 13;
-  --tone-stage-bg: 12 12 13;
-  --tone-stage-fg: 242 241 236;
+  --tone-stage-bg: 250 250 248;
+  --tone-stage-fg: 12 12 13;
   --base-bg: rgb(var(--tone-base-bg));
   --base-fg: rgb(var(--tone-base-fg));
   --stage-bg: rgb(var(--tone-stage-bg));
@@ -905,7 +905,7 @@ body:has(.lab-open-5) {
 
 .lab-open-5 .foot-cols a {
   font-size: 14.5px;
-  color: rgb(242 241 236 / 0.72);
+  color: color-mix(in oklab, var(--stage-fg) 72%, transparent);
   text-decoration: none;
 }
 
@@ -919,7 +919,7 @@ body:has(.lab-open-5) {
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgb(242 241 236 / 0.55);
+  color: color-mix(in oklab, var(--stage-fg) 55%, transparent);
 }
 
 .lab-open-5 .foot-word {
@@ -933,7 +933,7 @@ body:has(.lab-open-5) {
   color: transparent;
   background: radial-gradient(
       circle,
-      rgb(242 241 236 / 0.62) 1px,
+      color-mix(in oklab, var(--stage-fg) 62%, transparent) 1px,
       transparent 1.6px
     )
     0 0 / 6px 6px;
@@ -947,10 +947,10 @@ body:has(.lab-open-5) {
   justify-content: space-between;
   gap: 16px;
   padding-top: 20px;
-  border-top: 1px solid rgb(242 241 236 / 0.12);
+  border-top: 1px solid color-mix(in oklab, var(--stage-fg) 12%, transparent);
   font-family: var(--mono);
   font-size: 12px;
-  color: rgb(242 241 236 / 0.55);
+  color: color-mix(in oklab, var(--stage-fg) 55%, transparent);
 }
 
 .lab-open-5 .foot-bottom a {

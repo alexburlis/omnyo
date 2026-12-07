@@ -16,20 +16,22 @@ import {
 } from "three";
 
 import { APPLE_LOGO } from "../../landing/download";
-import { fillet, merge, plate, slab } from "./geometry";
+import { fillet, merge, outline, plate, slab, sweep } from "./geometry";
 import { KEYS_DEPTH, KEYS_WIDTH, KEYS_Z, layout, type Key } from "./keys";
 
-/** The 14-inch MacBook Pro in millimetres. */
+/**
+ * The 14-inch MacBook Pro in millimetres. The corner radius was measured off photographs of the machine; the lid's
+ * hinge-side corners are tighter, and sit below the deck when the lid is open.
+ */
 export const MAC = {
   width: 312.6,
   depth: 221.2,
-  corner: 10.4,
+  corner: 6.6,
   foot: 0.9,
   base: 11.2,
   lidHeight: 214,
   lidDepth: 4.1,
-  hingeZ: 5.2,
-  hingeLift: 0.6,
+  lidFoot: 2,
   screenWidth: 302.5,
   screenHeight: 196.5,
   screenTop: 4.6,
@@ -37,6 +39,26 @@ export const MAC = {
 
 /** Height of the deck's top surface above the floor. */
 export const DECK = MAC.foot + MAC.base;
+
+/**
+ * The display hinge: a dark barrel in a pocket cut into the back of the deck, between two raised ears that hide the
+ * lid's lower corners. `y` is below the deck surface and `z` in from the rear edge; `ear` is each ear's width, and the
+ * pocket reaches `pocket` forward and down.
+ */
+export const HINGE = {
+  y: -2.2,
+  z: 2.4,
+  radius: 2.3,
+  ear: 32,
+  pocket: 5.6,
+} as const;
+
+/**
+ * The lid's face frame, relative to the hinge axis: its lower edge and the plane of its glass. Closed, the glass
+ * rests 0.3 mm above the deck and the lower edge lines up with the base's rear edge; open, the lower edge drops
+ * behind the base, as on the real machine.
+ */
+const LID = { bottom: -HINGE.z, face: HINGE.y - 0.3 } as const;
 
 const WELL_PAD = 2.2;
 
@@ -132,6 +154,108 @@ const ARROWS: Record<string, readonly [number, number][]> = {
   ],
 };
 
+type Pen = CanvasRenderingContext2D;
+
+const speaker = (pen: Pen) => {
+  pen.beginPath();
+  pen.moveTo(-1.5, -0.5);
+  pen.lineTo(-0.7, -0.5);
+  pen.lineTo(0.3, -1.3);
+  pen.lineTo(0.3, 1.3);
+  pen.lineTo(-0.7, 0.5);
+  pen.lineTo(-1.5, 0.5);
+  pen.closePath();
+  pen.stroke();
+};
+
+const waves = (pen: Pen, count: number) => {
+  for (let wave = 1; wave <= count; wave += 1) {
+    pen.beginPath();
+    pen.arc(0.3, 0, 0.55 * wave, -0.9, 0.9);
+    pen.stroke();
+  }
+};
+
+const sun = (pen: Pen, size: number) => {
+  pen.beginPath();
+  pen.arc(0, 0, 0.55 * size, 0, Math.PI * 2);
+  pen.stroke();
+
+  for (let ray = 0; ray < 8; ray += 1) {
+    const angle = (ray / 8) * Math.PI * 2;
+
+    pen.beginPath();
+    pen.moveTo(Math.cos(angle) * size, Math.sin(angle) * size);
+    pen.lineTo(Math.cos(angle) * size * 1.45, Math.sin(angle) * size * 1.45);
+    pen.stroke();
+  }
+};
+
+const triangle = (pen: Pen, x: number, flip: number) => {
+  pen.beginPath();
+  pen.moveTo(x - 0.55 * flip, -0.7);
+  pen.lineTo(x + 0.55 * flip, 0);
+  pen.lineTo(x - 0.55 * flip, 0.7);
+  pen.closePath();
+  pen.fill();
+};
+
+/** The icons printed above F1 to F12, drawn in a unit of about a millimetre around the icon's centre. */
+const FUNCTION_ICONS: readonly ((pen: Pen) => void)[] = [
+  (pen) => sun(pen, 0.75),
+  (pen) => sun(pen, 1),
+  (pen) => {
+    pen.strokeRect(-1.6, -1.1, 1.3, 0.9);
+    pen.strokeRect(0.3, -1.1, 1.3, 0.9);
+    pen.strokeRect(-1.6, 0.25, 3.2, 0.9);
+  },
+  (pen) => {
+    pen.beginPath();
+    pen.arc(-0.25, -0.25, 0.85, 0, Math.PI * 2);
+    pen.moveTo(0.35, 0.35);
+    pen.lineTo(1.2, 1.2);
+    pen.stroke();
+  },
+  (pen) => {
+    pen.beginPath();
+    pen.roundRect(-0.45, -1.4, 0.9, 1.8, 0.45);
+    pen.moveTo(-0.95, -0.2);
+    pen.arc(0, -0.2, 0.95, Math.PI, 0, true);
+    pen.moveTo(0, 0.75);
+    pen.lineTo(0, 1.35);
+    pen.stroke();
+  },
+  (pen) => {
+    pen.beginPath();
+    pen.arc(0, 0, 1.1, 0.55, Math.PI * 2 - 0.55);
+    pen.arc(0.75, -0.35, 0.95, Math.PI * 1.3, Math.PI * 0.75, true);
+    pen.closePath();
+    pen.stroke();
+  },
+  (pen) => {
+    triangle(pen, -0.5, -1);
+    triangle(pen, 0.6, -1);
+  },
+  (pen) => {
+    triangle(pen, -0.7, 1);
+    pen.fillRect(0.35, -0.7, 0.3, 1.4);
+    pen.fillRect(0.95, -0.7, 0.3, 1.4);
+  },
+  (pen) => {
+    triangle(pen, -0.6, 1);
+    triangle(pen, 0.5, 1);
+  },
+  (pen) => speaker(pen),
+  (pen) => {
+    speaker(pen);
+    waves(pen, 1);
+  },
+  (pen) => {
+    speaker(pen);
+    waves(pen, 3);
+  },
+];
+
 function legends(keys: readonly Key[], anisotropy: number): Texture {
   const scale = 2048 / WELL_WIDTH;
   const { element, context } = canvas(2048, Math.round(WELL_DEPTH * scale));
@@ -175,7 +299,34 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
     }
 
     if (key.kind === "function") {
+      const icon = FUNCTION_ICONS[Number(key.label.slice(1)) - 1];
+
       text(key.label, 2.2, cx, bottom - mm(3), "center", 500);
+
+      if (icon) {
+        context.save();
+        context.translate(cx, cy - mm(1.6));
+        context.scale(mm(1.05), mm(1.05));
+        context.lineWidth = 0.32;
+        context.strokeStyle = "#fff";
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        icon(context);
+        context.restore();
+      }
+
+      return;
+    }
+
+    if (key.kind === "touch") {
+      context.save();
+      context.globalAlpha = 0.32;
+      context.strokeStyle = "#fff";
+      context.lineWidth = mm(0.35);
+      context.beginPath();
+      context.arc(cx, cy, mm(key.depth * 0.34), 0, Math.PI * 2);
+      context.stroke();
+      context.restore();
 
       return;
     }
@@ -311,7 +462,10 @@ function lie<T extends BufferGeometry>(
   return geometry;
 }
 
-/** Builds the MacBook: `rig` holds the whole machine standing on its floor, `lid` turns about the hinge. */
+/**
+ * Builds the MacBook: `rig` holds the whole machine standing on its floor, `hinge` turns the lid, and `lid` is the
+ * lid's face frame (x across, y up from its lower edge, z out of the glass).
+ */
 export function buildMac(anisotropy: number) {
   const keys = layout();
   const disposables: (BufferGeometry | Material | Texture)[] = [];
@@ -437,16 +591,46 @@ export function buildMac(anisotropy: number) {
   const halfWidth = MAC.width / 2;
   const halfDepth = MAC.depth / 2;
 
+  const floor = DECK - HINGE.pocket;
+
   const shell = slab(
     halfWidth,
     halfDepth,
     MAC.corner,
-    [...fillet(3.4, MAC.foot, "bottom", 10), ...fillet(0.8, DECK, "top", 5)],
+    [
+      ...fillet(3.4, MAC.foot, "bottom", 10),
+      { inset: 0, y: floor, out: 1, up: 0 },
+    ],
     14,
   );
 
+  const inner = halfWidth - HINGE.ear;
+  const ear = 1.2;
+  const step = 1;
+  const rear = -halfDepth;
+  const corner = halfWidth - MAC.corner;
+  const side = halfDepth - MAC.corner;
+
+  const deck = sweep(
+    outline(
+      [
+        [corner, side, MAC.corner, 0, 90],
+        [-corner, side, MAC.corner, 90, 180],
+        [-corner, -side, MAC.corner, 180, 270],
+        [-inner - ear, rear + ear, ear, 270, 360],
+        [-inner + step, rear + HINGE.pocket - step, step, 360, 270],
+        [inner - step, rear + HINGE.pocket - step, step, 270, 180],
+        [inner + ear, rear + ear, ear, 180, 270],
+        [corner, -side, MAC.corner, 270, 360],
+      ],
+      14,
+    ),
+    [{ inset: 0, y: floor, out: 1, up: 0 }, ...fillet(0.8, DECK, "top", 5)],
+  );
+
   shell.translate(0, 0, halfDepth);
-  machine.add(mesh(shell, body));
+  deck.translate(0, 0, halfDepth);
+  machine.add(mesh(shell, body), mesh(deck, body));
 
   machine.add(
     mesh(
@@ -533,10 +717,15 @@ export function buildMac(anisotropy: number) {
     ),
   );
 
-  const barrel = new CylinderGeometry(4.6, 4.6, 268, 28);
+  const barrel = new CylinderGeometry(
+    HINGE.radius,
+    HINGE.radius,
+    inner * 2 - 0.6,
+    32,
+  );
 
   barrel.rotateZ(Math.PI / 2);
-  barrel.translate(0, DECK - 2.6, MAC.hingeZ - 0.8);
+  barrel.translate(0, DECK + HINGE.y, HINGE.z);
   machine.add(mesh(barrel, plastic));
 
   const port = (sign: number, z: number, length: number, height: number) => {
@@ -555,9 +744,9 @@ export function buildMac(anisotropy: number) {
   port(-1, 42, 9, 3.4);
   port(-1, 57, 9, 3.4);
   port(-1, 74, 4.2, 4.2);
-  port(1, 24, 25, 2.8);
-  port(1, 52, 9, 3.4);
-  port(1, 72, 15.2, 5.6);
+  port(1, 22, 15.2, 5.6);
+  port(1, 44, 9, 3.4);
+  port(1, 72, 25, 2.8);
 
   machine.add(
     mesh(
@@ -580,7 +769,7 @@ export function buildMac(anisotropy: number) {
   const cover = slab(
     halfWidth,
     MAC.lidHeight / 2,
-    MAC.corner,
+    [MAC.lidFoot, MAC.lidFoot, MAC.corner, MAC.corner],
     [...fillet(1.9, -MAC.lidDepth, "bottom", 6), ...fillet(0.3, 0, "top", 3)],
     14,
   );
@@ -589,10 +778,14 @@ export function buildMac(anisotropy: number) {
   cover.translate(0, MAC.lidHeight / 2, 0);
   lid.add(mesh(cover, body));
 
+  const rim = 0.85;
+  const foot = MAC.lidFoot - rim;
+  const top = MAC.corner - rim;
+
   const pane = plate(
-    halfWidth - 0.85,
-    MAC.lidHeight / 2 - 0.85,
-    MAC.corner - 0.85,
+    halfWidth - rim,
+    MAC.lidHeight / 2 - rim,
+    [foot, foot, top, top],
     14,
   );
 
@@ -606,8 +799,12 @@ export function buildMac(anisotropy: number) {
   mark.translate(0, MAC.lidHeight / 2 + 3, -MAC.lidDepth - 0.03);
   lid.add(mesh(mark, badge, 2));
 
-  lid.position.set(0, DECK + MAC.hingeLift, MAC.hingeZ);
-  machine.add(lid);
+  const hinge = new Group();
+
+  lid.position.set(0, LID.bottom, LID.face);
+  hinge.position.set(0, DECK + HINGE.y, HINGE.z);
+  hinge.add(lid);
+  machine.add(hinge);
   machine.position.set(0, -DECK, -MAC.depth * 0.45);
   rig.add(machine);
 
@@ -638,5 +835,5 @@ export function buildMac(anisotropy: number) {
     });
   };
 
-  return { rig, lid, setDark, setEnvironment, dispose };
+  return { rig, hinge, lid, setDark, setEnvironment, dispose };
 }

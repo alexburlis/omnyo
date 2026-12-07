@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry } from "three";
+import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from "three";
 
 /** One point of a slab's side profile: how far the wall is pulled in, its height, and the wall normal there. */
 export type ProfilePoint = {
@@ -8,37 +8,97 @@ export type ProfilePoint = {
   up: number;
 };
 
-type Ring = { cx: number; cz: number; cos: number; sin: number }[];
+/** One sample of a plan outline: the centre of the corner it belongs to, the wall's outward normal, and the corner's
+ * radius, negative where the corner is concave (a notch cut into the shape). */
+type Sample = { cx: number; cz: number; cos: number; sin: number; r: number };
 
-function ring(
+export type Outline = readonly Sample[];
+
+/** A corner of a plan outline: centre, radius, and the normal's sweep in degrees (decreasing for a concave corner). */
+export type Corner = readonly [
+  x: number,
+  z: number,
+  radius: number,
+  from: number,
+  to: number,
+];
+
+/** Joins corners into a closed plan outline, walked with the outward normal turning anticlockwise overall. */
+export function outline(corners: readonly Corner[], arc = 10): Outline {
+  const samples: Sample[] = [];
+
+  corners.forEach(([cx, cz, radius, from, to]) => {
+    const r = to >= from ? radius : -radius;
+
+    for (let step = 0; step <= arc; step += 1) {
+      const angle = ((from + ((to - from) * step) / arc) * Math.PI) / 180;
+
+      samples.push({ cx, cz, cos: Math.cos(angle), sin: Math.sin(angle), r });
+    }
+  });
+
+  return samples;
+}
+
+/** Corner radii in the order the outline visits them: +x+z, -x+z, -x-z, +x-z. */
+export type Radii = readonly [number, number, number, number];
+
+export function roundedRect(
   halfWidth: number,
   halfDepth: number,
-  radius: number,
-  arc: number,
-): Ring {
-  const corners: [number, number][] = [
+  radius: number | Radii,
+  arc = 10,
+): Outline {
+  const radii: Radii =
+    typeof radius === "number" ? [radius, radius, radius, radius] : radius;
+
+  const signs: readonly [number, number][] = [
     [1, 1],
     [-1, 1],
     [-1, -1],
     [1, -1],
   ];
 
-  const samples: Ring = [];
+  return outline(
+    signs.map(([sx, sz], index) => {
+      const r = radii[index] ?? 0;
 
-  corners.forEach(([sx, sz], corner) => {
-    for (let step = 0; step <= arc; step += 1) {
-      const angle = (corner + step / arc) * (Math.PI / 2);
+      return [
+        sx * (halfWidth - r),
+        sz * (halfDepth - r),
+        r,
+        index * 90,
+        index * 90 + 90,
+      ] as const;
+    }),
+    arc,
+  );
+}
 
-      samples.push({
-        cx: sx * (halfWidth - radius),
-        cz: sz * (halfDepth - radius),
-        cos: Math.cos(angle),
-        sin: Math.sin(angle),
-      });
-    }
+const at = (sample: Sample, inset: number) => {
+  const reach = sample.r - inset;
+
+  return [
+    sample.cx + sample.cos * reach,
+    sample.cz + sample.sin * reach,
+  ] as const;
+};
+
+/** Triangulates a plan ring so the triangles face up (+Y) or down; the ring may be concave. */
+function cap(ring: readonly (readonly [number, number])[], up: boolean) {
+  const triangles = ShapeUtils.triangulateShape(
+    ring.map(([x, z]) => new Vector2(x, z)),
+    [],
+  );
+
+  return triangles.map(([a, b, c]) => {
+    const [ax, az] = ring[a] ?? [0, 0];
+    const [bx, bz] = ring[b] ?? [0, 0];
+    const [cx, cz] = ring[c] ?? [0, 0];
+    const turn = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+
+    return turn < 0 === up ? [a, b, c] : [a, c, b];
   });
-
-  return samples;
 }
 
 /** A quarter-circle fillet for a slab profile, from the horizontal face it starts on to the wall. */
@@ -74,32 +134,25 @@ export function fillet(
 }
 
 /**
- * A rounded rectangle swept up a side profile, capped top and bottom: the shape of a MacBook's base, lid and keys.
+ * A plan outline swept up a side profile, capped top and bottom: the shape of a MacBook's base, lid and keys.
  * The plan lies in XZ and the profile runs bottom to top along Y.
  */
-export function slab(
-  halfWidth: number,
-  halfDepth: number,
-  radius: number,
+export function sweep(
+  plan: Outline,
   profile: readonly ProfilePoint[],
-  arc = 10,
 ): BufferGeometry {
-  const samples = ring(halfWidth, halfDepth, radius, arc);
-  const count = samples.length;
+  const count = plan.length;
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
 
   profile.forEach((point) => {
-    const reach = radius - point.inset;
     const length = Math.hypot(point.out, point.up) || 1;
 
-    samples.forEach((sample) => {
-      positions.push(
-        sample.cx + sample.cos * reach,
-        point.y,
-        sample.cz + sample.sin * reach,
-      );
+    plan.forEach((sample) => {
+      const [x, z] = at(sample, point.inset);
+
+      positions.push(x, point.y, z);
       normals.push(
         (sample.cos * point.out) / length,
         point.up / length,
@@ -120,36 +173,25 @@ export function slab(
     }
   }
 
-  const cap = (point: ProfilePoint, up: 1 | -1) => {
-    const reach = radius - point.inset;
-    const center = positions.length / 3;
+  const lid = (point: ProfilePoint, up: boolean) => {
+    const start = positions.length / 3;
+    const ring = plan.map((sample) => at(sample, point.inset));
 
-    positions.push(0, point.y, 0);
-    normals.push(0, up, 0);
-    samples.forEach((sample) => {
-      positions.push(
-        sample.cx + sample.cos * reach,
-        point.y,
-        sample.cz + sample.sin * reach,
-      );
-      normals.push(0, up, 0);
+    ring.forEach(([x, z]) => {
+      positions.push(x, point.y, z);
+      normals.push(0, up ? 1 : -1, 0);
     });
-
-    for (let index = 0; index < count; index += 1) {
-      const here = center + 1 + index;
-      const next = center + 1 + ((index + 1) % count);
-
-      if (up === 1) indices.push(center, next, here);
-      else indices.push(center, here, next);
-    }
+    cap(ring, up).forEach((triangle) => {
+      indices.push(...triangle.map((index) => start + index));
+    });
   };
 
   const first = profile[0];
   const last = profile[profile.length - 1];
 
-  if (first) cap(first, -1);
+  if (first) lid(first, false);
 
-  if (last) cap(last, 1);
+  if (last) lid(last, true);
 
   const geometry = new BufferGeometry();
 
@@ -166,31 +208,35 @@ export function slab(
   return geometry;
 }
 
+/** A rounded rectangle swept up a side profile. */
+export const slab = (
+  halfWidth: number,
+  halfDepth: number,
+  radius: number | Radii,
+  profile: readonly ProfilePoint[],
+  arc = 10,
+) => sweep(roundedRect(halfWidth, halfDepth, radius, arc), profile);
+
 /** A flat rounded rectangle facing up, with UVs across its bounds: glass, trackpad and other inlays. */
 export function plate(
   halfWidth: number,
   halfDepth: number,
-  radius: number,
+  radius: number | Radii,
   arc = 10,
 ): BufferGeometry {
-  const samples = ring(halfWidth, halfDepth, radius, arc);
-  const positions: number[] = [0, 0, 0];
-  const normals: number[] = [0, 1, 0];
-  const uvs: number[] = [0.5, 0.5];
-  const indices: number[] = [];
+  const ring = roundedRect(halfWidth, halfDepth, radius, arc).map((sample) =>
+    at(sample, 0),
+  );
 
-  samples.forEach((sample) => {
-    const x = sample.cx + sample.cos * radius;
-    const z = sample.cz + sample.sin * radius;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
 
+  ring.forEach(([x, z]) => {
     positions.push(x, 0, z);
     normals.push(0, 1, 0);
     uvs.push(0.5 + x / (2 * halfWidth), 0.5 - z / (2 * halfDepth));
   });
-
-  for (let index = 0; index < samples.length; index += 1) {
-    indices.push(0, 1 + ((index + 1) % samples.length), 1 + index);
-  }
 
   const geometry = new BufferGeometry();
 
@@ -203,7 +249,7 @@ export function plate(
     new BufferAttribute(new Float32Array(normals), 3),
   );
   geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-  geometry.setIndex(indices);
+  geometry.setIndex(cap(ring, true).flat());
 
   return geometry;
 }
