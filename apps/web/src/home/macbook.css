@@ -4,9 +4,7 @@
   initial-value: 0;
 }
 
-/* A 15-inch MacBook Air. The machine itself is a WebGL model drawn on .mac-gl (see mac3d); this file places the
-   canvas, and lays the lid's display over the model's glass. Lengths follow the real machine: a 340.4 mm wide lid,
-   234.6 mm tall, around a 326.6 by 211.4 mm panel.
+/* The WebGL chassis and DOM display share their dimensions in mac3d/dimensions.ts.
 
    --mac runs from 0, where the Mac waits in the hero, to 1, where it rests facing the visitor. The page sets it,
    already eased; --hero-dx, --hero-dy and --hero-s say how far the hero pose is from the resting one. */
@@ -68,17 +66,10 @@ html:not(.dark) .mac {
   top: 0;
   left: calc((1 - var(--mac-lid)) * 50%);
   width: calc(var(--mac-lid) * 100%);
-  aspect-ratio: 340.4 / 234.6;
-  border-radius: calc(8% / 3.404) calc(8% / 3.404) 0 0 / calc(8% / 2.346)
-    calc(8% / 2.346) 0 0;
   transform-origin: 0 0;
   will-change: transform;
 }
 
-/* Radii follow the machine: the lid's top corners are 8 mm, its lower corners sit behind the base, and the panel's
-   top corners (3.2 mm) echo the curve while its bottom corners are square.
-
-   Without WebGL the lid draws its own shell, so the screen never floats unframed. */
 .mac[data-flat] .mac-lid {
   background: #040405;
   box-shadow:
@@ -86,17 +77,29 @@ html:not(.dark) .mac {
     0 0 110px 6px var(--mac-bloom);
 }
 
+.mac-panel {
+  position: absolute;
+  overflow: hidden;
+  background: radial-gradient(
+    circle at 50% 1.32%,
+    #78828b 0.03%,
+    #19202a 0.18%,
+    #08090a 0.45%,
+    #030304 0.58%
+  );
+}
+
 .mac-screen {
   position: absolute;
-  top: 2.2165%;
-  left: 2.027%;
-  width: 95.946%;
-  height: 90.111%;
+  inset: 0;
   overflow: hidden;
-  border-radius: calc(3.2% / 3.266) calc(3.2% / 3.266) 0 0 / calc(3.2% / 2.114)
-    calc(3.2% / 2.114) 0 0;
   background: #000;
   isolation: isolate;
+  mask:
+    linear-gradient(#000 0 0),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 10' preserveAspectRatio='none'%3E%3Crect width='36' height='10' rx='5'/%3E%3C/svg%3E")
+      center 0.55% / 3.7% 1.55% no-repeat;
+  mask-composite: subtract;
 }
 
 .mac-screen > * {
@@ -113,56 +116,6 @@ html:not(.dark) .mac {
   background: #000;
   opacity: calc(1 - var(--mac-on, 1));
   pointer-events: none;
-}
-
-/* The camera housing: 36.5 by 6.4 mm with 2.2 mm lower corners, a lens that catches a little light, and the 1 mm
-   inverse fillets where the panel's top edge turns down into it. */
-.mac-notch {
-  position: absolute;
-  top: 2.2165%;
-  left: 50%;
-  z-index: 2;
-  width: 10.723%;
-  height: 2.728%;
-  border-radius: 0 0 calc(2.2% / 0.365) calc(2.2% / 0.365) / 0 0
-    calc(2.2% / 0.064) calc(2.2% / 0.064);
-  background:
-    radial-gradient(
-      circle at 50% 46%,
-      rgb(120 150 255 / 0.45) 0 1.3%,
-      rgb(26 32 58) 2.2% 4%,
-      rgb(9 10 14) 4.8% 6.6%,
-      transparent 7.6%
-    ),
-    #010102;
-  transform: translateX(-50%);
-}
-
-.mac-notch::before,
-.mac-notch::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  width: calc(1% / 0.365);
-  height: calc(1% / 0.064);
-}
-
-.mac-notch::before {
-  right: 100%;
-  background: radial-gradient(
-    farthest-side at 0 100%,
-    transparent calc(100% - 0.75px),
-    #010102
-  );
-}
-
-.mac-notch::after {
-  left: 100%;
-  background: radial-gradient(
-    farthest-side at 100% 100%,
-    transparent calc(100% - 0.75px),
-    #010102
-  );
 }
 
 /* Glass: a broad sheen crossing the panel and a faint falloff toward its edges. It stops short of the lid's lower

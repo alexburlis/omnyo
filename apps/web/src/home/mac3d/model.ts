@@ -16,26 +16,9 @@ import {
 } from "three";
 
 import { APPLE_LOGO } from "../../landing/download";
+import { MAC } from "./dimensions";
 import { fillet, merge, outline, plate, slab, sweep } from "./geometry";
 import { KEYS_DEPTH, KEYS_WIDTH, KEYS_Z, layout, type Key } from "./keys";
-
-/**
- * The 15-inch MacBook Air in millimetres. The footprint follows Apple’s specifications; the lid's
- * hinge-side corners are tighter, and sit below the deck when the lid is open.
- */
-export const MAC = {
-  width: 340.4,
-  depth: 237.6,
-  corner: 8,
-  foot: 1.0,
-  base: 7.2,
-  lidHeight: 234.6,
-  lidDepth: 3,
-  lidFoot: 2,
-  screenWidth: 326.6,
-  screenHeight: 211.4,
-  screenTop: 5.2,
-} as const;
 
 /** Height of the deck's top surface above the floor. */
 export const DECK = MAC.foot + MAC.base;
@@ -60,7 +43,7 @@ export const HINGE = {
  */
 const LID = { bottom: -HINGE.z, face: HINGE.y - 0.3 } as const;
 
-const WELL_PAD = 2.2;
+const WELL_PAD = 2.6;
 
 const WELL_WIDTH = KEYS_WIDTH + WELL_PAD * 2;
 
@@ -70,7 +53,7 @@ const WELL_Z = KEYS_Z - WELL_PAD;
 
 const KEY_HEIGHT = 0.2;
 
-const PAD = { width: 149, depth: 91, front: 5.8 } as const;
+const PAD = { width: 159, depth: 99, front: 6.8 } as const;
 
 const FONT =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Helvetica Neue", Arial, sans-serif';
@@ -318,6 +301,37 @@ function legends(keys: readonly Key[], anisotropy: number): Texture {
   return textureOf(element, anisotropy);
 }
 
+/** Linear transmission of light across one staggered pair of speaker bores. */
+function grilleTile(anisotropy: number) {
+  const { element, context } = canvas(64, 112);
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, 64, 112);
+
+  for (const [x, y] of [
+    [16, 28],
+    [48, 84],
+    [-16, 84],
+    [80, 28],
+  ] as const) {
+    const bore = context.createRadialGradient(x, y, 0, x, y, 23);
+    bore.addColorStop(0, "#0b0b0b");
+    bore.addColorStop(0.68, "#141414");
+    bore.addColorStop(0.83, "#444");
+    bore.addColorStop(0.93, "#aaa");
+    bore.addColorStop(1, "#fff");
+    context.fillStyle = bore;
+    context.beginPath();
+    context.arc(x, y, 23, 0, 2 * Math.PI);
+    context.fill();
+  }
+
+  const texture = new CanvasTexture(element);
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.anisotropy = anisotropy;
+
+  return texture;
+}
+
 function logo(anisotropy: number): Texture {
   const { element, context } = canvas(512, 512);
   const fit = 512 / 24;
@@ -392,7 +406,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const body = keep(
     new MeshStandardMaterial({
-      color: 0x52606c,
+      color: 0x444446,
       metalness: 0.83,
       roughness: 0.45,
     }),
@@ -400,7 +414,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const pad = keep(
     new MeshStandardMaterial({
-      color: 0x4e5a66,
+      color: 0x404042,
       metalness: 0.77,
       roughness: 0.49,
     }),
@@ -449,13 +463,34 @@ export function buildMac(anisotropy: number, environment: Texture) {
           `#include <roughnessmap_fragment>
       vec2 grainUV = vec2(vMetalPoint.x + vMetalPoint.y * 0.21, vMetalPoint.z + vMetalPoint.y);
       float fleck = texture2D(metalGrain, grainUV / 25.0).r - 0.5;
-      roughnessFactor += fleck * 0.037;
-      diffuseColor.rgb *= 1.0 + fleck * 0.032;`,
+      float satin = texture2D(metalGrain, grainUV / vec2(170.0, 54.0)).g - 0.5;
+      roughnessFactor += fleck * 0.055 + satin * 0.027;
+      diffuseColor.rgb *= 1.0 + fleck * 0.053 + satin * 0.027;`,
         );
   };
 
   body.onBeforeCompile = finish;
   pad.onBeforeCompile = finish;
+
+  const deckMetal = keep(body.clone());
+  const bores = keep(grilleTile(anisotropy));
+  deckMetal.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer);
+    shader.uniforms.speakerBores = { value: bores };
+    shader.fragmentShader =
+      "uniform sampler2D speakerBores;\n" +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `vec2 rail = vec2(abs(vMetalPoint.x) - ${(MAC.width / 2 - 19.5).toFixed(2)}, vMetalPoint.z - ${(WELL_Z + WELL_DEPTH / 2).toFixed(2)});
+       vec2 edge = abs(rail) - vec2(11.5, ${(KEYS_DEPTH / 2 - 1).toFixed(2)});
+       float border = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - 1.0;
+       float aa = max(fwidth(border), 0.02);
+       float coverage = 1.0 - smoothstep(-aa, aa, border);
+       float bore = texture2D(speakerBores, vMetalPoint.xz / vec2(1.02, 1.78)).r;
+       outgoingLight *= mix(1.0, bore, coverage);
+       #include <opaque_fragment>`,
+      );
+  };
 
   const glass = keep(
     new MeshStandardMaterial({
@@ -477,15 +512,18 @@ export function buildMac(anisotropy: number, environment: Texture) {
     }),
   );
 
-  const well = keep(
-    new MeshStandardMaterial({
-      color: 0x10151a,
-      metalness: 0,
-      roughness: 0.85,
-      envMap: environment,
-      envMapIntensity: 0.35,
-    }),
-  );
+  const well = keep(body.clone());
+  well.roughness = 0.54;
+  well.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+       vec2 edge = vec2(${(WELL_WIDTH / 2).toFixed(2)} - abs(vMetalPoint.x),
+         ${(WELL_DEPTH / 2).toFixed(2)} - abs(vMetalPoint.z - ${(WELL_Z + WELL_DEPTH / 2).toFixed(2)}));
+       diffuseColor.rgb *= mix(0.95, 0.62, smoothstep(0.0, 3.5, min(edge.x, edge.y)));`,
+    );
+  };
 
   const plastic = keep(
     new MeshStandardMaterial({
@@ -503,7 +541,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const badge = keep(
     new MeshStandardMaterial({
-      color: 0x28323c,
+      color: 0x28282a,
       metalness: 1,
       roughness: 0.12,
       transparent: true,
@@ -548,7 +586,10 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
     item.renderOrder = order;
     item.castShadow =
-      material === body || material === cap || material === plastic;
+      material === body ||
+      material === deckMetal ||
+      material === cap ||
+      material === plastic;
     item.receiveShadow =
       item.castShadow || material === pad || material === well;
 
@@ -636,7 +677,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   shell.translate(0, 0, halfDepth);
   deck.translate(0, 0, halfDepth);
-  machine.add(mesh(shell, body), mesh(deck, body));
+  machine.add(mesh(shell, body), mesh(deck, deckMetal));
 
   machine.add(
     mesh(
@@ -696,7 +737,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
       const radius = key.depth * 0.34;
 
       const ring = new MeshStandardMaterial({
-        color: 0x58616b,
+        color: 0x535355,
         metalness: 0.78,
         roughness: 0.34,
       });
@@ -789,7 +830,10 @@ export function buildMac(anisotropy: number, environment: Texture) {
   port(-1, 20, 17.4, 5);
   port(-1, 42, 9, 3.4);
   port(-1, 57, 9, 3.4);
-  port(1, 28, 3.8, 3.8);
+  port(-1, 75, 3.8, 3.8);
+  port(1, 23, 15, 5.2);
+  port(1, 45, 9, 3.4);
+  port(1, 72, 25, 2.6);
 
   const feet = [-1, 1].flatMap((sign) =>
     [16, MAC.depth - 16].map((z) =>
@@ -838,7 +882,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
   cover.translate(0, MAC.lidHeight / 2, 0);
   lid.add(mesh(cover, body));
 
-  const rim = 0.85;
+  const rim = 0.64;
   const foot = MAC.lidFoot - rim;
   const top = MAC.corner - rim;
 

@@ -80,7 +80,7 @@ function kindOf(label: string): Key["kind"] {
   return "word";
 }
 
-/** The ANSI layout of the 15-inch MacBook Air: six full-height rows and an inverted-T arrow cluster. */
+/** The ANSI layout of the 16-inch MacBook Pro: six full-height rows and an inverted-T arrow cluster. */
 export function layout(): Key[] {
   const keys: Key[] = [];
   const left = -KEYS_WIDTH / 2;

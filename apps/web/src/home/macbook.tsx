@@ -2,6 +2,36 @@ import "./macbook.css";
 
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { MAC } from "./mac3d/dimensions";
+
+const percent = (part: number, whole: number) => `${(100 * part) / whole}%`;
+
+const topCorners = (radius: number, width: number, height: number) => {
+  const x = percent(radius, width);
+  const y = percent(radius, height);
+
+  return `${x} ${x} 0 0 / ${y} ${y} 0 0`;
+};
+
+const side = (MAC.width - MAC.screenWidth) / 2;
+
+const lidStyle = {
+  aspectRatio: `${MAC.width} / ${MAC.lidHeight}`,
+  borderRadius: topCorners(MAC.corner, MAC.width, MAC.lidHeight),
+};
+
+const panelStyle = {
+  top: percent(MAC.screenTop, MAC.lidHeight),
+  left: percent(side, MAC.width),
+  width: percent(MAC.screenWidth, MAC.width),
+  height: percent(MAC.screenHeight, MAC.lidHeight),
+  borderRadius: topCorners(
+    MAC.corner - side,
+    MAC.screenWidth,
+    MAC.screenHeight,
+  ),
+};
+
 let model: Promise<typeof import("./mac3d")> | undefined;
 
 /** Fetches the model once. The first call is made as this module loads in a browser, so the download overlaps hydration. */
@@ -10,7 +40,7 @@ const loadModel = () => (model ??= import("./mac3d"));
 if (typeof window !== "undefined") void loadModel().catch(() => {});
 
 /**
- * A 15-inch MacBook Air. The machine is a WebGL model (mac3d); the display is ordinary DOM laid over the
+ * A 16-inch MacBook Pro. The machine is a WebGL model (mac3d); the display is ordinary DOM laid over the
  * model's glass, so whatever is passed as children runs as the Mac's screen. Without WebGL the lid is drawn flat.
  */
 export function MacBook({
@@ -58,9 +88,10 @@ export function MacBook({
     >
       <div className="mac-rig">
         <canvas className="mac-gl" ref={canvas} aria-hidden="true" />
-        <div className="mac-lid" ref={lid}>
-          <div className="mac-screen">{children}</div>
-          <i className="mac-notch" aria-hidden="true" />
+        <div className="mac-lid" ref={lid} style={lidStyle}>
+          <div className="mac-panel" style={panelStyle}>
+            <div className="mac-screen">{children}</div>
+          </div>
           <i className="mac-glass" aria-hidden="true" />
           <i className="mac-q" data-q="0" aria-hidden="true" />
           <i className="mac-q" data-q="1" aria-hidden="true" />

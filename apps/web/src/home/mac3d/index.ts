@@ -16,7 +16,8 @@ import {
   WebGLRenderer,
 } from "three";
 
-import { buildMac, DECK, MAC } from "./model";
+import { MAC } from "./dimensions";
+import { buildMac, DECK } from "./model";
 
 const RAD = Math.PI / 180;
 
@@ -62,10 +63,10 @@ type Panel = readonly [
 /** Large photographic sources shape the metal; the unlit gaps act as black flags along the edges. */
 const STUDIO: readonly Panel[] = [
   [8, 5, [1, 0.94, 0.85], 4.8, [-5, 6, 3]],
-  [8, 3, [0.82, 0.91, 1], 3.4, [4, 4, -6]],
-  [1.4, 6, [0.88, 0.94, 1], 4.8, [-7, 1.5, -1]],
+  [8, 3, [0.95, 0.97, 1], 3.4, [4, 4, -6]],
+  [1.4, 6, [0.96, 0.98, 1], 4.8, [-7, 1.5, -1]],
   [2.5, 5, [1, 0.9, 0.83], 2.5, [7, 2, 3]],
-  [8, 1.1, [0.87, 0.91, 1], 1.8, [-1, -0.6, 6]],
+  [8, 1.1, [0.96, 0.97, 1], 1.8, [-1, -0.6, 6]],
 ];
 
 function studio(renderer: WebGLRenderer) {
@@ -80,7 +81,7 @@ function studio(renderer: WebGLRenderer) {
   add(
     new Mesh(
       new SphereGeometry(40, 24, 12),
-      new MeshBasicMaterial({ color: 0x606671, side: BackSide }),
+      new MeshBasicMaterial({ color: 0x606062, side: BackSide }),
     ),
   );
 
@@ -201,7 +202,7 @@ export function createMac3D({
   const narrow = matchMedia("(max-width: 820px)");
 
   scene.environment = environment.texture;
-  const key = new DirectionalLight(0xfff2dd, 1.55);
+  const key = new DirectionalLight(0xfff8ed, 1.55);
   key.position.set(-190, 320, 140);
   key.castShadow = true;
   Object.assign(key.shadow.camera, {
@@ -222,7 +223,7 @@ export function createMac3D({
 
   let shadowAngle = NaN;
   mac.rig.add(key, key.target);
-  const bounce = new PointLight(0xe3edff, 24000);
+  const bounce = new PointLight(0xf9f9fa, 24000);
   bounce.position.set(165, 190, -75);
   scene.add(mac.rig, bounce);
 
