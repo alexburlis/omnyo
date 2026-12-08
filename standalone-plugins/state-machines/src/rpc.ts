@@ -565,43 +565,21 @@ export function createStateMachineRpcHandlers(
       service
         .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit ?? 200 }, actor)
         .map((machine) => {
-          const instances = service.listInstances(
-            { machineId: machine.machineId, limit: 100 },
-            actor,
-          );
-
-          const attentionItems = service.listAttention(
-            { machineId: machine.machineId, limit: 100 },
-            actor,
-          );
-
-          const attentionByInstance = new Map<string, typeof attentionItems>();
-
-          for (const item of attentionItems) {
-            const existing = attentionByInstance.get(item.instanceId) ?? [];
-            existing.push(item);
-            attentionByInstance.set(item.instanceId, existing);
-          }
+          const instances = service.listSidebarInstances(machine.machineId, actor);
 
           const projectedInstances = instances.map((instance) => {
-            const threadInvocations = service.listInstanceThreadInvocations(
-              instance.instanceId,
-              actor,
-            );
-
-            const skippedInvocations = service.listSkippedInvocations(instance.instanceId, actor);
-            const instanceAttention = attentionByInstance.get(instance.instanceId) ?? [];
+            const history = service.listInstanceSidebarHistory(instance.instanceId, actor);
 
             const projection = projectSidebarInstance({
               instance,
-              threadInvocations,
-              skippedInvocations,
-              attentionItems: instanceAttention,
+              threadInvocations: history.threadInvocations,
+              skippedInvocations: history.skippedInvocations,
+              attentionItems: history.attention,
             });
 
             const stepThreadIds = uniqueThreadIds([
               ...instance.steps.map((step) => step.threadId),
-              ...threadInvocations.map((inv) => inv.threadId),
+              ...history.threadInvocations.map((inv) => inv.threadId),
             ]);
 
             return {
@@ -610,12 +588,14 @@ export function createStateMachineRpcHandlers(
               phase: instance.phase,
               stateId: instance.stateId,
               stateTitle: instance.summary,
+              ...(instance.checkEveryMs !== undefined && { checkEveryMs: instance.checkEveryMs }),
               homeThreadId: instance.homeThreadId,
-              openAttentionCount: instanceAttention.length,
+              openAttentionCount: history.attention.length,
               openCheckoffCount: projection.openCheckoffCount,
               openBlockedCount: projection.openBlockedCount,
-              skippedExceptionCount: skippedInvocations.filter((item) => item.dismissedAt === null)
-                .length,
+              skippedExceptionCount: history.skippedInvocations.filter(
+                (item) => item.dismissedAt === null,
+              ).length,
               activeStepThreadIds: uniqueThreadIds(
                 instance.steps
                   .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))

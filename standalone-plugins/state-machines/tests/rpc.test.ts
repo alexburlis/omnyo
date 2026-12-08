@@ -805,4 +805,104 @@ describe("public RPC boundary", () => {
     expect(overviewRes.value.fix.summary).toBe("Guard missing worker exit payload.");
     expect(overviewRes.value.fix.commitSha).toBe("c".repeat(40));
   });
+
+  test("sidebar includes every instance and checkEveryMs beyond the first page", async () => {
+    const f = fixture();
+    const { machine, version, instance } = await publish(f);
+
+    for (let index = 0; index < 101; index++) {
+      await f.service.startInstance({
+        machineId: machine.machineId,
+        versionId: version.versionId,
+        environmentId: "environment",
+        home: { kind: "none" },
+        requestId: `start-${index}`,
+      });
+    }
+
+    const result = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: null }, ownerRpcContext),
+    );
+
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value[0]?.instances).toHaveLength(102);
+    expect(new Set(result.value[0]?.instances.map((item) => item.instanceId)).size).toBe(102);
+    expect(
+      result.value[0]?.instances.find((item) => item.instanceId === instance.instanceId),
+    ).toMatchObject({
+      phase: "waiting",
+      checkEveryMs: 300_000,
+    });
+    expect(f.service.listInstances({ machineId: machine.machineId, limit: 200 })).toHaveLength(100);
+  });
+
+  test("sidebar keeps complete thread histories and attention beyond 100 records", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, agentGraph);
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    const invocation = f.adapter.starts[0]!;
+    f.adapter.observations.set(invocation.attemptId, {
+      status: "running",
+      confirmedLive: true,
+      threadId: `thread-${invocation.attemptId}`,
+      waitingForPerson: {
+        threadId: `thread-${invocation.attemptId}`,
+        interactionId: "owned-question",
+      },
+    });
+    f.advance();
+    await f.service.tick();
+
+    const insertInvocation = f.database.prepare(`
+      INSERT INTO sm_invocations
+      SELECT ?, instance_id, ?, 'failed', environment_id, 0, 1, due_at,
+        json_set(document, '$.invocationId', ?, '$.entryId', ?, '$.owned', json('false'),
+          '$.retired', json('true'), '$.status', 'failed', '$.threadId', ?,
+          '$.context', json(?), '$.dispatchedAt', ?)
+      FROM sm_invocations WHERE id=?
+    `);
+
+    const insertAttention = f.database.prepare(`
+      INSERT INTO sm_attention
+      SELECT ?, instance_id, entry_id, resolved_at,
+        json_set(document, '$.attentionId', ?, '$.invocationId', ?)
+      FROM sm_attention WHERE id=(SELECT id FROM sm_attention LIMIT 1)
+    `);
+
+    for (let index = 0; index < 102; index++) {
+      const id = `historic-${index}`;
+      insertInvocation.run(
+        id,
+        id,
+        id,
+        id,
+        `chat-${index}`,
+        JSON.stringify({
+          runId: "full-run",
+          shortId: "ISSUE-1",
+          issueTitle: "Complete history",
+        }),
+        index + 1,
+        invocation.invocationId,
+      );
+      insertAttention.run(`attention-${index}`, `attention-${index}`, id);
+    }
+
+    const result = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: null }, ownerRpcContext),
+    );
+
+    if (!result.ok) throw new Error(result.error.message);
+    const projected = result.value[0]?.instances[0];
+    expect(projected?.cycles.find((cycle) => cycle.key === "full-run")?.steps).toHaveLength(102);
+    expect(projected?.stepThreadIds).toHaveLength(103);
+    expect(projected?.openAttentionCount).toBe(103);
+    expect(projected?.openBlockedCount).toBe(103);
+    expect(projected?.skippedExceptionCount).toBe(0);
+    expect(projected?.cycles.flatMap((cycle) => cycle.steps).some((step) => step.skipped)).toBe(
+      false,
+    );
+    expect(f.service.listInstanceThreadInvocations(instance.instanceId)).toHaveLength(100);
+  });
 });

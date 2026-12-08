@@ -1847,6 +1847,86 @@ export class StateMachineService {
 
     return matches.map((item) => this.inspectInstance({ instanceId: item.id }, actor));
   }
+  /** List every owned instance in a machine for sidebar projection without page limits. */
+  listSidebarInstances(
+    machineId: string,
+    actor?: Actor,
+  ): (InstanceView & { checkEveryMs?: number })[] {
+    this.ownedMachine(machineId, actor);
+
+    const matches = z
+      .array(idRowSchema)
+      .parse(
+        this.query(
+          "SELECT id FROM sm_instances WHERE machine_id=? AND COALESCE(json_extract(document,'$.principal.userId'),'local-owner')=? ORDER BY id",
+        ).all(machineId, actorPrincipal(actor).userId),
+      );
+
+    return matches.map((item) => {
+      const instance = this.instance(item.id);
+      const state = this.state(instance);
+
+      const checks =
+        state.kind === "wait" ? state.triggers.filter((trigger) => trigger.kind === "check") : [];
+
+      return {
+        ...this.inspectInstance({ instanceId: item.id }, actor),
+        checkEveryMs: checks.length === 1 ? checks[0]?.everyMs : undefined,
+      };
+    });
+  }
+  /** Load complete unbounded thread invocations, open attention, and skipped failures for sidebar projection. */
+  listInstanceSidebarHistory(instanceId: string, actor?: Actor) {
+    this.ownedInstance(instanceId, actor);
+    const instance = this.instance(instanceId);
+
+    const threadInvocations = rows(
+      invocationSchema,
+      this.query(
+        "SELECT document FROM sm_invocations WHERE instance_id=? AND json_extract(document,'$.threadId') IS NOT NULL ORDER BY json_extract(document,'$.dispatchedAt') DESC, id DESC",
+      ).all(instanceId),
+    );
+
+    const allAttention = rows(
+      attentionSchema,
+      this.query("SELECT document FROM sm_attention WHERE instance_id=? ORDER BY rowid").all(
+        instanceId,
+      ),
+    );
+
+    return {
+      threadInvocations,
+      attention: allAttention.filter((item) => item.resolvedAt === null),
+      skippedInvocations: this.skippedInvocationsFrom(
+        threadInvocations,
+        instance.entryId,
+        allAttention,
+      ),
+    };
+  }
+  private skippedInvocationsFrom(
+    invocations: readonly Invocation[],
+    entryId: string,
+    allAttention: readonly AttentionItem[],
+  ): Invocation[] {
+    const attentionInvocationIds = new Set<string>();
+
+    for (const item of allAttention) {
+      if (item.invocationId) attentionInvocationIds.add(item.invocationId);
+
+      if (item.cause?.invocationId) attentionInvocationIds.add(item.cause.invocationId);
+    }
+
+    return invocations.filter(
+      (invocation) =>
+        invocation.threadId !== null &&
+        invocation.entryId !== entryId &&
+        (invocation.status === "failed" ||
+          invocation.status === "timed-out" ||
+          invocation.status === "cancelled") &&
+        !attentionInvocationIds.has(invocation.invocationId),
+    );
+  }
   listInstanceThreadInvocations(instanceId: string, actor?: Actor): Invocation[] {
     this.ownedInstance(instanceId, actor);
 
@@ -1867,22 +1947,10 @@ export class StateMachineService {
       this.query("SELECT document FROM sm_attention WHERE instance_id=?").all(instanceId),
     );
 
-    const attentionInvocationIds = new Set<string>();
-
-    for (const item of allAttention) {
-      if (item.invocationId) attentionInvocationIds.add(item.invocationId);
-
-      if (item.cause?.invocationId) attentionInvocationIds.add(item.cause.invocationId);
-    }
-
-    return this.listInstanceThreadInvocations(instanceId, actor).filter(
-      (invocation) =>
-        invocation.threadId !== null &&
-        invocation.entryId !== instance.entryId &&
-        (invocation.status === "failed" ||
-          invocation.status === "timed-out" ||
-          invocation.status === "cancelled") &&
-        !attentionInvocationIds.has(invocation.invocationId),
+    return this.skippedInvocationsFrom(
+      this.listInstanceThreadInvocations(instanceId, actor),
+      instance.entryId,
+      allAttention,
     );
   }
   listHomeInstances(): { instance: Instance; machineName: string; summary: string }[] {

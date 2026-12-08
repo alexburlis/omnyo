@@ -114,6 +114,7 @@ const sidebarInstanceSchema = z.strictObject({
   phase: phaseSchema.nullable(),
   stateId: id,
   stateTitle: z.string(),
+  checkEveryMs: z.int().positive().optional(),
   homeThreadId: id.nullable(),
   openAttentionCount: revision,
   openCheckoffCount: revision.default(0),
