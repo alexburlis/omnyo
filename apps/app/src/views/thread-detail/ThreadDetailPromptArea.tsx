@@ -9,7 +9,10 @@ import {
 } from "@/lib/send-outbox/turn-start-submissions";
 import { usePendingQueueFollowUps } from "@/hooks/usePendingQueueFollowUps";
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
-import { ThreadInboxReason } from "@/components/thread/ThreadInboxReason";
+import {
+  ThreadInboxReason,
+  useThreadInboxReasonData,
+} from "@/components/thread/ThreadInboxReason";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { runComposerDraftSubmission } from "@/lib/run-composer-draft-submission";
 import {
@@ -1430,12 +1433,14 @@ export function ThreadDetailPromptArea({
       capturedUploads: CapturedAttachmentUploads | null = null,
       clearCurrentDraft = false,
       pendingTranscript?: () => Promise<string>,
+      restoreOnFailure = true,
     ) => {
       const rejectProgrammaticSubmit = (message?: string | unknown) => {
         sendReservation?.cancel();
         capturedUploads?.restore();
 
-        if (!clearCurrentDraft) restoreFailedDraft(submittedDraft);
+        if (!clearCurrentDraft && restoreOnFailure)
+          restoreFailedDraft(submittedDraft);
 
         if (message !== undefined) {
           throw message instanceof Error ? message : new Error(String(message));
@@ -1458,7 +1463,8 @@ export function ThreadDetailPromptArea({
         sendReservation?.cancel();
 
         if (effectiveSelectedModel.length === 0) {
-          if (!clearCurrentDraft) restoreFailedDraft(submittedDraft);
+          if (!clearCurrentDraft && restoreOnFailure)
+            restoreFailedDraft(submittedDraft);
           capturedUploads?.restore();
           throw new Error("The selected model is still loading.");
         }
@@ -1503,6 +1509,7 @@ export function ThreadDetailPromptArea({
           : { kind: "none" },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft,
+        shouldRestoreFailed: () => restoreOnFailure,
         onPrepare: (submission) => {
           request = buildAutoFollowUpRequest({
             compactFirst: compactFirst && submitOptions.sendAt === undefined,
@@ -2563,6 +2570,68 @@ export function ThreadDetailPromptArea({
       />
     );
 
+  const inboxReasonParentId =
+    thread.parentThreadId ?? thread.lifecycleOwnerThreadId;
+
+  const inboxReasonData = useThreadInboxReasonData(
+    thread.id,
+    inboxReasonParentId,
+  );
+
+  const [dismissedNeedsYouKey, setDismissedNeedsYouKey] = useState<
+    string | null
+  >(null);
+
+  const needsYouKey =
+    inboxReasonData.needsYou === null
+      ? null
+      : `${thread.id}:${inboxReasonData.needsYou.latch}`;
+
+  const needsYouDismissed =
+    needsYouKey !== null && dismissedNeedsYouKey === needsYouKey;
+
+  const handleDismissNeedsYou = useCallback(() => {
+    if (needsYouKey !== null) setDismissedNeedsYouKey(needsYouKey);
+  }, [needsYouKey]);
+
+  const handleSendExactAskReply = useCallback(
+    async (exactReply: string) => {
+      await submitDraftProgrammatically(
+        { text: exactReply, mentions: [], attachments: [] },
+        { experimental_data: null },
+        undefined,
+        reserveMessageSend(thread.id),
+        null,
+        false,
+        undefined,
+        false,
+      );
+    },
+    [reserveMessageSend, submitDraftProgrammatically, thread.id],
+  );
+
+  const handleEditExactAskReply = useCallback(
+    (exactReply: string) => {
+      promptDraft.setTextAndMentions(exactReply, []);
+      focusBottomPluginComposer();
+
+      if (needsYouKey !== null) setDismissedNeedsYouKey(needsYouKey);
+    },
+    [focusBottomPluginComposer, needsYouKey, promptDraft],
+  );
+
+  const canActOnNeedsYou =
+    !shouldHideComposer &&
+    !isHandoffSelection &&
+    pendingInteractionNode === null;
+
+  const hasDirectNeedsYouAction =
+    inboxReasonData.needsYou !== null &&
+    !needsYouDismissed &&
+    canActOnNeedsYou &&
+    (inboxReasonData.needsYou.action.kind === "approve" ||
+      inboxReasonData.needsYou.action.kind === "manual");
+
   const bottomContent =
     readOnlyViewerPermission !== null ? (
       <ContinueInOwnChatBar
@@ -2579,6 +2648,26 @@ export function ThreadDetailPromptArea({
         id={THREAD_DETAIL_COMPOSER_TEXTAREA_ID}
         machineId={environmentHostId}
         attachments={bottomAttachmentsConfig}
+        suppressSuggestion={hasDirectNeedsYouAction}
+        composerLip={
+          shouldHideComposer ? null : (
+            <ThreadInboxReason
+              section="needs-you"
+              layout="attached"
+              threadId={thread.id}
+              parentThreadId={inboxReasonParentId}
+              dismissed={needsYouDismissed}
+              onDismiss={handleDismissNeedsYou}
+              onSendExactReply={
+                canActOnNeedsYou ? handleSendExactAskReply : undefined
+              }
+              onEditExactReply={
+                canActOnNeedsYou ? handleEditExactAskReply : undefined
+              }
+              onFocusComposer={focusBottomPluginComposer}
+            />
+          )
+        }
         attention={
           <>
             <ThreadContinueControl
@@ -2615,11 +2704,20 @@ export function ThreadDetailPromptArea({
             ) : null}
             {ownerRecovery}
             <ThreadInboxReason
+              section="waiting"
               threadId={thread.id}
-              parentThreadId={
-                thread.parentThreadId ?? thread.lifecycleOwnerThreadId
-              }
+              parentThreadId={inboxReasonParentId}
             />
+            {shouldHideComposer ? (
+              <ThreadInboxReason
+                section="needs-you"
+                layout="standalone"
+                threadId={thread.id}
+                parentThreadId={inboxReasonParentId}
+                dismissed={needsYouDismissed}
+                onDismiss={handleDismissNeedsYou}
+              />
+            ) : null}
             {childPendingInteractionBanners}
             {pinnedPendingInteractionNode}
           </>

@@ -2,6 +2,7 @@ import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import type { DotKind } from "../components/state-dot.tsx";
 import { upcomingDay, upcomingLabel } from "./feed.ts";
 import { familyRoots } from "./family-roots.ts";
+import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 import { z } from "zod";
 
 type InboxArea = experimental_PluginBrowserSdk["experimental_inbox"];
@@ -763,6 +764,28 @@ export function asksWhileWorking(entry: InboxEntry): boolean {
     entry.card.questionFrom === null &&
     entry.reason.threadId === entry.threadId
   );
+}
+
+export function needsYouSubtitle(entry: InboxEntry): string | null {
+  if (inboxSection(entry) !== "need") return null;
+
+  if (asksWhileWorking(entry)) {
+    const raw =
+      entry.optionalQuestion?.label ??
+      entry.card?.causes.find((cause) => cause.cause === "question")?.summary ??
+      null;
+
+    if (raw === null) return null;
+
+    const from = entry.card?.questionFrom;
+
+    const text =
+      from !== null && from !== undefined && !raw.startsWith(`${from}:`) ? `${from}: ${raw}` : raw;
+
+    return cleanNeedsYouSubtitle(text, entry.title);
+  }
+
+  return cleanNeedsYouSubtitle(entry.reason.text, entry.title);
 }
 
 export function inboxSection(

@@ -24,6 +24,7 @@ interface UseComposerSuggestionControllerArgs {
   showVoiceActionGroup: boolean;
   showCompactLayout: boolean;
   focusScopeKey: string | number | undefined;
+  suppressSuggestion?: boolean;
 }
 
 export function useComposerSuggestionController({
@@ -37,6 +38,7 @@ export function useComposerSuggestionController({
   showVoiceActionGroup,
   showCompactLayout,
   focusScopeKey,
+  suppressSuggestion = false,
 }: UseComposerSuggestionControllerArgs) {
   const suggestion = useComposerSuggestion(suggestionKey);
   const isCompactViewport = useIsCompactViewport();
@@ -66,6 +68,7 @@ export function useComposerSuggestionController({
 
   const suggestionAvailable =
     suggestion !== null &&
+    !suppressSuggestion &&
     !suggestionSent &&
     value === "" &&
     attachments.length === 0 &&

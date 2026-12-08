@@ -63,6 +63,7 @@ import {
   keyCommand,
   leavesInbox,
   moveLabel,
+  needsYouSubtitle,
   offersUndo,
   predictAct,
   restoreThreadRows,
@@ -880,7 +881,7 @@ function CardOverlay({
 }
 
 function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  if (entry.state !== "blocked" && !finishedNotReady(entry)) return null;
+  if (!finishedNotReady(entry)) return null;
 
   return (
     <p className="ctf-row-detail" data-inbox-reason={entry.state}>
@@ -937,7 +938,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const changedAt = context.changes.get(threadId);
   const project = context.projectNames.get(entry.projectId);
   const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
-  const summary = cardSummary(card, context.now);
+  const inNeedSection = inboxSection(entry) === "need";
+  const needSubtitle = inNeedSection ? needsYouSubtitle(entry) : null;
+  const summary = inNeedSection ? needSubtitle : cardSummary(card, context.now);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
 
@@ -1010,9 +1013,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               }
             />
           </div>
-          {inboxSection(entry) === "need" ? (
+          {needSubtitle !== null ? (
             <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-              {summary}
+              {needSubtitle}
             </p>
           ) : null}
           <InboxReason entry={entry} context={context} />

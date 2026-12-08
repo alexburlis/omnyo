@@ -212,14 +212,29 @@ function toInboxRow(
     });
   }
 
+  const description = entry.card?.failure?.reason ?? entry.reason.text;
+
+  const rawDetails = causes.map((cause) => cause.summary).filter(Boolean);
+
+  const details = [
+    ...new Set(
+      description
+        ? rawDetails.filter(
+            (detail) =>
+              !/^turn finished(?:\s*[×x]\s*\d+)?[.!…]*$/iu.test(detail),
+          )
+        : rawDetails,
+    ),
+  ];
+
   return {
     id: entry.threadId,
     key: `agents/${entry.threadId}/${entry.latch}`,
     space: "agents",
     kind: entry.state === "failed" ? "failed" : "waiting",
     title: entry.title,
-    description: entry.card?.failure?.reason ?? entry.reason.text,
-    details: causes.map((cause) => cause.summary).filter(Boolean),
+    description,
+    details,
     projectId: entry.projectId,
     since: Math.max(entry.card?.since ?? 0, entry.sortAt),
     open,

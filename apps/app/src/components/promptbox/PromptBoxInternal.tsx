@@ -587,6 +587,7 @@ interface PromptBoxInternalProps {
   attachments?: AttachmentsConfig;
   promptActions?: readonly PromptBoxAction[];
   suppressPluginComposerCustomizations?: boolean;
+  suppressSuggestion?: boolean;
   onFocusCommand?: () => void;
   editorLayout?: ComposerEditorLayout;
   onCollapse?: () => void;
@@ -1289,6 +1290,7 @@ export function PromptBoxInternal({
   attachments: attachmentConfig = {},
   promptActions,
   suppressPluginComposerCustomizations = false,
+  suppressSuggestion = false,
   onFocusCommand,
   editorLayout = "thread",
   onCollapse,
@@ -1529,6 +1531,7 @@ export function PromptBoxInternal({
     showVoiceActionGroup,
     showCompactLayout,
     focusScopeKey,
+    suppressSuggestion,
   });
 
   const placeholderRef = useLatestRef(

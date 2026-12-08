@@ -210,6 +210,8 @@ export interface FollowUpPromptBoxProps {
   typeahead: TypeaheadConfig;
   promptActions?: readonly PromptBoxAction[];
   suppressPluginComposerCustomizations?: boolean;
+  suppressSuggestion?: boolean;
+  composerLip?: ReactNode;
   pluginComposerHost?: PluginComposerHost | null;
   voiceDraft?: {
     getCurrent: () => PromptDraftState;
@@ -317,6 +319,8 @@ function FollowUpPromptBoxWithComposer({
   typeahead,
   promptActions,
   suppressPluginComposerCustomizations,
+  suppressSuggestion = false,
+  composerLip = null,
   pluginComposerHost,
   voiceDraft,
   pluginComposerScope,
@@ -1068,6 +1072,7 @@ function FollowUpPromptBoxWithComposer({
           suppressPluginComposerCustomizations={
             suppressPluginComposerCustomizations
           }
+          suppressSuggestion={suppressSuggestion}
           compact={compactConfig}
           editorLayout="thread"
           modeHeader={
@@ -1115,6 +1120,9 @@ function FollowUpPromptBoxWithComposer({
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
           composerElement={composerElement}
+          composerLip={
+            hasPendingInteraction || isTerminalShown ? null : composerLip
+          }
           hasPluginComposerScope={
             composerScope !== null && !suppressPluginComposerCustomizations
           }
@@ -1151,6 +1159,7 @@ function FollowUpPromptBoxWithComposer({
 interface DefaultFollowUpComposerProps {
   active: boolean;
   composerElement: ReactNode;
+  composerLip?: ReactNode;
   hasPluginComposerScope: boolean;
   isPrimaryComposer: boolean;
   onSectionPointerDown: (event: ReactPointerEvent) => void;
@@ -1177,6 +1186,7 @@ interface DefaultFollowUpComposerProps {
 function DefaultFollowUpComposer({
   active,
   composerElement,
+  composerLip = null,
   hasPluginComposerScope,
   isPrimaryComposer,
   onSectionPointerDown,
@@ -1276,6 +1286,7 @@ function DefaultFollowUpComposer({
             )}
             {pendingInteraction === null ? inlineCompanion : null}
             <ComposerWorkingDock>
+              {composerLip}
               <div data-follow-up-composer-anchor="">
                 {showsPluginBanners ? (
                   <ComposerBannersSlot placement="adjacent" />

@@ -81,22 +81,35 @@ function renderComposer(
     submission,
     send = async () => {},
     inDialog = false,
+    initialSuppressSuggestion = false,
   }: {
     compactViewport?: boolean;
     submission?: PromptBoxSubmissionConfig;
     send?: () => Promise<void>;
     inDialog?: boolean;
+    initialSuppressSuggestion?: boolean;
   } = {},
 ) {
   const submitDraft = vi.fn((_draft: PromptDraftState) => send());
   const onSubmit = vi.fn();
-  const controls = { setText: (_text: string) => {} };
+
+  const controls = {
+    setText: (_text: string) => {},
+    setSuppressSuggestion: (_suppressed: boolean) => {},
+  };
+
   const box: { current: PromptBoxHandle | null } = { current: null };
   let commits = 0;
 
   function Harness() {
     const [value, setValue] = useState(initialText);
+
+    const [suppressSuggestion, setSuppressSuggestion] = useState(
+      initialSuppressSuggestion,
+    );
+
     controls.setText = setValue;
+    controls.setSuppressSuggestion = setSuppressSuggestion;
 
     const host = useMemo<PluginComposerHost>(
       () => ({
@@ -129,6 +142,7 @@ function renderComposer(
             autoFocus={false}
             placeholder="Ask for a follow-up"
             submission={submission}
+            suppressSuggestion={suppressSuggestion}
             compact={
               compactViewport
                 ? { isCompact: value === "", placeholder: "Reply" }
@@ -175,6 +189,8 @@ function renderComposer(
     submitDraft,
     onSubmit,
     setText: (text: string) => act(() => controls.setText(text)),
+    setSuppressSuggestion: (suppressed: boolean) =>
+      act(() => controls.setSuppressSuggestion(suppressed)),
     typeText: (text: string) =>
       act(() => box.current?.insertTextAtCursor(text)),
     commitCount: () => commits,
@@ -576,6 +592,28 @@ describe("composer suggestion", () => {
         .getByRole("button", { name: "Submit (Enter)" })
         .hasAttribute("disabled"),
     ).toBe(true);
+  });
+
+  it("hides a ready suggestion without dismissing it when suppressSuggestion is true", async () => {
+    const { setSuppressSuggestion } = renderComposer("", {
+      initialSuppressSuggestion: true,
+    });
+
+    const suggestion = ready();
+    publish(suggestion);
+
+    expect(screen.queryByText("Update the README, then push.")).toBeNull();
+    expect(editorElement().getAttribute("data-placeholder")).toBe(
+      "Ask for a follow-up",
+    );
+    expect(suggestion.onDismiss).not.toHaveBeenCalled();
+
+    setSuppressSuggestion(false);
+
+    expect(
+      await screen.findByText("Update the README, then push."),
+    ).toBeTruthy();
+    expect(suggestion.onDismiss).not.toHaveBeenCalled();
   });
 });
 

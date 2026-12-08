@@ -12,6 +12,7 @@ import {
   happenedWaitId,
   keyCommand,
   moveLabel,
+  needsYouSubtitle,
   openTarget,
   pickedDate,
   predictRetry,
@@ -980,6 +981,125 @@ it("preserves retry actions and receipts on failed rows", () => {
     ],
   });
   assert.deepEqual(displayedReceiptIds(failure, false), ["r1"]);
+});
+
+describe("needsYouSubtitle", () => {
+  it("shows the ask instead of Turn finished for ask cards", () => {
+    const item = entry("root", {
+      title: "Hide Bluetooth Mic Indicator",
+      state: "needs-you",
+      reason: {
+        kind: "ask",
+        text: "Connect your AirPods Max for the live recording and playback check.",
+        threadId: "root",
+      },
+      card: card(
+        { kind: "reply", waiterTitles: [] },
+        { causes: [cause("r1", { summary: "Turn finished" })] },
+      ),
+    });
+
+    assert.equal(
+      needsYouSubtitle(item),
+      "Connect your AirPods Max for the live recording and playback check.",
+    );
+  });
+
+  it("strips markdown links and ignores Turn finished causes on question cards", () => {
+    const item = entry("root", {
+      title: "Company closure evidence",
+      state: "needs-you",
+      reason: {
+        kind: "question",
+        text: "Needs you: Its [skill](/Users/alex/.omnyo/runtime/SKILL.md) requires `ManagedScratch`. **Approve**?",
+        threadId: "root",
+      },
+      card: question("q1", {
+        causes: [
+          cause("r1", { summary: "Turn finished" }),
+          cause("r2", { summary: "Turn finished" }),
+        ],
+      }),
+    });
+
+    assert.equal(needsYouSubtitle(item), "Its skill requires ManagedScratch. Approve?");
+  });
+
+  it("strips redundant Blocked prefix on blocked cards", () => {
+    const item = entry("root", {
+      state: "blocked",
+      reason: {
+        kind: "ask",
+        text: "Blocked: Waiting on Apple notarization",
+        threadId: "root",
+      },
+      card: card({ kind: "reply", waiterTitles: [] }),
+    });
+
+    assert.equal(needsYouSubtitle(item), "Waiting on Apple notarization");
+  });
+
+  it("returns the cleaned optional question label when working chat asks", () => {
+    const item = entry("working", {
+      state: "working",
+      optionalQuestion: {
+        id: "q-opt",
+        label: "Question: Pick `v2` or keep [legacy](/tmp/legacy.md)?",
+        threadId: "working",
+      },
+      card: question("q-opt", { questionMode: "optional" }),
+      reason: { kind: "question", text: "Working", threadId: "working" },
+    });
+
+    assert.equal(needsYouSubtitle(item), "Pick v2 or keep legacy?");
+  });
+
+  it("returns null for boilerplate text, title duplicates, and non-need states", () => {
+    for (const boilerplate of [
+      "Turn finished",
+      "Turn finished ×12",
+      "Result",
+      "Answer the pending question.",
+      "Needs you",
+      "Root title",
+      "Root title.",
+      "Root title!",
+    ]) {
+      assert.equal(
+        needsYouSubtitle(
+          entry("root", {
+            title: "Root title",
+            state: "needs-you",
+            reason: { kind: "ask", text: boilerplate, threadId: "root" },
+            card: card({ kind: "reply", waiterTitles: [] }),
+          }),
+        ),
+        null,
+      );
+    }
+
+    assert.equal(
+      needsYouSubtitle(
+        entry("root", {
+          title: "Root title",
+          state: "needs-you",
+          reason: { kind: "ask", text: "Root title?", threadId: "root" },
+          card: card({ kind: "reply", waiterTitles: [] }),
+        }),
+      ),
+      "Root title?",
+    );
+
+    assert.equal(needsYouSubtitle(entry("done", { state: "finished", archiveReady: false })), null);
+    assert.equal(
+      needsYouSubtitle(entry("wait", { state: "waiting", view: "waiting", card: null })),
+      null,
+    );
+    assert.equal(
+      needsYouSubtitle(entry("run", { state: "working", view: "running", card: null })),
+      null,
+    );
+  });
 });
 
 describe("predictRetry and predictRetryAll", () => {

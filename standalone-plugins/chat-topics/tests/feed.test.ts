@@ -276,8 +276,35 @@ describe("sidebar summaries", () => {
 
     assert.equal(
       rowSummary(asking, "Checking the export on iPhone"),
-      "Which cleanup should I include? · Recorded working reason · The agent is working.",
+      "Which cleanup should I include?",
     );
+  });
+
+  it("cleans markdown and status prefixes and drops boilerplate for need and blocked nodes", () => {
+    const needMd = node("needs-you");
+
+    if (needMd.thread.work) {
+      needMd.thread.work.primary.reason.text =
+        "Needs you: Check [the guide](/Users/alex/guide.md) and `config`";
+    }
+
+    assert.equal(rowSummary(needMd, null), "Check the guide and config");
+
+    const blockedPrefix = node("blocked");
+
+    if (blockedPrefix.thread.work) {
+      blockedPrefix.thread.work.primary.reason.text = "Blocked: Waiting on release";
+    }
+
+    assert.equal(rowSummary(blockedPrefix, null), "Waiting on release");
+
+    const boilerplate = node("needs-you");
+
+    if (boilerplate.thread.work) {
+      boilerplate.thread.work.primary.reason.text = "Answer the pending question.";
+    }
+
+    assert.equal(rowSummary(boilerplate, "Turn finished"), null);
   });
 
   it("uses actionable canonical reasons before a stale card", () => {

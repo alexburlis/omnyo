@@ -5,6 +5,7 @@ import {
   type ChatState,
   type GroupThread,
 } from "./grouping.ts";
+import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 
 type FeedState = "failed" | "need" | "blk" | "run" | "wait";
 
@@ -121,6 +122,49 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
   if (node.state === "run" && !asking) return null;
   const title = node.thread.displayTitle.trim().toLocaleLowerCase();
 
+  const describe = (thread: GroupThread, detail: string) =>
+    thread.id === node.thread.id ? detail : `Sub-chat ${thread.displayTitle}: ${detail}`;
+
+  if (asking) {
+    const optionalQuestions = [
+      ...new Set(
+        node.family
+          .flatMap((thread) =>
+            (thread.work?.optionalInput ?? []).map((input) =>
+              cleanNeedsYouSubtitle(describe(thread, input.label), node.thread.displayTitle),
+            ),
+          )
+          .filter((item): item is string => item !== null),
+      ),
+    ];
+
+    if (optionalQuestions.length > 0) return optionalQuestions.join(" · ");
+
+    const requiredQuestions = [
+      ...new Set(
+        node.family
+          .flatMap((thread) =>
+            (thread.work?.requiredInput ?? []).map((input) =>
+              cleanNeedsYouSubtitle(describe(thread, input.label), node.thread.displayTitle),
+            ),
+          )
+          .filter((item): item is string => item !== null),
+      ),
+    ];
+
+    if (requiredQuestions.length > 0) return requiredQuestions.join(" · ");
+  }
+
+  if (asking || node.state === "need" || node.state === "blk") {
+    const source = familyWorkSource(node);
+    const text = source.work?.primary.reason.text ?? null;
+
+    return cleanNeedsYouSubtitle(
+      text === null ? null : describe(source, text),
+      node.thread.displayTitle,
+    );
+  }
+
   const meaningful = (value: string | null) => {
     const text = value?.trim();
 
@@ -138,8 +182,7 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
 
   const reason = meaningful(rowLine(node).reason);
 
-  if (asking || node.state === "need" || node.state === "failed" || node.state === "blk")
-    return reason;
+  if (node.state === "failed") return reason;
   const current = meaningful(subtitle);
 
   if (current !== null && !/^needs you:/iu.test(current)) return current;
