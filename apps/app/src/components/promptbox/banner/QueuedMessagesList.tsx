@@ -996,7 +996,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
             soleVisible && "border-b-transparent",
             entering && "omnyo-queue-row-enter",
             isDragging &&
-              "z-20 rounded-lg border border-border bg-background opacity-90 shadow-lift",
+              "z-20 rounded-xl border border-border bg-background opacity-90 shadow-lift",
           )}
         >
       <div className="flex items-center gap-1.5">
@@ -2119,8 +2119,8 @@ function QueuedMessagesSurface({
       className={cn(
         "relative z-10 flex min-h-0 flex-col overflow-hidden bg-surface-raised-solid shadow-lift",
         inlineEditor || !attachedToComposer
-          ? "mb-0 rounded-xl pb-4"
-          : "rounded-xl rounded-b-none border-b-0 pb-3",
+          ? "mb-0 rounded-2xl pb-4"
+          : "rounded-2xl rounded-b-none border-b-0 pb-3",
         "transition-[height,margin,border-radius,padding,opacity] ease-smooth motion-reduce:transition-none",
         showSummary && "pb-0",
         presence === "entered" && "omnyo-queue-card-enter",

@@ -69,7 +69,7 @@ export function ArchiveRow({
     <div
       role="group"
       aria-label={readyLabel}
-      className={`${className} flex min-h-12 min-w-0 items-center gap-3 rounded-xl bg-surface-recessed py-2 pr-2 pl-3.5`}
+      className={`${className} flex min-h-12 min-w-0 items-center gap-3 rounded-2xl bg-surface-recessed py-2 pr-2 pl-4`}
     >
       <Icon
         name="CircleCheck"

@@ -80,7 +80,7 @@ function BrowserRow({
   return (
     <SettingsRow data-testid={`browser-import-${source.id}`}>
       <div className="group -mx-2 flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-1.5">
-        <BrowserSourceIcon source={source} className="size-7 rounded-[7px]" />
+        <BrowserSourceIcon source={source} className="size-7 rounded-lg" />
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-0 truncate text-sm font-medium text-foreground">

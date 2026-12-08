@@ -134,7 +134,7 @@ function SentryAutoSolveSetup({
   }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3">
       <h2 className="m-0 text-sm font-semibold">Auto-Solve Configuration</h2>
       <p className="m-0 text-xs text-muted-foreground">
         Configure defaults below. You can still edit any prompt, condition, or setting in the visual
@@ -371,7 +371,7 @@ function GithubAutoSolveSetup({
   }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3">
       <h2 className="m-0 text-sm font-semibold">
         {template === "github-watcher"
           ? "GitHub Watcher Configuration"

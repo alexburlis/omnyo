@@ -114,7 +114,7 @@ export function McpElicitationStatus({
     <>
       {submission.state.status === "failed" ? (
         <p
-          className="flex items-start gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs leading-5 text-destructive-text"
+          className="flex items-start gap-2 rounded-xl border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs leading-5 text-destructive-text"
           role="alert"
         >
           <Icon

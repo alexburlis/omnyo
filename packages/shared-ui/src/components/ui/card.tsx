@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils";
 import { FOCUS_RING_CLASS } from "./focus-ring";
 import { CARD_LIFT_CLASS } from "./motion";
 
-const cardVariants = cva("rounded-xl text-card-foreground", {
+const cardVariants = cva("rounded-2xl text-card-foreground", {
   variants: {
     variant: {
       default: "border border-border bg-card shadow-card",

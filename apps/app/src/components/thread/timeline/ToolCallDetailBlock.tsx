@@ -130,12 +130,12 @@ export function ToolCallDetailBlock({
           isContainerContextMenuTarget(event.target, "button, a")
         }
       >
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <div className="border-b border-border-hairline bg-surface-recessed">
             <TimelineDetailHeader label="Input" copyText={inputJson}>
               {streaming ? <TimelineRunningIndicator /> : null}
             </TimelineDetailHeader>
-            <div className="px-3 pb-2 font-mono text-xs leading-relaxed text-foreground">
+            <div className="px-4 pb-2 font-mono text-xs leading-relaxed text-foreground">
               <CollapsibleHeader toolName={toolName} argEntries={argEntries} />
             </div>
           </div>
@@ -145,7 +145,7 @@ export function ToolCallDetailBlock({
               size="base"
               streaming={streaming}
               contentKey={output}
-              scrollClassName="px-3 pb-2 font-mono text-xs leading-relaxed text-muted-foreground"
+              scrollClassName="px-4 pb-2 font-mono text-xs leading-relaxed text-muted-foreground"
             >
               {outputLanguage === null ? (
                 <pre className="m-0 min-w-0 whitespace-pre">{output}</pre>
@@ -154,7 +154,7 @@ export function ToolCallDetailBlock({
               )}
             </TimelineDetailScroll>
           ) : (
-            <div className="px-3 pb-2 text-xs text-subtle-foreground">
+            <div className="px-4 pb-2 text-xs text-subtle-foreground">
               {streaming ? "Waiting for output…" : "No output"}
             </div>
           )}

@@ -14,7 +14,7 @@ interface MarkdownTableRows {
 }
 
 export const MARKDOWN_BLOCK_SURFACE_CLASS =
-  "group/block my-4 overflow-hidden rounded-xl bg-surface-recessed ring-1 ring-inset ring-border-seam";
+  "group/block my-4 overflow-hidden rounded-2xl bg-surface-recessed ring-1 ring-inset ring-border-seam";
 
 export const MARKDOWN_BLOCK_CONTROLS_CLASS =
   "flex items-center gap-0.5 opacity-0 transition-opacity duration-(--motion-duration-fast) group-focus-within/block:opacity-100 group-hover/block:opacity-100 motion-reduce:transition-none";

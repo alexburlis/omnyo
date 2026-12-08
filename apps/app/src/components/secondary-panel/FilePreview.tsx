@@ -1148,7 +1148,7 @@ function CsvFilePreview({ file, onSelectionAddToChat }: CsvFilePreviewProps) {
       <div className="flex min-h-0 flex-auto flex-col bg-surface-raised px-4 py-4">
         <div
           ref={scrollRef}
-          className="persistent-scrollbar min-h-0 overflow-auto overscroll-contain rounded-md border border-border bg-background"
+          className="persistent-scrollbar min-h-0 overflow-auto overscroll-contain rounded-xl border border-border bg-background"
         >
           <table
             className="min-w-full table-fixed border-separate border-spacing-0 font-mono text-xs leading-5"

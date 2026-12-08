@@ -194,7 +194,7 @@ export function ThreadTimelinePanelContent({
     return (
       <ConversationTimeline className="flex-1">
         {leadingContent}
-        <EmptyStatePanel className="mx-2 rounded-lg">
+        <EmptyStatePanel>
           This thread is no longer available.
         </EmptyStatePanel>
       </ConversationTimeline>

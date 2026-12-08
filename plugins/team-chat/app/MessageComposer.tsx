@@ -818,12 +818,12 @@ export const MessageComposer = memo(function MessageComposer({
           enqueueFiles(e.dataTransfer.files);
         }
       }}
-      className={`relative @container rounded-[20px] border bg-surface-elevated shadow-md transition-colors duration-(--motion-duration-fast) focus-within:border-ring/60 ${
+      className={`relative @container rounded-2xl border bg-surface-elevated shadow-md transition-colors duration-(--motion-duration-fast) focus-within:border-ring/60 ${
         draggingOver ? "border-foreground/50 bg-state-hover" : "border-border"
       }`}
     >
       {draggingOver ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[20px] border-2 border-dashed border-foreground/40 bg-surface-scrim text-xs font-medium text-foreground">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-foreground/40 bg-surface-scrim text-xs font-medium text-foreground">
           Drop files to attach
         </div>
       ) : null}

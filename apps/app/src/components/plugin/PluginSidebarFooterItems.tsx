@@ -260,7 +260,7 @@ function PluginSidebarFooterDisclosureSection({
       className={cn(
         "overflow-hidden",
         placement === "sidebar" &&
-          "rounded-lg border border-sidebar-border bg-sidebar-accent/50",
+          "rounded-xl border border-sidebar-border bg-sidebar-accent/50",
       )}
     >
       <div className="max-h-80 overflow-auto">

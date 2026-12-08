@@ -71,7 +71,7 @@ export function ThreadContextWindowCard({
   return (
     <div
       className={cn(
-        "@container/context-window w-56 rounded-md border bg-popover p-2 text-popover-foreground shadow-md max-md:pointer-coarse:px-4",
+        "@container/context-window w-56 rounded-xl border bg-popover p-2 text-popover-foreground shadow-md max-md:pointer-coarse:px-4",
         details &&
           "transition-[width] ease-(--motion-ease-smooth) motion-reduce:transition-none",
         details && detailsDurationClass,

@@ -1283,7 +1283,7 @@ function MarkdownTable({ children }: MarkdownTableProps) {
         tabIndex={0}
         className={cn(
           "w-max max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          "rounded-lg border border-border-hairline",
+          "rounded-2xl border border-border-hairline",
           contained && "max-h-[min(32rem,65dvh)] overflow-y-auto",
         )}
         style={{

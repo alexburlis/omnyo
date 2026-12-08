@@ -56,7 +56,7 @@ export function TimelineWorkingIndicator({
 
     return (
       <div
-        className="mt-2 rounded-lg bg-timeline-accent/10 px-2 py-1"
+        className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2"
         role={statusInComposer ? undefined : "status"}
         aria-live={statusInComposer ? undefined : "polite"}
       >
@@ -64,6 +64,7 @@ export function TimelineWorkingIndicator({
           expansionKey={reasoningId}
           expandable={hasDetails}
           autoExpanded={hasDetails}
+          horizontalPadding="flush"
           headerClassName={TIMELINE_INDICATOR_ROW_CLASS}
           title={title}
           titleContent={
@@ -86,7 +87,7 @@ export function TimelineWorkingIndicator({
     <div
       role="status"
       aria-live="polite"
-      className="mt-2 rounded-lg bg-timeline-accent/10 px-2 py-1"
+      className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2"
     >
       <TimelineWorkingStatus label={displayLabel} />
     </div>

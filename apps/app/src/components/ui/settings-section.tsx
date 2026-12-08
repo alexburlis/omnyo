@@ -50,7 +50,7 @@ export function SettingsSection({
       </div>
       <div
         className={cn(
-          "rounded-lg border border-border bg-card px-4 py-3.5",
+          "rounded-2xl border border-border bg-card px-4 py-3.5",
           bodyClassName,
         )}
       >

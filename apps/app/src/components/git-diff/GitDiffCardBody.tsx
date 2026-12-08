@@ -930,7 +930,7 @@ export function GitDiffCardBody({
 
   return (
     <div
-      className="overflow-hidden rounded-b-lg bg-background"
+      className="overflow-hidden rounded-b-2xl bg-background"
       style={
         defersOffscreenRendering
           ? GIT_DIFF_CARD_BODY_DEFERRED_STYLE

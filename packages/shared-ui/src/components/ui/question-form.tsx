@@ -474,7 +474,7 @@ function ShortcutKey({
     <kbd
       aria-hidden="true"
       className={cn(
-        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
+        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
         className,
       )}
     >
@@ -508,7 +508,7 @@ function OptionMark({
       className={cn(
         "mt-0.5 flex shrink-0 items-center justify-center border-[1.5px]",
         comfortable ? "size-[18px]" : "size-4",
-        multiSelect ? "rounded-[5px]" : "rounded-full",
+        multiSelect ? "rounded-sm" : "rounded-full",
         checked ? "border-primary text-primary" : "border-input",
       )}
     >
@@ -793,7 +793,7 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-[10px] border text-left disabled:cursor-default",
+        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-xl border text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         comfortable ? "gap-x-3 py-3 pl-3.5 pr-3" : "gap-x-2.5 py-2 pl-3 pr-2.5",
@@ -967,7 +967,7 @@ function QuestionNoteInput({
           controller.advance();
         }}
         className={cn(
-          "block w-full resize-none overflow-y-auto rounded-[10px] border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
+          "block w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
           FIELD_FOCUS_RING_CLASS,
           CONTROL_HOVER_TRANSITION,
           comfortable

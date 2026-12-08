@@ -340,7 +340,7 @@ export function AppSidebar({
             {addComputerDismissed ? null : (
               <div
                 data-testid="member-add-computer-card"
-                className="m-2 rounded-lg border border-border bg-card/70 p-3 text-xs text-muted-foreground"
+                className="m-2 rounded-xl border border-border bg-card/70 p-3 text-xs text-muted-foreground"
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-medium text-foreground">

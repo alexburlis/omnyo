@@ -234,14 +234,14 @@ export default function NeedsYouPage() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[836px] space-y-4 py-3">
+        <div className="mx-auto w-full max-w-[836px] space-y-4 px-4 py-3 max-md:px-3">
           {recent ? (
             <NotificationHistory
               focusedId={notificationFocus(location.state)}
             />
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label="Filter by space"
@@ -277,7 +277,7 @@ export default function NeedsYouPage() {
               {unavailable ? (
                 <div
                   role="status"
-                  className="flex items-center justify-between rounded-lg border border-hairline px-3 py-2 text-sm"
+                  className="flex items-center justify-between rounded-2xl border border-border-hairline px-4 py-2.5 text-sm"
                 >
                   Inbox unavailable
                   <Button
@@ -294,7 +294,7 @@ export default function NeedsYouPage() {
                 loading ? (
                   <p
                     role="status"
-                    className="px-3 text-sm text-muted-foreground"
+                    className="text-sm text-muted-foreground"
                   >
                     Loading inbox…
                   </p>
@@ -315,7 +315,7 @@ export default function NeedsYouPage() {
 
                 return (
                   <section key={id} aria-label={label}>
-                    <div className="flex items-center justify-between gap-2 px-3 pb-1">
+                    <div className="flex items-center justify-between gap-2 pb-1">
                       <h2 className="text-xs font-medium text-subtle-foreground">
                         {label}
                       </h2>
@@ -331,7 +331,7 @@ export default function NeedsYouPage() {
                         </Button>
                       ) : null}
                     </div>
-                    <ul className="divide-y divide-hairline rounded-xl border border-hairline">
+                    <ul className="divide-y divide-border-hairline overflow-hidden rounded-2xl border border-border-hairline">
                       {items.map((row) => (
                         <NeedsYouItemRow key={row.key} row={row} />
                       ))}

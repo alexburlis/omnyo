@@ -100,7 +100,7 @@ export function TimelineDetailHeader({
         asChild
         shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
       >
-        <div className="flex min-h-7 items-center gap-2 px-3 text-2xs font-medium text-muted-foreground">
+        <div className="flex min-h-7 items-center gap-2 px-4 text-2xs font-medium text-muted-foreground">
           <span>{label}</span>
           {children}
           <CopyButton

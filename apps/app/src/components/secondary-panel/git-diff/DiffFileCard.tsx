@@ -346,7 +346,7 @@ export const DiffFileCard = memo(function DiffFileCard({
   const isHeaderStuck = !isIntersecting;
 
   return (
-    <div className="overflow-clip rounded-lg border border-border bg-background">
+    <div className="overflow-clip rounded-2xl border border-border bg-background">
       <div ref={stickySentinelRef} className="h-0" />
       <div
         className={cn(

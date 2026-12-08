@@ -34,7 +34,7 @@ function RowContent({
 }) {
   return (
     <>
-      <span className="flex size-[29px] shrink-0 items-center justify-center rounded-[7px] bg-[color-mix(in_oklab,var(--ink)_8%,transparent)]">
+      <span className="flex size-[29px] shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_oklab,var(--ink)_8%,transparent)]">
         <Icon name={icon} className="size-[17px]" aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1">{label}</span>

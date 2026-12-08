@@ -42,7 +42,7 @@ import type { RailAttentionCounts } from "./railAttention";
 const SPACES = ["agents", "team", "work", "canvas"];
 
 const RAIL_SPACE_CHIP_CLASS = cn(
-  "relative flex h-7 w-9 items-center justify-center rounded-[9px]",
+  "relative flex h-7 w-9 items-center justify-center rounded-[10px]",
   "transition-[background-color,box-shadow] duration-(--motion-duration-fast) ease-(--motion-ease-standard)",
   "pointer-fine:group-active/space:bg-[image:linear-gradient(var(--state-active),var(--state-active))]",
 );

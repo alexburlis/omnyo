@@ -230,7 +230,7 @@ describe("MarkdownPreview", () => {
     ).toContain("tabular-nums");
     expect(columnAlignments(plain)).toEqual([false, false, false]);
     expect(chat?.parentElement?.className).toContain("border-border-hairline");
-    expect(plain?.parentElement?.className).toContain("rounded-lg");
+    expect(plain?.parentElement?.className).toContain("rounded-2xl");
   });
 
   it("sets a fully bold opening paragraph as the headline of an assistant chat message", () => {

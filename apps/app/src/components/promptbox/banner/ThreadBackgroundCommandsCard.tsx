@@ -295,7 +295,7 @@ function BackgroundCommandsCard({
               <div
                 className={activityRowClass(
                   "active",
-                  "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3 py-1.5 text-xs text-foreground",
+                  "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3.5 py-1.5 text-xs text-foreground",
                 )}
                 aria-label={backgroundActivityAriaLabel(primary)}
               >

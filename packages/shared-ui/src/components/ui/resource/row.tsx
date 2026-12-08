@@ -416,7 +416,7 @@ export function ResourceListPanel({
     <div
       data-resource-list-panel
       className={cn(
-        "overflow-hidden rounded-lg border border-border bg-card px-4 py-1",
+        "overflow-hidden rounded-2xl border border-border bg-card px-4 py-1",
         className,
       )}
     >

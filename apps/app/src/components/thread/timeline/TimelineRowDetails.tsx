@@ -110,7 +110,7 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
 
   if (loadError || !sources) {
     return (
-      <EmptyStatePanel className="rounded-lg">
+      <EmptyStatePanel>
         <div className="whitespace-pre-wrap break-words">
           {row.workKind === "image-generation" && row.error
             ? row.error
@@ -126,7 +126,7 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
       <button
         type="button"
         className={cn(
-          "block w-full max-w-80 cursor-zoom-in overflow-hidden rounded-lg border border-border bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:max-w-96",
+          "block w-full max-w-80 cursor-zoom-in overflow-hidden rounded-2xl border border-border bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:max-w-96",
           CONTROL_PRESS_TRANSITION,
           CONTROL_PRESS_FEEDBACK,
         )}
@@ -272,11 +272,11 @@ export function WorkRowBody({
             <TimelineDetailScroll
               size="base"
               contentKey={row.stderr}
-              className="rounded-md"
+              className="rounded-2xl"
             >
               <EventCodeBlock
                 tone="danger"
-                className="rounded-none border-0 px-2 py-1.5"
+                className="rounded-none border-0 px-4 py-2"
               >
                 {row.stderr}
               </EventCodeBlock>

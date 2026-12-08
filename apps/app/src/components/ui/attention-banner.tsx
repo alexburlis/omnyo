@@ -11,7 +11,7 @@ export function AttentionBanner({
   return (
     <section
       aria-label={title}
-      className="min-w-0 space-y-2 rounded-lg border border-warning-text/30 bg-warning-text/5 p-3 text-sm [overflow-wrap:anywhere]"
+      className="min-w-0 space-y-2 rounded-xl border border-warning-text/30 bg-warning-text/5 p-3 text-sm [overflow-wrap:anywhere]"
     >
       <h2 className="flex items-start gap-2 font-medium text-warning-text">
         <Icon

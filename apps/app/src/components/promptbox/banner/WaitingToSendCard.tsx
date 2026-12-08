@@ -94,7 +94,11 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
   }
 
   return (
-    <PromptStackCard ariaLabel="Messages waiting to send" attachedToComposer>
+    <PromptStackCard
+      ariaLabel="Messages waiting to send"
+      attachedToComposer
+      className="rounded-b-none border-b-0 pb-3"
+    >
       <div className="divide-y divide-border-hairline">
         {entries.map((entry) => {
           const paused = entry.state.kind === "paused";
@@ -104,7 +108,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
             <div
               key={entry.submissionId}
               data-waiting-to-send={entry.state.kind}
-              className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2"
+              className="flex min-h-10 min-w-0 items-center gap-2.5 px-4 py-2"
             >
               <span className="flex size-4 shrink-0 items-center justify-center self-start">
                 <Icon

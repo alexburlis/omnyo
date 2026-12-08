@@ -299,7 +299,7 @@ export function GitDiffCardHeader({
 }
 
 const GIT_DIFF_CARD_HEADER_WRAPPER_BASE_CLASS =
-  "rounded-lg bg-background py-1.5 pl-2 pr-3 text-xs font-medium text-foreground";
+  "rounded-2xl bg-background py-1.5 pl-3 pr-4 text-xs font-medium text-foreground";
 
 interface GitDiffCardHeaderWrapperClassArgs {
   stickyHeader: boolean;

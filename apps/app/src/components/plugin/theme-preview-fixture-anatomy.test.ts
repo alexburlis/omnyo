@@ -195,7 +195,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/views/home-orientation/home-stage.ts",
       mustContain: [
         'HOME_STAGE_WIDTH_CLASS = "max-w-stage"',
-        '"@container/home-composer rounded-[14px] border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)"',
+        '"@container/home-composer rounded-2xl border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)"',
         'HOME_STAGE_TOP_SPACER_CLASS = "min-h-8 shrink-0 grow-2 basis-0"',
         'HOME_STAGE_BOTTOM_AREA_CLASS = "flex grow-3 basis-0 flex-col"',
       ],
@@ -207,7 +207,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       mustContain: [
         "text-display font-semibold tracking-tight text-foreground",
         'HOME_STATUS_RESERVE_CLASS = "mt-3 min-h-22"',
-        "mt-3 overflow-hidden rounded-[12px] bg-(--material-raised) shadow-(--material-shadow-raised)",
+        "mt-3 overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised)",
       ],
       because:
         "Home sets the greeting at display size and renders its raised status panel below the stage.",
@@ -216,7 +216,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/new-chat-launcher/new-chat-launcher.ts",
       mustContain: [
         'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
-        '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-[14px]"',
+        '"border-0 bg-(--material-raised) shadow-(--material-shadow-raised) backdrop-blur-xl sm:rounded-2xl"',
       ],
       because:
         "The ⌘N launcher keeps its single raised 620px composer surface; Home no longer borrows it.",
@@ -303,7 +303,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     {
       file: "apps/app/src/components/ui/settings-section.tsx",
       mustContain: [
-        "rounded-lg border border-border bg-card px-4 py-3.5",
+        "rounded-2xl border border-border bg-card px-4 py-3.5",
         "flex flex-col gap-2.5",
         "text-xs leading-snug text-subtle-foreground",
       ],

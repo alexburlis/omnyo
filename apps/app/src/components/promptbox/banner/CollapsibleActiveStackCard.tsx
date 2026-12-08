@@ -24,7 +24,7 @@ const HEADER_GROUP_CLASS = activityRowClass(
 );
 
 const HEADER_BUTTON_CLASS =
-  "flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-none bg-transparent px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80";
+  "flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-none bg-transparent px-3.5 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80";
 
 interface CollapsibleActiveStackCardProps {
   cardAriaLabel: string;

@@ -69,7 +69,7 @@ export function RootComposeStartingChats({ projectId }: { projectId: string }) {
                 type="button"
                 onClick={() => navigateInPane({ projectId, threadId: chat.id })}
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-left text-sm hover:bg-state-hover",
+                  "flex w-full min-w-0 items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-left text-sm hover:bg-state-hover",
                   !mountedChatIds.has(chat.id) && "omnyo-queue-row-enter",
                 )}
               >

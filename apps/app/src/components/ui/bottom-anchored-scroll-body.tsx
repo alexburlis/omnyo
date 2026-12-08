@@ -1190,7 +1190,7 @@ export function BottomAnchoredScrollBody({
             <div
               data-page-content-column=""
               className={cn(
-                "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 pb-4 pt-2",
+                "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 max-md:px-3 pb-4 pt-2",
                 maxWidthClassName,
                 contentClassName,
               )}

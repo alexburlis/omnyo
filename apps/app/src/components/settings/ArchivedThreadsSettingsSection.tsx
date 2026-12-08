@@ -254,7 +254,7 @@ export function ArchivedThreadsSettingsSection() {
         <div
           role="status"
           aria-label="Loading archived threads"
-          className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
+          className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card"
         >
           {[0, 1, 2].map((index) => (
             <div key={index} className="space-y-2 px-4 py-3.5">
@@ -264,7 +264,7 @@ export function ArchivedThreadsSettingsSection() {
           ))}
         </div>
       ) : archivedThreads.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border">
+        <div className="rounded-2xl border border-dashed border-border">
           {search.trim().length > 0 ? (
             <EmptyStateBlock
               icon="Search"
@@ -319,7 +319,7 @@ export function ArchivedThreadsSettingsSection() {
                   {threads.length} {threads.length === 1 ? "thread" : "threads"}
                 </span>
               </div>
-              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                 {threads.map((thread) => (
                   <ThreadActionsContextMenu
                     key={thread.id}

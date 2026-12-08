@@ -199,7 +199,7 @@ export function StatusList({
       className={cn(
         "flex min-w-0 flex-col divide-y divide-border-seam [&>*]:min-w-0",
         variant === "card" &&
-          "overflow-hidden rounded-lg border border-border bg-card shadow-card",
+          "overflow-hidden rounded-2xl border border-border bg-card shadow-card",
         className,
       )}
     >

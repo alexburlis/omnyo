@@ -760,7 +760,7 @@ export function TeamSettingsPage() {
                   </div>
                 </div>
                 {effectiveTeamChatEnabled && justEnabledTeamChat ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-recessed px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface-recessed px-3 py-2 text-xs">
                     <span className="text-subtle-foreground">
                       Team Chat is ready. Migrating from Slack? Import active
                       channels and teammates now.

@@ -242,7 +242,7 @@ export function GitDiffLoadingSkeleton() {
           (_, index) => (
             <div
               key={`git-diff-skeleton-${index}`}
-              className="overflow-clip rounded-lg border border-border bg-background"
+              className="overflow-clip rounded-2xl border border-border bg-background"
             >
               <div className="flex h-8 items-center justify-between gap-2 py-1.5 pl-2 pr-3">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">

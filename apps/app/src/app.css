@@ -1217,7 +1217,7 @@
 
 .omnyo-working-tab-sheen {
   position: absolute;
-  inset-inline: 0.625rem;
+  inset-inline: 0.75rem;
   top: 0;
   height: 1px;
   overflow: hidden;
@@ -1323,7 +1323,7 @@
 ) {
   position: relative;
   z-index: 20;
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--material-raised);
   backdrop-filter: var(--material-raised-filter);
   box-shadow: var(--material-shadow-raised);
@@ -1333,7 +1333,7 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
-  border-radius: 20px 20px 0 0;
+  border-radius: 16px 16px 0 0;
   background: transparent;
 }
 

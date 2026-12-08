@@ -264,7 +264,7 @@ export function PendingInteractionShell({
           aria-label={label}
           data-testid={testId}
           data-expanded={isExpanded ? "" : undefined}
-          className="@container min-w-0 max-w-full rounded-lg border border-border bg-surface-recessed text-xs text-muted-foreground"
+          className="@container min-w-0 max-w-full rounded-2xl border border-border bg-surface-recessed text-xs text-muted-foreground"
         >
           <div className="flex min-h-10 min-w-0 items-center gap-1 pr-1.5">
             <button
@@ -275,7 +275,7 @@ export function PendingInteractionShell({
               aria-label={label}
               aria-describedby={errorMessage ? errorId : undefined}
               onClick={handleToggle}
-              className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-2xl pl-3.5 pr-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <AttentionDot hasError={Boolean(errorMessage)} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">

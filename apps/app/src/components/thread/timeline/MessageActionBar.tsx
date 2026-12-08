@@ -173,7 +173,7 @@ const STEP_ROW_BACKDROP_INSET_PX = 16;
 const STEP_ROW_BACKDROP_CLASS =
   "pl-4 [--message-action-backdrop:var(--background)] in-data-[surface-tone=sidebar]:[--message-action-backdrop:var(--sidebar)] group-hover/message:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] message-focus-visible:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] data-[menu-open]:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)]";
 
-export const PROSE_COLUMN_INSET_CLASS = "px-2";
+export const PROSE_COLUMN_INSET_CLASS = "";
 
 export function findMessageActionTooltipCollisionBoundary(
   node: HTMLElement | null,
@@ -298,7 +298,7 @@ export function MessageTimestamp({
                 dateTime={date.toISOString()}
                 className={cn(
                   MESSAGE_TIME_CLASS,
-                  alignment === "start" ? "pl-1" : "pr-1",
+                  alignment === "end" && "pr-1",
                 )}
                 data-message-time=""
               >
@@ -385,11 +385,17 @@ export function MessageActionBar({
     return <div aria-hidden className={MESSAGE_ACTION_SLOT_HEIGHT_CLASS} />;
   }
 
+  const timeLeads = alignment === "start" && !floatsOverStepWork;
+
   const rowClass = cn(
     ACTION_ROW_CLASS,
     alignment === "end"
       ? BUBBLE_ALIGN_OFFSET_CLASS
-      : cn("left-0", PROSE_ALIGN_INSET_CLASS),
+      : cn(
+          "left-0",
+          (!timeLeads || (!showTimestamp && !hasTimestampAccessory)) &&
+            PROSE_ALIGN_INSET_CLASS,
+        ),
     floatsOverStepWork && cn(STEP_ROW_ALIGN_CLASS, STEP_ROW_BACKDROP_CLASS),
   );
 
@@ -406,8 +412,6 @@ export function MessageActionBar({
       {timestampAccessory}
     </span>
   ) : null;
-
-  const timeLeads = alignment === "start" && !floatsOverStepWork;
 
   const slotClass = cn(
     "relative w-full",

@@ -439,7 +439,7 @@ export function RunOverviewScreen({
                 <AttentionContext item={item} />
                 {pendingDecisionError !== null ? (
                   <p
-                    className="m-0 px-3 py-2 rounded-[10px] border border-surface-destructive-border bg-surface-destructive text-destructive-text text-xs"
+                    className="m-0 px-3 py-2 rounded-xl border border-surface-destructive-border bg-surface-destructive text-destructive-text text-xs"
                     role="alert"
                   >
                     {pendingDecisionError}

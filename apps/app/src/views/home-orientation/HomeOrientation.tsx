@@ -50,7 +50,7 @@ const HOME_STATUS_HEADING_ID = "home-status-heading";
 const HOME_STATUS_RESERVE_CLASS = "mt-3 min-h-22";
 
 const HOME_STATUS_PANEL_CLASS =
-  "mt-3 overflow-hidden rounded-[12px] bg-(--material-raised) shadow-(--material-shadow-raised)";
+  "mt-3 overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised)";
 
 const HOME_STATUS_HOVER_CLASS = cn(
   INSET_FOCUS_RING_CLASS,

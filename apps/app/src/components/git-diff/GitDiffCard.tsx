@@ -77,7 +77,7 @@ export const GitDiffCard = memo(function GitDiffCard({
   return (
     <div
       className={cn(
-        "rounded-lg border border-border bg-background",
+        "rounded-2xl border border-border bg-background",
         cardClassName,
       )}
     >

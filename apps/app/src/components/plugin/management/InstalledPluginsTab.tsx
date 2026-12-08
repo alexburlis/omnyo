@@ -52,7 +52,7 @@ export function InstalledPluginsTab({
 
   if (visibleEntries.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-border">
+      <div className="rounded-2xl border border-dashed border-border">
         <EmptyStateBlock
           icon="Puzzle"
           title="No plugins installed yet"

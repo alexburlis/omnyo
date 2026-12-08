@@ -15,7 +15,7 @@ export function EventCodeBlock({
   return (
     <pre
       className={cn(
-        "whitespace-pre-wrap break-words rounded-md px-2 py-1.5 font-mono text-xs leading-tight",
+        "whitespace-pre-wrap break-words rounded-xl px-2 py-1.5 font-mono text-xs leading-tight",
         tone === "danger"
           ? "text-destructive-text"
           : "border border-border bg-surface-raised text-muted-foreground",

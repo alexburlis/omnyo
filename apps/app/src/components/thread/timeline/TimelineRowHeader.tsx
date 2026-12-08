@@ -181,7 +181,7 @@ export function timelineRowHorizontalPaddingClassName(
 ): string {
   switch (horizontalPadding) {
     case "default":
-      return "px-2";
+      return "px-0";
     case "flush":
       return "px-0";
   }

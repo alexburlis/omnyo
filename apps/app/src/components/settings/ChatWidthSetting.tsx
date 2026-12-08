@@ -61,7 +61,7 @@ function ChatWidthMockup({ width }: { width: ChatWidth }) {
     <div
       aria-hidden
       data-testid="chat-width-mockup"
-      className="relative flex h-28 w-full flex-col justify-end overflow-hidden rounded-lg border border-border bg-muted/30 px-2 pb-2 pt-3"
+      className="relative flex h-28 w-full flex-col justify-end overflow-hidden rounded-2xl border border-border bg-muted/30 px-2 pb-2 pt-3"
     >
       <span className="absolute right-2 top-1.5 text-[11px] font-medium tabular-nums text-subtle-foreground">
         {formatChatWidth(width)}

@@ -26,7 +26,7 @@ export function VersionOverview({ className }: { className?: string }) {
         .map((row) => `${row.label} ${row.value}`)
         .join(", ")}`}
       className={cn(
-        "block rounded-lg border border-border-hairline px-3 py-2.5 hover:bg-state-hover focus-visible:bg-state-active focus-visible:outline-none",
+        "block rounded-2xl border border-border-hairline px-3 py-2.5 hover:bg-state-hover focus-visible:bg-state-active focus-visible:outline-none",
         className,
       )}
     >

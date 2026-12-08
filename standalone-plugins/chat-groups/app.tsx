@@ -140,7 +140,7 @@ function ViewToggle() {
     <div
       role="group"
       aria-label="Chat view"
-      className="inline-flex items-center max-w-full gap-0.5 p-0.5 border border-border rounded-[7px]"
+      className="inline-flex items-center max-w-full gap-0.5 p-0.5 border border-border rounded-lg"
     >
       <button
         type="button"

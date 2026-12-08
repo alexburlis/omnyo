@@ -154,7 +154,7 @@ export function TerminalOutputBlock({
           isContainerContextMenuTarget(event.target, "button, a")
         }
       >
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
           {commandLine ? (
             <div className="border-b border-border-hairline bg-surface-recessed pb-2">
               <TimelineDetailHeader label="Command" copyText={cleanCommand}>
@@ -162,7 +162,7 @@ export function TerminalOutputBlock({
               </TimelineDetailHeader>
               <div
                 className={cn(
-                  "overflow-auto px-3 font-mono text-xs leading-relaxed",
+                  "overflow-auto px-4 font-mono text-xs leading-relaxed",
                   expandedCommand ? "max-h-[16lh]" : "max-h-[7lh]",
                 )}
               >
@@ -174,7 +174,7 @@ export function TerminalOutputBlock({
                   aria-expanded={expandedCommand}
                   onClick={() => setExpandedCommand(!expandedCommand)}
                   className={cn(
-                    "cursor-pointer px-3 py-1.5 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "cursor-pointer px-4 py-1.5 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     CONTROL_HOVER_TRANSITION,
                   )}
                 >
@@ -198,7 +198,7 @@ export function TerminalOutputBlock({
           {metadataLines.map((line, index) => (
             <div
               key={`${index}:${line}`}
-              className="px-3 pb-1 font-mono text-2xs text-muted-foreground"
+              className="px-4 pb-1 font-mono text-2xs text-muted-foreground"
             >
               {line}
             </div>
@@ -208,7 +208,7 @@ export function TerminalOutputBlock({
               size="base"
               streaming={streaming}
               contentKey={outputContentKey}
-              scrollClassName="px-3 pb-3 font-mono text-xs leading-relaxed text-muted-foreground"
+              scrollClassName="px-4 pb-3 font-mono text-xs leading-relaxed text-muted-foreground"
             >
               {outputLanguage === null ? (
                 <div
@@ -220,7 +220,7 @@ export function TerminalOutputBlock({
               )}
             </TimelineDetailScroll>
           ) : (
-            <div className="px-3 pb-3 text-xs text-subtle-foreground">
+            <div className="px-4 pb-3 text-xs text-subtle-foreground">
               {streaming ? "Waiting for output…" : "No output"}
             </div>
           )}
