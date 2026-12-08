@@ -1463,6 +1463,13 @@ export interface ExperimentalProjectSidebarItem {
   experimental_clickToToggle?: boolean;
   /** Start collapsed when no persisted expand/collapse state exists. */
   experimental_defaultCollapsed?: boolean;
+  /**
+   * Set by Omnyo, not the plugin, on the one item that matches the open page:
+   * the item linking to the current chat, else the deepest item whose `href`
+   * the current address starts with. Renderers highlight it and expand its
+   * parents.
+   */
+  experimental_selected?: boolean;
   /** Visual presentation hint for coworker rows in project and Inbox trees. */
   experimental_presentation?: "default" | "coworker";
   /** Secondary single-line subtitle shown beneath coworker or step rows. */
@@ -4461,6 +4468,17 @@ export interface ExperimentalAppPanel {
 }
 
 /**
+ * One step of a plugin page's path in the header Omnyo draws above it.
+ * `{ projectId }` shows that project's name and links to the project, so the
+ * path starts where the project sidebar does. `{ label, href }` links to an
+ * app path, as project sidebar item hrefs do; the last crumb names the page
+ * and is never a link.
+ */
+export type ExperimentalPageBreadcrumb =
+  | { projectId: string }
+  | { label: string; href?: string };
+
+/**
  * One user action a plugin adds to Omnyo's single undo history. `label` names the
  * action in the Undid/Redid toast, so phrase it as the action: "Move Revenue
  * chart". `undo` and `redo` reject to show Omnyo's error toast.
@@ -4756,6 +4774,17 @@ export interface PluginSdkApp {
   experimental_useAppNavigate(): experimental_AppNavigate;
   /** Select one of this plugin's eligible fixed tabs on the current surface. */
   experimental_useAppPanel(): ExperimentalAppPanel;
+  /**
+   * Show where this nav panel page sits, such as project › machine › run, in
+   * the header Omnyo draws above the panel, in place of the panel title. Call
+   * it from the `navPanel` component with the path of the page it renders;
+   * pass `null` to show the panel title. Omnyo clears it when the page unmounts.
+   *
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_usePageBreadcrumbs(
+    breadcrumbs: readonly ExperimentalPageBreadcrumb[] | null,
+  ): void;
   /** Omnyo's single undo history; re-renders when undo or redo availability changes. */
   experimental_useActionHistory(): ExperimentalActionHistory;
   /**

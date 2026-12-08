@@ -59,10 +59,42 @@ export function getWorkflowGraphPath(subPath = ""): string {
   });
 }
 
+/**
+ * A machine and its runs ("m/<id>/…") belong to a project, so they keep the
+ * State machines address: the project sidebar links there and the breadcrumbs
+ * name the project, machine and run. Only the machine catalog (list, new,
+ * attention) lives under Workflows › State machines.
+ */
+export function isMachineScopedSubPath(subPath: string | undefined): boolean {
+  return subPath === "m" || subPath?.startsWith("m/") === true;
+}
+
+/** Where `toPluginPanel("machines", { subPath })` lands while Workflows is installed. */
+export function getStateMachinesPanelPath(subPath = ""): string {
+  return isMachineScopedSubPath(subPath)
+    ? getPluginPanelRoutePath({ ...STATE_MACHINES_PANEL, subPath })
+    : getWorkflowGraphPath(subPath);
+}
+
+/** Sends a stale address to the one page that owns it, or null when it is already canonical. */
 export function getLegacyGraphRedirect(pathname: string): string | null {
   if (pathname === stateMachinesPath) return WORKFLOW_GRAPHS_PATH;
 
-  return pathname.startsWith(`${stateMachinesPath}/`)
-    ? `${WORKFLOW_GRAPHS_PATH}${pathname.slice(stateMachinesPath.length)}`
-    : null;
+  if (pathname.startsWith(`${stateMachinesPath}/`)) {
+    const subPath = pathname.slice(stateMachinesPath.length + 1);
+
+    return isMachineScopedSubPath(subPath)
+      ? null
+      : `${WORKFLOW_GRAPHS_PATH}/${subPath}`;
+  }
+
+  if (pathname.startsWith(`${WORKFLOW_GRAPHS_PATH}/`)) {
+    const subPath = pathname.slice(WORKFLOW_GRAPHS_PATH.length + 1);
+
+    return isMachineScopedSubPath(subPath)
+      ? `${stateMachinesPath}/${subPath}`
+      : null;
+  }
+
+  return null;
 }

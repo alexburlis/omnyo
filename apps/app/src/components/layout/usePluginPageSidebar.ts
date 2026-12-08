@@ -1,17 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { atom, useAtom } from "jotai";
 import { useSidebarContentPathname } from "@/components/sidebar/sidebarScope";
 import { matchPath } from "react-router-dom";
-import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import { PLUGIN_PANEL_ROUTE_PATH } from "@/lib/route-paths";
-
-/**
- * Plugin pages whose items sit in the app sidebar keep it open: a page opened
- * from its sidebar row must not hide the list that row is in.
- */
-const SIDEBAR_KEEPING_PANELS: ReadonlySet<string> = new Set([
-  "canvas/p",
-  "state-machines/machines",
-]);
 
 export interface PluginPageSidebarState {
   open: boolean;
@@ -19,104 +10,79 @@ export interface PluginPageSidebarState {
   instantTransition: boolean;
 }
 
+/**
+ * The plugin panel ("pluginId/panelPath") the owner put in Focus, which hides
+ * the sidebar for that panel only. Plugin pages otherwise keep the sidebar
+ * like every other page; Focus ends when the owner leaves the panel, presses
+ * Escape or shows the sidebar again.
+ */
+const pluginPageFocusAtom = atom<string | null>(null);
+
+export function pluginPanelFocusKey(pathname: string): string | null {
+  const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);
+
+  return panel
+    ? `${panel.params.pluginId ?? ""}/${panel.params.panelPath ?? ""}`
+    : null;
+}
+
+export interface PluginPageFocus {
+  /** The panel the sidebar shows content for can enter Focus. */
+  available: boolean;
+  focused: boolean;
+  setFocused: (focused: boolean) => void;
+}
+
+export function usePluginPageFocus(): PluginPageFocus {
+  const panelKey = pluginPanelFocusKey(useSidebarContentPathname());
+  const [focusedKey, setFocusedKey] = useAtom(pluginPageFocusAtom);
+  const focused = panelKey !== null && focusedKey === panelKey;
+
+  useEffect(() => {
+    if (focusedKey !== null && focusedKey !== panelKey) setFocusedKey(null);
+  }, [focusedKey, panelKey, setFocusedKey]);
+
+  const setFocused = useCallback(
+    (next: boolean) => setFocusedKey(next ? panelKey : null),
+    [panelKey, setFocusedKey],
+  );
+
+  return { available: panelKey !== null, focused, setFocused };
+}
+
 export function usePluginPageSidebarState(
   appOpen: boolean,
   setAppOpen: (open: boolean) => void,
 ): PluginPageSidebarState {
   const pathname = useSidebarContentPathname();
-  const navPanelChrome = usePluginNavPanelChrome();
+  const { focused, setFocused } = usePluginPageFocus();
 
-  const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);
-
-  const panelEntry = panel
-    ? navPanelChrome.find(
-        (candidate) =>
-          candidate.chrome.pluginId === panel.params.pluginId &&
-          candidate.chrome.path === panel.params.panelPath,
-      )
-    : undefined;
-
-  const hasCustomSidebar =
-    panelEntry?.panel?.experimental_sidebar !== undefined ||
-    panelEntry?.chrome.hasSidebar === true;
-
-  const keepsSidebar =
-    (panel !== null &&
-      SIDEBAR_KEEPING_PANELS.has(
-        `${panel.params.pluginId}/${panel.params.panelPath}`,
-      )) ||
-    hasCustomSidebar;
-
-  const pluginPagePath = panel && !keepsSidebar ? pathname : null;
-
-  const [sidebarState, setSidebarState] = useState<{
-    path: string | null;
+  const [transition, setTransition] = useState<{
     pathname: string;
     appOpen: boolean;
-    open: boolean;
+    focused: boolean;
     source: "route" | "user";
-  }>({
-    path: pluginPagePath,
-    pathname,
-    appOpen,
-    open: false,
-    source: "route",
-  });
+  }>({ pathname, appOpen, focused, source: "route" });
 
-  const routeChanged =
-    sidebarState.path !== pluginPagePath || sidebarState.pathname !== pathname;
+  const routeChanged = transition.pathname !== pathname;
 
   if (routeChanged) {
-    setSidebarState({
-      path: pluginPagePath,
-      pathname,
-      appOpen,
-      open: false,
-      source: "route",
-    });
-  } else if (pluginPagePath === null && sidebarState.appOpen !== appOpen) {
-    setSidebarState({
-      path: pluginPagePath,
-      pathname,
-      appOpen,
-      open: false,
-      source: "user",
-    });
+    setTransition({ pathname, appOpen, focused, source: "route" });
+  } else if (transition.appOpen !== appOpen || transition.focused !== focused) {
+    setTransition({ pathname, appOpen, focused, source: "user" });
   }
 
-  const open =
-    pluginPagePath === null ? appOpen : !routeChanged && sidebarState.open;
-
-  const instantTransition =
-    routeChanged ||
-    (!(pluginPagePath === null && sidebarState.appOpen !== appOpen) &&
-      sidebarState.source === "route");
+  const instantTransition = routeChanged || transition.source === "route";
 
   const setOpen = useCallback(
     (nextOpen: boolean) => {
-      if (pluginPagePath === null) {
-        setAppOpen(nextOpen);
-        setSidebarState({
-          path: pluginPagePath,
-          pathname,
-          appOpen: nextOpen,
-          open: false,
-          source: "user",
-        });
-      } else {
-        setSidebarState({
-          path: pluginPagePath,
-          pathname,
-          appOpen,
-          open: nextOpen,
-          source: "user",
-        });
-      }
+      if (focused) setFocused(false);
+      setAppOpen(nextOpen);
     },
-    [appOpen, pathname, pluginPagePath, setAppOpen],
+    [focused, setAppOpen, setFocused],
   );
 
-  return { open, setOpen, instantTransition };
+  return { open: appOpen && !focused, setOpen, instantTransition };
 }
 
 export function usePluginPageSidebar(

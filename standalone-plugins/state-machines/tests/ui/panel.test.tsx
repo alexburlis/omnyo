@@ -649,6 +649,24 @@ describe("machine hub", () => {
     });
   });
 
+  test("a run names its project, machine and run in the app header instead of a back arrow", async () => {
+    const f = fixture();
+    const { machine, instance } = await publish(f);
+    const slot = await mount(`m/${machine.machineId}/i/${instance.instanceId}`, f);
+
+    await slot.findByRole("group", { name: /graph, 3 states/ });
+
+    expect(slot.queryByRole("button", { name: /^Back to/ })).toBeNull();
+    expect(slot.inspection.experimental_pageBreadcrumbWrites.at(-1)).toEqual([
+      { projectId: machine.projectId },
+      {
+        label: expect.any(String),
+        href: `/plugins/test-plugin/machines/m/${machine.machineId}`,
+      },
+      { label: expect.stringMatching(/^Run /) },
+    ]);
+  });
+
   test("the graph tab shows the published version", async () => {
     const f = fixture();
     const { machine } = await publish(f);

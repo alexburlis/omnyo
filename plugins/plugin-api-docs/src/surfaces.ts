@@ -65,6 +65,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "ExperimentalFixedTabTargetContract",
           "experimental_useAppPanel",
           "ExperimentalAppPanel",
+          "experimental_usePageBreadcrumbs",
+          "ExperimentalPageBreadcrumb",
           "experimental_useActionHistory",
           "ExperimentalActionHistory",
           "ExperimentalActionHistoryEntry",

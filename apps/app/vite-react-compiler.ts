@@ -479,9 +479,16 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
     }
 
     if (inProcessRunner === null) {
-      const { transformWithReactCompiler } = await import(workerUrl.href);
+      // INVARIANT: the closed Vite config runner rejects import(); require loads natively.
+      const worker: {
+        transformWithReactCompiler: (
+          code: string,
+          id: string,
+        ) => CompilerOutcome | Promise<CompilerOutcome>;
+      } = appRequire(fileURLToPath(workerUrl));
+
       inProcessRunner = async (sourceCode: string, sourceId: string) =>
-        transformWithReactCompiler(sourceCode, sourceId);
+        worker.transformWithReactCompiler(sourceCode, sourceId);
     }
 
     return inProcessRunner(code, id);

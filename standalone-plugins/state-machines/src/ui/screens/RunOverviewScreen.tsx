@@ -27,7 +27,7 @@ import {
   type Tone,
   useNow,
 } from "../primitives.js";
-import { Page, useAnnounce, useGo } from "../shell.js";
+import { Page, useAnnounce, useGo, useMachineCrumbs } from "../shell.js";
 import { refreshSidebarStore } from "../sidebar/project-sidebar.js";
 
 type BriefActionState =
@@ -246,6 +246,7 @@ export function RunOverviewScreen({
   const [copyState, setCopyState] = useState<CopyState>({ phase: "idle" });
 
   const overview = overviewQuery.data;
+  const crumbs = useMachineCrumbs(machineId, [{ label: overview?.label ?? "Run" }]);
 
   const gates = useMemo(() => (overview ? computeGateChecklist(overview) : []), [overview]);
 
@@ -303,10 +304,7 @@ export function RunOverviewScreen({
 
   if (overview === undefined && overviewQuery.error === null) {
     return (
-      <Page
-        back={{ label: "Back to triage", route: { screen: "machine", machineId } }}
-        title="Loading run overview…"
-      >
+      <Page crumbs={crumbs} title="Loading run overview…">
         <Skeleton rows={4} height={92} />
       </Page>
     );
@@ -314,10 +312,7 @@ export function RunOverviewScreen({
 
   if (overview === undefined) {
     return (
-      <Page
-        back={{ label: "Back to triage", route: { screen: "machine", machineId } }}
-        title="Run overview"
-      >
+      <Page crumbs={crumbs} title="Run overview">
         {overviewQuery.error ? (
           <ErrorAlert error={overviewQuery.error} onRetry={overviewQuery.refetch} />
         ) : (
@@ -339,7 +334,8 @@ export function RunOverviewScreen({
 
   return (
     <Page
-      back={{ label: overview.machineName, route: { screen: "machine", machineId } }}
+      crumbs={crumbs}
+      keepTitle
       title={overview.title ?? overview.label}
       titleExtra={
         <div className="stm-brief-pills">

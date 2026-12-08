@@ -15,7 +15,7 @@ import {
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import type { SplitSide } from "@/lib/split-layout";
-import { usePaneContext } from "./PaneContext";
+import { useOptionalPaneContext } from "./PaneContext";
 import { resolvePaneArrangementLabel } from "./PaneMaximizeButton";
 
 const PANE_MOVE_SIDES: ReadonlyArray<{
@@ -35,7 +35,7 @@ export function PaneHeaderMenuItems({
   surface?: ActionMenuSurface;
   separatorBefore?: boolean;
 }) {
-  const pane = usePaneContext();
+  const pane = useOptionalPaneContext();
   const isDesktopApp = getOmnyoDesktopInfo()?.platform === "macos";
   const maximizeShortcut = useAppCommandShortcut("pane.maximize.toggle");
   const closeShortcut = useAppCommandShortcut("pane.close");
@@ -116,7 +116,7 @@ export function PaneHeaderContextMenu({
   extraItems?: ReactNode;
   children: ReactNode;
 }) {
-  const pane = usePaneContext();
+  const pane = useOptionalPaneContext();
 
   const hasActions =
     extraItems !== undefined ||

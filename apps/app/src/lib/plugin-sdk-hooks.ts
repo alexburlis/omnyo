@@ -93,7 +93,7 @@ import {
 } from "@/lib/route-paths";
 import { getPluginSlotSnapshot } from "@/lib/plugin-slots";
 import {
-  getWorkflowGraphPath,
+  getStateMachinesPanelPath,
   hasWorkflowsPanel,
   isStateMachinesPanel,
 } from "@/lib/workflow-panel-routes";
@@ -592,7 +592,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       const route =
         isStateMachinesPanel(panel) &&
         hasWorkflowsPanel(getPluginSlotSnapshot().navPanels)
-          ? getWorkflowGraphPath(options?.subPath)
+          ? getStateMachinesPanelPath(options?.subPath)
           : getPluginPanelRoutePath({ ...panel, subPath: options?.subPath });
 
       void navigate(route, options?.replace ? { replace: true } : undefined);

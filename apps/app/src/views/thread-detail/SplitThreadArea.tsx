@@ -88,6 +88,11 @@ import { RetainedPluginPanels } from "@/components/plugin/RetainedPluginPanels";
 import { LazyPluginPanelRightPanelHost } from "@/components/plugin/PluginPanelRightPanelHostSplit";
 import { PluginPanelView } from "@/views/PluginPanelView";
 import {
+  PluginPageBreadcrumbsContext,
+  type PluginPageBreadcrumbs,
+  useResolvedPluginPageBreadcrumbs,
+} from "@/lib/plugin-page-breadcrumbs";
+import {
   AppPageHeader,
   HEADER_ICON_BUTTON_CLASS,
   HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
@@ -1353,18 +1358,29 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
   );
 });
 
-function usePluginPanelAutomationBreadcrumbs(
+/**
+ * The plugin page's own path (project › machine › run) when it names one,
+ * else Workflows' section crumbs, else null for the panel title.
+ */
+function usePluginPanelBreadcrumbs(
   content: PaneContent,
   isFocused: boolean,
+  pageBreadcrumbs: PluginPageBreadcrumbs | null,
 ) {
   const resourceRouteLabel = useAtomValue(resourceRouteLabelAtom);
 
-  return content.kind === "plugin-panel"
-    ? resolveAutomationBreadcrumbs(
-        paneContentRoute(content),
-        isFocused ? resourceRouteLabel : null,
-      )
-    : null;
+  const resolvedPageBreadcrumbs =
+    useResolvedPluginPageBreadcrumbs(pageBreadcrumbs);
+
+  if (content.kind !== "plugin-panel") return null;
+
+  return (
+    resolvedPageBreadcrumbs ??
+    resolveAutomationBreadcrumbs(
+      paneContentRoute(content),
+      isFocused ? resourceRouteLabel : null,
+    )
+  );
 }
 
 function StandalonePaneContent({
@@ -1380,9 +1396,13 @@ function StandalonePaneContent({
 }) {
   const navPanelChrome = usePluginNavPanelChrome();
 
-  const automationBreadcrumbs = usePluginPanelAutomationBreadcrumbs(
+  const [pageBreadcrumbs, setPageBreadcrumbs] =
+    useState<PluginPageBreadcrumbs | null>(null);
+
+  const headerBreadcrumbs = usePluginPanelBreadcrumbs(
     content,
     true,
+    pageBreadcrumbs,
   );
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
@@ -1429,11 +1449,13 @@ function StandalonePaneContent({
   const panelChrome = panelEntry?.chrome;
 
   const body = (
-    <PluginPanelView
-      pluginId={content.pluginId}
-      panelPath={content.panelPath}
-      subPath={content.subPath}
-    />
+    <PluginPageBreadcrumbsContext.Provider value={setPageBreadcrumbs}>
+      <PluginPanelView
+        pluginId={content.pluginId}
+        panelPath={content.panelPath}
+        subPath={content.subPath}
+      />
+    </PluginPageBreadcrumbsContext.Provider>
   );
 
   const paneActions = onRequestClose ? (
@@ -1464,9 +1486,9 @@ function StandalonePaneContent({
         <div className="flex h-full min-h-0 flex-col">
           <PluginPanelPageHeader
             center={
-              automationBreadcrumbs ? (
+              headerBreadcrumbs ? (
                 <AppBreadcrumbs
-                  breadcrumbs={automationBreadcrumbs}
+                  breadcrumbs={headerBreadcrumbs}
                   usesDesktopChrome={shouldUseMacosDesktopChrome(desktopInfo)}
                 />
               ) : panelChrome ? (
@@ -1525,9 +1547,13 @@ function NonThreadPaneContent({
   const panel = panelEntry?.panel ?? undefined;
   const panelChrome = panelEntry?.chrome;
 
-  const automationBreadcrumbs = usePluginPanelAutomationBreadcrumbs(
+  const [pageBreadcrumbs, setPageBreadcrumbs] =
+    useState<PluginPageBreadcrumbs | null>(null);
+
+  const headerBreadcrumbs = usePluginPanelBreadcrumbs(
     content,
     isFocused,
+    pageBreadcrumbs,
   );
 
   const label =
@@ -1599,9 +1625,9 @@ function NonThreadPaneContent({
       {!isBoundedPane && content.kind === "plugin-panel" ? (
         <PluginPanelPageHeader
           center={
-            automationBreadcrumbs ? (
+            headerBreadcrumbs ? (
               <AppBreadcrumbs
-                breadcrumbs={automationBreadcrumbs}
+                breadcrumbs={headerBreadcrumbs}
                 usesDesktopChrome={usesDesktopChrome}
               />
             ) : panelChrome ? (
@@ -1643,9 +1669,9 @@ function NonThreadPaneContent({
                 )}
                 onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
               >
-                {automationBreadcrumbs ? (
+                {headerBreadcrumbs ? (
                   <AppBreadcrumbs
-                    breadcrumbs={automationBreadcrumbs}
+                    breadcrumbs={headerBreadcrumbs}
                     usesDesktopChrome={usesDesktopChrome}
                   />
                 ) : panelChrome ? (
@@ -1683,11 +1709,13 @@ function NonThreadPaneContent({
         ) : content.kind === "plugin-detail" ? (
           <LazyPluginDetailPaneView pluginId={content.pluginId} />
         ) : (
-          <PluginPanelView
-            pluginId={content.pluginId}
-            panelPath={content.panelPath}
-            subPath={content.subPath}
-          />
+          <PluginPageBreadcrumbsContext.Provider value={setPageBreadcrumbs}>
+            <PluginPanelView
+              pluginId={content.pluginId}
+              panelPath={content.panelPath}
+              subPath={content.subPath}
+            />
+          </PluginPageBreadcrumbsContext.Provider>
         )}
       </div>
     </div>

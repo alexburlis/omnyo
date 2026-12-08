@@ -36,6 +36,7 @@ import { ExperimentalFileLink } from "@/components/plugin/ExperimentalFileLink";
 import { usePluginId } from "@/components/plugin/plugin-context";
 import { useQuestionFormHost } from "@omnyo/shared-ui/question-form-host";
 import { definePluginApp } from "./plugin-app-definition";
+import { usePluginPageBreadcrumbs } from "./plugin-page-breadcrumbs";
 import {
   experimental_useAppContext,
   experimental_useVisibleAppContext,
@@ -105,6 +106,7 @@ export const pluginSdkAppImplementation = {
   usePluginResource,
   experimental_useProjectSidebarItems: useProjectSidebarItems,
   experimental_useInitialLoadPending: useThreadInitialLoadPending,
+  experimental_usePageBreadcrumbs: usePluginPageBreadcrumbs,
   definePluginApp,
   experimental_Icon: Icon,
   experimental_ProviderIcon: ProviderIcon,

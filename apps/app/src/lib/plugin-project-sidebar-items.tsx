@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type {
   ExperimentalProjectSidebarGroup,
@@ -11,6 +11,8 @@ import {
   type ExperimentalProjectSidebarItemsSlot,
 } from "./plugin-slots";
 import { useSidebarThreads } from "./plugin-sidebar-hooks";
+import { useSidebarContentPathname } from "@/components/sidebar/sidebarScope";
+import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 
 const callback = <T,>() => z.custom<T>((value) => typeof value === "function");
 
@@ -160,8 +162,117 @@ function subscribe(listener: () => void) {
   };
 }
 
+function hrefPathname(href: string): string {
+  return href.split(/[?#]/, 1)[0]!.replace(/\/+$/, "");
+}
+
+/**
+ * Marks the one item that stands for the open page: the item for the open
+ * chat, else the deepest item whose address the current one starts with.
+ * When several items tie, the one the others are nested under wins; unrelated
+ * items that share an address mark none of them, so the row above (the one
+ * they all belong to) stays the selected one.
+ */
+export function markSelectedProjectSidebarItem(
+  groups: readonly ExperimentalProjectSidebarGroup[],
+  pathname: string,
+): readonly ExperimentalProjectSidebarGroup[] {
+  const content = paneContentForPathname(pathname);
+  const threadId = content?.kind === "thread" ? content.threadId : null;
+  const current = hrefPathname(pathname);
+  const matches = new Map<number, ExperimentalProjectSidebarItem[]>();
+
+  const ancestorsOf = new Map<
+    ExperimentalProjectSidebarItem,
+    readonly ExperimentalProjectSidebarItem[]
+  >();
+
+  function visit(
+    items: readonly ExperimentalProjectSidebarItem[],
+    depth: number,
+    ancestors: readonly ExperimentalProjectSidebarItem[],
+  ) {
+    for (const item of items) {
+      const href = hrefPathname(item.href);
+
+      const score =
+        threadId !== null
+          ? item.threadId === threadId
+            ? depth
+            : null
+          : href.length > 0 &&
+              (current === href || current.startsWith(`${href}/`))
+            ? href.length
+            : null;
+
+      if (score !== null) {
+        matches.set(score, [...(matches.get(score) ?? []), item]);
+        ancestorsOf.set(item, ancestors);
+      }
+
+      if (item.children) visit(item.children, depth + 1, [...ancestors, item]);
+    }
+  }
+
+  for (const group of groups) visit(group.items, 0, []);
+
+  const selected =
+    [...matches.entries()]
+      .sort(([left], [right]) => right - left)
+      .map(
+        ([, items]) =>
+          items.find((candidate) =>
+            items.every(
+              (other) =>
+                other === candidate ||
+                ancestorsOf.get(other)?.includes(candidate) === true,
+            ),
+          ) ?? null,
+      )
+      .find((item) => item !== null) ?? null;
+
+  if (selected === null) return groups;
+
+  function mark(
+    items: readonly ExperimentalProjectSidebarItem[],
+  ): readonly ExperimentalProjectSidebarItem[] {
+    let changed = false;
+
+    const next = items.map((item) => {
+      if (item === selected) {
+        changed = true;
+
+        return { ...item, experimental_selected: true };
+      }
+
+      if (!item.children) return item;
+
+      const children = mark(item.children);
+
+      if (children === item.children) return item;
+      changed = true;
+
+      return { ...item, children: [...children] };
+    });
+
+    return changed ? next : items;
+  }
+
+  return groups.map((group) => {
+    const items = mark(group.items);
+
+    return items === group.items ? group : { ...group, items: [...items] };
+  });
+}
+
 export function useProjectSidebarItems() {
-  return useSyncExternalStore(subscribe, () => snapshot);
+  const groups = useSyncExternalStore(subscribe, () => snapshot);
+  const pathname = useSidebarContentPathname();
+
+  return useMemo(
+    () => markSelectedProjectSidebarItem(groups, pathname),
+    [groups, pathname],
+  );
 }
 
 function Collector({

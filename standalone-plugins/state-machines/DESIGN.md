@@ -114,12 +114,16 @@ contract or runtime change.
   view use only the area not covered by the docked inspector, and take in
   every visible line and label, since outer return lanes run beyond the
   states.
-- **Page shell.** One header row, ≥ 48px: back chevron, `h1` and its pill,
-  a quiet meta line under the title; section tabs centred; view switch
-  (shared `SegmentedControl`) and actions on the right. No breadcrumb, status
-  or sub-bar rows. The instance `h1` is the machine name, followed by the
-  lifecycle pill and "Waiting in **State**"; the run id moves to the meta
-  line. Non-canvas pages scroll a centred column; canvas pages are flush.
+- **Page shell.** Omnyo's header above the page names it with the same path
+  as the project sidebar (project › machine › run, through
+  `experimental_usePageBreadcrumbs`), so the page has no back chevron. One
+  header row, ≥ 48px: the pill and a quiet meta line (the `h1` is announced,
+  not shown, except the draft's rename title); section tabs centred; view
+  switch (shared `SegmentedControl`) and actions on the right. No status or
+  sub-bar rows. The instance pill reads "Waiting in **State**"; the run id
+  moves to the meta line. Machine and run pages open beside the sidebar at
+  their own address; only the catalog sits under Workflows › State machines.
+  Non-canvas pages scroll a centred column; canvas pages are flush.
 - **Overview.** Under the header, one strip: the description on one line and
   a "Runs" cluster of chips (live first, at most 4 ended runs, "+N earlier").
   Each chip reads `● State · Status · vN · time`, with middot separators. The

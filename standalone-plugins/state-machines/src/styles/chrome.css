@@ -135,33 +135,6 @@
   text-decoration-color: currentColor;
 }
 
-.stm-back {
-  display: inline-grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  transition:
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.stm-back:hover {
-  background: var(--state-hover);
-  color: var(--foreground);
-}
-
-.stm-back svg {
-  width: 16px;
-  height: 16px;
-}
-
 .stm-page-bar-tabs {
   flex: 0 0 auto;
   min-width: 0;
@@ -317,7 +290,6 @@
 }
 
 :is(
-  .stm-back,
   .stm-tab,
   .stm-icon-toggle,
   .stm-run-toggle,

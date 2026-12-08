@@ -209,6 +209,10 @@ export const experimental_useInitialLoadPending = runtimeFunction(
   "experimental_useInitialLoadPending",
 );
 
+export const experimental_usePageBreadcrumbs = runtimeFunction(
+  "experimental_usePageBreadcrumbs",
+);
+
 export const useRpc = runtimeFunction("useRpc");
 
 export const usePluginResource = runtimeFunction("usePluginResource");

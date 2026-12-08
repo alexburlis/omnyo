@@ -88,6 +88,9 @@ Read the installed SDK declarations for the exact current signatures.
   `pendingInteraction` form
 - `experimental_useAppNavigate` — navigation, including experimental thread-open prefetch
 - `experimental_useAppPanel`
+- `experimental_usePageBreadcrumbs(path)` — name where a `navPanel` page sits
+  (`{ projectId }`, then `{ label, href }` crumbs) in Omnyo's page header,
+  instead of drawing your own back button
 - `experimental_useActionHistory` — record user actions in Omnyo's single undo
   history; never bind Cmd+Z yourself
 - `experimental_useFixedTabTarget`

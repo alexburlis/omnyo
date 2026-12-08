@@ -583,3 +583,51 @@ it("infers Option C circles, row states without trailing duplicate indicators, a
   expect(screen.getByText("OMNYO-A · Old fix")).toBeTruthy();
   expect(screen.getByText("4h")).toBeTruthy();
 });
+
+it("highlights the open page's row and expands its parents to show it", async () => {
+  localStorage.setItem("omnyo.sidebar.projectItems.p1/0.machine", "collapsed");
+
+  await renderSlot(
+    {
+      component: () => (
+        <SidebarRenameProvider>
+          <ProjectSidebarItems projectId="p1" />
+        </SidebarRenameProvider>
+      ),
+    },
+    {},
+    {
+      projectSidebarItems: [
+        {
+          projectId: "p1",
+          items: [
+            {
+              id: "machine",
+              label: "GitHub events watcher",
+              icon: "Workflow",
+              href: "/plugins/state-machines/machines/m/watcher",
+              children: [
+                {
+                  id: "run",
+                  label: "Run 1",
+                  icon: "GitBranch",
+                  href: "/plugins/state-machines/machines/m/watcher/i/run_1",
+                  experimental_selected: true,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  );
+
+  const run = await screen.findByRole("link", { name: "Run 1" });
+
+  expect(run.getAttribute("aria-current")).toBe("page");
+  expect(
+    screen
+      .getByRole("link", { name: "GitHub events watcher" })
+      .getAttribute("aria-current"),
+  ).toBeNull();
+});

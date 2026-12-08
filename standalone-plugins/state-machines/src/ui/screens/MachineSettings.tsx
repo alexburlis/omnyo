@@ -1,11 +1,12 @@
 import { useDraft, useMachines } from "../data/hooks.js";
 import { ErrorAlert, Skeleton } from "../primitives.js";
-import { MachineTabs, Page, PublishedChip } from "../shell.js";
+import { MachineTabs, Page, PublishedChip, useMachineCrumbs } from "../shell.js";
 
 export function MachineSettings({ machineId }: { machineId: string }) {
   const draft = useDraft(machineId);
   const machines = useMachines(null);
   const machine = machines.data?.find((item) => item.machineId === machineId);
+  const crumbs = useMachineCrumbs(machineId);
   const document = draft.data?.document;
 
   const externalWrite = (document?.states ?? []).filter(
@@ -15,7 +16,7 @@ export function MachineSettings({ machineId }: { machineId: string }) {
 
   return (
     <Page
-      back={{ label: "All state machines", route: { screen: "list" } }}
+      crumbs={crumbs}
       title={machine?.name ?? "Settings"}
       titleExtra={
         machine === undefined ? undefined : (

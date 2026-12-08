@@ -24,6 +24,7 @@ import { ActiveWork, ContextCard } from "../run/ActiveWork.js";
 import { ControlError, PauseAfterStepNotice, RunControls } from "../run/RunControls.js";
 import { useControl } from "../run/useControl.js";
 import {
+  type Crumb,
   DetailsToggle,
   FloatingPanel,
   Page,
@@ -31,6 +32,7 @@ import {
   useAnnounce,
   useConnectionFrozen,
   useGo,
+  useMachineCrumbs,
   ViewSwitch,
 } from "../shell.js";
 import { LiveInspector } from "./LiveInspector.js";
@@ -49,16 +51,11 @@ export function InstanceScreen({
 }) {
   const instance = useInstance(instanceId);
 
-  const machineName = instance.data?.machineName ?? null;
-
-  const back = {
-    label: machineName === null ? "Back to the machine" : `Back to ${machineName}`,
-    route: { screen: "machine" as const, machineId },
-  };
+  const crumbs = useMachineCrumbs(machineId, [{ label: `Run ${shortId(instanceId)}` }]);
 
   if (instance.data === undefined && instance.error !== null)
     return (
-      <Page back={back} title={`Run ${shortId(instanceId)}`}>
+      <Page crumbs={crumbs} title={`Run ${shortId(instanceId)}`}>
         {instance.error.code === "NOT_FOUND" ? (
           <EmptyState title="This instance doesn't exist." />
         ) : (
@@ -69,7 +66,7 @@ export function InstanceScreen({
 
   if (instance.data === undefined)
     return (
-      <Page back={back} title={`Run ${shortId(instanceId)}`}>
+      <Page crumbs={crumbs} title={`Run ${shortId(instanceId)}`}>
         <Skeleton rows={1} height={24} />
         <Skeleton rows={1} height={360} />
       </Page>
@@ -80,6 +77,7 @@ export function InstanceScreen({
       instance={instance.data}
       view={view}
       selection={selection}
+      crumbs={crumbs}
       refreshError={instance.error}
       onRetry={instance.refetch}
     />
@@ -92,12 +90,14 @@ function InstanceLoaded({
   instance,
   view,
   selection,
+  crumbs,
   refreshError,
   onRetry,
 }: {
   instance: InstanceView;
   view: InstanceTab;
   selection: Selection;
+  crumbs: readonly Crumb[] | null;
   refreshError: ReturnType<typeof useInstance>["error"];
   onRetry(): void;
 }) {
@@ -296,10 +296,7 @@ function InstanceLoaded({
   return (
     <Page
       flush
-      back={{
-        label: `Back to ${instance.machineName}`,
-        route: { screen: "machine", machineId: instance.machineId },
-      }}
+      crumbs={crumbs}
       title={instance.machineName}
       titleExtra={
         <>

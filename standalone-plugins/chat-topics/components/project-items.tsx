@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import {
   experimental_copyToClipboard,
   experimental_Icon as Icon,
@@ -17,6 +17,12 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { useInlineTextEdit } from "./title-edit.tsx";
 import { RowAge } from "./row-rail.tsx";
+
+function containsSelected(items: readonly ExperimentalProjectSidebarItem[]): boolean {
+  return items.some(
+    (item) => item.experimental_selected === true || containsSelected(item.children ?? []),
+  );
+}
 
 function showsUnread(item: ExperimentalProjectSidebarItem): boolean {
   return item.unread === true || (item.children ?? []).some(showsUnread);
@@ -183,6 +189,13 @@ function ItemRow({
     ? partitioned.finishedChildren
     : (item.experimental_finishedChildren ?? []);
 
+  const selected = item.experimental_selected === true;
+  const revealsSelected = containsSelected(item.children ?? []);
+
+  useEffect(() => {
+    if (revealsSelected) setCollapsed(false);
+  }, [revealsSelected]);
+
   const expanded = coworker ? true : !collapsed;
   const unread = item.unread === true && (!expanded || !children.some(showsUnread));
   const menuItems = item.menuItems ?? [];
@@ -252,7 +265,7 @@ function ItemRow({
   const row = (
     <div
       className="ct-row"
-      data-active={item.threadId !== undefined && item.threadId === activeThreadId}
+      data-active={selected || (item.threadId !== undefined && item.threadId === activeThreadId)}
       data-coworker={coworker ? "true" : undefined}
       data-presence={presence}
       data-row-state={rowState}
@@ -264,6 +277,7 @@ function ItemRow({
         <a
           href={item.href}
           className="ct-row-link"
+          aria-current={selected ? "page" : undefined}
           data-unread={unread}
           data-coworker={coworker ? "true" : undefined}
           data-row-state={rowState}

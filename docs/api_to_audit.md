@@ -2380,6 +2380,37 @@ entry) and exposes the last writes as `experimental_viewState`.
 3. Decide whether snapshots should follow history entries across windows that
    share a history (they do not today).
 
+## Page breadcrumbs (`experimental_usePageBreadcrumbs`)
+
+**Experimental (2026-12-07, SDK 0.6.63).** One consumer, State Machines.
+
+**What it does.** A `navPanel` component names where its page sits, such as
+project › machine › run, and Omnyo shows that path in the page header it draws
+above the panel instead of the panel title. `{ projectId }` renders the
+project's sidebar name linking to the project; `{ label, href }` links to an
+app path, as project sidebar item hrefs do; the last crumb is the page and is
+never a link. Omnyo validates the path, keeps it per pane and clears it when
+the page unmounts. Outside a page header (docked panels) the hook does nothing.
+
+**Public surface.** `ExperimentalPageBreadcrumb` and
+`experimental_usePageBreadcrumbs`. The frontend testing runtime records each
+distinct path in the `experimental_pageBreadcrumbWrites` inspection list.
+
+**Audit before stabilizing.**
+
+1. A second consumer, ideally one whose path does not start at a project.
+2. Whether Workflows' own section crumbs should move onto this hook.
+
+## Project sidebar item selection (`experimental_selected`)
+
+**Experimental (2026-12-07).** Omnyo sets `experimental_selected` on the one
+project sidebar item that stands for the open page: the item for the open
+chat, else the deepest item whose `href` the current address starts with.
+When items tie, the one the others are nested under is selected; unrelated
+items that share an address select none of them, so their parent stays
+selected. Renderers highlight the row, set `aria-current="page"` and expand
+its parents. Plugins cannot set it.
+
 ## Fixed-tab targets (`experimental_target`, `experimental_useAppPanel`, and `experimental_useFixedTabTarget`)
 
 **Kept experimental (2026-08-22).** `PluginNavPanelRegistration.fixedTabs` itself is stable (two shipped plugins plus the demo; host persistence tested). The target trio has one example consumer, and items 7–9 below (validator errors, target survival rules, a cross-thread surface) are unanswered.

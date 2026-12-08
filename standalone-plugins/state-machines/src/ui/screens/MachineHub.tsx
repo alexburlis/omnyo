@@ -6,8 +6,6 @@ import { StartInstanceDialog } from "../instance/StartInstanceDialog.js";
 import { Button, EmptyState, ErrorAlert, Skeleton } from "../primitives.js";
 import { type MachineTab, MachineTabs, Page, PublishedChip, useGo } from "../shell.js";
 
-const BACK = { label: "All state machines", route: { screen: "list" as const } };
-
 /**
  * The shared frame of a machine's Activity and Graph tabs: the header, the
  * section tabs and the one primary action (start a run, or edit an
@@ -31,7 +29,7 @@ export function MachineHub({
 
   if (machines.data !== undefined && machine === undefined)
     return (
-      <Page back={BACK} title="Machine">
+      <Page title="Machine">
         <EmptyState
           title="This machine doesn't exist or was removed."
           actions={<Button onClick={() => go({ screen: "list" })}>Back to State machines</Button>}
@@ -41,7 +39,7 @@ export function MachineHub({
 
   if (machine === undefined)
     return (
-      <Page back={BACK} title="Machine">
+      <Page title="Machine">
         {machines.error === null ? (
           <Skeleton rows={3} height={44} />
         ) : (
@@ -56,7 +54,7 @@ export function MachineHub({
   return (
     <Page
       flush={flush}
-      back={BACK}
+      crumbs={[{ projectId: machine.projectId }, { label: machine.name }]}
       title={machine.name}
       titleExtra={<PublishedChip versionNumber={machine.latestVersionNumber} />}
       meta={

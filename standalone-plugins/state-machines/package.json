@@ -52,7 +52,7 @@
   },
   "engines": {
     "omnyo": ">=0.46.24",
-    "omnyoPluginSdk": ">=0.6.52"
+    "omnyoPluginSdk": ">=0.6.63"
   },
   "omnyo": {
     "name": "State Machines",

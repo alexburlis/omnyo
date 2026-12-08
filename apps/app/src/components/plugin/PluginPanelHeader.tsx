@@ -11,6 +11,7 @@ import { PluginContext } from "./plugin-context";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import { PluginPageFocusButton } from "@/components/layout/PluginPageFocusButton";
 
 class HeaderContentBoundary extends Component<
   { pluginId: string; children: ReactNode },
@@ -149,6 +150,13 @@ export function PluginPanelPageHeader({
   paneId?: string;
   subPath: string;
 }) {
+  const pageActions = (
+    <>
+      <PluginPageFocusButton />
+      {paneActions}
+    </>
+  );
+
   return (
     <AppPageHeader
       center={
@@ -168,13 +176,13 @@ export function PluginPanelPageHeader({
       }
       actions={
         panel === undefined ? (
-          paneActions
+          pageActions
         ) : (
           <PluginPanelHeaderActions
             panel={panel}
             paneId={paneId}
             subPath={subPath}
-            paneActions={paneActions}
+            paneActions={pageActions}
           />
         )
       }

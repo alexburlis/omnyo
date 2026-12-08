@@ -1,6 +1,9 @@
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
+  experimental_usePageBreadcrumbs,
+  experimental_usePluginId,
+  type ExperimentalPageBreadcrumb,
   useRealtimeConnectionState,
 } from "@omnyo/plugin-sdk/app";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
@@ -15,6 +18,7 @@ import {
 } from "react";
 
 import type { Lifecycle, Phase } from "./data/contract.js";
+import { useMachines } from "./data/hooks.js";
 import { useQueryStore } from "./data/query.js";
 import { Chip, formatClock, type RunTone } from "./primitives.js";
 import { formatRoute, PANEL_PATH, type Route } from "./routes.js";
@@ -193,18 +197,56 @@ export function DetailsToggle({
 
 export { FloatingPanel } from "./panel.js";
 
-export interface BackLink {
-  label: string;
-  route: Route;
+/** One step of a page's path: its project, or a labelled page of this plugin. */
+export type Crumb = { projectId: string } | { label: string; route?: Route };
+
+/**
+ * The project › machine › … path of a machine's page, matching the project
+ * sidebar; the machine links to its Activity when `tail` names a deeper page.
+ * Null until the machine loads.
+ */
+export function useMachineCrumbs(
+  machineId: string,
+  tail: readonly Crumb[] = [],
+): readonly Crumb[] | null {
+  const machine = useMachines(null).data?.find((item) => item.machineId === machineId);
+
+  if (machine === undefined) return null;
+
+  return [
+    { projectId: machine.projectId },
+    tail.length === 0
+      ? { label: machine.name }
+      : { label: machine.name, route: { screen: "machine", machineId } },
+    ...tail,
+  ];
+}
+
+function usePageCrumbs(crumbs: readonly Crumb[] | null): void {
+  const panelHref = `/plugins/${encodeURIComponent(experimental_usePluginId())}/${PANEL_PATH}`;
+
+  experimental_usePageBreadcrumbs(
+    crumbs?.map((crumb): ExperimentalPageBreadcrumb => {
+      if ("projectId" in crumb) return crumb;
+
+      if (crumb.route === undefined) return { label: crumb.label };
+
+      const subPath = formatRoute(crumb.route);
+
+      return { label: crumb.label, href: subPath === "" ? panelHref : `${panelHref}/${subPath}` };
+    }) ?? null,
+  );
 }
 
 /**
- * One slim header row: back chevron, title with its status and a quiet meta
- * line, then section tabs, then view controls and actions. Flush pages fill
- * the body with a canvas; the others scroll a centred column under the header.
+ * One slim header row: status and a quiet meta line, then section tabs, then
+ * view controls and actions. Omnyo's header above it names the page with
+ * `crumbs` (project › machine › run), so the title is only announced. Flush
+ * pages fill the body with a canvas; the others scroll a centred column.
  */
 export function Page({
-  back,
+  crumbs = null,
+  keepTitle = false,
   title,
   titleExtra,
   meta,
@@ -216,7 +258,9 @@ export function Page({
   flush = false,
   width = "default",
 }: {
-  back?: BackLink;
+  crumbs?: readonly Crumb[] | null;
+  /** Keep an interactive title (such as rename) visible beside the crumbs. */
+  keepTitle?: boolean;
   title: ReactNode;
   titleExtra?: ReactNode;
   meta?: ReactNode;
@@ -228,7 +272,7 @@ export function Page({
   flush?: boolean;
   width?: "default" | "narrow";
 }) {
-  const go = useGo();
+  usePageCrumbs(crumbs);
 
   return (
     <section
@@ -237,20 +281,14 @@ export function Page({
     >
       <header className="stm-page-bar">
         <div className="stm-page-bar-lead">
-          {back === undefined ? null : (
-            <button
-              type="button"
-              className="stm-back"
-              aria-label={back.label}
-              title={back.label}
-              onClick={() => go(back.route)}
-            >
-              <Icon name="ChevronLeft" fallback="ArrowLeft" aria-hidden />
-            </button>
-          )}
           <div className="stm-page-heading">
             <div className="stm-page-title-row">
-              <h1 id="stm-page-title" className="stm-page-title">
+              <h1
+                id="stm-page-title"
+                className={
+                  crumbs === null || keepTitle ? "stm-page-title" : "stm-page-title sr-only"
+                }
+              >
                 {title}
               </h1>
               {titleExtra}

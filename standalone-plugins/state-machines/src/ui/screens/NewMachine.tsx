@@ -820,11 +820,7 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
   };
 
   return (
-    <Page
-      back={{ label: "All state machines", route: { screen: "list" } }}
-      title="New machine"
-      width="narrow"
-    >
+    <Page title="New machine" width="narrow">
       <form className="flex flex-col gap-4 max-w-[600px]" onSubmit={(event) => void submit(event)}>
         <fieldset className="stm-choice-cards">
           <legend className="text-xs font-medium text-muted-foreground p-0">Start from</legend>

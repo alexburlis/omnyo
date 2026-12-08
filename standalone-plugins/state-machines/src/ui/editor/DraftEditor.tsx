@@ -37,6 +37,7 @@ import {
   Page,
   useAnnounce,
   useGo,
+  useMachineCrumbs,
   ViewSwitch,
 } from "../shell.js";
 import { ContextEditor } from "./ContextEditor.js";
@@ -54,7 +55,7 @@ export function DraftEditorScreen({
 
   if (draft.error !== null && draft.data === undefined)
     return (
-      <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Draft">
+      <Page title="Draft">
         {draft.error.code === "NOT_FOUND" ? (
           <EmptyState title="This machine doesn't exist or was removed." />
         ) : (
@@ -65,7 +66,7 @@ export function DraftEditorScreen({
 
   if (draft.data === undefined)
     return (
-      <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Draft">
+      <Page title="Draft">
         <Skeleton rows={6} height={48} />
       </Page>
     );
@@ -96,6 +97,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
   const machines = useMachines(null);
   const machine = machines.data?.find((item) => item.machineId === initial.machineId);
   const projectId = machine?.projectId ?? null;
+  const crumbs = useMachineCrumbs(initial.machineId);
   const environments = useEnvironments(projectId);
   const draft = editor.state.draft;
   const [view, setView] = useState<"graph" | "outline">(compact ? "outline" : "graph");
@@ -258,7 +260,8 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
   return (
     <Page
       flush
-      back={{ label: "All state machines", route: { screen: "list" } }}
+      crumbs={crumbs}
+      keepTitle
       title={
         renameName === null ? (
           <button

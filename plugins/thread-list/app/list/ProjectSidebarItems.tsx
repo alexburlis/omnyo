@@ -1,5 +1,6 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
+import { SIDEBAR_ROW_SELECTED_STATE_CLASS } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
 import {
   experimental_copyToClipboard,
@@ -265,6 +266,16 @@ function partitionCoworkerChildren(item: ExperimentalProjectSidebarItem): {
   return { activeChildren, finishedChildren: mergedFinished };
 }
 
+function containsSelected(
+  items: readonly ExperimentalProjectSidebarItem[],
+): boolean {
+  return items.some(
+    (item) =>
+      item.experimental_selected === true ||
+      containsSelected(item.children ?? []),
+  );
+}
+
 function ItemRow({
   item,
   owner,
@@ -342,6 +353,12 @@ function ItemRow({
 
   const expanded = coworker ? true : !collapsed;
   const canReorder = onReorder !== undefined;
+  const selected = item.experimental_selected === true;
+  const revealsSelected = containsSelected(item.children ?? []);
+
+  useEffect(() => {
+    if (revealsSelected) setCollapsed(false);
+  }, [revealsSelected]);
 
   const hasMenuActions = Boolean(
     item.onRename || item.menuItems?.length || canReorder,
@@ -420,8 +437,9 @@ function ItemRow({
             data-row-state={rowState}
             data-depth={depth}
             className={cn(
-              "group flex items-center gap-1.5 rounded-md px-2 hover:bg-accent",
+              "group flex items-center gap-1.5 rounded-md px-2",
               coworker ? "min-h-9 py-1" : "min-h-8",
+              selected ? SIDEBAR_ROW_SELECTED_STATE_CLASS : "hover:bg-accent",
             )}
             style={{ paddingLeft: `${8 + depth * 12}px` }}
             draggable={canReorder || item.threadId !== undefined}
@@ -542,6 +560,7 @@ function ItemRow({
                 className="min-w-0 flex-1 truncate text-sm"
                 tabIndex={-1}
                 href={item.href}
+                aria-current={selected ? "page" : undefined}
                 onClick={(event) => {
                   if (
                     !coworker &&
