@@ -2,7 +2,8 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
   installNativeShellForTest,
@@ -10,6 +11,15 @@ import {
 } from "@/test/native-shell-test-utils";
 import { SETTINGS_NAV_SECTIONS } from "./settings-sections";
 import { SettingsSidebarContent } from "./SettingsSidebar";
+
+vi.mock("@/hooks/useVersionSummary", () => ({
+  useVersionSummary: () => ({
+    health: { kind: "blocked", message: "Publish a fresh runtime." },
+    headline: "Updates blocked",
+    detail: "Publish a fresh runtime.",
+    rows: [{ label: "Server", value: "1.0.286 · f7c21e8" }],
+  }),
+}));
 
 const configurablePlugin = {
   icon: null,
@@ -20,18 +30,20 @@ const configurablePlugin = {
 function renderSidebar(activePluginId: string | null = null) {
   return render(
     <MemoryRouter>
-      <SidebarProvider>
-        <SettingsSidebarContent
-          isResizing={false}
-          navigation={{
-            activePluginId,
-            activeSection: activePluginId === null ? "general" : null,
-            pluginEntries: [configurablePlugin],
-            sections: SETTINGS_NAV_SECTIONS,
-          }}
-          onResizeMouseDown={() => {}}
-        />
-      </SidebarProvider>
+      <TooltipProvider>
+        <SidebarProvider>
+          <SettingsSidebarContent
+            isResizing={false}
+            navigation={{
+              activePluginId,
+              activeSection: activePluginId === null ? "general" : null,
+              pluginEntries: [configurablePlugin],
+              sections: SETTINGS_NAV_SECTIONS,
+            }}
+            onResizeMouseDown={() => {}}
+          />
+        </SidebarProvider>
+      </TooltipProvider>
     </MemoryRouter>,
   );
 }
@@ -47,6 +59,19 @@ describe("SettingsSidebarContent phone settings", () => {
     expect(
       screen.getByTestId("settings-account-header").getAttribute("href"),
     ).toBe("/settings/team");
+  });
+  it("shows the version and update status above the sections", () => {
+    renderSidebar();
+
+    const overview = screen.getByTestId("settings-version-overview");
+    const general = screen.getByRole("link", { name: "General" });
+
+    expect(overview.textContent).toContain("Updates blocked");
+    expect(overview.textContent).toContain("Publish a fresh runtime.");
+    expect(
+      overview.compareDocumentPosition(general) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
   it("leads with the phone's servers and settings inside the mobile shell", () => {
     const shell = installNativeShellForTest();

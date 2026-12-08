@@ -116,6 +116,7 @@ import { ServerMoveOverlay } from "./components/machines/ServerMoveOverlay";
 import { OnboardingGate } from "./components/onboarding/OnboardingGate";
 import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
 import { DesktopUpdatePromptHost } from "./components/app-update/DesktopUpdatePromptHost";
+import { DesktopVersionMenuHost } from "./components/app-update/DesktopVersionMenuHost";
 import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
 import { defineSplit } from "./lib/define-split";
@@ -752,6 +753,7 @@ export function App() {
                     <ProviderCliInstallLogDialogHost />
                     <TerminalCloseConfirmHost />
                     <DesktopUpdatePromptHost />
+                    <DesktopVersionMenuHost />
                     <LocalAuthUnlockOverlay />
                     <OwnerOnlyGlobalHosts />
                   </AppFileExternalNavigationHost>

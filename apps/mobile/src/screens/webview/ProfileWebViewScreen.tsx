@@ -71,6 +71,8 @@ const APP_VERSION =
 
 const ANDROID_VERSION_CODE = Number(nativeBuildVersion);
 
+const APP_BUILD = nativeBuildVersion?.trim() || null;
+
 const IDLE_SESSION = { status: "idle" } as const;
 
 const APP_ROOT_PATH = "/";
@@ -394,6 +396,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     return {
       bridgeVersion: MOBILE_BRIDGE_VERSION,
       appVersion: APP_VERSION,
+      ...(APP_BUILD === null ? {} : { appBuild: APP_BUILD }),
       ...(Platform.OS === "android" &&
       Number.isSafeInteger(ANDROID_VERSION_CODE) &&
       ANDROID_VERSION_CODE > 0

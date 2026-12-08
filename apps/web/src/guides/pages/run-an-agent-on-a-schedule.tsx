@@ -278,7 +278,7 @@ export const guide: Guide = {
       ),
     },
     {
-      question: "I get a new thread every morning",
+      question: "I get a new chat every morning",
       answer: (
         <p>
           That's the default. Ask your agent to post every run to one thread,

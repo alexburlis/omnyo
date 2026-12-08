@@ -1,6 +1,7 @@
 import { appCommandIdSchema } from "@omnyo/domain";
 import {
   OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+  OMNYO_DESKTOP_SET_VERSION_SUMMARY_CHANNEL,
   OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
@@ -618,6 +619,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   },
   reloadWindow: sendChannel(OMNYO_DESKTOP_RELOAD_WINDOW_CHANNEL),
   setMenuState: sendChannel(OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL),
+  setVersionSummary: sendChannel(OMNYO_DESKTOP_SET_VERSION_SUMMARY_CHANNEL),
   async showContextMenu(request) {
     const chosen: unknown = await ipcRenderer.invoke(
       OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
