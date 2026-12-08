@@ -39,7 +39,7 @@ const statusLabels: Record<ServerState, string> = {
 
 const statusTones: Record<ServerState, StatusTone> = {
   online: "active",
-  stopped: "neutral",
+  stopped: "error",
   starting: "pending",
   conflict: "warning",
   error: "error",
@@ -138,6 +138,34 @@ function ServerStatusText({ view }: { view: ServerView }) {
   );
 }
 
+function ServerMetaRow({
+  row,
+  view,
+  history,
+}: {
+  row: DevServerRow;
+  view: ServerView;
+  history: string | null;
+}) {
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
+      {view.state === "stopped" ? null : (
+        <>
+          <ServerStatusText view={view} />
+          <span>·</span>
+        </>
+      )}
+      <span>{row.preview.hostName}</span>
+      {history === null ? null : (
+        <>
+          <span>·</span>
+          <span>{history}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ServerChip({
   row,
   view,
@@ -160,7 +188,12 @@ function ServerChip({
     (state === "online" || state === "stopped" || state === "error") && serverError === null;
 
   const hasInlineRestart = canRestart;
-  const title = `${endpoint} · ${statusLabels[state]} on ${row.preview.hostName}`;
+
+  const title =
+    state === "stopped"
+      ? `${endpoint} on ${row.preview.hostName}`
+      : `${endpoint} · ${statusLabels[state]} on ${row.preview.hostName}`;
+
   const history = serverHistory(row, recent);
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
   const note = guidance.error ?? guidance.hint;
@@ -185,7 +218,9 @@ function ServerChip({
         <StatusDot tone={statusTones[state]} />
       )}
       <span className="min-w-0 truncate tabular-nums">{short}</span>
-      {state === "online" ? null : <span className="shrink-0">{statusLabels[state]}</span>}
+      {state === "online" || state === "stopped" ? null : (
+        <span className="shrink-0">{statusLabels[state]}</span>
+      )}
     </button>
   );
 
@@ -208,17 +243,7 @@ function ServerChip({
                 {endpoint}
               </span>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
-              <ServerStatusText view={view} />
-              <span>·</span>
-              <span>{row.preview.hostName}</span>
-              {history === null ? null : (
-                <>
-                  <span>·</span>
-                  <span>{history}</span>
-                </>
-              )}
-            </div>
+            <ServerMetaRow row={row} view={view} history={history} />
             {note !== null ? (
               <p
                 className={`mt-1 text-[11px] ${
@@ -349,17 +374,7 @@ function ServerListRow({
         <div className="truncate text-xs font-medium text-foreground" title={row.preview.url}>
           {endpoint}
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
-          <ServerStatusText view={view} />
-          <span>·</span>
-          <span>{row.preview.hostName}</span>
-          {history === null ? null : (
-            <>
-              <span>·</span>
-              <span>{history}</span>
-            </>
-          )}
-        </div>
+        <ServerMetaRow row={row} view={view} history={history} />
         {note !== null ? (
           <p
             className={`mt-0.5 text-[11px] ${
@@ -998,6 +1013,7 @@ function DevServerChips({ threadId }: { threadId: string }) {
   if (views.length === 0 && error === null) return null;
 
   const running = views.filter(({ view }) => view.state === "online").length;
+  const hasRed = views.some(({ view }) => view.state === "stopped" || view.state === "error");
 
   return (
     <section aria-label="Dev servers" className="flex min-w-0 items-center">
@@ -1014,7 +1030,15 @@ function DevServerChips({ threadId }: { threadId: string }) {
               }
             >
               <StatusDot
-                tone={error !== null ? "warning" : running === views.length ? "active" : "neutral"}
+                tone={
+                  error !== null
+                    ? "warning"
+                    : running === views.length
+                      ? "active"
+                      : running === 0 && hasRed
+                        ? "error"
+                        : "neutral"
+                }
               />
               <span className="min-w-0 truncate">
                 {error !== null ? "Dev servers" : `${views.length} servers`}
@@ -1125,6 +1149,9 @@ function ServerHeader({ threadId }: { threadId: string }) {
   const running = current ? rows.filter((row) => row.status.state === "online").length : 0;
   const starting = current && rows.some((row) => row.status.state === "starting");
 
+  const hasRed =
+    current && rows.some((row) => row.status.state === "stopped" || row.status.state === "error");
+
   const label = current
     ? `Dev servers, ${running} running, ${rows.length} total`
     : "Dev servers, status unknown";
@@ -1141,7 +1168,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
           <Icon name="Server" className="size-4" aria-hidden="true" />
           <span
             aria-hidden="true"
-            className={`size-1.5 rounded-full ${running > 0 ? "bg-success" : starting ? "bg-warning" : "bg-muted-foreground"}`}
+            className={`size-1.5 rounded-full ${running > 0 ? "bg-success" : starting ? "bg-warning" : hasRed ? "bg-destructive" : "bg-muted-foreground"}`}
           />
           <span aria-hidden="true">{current ? rows.length : "?"}</span>
         </button>

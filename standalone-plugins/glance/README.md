@@ -321,9 +321,11 @@ On desktop, the composer toolbar keeps this chat's active managed previews and o
 recent stopped server pinned inline next to the submit button with explicit `localhost:<port>`
 addresses. A running server renders as an inline chip with a direct arrow link (`Open`), an
 inline restart button (`Restart`), and a details trigger opening a small anchored popover with
-status metadata, **Open**, **Restart**, and **Copy URL**; stopped and failed servers show their
-state and inline restart button directly on the chip with the same compact anchored popover, while
-other non-running states (`Port in use`, `Computer offline`, `Status unknown`) show their state
+status metadata, **Open**, **Restart**, and **Copy URL**; stopped servers show a red status dot
+and inline restart button without a visible "Stopped" label (both on the chip and in the
+compact anchored popover/list), failed servers show their state and inline restart button on
+the chip with the same compact anchored popover, while other non-running states (`Port in use`,
+`Computer offline`, `Status unknown`) show their state
 and open the anchored popover without a full-width composer panel. More than two servers or a
 refresh error share one compact chip that opens an anchored list popover. On mobile, a server button in the chat
 header shows the count and status; tap it to open the same compact controls in Omnyo's drawer.

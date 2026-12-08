@@ -258,7 +258,9 @@ describe("Dev server shelf", () => {
       name: "localhost:4310/saved?fixture=1#ready, Stopped. Server details",
     });
 
-    expect(stopped.textContent).toBe("localhost:4310Stopped");
+    expect(stopped.textContent).toBe("localhost:4310");
+    expect(stopped.querySelector(".bg-destructive")).not.toBeNull();
+    expect(screen.queryByText("Stopped")).toBeNull();
     expect(screen.getAllByRole("link")).toHaveLength(1);
 
     const stoppedRestart = screen.getByRole("button", {
@@ -284,7 +286,12 @@ describe("Dev server shelf", () => {
       name: "Dev server localhost:4310/saved?fixture=1#ready",
     });
 
+    expect(popover.querySelector(".bg-destructive")).not.toBeNull();
+    expect(within(popover).queryByText("Stopped")).toBeNull();
     expect(within(popover).getByText("Not seen running yet")).toBeTruthy();
+    expect(
+      within(popover).getByRole("button", { name: "Restart localhost:4310/saved?fixture=1#ready" }),
+    ).toBeTruthy();
     expect(within(popover).getByRole("button", { name: "Copy URL" })).toBeTruthy();
     expect(within(popover).queryByRole("link")).toBeNull();
     expect(screen.queryByText(/Previews this chat started/u)).toBeNull();
@@ -338,7 +345,8 @@ describe("Dev server shelf", () => {
 
     const list = await screen.findByRole("list", { name: "Dev servers" });
     expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
-    expect(within(list).getByText("Stopped")).toBeTruthy();
+    expect(within(list).queryByText("Stopped")).toBeNull();
+    expect(list.querySelector(".bg-destructive")).not.toBeNull();
     expect(within(list).getByText(/Last seen running /u)).toBeTruthy();
     expect(within(list).getAllByText("Running")).toHaveLength(2);
 
@@ -371,7 +379,7 @@ describe("Dev server shelf", () => {
     });
 
     expect(screen.getByText("Not seen running yet")).toBeTruthy();
-    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(screen.queryByText("Stopped")).toBeNull();
     fireEvent.click(button);
     fireEvent.click(button);
     expect(button.hasAttribute("disabled")).toBe(true);
