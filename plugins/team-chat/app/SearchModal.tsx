@@ -269,7 +269,7 @@ export const SearchModal = memo(function SearchModal({
               }}
               placeholder="Search channels and direct messages…"
               aria-label="Search query"
-              className={`rounded-lg border-transparent bg-surface-recessed pl-8 pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
+              className={`rounded-lg border-transparent bg-surface-recessed pl-8 pr-8 pointer-coarse:pl-8 pointer-coarse:pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
               autoFocus
             />
             {query.length > 0 ? (

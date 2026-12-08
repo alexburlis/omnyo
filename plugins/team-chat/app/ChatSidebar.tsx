@@ -822,14 +822,14 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         <Icon
           name="Search"
           aria-hidden="true"
-          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
+          className="pointer-events-none absolute left-2 pointer-coarse:left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
         />
         <Input
           value={filterQuery}
           onChange={(e) => setFilterQuery(e.target.value)}
           placeholder="Find a conversation…"
           aria-label="Find a conversation"
-          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
+          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 pointer-coarse:pl-8 pointer-coarse:pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
         />
         {filterQuery.length > 0 ? (
           <button

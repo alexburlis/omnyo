@@ -32,7 +32,7 @@ export function ChatWidthSetting() {
       />
       <ChatWidthMockup width={width} />
       <div className="flex items-center gap-3">
-        <span className="w-14 shrink-0 text-xs tabular-nums text-subtle-foreground">
+        <span className="min-w-12 shrink-0 whitespace-nowrap text-xs tabular-nums text-subtle-foreground">
           {formatChatWidth(CHAT_WIDTH_MIN_PX)}
         </span>
         <Slider
@@ -45,7 +45,7 @@ export function ChatWidthSetting() {
             if (next !== undefined) setWidth(clampChatWidth(next));
           }}
         />
-        <span className="w-14 shrink-0 text-right text-xs tabular-nums text-subtle-foreground">
+        <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-subtle-foreground">
           {formatChatWidth(CHAT_WIDTH_MAX_PX)}
         </span>
       </div>

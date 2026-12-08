@@ -2920,6 +2920,7 @@ function ThreadDetailViewInternal(
           includeResponsiveActions,
           isCompactViewport,
           requestRename,
+          requestShare,
           onCloseAutoFocus,
         }) => (
           <ThreadActionsMenu
@@ -2972,6 +2973,7 @@ function ThreadDetailViewInternal(
               lineageSource: parentThreadSection,
               lineageDestinations: continuationDestinations,
               navigate,
+              requestShare,
               responsiveItems: includeResponsiveActions
                 ? responsiveWorkspaceActions
                 : [],

@@ -102,6 +102,7 @@ vi.mock("@/lib/shell", () => ({
   buildShellUrl: () => "https://omnyo.example.test/projects",
   clearWebsiteData: vi.fn(async () => {}),
   decideShellNavigation: () => "load",
+  isRedundantLoadingOpen: () => false,
   joinInjectedScripts: (scripts: readonly (string | null)[]) =>
     scripts.join("\n"),
   resolveShellLoadPath: () => "/projects",

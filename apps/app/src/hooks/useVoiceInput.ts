@@ -17,6 +17,7 @@ import { useMicrophoneSignal } from "./useMicrophoneSignal";
 import { useAudioInputDevices } from "./useAudioInputDevices";
 import { appToast } from "@/components/ui/app-toast";
 import { downloadBlob } from "@/lib/download-blob";
+import { createRandomUuid } from "@/lib/random-uuid";
 import type { VoiceDiagnostic } from "@omnyo/server-contract";
 import {
   initializeVoiceDiagnostics,
@@ -133,7 +134,7 @@ function createVoiceTrace() {
   const started = Date.now();
 
   const report: VoiceDiagnostic = {
-    recordingId: crypto.randomUUID(),
+    recordingId: createRandomUuid(),
     attempt: 1,
     occurredAt: started,
     ...voiceClientIdentity(),

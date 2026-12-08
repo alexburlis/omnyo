@@ -103,7 +103,7 @@ export function HomeGreeting({ layout }: { layout: HomeGreetingLayout }) {
   }
 
   return (
-    <div data-testid="home-greeting" className="mb-3 text-center">
+    <div data-testid="home-greeting" className="mb-5 text-center">
       <h1
         className={cn(
           "text-xl font-semibold tracking-tight text-foreground",

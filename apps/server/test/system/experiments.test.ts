@@ -19,6 +19,7 @@ describe("experiments settings", () => {
       const response = await harness.app.request("/api/v1/system/config");
       expect(response.status).toBe(200);
       const body = systemConfigResponseSchema.parse(await readJson(response));
+      expect(body.nativeTabPages).toBe(false);
       expect(body.experiments).toEqual({
         serverMove: false,
         performanceDiagnostics: false,

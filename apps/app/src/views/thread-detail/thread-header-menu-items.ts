@@ -62,6 +62,7 @@ export function buildThreadHeaderMenuItems({
   lineageSource,
   lineageDestinations,
   navigate,
+  requestShare,
   responsiveItems,
 }: {
   threadId: string;
@@ -71,6 +72,7 @@ export function buildThreadHeaderMenuItems({
   lineageSource: ThreadPromptParentThreadSection | null;
   lineageDestinations: readonly ThreadHeaderLineageDestination[];
   navigate: (href: string) => void;
+  requestShare?: () => void;
   responsiveItems: readonly PluginThreadActionsInlineItem[];
 }): PluginThreadActionsInlineItem[] {
   const items: PluginThreadActionsInlineItem[] = [];
@@ -169,6 +171,18 @@ export function buildThreadHeaderMenuItems({
   });
 
   if (isCompactViewport) {
+    if (requestShare !== undefined) {
+      items.push({
+        key: "thread/share",
+        group: THREAD_HEADER_ACTIONS_GROUP,
+        action: {
+          icon: "Share",
+          label: "Share chat…",
+          run: requestShare,
+        },
+      });
+    }
+
     items.push(
       ...buildLineageMenuItems(lineageSource, lineageDestinations, navigate),
     );

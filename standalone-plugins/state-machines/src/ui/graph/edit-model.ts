@@ -1,5 +1,6 @@
 import { DEFAULT_AGENT_PERMISSION_MODE } from "../../definition/draft.js";
 import type { DraftState, DraftTransition, EditorDraft, StateKind } from "../data/contract.js";
+import { createRandomUuid } from "../random-uuid.js";
 import { autoPosition, type Point, snap } from "./geometry.js";
 
 export interface EditOperation {
@@ -149,7 +150,7 @@ export function uniqueStateId(draft: EditorDraft, base: string): string {
 }
 
 export function newTransitionId(): string {
-  return `tr_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  return `tr_${createRandomUuid().replaceAll("-", "").slice(0, 16)}`;
 }
 
 const KIND_TITLES: Record<StateKind, string> = {

@@ -24,6 +24,7 @@ import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { createRandomUuid } from "../lib/random-uuid";
 
 type ServerState = DevServerRow["status"]["state"];
 
@@ -886,7 +887,7 @@ function useDevServers(threadId: string) {
 
   const restart = async (previewId: string, force = false) => {
     if (pendingRef.current.has(previewId)) return;
-    const requestId = crypto.randomUUID();
+    const requestId = createRandomUuid();
     pendingRef.current.set(previewId, requestId);
     stopPoll();
     dispatch({ type: "RESTART_STARTED", previewId, requestId });

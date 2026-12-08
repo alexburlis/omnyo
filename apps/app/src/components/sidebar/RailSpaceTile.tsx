@@ -49,7 +49,7 @@ const RAIL_SPACE_CHIP_CLASS = cn(
 
 const RAIL_SPACE_CHIP_ACTIVE_CLASS = cn(
   "bg-state-active shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_10%,transparent),inset_0_1px_0_var(--material-highlight)]",
-  "before:absolute before:top-1/2 before:-left-2.5 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-foreground",
+  "before:absolute before:top-1/2 before:-left-2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-foreground",
 );
 
 const PATHS: Record<string, string> = {

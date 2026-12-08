@@ -232,4 +232,19 @@ describe("buildThreadHeaderMenuItems", () => {
       desktopItems.some((item) => item.group === THREAD_HEADER_CHANGES_GROUP),
     ).toBe(false);
   });
+
+  it("includes Share chat only on compact viewports when requestShare is supplied", async () => {
+    const requestShare = vi.fn();
+    const compactItems = build({ isCompactViewport: true, requestShare });
+    const shareItem = compactItems.find((item) => item.key === "thread/share");
+
+    expect(shareItem?.action.label).toBe("Share chat…");
+    await shareItem?.action.run({ requestRename: vi.fn() });
+    expect(requestShare).toHaveBeenCalledOnce();
+
+    const desktopItems = build({ isCompactViewport: false, requestShare });
+    expect(
+      desktopItems.some((item) => item.key === "thread/share"),
+    ).toBe(false);
+  });
 });

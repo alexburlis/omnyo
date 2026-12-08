@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sanitizeErrorMessage } from "../describe-error";
 import { MOBILE_APP_SURFACE_HEADER } from "../sdk/app-surface";
 import { isLoopbackHost } from "./direct-url";
 
@@ -36,10 +37,10 @@ function describeError(error: unknown): string {
       return "Timed out";
     }
 
-    return error.message;
+    return sanitizeErrorMessage(error.message);
   }
 
-  return String(error);
+  return sanitizeErrorMessage(String(error));
 }
 
 async function getJson(

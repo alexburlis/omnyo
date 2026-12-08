@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionState } from "../session/session-scheduler";
 import {
+  isRedundantLoadingOpen,
   resolveShellLoadPath,
   resolveShellOpen,
   resolveShellScreenState,
@@ -397,6 +398,46 @@ describe("resolveShellOpen", () => {
         pageNavigates: true,
       }),
     ).toBe("load");
+  });
+});
+
+describe("isRedundantLoadingOpen", () => {
+  it("skips a redundant reload when the same path is already loading", () => {
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "loading" },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(true);
+  });
+
+  it("does not skip when the requested path differs or the load is not in flight", () => {
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "loading" },
+        requestedPath: "/threads/thr_123",
+        currentPath: "/",
+      }),
+    ).toBe(false);
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "failed", detail: "offline", code: -1009 },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(false);
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: true,
+        load: { kind: "loading" },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(false);
   });
 });
 

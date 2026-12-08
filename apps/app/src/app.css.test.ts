@@ -148,8 +148,8 @@ describe("app.css desktop scrollbars, iOS safe bottom, and mobile tray cleanup",
   });
 
   it("tightens the iOS effective safe-bottom floor and hides the legacy mobile git tray", () => {
-    expect(css).toContain("--omnyo-ios-bottom-trim: 22px;");
-    expect(css).toMatch(/max\(\s*12px,/);
+    expect(css).toContain("--omnyo-ios-bottom-trim: 16px;");
+    expect(css).toMatch(/max\(\s*16px,/);
     expect(css).toContain("[data-git-changes-tray]");
   });
 });

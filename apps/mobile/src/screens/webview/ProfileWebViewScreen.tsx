@@ -41,6 +41,7 @@ import {
   buildShellUrl,
   clearWebsiteData,
   decideShellNavigation,
+  isRedundantLoadingOpen,
   joinInjectedScripts,
   resolveShellLoadPath,
   resolveShellOpen,
@@ -249,6 +250,15 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
       if (appPath === null) return;
 
+      const targetScope = `${target.id}#${target.serverUrl}`;
+
+      const currentTargetPath = resolveShellLoadPath({
+        scope: targetScope,
+        openPath,
+        visitedPath: visited,
+        rootPath,
+      });
+
       const action = resolveShellOpen({
         switchingProfile,
         load,
@@ -262,7 +272,18 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         return;
       }
 
-      setOpenPath({ scope: `${target.id}#${target.serverUrl}`, path: appPath });
+      if (
+        isRedundantLoadingOpen({
+          switchingProfile,
+          load,
+          requestedPath: appPath,
+          currentPath: currentTargetPath,
+        })
+      ) {
+        return;
+      }
+
+      setOpenPath({ scope: targetScope, path: appPath });
 
       if (switchingProfile) return;
       setLoad({ kind: "loading" });

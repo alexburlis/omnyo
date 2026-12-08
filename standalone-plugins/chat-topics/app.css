@@ -1273,8 +1273,8 @@
   border-radius: 4.5px;
 }
 .ctf-row-project[data-mark] > .ctf-row-project-icon {
-  -webkit-mask-image: radial-gradient(circle at 15px 15px, transparent 5px, #000 5.5px);
-  mask-image: radial-gradient(circle at 15px 15px, transparent 5px, #000 5.5px);
+  -webkit-mask-image: radial-gradient(circle at 15.5px 15.5px, transparent 4px, #000 4.5px);
+  mask-image: radial-gradient(circle at 15.5px 15.5px, transparent 4px, #000 4.5px);
 }
 .ctf-row-mark {
   position: absolute;
@@ -1293,8 +1293,8 @@
 }
 .ctf-row-project:is([data-mark="run"], [data-mark="stop"], [data-mark="done"], [data-mark="ready"])
   > .ctf-row-project-icon {
-  -webkit-mask-image: radial-gradient(circle at 15px 15px, transparent 6px, #000 6.5px);
-  mask-image: radial-gradient(circle at 15px 15px, transparent 6px, #000 6.5px);
+  -webkit-mask-image: radial-gradient(circle at 15.5px 15.5px, transparent 4.8px, #000 5.3px);
+  mask-image: radial-gradient(circle at 15.5px 15.5px, transparent 4.8px, #000 5.3px);
 }
 .ctf-row-mark[data-dot="stop"] {
   display: grid;
@@ -1369,8 +1369,8 @@
   line-height: 18px;
   letter-spacing: -0.005em;
   white-space: nowrap;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
 }
 .ctf-row[data-state="run"]:not([data-active="true"]) > .ctf-row-surface > .ctf-row-main {
   opacity: 0.7;

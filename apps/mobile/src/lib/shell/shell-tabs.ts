@@ -65,11 +65,11 @@ export function shellTab(id: ShellTabId): ShellTab {
   return tab;
 }
 
-export function usesNativeShellTabs(device: {
+export function usesNativeShellTabs(_device: {
   os: string;
   isPad: boolean;
 }): boolean {
-  return device.os === "ios" && !device.isPad;
+  return false;
 }
 
 export function buildNativeTabBarScript(tabId: ShellTabId): string {

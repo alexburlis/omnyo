@@ -523,7 +523,7 @@ function SearchField({
         placeholder={WORK_COPY.search}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
-        className="text-ellipsis pl-7 pr-2 text-xs [&::-webkit-search-cancel-button]:hidden"
+        className="text-ellipsis pl-7 pr-2 pointer-coarse:pl-8 pointer-coarse:pr-3 text-xs [&::-webkit-search-cancel-button]:hidden"
       />
     </div>
   );

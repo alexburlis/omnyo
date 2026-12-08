@@ -30,7 +30,14 @@ const FACE_VARIANTS = {
       Array.from(monogram).length > 1 ? "text-sm" : "text-base",
     glyph: "size-5.5",
   },
-  inline: { face: FACE_CLASS, monogram: () => "", glyph: "size-[60%]" },
+  inline: {
+    face: FACE_CLASS,
+    monogram: (monogram: string) =>
+      Array.from(monogram).length > 1
+        ? "text-[8px] leading-none tracking-[-0.04em]"
+        : "text-[10px] leading-none",
+    glyph: "size-[60%]",
+  },
 } as const;
 
 export type IconTone = "artwork" | "mark" | "dark-mark" | "light-mark";

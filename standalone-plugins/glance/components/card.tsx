@@ -1203,7 +1203,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
         role="alert"
       >
         <Icon name="CircleX" className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">{card.error}</span>
+        <span className="min-w-0 flex-1 whitespace-normal leading-snug">{card.error}</span>
         <Button variant="soft" size="xs" onClick={refresh}>
           Retry
         </Button>

@@ -147,6 +147,19 @@ export function resolveShellOpen(input: {
     : "load";
 }
 
+export function isRedundantLoadingOpen(input: {
+  switchingProfile: boolean;
+  load: ShellLoadPhase;
+  requestedPath: string;
+  currentPath: string;
+}): boolean {
+  return (
+    !input.switchingProfile &&
+    input.load.kind === "loading" &&
+    input.requestedPath === input.currentPath
+  );
+}
+
 export function shouldReloadForSession(
   previous: SessionState,
   next: SessionState,

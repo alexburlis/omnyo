@@ -17,20 +17,13 @@ External links use the web app's `shellOpenExternal` helper and the native
 bridge to open through the OS URL handler. The `Mobile E2E` GitHub workflow
 drives the shell flows.
 
-On iPhone the shell is a native iOS 26 tab bar (`expo-router/unstable-native-tabs`,
-a real `UITabBarController`): Chats, Inbox, Team, Apps and a separate Search
-tab. Each tab hosts its own WebView, created the first time the tab is
-selected, at its web page: `/native/chats`, `/native/inbox`,
-`/plugins/team-chat/chat`, `/native/apps` and `/native/search`
-(`src/lib/shell/shell-tabs.ts`). Each page is flagged with
-`document.documentElement.dataset.nativeTabBar = "<tab id>"` before it loads,
-so the web app can reserve the left edge for the WebView's Back gesture.
-Swipe right inside a chat to open the sidebar and left across it to close it.
-Selecting the current tab again returns to its root. The phone uses the
-single WebView shell when the paired server lacks the native tab pages.
-`/webview?path=` links (deep links, notification taps, share intents) open in
-the Chats tab. Android and iPad keep one WebView with the web app's own
-sidebar.
+iPhone, iPad, and Android use the single WebView shell (`app/webview/index.tsx`
+with the web app's own swipeable sidebar). Swipe right from the left edge to
+open the sidebar and left across it to close it. `/webview?path=` links (deep
+links, notification taps, share intents) open directly inside that shell.
+(The native `UITabBarController` tab bar routes in `src/screens/shell/ShellTabs.tsx`
+remain disabled while `usesNativeShellTabs` returns `false` and the server's
+`nativeTabPages` capability is `false`.)
 
 ## Structure
 
@@ -43,10 +36,9 @@ app/                     Expo Router routes (thin: each file re-exports a screen
                          ShareIntentHandler, QuickActionsHandler,
                          PushNotificationsHost, Toaster
   index.tsx              redirects to Add server (no profiles) or the shell
-  webview/               the WebView shell (`?profileId=&path=`): _layout.tsx is
-                         the iPhone tab bar (a plain Slot on Android and iPad);
-                         index.tsx (Chats, and the whole app elsewhere),
-                         inbox.tsx, team.tsx, apps.tsx, search.tsx
+  webview/               the WebView shell (`?profileId=&path=`): _layout.tsx renders
+                         a plain Slot while native tabs are disabled;
+                         index.tsx hosts the full single-WebView app
   connect/index.tsx      Omnyo connect enrollment (QR / code) — also the re-pair
                          target (`?profileId=`) and the `omnyo://connect?code=…` link
   settings/              device (the Servers hub), appearance, notifications,

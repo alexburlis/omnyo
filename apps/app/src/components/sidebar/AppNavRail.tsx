@@ -675,7 +675,7 @@ export function AppNavRail({
         className={cn(
           "flex min-h-0 flex-1 flex-col items-center pb-2",
           isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
-          !reservesChromeRow && !isFramed && "pt-2",
+          !reservesChromeRow && !isFramed && "pt-2 max-md:pt-3",
         )}
       >
         <Popover open={customize.isOpen} onOpenChange={customize.onOpenChange}>

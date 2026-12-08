@@ -22,7 +22,7 @@ appId: app.getbb.mobile
       - tapOn:
           id: "add-server-submit"
 - extendedWaitUntil:
-    visible: ".*(Not now|Ask anything|Chats).*"
+    visible: ".*(Not now|Ask anything).*"
     timeout: 30000
 - runFlow:
     when:

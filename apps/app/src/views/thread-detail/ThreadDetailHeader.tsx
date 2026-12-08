@@ -63,6 +63,7 @@ import { useDefaultRequestRename } from "@/lib/thread-actions/thread-action-regi
 import { getThreadLifecycle } from "@/lib/thread-lifecycle";
 import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
 import { SharePopover } from "@/components/sharing/SharePopover";
+import { useTeamMe } from "@/lib/team";
 import { WindowRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/ThreadCompanions";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
@@ -85,6 +86,7 @@ export interface ThreadDetailHeaderActionsMenuArgs {
   includeResponsiveActions: boolean;
   isCompactViewport: boolean;
   requestRename: (threadId: string) => void;
+  requestShare?: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }
 
@@ -115,6 +117,8 @@ export function ThreadDetailHeader({
 }: ThreadDetailHeaderProps) {
   const isCompactViewport = useIsCompactViewport();
   const isPointerCoarse = usePointerCoarse();
+  const hasTeam = Boolean(useTeamMe().data?.hasTeam);
+  const [compactShareOpen, setCompactShareOpen] = useState(false);
   const { renameThreadAsync } = useThreadActions();
 
   const handleRename = useCallback(
@@ -241,6 +245,10 @@ export function ThreadDetailHeader({
           includeResponsiveActions: usesResponsiveActionOverflow,
           isCompactViewport,
           requestRename: requestRenameFromMenu,
+          requestShare:
+            isCompactViewport && hasTeam
+              ? () => setCompactShareOpen(true)
+              : undefined,
           onCloseAutoFocus: handleActionsMenuCloseAutoFocus,
         })}
       </span>
@@ -380,6 +388,9 @@ export function ThreadDetailHeader({
         threadId={threadId}
         threadTitle={threadTitle}
         compact={isCompactViewport}
+        open={isCompactViewport ? compactShareOpen : undefined}
+        onOpenChange={isCompactViewport ? setCompactShareOpen : undefined}
+        hideTrigger={isCompactViewport}
       />
       {isCompactViewport ? null : menu}
       <div

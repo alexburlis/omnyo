@@ -431,4 +431,42 @@ describe("SharePopover", () => {
     expect(mocks.grantsGet).not.toHaveBeenCalled();
     expect(mocks.auditGet).not.toHaveBeenCalled();
   });
+
+  it("supports controlled open with hideTrigger for compact menu handoff", async () => {
+    mocks.visibilityGet.mockResolvedValue(
+      jsonResponse({
+        visibility: "private",
+        canManage: true,
+        effectivePermission: "edit",
+      } satisfies ResourceVisibilityResponse),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const onOpenChange = vi.fn();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SharePopover
+            threadId="thr_1"
+            threadTitle="API design"
+            open={true}
+            onOpenChange={onOpenChange}
+            hideTrigger
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: /Private chat visibility/i }),
+    ).toBeNull();
+    expect(await screen.findByText("Share chat")).toBeTruthy();
+  });
 });

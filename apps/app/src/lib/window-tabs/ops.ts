@@ -1,4 +1,5 @@
 import type { WindowTab, WindowTabDirection, WindowTabsState } from "./types";
+import { createRandomUuid } from "../random-uuid";
 
 export const MAX_WINDOW_TABS = 12;
 
@@ -9,7 +10,7 @@ interface OpenTabOptions {
 }
 
 function createWindowTabId(): string {
-  return `window-tab-${crypto.randomUUID()}`;
+  return `window-tab-${createRandomUuid()}`;
 }
 
 function activeTabIndex(state: WindowTabsState): number {

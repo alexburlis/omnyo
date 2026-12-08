@@ -5,6 +5,7 @@ import {
   pendingChatDescriptorsSchema as descriptorsSchema,
   assertBrowserStorageMigrationV1,
 } from "./legacy-browser-storage-v1";
+import { createRandomUuid } from "./random-uuid";
 import {
   projectInboxFamily,
   type InboxEntry,
@@ -460,7 +461,7 @@ export function createPendingChat({
   queueOwner: object;
 }): { id: string; completion: Promise<ThreadResponse> } {
   restoreDescriptors();
-  const id = `pending_${crypto.randomUUID()}`;
+  const id = `pending_${createRandomUuid()}`;
 
   const {
     capturedUploads: _uploads,
@@ -659,7 +660,7 @@ export function reservePendingChatSubmission(id: string): ComposerSendSlot {
     entry.snapshot.realThreadId ?? id,
   );
 
-  const message = { id: crypto.randomUUID(), submitted: false };
+  const message = { id: createRandomUuid(), submitted: false };
 
   const reservation: ComposerSendSlot = {
     run: slot.run,
@@ -728,7 +729,7 @@ export function submitPendingChatMessage(
   const reservedMessage = reservedMessages.get(reservation);
 
   if (reservedMessage) reservedMessage.submitted = true;
-  const messageId = reservedMessage?.id ?? crypto.randomUUID();
+  const messageId = reservedMessage?.id ?? createRandomUuid();
   const captured = structuredClone(requestFields);
 
   const message: PendingChatMessage = {

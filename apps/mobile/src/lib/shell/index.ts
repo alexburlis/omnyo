@@ -10,6 +10,7 @@ export {
 export { clearWebsiteData } from "./clear-website-data";
 
 export {
+  isRedundantLoadingOpen,
   resolveShellLoadPath,
   resolveShellOpen,
   resolveShellScreenState,

@@ -35,10 +35,10 @@ describe("shell tabs", () => {
   });
 
   it.each([
-    [{ os: "ios", isPad: false }, true],
+    [{ os: "ios", isPad: false }, false],
     [{ os: "ios", isPad: true }, false],
     [{ os: "android", isPad: false }, false],
-  ])("uses the native tab bar for %o: %s", (device, expected) => {
+  ])("uses the single-WebView sidebar shell for %o (native tabs %s)", (device, expected) => {
     expect(usesNativeShellTabs(device)).toBe(expected);
   });
 

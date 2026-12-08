@@ -4444,7 +4444,7 @@ export function PromptBoxInternal({
                     data-promptbox-expanded-only=""
                     data-promptbox-standard-actions=""
                     className={cn(
-                      "flex min-w-0 max-w-[60%] flex-initial flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
+                      "flex min-w-0 flex-1 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
                       showVoiceActionGroup
                         ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
@@ -4470,7 +4470,7 @@ export function PromptBoxInternal({
                 <div
                   data-promptbox-standard-actions=""
                   className={cn(
-                    "ml-auto flex min-w-0 flex-1 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
+                    "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
                     showCompactLayout && "max-w-full flex-none",
                     showVoiceActionGroup
                       ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"

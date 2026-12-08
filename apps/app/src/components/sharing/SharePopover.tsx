@@ -8,6 +8,7 @@ import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
@@ -59,6 +60,9 @@ export interface SharePopoverProps {
   compact?: boolean;
   align?: "start" | "center" | "end";
   className?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 const PERMISSION_LABELS: Record<ThreadSharePermission, string> = {
@@ -167,12 +171,17 @@ export function SharePopover({
   compact = false,
   align = "end",
   className,
+  open: openProp,
+  onOpenChange,
+  hideTrigger = false,
 }: SharePopoverProps) {
   const teamMeQuery = useTeamMe();
   const teamMe = teamMeQuery.data;
   const hasTeam = Boolean(teamMe?.hasTeam);
 
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const [activityOpen, setActivityOpen] = useState(false);
   const [draftRestrictedMode, setDraftRestrictedMode] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
@@ -485,7 +494,14 @@ export function SharePopover({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {compact ? (
+      {hideTrigger ? (
+        <PopoverAnchor asChild>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none size-0 overflow-hidden"
+          />
+        </PopoverAnchor>
+      ) : compact ? (
         <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
       ) : (
         <Tooltip>

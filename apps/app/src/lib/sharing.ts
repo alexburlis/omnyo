@@ -25,6 +25,7 @@ import {
   getHttpErrorCode,
   getHttpErrorMessage,
 } from "@/lib/http-error";
+import { createRandomUuid } from "@/lib/random-uuid";
 import { appQueryClient } from "@/lib/app-query-client";
 import { useTeamMe } from "@/lib/team";
 import { wsManager } from "@/lib/ws";
@@ -823,7 +824,7 @@ export function useCreateThreadComment(args: { threadId: string }) {
   return useMutation<ThreadComment | null, unknown, CreateThreadCommentInput>(
     {
       mutationFn: async (input) => {
-        const commentId = input.id ?? crypto.randomUUID();
+        const commentId = input.id ?? createRandomUuid();
         const kind = input.kind ?? "comment";
         const body = input.body.trim();
 

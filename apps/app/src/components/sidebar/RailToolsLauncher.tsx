@@ -403,7 +403,7 @@ export function RailToolsLauncher({
             Customize rail
           </Button>
         </div>
-        <p className="px-2 text-xs text-subtle-foreground">
+        <p className="px-2 text-xs text-subtle-foreground pointer-coarse:hidden">
           ↑ ↓ Move · ↩ Open · ⌘↩ Open beside · ⌥↩ Pin
         </p>
         <span className="sr-only" role="status">

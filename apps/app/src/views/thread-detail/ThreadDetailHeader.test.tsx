@@ -1300,6 +1300,43 @@ it("hides the thread visibility chip in solo workspaces and shows it in team wor
   expect(chip?.textContent?.trim()).toBe("");
 });
 
+it("moves team share control into actionsMenu on compact viewports", () => {
+  viewportState.isCompactViewport = true;
+  queryHarness.queryClient.setQueryData(teamMeQueryKey(), {
+    userId: "usr_owner",
+    role: "owner",
+    workspaceName: "Acme",
+    hasTeam: true,
+    hasExecutionHost: true,
+    displayName: "Alex",
+    handle: "alex",
+    avatarUrl: null,
+  });
+
+  const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
+    current: null,
+  };
+
+  render(
+    <PaneContext.Provider value={PANE_CONTEXT}>
+      <ThreadDetailHeader
+        actionsMenu={(args) => {
+          menuArgs.current = args;
+
+          return <button type="button" aria-label="Thread actions" />;
+        }}
+        isSecondaryPanelOpen={false}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Compact team chat"
+      />
+    </PaneContext.Provider>,
+  );
+
+  expect(document.querySelector("[data-thread-visibility-chip]")).toBeNull();
+  expect(typeof menuArgs.current?.requestShare).toBe("function");
+});
+
 it("renders the fixed Archive chat button left of the panel toggle and archives or unarchives directly", async () => {
   const activeThread = makeThreadResponse({ id: THREAD_ID });
   queryHarness.queryClient.setQueryData(
