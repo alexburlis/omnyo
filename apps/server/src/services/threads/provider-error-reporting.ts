@@ -10,7 +10,10 @@ import {
   captureProcessError,
   type ErrorDiagnosticContext,
 } from "@omnyo/process-utils/error-reporting";
-import { readAllowedCommandErrorCode } from "@omnyo/process-utils/error-reporting-privacy";
+import {
+  readAllowedCommandErrorCode,
+  readAllowedDiagnosticProvider,
+} from "@omnyo/process-utils/error-reporting-privacy";
 import { listOpenFailures } from "../inbox/store.js";
 import {
   buildTurnFailedEvent,
@@ -196,28 +199,37 @@ export function captureActionableProviderFailures(
 
     error.stack = undefined;
 
+    const operation =
+      modelConfirmationClass !== undefined
+        ? "claude-model-confirmation"
+        : commandCode === undefined
+          ? "provider-request"
+          : "thread-startup";
+
+    const classification =
+      modelConfirmationClass ?? commandFailureClass(commandCode, category);
+
     captureProcessError(error, {
       level: "error",
       stage: "request",
       eventId,
       diagnostic: {
-        operation:
-          modelConfirmationClass !== undefined
-            ? "claude-model-confirmation"
-            : commandCode === undefined
-              ? "provider-request"
-              : "thread-startup",
+        operation,
         stage: "complete",
-        failureClass:
-          modelConfirmationClass ?? commandFailureClass(commandCode, category),
+        failureClass: classification,
         outcome: "terminal",
         retryable: false,
-        dependency:
-          commandCode === undefined || modelConfirmationClass !== undefined
-            ? "provider"
-            : "host-daemon",
+        dependency: operation === "thread-startup" ? "host-daemon" : "provider",
         operationId,
         attempt: failed.attemptNumber,
+        ...(operation === "provider-request" && classification === "unknown"
+          ? {
+              provider: thread.providerId.startsWith("acp-")
+                ? "acp"
+                : (readAllowedDiagnosticProvider(thread.providerId) ?? "other"),
+              inputAccepted: failed.inputAccepted,
+            }
+          : {}),
         ...(commandCode !== undefined && modelConfirmationClass === undefined
           ? {
               commandErrorCode:

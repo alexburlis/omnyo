@@ -66,6 +66,14 @@ const dependencies = [
   "storage",
 ] as const;
 
+const diagnosticProviders = [
+  "claude-code",
+  "codex",
+  "pi",
+  "acp",
+  "other",
+] as const;
+
 const transportCodes = [
   "ECONNREFUSED",
   "ECONNRESET",
@@ -213,6 +221,10 @@ export function readAllowedCommandErrorCode(
   return allowed(value, commandErrorCodes);
 }
 
+export function readAllowedDiagnosticProvider(value: unknown) {
+  return allowed(value, diagnosticProviders);
+}
+
 interface GeneralErrorDiagnosticContext {
   operation: (typeof operations)[number];
   stage: (typeof stages)[number];
@@ -224,6 +236,8 @@ interface GeneralErrorDiagnosticContext {
   status?: number;
   transportCode?: (typeof transportCodes)[number];
   commandErrorCode?: (typeof commandErrorCodes)[number];
+  provider?: (typeof diagnosticProviders)[number];
+  inputAccepted?: boolean;
   uncaughtOrigin?: (typeof uncaughtOrigins)[number];
   deadlineSite?: string;
   deadlineDelayMs?: number;
@@ -490,6 +504,15 @@ export function readErrorDiagnosticContext(
   const operationId: unknown = Reflect.get(value, "operationId");
   const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
 
+  if (operation === "provider-request" && failureClass === "unknown") {
+    const inputAccepted: unknown = Reflect.get(value, "inputAccepted");
+    assignDefined(context, {
+      provider: readAllowedDiagnosticProvider(Reflect.get(value, "provider")),
+      inputAccepted:
+        typeof inputAccepted === "boolean" ? inputAccepted : undefined,
+    });
+  }
+
   return assignDefined(context, {
     retryable: typeof retryable === "boolean" ? retryable : undefined,
     operationId:
@@ -706,6 +729,12 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
     "uncaught-exception": "Uncaught process failure",
   };
 
+  if (
+    context.operation === "provider-request" &&
+    context.provider !== undefined
+  )
+    return `Provider request failed (${context.provider}): ${context.failureClass}`;
+
   return `${labels[context.operation]}: ${context.failureClass}`;
 }
 
@@ -823,6 +852,10 @@ export function scrubDiagnosticErrorEvent(
       "{{ default }}",
       diagnostic.operation,
       diagnostic.failureClass,
+      ...(diagnostic.operation === "provider-request" &&
+      diagnostic.provider !== undefined
+        ? [diagnostic.provider]
+        : []),
     ];
   }
 

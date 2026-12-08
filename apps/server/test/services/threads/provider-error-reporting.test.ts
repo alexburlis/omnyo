@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as reporting from "@omnyo/process-utils/error-reporting";
+import { scrubDiagnosticErrorEvent } from "@omnyo/process-utils/error-reporting-privacy";
 import { eq } from "drizzle-orm";
 import {
   getAppSettings,
@@ -180,6 +181,57 @@ describe("terminal provider diagnostics", () => {
       );
     });
   });
+
+  it.each([
+    ["codex", "codex"],
+    ["private-plugin-provider", "other"],
+  ])(
+    "keeps safe diagnostic context for unclassified %s failures",
+    async (providerId, provider) => {
+      const capture = vi
+        .spyOn(reporting, "captureProcessError")
+        .mockImplementation(() => {});
+
+      await withTestHarness(async (harness) => {
+        seedFailure(
+          harness,
+          { category: "unknown", providerCode: null, httpStatusCode: null },
+          "actionable",
+          Date.now(),
+          { providerId, detail: "private-upstream-detail" },
+        );
+        captureDueProviderFailures(harness.db);
+        expect(capture).toHaveBeenCalledTimes(1);
+
+        const [error, options] = capture.mock.calls[0] ?? [];
+
+        const event = scrubDiagnosticErrorEvent({
+          contexts: { diagnostic: { ...options?.diagnostic } },
+          exception: { values: [{ type: "Error", value: String(error) }] },
+        });
+
+        expect(event.contexts?.diagnostic).toMatchObject({
+          operation: "provider-request",
+          failureClass: "unknown",
+          provider,
+          inputAccepted: false,
+        });
+        expect(event.exception?.values).toEqual([
+          {
+            type: "Error",
+            value: `Provider request failed (${provider}): unknown`,
+          },
+        ]);
+        expect(event.fingerprint).toEqual([
+          "{{ default }}",
+          "provider-request",
+          "unknown",
+          provider,
+        ]);
+        expect(JSON.stringify(event)).not.toContain("private-");
+      });
+    },
+  );
 
   it.each(["deciding", "held"] as const)(
     "waits while the failure is %s",
