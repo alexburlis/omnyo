@@ -8,11 +8,7 @@ import {
 import { SidebarScopeHeader } from "./SidebarScopeHeader";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { isThreadRead } from "@omnyo/client-core";
-import {
-  THREAD_JUMP_APP_COMMAND_IDS,
-  type ThreadListEntry,
-} from "@omnyo/domain";
+import { THREAD_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
 import { matchPath, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@/components/ui/overflow-fade.js";
@@ -26,8 +22,6 @@ import {
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
 import { PluginThreadList } from "./PluginThreadList";
-import { SidebarUnreadNavigation } from "./SidebarUnreadNavigation";
-import { useSidebarNavigationThreadSelection } from "@/hooks/queries/sidebar-navigation-query";
 import { useThreadListReplacement } from "./threadListProvider";
 import {
   PluginSidebarFooterDisclosure,
@@ -74,20 +68,6 @@ import {
 import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
-
-const EMPTY_UNREAD_IDS: ReadonlySet<string> = new Set();
-
-function unreadThreadIds(threads: ThreadListEntry[]): ReadonlySet<string> {
-  const ids = new Set<string>();
-
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.visibility === "hidden") continue;
-
-    if (!isThreadRead(thread)) ids.add(thread.id);
-  }
-
-  return ids;
-}
 
 interface AppSidebarProps {
   onResizeMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -172,9 +152,6 @@ export function AppSidebar({
 
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-
-  const { data: unreadIds = EMPTY_UNREAD_IDS } =
-    useSidebarNavigationThreadSelection(unreadThreadIds);
 
   const threadShortcutTargetsRef = useRef<
     readonly SidebarThreadShortcutTarget[]
@@ -388,21 +365,14 @@ export function AppSidebar({
             )}
           </SidebarContent>
         ) : (
-          <>
-            <SidebarContent ref={scrollRef}>
-              <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
-                <PluginThreadList
-                  replacement={threadListReplacement}
-                  onNavigate={closeOnMobile}
-                />
-              </ThreadActionSurfaceVisibility>
-            </SidebarContent>
-            <SidebarUnreadNavigation
-              scrollRef={scrollRef}
-              unreadIds={unreadIds}
-              enabled={isThreadListVisible}
-            />
-          </>
+          <SidebarContent ref={scrollRef}>
+            <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
+              <PluginThreadList
+                replacement={threadListReplacement}
+                onNavigate={closeOnMobile}
+              />
+            </ThreadActionSurfaceVisibility>
+          </SidebarContent>
         )}
       </div>
       {isCompactViewport ? (

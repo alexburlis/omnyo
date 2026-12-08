@@ -39,7 +39,6 @@ const provedRoots = {
   "apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx": 1,
   "apps/app/src/components/sidebar/SidebarPluginAttentionGlyph.tsx": 1,
   "apps/app/src/components/sidebar/SidebarScopeHeader.tsx": 1,
-  "apps/app/src/components/sidebar/SidebarUnreadNavigation.tsx": 1,
   "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx": 3,
   "apps/app/src/components/thread/ThreadActionsMenu.tsx": 1,
   "apps/app/src/components/thread/ThreadWorkspaceOpenButton.tsx": 1,

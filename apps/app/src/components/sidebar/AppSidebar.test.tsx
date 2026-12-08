@@ -63,10 +63,6 @@ vi.mock("@/lib/team", () => ({
   }),
 }));
 
-vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigationThreadSelection: () => ({ data: new Set<string>() }),
-}));
-
 vi.mock("./threadListProvider", () => ({
   useThreadListReplacement: () => ({ kind: "none" }),
 }));
@@ -157,10 +153,6 @@ vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
   PluginSidebarFooterCards: () => null,
   PluginFooterCenterCards: () => null,
   PluginFooterSidebarCards: () => null,
-}));
-
-vi.mock("./SidebarUnreadNavigation", () => ({
-  SidebarUnreadNavigation: () => null,
 }));
 
 vi.mock("./SidebarPluginAttentionGlyph", () => ({

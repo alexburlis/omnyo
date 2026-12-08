@@ -103,16 +103,6 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Next thread",
         "Open the next visible sidebar thread.",
       ),
-      command(
-        "thread.unreadAbove",
-        "Scroll to unread chats above",
-        "Reveal the first unread chat above the sidebar viewport.",
-      ),
-      command(
-        "thread.unreadBelow",
-        "Scroll to unread chats below",
-        "Reveal the last unread chat below the sidebar viewport.",
-      ),
       ...THREAD_JUMP_APP_COMMAND_IDS.map((id, index) =>
         paletteHiddenCommand(
           id,

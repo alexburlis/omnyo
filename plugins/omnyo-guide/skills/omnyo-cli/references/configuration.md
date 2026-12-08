@@ -293,10 +293,6 @@ unless their selected tile is temporarily shown. Desktop uses `Mod+1…9`; the w
 uses `Control+1…9` on macOS and `Ctrl+Shift+1…9` on Windows/Linux.
 The `thread.jump.1…9` and `pane.focus.1…8` commands start unassigned and remain
 available in Settings → Keyboard, the CLI and SDK.
-The initially unassigned `thread.unreadAbove` / `thread.unreadBelow` commands
-scroll to the outermost unread chat above or below the sidebar viewport without
-opening it or marking it read. Native green arrows run the same actions and
-stay fixed at the sidebar edges independently of sidebar highlight plugins.
 Chat splits use `pane.focus.left` / `right` / `up` / `down` with
 `Command+Control+Shift+ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` on macOS. These move
 spatially to the adjacent chat pane, including stacked splits, and stop at the

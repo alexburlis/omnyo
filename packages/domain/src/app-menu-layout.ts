@@ -134,8 +134,6 @@ export const APP_MENU_LAYOUT: readonly {
       command("thread.search", "Search Chats…"),
       command("thread.previous", "Previous Chat"),
       command("thread.next", "Next Chat"),
-      command("thread.unreadAbove", "Previous Unread Chat"),
-      command("thread.unreadBelow", "Next Unread Chat"),
       separator,
       ...(
         [

@@ -231,8 +231,6 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
   binding("settings.open", ",", { mod: true }, mainWithoutModal),
   binding("sidebar.toggle", "\\", { mod: true }, mainWithoutModal),
   unassignedBinding("notifications.open", mainWithoutModal),
-  unassignedBinding("thread.unreadAbove", mainWithoutModal),
-  unassignedBinding("thread.unreadBelow", mainWithoutModal),
   unassignedBinding("plugins.enterSafeMode", mainWithoutModal),
   unassignedBinding("plugins.exitSafeMode", mainWithoutModal),
   unassignedBinding("plugins.pruneCache", mainWithoutModal),
