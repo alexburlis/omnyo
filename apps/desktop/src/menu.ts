@@ -12,7 +12,10 @@ import {
   type AppCommandId,
   type AppKeybindings,
 } from "@omnyo/domain";
-import type { OmnyoDesktopMenuState } from "@omnyo/desktop-contract";
+import type {
+  OmnyoDesktopMenuState,
+  OmnyoDesktopVersionSummary,
+} from "@omnyo/desktop-contract";
 import { menuAcceleratorForCommand } from "./desktop-menu-shortcuts.js";
 import type { ConnectServerSyncSkipReason } from "./connect-server-sync.js";
 import { BUILTIN_SERVER_NAME } from "./server-target.js";
@@ -55,6 +58,8 @@ interface ApplicationMenuServerItem {
 export interface InstallApplicationMenuArgs {
   keybindings: AppKeybindings;
   menuState?: OmnyoDesktopMenuState;
+  /** The focused window's server, interface and update status. */
+  versionSummary?: OmnyoDesktopVersionSummary;
   showDeveloperMenu: boolean;
   settingsWindowFocused?: boolean;
   dispatchCommand(command: AppCommandId): void;
@@ -64,6 +69,8 @@ export interface InstallApplicationMenuArgs {
   isMac: boolean;
   openAbout(): void;
   version: string;
+  /** Source commit the desktop app was built from; empty in local builds. */
+  build: string;
   openNewTab(): void;
   openNewThread(): void;
   openSettings(): void;
@@ -136,6 +143,36 @@ export function createServerMenuItems(
   ];
 }
 
+/** Help menu lines: this app's build, then the server, interface and update status the window reports. */
+function versionMenuItems(
+  args: InstallApplicationMenuArgs,
+): MenuItemConstructorOptions[] {
+  const build = args.build.trim().slice(0, 7);
+
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label:
+        build === ""
+          ? `Desktop app ${args.version}`
+          : `Desktop app ${args.version} · build ${build}`,
+      click: args.openAbout,
+    },
+  ];
+
+  const summary = args.versionSummary;
+
+  if (summary === undefined) return items;
+
+  return [
+    ...items,
+    ...summary.rows.map((row): MenuItemConstructorOptions => ({
+      label: `${row.label} ${row.value}`,
+      click: args.openSettings,
+    })),
+    { label: summary.headline, click: args.openSettings },
+  ];
+}
+
 export function buildApplicationMenuTemplate(
   args: InstallApplicationMenuArgs,
 ): MenuItemConstructorOptions[] {
@@ -170,9 +207,7 @@ export function buildApplicationMenuTemplate(
           case "about":
             return [{ label: `About ${app.name}`, click: args.openAbout }];
           case "version":
-            return [
-              { label: `Version ${args.version}`, click: args.openAbout },
-            ];
+            return versionMenuItems(args);
           case "license":
             return [
               {

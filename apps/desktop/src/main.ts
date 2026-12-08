@@ -106,8 +106,11 @@ import {
   omnyoDesktopInstallUpdateOptionsSchema,
   omnyoDesktopThemeSchema,
   omnyoDesktopMenuStateSchema,
+  omnyoDesktopVersionSummarySchema,
   OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
+  OMNYO_DESKTOP_SET_VERSION_SUMMARY_CHANNEL,
   type OmnyoDesktopMenuState,
+  type OmnyoDesktopVersionSummary,
   type OmnyoDesktopInfo,
   type OmnyoDesktopInstallUpdateOptions,
   type OmnyoDesktopWindowState,
@@ -504,6 +507,11 @@ let settingsWindowController: ReturnType<
 let lastFocusedApplicationWindowId: number | null = null;
 
 const applicationMenuStates = new Map<number, OmnyoDesktopMenuState>();
+
+const applicationVersionSummaries = new Map<
+  number,
+  OmnyoDesktopVersionSummary
+>();
 
 let menuOpenCount = 0;
 
@@ -1378,6 +1386,15 @@ function dispatchFocusedWindowCommand(
   );
 }
 
+/** The focused window's summary, else any window's: Help stays filled while Settings or DevTools has focus. */
+function focusedVersionSummary(): OmnyoDesktopVersionSummary | undefined {
+  return (
+    applicationVersionSummaries.get(
+      BrowserWindow.getFocusedWindow()?.webContents.id ?? -1,
+    ) ?? applicationVersionSummaries.values().next().value
+  );
+}
+
 function refreshApplicationMenu(): void {
   if (menuOpenCount > 0) {
     menuRefreshPending = true;
@@ -1407,6 +1424,7 @@ function refreshApplicationMenu(): void {
     menuState: applicationMenuStates.get(
       BrowserWindow.getFocusedWindow()?.webContents.id ?? -1,
     ),
+    versionSummary: focusedVersionSummary(),
     showDeveloperMenu:
       !app.isPackaged || process.env.OMNYO_DESKTOP_OPEN_DEVTOOLS === "1",
     dispatchCommand: dispatchFocusedWindowCommand,
@@ -1435,6 +1453,7 @@ function refreshApplicationMenu(): void {
       void showAboutDialog();
     },
     version: getDesktopVersion(process.env.OMNYO_DESKTOP_VERSION),
+    build: process.env.OMNYO_DESKTOP_COMMIT ?? "",
     openNewTab() {
       dispatchFocusedWindowCommand(
         "panel.newTab",
@@ -1832,6 +1851,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     applicationWindowWebContentsIds.delete(webContentsId);
     publishedWindowStates.delete(webContentsId);
     applicationMenuStates.delete(webContentsId);
+    applicationVersionSummaries.delete(webContentsId);
     applicationWindowNavigationGenerations.delete(webContentsId);
     splitNavigationEnabledWebContentsIds.delete(webContentsId);
     splitNavigationCommandsByWebContentsId.delete(webContentsId);
@@ -3300,6 +3320,22 @@ function registerDesktopUpdateIpc(): void {
       )
         return;
       applicationMenuStates.set(event.sender.id, parsed.data);
+      scheduleApplicationMenuRefresh();
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_SET_VERSION_SUMMARY_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopVersionSummarySchema.safeParse(payload);
+
+      if (!parsed.success) return;
+
+      if (
+        JSON.stringify(applicationVersionSummaries.get(event.sender.id)) ===
+        JSON.stringify(parsed.data)
+      )
+        return;
+      applicationVersionSummaries.set(event.sender.id, parsed.data);
       scheduleApplicationMenuRefresh();
     },
   );

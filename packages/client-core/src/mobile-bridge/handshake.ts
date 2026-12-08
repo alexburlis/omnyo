@@ -37,6 +37,7 @@ export const nativeShellHandshakeSchema = z
   .object({
     bridgeVersion: z.number().int().positive(),
     appVersion: z.string().min(1),
+    appBuild: z.string().min(1).max(40).optional(),
     androidVersionCode: z.number().int().positive().optional(),
     platform: z.enum(["ios", "android"]),
     profileMode: z.enum(["direct", "connect"]),

@@ -49,6 +49,7 @@ function menuArgs(
     setServerUrl: () => {},
     addServer: () => {},
     version: "1.0.32",
+    build: "",
     ...overrides,
   };
 }
@@ -83,6 +84,36 @@ function findDesktopSettingsServerSubmenu(
 }
 
 describe("application menu", () => {
+  it("lists the build, server, interface and update status at the top of Help", () => {
+    const openSettings = vi.fn();
+
+    const template = buildApplicationMenuTemplate(
+      menuArgs(() => {}, {
+        build: "0123456789abcdef0123456789abcdef01234567",
+        openSettings,
+        versionSummary: {
+          headline: "Updates blocked",
+          rows: [
+            { label: "Server", value: "1.0.286 · f7c21e8" },
+            { label: "Interface", value: "5b5e06d" },
+          ],
+        },
+      }),
+    );
+
+    const helpMenu = template.find((item) => item.role === "help");
+    const helpSubmenu = helpMenu?.submenu as MenuItemConstructorOptions[];
+
+    expect(helpSubmenu.slice(0, 4).map((item) => item.label)).toEqual([
+      "Desktop app 1.0.32 · build 0123456",
+      "Server 1.0.286 · f7c21e8",
+      "Interface 5b5e06d",
+      "Updates blocked",
+    ]);
+    helpSubmenu[3]?.click?.({} as never, undefined, {} as never);
+    expect(openSettings).toHaveBeenCalledOnce();
+  });
+
   it("shows the exact version in Help and opens About from it", () => {
     const openAbout = vi.fn();
 
@@ -94,7 +125,7 @@ describe("application menu", () => {
     const helpSubmenu = helpMenu?.submenu as MenuItemConstructorOptions[];
     const versionItem = helpSubmenu[0];
 
-    expect(versionItem?.label).toBe("Version 1.0.32");
+    expect(versionItem?.label).toBe("Desktop app 1.0.32");
     versionItem?.click?.({} as never, undefined, {} as never);
     expect(openAbout).toHaveBeenCalledOnce();
 

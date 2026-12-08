@@ -1,4 +1,5 @@
 import { SettingsAccountHeader } from "./SettingsAccountHeader";
+import { VersionOverview } from "./VersionOverview";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { type MouseEvent as ReactMouseEvent } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -74,6 +75,7 @@ export function SettingsSidebarContent({
       testIdPrefix={testIdPrefix}
     >
       {!isCompactViewport && !showsPhone ? <SettingsAccountHeader /> : null}
+      <VersionOverview className="mx-1 mt-1" />
       {showsPhone ? (
         <>
           <div className="mt-1">

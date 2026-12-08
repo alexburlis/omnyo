@@ -99,6 +99,7 @@ function pickHandshakeFields(bridge: NativeBridgeGlobal): unknown {
   return {
     bridgeVersion: source.bridgeVersion,
     appVersion: source.appVersion,
+    appBuild: source.appBuild,
     androidVersionCode: source.androidVersionCode,
     platform: source.platform,
     profileMode: source.profileMode,
