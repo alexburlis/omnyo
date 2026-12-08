@@ -58,6 +58,10 @@
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
+    /* The 24px portrait extends 5px beyond each side of a 14px glyph.
+       The connection dot extends another 2px below the portrait. */
+    --omnyo-corner-avatar-offset: 0.3125rem;
+    --omnyo-corner-avatar-lift: calc(var(--omnyo-corner-avatar-offset) + 0.125rem);
     --omnyo-rail-item-pitch: 2rem; /* 1.75rem tool button + 0.25rem gap */
     --omnyo-nav-rail-width: max(
       3.5rem,

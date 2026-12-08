@@ -310,7 +310,10 @@ function DesktopAppFooter({
       <div
         ref={setStart}
         data-testid="app-footer-start"
-        className="flex shrink-0 items-stretch"
+        className={cn(
+          "flex shrink-0 items-stretch",
+          isFramed && "pl-(--omnyo-corner-avatar-offset)",
+        )}
         style={
           isSidebarOpen
             ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
@@ -322,6 +325,7 @@ function DesktopAppFooter({
           className={cn(
             "flex shrink-0 items-center justify-center",
             NAV_RAIL_WIDTH_CLASS,
+            isFramed && "relative -top-(--omnyo-corner-avatar-lift)",
           )}
         >
           <AccountCornerButton
