@@ -61,7 +61,7 @@ function useTileEntrance() {
         arrived.forEach((tile, index) => {
           const delay = Math.min(index, TILE_STAGGER_CAP) * TILE_STAGGER_MS;
           tile.style.setProperty("--tile-delay", `${delay}ms`);
-          tile.dataset.in = "";
+          tile.dataset.tileIn = "";
           observer.unobserve(tile);
         });
       },

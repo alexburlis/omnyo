@@ -501,6 +501,15 @@ export function startStory(
 
   root.dataset.reveal = "on";
 
+  const bento =
+    flows.find((element) => element.classList.contains("bento")) ?? null;
+
+  const bentoHead =
+    bento?.querySelector<HTMLElement>(":scope > .band-head") ?? null;
+
+  const bentoGrid =
+    bento?.querySelector<HTMLElement>(":scope > .bento-grid") ?? null;
+
   const revealer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -508,7 +517,13 @@ export function startStory(
           continue;
         }
 
-        if (entry.target instanceof HTMLElement) entry.target.dataset.in = "";
+        if (entry.target instanceof HTMLElement) {
+          const revealTarget =
+            entry.target === bento && bentoHead ? bentoHead : entry.target;
+
+          revealTarget.dataset.in = "";
+        }
+
         revealer.unobserve(entry.target);
       }
     },
@@ -517,6 +532,40 @@ export function startStory(
 
   for (const element of flows) {
     if (element.dataset.in === undefined) revealer.observe(element);
+  }
+
+  const warmer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting && entry.boundingClientRect.top > 0) {
+          continue;
+        }
+
+        if (entry.target instanceof HTMLElement) {
+          if (entry.target === bento) {
+            if (bentoHead) bentoHead.dataset.warm = "";
+
+            if (bentoGrid) bentoGrid.dataset.tilesWarm = "";
+          } else {
+            entry.target.dataset.warm = "";
+          }
+
+          for (const image of entry.target.querySelectorAll<HTMLImageElement>(
+            'img[loading="lazy"]',
+          )) {
+            image.loading = "eager";
+            void image.decode?.().catch(() => {});
+          }
+        }
+
+        warmer.unobserve(entry.target);
+      }
+    },
+    { rootMargin: "2000px 0px" },
+  );
+
+  for (const element of flows) {
+    if (element.dataset.in === undefined) warmer.observe(element);
   }
 
   let particles: ReturnType<typeof createParticles> | null = null;
@@ -1391,8 +1440,10 @@ export function startStory(
         );
       }
 
+      const idleTarget = element === bento && bentoHead ? bentoHead : element;
+
       flag(
-        element,
+        idleTarget,
         "idle",
         entry.rect.top >= vh * (1 + IDLE_MARGIN) ||
           entry.rect.bottom <= -vh * IDLE_MARGIN
@@ -1847,6 +1898,7 @@ export function startStory(
     cancelAnimationFrame(raf);
     particles?.dispose();
     revealer.disconnect();
+    warmer.disconnect();
     resize.disconnect();
     stopDiscs();
     clearMarks();

@@ -37,7 +37,9 @@
   opacity: clamp(0, var(--stage-mix, 1) * 2 - 1, 1);
 }
 
-.lab-combined-a-v2[data-reveal] [data-flow] > * {
+.lab-combined-a-v2[data-reveal]
+  [data-flow]
+  > :not(.band-head, .bento-grid, .speed-grid, .promise-grid) {
   opacity: 0;
   transform: translateY(28px);
   transition:
@@ -45,12 +47,7 @@
     transform 1s var(--ease) 0.34s;
 }
 
-.lab-combined-a-v2[data-reveal] [data-flow] > .band-head {
-  opacity: 1;
-  transform: none;
-}
-
-.lab-combined-a-v2[data-reveal] [data-flow] .band-head > * {
+.lab-combined-a-v2[data-reveal] [data-flow] > .band-head > * {
   opacity: 0;
   transform: translateY(22px);
   transition:
@@ -58,18 +55,45 @@
     transform 0.9s var(--ease);
 }
 
-.lab-combined-a-v2[data-reveal] [data-flow] .band-head > :nth-child(2) {
+.lab-combined-a-v2[data-reveal] [data-flow] > .band-head > :nth-child(2) {
   transition-delay: 0.08s;
 }
 
-.lab-combined-a-v2[data-reveal] [data-flow] .band-head > :nth-child(3) {
+.lab-combined-a-v2[data-reveal] [data-flow] > .band-head > :nth-child(3) {
   transition-delay: 0.16s;
 }
 
-.lab-combined-a-v2[data-reveal] [data-flow][data-in] > *,
-.lab-combined-a-v2[data-reveal] [data-flow][data-in] .band-head > * {
+.lab-combined-a-v2[data-reveal]
+  [data-flow][data-in]
+  > :not(.band-head, .bento-grid, .speed-grid, .promise-grid),
+.lab-combined-a-v2[data-reveal] [data-flow][data-in] > .band-head > *,
+.lab-combined-a-v2[data-reveal] [data-flow] > .band-head[data-in] > * {
   opacity: 1;
   transform: none;
+}
+
+@media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .lab-combined-a-v2[data-reveal]
+    [data-flow][data-warm]:not([data-in])
+    > :not(.band-head, .bento-grid, .speed-grid, .promise-grid),
+  .lab-combined-a-v2[data-reveal]
+    [data-flow][data-warm]:not([data-in])
+    > .band-head
+    > *,
+  .lab-combined-a-v2[data-reveal]
+    [data-flow]
+    > .band-head[data-warm]:not([data-in])
+    > * {
+    opacity: 0.001;
+    will-change: opacity, transform;
+  }
+
+  .lab-combined-a-v2[data-reveal]
+    .bento-grid[data-tiles-warm]
+    > .tile:not([data-tile-in]) {
+    opacity: 0.001;
+    will-change: opacity, transform;
+  }
 }
 
 .lab-combined-a-v2 .band-head .h2 {
@@ -105,6 +129,7 @@
   border: 1px solid var(--soft);
   border-radius: 22px;
   background: color-mix(in oklab, var(--fg) 3%, var(--bg));
+  contain: layout style;
 }
 
 .lab-combined-a-v2 .terminal-demo-slot {
@@ -180,7 +205,7 @@
     box-shadow 0.15s ease-out;
 }
 
-.lab-combined-a-v2[data-reveal] .bento-grid > .tile:not([data-in]) {
+.lab-combined-a-v2[data-reveal] .bento-grid > .tile:not([data-tile-in]) {
   opacity: 0;
   transform: translateY(10px) scale(0.985);
 }
@@ -232,7 +257,11 @@
 .lab-combined-a-v2 .terminal-demo {
   --bg: initial;
   --fg: initial;
+  --muted: initial;
+  --soft: initial;
   --stage-mix: initial;
+  --tile-bg: initial;
+  color: initial;
 }
 
 @media (hover: hover) {
@@ -313,11 +342,11 @@
 }
 
 @supports (animation-timeline: view()) {
-  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) {
+  .lab-combined-a-v2[data-reveal] .bento {
     view-timeline: --bento-band block;
   }
 
-  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) > .band-head {
+  .lab-combined-a-v2[data-reveal] .bento > .band-head:not([data-idle]) {
     animation: bento-head-lead linear both;
     animation-timeline: --bento-band;
     animation-range: cover 0% cover 100vh;
@@ -410,8 +439,8 @@
     transform 0.9s var(--ease) calc(0.5s + var(--i, 0) * 0.09s);
 }
 
-.lab-combined-a-v2[data-reveal] [data-in] .speed-grid li::before,
-.lab-combined-a-v2[data-reveal] [data-in] .speed-grid li > * {
+.lab-combined-a-v2[data-reveal] .speed[data-in] > .speed-grid > li::before,
+.lab-combined-a-v2[data-reveal] .speed[data-in] > .speed-grid > li > * {
   opacity: 1;
   transform: none;
 }
@@ -544,7 +573,7 @@
     padding-top: clamp(32px, 5vh, 56px);
   }
 
-  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) > .band-head {
+  .lab-combined-a-v2[data-reveal] .bento > .band-head:not([data-idle]) {
     animation-name: bento-head-lead-narrow;
   }
 
@@ -619,7 +648,7 @@
   .lab-combined-a-v2[data-reveal] [data-flow] > *,
   .lab-combined-a-v2[data-reveal] [data-flow] .band-head > *,
   .lab-combined-a-v2[data-reveal] .speed-grid li > *,
-  .lab-combined-a-v2[data-reveal] .bento-grid > .tile:not([data-in]) {
+  .lab-combined-a-v2[data-reveal] .bento-grid > .tile:not([data-tile-in]) {
     opacity: 1;
     transform: none;
     translate: none;

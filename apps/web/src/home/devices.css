@@ -74,7 +74,11 @@
   transition-delay: calc(0.42s + var(--dv-i, 0) * 110ms);
 }
 
-.lab-combined-a-v2[data-reveal] .devices[data-in] .dv-named .dv-glyph {
+.lab-combined-a-v2[data-reveal]
+  .devices[data-in]
+  > .band-head
+  .dv-named
+  .dv-glyph {
   opacity: 1;
   transform: none;
 }
@@ -528,9 +532,9 @@
   animation-delay: -0.4s;
 }
 
-.lab-combined-a-v2 .devices[data-idle] .dv-stage *,
-.lab-combined-a-v2 .devices[data-idle] .dv-stage *::before,
-.lab-combined-a-v2 .devices[data-idle] .dv-stage *::after {
+.lab-combined-a-v2 .devices .dv-stage:not(.is-playing) *,
+.lab-combined-a-v2 .devices .dv-stage:not(.is-playing) *::before,
+.lab-combined-a-v2 .devices .dv-stage:not(.is-playing) *::after {
   animation: none !important;
 }
 
@@ -1489,6 +1493,25 @@
 
 .lab-combined-a-v2 .dv-stage.is-in :is(.dv-rail, .dv-rail-more, .dv-crown) {
   opacity: 1;
+}
+
+@media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .lab-combined-a-v2 .devices[data-warm] .dv-stage {
+    content-visibility: visible;
+  }
+
+  .lab-combined-a-v2 .devices[data-warm] .dv-stage.is-armed:not(.is-in) .dv-in {
+    opacity: 0.001;
+    will-change: opacity, translate;
+  }
+
+  .lab-combined-a-v2
+    .devices[data-warm]
+    .dv-stage.is-armed:not(.is-in)
+    :is(.dv-rail, .dv-rail-more, .dv-crown) {
+    opacity: 0.001;
+    will-change: opacity;
+  }
 }
 
 @media (max-width: 1160px) {

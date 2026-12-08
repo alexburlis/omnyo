@@ -744,8 +744,8 @@
     transform 0.9s var(--ease) calc(0.35s + var(--i, 0) * 0.09s);
 }
 
-.lab-combined-a-v2[data-reveal] [data-in] .promise-grid li::before,
-.lab-combined-a-v2[data-reveal] [data-in] .promise-grid li > * {
+.lab-combined-a-v2[data-reveal] .promises[data-in] > .promise-grid > li::before,
+.lab-combined-a-v2[data-reveal] .promises[data-in] > .promise-grid > li > * {
   opacity: 1;
   transform: none;
 }
