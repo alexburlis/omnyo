@@ -60,18 +60,22 @@ html:not(.dark) .mac {
     translate: 0 0;
   }
   30% {
-    translate: calc(var(--mac-k) * 0.65%) calc(var(--mac-k) * -0.3%);
+    translate: 0.65% -0.3%;
   }
   72% {
-    translate: calc(var(--mac-k) * -0.5%) calc(var(--mac-k) * 0.18%);
+    translate: -0.5% 0.18%;
   }
 }
 
 @media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
   .mac[data-gl][data-on] .mac-rig {
     will-change: transform;
+  }
+  .mac[data-gl][data-on][data-mac-rest] .mac-rig {
+    will-change: transform;
     animation: mac-camera-glide 9.2s ease-in-out infinite;
   }
+  .is-reduced .mac[data-gl][data-on][data-mac-rest] .mac-rig,
   .is-reduced .mac[data-gl][data-on] .mac-rig {
     animation: none;
   }
@@ -172,13 +176,28 @@ html:not(.dark) .mac {
   background:
     linear-gradient(
       112deg,
-      rgb(220 232 249 / calc(0.045 + var(--glass-angle, 0) * 0.19)) 0%,
-      rgb(238 243 255 / calc(0.014 + var(--glass-angle, 0) * 0.07)) 18%,
+      rgb(220 232 249 / 0.045) 0%,
+      rgb(238 243 255 / 0.014) 18%,
       transparent 32% 72%,
       rgb(255 255 255 / 0.018) 86%,
       transparent 95%
     ),
     radial-gradient(120% 90% at 50% 40%, transparent 64%, rgb(0 0 0 / 0.16));
+  pointer-events: none;
+}
+
+.mac-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    112deg,
+    rgb(220 232 249 / 0.199) 0%,
+    rgb(238 243 255 / 0.071) 18%,
+    transparent 32% 100%
+  );
+  opacity: var(--glass-angle, 0);
   pointer-events: none;
 }
 

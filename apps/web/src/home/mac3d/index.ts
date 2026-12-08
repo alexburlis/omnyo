@@ -254,10 +254,13 @@ export function createMac3D({
   mac.lid.add(displayLight);
   scene.add(mac.rig);
 
+  let needsRender = true;
+
   const dress = () => {
     scene.environmentIntensity = dark ? 0.9 : 1.12;
 
     mac.setDark(dark);
+    needsRender = true;
   };
 
   dress();
@@ -290,6 +293,35 @@ export function createMac3D({
   let seen = true;
   let drawnAt = 0;
   let raf = 0;
+  let lastAway = NaN;
+  let lastLookX = NaN;
+  let lastLookY = NaN;
+  let lastLidTransform = "";
+  let lastLidOpacity = "";
+  let lastGlassAngle = "";
+  let lastMacIn = "";
+  let lastMacOn = "";
+
+  const setLid = (transform: string, opacity: string) => {
+    if (transform !== lastLidTransform) {
+      lastLidTransform = transform;
+      lid.style.transform = transform;
+    }
+
+    if (opacity !== lastLidOpacity) {
+      lastLidOpacity = opacity;
+      lid.style.opacity = opacity;
+    }
+  };
+
+  const setGlass = (angle: string) => {
+    if (!glass || angle === lastGlassAngle) return;
+
+    lastGlassAngle = angle;
+
+    if (angle) glass.style.setProperty("--glass-angle", angle);
+    else glass.style.removeProperty("--glass-angle");
+  };
 
   const measure = () => {
     frame.width = canvas.clientWidth;
@@ -339,6 +371,8 @@ export function createMac3D({
     ) {
       renderer.setDrawingBufferSize(frame.width, frame.height, ratio);
     }
+
+    needsRender = true;
   };
 
   const project = (x: number, v: number, index: number) => {
@@ -355,11 +389,28 @@ export function createMac3D({
     if (!rig) return;
 
     if (enter >= 1) {
-      rig.style.removeProperty("--mac-in");
-      rig.style.removeProperty("--mac-on");
+      if (lastMacIn !== "") {
+        lastMacIn = "";
+        rig.style.removeProperty("--mac-in");
+      }
+
+      if (lastMacOn !== "") {
+        lastMacOn = "";
+        rig.style.removeProperty("--mac-on");
+      }
     } else {
-      rig.style.setProperty("--mac-in", clamp(enter / 0.22).toFixed(3));
-      rig.style.setProperty("--mac-on", screenOn.toFixed(3));
+      const macIn = clamp(enter / 0.22).toFixed(3);
+      const macOn = screenOn.toFixed(3);
+
+      if (macIn !== lastMacIn) {
+        lastMacIn = macIn;
+        rig.style.setProperty("--mac-in", macIn);
+      }
+
+      if (macOn !== lastMacOn) {
+        lastMacOn = macOn;
+        rig.style.setProperty("--mac-on", macOn);
+      }
     }
 
     if (enter > 0.5 && !host.hasAttribute("data-on")) host.dataset.on = "";
@@ -390,6 +441,21 @@ export function createMac3D({
     look.y += (look.toY - look.y) * follow;
     drawnAt = now;
 
+    if (
+      !waking &&
+      !needsRender &&
+      Math.abs(away - lastAway) <= 1e-6 &&
+      Math.abs(look.x - lastLookX) <= 1e-6 &&
+      Math.abs(look.y - lastLookY) <= 1e-6
+    ) {
+      return;
+    }
+
+    needsRender = false;
+    lastAway = away;
+    lastLookX = look.x;
+    lastLookY = look.y;
+
     const alive = away * eased;
 
     const yaw = HERO.yaw * away + look.x * LOOK.yaw * alive;
@@ -406,10 +472,18 @@ export function createMac3D({
     mac.rig.rotation.set(pitch, yaw, 0);
     mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);
 
+    const hingeDelta = Math.abs(mac.hinge.rotation.x - shadowAngle);
+
+    const settledShadow =
+      !waking &&
+      Math.abs(look.toX - look.x) <= 0.0005 &&
+      Math.abs(look.toY - look.y) <= 0.0005;
+
     if (
       !Number.isFinite(shadowAngle) ||
-      Math.abs(mac.hinge.rotation.x - shadowAngle) > 0.0015 ||
-      (waking && entered)
+      hingeDelta > 0.04 ||
+      (((waking && entered) || away < 0.0005 || settledShadow) &&
+        hingeDelta > 0.0005)
     ) {
       shadowAngle = mac.hinge.rotation.x;
       renderer.shadowMap.needsUpdate = true;
@@ -422,9 +496,8 @@ export function createMac3D({
     if (waking) wake(enter, screenOn);
 
     if (away < 0.0005 && entered) {
-      lid.style.transform = "";
-      lid.style.opacity = "";
-      glass?.style.removeProperty("--glass-angle");
+      setLid("", "");
+      setGlass("");
 
       return;
     }
@@ -441,7 +514,7 @@ export function createMac3D({
     facing.set(0, 0, 1).transformDirection(mac.lid.matrixWorld);
 
     const incidence = facing.dot(toward);
-    glass?.style.setProperty("--glass-angle", clamp(1 - incidence).toFixed(2));
+    setGlass(clamp(1 - incidence).toFixed(2));
 
     const matrix =
       incidence > 0.03
@@ -449,8 +522,7 @@ export function createMac3D({
         : null;
 
     // INVARIANT: a lid seen from behind is hidden by opacity, because a child that sets its own visibility would show through.
-    lid.style.transform = matrix ?? "";
-    lid.style.opacity = matrix ? "" : "0";
+    setLid(matrix ?? "", matrix ? "" : "0");
   };
 
   /** The resting hero glides as one composited layer. Only a change of 3D pose needs another render. */
@@ -497,6 +569,11 @@ export function createMac3D({
     run();
   };
 
+  const redraw = () => {
+    needsRender = true;
+    run();
+  };
+
   const styled = new MutationObserver(() => {
     const pose = Number.parseFloat(host.style.getPropertyValue("--mac"));
 
@@ -524,9 +601,9 @@ export function createMac3D({
   sized.observe(canvas);
   sized.observe(lid);
   shown.observe(canvas);
-  reduce.addEventListener("change", run);
+  reduce.addEventListener("change", redraw);
   narrow.addEventListener("change", refit);
-  canvas.addEventListener("webglcontextrestored", run);
+  canvas.addEventListener("webglcontextrestored", redraw);
   window.addEventListener("pointermove", point, { passive: true });
   document.addEventListener("visibilitychange", run);
   measure();
@@ -540,9 +617,9 @@ export function createMac3D({
     sized.disconnect();
     shown.disconnect();
     cancelAnimationFrame(raf);
-    reduce.removeEventListener("change", run);
+    reduce.removeEventListener("change", redraw);
     narrow.removeEventListener("change", refit);
-    canvas.removeEventListener("webglcontextrestored", run);
+    canvas.removeEventListener("webglcontextrestored", redraw);
     window.removeEventListener("pointermove", point);
     document.removeEventListener("visibilitychange", run);
     delete host.dataset.gl;
@@ -552,6 +629,11 @@ export function createMac3D({
     lid.style.transform = "";
     lid.style.opacity = "";
     glass?.style.removeProperty("--glass-angle");
+    lastLidTransform = "";
+    lastLidOpacity = "";
+    lastGlassAngle = "";
+    lastMacIn = "";
+    lastMacOn = "";
     key.shadow.dispose();
     mac.dispose();
     environment.dispose();

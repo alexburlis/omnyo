@@ -413,6 +413,8 @@ export function SiteNav({
 
   useEffect(() => {
     let last = scrollY;
+    let lastHidden: boolean | null = null;
+    let lastScrolled: boolean | null = null;
 
     const update = () => {
       const node = header.current;
@@ -427,12 +429,20 @@ export function SiteNav({
           y > last &&
           node.querySelector("details[open]") === null;
 
-        node.toggleAttribute("data-hidden", hide);
+        if (hide !== lastHidden) {
+          lastHidden = hide;
+          node.toggleAttribute("data-hidden", hide);
+        }
 
         last = y;
       }
 
-      node.toggleAttribute("data-scrolled", y > NAV_SCROLL_SLOP);
+      const scrolled = y > NAV_SCROLL_SLOP;
+
+      if (scrolled !== lastScrolled) {
+        lastScrolled = scrolled;
+        node.toggleAttribute("data-scrolled", scrolled);
+      }
     };
 
     update();

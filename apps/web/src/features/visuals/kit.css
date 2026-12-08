@@ -60,7 +60,7 @@
 .fv-box:not([data-live]) .fv *,
 .fv-box:not([data-live]) .fv *::before,
 .fv-box:not([data-live]) .fv *::after {
-  animation-play-state: paused !important;
+  animation: none !important;
 }
 
 .fv {

@@ -206,8 +206,8 @@ const FUNCTION_ICONS: readonly ((pen: Pen) => void)[] = [
 ];
 
 function legends(keys: readonly Key[], anisotropy: number): Texture {
-  const scale = 2048 / WELL_WIDTH;
-  const { element, context } = canvas(2048, Math.round(WELL_DEPTH * scale));
+  const scale = 1024 / WELL_WIDTH;
+  const { element, context } = canvas(1024, Math.round(WELL_DEPTH * scale));
   const mm = (value: number) => value * scale;
 
   context.fillStyle = "#fff";
@@ -321,11 +321,11 @@ function grilleTile(anisotropy: number) {
 }
 
 function logo(anisotropy: number): Texture {
-  const { element, context } = canvas(512, 512);
-  const fit = 512 / 24;
+  const { element, context } = canvas(256, 256);
+  const fit = 256 / 24;
 
   context.fillStyle = "#000";
-  context.fillRect(0, 0, 512, 512);
+  context.fillRect(0, 0, 256, 256);
   context.fillStyle = "#fff";
   context.setTransform(fit, 0, 0, fit, 0, 0);
   context.fill(new Path2D(APPLE_LOGO));
@@ -449,6 +449,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
   };
 
   pad.onBeforeCompile = studioReflection;
+  pad.customProgramCacheKey = () => "mac-studio";
 
   const finish: MeshStandardMaterial["onBeforeCompile"] = (
     shader,
@@ -475,6 +476,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
   };
 
   body.onBeforeCompile = finish;
+  body.customProgramCacheKey = () => "mac-finish";
 
   const deckMetal = keep(body.clone());
   const bores = keep(grilleTile(anisotropy));
@@ -501,6 +503,8 @@ export function buildMac(anisotropy: number, environment: Texture) {
       );
   };
 
+  deckMetal.customProgramCacheKey = () => "mac-deck";
+
   const glass = keep(
     new MeshStandardMaterial({
       color: 0x020203,
@@ -522,6 +526,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
   );
 
   cap.onBeforeCompile = studioReflection;
+  cap.customProgramCacheKey = () => "mac-studio";
 
   const well = keep(body.clone());
   well.roughness = 0.54;
@@ -535,6 +540,8 @@ export function buildMac(anisotropy: number, environment: Texture) {
        diffuseColor.rgb *= mix(0.95, 0.62, smoothstep(0.0, 3.5, min(edge.x, edge.y)));`,
     );
   };
+
+  well.customProgramCacheKey = () => "mac-well";
 
   const plastic = keep(
     new MeshStandardMaterial({
@@ -573,7 +580,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const shade = keep(
     new MeshBasicMaterial({
-      map: keep(blob(512, 384, 74, 27, "rgb(0 0 0 / 0.9)")),
+      map: keep(blob(256, 192, 37, 13.5, "rgb(0 0 0 / 0.9)")),
       transparent: true,
       depthWrite: false,
     }),
@@ -581,7 +588,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const contact = keep(
     new MeshBasicMaterial({
-      map: keep(blob(512, 384, 20, 9, "rgb(0 0 0 / 0.9)")),
+      map: keep(blob(256, 192, 10, 4.5, "rgb(0 0 0 / 0.9)")),
       transparent: true,
       depthWrite: false,
       opacity: 0.88,
@@ -709,7 +716,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
       [
         { inset: 0, y: DECK - 1.5, out: 1, up: 0 },
         { inset: 0.2, y: DECK - 0.57, out: 1, up: 0.25 },
-        ...fillet(0.65, DECK + KEY_HEIGHT, "top", 3).map((p) => ({
+        ...fillet(0.65, DECK + KEY_HEIGHT, "top", 2).map((p) => ({
           ...p,
           inset: p.inset + 0.3,
         })),
@@ -717,27 +724,21 @@ export function buildMac(anisotropy: number, environment: Texture) {
         { inset: 1.05, y: DECK + KEY_HEIGHT - 0.035, out: -0.065, up: 1 },
         {
           inset: 1.05,
-          scale: 0.7,
-          y: DECK + KEY_HEIGHT - 0.16,
-          out: -0.045,
+          scale: 0.52,
+          y: DECK + KEY_HEIGHT - 0.21,
+          out: -0.03,
           up: 1,
         },
         {
           inset: 1.05,
-          scale: 0.36,
-          y: DECK + KEY_HEIGHT - 0.24,
-          out: -0.015,
-          up: 1,
-        },
-        {
-          inset: 1.05,
-          scale: 0.12,
+          scale: 0.14,
           y: DECK + KEY_HEIGHT - 0.26,
           out: 0,
           up: 1,
         },
       ],
-      4,
+      3,
+      { bottom: false },
     ).translate(key.x, 0, key.z),
   );
 
@@ -776,6 +777,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
           0.34,
           fillet(0.26, DECK + KEY_HEIGHT + 0.17, "top", 3),
           4,
+          { bottom: false },
         ).translate(key.x, 0, key.z + key.depth * 0.31),
       );
     }
@@ -812,6 +814,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
         5,
         fillet(0.24, DECK - 0.22, "top", 3),
         6,
+        { bottom: false },
       ).translate(0, 0, padZ),
       pad,
       1,
@@ -856,11 +859,9 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   const feet = [-1, 1].flatMap((sign) =>
     [16, MAC.depth - 16].map((z) =>
-      slab(7.7, 7.7, 7.6, fillet(0.8, 0, "bottom", 4), 6).translate(
-        sign * (halfWidth - 17),
-        0,
-        z,
-      ),
+      slab(7.7, 7.7, 7.6, fillet(0.8, 0, "bottom", 4), 6, {
+        top: false,
+      }).translate(sign * (halfWidth - 17), 0, z),
     ),
   );
 

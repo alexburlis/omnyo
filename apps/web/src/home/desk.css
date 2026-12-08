@@ -403,7 +403,53 @@
   border-radius: 11px;
   background: var(--dk-canvas);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  contain: layout style;
+}
+
+.dk-panel.is-active {
+  z-index: 1;
   animation: dk-fade 0.3s ease backwards;
+}
+
+.dk-panel:not(.is-active) {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.dk-panel:not(.is-active),
+.dk-panel:not(.is-active)
+  :is(
+    .dk-scan,
+    .dk-list,
+    .dk-in,
+    .dk-pop,
+    .dk-swap-a,
+    .dk-swap-b,
+    .dk-fold,
+    .dk-shift-run,
+    .dk-shift-tail,
+    .dk-unfold,
+    .dk-shift-check,
+    .dk-press,
+    .dk-spin,
+    .dk-ask,
+    .dk-line,
+    .dk-card--drag,
+    .dk-card--bump,
+    .dk-typing,
+    .dk-typing-dots i,
+    .dk-cursor,
+    .dk-cursor i,
+    .dk-scroll
+  ),
+.dk-panel:not(.is-active) .dk-press::after,
+.dk-panel:not(.is-active) .dk-tool--run::before,
+.dk-panel:not(.is-active) .dk-opt.is-picked::before,
+.dk-panel:not(.is-active) .dk-opt.is-picked .dk-radio::before,
+.dk-panel:not(.is-active) .dk-opt.is-picked .dk-radio::after,
+.dk-panel:not(.is-active) .dk-card--drag::before {
+  animation: none !important;
 }
 
 .dk-panel--board {
@@ -625,6 +671,10 @@
   animation: dk-spin 0.9s linear infinite;
 }
 
+.dk-scan .dk-spin {
+  animation-iteration-count: 2;
+}
+
 /* Settings navigation */
 .dk-side--nav {
   gap: 0;
@@ -796,7 +846,7 @@
   color: var(--dk-muted);
   font-size: 12px;
   opacity: 0;
-  visibility: hidden;
+  pointer-events: none;
   animation: dk-leave 0.3s ease 0.5s backwards;
 }
 
@@ -939,20 +989,32 @@
 
 /* Chat */
 .dk-col {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: 18px 30px 0;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(
-    transparent,
-    #000 12px calc(100% - 22px),
-    transparent
-  );
-  mask-image: linear-gradient(
-    transparent,
-    #000 12px calc(100% - 22px),
-    transparent
-  );
+}
+
+.dk-col::before,
+.dk-col::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.dk-col::before {
+  top: 0;
+  height: 12px;
+  background: linear-gradient(var(--dk-canvas), transparent);
+}
+
+.dk-col::after {
+  bottom: 0;
+  height: 22px;
+  background: linear-gradient(transparent, var(--dk-canvas));
 }
 
 .dk-scroll {
@@ -1070,7 +1132,20 @@
 }
 
 .dk-tool--run {
+  position: relative;
+  isolation: isolate;
   border-radius: 7px;
+}
+
+.dk-tool--run::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--dk-active);
+  opacity: 0;
+  pointer-events: none;
   animation: dk-flash 0.5s ease 1.3s;
 }
 
@@ -1276,8 +1351,8 @@
   background: var(--dk-canvas);
   box-shadow: var(--dk-lift);
   opacity: 0;
-  visibility: hidden;
-  transform: translateY(10px) scale(0.985);
+  pointer-events: none;
+  transform: translate3d(0, 10px, 0) scale(0.985);
   animation: dk-ask 4.05s linear backwards;
 }
 
@@ -1329,8 +1404,19 @@
 }
 
 .dk-opt.is-picked {
+  position: relative;
+  isolation: isolate;
+}
+
+.dk-opt.is-picked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
   background: var(--dk-hover);
-  animation: dk-hover 0.2s ease 2.05s backwards;
+  pointer-events: none;
+  animation: dk-show 0.2s ease 2.05s backwards;
 }
 
 .dk-radio {
@@ -1343,9 +1429,14 @@
   border-radius: 50%;
 }
 
-.dk-opt.is-picked .dk-radio {
-  border-color: var(--dk-primary);
-  animation: dk-ring 0.01s steps(1) 2.5s backwards;
+.dk-opt.is-picked .dk-radio::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border: 1.5px solid var(--dk-primary);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: dk-show 0.01s steps(1) 2.5s backwards;
 }
 
 .dk-opt.is-picked .dk-radio::after {
@@ -1404,6 +1495,10 @@
   animation:
     dk-enable 0.2s ease 2.5s backwards,
     dk-press 0.32s ease 3.45s;
+}
+
+.dk-ask .dk-press::after {
+  animation: dk-press-tint 0.32s ease 3.45s;
 }
 
 /* Tasks */
@@ -1666,6 +1761,18 @@
   animation: dk-drag 1.5s cubic-bezier(0.45, 0, 0.2, 1) 0.9s backwards;
 }
 
+.dk-card--drag::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: var(--dk-float);
+  opacity: 0;
+  pointer-events: none;
+  animation: dk-drag-shadow 1.5s cubic-bezier(0.45, 0, 0.2, 1) 0.9s backwards;
+}
+
 .dk-card--bump {
   animation: dk-bump 0.35s var(--dk-ease) 2s backwards;
 }
@@ -1807,15 +1914,15 @@
   height: 4px;
   border-radius: 50%;
   background: var(--dk-muted);
-  animation: dk-bounce 0.9s ease-in-out infinite;
+  animation: dk-bounce 0.9s ease-in-out var(--d, 0s) 2;
 }
 
 .dk-typing-dots i:nth-child(2) {
-  animation-delay: 0.15s;
+  animation-delay: calc(var(--d, 0s) + 0.15s);
 }
 
 .dk-typing-dots i:nth-child(3) {
-  animation-delay: 0.3s;
+  animation-delay: calc(var(--d, 0s) + 0.3s);
 }
 
 .dk-channel-composer {
@@ -1847,7 +1954,6 @@
   z-index: 20;
   width: 17px;
   pointer-events: none;
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
 }
 
 .dk-cursor svg {
@@ -1887,7 +1993,7 @@
 
 .dk-swap-a {
   opacity: 0;
-  visibility: hidden;
+  pointer-events: none;
   animation: dk-leave 0.22s ease var(--dk-swap-at, 0s) backwards;
 }
 
@@ -1895,35 +2001,87 @@
   animation: dk-arrive 0.3s var(--dk-ease) var(--dk-swap-at, 0s) backwards;
 }
 
+.dk-fold-slot {
+  position: relative;
+  height: 0;
+  overflow: visible;
+}
+
 .dk-fold {
-  display: grid;
-  grid-template-rows: 0fr;
+  position: absolute;
+  inset: 0 0 auto 0;
   opacity: 0;
+  pointer-events: none;
   animation: dk-fold 0.4s var(--dk-ease) var(--dk-swap-at, 0s) backwards;
 }
 
+.dk-shift-run,
+.dk-shift-check {
+  display: flex;
+  flex-direction: column;
+}
+
+.dk-shift-tail {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: dk-shift-tail 0.45s var(--dk-ease) var(--dk-swap-at, 0s) backwards;
+}
+
+.dk-shift-run {
+  animation: dk-shift-run 0.4s var(--dk-ease) var(--dk-swap-at, 0s) backwards;
+}
+
 .dk-unfold {
-  display: grid;
-  grid-template-rows: 1fr;
+  overflow: hidden;
   animation: dk-unfold 0.45s var(--dk-ease) var(--d, var(--dk-swap-at, 0s))
     backwards;
 }
 
+.dk-unfold.dk-term-wrap {
+  transform-origin: top center;
+  animation: dk-term-unfold 0.45s var(--dk-ease) var(--d, 0s) backwards;
+}
+
+.dk-shift-check {
+  animation: dk-shift-check 0.45s var(--dk-ease) var(--d, 0s) backwards;
+}
+
 .dk-press {
+  position: relative;
+  overflow: hidden;
   animation: dk-press 0.32s ease var(--dk-press-at, 0s);
 }
 
-.desk-screen.is-import {
+.dk-press::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(0 0 0 / 0.14);
+  opacity: 0;
+  pointer-events: none;
+  animation: dk-press-tint 0.32s ease var(--dk-press-at, 0s);
+}
+
+.dk-panel--import {
   --dk-press-at: 2.6s;
   --dk-swap-at: 4.2s;
 }
 
-.desk-screen.is-answer {
+.dk-panel--answer {
   --dk-swap-at: 3.9s;
 }
 
-.desk-screen.is-board {
+.dk-panel--board {
   --dk-swap-at: 2.3s;
+}
+
+.dk-top,
+.dk-rail,
+.dk-foot {
+  --dk-swap-at: 3.9s;
+  contain: layout style;
 }
 
 @keyframes dk-fade {
@@ -1955,7 +2113,6 @@
 @keyframes dk-leave {
   from {
     opacity: 1;
-    visibility: visible;
   }
 }
 
@@ -1968,22 +2125,56 @@
 
 @keyframes dk-fold {
   from {
-    grid-template-rows: 1fr;
     opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes dk-shift-run {
+  from {
+    transform: translate3d(0, 30px, 0);
+  }
+}
+
+@keyframes dk-shift-tail {
+  from {
+    transform: translate3d(0, -14.3px, 0);
   }
 }
 
 @keyframes dk-unfold {
   from {
-    grid-template-rows: 0fr;
     opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+}
+
+@keyframes dk-term-unfold {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scaleY(0.02);
+  }
+}
+
+@keyframes dk-shift-check {
+  from {
+    transform: translate3d(0, -331px, 0);
   }
 }
 
 @keyframes dk-press {
   40% {
     transform: scale(0.95);
-    filter: brightness(0.86);
+  }
+}
+
+@keyframes dk-press-tint {
+  40% {
+    opacity: 1;
   }
 }
 
@@ -1993,21 +2184,9 @@
   }
 }
 
-@keyframes dk-hover {
-  from {
-    background-color: transparent;
-  }
-}
-
-@keyframes dk-ring {
-  from {
-    border-color: var(--dk-input);
-  }
-}
-
 @keyframes dk-flash {
   30% {
-    background-color: var(--dk-active);
+    opacity: 1;
   }
 }
 
@@ -2050,15 +2229,13 @@
   0%,
   10% {
     opacity: 0;
-    visibility: visible;
-    transform: translateY(18px) scale(0.985);
+    transform: translate3d(0, 18px, 0) scale(0.985);
     animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   22%,
   92% {
     opacity: 1;
-    visibility: visible;
     transform: none;
     animation-timing-function: ease-in;
   }
@@ -2076,10 +2253,27 @@
   }
 }
 
-@keyframes dk-click-again {
+@keyframes dk-click-answer {
   0% {
     opacity: 0.9;
     transform: scale(0.3);
+    animation-timing-function: ease-out;
+  }
+
+  32.14% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+
+  67.85% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+
+  67.86% {
+    opacity: 0.9;
+    transform: scale(0.3);
+    animation-timing-function: ease-out;
   }
 
   100% {
@@ -2182,13 +2376,13 @@
   left: 10px;
 }
 
-.is-compact.is-answer .dk-scroll > :nth-child(-n + 3),
-.is-compact.is-check .dk-scroll > :not(.dk-tool--run, .dk-term-wrap),
-.is-compact.is-check .dk-dock {
+.is-compact .dk-panel--answer .dk-scroll > :nth-child(-n + 3),
+.is-compact .dk-panel--check .dk-scroll > :not(.dk-tool--run, .dk-term-wrap),
+.is-compact .dk-panel--check .dk-dock {
   display: none;
 }
 
-.is-compact.is-check .dk-scroll {
+.is-compact .dk-panel--check .dk-scroll {
   transform: none;
   animation: none;
 }
@@ -2211,106 +2405,104 @@
 }
 
 /* Choreography. Positions are in the desktop's own pixels, measured against the panel, so they hold at every size. */
-.is-import .dk-cursor {
-  translate: 486px 584px;
+.dk-panel--import .dk-cursor {
+  transform: translate3d(486px, 584px, 0);
   animation: dk-cursor-import 5s linear backwards;
 }
 
-.is-import .dk-cursor i {
+.dk-panel--import .dk-cursor i {
   animation: dk-click 0.45s ease-out 2.58s;
 }
 
-.is-answer .dk-cursor {
-  translate: 868px 470px;
+.dk-panel--answer .dk-cursor {
+  transform: translate3d(868px, 470px, 0);
   animation: dk-cursor-answer 5s linear backwards;
 }
 
-.is-answer .dk-cursor i {
-  animation:
-    dk-click 0.45s ease-out 2.48s,
-    dk-click-again 0.45s ease-out 3.43s;
+.dk-panel--answer .dk-cursor i {
+  animation: dk-click-answer 1.4s linear 2.48s;
 }
 
-.is-check .dk-cursor {
-  translate: 668px 318px;
+.dk-panel--check .dk-cursor {
+  transform: translate3d(668px, 318px, 0);
   animation: dk-cursor-check 3s linear backwards;
 }
 
-.is-check .dk-cursor i {
+.dk-panel--check .dk-cursor i {
   animation: dk-click 0.45s ease-out 1.28s;
 }
 
-.is-check .dk-scroll {
-  transform: translateY(-100px);
+.dk-panel--check .dk-scroll {
+  transform: translate3d(0, -100px, 0);
   animation: dk-scroll-check 0.75s var(--dk-ease) 1.5s backwards;
 }
 
-.is-board .dk-cursor {
-  translate: 742px 268px;
+.dk-panel--board .dk-cursor {
+  transform: translate3d(742px, 268px, 0);
   animation: dk-cursor-board 4s linear backwards;
 }
 
-.is-board .dk-cursor i {
+.dk-panel--board .dk-cursor i {
   animation: dk-click 0.45s ease-out 0.9s;
 }
 
 @keyframes dk-cursor-import {
   0%,
   32% {
-    translate: 742px 236px;
+    transform: translate3d(742px, 236px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   49%,
   62% {
-    translate: 436px 544px;
+    transform: translate3d(436px, 544px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   78% {
-    translate: 486px 584px;
+    transform: translate3d(486px, 584px, 0);
   }
 }
 
 @keyframes dk-cursor-answer {
   0%,
   24% {
-    translate: 676px 262px;
+    transform: translate3d(676px, 262px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   39%,
   53% {
-    translate: 452px 484px;
+    transform: translate3d(452px, 484px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   66%,
   76% {
-    translate: 952px 604px;
+    transform: translate3d(952px, 604px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   92% {
-    translate: 868px 470px;
+    transform: translate3d(868px, 470px, 0);
   }
 }
 
 @keyframes dk-cursor-check {
   0%,
   12% {
-    translate: 712px 402px;
+    transform: translate3d(712px, 402px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   38%,
   56% {
-    translate: 432px 223px;
+    transform: translate3d(432px, 223px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   88% {
-    translate: 668px 318px;
+    transform: translate3d(668px, 318px, 0);
   }
 }
 
@@ -2323,67 +2515,79 @@
 @keyframes dk-cursor-board {
   0%,
   5% {
-    translate: 706px 462px;
+    transform: translate3d(706px, 462px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   20%,
   27.75% {
-    translate: 492px 338px;
+    transform: translate3d(492px, 338px, 0);
     animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
   }
 
   52.5%,
   63% {
-    translate: 682px 128px;
+    transform: translate3d(682px, 128px, 0);
     animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   86% {
-    translate: 742px 268px;
+    transform: translate3d(742px, 268px, 0);
   }
 }
 
 @keyframes dk-drag {
   0% {
-    transform: translate(-190px, 205px);
-    box-shadow: 0 1px 1.5px rgb(0 0 0 / 0.05);
+    transform: translate3d(-190px, 205px, 0);
     animation-timing-function: ease-out;
   }
 
   14% {
-    transform: translate(-190px, 205px) rotate(2.4deg) scale(1.03);
-    box-shadow: var(--dk-float);
+    transform: translate3d(-190px, 205px, 0) rotate(2.4deg) scale(1.03);
     animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
   }
 
   80% {
-    transform: translate(0, -4px) rotate(2.4deg) scale(1.03);
-    box-shadow: var(--dk-float);
+    transform: translate3d(0, -4px, 0) rotate(2.4deg) scale(1.03);
     animation-timing-function: ease-out;
+  }
+}
+
+@keyframes dk-drag-shadow {
+  0%,
+  100% {
+    opacity: 0;
+  }
+
+  14%,
+  80% {
+    opacity: 1;
   }
 }
 
 @keyframes dk-bump {
   from {
-    transform: translateY(-93px);
+    transform: translate3d(0, -93px, 0);
   }
 }
 
 /* Nothing plays until the Mac has opened. */
 .mac:not([data-on], [data-flat]) .dk-panel *,
+.mac:not([data-on], [data-flat]) .dk-panel *::before,
 .mac:not([data-on], [data-flat]) .dk-panel *::after,
 .mac:not([data-on], [data-flat]) .dk-swap > * {
   animation-play-state: paused !important;
 }
 
 .is-reduced .desk *,
+.is-reduced .desk *::before,
 .is-reduced .desk *::after {
   animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .desk *,
+  .desk *::before,
   .desk *::after {
     animation: none !important;
   }

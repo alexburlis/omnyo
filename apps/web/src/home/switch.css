@@ -209,7 +209,7 @@
 }
 
 .lab-combined-a-v2 .switch-pane--source .switch-pane-head {
-  animation: switch-fade 0.45s var(--ease) both;
+  animation: switch-fade 0.45s var(--ease) backwards;
 }
 
 .lab-combined-a-v2 .switch-pane-title {

@@ -51,9 +51,11 @@ import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
+  type ComponentType,
   type CSSProperties,
   type ReactNode,
   memo,
+  startTransition,
   useEffect,
   useRef,
   useState,
@@ -259,7 +261,7 @@ function TopBar({ scene, run }: { scene: DeskScene; run: number }) {
           <span className="dk-tb">
             <I icon={MoreHorizontalIcon} />
           </span>
-          <p className="dk-glance" key={run}>
+          <p className="dk-glance" key={scene === "answer" ? run : "s"}>
             {head.glance}
           </p>
         </>
@@ -536,53 +538,92 @@ function Inbox({ open }: { open: "answer" | "check" }) {
       <Section title="Needs you" count={live ? <Swap from="2" to="1" /> : 1} />
       <Row title="Fix invoice rounding" project="hl" state="attn" age="12m" />
       {live ? (
-        <div className="dk-fold">
-          <div>
+        <>
+          <div className="dk-fold-slot">
+            <div className="dk-fold">
+              <Row
+                title="Review: Add CSV export"
+                project="hl"
+                state="attn"
+                age="1h"
+                on
+              />
+            </div>
+          </div>
+          <div className="dk-shift-run">
+            <Section title="Running" count={<Swap from="1" to="2" />} />
+          </div>
+          <div className="dk-unfold">
             <Row
               title="Review: Add CSV export"
+              preview="Adding voided invoices to the export"
               project="hl"
-              state="attn"
-              age="1h"
+              state="run"
               on
             />
           </div>
-        </div>
-      ) : null}
-      <Section title="Running" count={live ? <Swap from="1" to="2" /> : 2} />
-      <div className={live ? "dk-unfold" : undefined}>
-        <div>
+          <div className="dk-shift-tail">
+            <Row
+              title="Fix markdown preview flicker"
+              preview="Tracing the re-render in the editor pane"
+              project="an"
+              state="run"
+            />
+            <Section title="Finished" count={FINISHED.length + 1} />
+            <Row
+              title="Add CSV export"
+              preview="CSV export is in place; 32 tests pass"
+              project="hl"
+              state="ok"
+            />
+            {FINISHED.map((thread) => (
+              <Row
+                title={thread.title}
+                preview={thread.preview}
+                project={thread.project}
+                state="ok"
+                key={thread.title}
+              />
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <Section title="Running" count={2} />
+          <div>
+            <Row
+              title="Review: Add CSV export"
+              preview="Adding voided invoices to the export"
+              project="hl"
+              state="run"
+              on={false}
+            />
+          </div>
           <Row
-            title="Review: Add CSV export"
-            preview="Adding voided invoices to the export"
-            project="hl"
+            title="Fix markdown preview flicker"
+            preview="Tracing the re-render in the editor pane"
+            project="an"
             state="run"
-            on={live}
           />
-        </div>
-      </div>
-      <Row
-        title="Fix markdown preview flicker"
-        preview="Tracing the re-render in the editor pane"
-        project="an"
-        state="run"
-      />
-      <Section title="Finished" count={FINISHED.length + 1} />
-      <Row
-        title="Add CSV export"
-        preview="CSV export is in place; 32 tests pass"
-        project="hl"
-        state="ok"
-        on={!live}
-      />
-      {FINISHED.map((thread) => (
-        <Row
-          title={thread.title}
-          preview={thread.preview}
-          project={thread.project}
-          state="ok"
-          key={thread.title}
-        />
-      ))}
+          <Section title="Finished" count={FINISHED.length + 1} />
+          <Row
+            title="Add CSV export"
+            preview="CSV export is in place; 32 tests pass"
+            project="hl"
+            state="ok"
+            on
+          />
+          {FINISHED.map((thread) => (
+            <Row
+              title={thread.title}
+              preview={thread.preview}
+              project={thread.project}
+              state="ok"
+              key={thread.title}
+            />
+          ))}
+        </>
+      )}
     </aside>
   );
 }
@@ -666,7 +707,7 @@ function Box() {
   );
 }
 
-function ImportScene() {
+const ImportScene = memo(function ImportScene() {
   return (
     <>
       <aside className="dk-side dk-side--nav">
@@ -782,7 +823,7 @@ function ImportScene() {
       <Cursor />
     </>
   );
-}
+});
 
 const ANSWER_OPTIONS = [
   {
@@ -799,7 +840,7 @@ const ANSWER_OPTIONS = [
 
 const ANSWER_SENT_AT = 3.9;
 
-function AnswerScene() {
+const AnswerScene = memo(function AnswerScene() {
   return (
     <>
       <Inbox open="answer" />
@@ -898,7 +939,7 @@ function AnswerScene() {
       <Cursor />
     </>
   );
-}
+});
 
 const TEST_FILES = [
   "test/totals.test.ts (6 tests) 9ms",
@@ -951,7 +992,7 @@ function Edited({
   );
 }
 
-function CheckScene() {
+const CheckScene = memo(function CheckScene() {
   return (
     <>
       <Inbox open="check" />
@@ -1042,25 +1083,27 @@ function CheckScene() {
                 </div>
               </div>
             </div>
-            <p className="dk-tool">
-              <I icon={ComputerTerminal01Icon} size={15} />
-              <span>
-                Ran <code>pnpm typecheck</code>
-              </span>
-              <span className="dk-took">10s</span>
-            </p>
-            <div className="dk-msg">
-              <p>CSV export is in place.</p>
-              <ul>
-                <li>
-                  <code>GET /invoices/export.csv</code> returns the filtered
-                  invoice list with the table’s columns.
-                </li>
-                <li>
-                  Totals use <code>formatCents</code>, so each row shows its own
-                  currency.
-                </li>
-              </ul>
+            <div className="dk-shift-check" style={at(TERM_OPEN_AT)}>
+              <p className="dk-tool">
+                <I icon={ComputerTerminal01Icon} size={15} />
+                <span>
+                  Ran <code>pnpm typecheck</code>
+                </span>
+                <span className="dk-took">10s</span>
+              </p>
+              <div className="dk-msg">
+                <p>CSV export is in place.</p>
+                <ul>
+                  <li>
+                    <code>GET /invoices/export.csv</code> returns the filtered
+                    invoice list with the table’s columns.
+                  </li>
+                  <li>
+                    Totals use <code>formatCents</code>, so each row shows its
+                    own currency.
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>
@@ -1071,7 +1114,7 @@ function CheckScene() {
       <Cursor />
     </>
   );
-}
+});
 
 type TaskState = "backlog" | "todo" | "progress" | "review" | "done";
 
@@ -1258,7 +1301,7 @@ const CHANNEL: readonly {
   },
 ];
 
-function BoardScene() {
+const BoardScene = memo(function BoardScene() {
   return (
     <>
       <main className="dk-main dk-board">
@@ -1360,12 +1403,20 @@ function BoardScene() {
       <Cursor />
     </>
   );
-}
+});
 
 function Cursor() {
   return (
     <span className="dk-cursor">
       <svg viewBox="0 0 20 24">
+        <path
+          d="M3 2.2v17.3l4.3-4.1 2.7 6.4 3-1.3-2.7-6.2h6z"
+          transform="translate(0 1.1)"
+          fill="rgb(0 0 0 / 0.22)"
+          stroke="rgb(0 0 0 / 0.14)"
+          strokeWidth="2.4"
+          strokeLinejoin="round"
+        />
         <path
           d="M3 2.2v17.3l4.3-4.1 2.7 6.4 3-1.3-2.7-6.2h6z"
           fill="#0b0b0c"
@@ -1379,21 +1430,84 @@ function Cursor() {
   );
 }
 
-const SCENES: Record<DeskScene, () => ReactNode> = {
+const SCENES: Record<DeskScene, ComponentType> = {
   import: ImportScene,
   answer: AnswerScene,
   check: CheckScene,
   board: BoardScene,
 };
 
+const ALL_SCENES: readonly DeskScene[] = ["import", "answer", "check", "board"];
+
 /**
  * A fixed-size macOS desktop scaled to whatever screen it is given, so every viewport sees the same layout.
  * `run` restarts the scene's choreography.
  */
-export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
+export function Desk({
+  scene,
+  run,
+  warm = false,
+}: {
+  scene: DeskScene;
+  run: number;
+  warm?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const runRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
-  const Scene = SCENES[scene];
+  const [mounted, setMounted] = useState<readonly DeskScene[]>(() => [scene]);
+  const lastRunRef = useRef(run);
+
+  useEffect(() => {
+    setMounted((prev) => (prev.includes(scene) ? prev : [...prev, scene]));
+  }, [scene]);
+
+  useEffect(() => {
+    if (!warm || mounted.length >= ALL_SCENES.length) return;
+    let cancelled = false;
+
+    const timer = window.setTimeout(
+      () => {
+        if (cancelled) return;
+        startTransition(() => {
+          setMounted((prev) => {
+            const missing = ALL_SCENES.find((id) => !prev.includes(id));
+
+            return missing ? [...prev, missing] : prev;
+          });
+        });
+      },
+      mounted.length === 1 ? 40 : 160,
+    );
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [warm, mounted.length]);
+
+  useEffect(() => {
+    if (lastRunRef.current === run) return;
+    lastRunRef.current = run;
+    const container = runRef.current;
+
+    if (!container) return;
+
+    const frame = requestAnimationFrame(() => {
+      const panel = container.querySelector<HTMLElement>(".dk-panel.is-active");
+
+      if (!panel) return;
+
+      for (const anim of panel.getAnimations({ subtree: true })) {
+        if (anim instanceof CSSAnimation) {
+          anim.cancel();
+          anim.play();
+        }
+      }
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [run, scene]);
 
   useEffect(() => {
     const screen = ref.current;
@@ -1423,6 +1537,10 @@ export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
     return () => observer.disconnect();
   }, []);
 
+  const panelsToRender = mounted.includes(scene)
+    ? mounted
+    : [...mounted, scene];
+
   return (
     <div
       ref={ref}
@@ -1433,15 +1551,23 @@ export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
         <MenuBar />
         <div className="walk-window" data-anchor="product-frame">
           <div className="dk">
-            <div className="dk-run">
+            <div className="dk-run" ref={runRef}>
               <TopBar scene={scene} run={run} />
               <Rail scene={scene} run={run} />
-              <div
-                className={`dk-panel dk-panel--${scene}`}
-                key={`${scene}:${run}`}
-              >
-                <Scene />
-              </div>
+              {panelsToRender.map((id) => {
+                const Scene = SCENES[id];
+                const activePanel = id === scene;
+
+                return (
+                  <div
+                    className={`dk-panel dk-panel--${id}${activePanel ? " is-active" : ""}`}
+                    key={id}
+                    aria-hidden={!activePanel || undefined}
+                  >
+                    <Scene />
+                  </div>
+                );
+              })}
               <Foot scene={scene} run={run} />
             </div>
           </div>

@@ -202,11 +202,36 @@ const HERO_REPLAY_PX = 240;
 function Product({ hero }: { hero: ReactNode }) {
   const [active, setActive] = useState(0);
   const [run, setRun] = useState(0);
+  const [warmDesk, setWarmDesk] = useState(false);
   const current = STEPS[active] ?? STEPS[0];
   const sectionRef = useRef<HTMLElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const stepperRef = useRef<BeatStepper | null>(null);
+
+  useEffect(() => {
+    if (active > 0) setWarmDesk(true);
+  }, [active]);
+
+  useEffect(() => {
+    if (warmDesk) return;
+    const section = sectionRef.current;
+
+    if (!section) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setWarmDesk(true);
+        observer.disconnect();
+      },
+      { threshold: 0.02 },
+    );
+
+    observer.observe(section);
+
+    return () => observer.disconnect();
+  }, [warmDesk]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -251,18 +276,8 @@ function Product({ hero }: { hero: ReactNode }) {
       if (!document.hidden && watched) again();
     }, REPLAY_MS);
 
-    const landing = new MutationObserver(() => {
-      if (pin.hasAttribute("data-landed")) again();
-    });
-
-    landing.observe(pin, {
-      attributes: true,
-      attributeFilter: ["data-landed"],
-    });
-
     return () => {
       clearInterval(replay);
-      landing.disconnect();
     };
   }, [active]);
 
@@ -323,11 +338,7 @@ function Product({ hero }: { hero: ReactNode }) {
           <ol
             className="kinetic-rail walk-rail"
             aria-label="Walkthrough steps"
-            style={
-              {
-                "--fill": active / Math.max(1, STEPS.length - 1),
-              } as CSSProperties
-            }
+            data-step={active}
           >
             {STEPS.map((entry, index) => (
               <li key={entry.id} className={stateOf(index, active)}>
@@ -352,7 +363,7 @@ function Product({ hero }: { hero: ReactNode }) {
       <div className="mac-layer">
         <div className="mac-pinned">
           <MacBook className="walk-mac">
-            <Desk scene={current.id} run={run} />
+            <Desk scene={current.id} run={run} warm={warmDesk} />
           </MacBook>
         </div>
       </div>

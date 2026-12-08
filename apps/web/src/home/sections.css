@@ -4,6 +4,7 @@
   position: relative;
   z-index: 2;
   color: var(--fg);
+  contain: layout style;
 }
 
 .lab-combined-a-v2 .band {
@@ -14,6 +15,7 @@
   margin: 0 auto;
   padding: clamp(96px, 16vh, 190px) clamp(20px, 4.6vw, 76px)
     clamp(40px, 7vh, 90px);
+  contain: layout style;
 }
 
 .lab-combined-a-v2 .band-head {
@@ -189,8 +191,7 @@
   border-radius: 14px;
   background: oklch(0.997 0.002 268);
   overflow: hidden;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
+  contain: layout style paint;
 }
 
 .lab-combined-a-v2 .tile-visual::after {
@@ -289,11 +290,11 @@
 }
 
 @supports (animation-timeline: view()) {
-  .lab-combined-a-v2[data-reveal] .bento {
+  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) {
     view-timeline: --bento-band block;
   }
 
-  .lab-combined-a-v2[data-reveal] .bento > .band-head {
+  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) > .band-head {
     animation: bento-head-lead linear both;
     animation-timeline: --bento-band;
     animation-range: cover 0% cover 100vh;
@@ -306,7 +307,21 @@
   }
 
   32% {
-    transform: translateY(var(--bento-lead, -64px));
+    transform: translateY(-64px);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes bento-head-lead-narrow {
+  0% {
+    transform: none;
+  }
+
+  32% {
+    transform: translateY(-36px);
   }
 
   100% {
@@ -503,9 +518,11 @@
   }
 
   .lab-combined-a-v2 .bento {
-    --bento-lead: -36px;
-
     padding-top: clamp(32px, 5vh, 56px);
+  }
+
+  .lab-combined-a-v2[data-reveal] .bento:not([data-idle]) > .band-head {
+    animation-name: bento-head-lead-narrow;
   }
 
   .lab-combined-a-v2 .bento-grid {

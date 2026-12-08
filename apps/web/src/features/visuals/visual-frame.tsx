@@ -1,8 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  type ComponentType,
-} from "react";
+import { useEffect, useRef, type ComponentType } from "react";
 
 export interface VisualModule {
   label: string;
@@ -22,7 +18,7 @@ function observeLive(element: HTMLElement) {
         else delete entry.target.dataset.live;
       }
     },
-    { rootMargin: "-6% 0px" },
+    { rootMargin: "120px 0px" },
   );
 
   const observer = liveObserver;

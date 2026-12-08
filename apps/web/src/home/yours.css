@@ -15,6 +15,10 @@
   filter: blur(calc((1 - var(--t)) * 9px));
 }
 
+.lab-open-5 .yours--route:not([data-idle]) .yours-title .k {
+  will-change: transform, opacity;
+}
+
 .lab-open-5 .yours--route .route {
   position: relative;
   flex: 1 1 auto;

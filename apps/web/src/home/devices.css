@@ -529,6 +529,12 @@
   animation-delay: -0.4s;
 }
 
+.lab-combined-a-v2 .devices[data-idle] .dv-stage *,
+.lab-combined-a-v2 .devices[data-idle] .dv-stage *::before,
+.lab-combined-a-v2 .devices[data-idle] .dv-stage *::after {
+  animation: none !important;
+}
+
 .lab-combined-a-v2 .dv-swap .is-need {
   color: var(--accent-text, var(--accent));
 }
@@ -1116,7 +1122,7 @@
 }
 
 .lab-combined-a-v2 .dv-role-now {
-  animation: dv-swap-in 0.5s var(--ease) 0.45s both;
+  animation: dv-swap-in 0.5s var(--ease) 0.45s backwards;
 }
 
 .lab-combined-a-v2 .dv-machine.is-server .dv-role-now {
@@ -1195,7 +1201,7 @@
 
 .lab-combined-a-v2 .dv-caption-now,
 .lab-combined-a-v2 .dv-phone-server {
-  animation: dv-swap-in 0.55s var(--ease) both;
+  animation: dv-swap-in 0.55s var(--ease) backwards;
 }
 
 .lab-combined-a-v2 .dv-caption-hint::before {

@@ -87,7 +87,36 @@ const at = (sample: Sample, inset: number) => {
 
 type Ring = readonly (readonly [number, number])[];
 
-function cap(ring: Ring, up: boolean, holes: readonly Ring[] = []) {
+function cap(
+  ring: Ring,
+  up: boolean,
+  holes: readonly Ring[] = [],
+  convex = false,
+) {
+  if (convex && holes.length === 0) {
+    if (ring.length < 3) return [];
+
+    const [ax, az] = ring[0] ?? [0, 0];
+    let turn = 0;
+
+    for (let i = 1; i < ring.length - 1; i += 1) {
+      const [bx, bz] = ring[i] ?? [0, 0];
+      const [cx, cz] = ring[i + 1] ?? [0, 0];
+      turn = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+
+      if (Math.abs(turn) > 1e-8) break;
+    }
+
+    const forward = turn < 0 === up;
+    const out: [number, number, number][] = [];
+
+    for (let i = 1; i < ring.length - 1; i += 1) {
+      out.push(forward ? [0, i, i + 1] : [0, i + 1, i]);
+    }
+
+    return out;
+  }
+
   const all = [ring, ...holes].flat();
 
   const triangles = ShapeUtils.triangulateShape(
@@ -152,7 +181,9 @@ export function sweep(
     radius: number;
     drop: number;
   }[] = [],
+  options: { bottom?: boolean; top?: boolean; convex?: boolean } = {},
 ): BufferGeometry {
+  const { bottom = true, top = true, convex = false } = options;
   const count = plan.length;
   const positions: number[] = [];
   const normals: number[] = [];
@@ -208,7 +239,7 @@ export function sweep(
       positions.push(x, point.y, z);
       normals.push(0, up ? 1 : -1, 0);
     });
-    cap(ring, up, holes).forEach((triangle) => {
+    cap(ring, up, holes, convex && holes.length === 0).forEach((triangle) => {
       indices.push(...triangle.map((index) => start + index));
     });
   };
@@ -216,9 +247,9 @@ export function sweep(
   const first = profile[0];
   const last = profile[profile.length - 1];
 
-  if (first) lid(first, false);
+  if (first && bottom) lid(first, false);
 
-  if (last) {
+  if (last && top) {
     lid(last, true);
 
     for (const pocket of pockets) {
@@ -275,7 +306,12 @@ export const slab = (
   radius: number | Radii,
   profile: readonly ProfilePoint[],
   arc = 10,
-) => sweep(roundedRect(halfWidth, halfDepth, radius, arc), profile);
+  options: { bottom?: boolean; top?: boolean; convex?: boolean } = {},
+) =>
+  sweep(roundedRect(halfWidth, halfDepth, radius, arc), profile, [], {
+    convex: true,
+    ...options,
+  });
 
 /** A flat rounded rectangle facing up, with UVs across its bounds: glass, trackpad and other inlays. */
 export function plate(
@@ -309,7 +345,7 @@ export function plate(
     new BufferAttribute(new Float32Array(normals), 3),
   );
   geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-  geometry.setIndex(cap(ring, true).flat());
+  geometry.setIndex(cap(ring, true, [], true).flat());
 
   return geometry;
 }
