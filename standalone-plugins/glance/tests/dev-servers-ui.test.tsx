@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderSlot, type PluginRpcTestHandlers } from "@omnyo/plugin-sdk/testing/app";
-import { useComposers, type PluginComposerApi } from "@omnyo/plugin-sdk/app";
+import {
+  loadPluginApp,
+  renderSlot,
+  type PluginRpcTestHandlers,
+} from "@omnyo/plugin-sdk/testing/app";
+import { definePluginApp } from "@omnyo/plugin-sdk/app";
+import { setupGlance } from "../app";
 import {
   ComposerDevServers,
   DevServers,
   DevServersIndexSync,
-  DevServersPopup,
   HeaderDevServers,
   resetDevServersCacheForTests,
 } from "../components/dev-servers";
@@ -121,15 +125,16 @@ function renderDevServers(
 }
 
 function renderComposerServers(
-  component: typeof ComposerDevServers | typeof DevServersPopup,
+  component: typeof ComposerDevServers,
   read: PluginRpcTestHandlers<GlanceRpcContract>["servers.read"],
   threadId = "thread-one",
+  restart?: PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"],
 ) {
   return renderSlot(
     { component },
     {},
     {
-      rpc: handlers(read),
+      rpc: handlers(read, restart),
       composer: { scope: { kind: "thread", threadId } },
       realtimeConnectionState: "connecting",
     },
@@ -155,6 +160,17 @@ beforeEach(() => {
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   viewport = new ViewportQuery();
   vi.stubGlobal("matchMedia", () => viewport);
+
+  if (globalThis.ResizeObserver === undefined) {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
 });
 
 afterEach(() => {
@@ -176,16 +192,16 @@ describe("Dev server shelf", () => {
 
     renderDevServers(() => ({ active: [first, second, ipv6], recent: null }));
 
-    const region = await screen.findByRole("region", { name: "Dev servers" });
-    expect(await within(region).findAllByRole("listitem")).toHaveLength(3);
+    const list = await screen.findByRole("list", { name: "Dev servers" });
+    expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
 
-    const firstLink = within(region).getByRole("link", { name: "Open localhost:3227" });
+    const firstLink = within(list).getByRole("link", { name: "Open localhost:3227" });
 
-    const secondLink = within(region).getByRole("link", {
+    const secondLink = within(list).getByRole("link", {
       name: "Open localhost:3237/path?fixture=1#ready",
     });
 
-    const ipv6Link = within(region).getByRole("link", {
+    const ipv6Link = within(list).getByRole("link", {
       name: "Open [::1]:3227/path?fixture=1#ready",
     });
 
@@ -200,16 +216,28 @@ describe("Dev server shelf", () => {
     );
   });
 
-  it("shows composer servers as toolbar chips and sends anything needing attention to the popup", async () => {
+  it("registers inline dev-server controls without a composer popup box", async () => {
+    const captured = await loadPluginApp(definePluginApp(setupGlance));
+
+    const customization = captured.composerCustomizations.find(
+      (entry) => entry.id === "glance-dev-servers",
+    );
+
+    expect(customization?.actions?.map((action) => action.id)).toEqual(["dev-servers"]);
+    expect(customization?.experimental_popups ?? []).toEqual([]);
+  });
+
+  it("shows inline Open and Restart on chatbar chips with a compact anchored details popover", async () => {
     let shelf: DevServerShelf = { active: [server("first", "online")], recent: null };
+    const restart = vi.fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"]>(() => shelf);
 
-    renderComposerServers(ComposerDevServers, () => shelf);
+    renderComposerServers(ComposerDevServers, () => shelf, "thread-one", restart);
 
-    const openPopup = await screen.findByRole("button", {
-      name: "localhost:4310/first?fixture=1#ready, Running. Show dev servers",
+    const openDetails = await screen.findByRole("button", {
+      name: "localhost:4310/first?fixture=1#ready, Running. Server details",
     });
 
-    expect(openPopup.textContent).toBe("localhost:4310");
+    expect(openDetails.textContent).toBe("localhost:4310");
 
     const link = screen.getByRole("link", {
       name: "Open localhost:4310/first?fixture=1#ready",
@@ -218,20 +246,50 @@ describe("Dev server shelf", () => {
     expect(link.getAttribute("href")).toBe(
       new URL("/preview/first/first?fixture=1#ready", window.location.href).href,
     );
+    expect(
+      screen.getByRole("button", { name: "Restart localhost:4310/first?fixture=1#ready" }),
+    ).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
 
     shelf = { active: [server("first", "online")], recent: server("saved", "stopped") };
     fireEvent.focus(window);
 
     const stopped = await screen.findByRole("button", {
-      name: "localhost:4310/saved?fixture=1#ready, Stopped. Show dev servers",
+      name: "localhost:4310/saved?fixture=1#ready, Stopped. Server details",
     });
 
     expect(stopped.textContent).toBe("localhost:4310Stopped");
-
     expect(screen.getAllByRole("link")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
-    fireEvent.click(stopped);
+
+    const stoppedRestart = screen.getByRole("button", {
+      name: "Restart localhost:4310/saved?fixture=1#ready",
+    });
+
+    expect(stoppedRestart.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(stoppedRestart);
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(restart).toHaveBeenLastCalledWith({
+      threadId: "thread-one",
+      previewId: "saved",
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+    });
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "localhost:4310/saved?fixture=1#ready, Stopped. Server details",
+      }),
+    );
+
+    const popover = await screen.findByRole("dialog", {
+      name: "Dev server localhost:4310/saved?fixture=1#ready",
+    });
+
+    expect(within(popover).getByText("Not seen running yet")).toBeTruthy();
+    expect(within(popover).getByRole("button", { name: "Copy URL" })).toBeTruthy();
+    expect(within(popover).queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/Previews this chat started/u)).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
 
     shelf = {
       active: [server("first", "online"), server("second", "online"), server("third", "online")],
@@ -245,6 +303,9 @@ describe("Dev server shelf", () => {
 
     expect(summary.textContent).toBe("3 servers");
     expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(summary);
+    const list = await screen.findByRole("list", { name: "Dev servers" });
+    expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
   });
 
   it("removes the composer shelf and its polling on mobile, and restores it after resizing", async () => {
@@ -275,19 +336,19 @@ describe("Dev server shelf", () => {
       () => true,
     );
 
-    const region = await screen.findByRole("region", { name: "Dev servers" });
-    expect(await within(region).findAllByRole("listitem")).toHaveLength(3);
-    expect(within(region).getByText("Stopped")).toBeTruthy();
-    expect(within(region).getByText(/^Last seen running /u)).toBeTruthy();
-    expect(within(region).getAllByText("Running")).toHaveLength(2);
+    const list = await screen.findByRole("list", { name: "Dev servers" });
+    expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("Stopped")).toBeTruthy();
+    expect(within(list).getByText(/Last seen running /u)).toBeTruthy();
+    expect(within(list).getAllByText("Running")).toHaveLength(2);
 
-    const link = within(region).getByRole("link", {
+    const link = within(list).getByRole("link", {
       name: "Open localhost:4310/first?fixture=1#ready",
     });
 
     const expected = new URL("/preview/first/first?fixture=1#ready", window.location.href).href;
     expect(link.getAttribute("href")).toBe(expected);
-    expect(within(region).getByText("localhost:4310/first?fixture=1#ready")).toBeTruthy();
+    expect(within(list).getByText("localhost:4310/first?fixture=1#ready")).toBeTruthy();
     expect(within(link).getByText("Open")).toBeTruthy();
     fireEvent.click(link);
     expect(slot.inspection.navigateCalls).toHaveLength(1);
@@ -357,7 +418,7 @@ describe("Dev server shelf", () => {
       renderDevServers(() => ({ active: [], recent: row }));
 
       await screen.findByText(text);
-      expect(screen.getByText(/^Last seen running /u)).toBeTruthy();
+      expect(screen.getByText(/Last seen running /u)).toBeTruthy();
       expect(screen.getByText(row.status.detail)).toBeTruthy();
       expect(screen.queryByRole("link")).toBeNull();
       expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
@@ -512,46 +573,21 @@ describe("Dev server shelf", () => {
 });
 
 describe("Mobile dev servers", () => {
-  it("shows a live header count and opens only the matching chat's popup", async () => {
-    let composer: PluginComposerApi | undefined;
-
-    function Header() {
-      composer = useComposers()[0];
-
-      return <HeaderDevServers threadId="thread-one" projectId="project-one" isCompactViewport />;
-    }
-
-    const slot = renderSlot(
-      { component: Header },
-      {},
-      {
-        rpc: handlers(() => ({
-          active: [server("first", "online"), server("second", "online")],
-          recent: server("saved", "stopped"),
-        })),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
+  it("shows a live header count and opens a compact popover without calling composer popups", async () => {
+    renderHeaderServers(() => ({
+      active: [server("first", "online"), server("second", "online")],
+      recent: server("saved", "stopped"),
+    }));
 
     const button = await screen.findByRole("button", { name: "Dev servers, 2 running, 3 total" });
     expect(button.textContent).toBe("3");
     expect(button.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(screen.queryByRole("region", { name: "Dev servers" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
 
-    if (composer === undefined) throw new Error("Expected the header's mounted composer");
-    const open = vi.spyOn(composer, "experimental_openPopup").mockReturnValue(true);
     fireEvent.click(button);
-    expect(open).toHaveBeenCalledExactlyOnceWith("dev-servers");
-    open.mockReturnValue(false);
-    fireEvent.click(button);
-    expect(
-      screen.getByRole("button", { name: "Could not open dev servers. Retry" }).textContent,
-    ).toBe("!");
-    await slot.behavior.setComposerScope({ kind: "thread", threadId: "another-chat" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(button);
-    expect(open).toHaveBeenCalledTimes(2);
+    const list = await screen.findByRole("list", { name: "Dev servers" });
+    expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByText(/Previews this chat started/u)).toBeNull();
   });
 
   it("does not mount a header observer on desktop and resets pending reads when its chat changes", async () => {
@@ -621,11 +657,15 @@ describe("Mobile dev servers", () => {
     expect(button.hasAttribute("disabled")).toBe(false);
   });
 
-  it("binds popup controls to its composer and explains an empty server list", async () => {
+  it("binds composer and list controls to their thread and explains an empty server list", async () => {
     let shelf: DevServerShelf = { active: [server("live", "online")], recent: null };
     const read = vi.fn(() => shelf);
 
-    const slot = renderComposerServers(DevServersPopup, read, "thread-two");
+    const slot = renderSlot(
+      { component: DevServers },
+      { threadId: "thread-two" },
+      { rpc: handlers(read), realtimeConnectionState: "connecting" },
+    );
 
     await screen.findByRole("link", { name: /Open/u });
     expect(slot.inspection.rpcCalls.find((call) => call.method === "servers.read")?.input).toEqual({
@@ -894,69 +934,27 @@ describe("Mobile dev servers", () => {
     expect(restartButton.hasAttribute("disabled")).toBe(false);
   });
 
-  it("splits online composer chip into popup trigger and open link, keeps unknown status visible, and exposes online Restart", async () => {
+  it("renders inline Open and Restart on the online chip, opens compact details popover, and keeps unknown visible", async () => {
     const unknown = server("unknown", "unknown");
     let shelf: DevServerShelf = { active: [server("live", "online")], recent: null };
-
-    let composer: PluginComposerApi | undefined;
-
-    function ChipWithSpy() {
-      composer = useComposers()[0];
-
-      return <ComposerDevServers />;
-    }
-
-    const slot = renderSlot(
-      { component: ChipWithSpy },
-      {},
-      {
-        rpc: handlers(() => shelf),
-        composer: { scope: { kind: "thread", threadId: "thread-one" } },
-        realtimeConnectionState: "connecting",
-      },
-    );
-
-    const popupButton = await screen.findByRole("button", {
-      name: "localhost:4310/live?fixture=1#ready, Running. Show dev servers",
-    });
-
-    if (composer === undefined) throw new Error("Expected mounted composer");
-    const open = vi.spyOn(composer, "experimental_openPopup").mockReturnValue(true);
-    fireEvent.click(popupButton);
-    expect(open).toHaveBeenCalledExactlyOnceWith("dev-servers");
-
-    shelf = { active: [], recent: unknown };
-    fireEvent.focus(window);
-
-    const unknownChip = await screen.findByRole("button", {
-      name: "localhost:4310/unknown?fixture=1#ready, Status unknown. Show dev servers",
-    });
-
-    expect(unknownChip.textContent).toBe("localhost:4310Status unknown");
-    const statusText = within(unknownChip).getByText("Status unknown");
-    expect(statusText.className).not.toContain("sr-only");
-    slot.unmount();
 
     const restart = vi.fn<PluginRpcTestHandlers<GlanceRpcContract>["servers.restart"]>(() => ({
       active: [server("live", "online", Date.now())],
       recent: null,
     }));
 
-    const rowSlot = renderDevServers(
-      () => ({ active: [server("live", "online")], recent: null }),
-      restart,
-    );
+    const slot = renderComposerServers(ComposerDevServers, () => shelf, "thread-one", restart);
 
-    const openLink = await screen.findByRole("link", {
+    const inlineOpen = await screen.findByRole("link", {
       name: "Open localhost:4310/live?fixture=1#ready",
     });
 
-    const restartBtn = screen.getByRole("button", {
+    const inlineRestart = screen.getByRole("button", {
       name: "Restart localhost:4310/live?fixture=1#ready",
     });
 
-    expect(openLink).toBeTruthy();
-    fireEvent.click(restartBtn);
+    expect(inlineOpen).toBeTruthy();
+    fireEvent.click(inlineRestart);
     await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
     expect(restart).toHaveBeenCalledWith({
       threadId: "thread-one",
@@ -964,7 +962,38 @@ describe("Mobile dev servers", () => {
       requestId: expect.stringMatching(/^[a-f0-9-]{36}$/u),
       force: true,
     });
-    rowSlot.unmount();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "localhost:4310/live?fixture=1#ready, Running. Server details",
+      }),
+    );
+
+    const popover = await screen.findByRole("dialog", {
+      name: "Dev server localhost:4310/live?fixture=1#ready",
+    });
+
+    expect(
+      within(popover).getByRole("link", { name: "Open localhost:4310/live?fixture=1#ready" }),
+    ).toBeTruthy();
+    expect(
+      within(popover).getByRole("button", { name: "Restart localhost:4310/live?fixture=1#ready" }),
+    ).toBeTruthy();
+    expect(within(popover).getByRole("button", { name: "Copy URL" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    shelf = { active: [], recent: unknown };
+    fireEvent.focus(window);
+
+    const unknownChip = await screen.findByRole("button", {
+      name: "localhost:4310/unknown?fixture=1#ready, Status unknown. Server details",
+    });
+
+    expect(unknownChip.textContent).toBe("localhost:4310Status unknown");
+    const statusText = within(unknownChip).getByText("Status unknown");
+    expect(statusText.className).not.toContain("sr-only");
+    expect(screen.queryByRole("button", { name: /Restart/u })).toBeNull();
+    slot.unmount();
   });
 
   it("prefers fresh retained state over an aged current bootstrap and keeps sibling mounts in sync", async () => {
@@ -1021,8 +1050,8 @@ describe("Mobile dev servers", () => {
       screen.getAllByRole("link", { name: "Open localhost:4310/live?fixture=1#ready" }).length,
     ).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByRole("button", { name: "Restart localhost:4310/live?fixture=1#ready" }),
-    ).toBeTruthy();
+      screen.getAllByRole("button", { name: "Restart localhost:4310/live?fixture=1#ready" }).length,
+    ).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText("Status unknown")).toBeNull();
 
     popupSlot.unmount();
@@ -1050,7 +1079,7 @@ describe("Mobile dev servers", () => {
     );
 
     await screen.findByRole("button", {
-      name: "localhost:4310/live?fixture=1#ready, Stopped. Show dev servers",
+      name: "localhost:4310/live?fixture=1#ready, Stopped. Server details",
     });
 
     const popupPending = deferred<DevServerShelf>();
@@ -1064,15 +1093,19 @@ describe("Mobile dev servers", () => {
       },
     );
 
-    const restartBtn = screen.getByRole("button", {
+    const restartButtons = screen.getAllByRole("button", {
       name: "Restart localhost:4310/live?fixture=1#ready",
     });
+
+    const restartBtn = restartButtons[restartButtons.length - 1];
+
+    if (restartBtn === undefined) throw new Error("Expected Restart button");
 
     fireEvent.click(restartBtn);
     await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 
     await screen.findByRole("button", {
-      name: "localhost:4310/live?fixture=1#ready, Running. Show dev servers",
+      name: "localhost:4310/live?fixture=1#ready, Running. Server details",
     });
 
     popupSlot.unmount();

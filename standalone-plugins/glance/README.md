@@ -319,18 +319,18 @@ fresh, and refresh settles after the card and history requests finish.
 
 On desktop, the composer toolbar keeps this chat's active managed previews and one
 recent stopped server pinned inline next to the submit button with explicit `localhost:<port>`
-addresses. A running server renders as a split chip: click the address/dot button to open
-the **Dev servers** popup with full controls, or click the arrow link to open the preview
-directly; non-running states (`Stopped`, `Error`, `Port in use`, `Computer offline`,
-`Status unknown`) show their state visibly and open the popup. More than two servers
-share one chip that shows the count. On mobile, a server button in the chat
-header shows the count and status; tap it to open the same controls in Omnyo's drawer.
-The mobile composer has no server chips. In the popup and the drawer, each server is a row with a status dot, its
-address, a status badge, its machine and actions; long addresses truncate without
-pushing the actions out of view. **Open** opens a running preview, and **Restart** either
+addresses. A running server renders as an inline chip with a direct arrow link (`Open`), an
+inline restart button (`Restart`), and a details trigger opening a small anchored popover with
+status metadata, **Open**, **Restart**, and **Copy URL**; stopped and failed servers show their
+state and inline restart button directly on the chip with the same compact anchored popover, while
+other non-running states (`Port in use`, `Computer offline`, `Status unknown`) show their state
+and open the anchored popover without a full-width composer panel. More than two servers or a
+refresh error share one compact chip that opens an anchored list popover. On mobile, a server button in the chat
+header shows the count and status; tap it to open the same compact controls in Omnyo's drawer.
+The mobile composer has no server chips. Each compact entry shows its status dot,
+address, status, machine and actions without truncating controls out of view. **Open** opens a running preview, and **Restart** either
 starts a stopped or failed server again or stops and restarts an owned running server on
-its owning machine. A failed server shows its exit message under the address with one
-sentence saying what to do. Host-offline, unknown and occupied-port states stay visible with
+its owning machine. A failed server shows its exit message only as tooltip detail and keeps restart available. Host-offline, unknown and occupied-port states stay visible with
 a plain explanation and no unsafe open or restart. Live server registrations, crashes, and
 handoffs/forks within the same workspace update the shelf automatically over realtime.
 
