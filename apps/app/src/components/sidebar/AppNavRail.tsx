@@ -126,6 +126,7 @@ import {
   railBadgeLabel,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
+import { PluginFooterSidebarCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
@@ -769,6 +770,11 @@ export function AppNavRail({
                         onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
                       />
                     ))
+                  )}
+                  {!isCompactViewport && (
+                    <div data-footer-region="sidebar" className="contents">
+                      <PluginFooterSidebarCards />
+                    </div>
                   )}
                   <RailToolsLauncher
                     tools={toolItems}

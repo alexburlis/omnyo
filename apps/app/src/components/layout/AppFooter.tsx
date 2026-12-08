@@ -28,7 +28,6 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import {
   PluginFooterCenterCards,
-  PluginFooterSidebarCards,
   PluginSidebarFooterCards,
 } from "@/components/plugin/PluginSidebarFooterCards";
 import {
@@ -310,10 +309,7 @@ function DesktopAppFooter({
       <div
         ref={setStart}
         data-testid="app-footer-start"
-        className={cn(
-          "flex shrink-0 items-stretch",
-          isFramed && "pl-(--omnyo-corner-avatar-offset)",
-        )}
+        className="flex shrink-0 items-stretch"
         style={
           isSidebarOpen
             ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
@@ -325,7 +321,6 @@ function DesktopAppFooter({
           className={cn(
             "flex shrink-0 items-center justify-center",
             NAV_RAIL_WIDTH_CLASS,
-            isFramed && "relative -top-(--omnyo-corner-avatar-lift)",
           )}
         >
           <AccountCornerButton
@@ -333,20 +328,6 @@ function DesktopAppFooter({
             settingsToggleRoutePath={settingsToggleRoutePath}
           />
         </div>
-        {isSidebarOpen ? (
-          <div
-            data-testid="app-footer-sidebar-cell"
-            data-footer-region="sidebar"
-            className={cn(
-              "flex items-center",
-              isFramed
-                ? "ml-[calc((var(--omnyo-rail-item-pitch)_-_var(--omnyo-nav-rail-width))_/_2)] w-(--omnyo-rail-item-pitch) shrink-0 justify-center"
-                : "min-w-0 flex-1 px-2",
-            )}
-          >
-            <PluginFooterSidebarCards />
-          </div>
-        ) : null}
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
         <div

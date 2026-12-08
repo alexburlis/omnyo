@@ -295,7 +295,7 @@ export function RailToolsLauncher({
                     <span
                       aria-hidden="true"
                       data-rail-badge-face=""
-                      className="grid grid-cols-3 gap-[2px] group-data-[framed]/sidebar-wrapper:relative group-data-[framed]/sidebar-wrapper:right-px"
+                      className="grid grid-cols-3 gap-[2px]"
                     >
                       {DOTS.map((dot) => (
                         <span

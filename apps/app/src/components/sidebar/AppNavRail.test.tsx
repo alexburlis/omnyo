@@ -515,6 +515,25 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
+  it("hosts the Task Manager plugin card alongside the desktop rail tools", () => {
+    setPluginSlotRegistrations(
+      "chat-topics",
+      registrationSet({
+        sidebarFooterCards: [
+          { id: "tag-filter", component: () => <button>Task Manager</button> },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH);
+    const destinations = screen.getByTestId("nav-rail-destinations");
+    const taskManager = within(destinations).getByRole("button", {
+      name: "Task Manager",
+    });
+    expect(
+      taskManager.closest('[data-footer-region="sidebar"]'),
+    ).not.toBeNull();
+  });
+
   it("opens Add project with a folder dropped anywhere on the rail", async () => {
     vi.stubGlobal("omnyoDesktop", {
       platform: "macos",
