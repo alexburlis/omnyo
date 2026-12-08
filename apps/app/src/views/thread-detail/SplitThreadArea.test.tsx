@@ -53,6 +53,10 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import {
+  markPluginFrontendsSettled,
+  resetPluginFrontendBootStateForTest,
+} from "@/lib/plugin-frontend-boot-state";
+import {
   usePluginComposerHost,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
@@ -860,12 +864,32 @@ afterEach(() => {
   vi.restoreAllMocks();
   threadStore.clear();
   resetPluginSlotStoreForTest();
+  resetPluginFrontendBootStateForTest();
   delete window.omnyoDesktop;
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
 describe("SplitThreadArea", () => {
+  it("renders the unavailable State Machines page on compact viewports", async () => {
+    viewportState.compact = true;
+    markPluginFrontendsSettled();
+
+    renderSplitArea({
+      path: "/plugins/state-machines/machines",
+      routeContent: {
+        kind: "plugin-panel",
+        pluginId: "state-machines",
+        panelPath: "machines",
+        subPath: "",
+      },
+    });
+
+    expect(
+      await screen.findByText("This plugin panel is not available"),
+    ).toBeTruthy();
+  });
+
   it("hosts Browser-tab navigation on compact plugin-panel routes", async () => {
     viewportState.compact = true;
 
