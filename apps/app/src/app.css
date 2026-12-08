@@ -58,6 +58,7 @@
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
+    --omnyo-rail-item-pitch: 2rem; /* 1.75rem tool button + 0.25rem gap */
     --omnyo-nav-rail-width: max(
       3.5rem,
       calc(

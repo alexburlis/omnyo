@@ -333,7 +333,12 @@ function DesktopAppFooter({
           <div
             data-testid="app-footer-sidebar-cell"
             data-footer-region="sidebar"
-            className="flex min-w-0 flex-1 items-center px-2"
+            className={cn(
+              "flex items-center",
+              isFramed
+                ? "ml-[calc((var(--omnyo-rail-item-pitch)_-_var(--omnyo-nav-rail-width))_/_2)] w-(--omnyo-rail-item-pitch) shrink-0 justify-center"
+                : "min-w-0 flex-1 px-2",
+            )}
           >
             <PluginFooterSidebarCards />
           </div>
