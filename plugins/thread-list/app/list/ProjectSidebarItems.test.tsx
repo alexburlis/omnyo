@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ExperimentalProjectSidebarGroup } from "@omnyo/plugin-sdk/app";
 import {
   installTestPluginRuntime,
   renderSlot,
@@ -504,4 +505,81 @@ it("renders Option C coworker rows without project pills, subtitles, or chevrons
   expect(
     screen.getByRole("link", { name: "Omnyo Sentry Auto-Solve" }),
   ).toBeTruthy();
+});
+
+it("infers Option C circles, row states without trailing duplicate indicators, and finished toggle when host strips new fields", () => {
+  const fourHoursAgo = Date.now() - 4 * 60 * 60 * 1000;
+
+  const strippedGroups: ExperimentalProjectSidebarGroup[] = [
+    {
+      projectId: "p1",
+      key: "state-machines/state-machines/p1",
+      items: [
+        {
+          id: "sm:m_stripped",
+          label: "Omnyo Sentry Auto-Solve",
+          icon: "Workflow",
+          href: "/plugins/state-machines/panel/m/m_stripped",
+          experimental_presentation: "coworker",
+          experimental_inboxScope: "group",
+          experimental_presence: "attention",
+          children: [
+            {
+              id: "sm:m_stripped:c1",
+              label: "OMNYO-M · Merge gate",
+              icon: "CircleCheck",
+              href: "/plugins/state-machines/panel/m/m_stripped/i/i1/run/r1",
+            },
+            {
+              id: "sm:m_stripped:c2",
+              label: "OMNYO-N · Repro blocked",
+              icon: "AlertTriangle",
+              href: "/plugins/state-machines/panel/m/m_stripped/i/i1/run/r2",
+              indicator: "waiting-for-input",
+            },
+            {
+              id: "sm:m_stripped:c3",
+              label: "OMNYO-P · Solving",
+              icon: "Loading",
+              href: "/plugins/state-machines/panel/m/m_stripped/i/i1/run/r3",
+              indicator: "runtime",
+            },
+            {
+              id: "sm:m_stripped:c4",
+              label: "OMNYO-A · Old fix",
+              icon: "Check",
+              href: "/plugins/state-machines/panel/m/m_stripped/i/i1/run/r4",
+              status: { icon: "Check", label: String(fourHoursAgo) },
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  renderSlot(
+    {
+      component: () => (
+        <SidebarRenameProvider>
+          <SidebarCoworkersSection projects={[{ id: "p1", name: "omnyo" }]} />
+        </SidebarRenameProvider>
+      ),
+    },
+    {},
+    { projectSidebarItems: strippedGroups },
+  );
+
+  expect(screen.getByLabelText("1 ready to check off").textContent).toBe("1");
+  expect(screen.getByLabelText("1 needs input or skipped").textContent).toBe(
+    "1",
+  );
+  expect(screen.queryByLabelText("Needs you")).toBeNull();
+  expect(screen.queryByLabelText("Working")).toBeNull();
+  expect(screen.queryByText("OMNYO-A · Old fix")).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show finished runs (1)…" }),
+  );
+  expect(screen.getByText("OMNYO-A · Old fix")).toBeTruthy();
+  expect(screen.getByText("4h")).toBeTruthy();
 });

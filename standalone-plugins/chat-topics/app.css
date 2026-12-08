@@ -2597,10 +2597,10 @@
   flex-shrink: 0;
 }
 .ct-run-icon--checkoff {
-  color: var(--success, #22c55e);
+  color: var(--success, #16a34a);
 }
 .ct-run-icon--needs-input {
-  color: var(--warning, #eab308);
+  color: var(--warning, #d97706);
 }
 .ct-run-icon--running,
 .ct-run-icon--done {

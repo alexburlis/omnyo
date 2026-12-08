@@ -152,14 +152,32 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, experim
                   experimental_subtitle: "Watching · 1 skipped",
                   experimental_presence: "warning",
                   experimental_badge: { label: "1 skipped", tone: "warning" },
+                  experimental_summaryBadges: [
+                    {
+                      count: 1,
+                      tone: "warning",
+                      label: "1 needs input or skipped",
+                    },
+                  ],
                   experimental_inboxScope: "group",
                   children: [
                     {
                       id: "sm:m1:t:thr_child_1",
                       label: "Attention child",
-                      icon: "MessageCircle",
+                      icon: "AlertTriangle",
                       href: "/projects/p1/threads/thr_child_1",
                       threadId: "thr_child_1",
+                      experimental_rowState: "needs-input",
+                    },
+                  ],
+                  experimental_finishedChildren: [
+                    {
+                      id: "sm:m1:t:thr_done_1",
+                      label: "Finished child",
+                      icon: "Check",
+                      href: "/projects/p1/threads/thr_done_1",
+                      experimental_rowState: "done",
+                      experimental_completedAt: 1_700_000_000_000,
                     },
                   ],
                 },
@@ -190,6 +208,22 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, experim
     experimental_subtitle: "Watching · 1 skipped",
     experimental_presence: "warning",
     experimental_badge: { label: "1 skipped", tone: "warning" },
+    experimental_summaryBadges: [
+      { count: 1, tone: "warning", label: "1 needs input or skipped" },
+    ],
     experimental_inboxScope: "group",
+    children: [
+      expect.objectContaining({
+        id: "sm:m1:t:thr_child_1",
+        experimental_rowState: "needs-input",
+      }),
+    ],
+    experimental_finishedChildren: [
+      expect.objectContaining({
+        id: "sm:m1:t:thr_done_1",
+        experimental_rowState: "done",
+        experimental_completedAt: 1_700_000_000_000,
+      }),
+    ],
   });
 });

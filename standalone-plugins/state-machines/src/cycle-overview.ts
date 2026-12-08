@@ -325,7 +325,7 @@ function extractCulpritLocation(context: JsonObject): string | null {
 
   const match = text.match(/([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,8}(?::\d+(?::\d+)?)?)/);
 
-  return match?.[1] ?? null;
+  return match?.[1]?.replace(/^\/+/, "") ?? null;
 }
 
 function resolveReproductionStatus(

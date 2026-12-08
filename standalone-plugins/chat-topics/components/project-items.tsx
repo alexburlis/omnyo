@@ -5,6 +5,8 @@ import {
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   type ExperimentalProjectSidebarGroup,
   type ExperimentalProjectSidebarItem,
+  type ExperimentalProjectSidebarRowState,
+  type ExperimentalProjectSidebarSummaryBadge,
 } from "@omnyo/plugin-sdk/app";
 import {
   ContextMenu,
@@ -56,9 +58,108 @@ function resolvePresence(
   }
 }
 
+function inferCoworkerRowState(
+  item: ExperimentalProjectSidebarItem,
+  parentIsCoworker: boolean,
+): ExperimentalProjectSidebarRowState | undefined {
+  if (item.experimental_rowState !== undefined) return item.experimental_rowState;
+
+  if (!parentIsCoworker) return undefined;
+
+  switch (item.icon) {
+    case "CircleCheck":
+      return "checkoff";
+    case "AlertTriangle":
+      return "needs-input";
+    case "Loading":
+      return "running";
+    case "Check":
+      return "done";
+    default:
+      return item.indicator === "waiting-for-input" || item.indicator === "input-welcome"
+        ? "needs-input"
+        : item.indicator === "runtime"
+          ? "running"
+          : undefined;
+  }
+}
+
+function parseFinishedCompletedAt(item: ExperimentalProjectSidebarItem): number | undefined {
+  if (item.experimental_completedAt !== undefined) return item.experimental_completedAt;
+
+  if (item.status?.icon === "Check" && /^\d{1,15}$/.test(item.status.label))
+    return Number(item.status.label);
+
+  return undefined;
+}
+
+function resolveSummaryBadges(
+  item: ExperimentalProjectSidebarItem,
+  activeChildren: readonly ExperimentalProjectSidebarItem[],
+  parentIsCoworker: boolean,
+): readonly ExperimentalProjectSidebarSummaryBadge[] {
+  if (item.experimental_summaryBadges && item.experimental_summaryBadges.length > 0)
+    return item.experimental_summaryBadges;
+
+  if (!parentIsCoworker) return [];
+
+  let checkoff = 0;
+  let blocked = 0;
+
+  for (const child of activeChildren) {
+    const state = inferCoworkerRowState(child, true);
+
+    if (state === "checkoff") checkoff += 1;
+    else if (state === "needs-input") blocked += 1;
+  }
+
+  const badges: ExperimentalProjectSidebarSummaryBadge[] = [];
+
+  if (checkoff > 0) {
+    badges.push({
+      count: checkoff,
+      tone: "success",
+      label: `${checkoff} ready to check off`,
+    });
+  }
+
+  if (blocked > 0) {
+    badges.push({
+      count: blocked,
+      tone: "warning",
+      label: `${blocked} needs input or skipped`,
+    });
+  }
+
+  return badges;
+}
+
+function partitionCoworkerChildren(item: ExperimentalProjectSidebarItem) {
+  const rawChildren = item.children ?? [];
+  const activeChildren: ExperimentalProjectSidebarItem[] = [];
+  const inlineFinished: ExperimentalProjectSidebarItem[] = [];
+
+  for (const child of rawChildren) {
+    if (inferCoworkerRowState(child, true) === "done") inlineFinished.push(child);
+    else activeChildren.push(child);
+  }
+
+  const seenIds = new Set(inlineFinished.map((child) => child.id));
+  const mergedFinished = [...inlineFinished];
+
+  for (const child of item.experimental_finishedChildren ?? []) {
+    if (seenIds.has(child.id)) continue;
+    seenIds.add(child.id);
+    mergedFinished.push(child);
+  }
+
+  return { activeChildren, finishedChildren: mergedFinished };
+}
+
 function ItemRow({
   item,
   depth,
+  parentIsCoworker = false,
   groupKey,
   projectName: _projectName,
   activeThreadId,
@@ -66,6 +167,7 @@ function ItemRow({
 }: {
   item: ExperimentalProjectSidebarItem;
   depth: number;
+  parentIsCoworker?: boolean;
   groupKey?: string;
   projectName?: string;
   activeThreadId: string | null;
@@ -73,17 +175,22 @@ function ItemRow({
 }) {
   const [collapsed, setCollapsed] = useState(() => item.experimental_defaultCollapsed === true);
   const [showFinished, setShowFinished] = useState(false);
-  const children = item.children ?? [];
-  const finishedChildren = item.experimental_finishedChildren ?? [];
   const coworker = isCoworkerItem(item, groupKey, depth);
+  const partitioned = coworker ? partitionCoworkerChildren(item) : null;
+  const children = partitioned ? partitioned.activeChildren : (item.children ?? []);
+
+  const finishedChildren = partitioned
+    ? partitioned.finishedChildren
+    : (item.experimental_finishedChildren ?? []);
+
   const expanded = coworker ? true : !collapsed;
   const unread = item.unread === true && (!expanded || !children.some(showsUnread));
   const menuItems = item.menuItems ?? [];
   const presence = coworker ? resolvePresence(item) : undefined;
-  const rowState = item.experimental_rowState;
-  const isCoworkerChild = depth > 0 && rowState !== undefined;
-  const summaryBadges = item.experimental_summaryBadges ?? [];
-  const completedAt = item.experimental_completedAt;
+  const rowState = inferCoworkerRowState(item, parentIsCoworker);
+  const isCoworkerChild = depth > 0 && (parentIsCoworker || rowState !== undefined);
+  const summaryBadges = coworker ? resolveSummaryBadges(item, children, true) : [];
+  const completedAt = parseFinishedCompletedAt(item);
   const subtitle = coworker || isCoworkerChild ? undefined : item.experimental_subtitle;
   const badge = coworker || isCoworkerChild ? undefined : item.experimental_badge;
 
@@ -292,6 +399,7 @@ function ItemRow({
               key={child.id}
               item={child}
               depth={depth + 1}
+              parentIsCoworker={coworker}
               groupKey={groupKey}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}
@@ -316,6 +424,7 @@ function ItemRow({
                       key={child.id}
                       item={child}
                       depth={depth + 1}
+                      parentIsCoworker={coworker}
                       groupKey={groupKey}
                       activeThreadId={activeThreadId}
                       onNavigate={onNavigate}

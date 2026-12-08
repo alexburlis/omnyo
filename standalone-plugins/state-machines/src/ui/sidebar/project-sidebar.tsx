@@ -346,7 +346,13 @@ function buildCycleSidebarItem(args: {
     icon: rowIcon(entry.rowState),
     href,
     experimental_rowState: entry.rowState,
-    ...(entry.completedAt !== null && { experimental_completedAt: entry.completedAt }),
+    ...(entry.rowState === "done" &&
+      entry.completedAt !== null && {
+        experimental_completedAt: entry.completedAt,
+        status: { icon: "Check", label: String(entry.completedAt) },
+      }),
+    ...(entry.completedAt !== null &&
+      entry.rowState !== "done" && { experimental_completedAt: entry.completedAt }),
     ...(indicator !== undefined && { indicator }),
     ...(entry.hasUnread && entry.rowState !== "done" && { unread: true }),
     ...(menuItems.length > 0 && { menuItems }),
@@ -592,6 +598,7 @@ export function buildStateMachineSidebarGroups({
             href: thread.href,
             experimental_rowState: "done",
             experimental_completedAt: thread.updatedAt,
+            status: { icon: "Check", label: String(thread.updatedAt) },
           });
         }
       }
@@ -686,6 +693,8 @@ export function buildStateMachineSidebarGroups({
 
       const claimedIds = visibleThreads.map((thread) => thread.id);
 
+      const combinedChildren = [...activeChildren, ...finishedChildren];
+
       const item: ExperimentalProjectSidebarItem = {
         id: itemId,
         label: machine.name,
@@ -698,8 +707,7 @@ export function buildStateMachineSidebarGroups({
         ...(primaryHomeId && { threadId: primaryHomeId }),
         ...(summaryBadges.length > 0 && { experimental_summaryBadges: summaryBadges }),
         ...(claimedIds.length > 0 && { experimental_claimedThreadIds: claimedIds }),
-        ...(activeChildren.length > 0 && { children: activeChildren }),
-        ...(finishedChildren.length > 0 && { experimental_finishedChildren: finishedChildren }),
+        ...(combinedChildren.length > 0 && { children: combinedChildren }),
         ...(activeChildren.some((child) => child.unread === true) && { unread: true }),
       };
 

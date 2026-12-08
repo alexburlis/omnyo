@@ -40,6 +40,20 @@ const itemSchema: z.ZodType<ExperimentalProjectSidebarItem> = z.lazy(() =>
         "idle",
       ])
       .optional(),
+    experimental_summaryBadges: z
+      .array(
+        z.object({
+          count: z.number().int().positive(),
+          tone: z.enum(["success", "warning", "error"]),
+          label: z.string().min(1),
+        }),
+      )
+      .optional(),
+    experimental_rowState: z
+      .enum(["checkoff", "needs-input", "running", "done"])
+      .optional(),
+    experimental_completedAt: z.number().int().nonnegative().optional(),
+    experimental_finishedChildren: z.array(itemSchema).optional(),
     experimental_badge: z
       .object({
         label: z.string().min(1),
@@ -116,6 +130,9 @@ const groupsSchema = z
           ids.add(item.id);
 
           if (item.children) visit(item.children);
+
+          if (item.experimental_finishedChildren)
+            visit(item.experimental_finishedChildren);
         }
       }
 

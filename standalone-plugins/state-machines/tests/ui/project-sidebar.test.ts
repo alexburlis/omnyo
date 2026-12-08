@@ -331,43 +331,51 @@ describe("state machine sidebar groups", () => {
     expect(coworker.experimental_subtitle).toBeUndefined();
     expect(coworker.experimental_badge).toBeUndefined();
 
-    // Active / issue rows only in children; finished rows go into experimental_finishedChildren.
     expect(
       coworker.children?.map((child) => ({
         label: child.label,
         rowState: child.experimental_rowState,
+        completedAt: child.experimental_completedAt,
         hasChildren: Boolean(child.children?.length),
         href: child.href,
+        status: child.status,
       })),
     ).toEqual([
       {
         label: "OMNYO-M · PR #412 merge gate",
         rowState: "checkoff",
+        completedAt: undefined,
         hasChildren: false,
         href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_green",
+        status: undefined,
       },
       {
         label: "OMNYO-N · Repro harness timeout",
         rowState: "needs-input",
+        completedAt: undefined,
         hasChildren: false,
         href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_yellow",
+        status: undefined,
       },
       {
         label: "OMNYO-P · Fixing type narrowing",
         rowState: "running",
+        completedAt: undefined,
         hasChildren: false,
         href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_blue",
+        status: undefined,
+      },
+      {
+        label: "OMNYO-A · Old resolved fix",
+        rowState: "done",
+        completedAt: 22,
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_done",
+        status: { icon: "Check", label: "22" },
       },
     ]);
 
-    expect(coworker.experimental_finishedChildren).toEqual([
-      expect.objectContaining({
-        label: "OMNYO-A · Old resolved fix",
-        experimental_rowState: "done",
-        experimental_completedAt: 22,
-        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_done",
-      }),
-    ]);
+    expect(coworker.experimental_finishedChildren).toBeUndefined();
 
     // Finished threads remain claimed so they never leak into the main chat list.
     expect([...(coworker.experimental_claimedThreadIds ?? [])].sort()).toEqual([
