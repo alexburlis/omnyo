@@ -220,6 +220,10 @@ export const pluginDeferredSurfaceSchema = z.enum([
 
 export type PluginDeferredSurface = z.infer<typeof pluginDeferredSurfaceSchema>;
 
+export const pluginStartupHintSchema = z.enum(["thread-list", "sidebar-items"]);
+
+export type PluginStartupHint = z.infer<typeof pluginStartupHintSchema>;
+
 export const pluginAppStateSchema = z.object({
   hasApp: z.boolean(),
   bundle: z
@@ -232,6 +236,7 @@ export const pluginAppStateSchema = z.object({
       sdkVersion: z.string(),
       compatible: z.boolean(),
       deferredSurfaces: z.array(pluginDeferredSurfaceSchema).optional(),
+      startupHints: z.array(pluginStartupHintSchema).optional(),
     })
     .nullable(),
 });

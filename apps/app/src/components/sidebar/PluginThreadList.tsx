@@ -1,23 +1,24 @@
 import { ProjectSidebarItemsCollectors } from "@/lib/plugin-project-sidebar-items";
 import { useCallback, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   PluginSlotMount,
   resetCrashedPluginSlots,
 } from "@/components/plugin/PluginSlotMount";
 import { useSidebar } from "@/components/ui/sidebar.js";
+import { uiPreferencesQueryKey } from "@/hooks/queries/query-keys";
 import { useRouteState } from "@/hooks/useRouteState";
-import type { ResolvedReplacement } from "@/lib/plugin-slot-resolvers";
-import type { PluginThreadListSlot } from "@/lib/plugin-slots";
 import { appToast } from "@/components/ui/app-toast";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { schedulePluginFrontendReconcile } from "@/lib/plugin-frontend-lazy";
 import { ThreadListPlaceholder } from "./ThreadListPlaceholder";
 import { useLocationProject, useSidebarScope } from "./sidebarScope";
+import type { ThreadListReplacement } from "./threadListProvider";
 
 const THREAD_LIST_SLOT_KIND = "threadList";
 
 interface PluginThreadListProps {
-  replacement: ResolvedReplacement<PluginThreadListSlot>;
+  replacement: ThreadListReplacement;
   onNavigate: () => void;
 }
 
@@ -30,6 +31,7 @@ export function PluginThreadList({
   const { isCompactViewport } = useSidebar();
   const scope = useSidebarScope();
   const bootSettled = usePluginFrontendsSettled();
+  const queryClient = useQueryClient();
   const [attempt, setAttempt] = useState(0);
 
   const registration =
@@ -52,12 +54,26 @@ export function PluginThreadList({
     setAttempt((current) => current + 1);
   }, [pluginId]);
 
+  const handleMissingReload = useCallback(() => {
+    schedulePluginFrontendReconcile({ startIfUnrequested: true });
+
+    if (
+      queryClient.getQueryState(uiPreferencesQueryKey())?.status === "error"
+    ) {
+      void queryClient.refetchQueries({ queryKey: uiPreferencesQueryKey() });
+    }
+  }, [queryClient]);
+
+  if (replacement.kind === "loading") {
+    return <ThreadListPlaceholder state={{ kind: "loading" }} />;
+  }
+
   if (registration === null) {
     return (
       <ThreadListPlaceholder
         state={
           bootSettled
-            ? { kind: "missing", onReload: schedulePluginFrontendReconcile }
+            ? { kind: "missing", onReload: handleMissingReload }
             : { kind: "loading" }
         }
       />

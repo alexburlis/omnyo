@@ -38,7 +38,9 @@ import * as zod from "zod";
 import { createDebouncedCallbackScheduler } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { isCancelledError, type QueryClient } from "@tanstack/react-query";
+import { getDefaultStore } from "jotai";
 import type {
+  InstalledPlugin,
   PluginDeferredSurface,
   ThreadWithIncludesResponse,
 } from "@omnyo/server-contract";
@@ -49,9 +51,21 @@ import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries"
 import { createRecordingToast } from "@/lib/notifications/plugin-toast-recording";
 import { appQueryClient } from "./app-query-client";
 import {
-  setServerPluginsStarting,
+  beginPluginFrontendDiscoveryPass,
+  clearPluginFrontendDiscoveryOnAuthError,
+  finishPluginFrontendDiscoveryPass,
+  setPluginFrontendLoadFailed,
   setPluginFrontendReconcilePending,
+  setServerPluginsStarting,
+  settlePluginFrontendDiscoveryPlugin,
 } from "./plugin-frontend-boot-state";
+import {
+  AUTOMATIC_REPLACEMENT_PROVIDER,
+  BUNDLED_THREAD_LIST_PLUGIN_ID,
+  BUNDLED_THREAD_LIST_PROVIDER,
+  normalizeThreadListPreference,
+  replacementProviderKey,
+} from "./plugin-replacement-preference";
 import type {
   PluginContentScriptDisposer,
   PluginContentScriptRegistration,
@@ -80,10 +94,13 @@ import { pluginSdkAppImplementation } from "./plugin-sdk-app-impl";
 import {
   beginPluginSlotBatch,
   flushPluginSlotChanges,
+  getPluginSlotSnapshot,
   removePluginSlotRegistrations,
   setPluginSlotRegistrations,
   type PluginRegistrationSet,
+  type PluginThreadListSlot,
 } from "./plugin-slots";
+import { readEffectiveUiPreferenceValue } from "./ui-preferences/ui-preferences-sync";
 import {
   clearPluginThreadRowStatuses,
   clearPluginThreadRowStatusesByOwner,
@@ -95,16 +112,7 @@ import {
   setPluginThreadRowSubtitle,
 } from "./plugin-thread-row-subtitle";
 
-interface PluginFrontendBundle {
-  jsUrl: string;
-  cssUrl: string | null;
-  jsBytes: number;
-  hash: string;
-  sdkMajor: number;
-  sdkVersion: string;
-  compatible: boolean;
-  deferredSurfaces?: PluginDeferredSurface[];
-}
+type PluginFrontendBundle = NonNullable<InstalledPlugin["app"]["bundle"]>;
 
 export interface PluginFrontendCandidate {
   pluginId: string;
@@ -316,30 +324,39 @@ async function fetchEnabledPluginList(queryClient: QueryClient) {
 
 export async function fetchFrontendCandidates(
   queryClient: QueryClient = appQueryClient,
+  options?: { clearStartingWhenEmpty?: boolean },
 ): Promise<PluginFrontendInventoryEntry[]> {
   let plugins;
 
   try {
     plugins = await fetchEnabledPluginList(queryClient);
   } catch (error) {
-    setServerPluginsStarting(false);
-
     if (
       error instanceof OmnyoHttpError &&
       (error.status === 401 || error.status === 403)
     ) {
+      clearPluginFrontendDiscoveryOnAuthError();
       setPluginLogoUrls(new Map());
       setPluginAssetIcons(new Map());
 
       return [];
     }
 
+    setServerPluginsStarting(false);
+
     throw error;
   }
 
-  setServerPluginsStarting(
-    plugins.some((plugin) => plugin.enabled && plugin.status === "starting"),
+  const hasStartingPlugins = plugins.some(
+    (plugin) => plugin.enabled && plugin.status === "starting",
   );
+
+  if (hasStartingPlugins) {
+    setServerPluginsStarting(true);
+  } else if (options?.clearStartingWhenEmpty ?? true) {
+    setServerPluginsStarting(false);
+  }
+
   const candidates: PluginFrontendInventoryEntry[] = [];
   const logoUrls = new Map<string, PluginLogoUrls>();
   const assetIcons = new Map<string, string>();
@@ -387,26 +404,175 @@ export { applyPluginCss } from "./plugin-css";
 
 const PLUGIN_FRONTEND_LOAD_CONCURRENCY = 3;
 
-const PRIORITY_SIDEBAR_PLUGIN_ID = "thread-list";
+export interface OrderPluginFrontendCandidatesOptions {
+  inFlight?: readonly PluginFrontendCandidate[];
+  threadListProviderPreference?: string;
+  registeredThreadListSlots?: readonly PluginThreadListSlot[];
+}
+
+interface ThreadListScheduleTarget {
+  primaryThreadListId: string | null;
+  prefixBoundId: string | null;
+}
+
+function pinnedPluginIdFromPreference(preference: string): string | null {
+  if (preference === AUTOMATIC_REPLACEMENT_PROVIDER) return null;
+  const slashIndex = preference.indexOf("/");
+
+  return slashIndex === -1 ? preference : preference.slice(0, slashIndex);
+}
+
+export function resolveThreadListScheduleTarget(args: {
+  activePool: readonly PluginFrontendCandidate[];
+  threadListProviderPreference?: string;
+  registeredThreadListSlots?: readonly PluginThreadListSlot[];
+}): ThreadListScheduleTarget {
+  const preference = normalizeThreadListPreference(
+    args.threadListProviderPreference,
+  );
+
+  const committedSlots = args.registeredThreadListSlots ?? [];
+
+  if (preference !== AUTOMATIC_REPLACEMENT_PROVIDER) {
+    if (
+      committedSlots.some((slot) => replacementProviderKey(slot) === preference)
+    ) {
+      return { primaryThreadListId: null, prefixBoundId: null };
+    }
+
+    const pinnedPluginId = pinnedPluginIdFromPreference(preference);
+
+    const hasActivePinned =
+      pinnedPluginId !== null &&
+      args.activePool.some(
+        (candidate) =>
+          candidate.bundle.compatible && candidate.pluginId === pinnedPluginId,
+      );
+
+    return {
+      primaryThreadListId: hasActivePinned ? pinnedPluginId : null,
+      prefixBoundId: null,
+    };
+  }
+
+  const committedNonBundled =
+    committedSlots.find(
+      (slot) => replacementProviderKey(slot) !== BUNDLED_THREAD_LIST_PROVIDER,
+    )?.pluginId ?? null;
+
+  const hintedNonBundled = args.activePool
+    .filter(
+      (candidate) =>
+        candidate.bundle.compatible &&
+        candidate.pluginId !== BUNDLED_THREAD_LIST_PLUGIN_ID &&
+        candidate.bundle.startupHints?.includes("thread-list") === true,
+    )
+    .map((candidate) => candidate.pluginId)
+    .sort();
+
+  const bestHinted = hintedNonBundled[0] ?? null;
+
+  if (
+    bestHinted !== null &&
+    (committedNonBundled === null || bestHinted < committedNonBundled)
+  ) {
+    return {
+      primaryThreadListId: bestHinted,
+      prefixBoundId: bestHinted,
+    };
+  }
+
+  if (committedNonBundled !== null) {
+    return {
+      primaryThreadListId: null,
+      prefixBoundId: committedNonBundled,
+    };
+  }
+
+  const bundledCommitted = committedSlots.some(
+    (slot) => replacementProviderKey(slot) === BUNDLED_THREAD_LIST_PROVIDER,
+  );
+
+  if (bundledCommitted) {
+    return { primaryThreadListId: null, prefixBoundId: null };
+  }
+
+  const hasBundledCandidate = args.activePool.some(
+    (candidate) =>
+      candidate.bundle.compatible &&
+      candidate.pluginId === BUNDLED_THREAD_LIST_PLUGIN_ID,
+  );
+
+  return {
+    primaryThreadListId: hasBundledCandidate
+      ? BUNDLED_THREAD_LIST_PLUGIN_ID
+      : null,
+    prefixBoundId: null,
+  };
+}
+
+function candidatePriorityTier(
+  candidate: PluginFrontendCandidate,
+  routePluginId: string | null,
+  target: ThreadListScheduleTarget,
+  threadBootstrapPluginIds: readonly string[],
+): number {
+  const { pluginId } = candidate;
+
+  if (pluginId === routePluginId) return 0;
+
+  if (pluginId === target.primaryThreadListId) return 1;
+
+  if (
+    target.prefixBoundId !== null &&
+    pluginId < target.prefixBoundId &&
+    candidate.bundle.compatible
+  ) {
+    return 2;
+  }
+
+  if (threadBootstrapPluginIds.includes(pluginId)) return 3;
+
+  if (
+    pluginId !== BUNDLED_THREAD_LIST_PLUGIN_ID &&
+    candidate.bundle.startupHints?.includes("sidebar-items") === true
+  ) {
+    return 4;
+  }
+
+  return 5;
+}
 
 export function orderPluginFrontendCandidates(
   candidates: readonly PluginFrontendCandidate[],
   routePluginId: string | null,
   threadBootstrapPluginIds: readonly string[] = [],
+  options: OrderPluginFrontendCandidatesOptions = {},
 ): PluginFrontendCandidate[] {
+  const activePool = [...candidates, ...(options.inFlight ?? [])];
+
+  const target = resolveThreadListScheduleTarget({
+    activePool,
+    threadListProviderPreference: options.threadListProviderPreference,
+    registeredThreadListSlots: options.registeredThreadListSlots,
+  });
+
   return [...candidates].sort((left, right) => {
-    if (left.pluginId === routePluginId) return -1;
+    const tierDiff =
+      candidatePriorityTier(
+        left,
+        routePluginId,
+        target,
+        threadBootstrapPluginIds,
+      ) -
+      candidatePriorityTier(
+        right,
+        routePluginId,
+        target,
+        threadBootstrapPluginIds,
+      );
 
-    if (right.pluginId === routePluginId) return 1;
-
-    if (left.pluginId === PRIORITY_SIDEBAR_PLUGIN_ID) return -1;
-
-    if (right.pluginId === PRIORITY_SIDEBAR_PLUGIN_ID) return 1;
-
-    const leftContributes = threadBootstrapPluginIds.includes(left.pluginId);
-    const rightContributes = threadBootstrapPluginIds.includes(right.pluginId);
-
-    if (leftContributes !== rightContributes) return leftContributes ? -1 : 1;
+    if (tierDiff !== 0) return tierDiff;
 
     return left.bundle.jsBytes - right.bundle.jsBytes;
   });
@@ -416,15 +582,33 @@ async function runWithConcurrencyLimit<T>(
   items: readonly T[],
   limit: number,
   worker: (item: T) => Promise<void>,
-  order: (pending: readonly T[]) => readonly T[],
+  order: (pending: readonly T[], inFlight: readonly T[]) => readonly T[],
 ): Promise<void> {
   const pending = [...items];
+  const inFlight = new Set<T>();
+  let firstError: unknown = undefined;
+  let hasError = false;
 
   const lane = async (): Promise<void> => {
     while (pending.length > 0) {
-      const item = order(pending)[0]!;
-      pending.splice(pending.indexOf(item), 1);
-      await worker(item);
+      const item = order(pending, [...inFlight])[0];
+
+      if (item === undefined) break;
+      const index = pending.indexOf(item);
+
+      if (index !== -1) pending.splice(index, 1);
+      inFlight.add(item);
+
+      try {
+        await worker(item);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
+      } finally {
+        inFlight.delete(item);
+      }
     }
   };
 
@@ -434,6 +618,8 @@ async function runWithConcurrencyLimit<T>(
   );
 
   await Promise.all(lanes);
+
+  if (hasError) throw firstError;
 }
 
 function appendPluginImportRetry(url: string, retryCount: number): string {
@@ -448,6 +634,7 @@ interface PluginFrontendReconcileState {
   generationByPluginId: Map<string, number>;
   pendingControllers: Map<string, AbortController>;
   pendingStatusOwners: Map<string, symbol>;
+  inFlightLoads: Map<string, { hash: string; promise: Promise<void> }>;
   diagnostics: Map<string, PluginFrontendDiagnostic>;
   allCandidates: PluginFrontendCandidate[];
   activatedDeferredSurfaces: Set<PluginDeferredSurface>;
@@ -463,6 +650,7 @@ export function createPluginFrontendReconcileState(): PluginFrontendReconcileSta
     generationByPluginId: new Map(),
     pendingControllers: new Map(),
     pendingStatusOwners: new Map(),
+    inFlightLoads: new Map(),
     diagnostics: new Map(),
     allCandidates: [],
     activatedDeferredSurfaces: new Set(),
@@ -474,6 +662,7 @@ export function isCandidateEligibleForActiveSurfaces(
   candidate: PluginFrontendCandidate,
   activatedDeferredSurfaces: ReadonlySet<PluginDeferredSurface>,
   routePluginId: string | null,
+  pinnedThreadListPluginId: string | null = null,
 ): boolean {
   const deferredSurfaces = candidate.bundle.deferredSurfaces;
 
@@ -481,13 +670,27 @@ export function isCandidateEligibleForActiveSurfaces(
     return true;
   }
 
-  if (candidate.pluginId === routePluginId) {
+  if (
+    candidate.pluginId === routePluginId ||
+    candidate.pluginId === pinnedThreadListPluginId ||
+    candidate.bundle.startupHints?.includes("thread-list") === true
+  ) {
     return true;
   }
 
   return deferredSurfaces.some((surface) =>
     activatedDeferredSurfaces.has(surface),
   );
+}
+
+export interface PluginFrontendDiscoveryDeps {
+  beginPass: (args: {
+    passToken: symbol;
+    startingPluginIds: ReadonlySet<string>;
+    pendingEagerPluginIds: ReadonlySet<string>;
+  }) => void;
+  settlePlugin: (passToken: symbol, pluginId: string) => void;
+  finishPass: (passToken: symbol) => void;
 }
 
 export interface PluginFrontendReconcileDeps {
@@ -508,6 +711,9 @@ export interface PluginFrontendReconcileDeps {
   warn: (message: string) => void;
   routePluginId: () => string | null;
   threadBootstrapPluginIds?: () => readonly string[];
+  threadListProviderPreference?: () => string;
+  registeredThreadListSlots?: () => readonly PluginThreadListSlot[];
+  discovery?: PluginFrontendDiscoveryDeps;
   mountTimeoutMs?: number;
   diagnosticsChanged?: () => void;
 }
@@ -822,6 +1028,19 @@ async function activateContentScripts(
   }
 }
 
+function isCandidateUpToDate(
+  candidate: PluginFrontendCandidate,
+  state: PluginFrontendReconcileState,
+): boolean {
+  const previous = state.records.get(candidate.pluginId);
+
+  return (
+    previous !== undefined &&
+    previous.status !== "failed" &&
+    state.appliedHashes.get(candidate.pluginId) === candidate.bundle.hash
+  );
+}
+
 export async function reconcilePluginFrontends(
   state: PluginFrontendReconcileState,
   deps: PluginFrontendReconcileDeps,
@@ -831,36 +1050,75 @@ export async function reconcilePluginFrontends(
 
   if (state.tornDown) return;
   const listedIds = new Set(inventory.map((entry) => entry.pluginId));
+  const startingPluginIds = new Set<string>();
+  const loadableCandidates: PluginFrontendCandidate[] = [];
 
-  for (const pluginId of [...state.records.keys()]) {
-    if (listedIds.has(pluginId)) continue;
-    state.pendingControllers.get(pluginId)?.abort();
-    state.pendingControllers.delete(pluginId);
-    await deactivateCommittedGeneration(pluginId, state, deps);
-    state.records.delete(pluginId);
-    state.appliedHashes.delete(pluginId);
-    state.diagnostics.delete(pluginId);
-    deps.diagnosticsChanged?.();
+  for (const entry of inventory) {
+    if (isLoadableCandidate(entry)) {
+      loadableCandidates.push(entry);
+    } else {
+      startingPluginIds.add(entry.pluginId);
+    }
   }
 
-  const loadableCandidates = inventory.filter(isLoadableCandidate);
   state.allCandidates = loadableCandidates;
   const routePluginId = deps.routePluginId();
+
+  const preference = normalizeThreadListPreference(
+    deps.threadListProviderPreference?.() ?? AUTOMATIC_REPLACEMENT_PROVIDER,
+  );
+
+  const pinnedThreadListPluginId = pinnedPluginIdFromPreference(preference);
 
   const eligibleCandidates = loadableCandidates.filter((candidate) =>
     isCandidateEligibleForActiveSurfaces(
       candidate,
       state.activatedDeferredSurfaces,
       routePluginId,
+      pinnedThreadListPluginId,
     ),
   );
 
-  const closeSlotBatch = deps.beginSlotBatch();
+  const pendingEagerPluginIds = new Set(
+    eligibleCandidates
+      .filter(
+        (candidate) =>
+          candidate.bundle.compatible && !isCandidateUpToDate(candidate, state),
+      )
+      .map((candidate) => candidate.pluginId),
+  );
+
+  const passToken = Symbol("plugin-frontend-discovery-pass");
+
+  deps.discovery?.beginPass({
+    passToken,
+    startingPluginIds,
+    pendingEagerPluginIds,
+  });
 
   try {
-    await reconcileCandidates(eligibleCandidates, state, deps);
+    for (const pluginId of [...state.records.keys()]) {
+      if (listedIds.has(pluginId)) continue;
+      state.pendingControllers.get(pluginId)?.abort();
+      state.pendingControllers.delete(pluginId);
+      await deactivateCommittedGeneration(pluginId, state, deps);
+      state.records.delete(pluginId);
+      state.appliedHashes.delete(pluginId);
+      state.diagnostics.delete(pluginId);
+      deps.diagnosticsChanged?.();
+    }
+
+    if (state.tornDown) return;
+
+    const closeSlotBatch = deps.beginSlotBatch();
+
+    try {
+      await reconcileCandidates(eligibleCandidates, state, deps, passToken);
+    } finally {
+      closeSlotBatch();
+    }
   } finally {
-    closeSlotBatch();
+    deps.discovery?.finishPass(passToken);
   }
 }
 
@@ -877,26 +1135,21 @@ export async function reconcileDeferredSurface(
 
   const routePluginId = deps.routePluginId();
 
-  const toLoad = reconcileState.allCandidates.filter((candidate) => {
-    if (
-      !isCandidateEligibleForActiveSurfaces(
+  const preference = normalizeThreadListPreference(
+    deps.threadListProviderPreference?.() ?? AUTOMATIC_REPLACEMENT_PROVIDER,
+  );
+
+  const pinnedThreadListPluginId = pinnedPluginIdFromPreference(preference);
+
+  const toLoad = reconcileState.allCandidates.filter(
+    (candidate) =>
+      isCandidateEligibleForActiveSurfaces(
         candidate,
         reconcileState.activatedDeferredSurfaces,
         routePluginId,
-      )
-    ) {
-      return false;
-    }
-
-    const previous = reconcileState.records.get(candidate.pluginId);
-
-    return !(
-      previous !== undefined &&
-      previous.status !== "failed" &&
-      reconcileState.appliedHashes.get(candidate.pluginId) ===
-        candidate.bundle.hash
-    );
-  });
+        pinnedThreadListPluginId,
+      ) && !isCandidateUpToDate(candidate, reconcileState),
+  );
 
   if (toLoad.length === 0) {
     return;
@@ -911,254 +1164,413 @@ export async function reconcileDeferredSurface(
   }
 }
 
+function shouldPreloadCandidateStylesheet(args: {
+  candidate: PluginFrontendCandidate;
+  routePluginId: string | null;
+  threadListPreference: string;
+  registeredThreadListSlots: readonly PluginThreadListSlot[];
+  activePool: readonly PluginFrontendCandidate[];
+}): boolean {
+  const { pluginId, bundle } = args.candidate;
+
+  if (!bundle.compatible || !bundle.cssUrl) return false;
+
+  if (pluginId === args.routePluginId) return true;
+
+  if (
+    pluginId !== BUNDLED_THREAD_LIST_PLUGIN_ID &&
+    bundle.startupHints?.includes("sidebar-items") === true
+  ) {
+    return true;
+  }
+
+  const target = resolveThreadListScheduleTarget({
+    activePool: args.activePool,
+    threadListProviderPreference: args.threadListPreference,
+    registeredThreadListSlots: args.registeredThreadListSlots,
+  });
+
+  return pluginId === target.primaryThreadListId;
+}
+
+function shouldFlushCandidateSlots(args: {
+  pluginId: string;
+  routePluginId: string | null;
+  collected: ReturnType<typeof collectPluginAppRegistrations>;
+  threadListPreference: string;
+  registeredThreadListSlots: readonly PluginThreadListSlot[];
+  activePool: readonly PluginFrontendCandidate[];
+}): boolean {
+  if (args.pluginId === args.routePluginId) return true;
+
+  if (
+    (args.collected.projectSidebarItems?.length ?? 0) > 0 ||
+    (args.collected.sidebarFooterCards?.length ?? 0) > 0 ||
+    (args.collected.sidebarEntries?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+
+  const registeredThreadLists = args.collected.threadLists ?? [];
+
+  if (registeredThreadLists.length === 0) return false;
+
+  const preference = normalizeThreadListPreference(args.threadListPreference);
+
+  if (preference !== AUTOMATIC_REPLACEMENT_PROVIDER) {
+    return registeredThreadLists.some(
+      (slot) =>
+        replacementProviderKey({ pluginId: args.pluginId, id: slot.id }) ===
+        preference,
+    );
+  }
+
+  if (
+    registeredThreadLists.some(
+      (slot) =>
+        replacementProviderKey({ pluginId: args.pluginId, id: slot.id }) !==
+        BUNDLED_THREAD_LIST_PROVIDER,
+    )
+  ) {
+    return true;
+  }
+
+  const hasOtherNonBundledCommitted = args.registeredThreadListSlots.some(
+    (slot) => replacementProviderKey(slot) !== BUNDLED_THREAD_LIST_PROVIDER,
+  );
+
+  if (hasOtherNonBundledCommitted) return false;
+
+  const target = resolveThreadListScheduleTarget({
+    activePool: args.activePool,
+    threadListProviderPreference: preference,
+    registeredThreadListSlots: args.registeredThreadListSlots,
+  });
+
+  return (
+    target.primaryThreadListId === args.pluginId ||
+    target.primaryThreadListId === null
+  );
+}
+
+async function reconcileOneCandidate(
+  candidate: PluginFrontendCandidate,
+  state: PluginFrontendReconcileState,
+  deps: PluginFrontendReconcileDeps,
+  getActivePool: () => readonly PluginFrontendCandidate[],
+): Promise<void> {
+  const pluginId = candidate.pluginId;
+
+  if (state.tornDown || isCandidateUpToDate(candidate, state)) {
+    return;
+  }
+
+  deps.resetCrashedSlots(pluginId);
+  const previous = state.records.get(pluginId);
+  const previousAttempt = state.failedImportAttempts.get(pluginId);
+
+  let retryCount =
+    previous?.status === "failed" &&
+    previousAttempt?.hash === candidate.bundle.hash
+      ? previousAttempt.count + 1
+      : 0;
+
+  const importUrl =
+    retryCount === 0
+      ? candidate.bundle.jsUrl
+      : appendPluginImportRetry(candidate.bundle.jsUrl, retryCount);
+
+  if (
+    candidate.bundle.cssUrl &&
+    shouldPreloadCandidateStylesheet({
+      candidate,
+      routePluginId: deps.routePluginId(),
+      threadListPreference:
+        deps.threadListProviderPreference?.() ?? AUTOMATIC_REPLACEMENT_PROVIDER,
+      registeredThreadListSlots: deps.registeredThreadListSlots?.() ?? [],
+      activePool: [candidate, ...getActivePool()],
+    })
+  ) {
+    deps.preloadStylesheet?.(candidate.bundle.cssUrl);
+  }
+
+  const record = await loadOneBundle(
+    {
+      ...candidate,
+      bundle: { ...candidate.bundle, jsUrl: importUrl },
+    },
+    {
+      importModule: async (url) => {
+        try {
+          return await deps.importModule(url);
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          retryCount += 1;
+          deps.warn(
+            `[plugin:${pluginId}] frontend import failed; retrying once: ${errorMessage(error)}`,
+          );
+
+          return deps.importModule(
+            appendPluginImportRetry(candidate.bundle.jsUrl, retryCount),
+          );
+        }
+      },
+      warn: deps.warn,
+    },
+  );
+
+  if (record.status === "failed") {
+    state.failedImportAttempts.set(pluginId, {
+      hash: candidate.bundle.hash,
+      count: retryCount,
+    });
+    await deactivateCommittedGeneration(pluginId, state, deps);
+    state.records.set(pluginId, record);
+    publishDiagnostic(state, deps, {
+      pluginId,
+      status: "failed",
+      active: null,
+      lastFailure: {
+        phase: "load",
+        message: record.error,
+        scriptId: null,
+      },
+    });
+
+    return;
+  }
+
+  state.failedImportAttempts.delete(pluginId);
+
+  if (record.status === "needs-update") {
+    await deactivateCommittedGeneration(pluginId, state, deps);
+    state.records.set(pluginId, record);
+    publishDiagnostic(state, deps, {
+      pluginId,
+      status: "needs-update",
+      active: null,
+      sdkMajor: record.sdkMajor,
+      sdkVersion: record.sdkVersion,
+      lastFailure: null,
+    });
+
+    return;
+  }
+
+  let collected: ReturnType<typeof collectPluginAppRegistrations>;
+
+  try {
+    const definition = record.module.default;
+
+    if (!isPluginAppDefinition(definition)) {
+      throw new Error(
+        "the bundle's default export is not definePluginApp(...) from @omnyo/plugin-sdk/app",
+      );
+    }
+
+    collected = collectPluginAppRegistrations(definition, (reason) => {
+      deps.warn(
+        `[plugin:${pluginId}] composer customization rejected: ${reason}`,
+      );
+    });
+  } catch (error) {
+    const message = errorMessage(error);
+    deps.warn(`[plugin:${pluginId}] frontend registration failed: ${message}`);
+    await deactivateCommittedGeneration(pluginId, state, deps);
+
+    const failed: PluginFrontendRecord = {
+      pluginId,
+      status: "failed",
+      error: message,
+    };
+
+    state.records.set(pluginId, failed);
+    publishDiagnostic(state, deps, {
+      pluginId,
+      status: "failed",
+      active: null,
+      lastFailure: { phase: "setup", message, scriptId: null },
+    });
+
+    return;
+  }
+
+  const generation = (state.generationByPluginId.get(pluginId) ?? 0) + 1;
+  state.generationByPluginId.set(pluginId, generation);
+  await deps.applyCss(pluginId, candidate.bundle.cssUrl);
+
+  const cssRelease =
+    collected.contentScripts.length > 0 ? deps.retainCss(pluginId) : null;
+
+  const disposeFailures = await deactivateCommittedGeneration(
+    pluginId,
+    state,
+    deps,
+    false,
+  );
+
+  const controller = new AbortController();
+
+  const statusOwner = Symbol(
+    `${pluginId}:content-script-generation:${generation}`,
+  );
+
+  state.pendingControllers.set(pluginId, controller);
+  state.pendingStatusOwners.set(pluginId, statusOwner);
+
+  const activationResult = await activateContentScripts(
+    pluginId,
+    candidate.bundle.hash,
+    generation,
+    collected.contentScripts,
+    controller,
+    statusOwner,
+    cssRelease,
+    deps,
+  );
+
+  state.pendingControllers.delete(pluginId);
+  state.pendingStatusOwners.delete(pluginId);
+
+  if (state.tornDown) {
+    if (activationResult.ok) {
+      await disposeGeneration(pluginId, activationResult.activation, deps);
+    }
+
+    deps.removeRegistrations(pluginId);
+    deps.applyCss(pluginId, null);
+
+    return;
+  }
+
+  if (!activationResult.ok) {
+    deps.removeRegistrations(pluginId);
+    deps.applyCss(pluginId, null);
+
+    const failed: PluginFrontendRecord = {
+      pluginId,
+      status: "failed",
+      error: activationResult.failure.message,
+    };
+
+    state.records.set(pluginId, failed);
+    publishDiagnostic(state, deps, {
+      pluginId,
+      status: "failed",
+      active: null,
+      lastFailure: activationResult.failure,
+    });
+
+    return;
+  }
+
+  state.activeGenerations.set(pluginId, activationResult.activation);
+  deps.setRegistrations(pluginId, collected, activationResult.activation.hash);
+  state.records.set(pluginId, record);
+  state.appliedHashes.set(pluginId, candidate.bundle.hash);
+
+  if (
+    shouldFlushCandidateSlots({
+      pluginId,
+      routePluginId: deps.routePluginId(),
+      collected,
+      threadListPreference:
+        deps.threadListProviderPreference?.() ?? AUTOMATIC_REPLACEMENT_PROVIDER,
+      registeredThreadListSlots: deps.registeredThreadListSlots?.() ?? [],
+      activePool: getActivePool(),
+    })
+  ) {
+    deps.flushVisibleSlots?.();
+  }
+
+  publishDiagnostic(state, deps, {
+    pluginId,
+    status: "active",
+    active: {
+      generation: activationResult.activation.generation,
+      hash: activationResult.activation.hash,
+      contentScriptIds: activationResult.activation.scripts.map(({ id }) => id),
+    },
+    lastFailure: disposeFailures[0] ?? null,
+  });
+}
+
 async function reconcileCandidates(
   candidates: readonly PluginFrontendCandidate[],
   state: PluginFrontendReconcileState,
   deps: PluginFrontendReconcileDeps,
+  passToken?: symbol,
 ): Promise<void> {
+  let activePending: readonly PluginFrontendCandidate[] = [];
+  let activeInFlight: readonly PluginFrontendCandidate[] = [];
+
+  const getActivePool = (): readonly PluginFrontendCandidate[] => [
+    ...activePending,
+    ...activeInFlight,
+  ];
+
+  const loadOrCoalesce = async (
+    candidate: PluginFrontendCandidate,
+  ): Promise<void> => {
+    const pluginId = candidate.pluginId;
+
+    for (;;) {
+      const existing = state.inFlightLoads.get(pluginId);
+
+      if (existing === undefined) break;
+
+      if (existing.hash === candidate.bundle.hash) {
+        await existing.promise;
+
+        return;
+      }
+
+      await existing.promise.catch(() => {});
+    }
+
+    const work = reconcileOneCandidate(candidate, state, deps, getActivePool);
+
+    state.inFlightLoads.set(pluginId, {
+      hash: candidate.bundle.hash,
+      promise: work,
+    });
+
+    try {
+      await work;
+    } finally {
+      if (state.inFlightLoads.get(pluginId)?.promise === work) {
+        state.inFlightLoads.delete(pluginId);
+      }
+    }
+  };
+
   await runWithConcurrencyLimit(
     candidates,
     PLUGIN_FRONTEND_LOAD_CONCURRENCY,
     async (candidate) => {
-      const pluginId = candidate.pluginId;
-      const previous = state.records.get(pluginId);
-
-      if (
-        previous !== undefined &&
-        previous.status !== "failed" &&
-        state.appliedHashes.get(pluginId) === candidate.bundle.hash
-      ) {
-        return;
-      }
-
-      deps.resetCrashedSlots(pluginId);
-      const previousAttempt = state.failedImportAttempts.get(pluginId);
-
-      let retryCount =
-        previous?.status === "failed" &&
-        previousAttempt?.hash === candidate.bundle.hash
-          ? previousAttempt.count + 1
-          : 0;
-
-      const importUrl =
-        retryCount === 0
-          ? candidate.bundle.jsUrl
-          : appendPluginImportRetry(candidate.bundle.jsUrl, retryCount);
-
-      if (
-        candidate.bundle.compatible &&
-        candidate.bundle.cssUrl &&
-        (pluginId === deps.routePluginId() ||
-          pluginId === PRIORITY_SIDEBAR_PLUGIN_ID)
-      ) {
-        deps.preloadStylesheet?.(candidate.bundle.cssUrl);
-      }
-
-      const record = await loadOneBundle(
-        {
-          ...candidate,
-          bundle: { ...candidate.bundle, jsUrl: importUrl },
-        },
-        {
-          importModule: async (url) => {
-            try {
-              return await deps.importModule(url);
-            } catch (error) {
-              if (!(error instanceof TypeError)) throw error;
-              retryCount += 1;
-              deps.warn(
-                `[plugin:${pluginId}] frontend import failed; retrying once: ${errorMessage(error)}`,
-              );
-
-              return deps.importModule(
-                appendPluginImportRetry(candidate.bundle.jsUrl, retryCount),
-              );
-            }
-          },
-          warn: deps.warn,
-        },
-      );
-
-      if (record.status === "failed") {
-        state.failedImportAttempts.set(pluginId, {
-          hash: candidate.bundle.hash,
-          count: retryCount,
-        });
-        await deactivateCommittedGeneration(pluginId, state, deps);
-        state.records.set(pluginId, record);
-        publishDiagnostic(state, deps, {
-          pluginId,
-          status: "failed",
-          active: null,
-          lastFailure: {
-            phase: "load",
-            message: record.error,
-            scriptId: null,
-          },
-        });
-
-        return;
-      }
-
-      state.failedImportAttempts.delete(pluginId);
-
-      if (record.status === "needs-update") {
-        await deactivateCommittedGeneration(pluginId, state, deps);
-        state.records.set(pluginId, record);
-        publishDiagnostic(state, deps, {
-          pluginId,
-          status: "needs-update",
-          active: null,
-          sdkMajor: record.sdkMajor,
-          sdkVersion: record.sdkVersion,
-          lastFailure: null,
-        });
-
-        return;
-      }
-
-      let collected: ReturnType<typeof collectPluginAppRegistrations>;
-
       try {
-        const definition = record.module.default;
-
-        if (!isPluginAppDefinition(definition)) {
-          throw new Error(
-            "the bundle's default export is not definePluginApp(...) from @omnyo/plugin-sdk/app",
-          );
+        await loadOrCoalesce(candidate);
+      } finally {
+        if (passToken !== undefined) {
+          deps.discovery?.settlePlugin(passToken, candidate.pluginId);
         }
-
-        collected = collectPluginAppRegistrations(definition, (reason) => {
-          deps.warn(
-            `[plugin:${pluginId}] composer customization rejected: ${reason}`,
-          );
-        });
-      } catch (error) {
-        const message = errorMessage(error);
-        deps.warn(
-          `[plugin:${pluginId}] frontend registration failed: ${message}`,
-        );
-        await deactivateCommittedGeneration(pluginId, state, deps);
-
-        const failed: PluginFrontendRecord = {
-          pluginId,
-          status: "failed",
-          error: message,
-        };
-
-        state.records.set(pluginId, failed);
-        publishDiagnostic(state, deps, {
-          pluginId,
-          status: "failed",
-          active: null,
-          lastFailure: { phase: "setup", message, scriptId: null },
-        });
-
-        return;
       }
-
-      const generation = (state.generationByPluginId.get(pluginId) ?? 0) + 1;
-      state.generationByPluginId.set(pluginId, generation);
-      await deps.applyCss(pluginId, candidate.bundle.cssUrl);
-
-      const cssRelease =
-        collected.contentScripts.length > 0 ? deps.retainCss(pluginId) : null;
-
-      const disposeFailures = await deactivateCommittedGeneration(
-        pluginId,
-        state,
-        deps,
-        false,
-      );
-
-      const controller = new AbortController();
-
-      const statusOwner = Symbol(
-        `${pluginId}:content-script-generation:${generation}`,
-      );
-
-      state.pendingControllers.set(pluginId, controller);
-      state.pendingStatusOwners.set(pluginId, statusOwner);
-
-      const activationResult = await activateContentScripts(
-        pluginId,
-        candidate.bundle.hash,
-        generation,
-        collected.contentScripts,
-        controller,
-        statusOwner,
-        cssRelease,
-        deps,
-      );
-
-      state.pendingControllers.delete(pluginId);
-      state.pendingStatusOwners.delete(pluginId);
-
-      if (state.tornDown) {
-        if (activationResult.ok) {
-          await disposeGeneration(pluginId, activationResult.activation, deps);
-        }
-
-        deps.removeRegistrations(pluginId);
-        deps.applyCss(pluginId, null);
-
-        return;
-      }
-
-      if (!activationResult.ok) {
-        deps.removeRegistrations(pluginId);
-        deps.applyCss(pluginId, null);
-
-        const failed: PluginFrontendRecord = {
-          pluginId,
-          status: "failed",
-          error: activationResult.failure.message,
-        };
-
-        state.records.set(pluginId, failed);
-        publishDiagnostic(state, deps, {
-          pluginId,
-          status: "failed",
-          active: null,
-          lastFailure: activationResult.failure,
-        });
-
-        return;
-      }
-
-      state.activeGenerations.set(pluginId, activationResult.activation);
-      deps.setRegistrations(
-        pluginId,
-        collected,
-        activationResult.activation.hash,
-      );
-      state.records.set(pluginId, record);
-      state.appliedHashes.set(pluginId, candidate.bundle.hash);
-
-      if (
-        pluginId === deps.routePluginId() ||
-        pluginId === PRIORITY_SIDEBAR_PLUGIN_ID
-      )
-        deps.flushVisibleSlots?.();
-      publishDiagnostic(state, deps, {
-        pluginId,
-        status: "active",
-        active: {
-          generation: activationResult.activation.generation,
-          hash: activationResult.activation.hash,
-          contentScriptIds: activationResult.activation.scripts.map(
-            ({ id }) => id,
-          ),
-        },
-        lastFailure: disposeFailures[0] ?? null,
-      });
     },
-    (pending) =>
-      orderPluginFrontendCandidates(
+    (pending, inFlight) => {
+      activePending = pending;
+      activeInFlight = inFlight;
+
+      return orderPluginFrontendCandidates(
         pending,
         deps.routePluginId(),
         deps.threadBootstrapPluginIds?.() ?? [],
-      ),
+        {
+          inFlight,
+          threadListProviderPreference: deps.threadListProviderPreference?.(),
+          registeredThreadListSlots: deps.registeredThreadListSlots?.(),
+        },
+      );
+    },
   );
 }
 
@@ -1205,6 +1617,7 @@ export async function disposePluginFrontends(
   state.appliedHashes.clear();
   state.failedImportAttempts.clear();
   state.activeGenerations.clear();
+  state.inFlightLoads.clear();
   state.diagnostics.clear();
   state.allCandidates = [];
   deps.diagnosticsChanged?.();
@@ -1287,7 +1700,8 @@ export function getThreadBootstrapFrontendPluginIds(
 }
 
 const browserReconcileDeps: PluginFrontendReconcileDeps = {
-  fetchCandidates: fetchFrontendCandidates,
+  fetchCandidates: () =>
+    fetchFrontendCandidates(appQueryClient, { clearStartingWhenEmpty: false }),
   importModule: (url) => import(/* @vite-ignore */ url),
   applyCss: applyPluginCss,
   preloadStylesheet: (url) =>
@@ -1300,6 +1714,18 @@ const browserReconcileDeps: PluginFrontendReconcileDeps = {
       appQueryClient,
       window.location.pathname,
     ),
+  threadListProviderPreference: () =>
+    readEffectiveUiPreferenceValue(
+      "sidebar.threadListProvider",
+      appQueryClient,
+      getDefaultStore(),
+    ),
+  registeredThreadListSlots: () => getPluginSlotSnapshot().threadLists,
+  discovery: {
+    beginPass: beginPluginFrontendDiscoveryPass,
+    settlePlugin: settlePluginFrontendDiscoveryPlugin,
+    finishPass: finishPluginFrontendDiscoveryPass,
+  },
   resetCrashedSlots: resetCrashedPluginSlots,
   setRegistrations: setPluginSlotRegistrations,
   removeRegistrations: removePluginSlotRegistrations,
@@ -1375,12 +1801,16 @@ export function bootPluginFrontends(): Promise<void> {
     state.activatedDeferredSurfaces.add("settings");
   }
 
+  setPluginFrontendLoadFailed(false);
+
   bootPromise ??= (async () => {
     installPluginRuntime();
     installPluginFrontendPageLifecycle();
     requestToaster();
     await reconcilePluginFrontends(state, browserReconcileDeps);
   })().catch((error: unknown) => {
+    bootPromise = null;
+    setPluginFrontendLoadFailed(true);
     console.warn(
       `plugin frontend boot failed: ${error instanceof Error ? error.message : String(error)}`,
     );

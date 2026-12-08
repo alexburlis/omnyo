@@ -8,7 +8,10 @@ import {
   PLUGIN_SDK_PACKAGE_NAME,
   PLUGIN_RUNTIME_ABI,
 } from "@omnyo/domain";
-import type { PluginDeferredSurface } from "@omnyo/server-contract";
+import type {
+  PluginDeferredSurface,
+  PluginStartupHint,
+} from "@omnyo/server-contract";
 import {
   assertValidPluginCompactIconSvg,
   assertValidPluginIconSvg,
@@ -42,7 +45,15 @@ interface PluginAppBundleInfo {
   sdkVersion: string;
   compatible: boolean;
   deferredSurfaces?: PluginDeferredSurface[];
+  startupHints?: PluginStartupHint[];
 }
+
+const STARTUP_HINT_BY_SLOT: Readonly<Record<string, PluginStartupHint>> = {
+  experimental_threadList: "thread-list",
+  experimental_projectSidebarItems: "sidebar-items",
+  experimental_sidebarEntry: "sidebar-items",
+  experimental_sidebarFooterCard: "sidebar-items",
+};
 
 const DEFERRED_SURFACE_BY_SLOT: Readonly<
   Record<string, PluginDeferredSurface>
@@ -119,7 +130,7 @@ export function detectDeferredSurfaces(
 ): PluginDeferredSurface[] | undefined {
   if (
     /\.contentScripts\.register\s*\(/u.test(code) ||
-    /\.slots\s*\[/u.test(code) ||
+    /\.slots(?:\?\.)?\s*\[/u.test(code) ||
     /\.commands\.(?:register|experimental_registerPaletteProvider)\s*\(/u.test(
       code,
     ) ||
@@ -132,7 +143,7 @@ export function detectDeferredSurfaces(
     return undefined;
   }
 
-  const slotPattern = /\.slots\.([A-Za-z0-9_]+)\s*\(/gu;
+  const slotPattern = /\.slots(?:\?\.)?\.([A-Za-z0-9_]+)\s*(?:\?\.)?\(/gu;
   const surfaces = new Set<PluginDeferredSurface>();
   let matchedPluginSlotCount = 0;
 
@@ -162,6 +173,30 @@ export function detectDeferredSurfaces(
   }
 
   return [...surfaces].sort();
+}
+
+export function detectStartupHints(
+  code: string,
+): PluginStartupHint[] | undefined {
+  const hints = new Set<PluginStartupHint>();
+
+  for (const pattern of [
+    /\.slots(?:\?\.)?\.([A-Za-z0-9_]+)\s*(?:\?\.)?\(/gu,
+    /\.slots(?:\?\.)?\[\s*["']([A-Za-z0-9_]+)["']\s*\]\s*(?:\?\.)?\(/gu,
+  ]) {
+    for (const match of code.matchAll(pattern)) {
+      const slotName = match[1];
+
+      if (slotName === undefined || ARRAY_OR_OBJECT_PROTO_METHODS.has(slotName))
+        continue;
+
+      const hint = STARTUP_HINT_BY_SLOT[slotName];
+
+      if (hint !== undefined) hints.add(hint);
+    }
+  }
+
+  return hints.size === 0 ? undefined : [...hints].sort();
 }
 
 interface PluginAppState {
@@ -560,7 +595,9 @@ export async function loadPluginAppBundle(
   const assetUrl = (file: string) =>
     `/api/v1/plugin-app-assets/${hash}/${file}`;
 
-  const deferredSurfaces = detectDeferredSurfaces(js.toString("utf8"));
+  const code = js.toString("utf8");
+  const deferredSurfaces = detectDeferredSurfaces(code);
+  const startupHints = detectStartupHints(code);
 
   return {
     state: {
@@ -574,6 +611,7 @@ export async function loadPluginAppBundle(
         sdkVersion: meta.sdkVersion,
         compatible: isPluginArtifactRuntimeCompatible(meta),
         ...(deferredSurfaces === undefined ? {} : { deferredSurfaces }),
+        ...(startupHints === undefined ? {} : { startupHints }),
       },
     },
     assets: isPluginArtifactRuntimeCompatible(meta)

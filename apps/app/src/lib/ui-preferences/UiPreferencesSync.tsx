@@ -1,13 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useStore } from "jotai";
+import { useAtomValue, useStore } from "jotai";
+import type { UiPreferenceKey, UiPreferenceValue } from "@omnyo/domain";
 import { useUiPreferences } from "@/hooks/queries/system-queries";
+import type { SyncedPreferenceAtom } from "./synced-preference-atom";
 import {
+  hasPendingUiPreferenceWrite,
   reconcileUiPreferences,
+  resolveEffectiveUiPreferenceValue,
   startUiPreferencesSync,
+  subscribeUiPreferenceSyncState,
 } from "./ui-preferences-sync";
 
-type UiPreferencesLoadState = "loading" | "loaded" | "failed";
+export type UiPreferencesLoadState = "loading" | "loaded" | "failed";
 
 export function useUiPreferencesLoadState(): UiPreferencesLoadState {
   const { data, errorUpdateCount } = useUiPreferences();
@@ -19,6 +24,37 @@ export function useUiPreferencesLoadState(): UiPreferencesLoadState {
 
 export function useUiPreferencesReady(): boolean {
   return useUiPreferencesLoadState() !== "loading";
+}
+
+export function useEffectiveUiPreference<Key extends UiPreferenceKey>(
+  key: Key,
+  preferenceAtom: SyncedPreferenceAtom<Key>,
+): {
+  value: UiPreferenceValue<Key>;
+  loadState: UiPreferencesLoadState;
+  ready: boolean;
+} {
+  const atomValue = useAtomValue(preferenceAtom);
+  const { data, errorUpdateCount } = useUiPreferences();
+
+  const hasPendingWrite = useSyncExternalStore(
+    subscribeUiPreferenceSyncState,
+    () => hasPendingUiPreferenceWrite(key),
+    () => hasPendingUiPreferenceWrite(key),
+  );
+
+  const loadState: UiPreferencesLoadState =
+    data !== undefined ? "loaded" : errorUpdateCount > 0 ? "failed" : "loading";
+
+  return {
+    value: resolveEffectiveUiPreferenceValue(key, {
+      atomValue,
+      queryData: data,
+      hasPendingWrite,
+    }),
+    loadState,
+    ready: loadState !== "loading",
+  };
 }
 
 export function UiPreferencesSync() {

@@ -18,6 +18,7 @@ function candidate(
   pluginId: string,
   jsBytes: number,
   deferredSurfaces?: PluginFrontendCandidate["bundle"]["deferredSurfaces"],
+  startupHints?: PluginFrontendCandidate["bundle"]["startupHints"],
 ): PluginFrontendCandidate {
   return {
     pluginId,
@@ -30,6 +31,7 @@ function candidate(
       sdkVersion: "0.1.0",
       compatible: true,
       ...(deferredSurfaces === undefined ? {} : { deferredSurfaces }),
+      ...(startupHints === undefined ? {} : { startupHints }),
     },
   };
 }
@@ -268,6 +270,197 @@ describe("reconcilePluginFrontends load scheduling", () => {
       "/api/v1/plugins/settings-only/assets/app.js?h=h",
     ]);
     expect(state.records.get("settings-only")?.status).toBe("loaded");
+  });
+
+  it("prioritizes automatic thread-list winner, prefix blockers, and sidebar-items over bundled thread-list", () => {
+    const ordered = orderPluginFrontendCandidates(
+      [
+        candidate("tasks", 1_160_000),
+        candidate("thread-list", 352_000, undefined, ["thread-list"]),
+        candidate("state-machines", 470_000, undefined, ["sidebar-items"]),
+        candidate("ask-user-question", 70_000),
+        candidate("chat-topics", 284_000, undefined, [
+          "sidebar-items",
+          "thread-list",
+        ]),
+        candidate("canvas", 360_000, undefined, ["sidebar-items"]),
+        candidate("route-owner", 900_000),
+      ],
+      "route-owner",
+      [],
+      { threadListProviderPreference: "__automatic__" },
+    );
+
+    expect(ordered.map((c) => c.pluginId)).toEqual([
+      "route-owner",
+      "chat-topics",
+      "ask-user-question",
+      "canvas",
+      "state-machines",
+      "thread-list",
+      "tasks",
+    ]);
+  });
+
+  it("does not promote bundled thread-list in lane 2 while hinted primary is in flight, and promotes fallback on primary failure", async () => {
+    const started: string[] = [];
+
+    const resolvers = new Map<
+      string,
+      { resolve: () => void; reject: (err: Error) => void }
+    >();
+
+    const importModule = vi.fn((url: string): Promise<unknown> => {
+      started.push(url);
+
+      return new Promise((resolve, reject) => {
+        resolvers.set(url, {
+          resolve: () => resolve(pluginModule()),
+          reject,
+        });
+      });
+    });
+
+    const state = createPluginFrontendReconcileState();
+    const preloadStylesheet = vi.fn();
+
+    const deps = makeDeps(
+      [
+        candidate("thread-list", 10, undefined, ["thread-list"]),
+        candidate("chat-topics", 500, undefined, ["thread-list"]),
+        candidate("alpha", 900),
+        candidate("state-machines", 800, undefined, ["sidebar-items"]),
+        candidate("zebra", 5),
+      ],
+      {
+        importModule,
+        preloadStylesheet,
+        threadListProviderPreference: () => "__automatic__",
+        registeredThreadListSlots: () => [],
+      },
+    );
+
+    const done = reconcilePluginFrontends(state, deps);
+
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+    expect(started).toEqual([
+      "/api/v1/plugins/chat-topics/assets/app.js?h=h",
+      "/api/v1/plugins/alpha/assets/app.js?h=h",
+      "/api/v1/plugins/state-machines/assets/app.js?h=h",
+    ]);
+    expect(preloadStylesheet).toHaveBeenCalledWith(
+      "/api/v1/plugins/chat-topics/assets/app.css?h=h",
+    );
+    expect(preloadStylesheet).not.toHaveBeenCalledWith(
+      "/api/v1/plugins/thread-list/assets/app.css?h=h",
+    );
+
+    resolvers
+      .get("/api/v1/plugins/chat-topics/assets/app.js?h=h")!
+      .reject(new Error("boom"));
+
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+    expect(started[3]).toBe("/api/v1/plugins/thread-list/assets/app.js?h=h");
+
+    for (const url of [
+      "/api/v1/plugins/alpha/assets/app.js?h=h",
+      "/api/v1/plugins/state-machines/assets/app.js?h=h",
+      "/api/v1/plugins/thread-list/assets/app.js?h=h",
+      "/api/v1/plugins/zebra/assets/app.js?h=h",
+    ]) {
+      resolvers.get(url)?.resolve();
+
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    }
+
+    await done;
+  });
+
+  it("prioritizes an explicit pin without dragging unrelated alphabetically earlier plugins ahead of sidebar-items", () => {
+    const ordered = orderPluginFrontendCandidates(
+      [
+        candidate("alpha", 10),
+        candidate("thread-list", 20, undefined, ["thread-list"]),
+        candidate("state-machines", 800, undefined, ["sidebar-items"]),
+        candidate("chat-topics", 500, undefined, ["thread-list"]),
+      ],
+      null,
+      [],
+      { threadListProviderPreference: "chat-topics/topics" },
+    );
+
+    expect(ordered.map((c) => c.pluginId)).toEqual([
+      "chat-topics",
+      "state-machines",
+      "alpha",
+      "thread-list",
+    ]);
+  });
+
+  it("keeps deferredSurfaces bundles eligible at boot when hinted for thread-list or explicitly pinned", async () => {
+    const state = createPluginFrontendReconcileState();
+    const loadedUrls: string[] = [];
+
+    const deps = makeDeps(
+      [
+        candidate("chat-topics", 100, ["settings"], ["thread-list"]),
+        candidate("pinned-custom", 200, ["settings"]),
+        candidate("settings-only", 20, ["settings"]),
+      ],
+      {
+        threadListProviderPreference: () => "pinned-custom/list",
+        importModule: async (url) => {
+          loadedUrls.push(url);
+
+          return pluginModule();
+        },
+      },
+    );
+
+    await reconcilePluginFrontends(state, deps);
+
+    expect(loadedUrls).toEqual([
+      "/api/v1/plugins/pinned-custom/assets/app.js?h=h",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=h",
+    ]);
+  });
+
+  it("coalesces overlapping reconcileDeferredSurface calls for the same bundle hash", async () => {
+    const state = createPluginFrontendReconcileState();
+    let resolveDeferred: (() => void) | null = null;
+
+    const importModule = vi.fn((url: string): Promise<unknown> =>
+      url.includes("settings-only")
+        ? new Promise((resolve) => {
+            resolveDeferred = () => resolve(pluginModule());
+          })
+        : Promise.resolve(pluginModule()),
+    );
+
+    const deps = makeDeps(
+      [
+        candidate("eager", 10),
+        candidate("settings-only", 20, ["settings", "browser"]),
+      ],
+      { importModule },
+    );
+
+    await reconcilePluginFrontends(state, deps);
+    expect(importModule).toHaveBeenCalledTimes(1);
+
+    const first = reconcileDeferredSurface("settings", state, deps);
+    const second = reconcileDeferredSurface("browser", state, deps);
+
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(importModule).toHaveBeenCalledTimes(2);
+
+    resolveDeferred!();
+    await Promise.all([first, second]);
+
+    expect(importModule).toHaveBeenCalledTimes(2);
+    expect(deps.setRegistrations).toHaveBeenCalledTimes(2);
   });
 });
 

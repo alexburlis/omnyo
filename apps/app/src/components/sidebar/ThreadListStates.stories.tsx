@@ -1,7 +1,11 @@
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
 import { useEffect, useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { PERSONAL_PROJECT_ID, projectThreadWork } from "@omnyo/domain";
+import {
+  defaultUiPreferences,
+  PERSONAL_PROJECT_ID,
+  projectThreadWork,
+} from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
@@ -10,9 +14,11 @@ import {
   hostsQueryKey,
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  uiPreferencesQueryKey,
 } from "@/hooks/queries/query-keys";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { collectPluginAppRegistrations } from "@/lib/plugin-app-definition";
+import { markPluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import {
   removePluginSlotRegistrations,
   setPluginSlotRegistrations,
@@ -180,6 +186,14 @@ function createQueryClient(
   });
 
   queryClient.setQueryData(hostsQueryKey(), []);
+  queryClient.setQueryData(uiPreferencesQueryKey(), {
+    preferences: Object.fromEntries(
+      Object.entries(defaultUiPreferences).map(([key, value]) => [
+        key,
+        { revision: 0, value },
+      ]),
+    ),
+  });
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     sidebarNavigation(threads, sections),
@@ -262,6 +276,7 @@ function usePreferenceRpc(initial: Record<string, unknown>) {
 
 function useThreadListPlugin() {
   useEffect(() => {
+    markPluginFrontendsSettled();
     setPluginSlotRegistrations(
       THREAD_LIST_PLUGIN_ID,
       makePluginRegistrationSet({

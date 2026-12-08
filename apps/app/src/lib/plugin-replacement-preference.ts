@@ -9,6 +9,18 @@ export const AUTOMATIC_REPLACEMENT_PROVIDER = "__automatic__";
 
 export const BUILT_IN_REPLACEMENT_PROVIDER = "__builtin__";
 
+export const BUNDLED_THREAD_LIST_PLUGIN_ID = "thread-list";
+
+export const BUNDLED_THREAD_LIST_PROVIDER = "thread-list/thread-list";
+
+export function normalizeThreadListPreference(
+  preference: string = AUTOMATIC_REPLACEMENT_PROVIDER,
+): string {
+  return preference === BUILT_IN_REPLACEMENT_PROVIDER
+    ? BUNDLED_THREAD_LIST_PROVIDER
+    : preference;
+}
+
 interface ReplacementProviderIdentity {
   pluginId: string;
   id: string;
