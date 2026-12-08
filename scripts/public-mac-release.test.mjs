@@ -42,8 +42,6 @@ function createEffects({
   remoteCommit = commit,
   versions,
   feed = publishedFeed("0.46.365+private.1"),
-  uploadVisibilityDelay = 0,
-  staleReadsAfterUpload = 0,
 } = {}) {
   const files = new Map([
     [
@@ -68,8 +66,6 @@ function createEffects({
   let clock = 1000;
   const hashes = new Map();
   const uploads = new Map();
-  const hiddenReads = new Map();
-  const staleReads = new Map();
 
   const effects = {
     calls,
@@ -101,10 +97,6 @@ function createEffects({
     exists: async (path) => files.has(path),
     modifiedAt: async () => clock + 1,
     now: () => clock,
-    sleep: async (ms) => {
-      calls.push(["sleep", ms]);
-      clock += ms;
-    },
     listDirectory: async () => [],
     makeDirectory: async (path) => calls.push(["mkdir", path]),
     copyFile: async (from, to) => {
@@ -125,13 +117,7 @@ function createEffects({
 
       if (hashes.has(url)) return hashes.get(url);
 
-      if ((hiddenReads.get(url) ?? 0) > 0) {
-        hiddenReads.set(url, hiddenReads.get(url) - 1);
-      } else if ((staleReads.get(url) ?? 0) > 0) {
-        staleReads.set(url, staleReads.get(url) - 1);
-
-        return "previous-bytes";
-      } else if (uploads.has(url)) return uploads.get(url);
+      if (uploads.has(url)) return uploads.get(url);
 
       if (allowMissing) return null;
       throw new Error(`missing published asset ${url}`);
@@ -164,10 +150,10 @@ function createEffects({
       if (action.argv[0] === "gh" && action.argv[2] === "upload") {
         const file = action.argv[4];
         const repository = action.argv[action.argv.indexOf("-R") + 1];
-        const url = `https://github.com/${repository}/releases/download/macos/${basename(file)}`;
-        uploads.set(url, digest(files.get(file)));
-        hiddenReads.set(url, uploadVisibilityDelay);
-        staleReads.set(url, staleReadsAfterUpload);
+        uploads.set(
+          `https://github.com/${repository}/releases/download/macos/${basename(file)}`,
+          digest(files.get(file)),
+        );
       }
 
       return { code: allowFailure && effects.releaseMissing ? 1 : 0 };
@@ -606,65 +592,12 @@ test("uploads the versioned zip, then the alias, then the feed", async () => {
       effects.calls.indexOf(aliasUpload),
   );
   assert.deepEqual(
-    effects.calls
-      .slice(effects.calls.indexOf(zipUpload))
-      .filter(([kind]) => kind === "probe")
-      .map(([, url]) => url),
+    effects.calls.filter(([kind]) => kind === "download").map(([, url]) => url),
     [
       "https://github.com/owner/releases/releases/download/macos/omnyo-0.46.365-arm64.zip",
       `https://github.com/owner/releases/releases/download/macos/${ALIAS_ASSET_NAME}`,
       `https://github.com/owner/releases/releases/download/macos/${FEED_NAME}`,
     ],
-  );
-});
-
-test("waits for a just-uploaded asset that GitHub still answers with 404", async () => {
-  const effects = createEffects({ uploadVisibilityDelay: 2 });
-
-  await run([], effects);
-
-  const zipUrl =
-    "https://github.com/owner/releases/releases/download/macos/omnyo-0.46.365-arm64.zip";
-
-  const zipUploads = effects.calls.filter(
-    (call) => call.includes(`/out/${zip}`) && call.includes("upload"),
-  );
-
-  assert.equal(zipUploads.length, 1);
-  assert.ok(
-    effects.calls.filter(([kind, url]) => kind === "probe" && url === zipUrl)
-      .length >= 4,
-  );
-  assert.ok(effects.calls.some(([kind]) => kind === "sleep"));
-  assert.ok(
-    effects.calls.some(
-      (call) => call.includes(`/out/${FEED_NAME}`) && call.includes("upload"),
-    ),
-  );
-});
-
-test("waits while a replaced asset still serves its previous bytes", async () => {
-  const effects = createEffects({ staleReadsAfterUpload: 2 });
-
-  await run([], effects);
-
-  assert.ok(effects.calls.some(([kind]) => kind === "sleep"));
-  assert.ok(
-    effects.calls.some(
-      (call) => call.includes(`/out/${FEED_NAME}`) && call.includes("upload"),
-    ),
-  );
-});
-
-test("stops before the feed when an uploaded asset never becomes downloadable", async () => {
-  const effects = createEffects({ uploadVisibilityDelay: 1000 });
-
-  await assert.rejects(run([], effects), /still failed with 404/u);
-  assert.equal(
-    effects.calls.some(
-      (call) => call.includes(`/out/${FEED_NAME}`) && call.includes("upload"),
-    ),
-    false,
   );
 });
 

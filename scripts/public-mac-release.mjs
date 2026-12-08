@@ -202,35 +202,6 @@ export async function requireBridgePublicFeed({
     throw new Error(`Public feed already serves newer version ${published}`);
 }
 
-/**
- * After an upload succeeds, GitHub can briefly answer 404 for a new release
- * asset or keep serving the previous bytes of a replaced one.
- */
-const UPLOAD_VISIBILITY_TIMEOUT_MS = 3 * MINUTE;
-
-const UPLOAD_VISIBILITY_POLL_MS = 10 * 1000;
-
-async function downloadAfterUpload(effects, url, expected) {
-  const deadline = effects.now() + UPLOAD_VISIBILITY_TIMEOUT_MS;
-
-  for (;;) {
-    const digest = await effects.downloadSha256(url, { allowMissing: true });
-
-    if (digest === expected) return digest;
-
-    if (effects.now() >= deadline) {
-      if (digest === null)
-        throw new Error(
-          `Download of ${url} still failed with 404 ${UPLOAD_VISIBILITY_TIMEOUT_MS / MINUTE} minutes after its upload`,
-        );
-
-      return digest;
-    }
-
-    await effects.sleep(UPLOAD_VISIBILITY_POLL_MS);
-  }
-}
-
 async function requirePublicMain(effects, sourceCommit) {
   const ref = "refs/heads/main";
 
@@ -485,13 +456,10 @@ export function buildSteps({
     check(
       `download ${downloadUrl(name)} and compare its sha256 with ${file}`,
       async (effects) => {
-        const expected = await effects.sha256(file);
-
-        const actual = await downloadAfterUpload(
-          effects,
-          downloadUrl(name),
-          expected,
-        );
+        const [expected, actual] = await Promise.all([
+          effects.sha256(file),
+          effects.downloadSha256(downloadUrl(name)),
+        ]);
 
         if (expected !== actual)
           throw new Error(`Published ${name} differs from the local file`);
@@ -1040,7 +1008,6 @@ export function createRealEffects({ root, env = process.env }) {
         () => null,
       ),
     now: () => Date.now(),
-    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
     listDirectory: (path) => readdir(path).catch(() => []),
     makeDirectory: (path) => mkdir(path, { recursive: true, mode: 0o700 }),
     copyFile: (from, to) => copyFile(from, to, constants.COPYFILE_FICLONE),
