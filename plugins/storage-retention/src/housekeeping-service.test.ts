@@ -33,6 +33,10 @@ afterEach(async () => {
 
 async function fixture(
   options: {
+    tempBacklog?: boolean;
+    loseTempReceipt?: boolean;
+    slowCachePreview?: boolean;
+    slowManaged?: boolean;
     lostStartResponse?: boolean;
     gated?: boolean;
     legacyPrune?: boolean;
@@ -91,11 +95,24 @@ async function fixture(
         },
       };
     },
-    recoverTemps: async () => {
+    recoverTemps: async ({ limit = 100 } = {}) => {
       recoveries++;
       await gate;
 
-      return [];
+      if (options.loseTempReceipt)
+        throw new Error("Receipt lost after recovery");
+
+      return options.tempBacklog
+        ? Array.from({ length: limit }, (_, i) => ({
+            allocationId: String(i),
+            pluginId: "fixture",
+            origin: "host-worker" as const,
+            tempDir: "/fixture",
+            status: "removed" as const,
+            reason: "fixture",
+            sizeBytes: 1,
+          }))
+        : [];
     },
     inspectTemps: async () => {
       inspections++;
@@ -177,6 +194,8 @@ async function fixture(
             maxBytes: input?.maxBytes,
           });
 
+          if (input?.dryRun && options.slowCachePreview) clock += 60_000;
+
           if (!input?.dryRun && options.lostPruneResponse)
             throw new Error("The prune response was lost.");
 
@@ -212,6 +231,8 @@ async function fixture(
     now: () => clock,
     reconcileManaged: async () => {
       managed++;
+
+      if (options.slowManaged) clock += 20_000;
     },
   });
 
@@ -239,6 +260,8 @@ async function fixture(
           now: () => clock,
           reconcileManaged: async () => {
             managed++;
+
+            if (options.slowManaged) clock += 20_000;
           },
         });
       });
@@ -306,8 +329,8 @@ it("coalesces simultaneous starts and recovers a lost response with the original
       stages: [
         { name: "process-private-temp" },
         { name: "local-policy" },
-        { name: "managed-scratch", state: "complete" },
         { name: "unused-plugin-artifacts", state: "complete" },
+        { name: "managed-scratch", state: "complete" },
       ],
     },
   });
@@ -337,8 +360,8 @@ it("preview never removes or registers external policy and uses the supported bo
       stages: [
         { name: "process-private-temp" },
         { name: "local-policy" },
-        { name: "managed-scratch", state: "deferred" },
         { name: "unused-plugin-artifacts", state: "complete" },
+        { name: "managed-scratch", state: "deferred" },
       ],
     },
   });
@@ -471,6 +494,7 @@ it("an ambiguous coordinator prune retains its reservation through restart and n
     budget: { ...defaultHousekeepingBudget },
   });
   expect(f.prune.filter((call) => !call.dryRun)).toHaveLength(1);
+  expect(f.counts().managed).toBe(1);
 });
 
 it("discovers a connected persistent host with an empty registry and runs only built-in maintenance once", async () => {
@@ -494,8 +518,8 @@ it("discovers a connected persistent host with an empty registry and runs only b
           state: "deferred",
           reason: "No local policy adapter is registered.",
         },
-        { name: "managed-scratch", state: "complete" },
         { name: "unused-plugin-artifacts", state: "complete" },
+        { name: "managed-scratch", state: "complete" },
       ],
     },
   });
@@ -537,4 +561,72 @@ it("records a scheduled host failure durably and preserves the exact unknown run
   const recovered = await f.service.status();
   expect(recovered.hosts[0]?.lastRun?.id).toBe(started.currentRun?.id);
   expect(recovered.failures).toEqual([]);
+});
+
+it("admits plugin cleanup when process-temp recovery fills every offered item", async () => {
+  const f = await fixture({ tempBacklog: true });
+  await f.service.run({
+    hostId: "host_test",
+    budget: { maxItems: 100, maxBytes: 100, budgetSeconds: 60 },
+  });
+  await f.closed;
+  const run = (await f.service.status()).hosts[0]?.lastRun;
+  expect(run?.stages).toContainEqual(
+    expect.objectContaining({
+      name: "unused-plugin-artifacts",
+      state: "complete",
+    }),
+  );
+  expect(f.prune).toContainEqual({ dryRun: false, maxItems: 50, maxBytes: 50 });
+  expect(run?.stages[0]?.items).toBe(50);
+});
+
+it("keeps an uncertain temp allowance charged across coordinator restart", async () => {
+  const f = await fixture({ loseTempReceipt: true });
+  await f.service.run({
+    hostId: "host_test",
+    budget: { maxItems: 9, maxBytes: 11, budgetSeconds: 60 },
+  });
+  await f.closed;
+  await f.restart();
+  const receipt = (await f.service.status()).hosts[0]?.lastRun;
+  expect(receipt?.stages[0]).toMatchObject({
+    state: "held",
+    items: null,
+    bytes: null,
+  });
+  expect(f.prune).toContainEqual({ dryRun: false, maxItems: 4, maxBytes: 5 });
+  expect(f.counts().recoveries).toBe(1);
+});
+
+it("defers cache apply when the dry run uses the remaining admission window", async () => {
+  const f = await fixture({ slowCachePreview: true });
+  await f.service.run({
+    hostId: "host_test",
+    budget: { maxItems: 9, maxBytes: 11, budgetSeconds: 60 },
+  });
+  await f.closed;
+  const receipt = (await f.service.status()).hosts[0]?.lastRun;
+  expect(
+    receipt?.stages.find((entry) => entry.name === "unused-plugin-artifacts"),
+  ).toMatchObject({ state: "deferred" });
+  expect(receipt?.reserved).toEqual({ items: 0, bytes: 0 });
+  expect(f.prune.map((call) => call.dryRun)).toEqual([true]);
+});
+
+it("admits cache cleanup before independent scratch reconciliation can consume a short run window", async () => {
+  const f = await fixture({ slowManaged: true });
+  await f.service.run({
+    hostId: "host_test",
+    budget: { maxItems: 10, maxBytes: 10, budgetSeconds: 5 },
+  });
+  await f.closed;
+  const receipt = (await f.service.status()).hosts[0]?.lastRun;
+  expect(receipt?.stages).toContainEqual(
+    expect.objectContaining({
+      name: "unused-plugin-artifacts",
+      state: "complete",
+    }),
+  );
+  expect(f.counts().managed).toBe(1);
 });

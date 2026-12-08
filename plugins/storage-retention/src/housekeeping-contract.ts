@@ -118,6 +118,7 @@ export const housekeepingRunSchema = z
     registrationRevision: z.number().int().positive().nullable(),
     bindingsDigest: digest.nullable(),
     budget: housekeepingBudgetSchema,
+    budgetTurn: z.number().int().min(0).max(2).optional(),
     reserved: z
       .object({
         items: z.number().int().nonnegative(),

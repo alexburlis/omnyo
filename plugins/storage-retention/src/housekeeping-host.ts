@@ -8,6 +8,11 @@ import {
   experimental_recoverProcessPrivateTemps as recoverProcessPrivateTemps,
 } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
+import {
+  housekeepingStageBudget,
+  independentLocalStages,
+  hasHousekeepingBudget,
+} from "./housekeeping-budget.js";
 import { atomicWrite } from "./fs-atomic.js";
 import {
   housekeepingBindingsSchema,
@@ -48,18 +53,7 @@ const localStages = [
   "periodic",
   "verified-extracts",
   "cold-cache",
-  "simulators",
-  "devtools",
-  "worktrees",
-  "trace-retention",
-  "docker",
-  "docker-kasten",
-  "apple-storage",
-  "closed-logs",
-  "review-inventory",
-  "storage-watch",
-  "resource-watchdog",
-  "runtime-discovery",
+  ...independentLocalStages,
 ];
 
 const engineResultSchema = z.object({
@@ -140,6 +134,12 @@ const persistedSchema = z
     currentRun: housekeepingRunSchema.nullable(),
     lastRun: housekeepingRunSchema.nullable(),
     preview: housekeepingHostPreviewSchema.nullable(),
+    nextBudgetTurn: z
+      .object({
+        apply: z.number().int().min(0).max(2),
+        preview: z.number().int().min(0).max(2),
+      })
+      .default({ apply: 0, preview: 0 }),
   })
   .strict();
 
@@ -380,6 +380,7 @@ export function createHousekeepingHost(options: {
         currentRun: null,
         lastRun: null,
         preview: null,
+        nextBudgetTurn: { apply: 0, preview: 0 },
       };
     }
   }
@@ -619,18 +620,28 @@ export function createHousekeepingHost(options: {
   async function processTempStage(
     run: HousekeepingRun,
   ): Promise<HousekeepingStage> {
+    const budget = housekeepingStageBudget(run, "process-private-temp", now());
+
+    if (!hasHousekeepingBudget(budget)) {
+      return stage(
+        "process-private-temp",
+        "deferred",
+        "No budget is available for this stage on this run.",
+      );
+    }
+
     let results;
 
     try {
       results =
         run.mode === "preview"
           ? await (options.inspectTemps ?? inspectProcessPrivateTemps)({
-              budgetSeconds: Math.min(60, run.budget.budgetSeconds),
+              budgetSeconds: Math.min(60, budget.budgetSeconds),
             })
           : await (options.recoverTemps ?? recoverProcessPrivateTemps)({
-              limit: run.budget.maxItems,
-              maxBytes: run.budget.maxBytes,
-              budgetSeconds: Math.min(60, run.budget.budgetSeconds),
+              limit: budget.maxItems,
+              maxBytes: budget.maxBytes,
+              budgetSeconds: Math.min(60, budget.budgetSeconds),
             });
     } catch (error) {
       return stage(
@@ -644,12 +655,26 @@ export function createHousekeepingHost(options: {
 
     const held = results.filter((item) => item.status === "held");
 
-    const selected = results
-      .filter(
-        (item) =>
-          item.status === (run.mode === "apply" ? "removed" : "recoverable"),
+    const selected = [];
+    let measuredBytes = 0;
+
+    for (const item of results) {
+      if (
+        run.mode === "apply"
+          ? item.status !== "removed"
+          : item.status !== "recoverable"
       )
-      .slice(0, run.budget.maxItems);
+        continue;
+
+      if (
+        run.mode === "preview" &&
+        (selected.length >= budget.maxItems ||
+          (item.sizeBytes ?? 0) > budget.maxBytes - measuredBytes)
+      )
+        continue;
+      selected.push(item);
+      measuredBytes += item.sizeBytes ?? 0;
+    }
 
     return stage(
       "process-private-temp",
@@ -660,9 +685,7 @@ export function createHousekeepingHost(options: {
           ? "Byte totals include measured allocations only. Unmeasured allocations remain outside apply admission."
           : null,
       selected.length,
-      selected.some((item) => item.sizeBytes === null)
-        ? null
-        : selected.reduce((total, item) => total + (item.sizeBytes ?? 0), 0),
+      selected.some((item) => item.sizeBytes === null) ? null : measuredBytes,
     );
   }
 
@@ -682,32 +705,9 @@ export function createHousekeepingHost(options: {
       await update(run);
 
       if (registration !== null) {
-        const usedItems = run.stages.reduce(
-          (total, item) => total + (item.items ?? 0),
-          0,
-        );
+        const remaining = housekeepingStageBudget(run, "local-policy", now());
 
-        const usedBytes = run.stages.reduce(
-          (total, item) => total + (item.bytes ?? 0),
-          0,
-        );
-
-        const remaining = {
-          maxItems: Math.max(0, run.budget.maxItems - usedItems),
-          maxBytes: Math.max(0, run.budget.maxBytes - usedBytes),
-          budgetSeconds: Math.max(
-            0,
-            Math.floor(
-              run.budget.budgetSeconds - (now() - run.startedAt) / 1000,
-            ),
-          ),
-        };
-
-        if (
-          remaining.maxItems === 0 ||
-          remaining.maxBytes === 0 ||
-          remaining.budgetSeconds === 0
-        ) {
+        if (!hasHousekeepingBudget(remaining)) {
           run = {
             ...run,
             state: "completed",
@@ -716,42 +716,39 @@ export function createHousekeepingHost(options: {
               stage(
                 "local-policy",
                 "deferred",
-                "The run budget is exhausted before local policy admission.",
+                "No budget is available for local policy on this run.",
               ),
             ],
           };
-          await update({ ...run, finishedAt: now() });
+        } else {
+          run = {
+            ...run,
+            reserved: { items: remaining.maxItems, bytes: remaining.maxBytes },
+            stages: [...run.stages, stage("local-policy", "running")],
+          };
+          await update(run);
 
-          return;
+          const result = await engine(registration, "run", {
+            ...run,
+            budget: remaining,
+          });
+
+          run = {
+            ...run,
+            state: result.state,
+            stages: [
+              ...run.stages.filter(
+                (item) =>
+                  item.name !== "local-policy" &&
+                  !localStages.includes(item.name),
+              ),
+              ...(await reportedStages(result, run)),
+            ],
+            reserved: result.reserved,
+            reviewProposals: result.reviewProposals,
+            reason: result.reason ?? null,
+          };
         }
-
-        run = {
-          ...run,
-          reserved: { items: remaining.maxItems, bytes: remaining.maxBytes },
-          stages: [...run.stages, stage("local-policy", "running")],
-        };
-        await update(run);
-
-        const result = await engine(registration, "run", {
-          ...run,
-          budget: remaining,
-        });
-
-        run = {
-          ...run,
-          state: result.state,
-          stages: [
-            ...run.stages.filter(
-              (item) =>
-                item.name !== "local-policy" &&
-                !localStages.includes(item.name),
-            ),
-            ...(await reportedStages(result, run)),
-          ],
-          reserved: result.reserved,
-          reviewProposals: result.reviewProposals,
-          reason: result.reason ?? null,
-        };
       } else
         run = {
           ...run,
@@ -1076,7 +1073,10 @@ export function createHousekeepingHost(options: {
           }
         }
 
-        const run = housekeepingRunSchema.parse(input.run);
+        const count = state.registration === null ? 2 : 3;
+        const budgetTurn = state.nextBudgetTurn[input.run.mode] % count;
+        const run = housekeepingRunSchema.parse({ ...input.run, budgetTurn });
+        state.nextBudgetTurn[run.mode] = (budgetTurn + 1) % count;
         state.currentRun = run;
         await writeRun(run);
         await write(state);

@@ -1,3 +1,7 @@
+import {
+  housekeepingStageBudget,
+  hasHousekeepingBudget,
+} from "./housekeeping-budget.js";
 import { randomUUID } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -153,21 +157,10 @@ export function createHousekeepingService(
     };
 
     if (
-      (previous.reserved.items > 0 || previous.reserved.bytes > 0) &&
-      previous.stages.some((entry) => entry.name === "unused-plugin-artifacts")
-    )
-      run = {
-        ...run,
-        state: "held",
-        reason:
-          "The coordinator cleanup outcome is uncertain. Its budget reservation remains held without replay.",
-      };
-
-    if (
       run.state === "planned" ||
       run.state === "running" ||
-      run.reserved.items > 0 ||
-      run.reserved.bytes > 0 ||
+      hostRun.reserved.items > 0 ||
+      hostRun.reserved.bytes > 0 ||
       run.stages.some(
         (entry) =>
           entry.state === "running" &&
@@ -181,7 +174,7 @@ export function createHousekeepingService(
       return item;
     }
 
-    for (const name of ["managed-scratch", "unused-plugin-artifacts"]) {
+    for (const name of ["unused-plugin-artifacts", "managed-scratch"]) {
       const existing = run.stages.find((entry) => entry.name === name);
 
       if (existing !== undefined) {
@@ -234,18 +227,13 @@ export function createHousekeepingService(
                 entry.currentRun.reserved.bytes > 0),
           );
 
-          const usedItems = run.stages.reduce(
-            (total, entry) => total + (entry.items ?? 0),
-            0,
+          const budget = housekeepingStageBudget(
+            run,
+            "unused-plugin-artifacts",
+            now(),
           );
 
-          const usedBytes = run.stages.reduce(
-            (total, entry) => total + (entry.bytes ?? 0),
-            0,
-          );
-
-          const maxItems = Math.max(0, run.budget.maxItems - usedItems);
-          const maxBytes = Math.max(0, run.budget.maxBytes - usedBytes);
+          const { maxItems, maxBytes } = budget;
 
           if (otherOwner)
             outcome = stage(
@@ -253,11 +241,7 @@ export function createHousekeepingService(
               "held",
               "Another maintenance run holds an unresolved coordinator cache cleanup reservation.",
             );
-          else if (
-            maxItems === 0 ||
-            maxBytes === 0 ||
-            now() - run.startedAt >= run.budget.budgetSeconds * 1000
-          )
+          else if (!hasHousekeepingBudget(budget))
             outcome = stage(
               name,
               "deferred",
@@ -289,28 +273,40 @@ export function createHousekeepingService(
                 await save(item);
               }
 
-              const result =
-                run.mode === "preview"
-                  ? preview
-                  : await api.sdk.plugins.experimental_pruneCache({
-                      dryRun: false,
-                      maxItems,
-                      maxBytes,
-                    });
-
               if (
-                result.budget?.maxItems !== maxItems ||
-                result.budget.maxBytes !== maxBytes
-              )
-                throw new Error("The bounded cleanup receipt is uncertain.");
-              run = { ...run, reserved: { items: 0, bytes: 0 } };
-              outcome = stage(
-                name,
-                "complete",
-                null,
-                result.removed.length,
-                result.bytes,
-              );
+                run.mode === "apply" &&
+                now() - run.startedAt >= run.budget.budgetSeconds * 1000
+              ) {
+                run = { ...run, reserved: { items: 0, bytes: 0 } };
+                outcome = stage(
+                  name,
+                  "deferred",
+                  "The admission window expired before cache removal.",
+                );
+              } else {
+                const result =
+                  run.mode === "preview"
+                    ? preview
+                    : await api.sdk.plugins.experimental_pruneCache({
+                        dryRun: false,
+                        maxItems,
+                        maxBytes,
+                      });
+
+                if (
+                  result.budget?.maxItems !== maxItems ||
+                  result.budget.maxBytes !== maxBytes
+                )
+                  throw new Error("The bounded cleanup receipt is uncertain.");
+                run = { ...run, reserved: { items: 0, bytes: 0 } };
+                outcome = stage(
+                  name,
+                  "complete",
+                  null,
+                  result.removed.length,
+                  result.bytes,
+                );
+              }
             }
           }
         }
@@ -330,18 +326,18 @@ export function createHousekeepingService(
       };
       item.currentRun = run;
       await save(item);
+    }
 
-      if (run.reserved.items > 0 || run.reserved.bytes > 0) {
-        item.currentRun = {
-          ...run,
-          state: "held",
-          reason:
-            "The coordinator cleanup outcome is uncertain. Its budget reservation remains held without replay.",
-        };
-        await save(item);
+    if (run.reserved.items > 0 || run.reserved.bytes > 0) {
+      item.currentRun = {
+        ...run,
+        state: "held",
+        reason:
+          "The coordinator cleanup outcome is uncertain. Its budget reservation remains held without replay.",
+      };
+      await save(item);
 
-        return item;
-      }
+      return item;
     }
 
     if (
