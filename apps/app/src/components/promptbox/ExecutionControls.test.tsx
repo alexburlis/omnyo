@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
@@ -71,7 +72,12 @@ function renderExecutionControls(props: ExecutionControlsProps) {
     generalSettings: { ...config.generalSettings, streamerMode: false },
   });
 
-  return render(<ExecutionControls {...props} />, { wrapper });
+  return render(
+    <TooltipProvider>
+      <ExecutionControls {...props} />
+    </TooltipProvider>,
+    { wrapper },
+  );
 }
 
 beforeAll(() => ModelReasoningMenu.preload());

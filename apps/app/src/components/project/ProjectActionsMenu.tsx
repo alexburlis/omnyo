@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { usePathPickerHost } from "@/hooks/useLocalPathPicker";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getSettingsProjectRoutePath } from "@/lib/route-paths";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useOptionalProjectActions } from "./ProjectActionsProvider";
@@ -26,8 +27,7 @@ interface ProjectActionsMenuBaseProps {
   newChatLabel?: string;
   showProjectSettings?: boolean;
   showManagementActions?: boolean;
-  isScoped?: boolean;
-  onScopeToProject?: () => void;
+  /** Set where the project is open; offers to show all projects again. */
   onClearScope?: () => void;
   onRename?: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -38,7 +38,7 @@ interface ProjectActionsMenuProps extends ProjectActionsMenuBaseProps {
   triggerClassName?: string;
 }
 
-type ProjectActionsMenuSurface = "context" | "dropdown";
+export type ProjectActionsMenuSurface = "context" | "dropdown";
 
 interface ProjectActionsMenuItemsProps extends ProjectActionsMenuBaseProps {
   surface: ProjectActionsMenuSurface;
@@ -150,8 +150,6 @@ export function ProjectActionsMenuItems({
   newChatLabel,
   showProjectSettings = project.kind !== "personal",
   showManagementActions = true,
-  isScoped,
-  onScopeToProject,
   onClearScope,
   onRename,
   extraActions,
@@ -169,21 +167,9 @@ export function ProjectActionsMenuItems({
           {newChatLabel ?? `New chat in ${project.name}`}
         </ActionMenuItem>
       ) : null}
-      {isScoped === true && onClearScope ? (
-        <ActionMenuItem
-          surface={surface}
-          icon="Inbox"
-          onSelect={onClearScope}
-        >
+      {onClearScope ? (
+        <ActionMenuItem surface={surface} icon="Inbox" onSelect={onClearScope}>
           Show all projects
-        </ActionMenuItem>
-      ) : isScoped === false && onScopeToProject ? (
-        <ActionMenuItem
-          surface={surface}
-          icon="FilterHorizontal"
-          onSelect={onScopeToProject}
-        >
-          {`Focus ${project.name}`}
         </ActionMenuItem>
       ) : null}
       {showProjectSettings && inRouter ? (
@@ -211,13 +197,35 @@ export function ProjectActionsMenuItems({
   );
 }
 
-export function ProjectActionsMenu({
+export function CopyProjectNameMenuItem({
   project,
+  surface,
+}: {
+  project: Pick<ProjectResponse, "name">;
+  surface: ProjectActionsMenuSurface;
+}) {
+  return (
+    <ActionMenuItem
+      surface={surface}
+      icon="Copy"
+      onSelect={() => {
+        void copyToClipboardWithToast(project.name, {
+          successMessage: "Copied project name",
+        });
+      }}
+    >
+      Copy project name
+    </ActionMenuItem>
+  );
+}
+
+export function ProjectActionsMenu({
   triggerClassName,
-  onRename,
   onCloseAutoFocus,
-  extraActions,
+  ...menuProps
 }: ProjectActionsMenuProps) {
+  const { project } = menuProps;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -246,12 +254,7 @@ export function ProjectActionsMenu({
         onCloseAutoFocus={onCloseAutoFocus}
         onClick={stopProjectActionsMenuClickPropagation}
       >
-        <ProjectActionsMenuItems
-          project={project}
-          surface="dropdown"
-          onRename={onRename}
-          extraActions={extraActions}
-        />
+        <ProjectActionsMenuItems {...menuProps} surface="dropdown" />
       </DropdownMenuContent>
     </DropdownMenu>
   );

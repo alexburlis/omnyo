@@ -64,7 +64,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     commands: [
       command(
         "thread.new",
-        "New thread",
+        "New chat",
         "Start a thread in the active project.",
       ),
       command(

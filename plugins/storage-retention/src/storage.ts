@@ -529,7 +529,7 @@ export function createStorage(
         workspaces.holds.flatMap((hold) =>
           hold.environments.map((env) => env.id),
         ),
-        lifecycle.signal,
+        { signal: lifecycle.signal, workspaceLeaseOnly: true },
       )
     ).filter(threadHoldsEnvironment);
 
@@ -585,7 +585,7 @@ export function createStorage(
       await readThreadsInEnvironments(
         api,
         retired.map((env) => env.id),
-        lifecycle.signal,
+        { signal: lifecycle.signal, workspaceLeaseOnly: true },
       ),
     );
   }
@@ -628,31 +628,39 @@ export function createStorage(
     const retired = retiredEnvironments(allEnvironments);
     const entries = scan.entries.filter((entry) => !entry.empty);
 
-    const [threadsById, environmentThreads] = await Promise.all([
-      readThreadsById(
-        api,
-        [
-          ...new Set([
-            ...entries.map((entry) => entry.name),
-            ...scan.largeFiles.map((entry) => entry.name),
-            ...[...links.values()].flatMap((link) =>
-              link.threadId === null ? [] : [link.threadId],
-            ),
-          ]),
-        ],
-        lifecycle.signal,
-      ),
-      readThreadsInEnvironments(
-        api,
-        [
-          ...new Set([
-            ...retired.map((env) => env.id),
-            ...[...links.values()].flatMap((link) => [...link.environmentIds]),
-          ]),
-        ],
-        lifecycle.signal,
-      ),
-    ]);
+    const [threadsById, workspaceLeases, environmentThreads] =
+      await Promise.all([
+        readThreadsById(
+          api,
+          [
+            ...new Set([
+              ...entries.map((entry) => entry.name),
+              ...scan.largeFiles.map((entry) => entry.name),
+              ...[...links.values()].flatMap((link) =>
+                link.threadId === null ? [] : [link.threadId],
+              ),
+            ]),
+          ],
+          lifecycle.signal,
+        ),
+        readThreadsInEnvironments(
+          api,
+          retired.map((env) => env.id),
+          { signal: lifecycle.signal, workspaceLeaseOnly: true },
+        ),
+        readThreadsInEnvironments(
+          api,
+          [
+            ...new Set([
+              ...retired.map((env) => env.id),
+              ...[...links.values()].flatMap((link) => [
+                ...link.environmentIds,
+              ]),
+            ]),
+          ],
+          { signal: lifecycle.signal },
+        ),
+      ]);
 
     const byId = new Map(threadsById);
 
@@ -663,15 +671,15 @@ export function createStorage(
     const workspace =
       machine.threadStorageRootPath === null
         ? () => undefined
-        : await readWorkspaces(
-            machine.threadStorageRootPath,
-            allEnvironments,
-          );
+        : await readWorkspaces(machine.threadStorageRootPath, allEnvironments);
 
     const held = (name: string) => workspace(name)?.inUse === true;
 
     const environments = new Map(
-      leftoverEnvironments(retired, threads).map((env) => [env.id, env]),
+      leftoverEnvironments(retired, workspaceLeases).map((env) => [
+        env.id,
+        env,
+      ]),
     );
 
     const projectCounts = new Map<

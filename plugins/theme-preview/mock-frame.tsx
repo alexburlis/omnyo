@@ -197,7 +197,7 @@ function Sidebar({
             omnyo-plugins
           </div>
         )}
-        <MockSidebarRow label="New thread" />
+        <MockSidebarRow label="New chat" />
         <MockSidebarLabel>Today</MockSidebarLabel>
         <MockSidebarRow
           label="Endless theme family — blacklight"
@@ -1504,7 +1504,7 @@ function MobileFrame({
     view === "settings"
       ? "Settings"
       : view === "new"
-        ? "New thread"
+        ? "New chat"
         : "Endless theme family";
 
   const navigation = surface === "navigation";

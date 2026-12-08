@@ -59,8 +59,8 @@ export const guide: Guide = {
       body: (
         <Substeps>
           <li>
-            Choose <strong>New thread</strong>. In the message box, open the
-            model menu and pick a Claude model, like <strong>Opus 5.5</strong>.
+            Choose <strong>New chat</strong>. In the message box, open the model
+            menu and pick a Claude model, like <strong>Opus 5.5</strong>.
           </li>
           <li>
             Click the chip that shows your branch, like <strong>main</strong>,
@@ -75,7 +75,7 @@ export const guide: Guide = {
       ),
       shot: {
         src: "/guides/claude-code-and-codex-together/window-start-interview.webp",
-        alt: "The Omnyo New thread page for acme-web with the guide's prompt pasted and unsent, Opus 5.5 Medium in the model chip, and the Start in menu open with New worktree from main checked",
+        alt: "The Omnyo New chat page for acme-web with the guide's prompt pasted and unsent, Opus 5.5 Medium in the model chip, and the Start in menu open with New worktree from main checked",
         width: 2048,
         height: 1280,
       },

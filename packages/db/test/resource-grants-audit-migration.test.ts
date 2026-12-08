@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createConnection, migrate, upsertTeamMember } from "../src/index.js";
-import { withDb } from "./helpers/rewind.js";
+import { dropPluginThreadWorkspaceReleases, withDb } from "./helpers/rewind.js";
 
 describe("0180 resource grants and audit", () => {
   it("upgrades the preceding schema while preserving members and granting no implicit access", () => {
@@ -12,6 +12,7 @@ describe("0180 resource grants and audit", () => {
         displayName: "Member",
         handle: "member",
       });
+      dropPluginThreadWorkspaceReleases(db);
       db.$client.exec(
         "DROP TABLE thread_comments; DROP TABLE resource_grants; DROP TABLE audit_events; ALTER TABLE team_members DROP COLUMN membership_generation; ALTER TABLE team_members DROP COLUMN removal_state; ALTER TABLE team_members DROP COLUMN relay_generation_synced;",
       );

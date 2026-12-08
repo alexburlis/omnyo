@@ -62,7 +62,7 @@ export const guide: Guide = {
       body: (
         <>
           <p>
-            Choose <strong>New thread</strong>. In the row of project tiles,
+            Choose <strong>New chat</strong>. In the row of project tiles,
             choose <strong>More</strong>, then{" "}
             <strong>Don't work in a project</strong>, and paste your request:
           </p>
@@ -155,8 +155,8 @@ export const guide: Guide = {
           Not unless you ask. The prompt tells it to stop and ask first. For a
           stricter limit, set <strong>Approvals</strong> to{" "}
           <strong>Accept Edits</strong>, so anything beyond the workspace asks
-          you first. In a new thread, Approvals is in the <strong>+</strong>{" "}
-          menu of the message box. In a running thread, it's the shield in the
+          you first. In a new chat, Approvals is in the <strong>+</strong> menu
+          of the message box. In a running thread, it's the shield in the
           message box.
         </p>
       ),

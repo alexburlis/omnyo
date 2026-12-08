@@ -852,7 +852,7 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
         }
       />
       <p className="stm-note">
-        Each run starts a new thread. The step succeeds only when the agent submits a result. A
+        Each run starts a new chat. The step succeeds only when the agent submits a result. A
         finished turn without a result routes as “no result”.
       </p>
     </Section>

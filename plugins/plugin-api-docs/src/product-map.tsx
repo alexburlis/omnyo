@@ -146,8 +146,8 @@ const MOBILE_SLIDES: GuideSlide[] = DESKTOP_SLIDES.flatMap((group) => {
       {
         ...group,
         id: "home-actions",
-        title: "New thread actions",
-        blurb: "Plugins can add an action to the new-thread panel launcher.",
+        title: "New chat actions",
+        blurb: "Plugins can add an action to the new chat panel launcher.",
         homePanel: true,
         surfaces: group.surfaces.filter(
           (surface) => surface.id === "new-thread-panel",

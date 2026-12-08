@@ -440,7 +440,7 @@ describe("thread-list plugin", () => {
     const { inspection } = renderList({ organizationMode: "machine" });
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "New thread in Laptop" }),
+      await screen.findByRole("button", { name: "New chat in Laptop" }),
     );
 
     expect(inspection.navigateCalls).toContainEqual({
@@ -584,11 +584,11 @@ describe("thread-list plugin", () => {
     );
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "New thread in Threads" }),
+      await screen.findByRole("button", { name: "New chat in Threads" }),
     );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "New thread in Later section",
+        name: "New chat in Later section",
       }),
     );
 

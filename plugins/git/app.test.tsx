@@ -74,20 +74,16 @@ function readyGit(overrides: Partial<ReadyGit> = {}): ReadyGit {
 function renderControl(
   threadGit: ExperimentalThreadGit | null,
   threadInspector?: ExperimentalThreadInspectorState,
-  surface: "chip" | "tray" = "chip",
+  compact = false,
 ) {
   const customization = app.composerCustomizations[0]!;
-
-  const Control =
-    surface === "chip"
-      ? customization.actions![0]!.component
-      : customization.banners![0]!.component;
+  const Control = customization.actions![0]!.component;
 
   return renderSlot(
     { component: TooltipProvider },
     {
       children: (
-        <CompactViewportOverrideProvider isCompactViewport={surface === "tray"}>
+        <CompactViewportOverrideProvider isCompactViewport={compact}>
           <Control />
         </CompactViewportOverrideProvider>
       ),
@@ -101,20 +97,18 @@ function openPopover(slot: ReturnType<typeof renderControl>) {
 }
 
 describe("Git changes", () => {
-  it("registers a toolbar status chip and a small-screen tray for thread composers", () => {
+  it("registers a toolbar status chip without a bottom composer tray", () => {
     expect(app.threadHeaderActions).toEqual([]);
     expect(app.composerCustomizations).toMatchObject([
       {
         scopes: ["thread"],
         actions: [{ experimental_placement: "status" }],
-        banners: [
-          { chrome: "bare", experimental_placement: "adjacent-to-composer" },
-        ],
       },
     ]);
+    expect(app.composerCustomizations[0]?.banners).toBeUndefined();
   });
 
-  it("shows only the chip on wide screens and only the tray on small ones", () => {
+  it("shows only the chip on wide screens and hides on small ones", () => {
     const git = readyGit();
 
     const chip = renderControl(git);
@@ -122,38 +116,8 @@ describe("Git changes", () => {
     expect(chip.queryByRole("button", { name: "View changes" })).toBeNull();
     cleanup();
 
-    const Chip = app.composerCustomizations[0]!.actions![0]!.component;
-
-    const hiddenChip = renderSlot(
-      { component: TooltipProvider },
-      {
-        children: (
-          <CompactViewportOverrideProvider isCompactViewport>
-            <Chip />
-          </CompactViewportOverrideProvider>
-        ),
-      },
-      { threadGit: git },
-    );
-
+    const hiddenChip = renderControl(git, undefined, true);
     expect(hiddenChip.queryByRole("button")).toBeNull();
-    cleanup();
-
-    const Tray = app.composerCustomizations[0]!.banners![0]!.component;
-
-    const hiddenTray = renderSlot(
-      { component: TooltipProvider },
-      {
-        children: (
-          <CompactViewportOverrideProvider isCompactViewport={false}>
-            <Tray />
-          </CompactViewportOverrideProvider>
-        ),
-      },
-      { threadGit: git },
-    );
-
-    expect(hiddenTray.queryByRole("button")).toBeNull();
   });
 
   it("renders nothing when the thread has no git workspace", () => {
@@ -177,19 +141,6 @@ describe("Git changes", () => {
 
     const diff = renderControl(git, { open: true, activeTab: "git-diff" });
     expect(diff.getByRole("button", { name: /3 files/ })).toBeTruthy();
-  });
-
-  it("counts all uncommitted files and offers both direct actions", () => {
-    const git = readyGit();
-    const slot = renderControl(git, undefined, "tray");
-
-    const trigger = slot.getByRole("button", { name: /3 files changed/ });
-    expect(trigger.textContent).toBe("3 files changed+1,219 −88");
-
-    fireEvent.click(slot.getByRole("button", { name: "View changes" }));
-    expect(git.openDiffPanel).toHaveBeenCalledTimes(1);
-    fireEvent.click(slot.getByRole("button", { name: "Ask chat to commit" }));
-    expect(git.commit).toHaveBeenCalledTimes(1);
   });
 
   it("lists changes, new files, and committed work and opens each from its source", () => {
@@ -297,10 +248,13 @@ describe("Git changes", () => {
   });
 
   it("omits commit when the host cannot ask the thread to commit", () => {
-    const slot = renderControl(readyGit({ commit: null }), undefined, "tray");
-    expect(slot.getByRole("button", { name: "View changes" })).toBeTruthy();
+    const slot = renderControl(readyGit({ commit: null }));
+    openPopover(slot);
     expect(
-      slot.queryByRole("button", { name: "Ask chat to commit" }),
+      slot.getByRole("button", { name: "Review all changes" }),
+    ).toBeTruthy();
+    expect(
+      slot.queryByRole("button", { name: "Ask chat to commit…" }),
     ).toBeNull();
   });
 
@@ -328,16 +282,6 @@ describe("Git changes", () => {
         convertToDraft: null,
       },
     });
-
-    const tray = renderControl(git, undefined, "tray");
-
-    expect(
-      tray.getByRole("link", { name: "View PR #12" }).getAttribute("href"),
-    ).toBe("https://github.com/acme/app/pull/12");
-    expect(
-      tray.queryByRole("button", { name: "Ask chat to commit" }),
-    ).toBeNull();
-    cleanup();
 
     const slot = renderControl(git);
     openPopover(slot);

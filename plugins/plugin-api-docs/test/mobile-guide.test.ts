@@ -347,7 +347,7 @@ it("pages mobile panes without using annotation selection as navigation", () => 
     swipe(-10, 80);
     expect(visiblePage()).toBe("Home page");
     swipe(-80);
-    expect(visiblePage()).toBe("New thread actions");
+    expect(visiblePage()).toBe("New chat actions");
     expect(
       current().querySelector('[data-guide-region="new-thread-panel"]'),
     ).not.toBeNull();

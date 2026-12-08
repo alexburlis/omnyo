@@ -504,7 +504,7 @@ describe("PluginsOverview", () => {
     expect(screen.queryByText("GitHub")).toBeNull();
   });
 
-  it("sends Installed's New plugin to the new-thread page with the seed", async () => {
+  it("sends Installed's New plugin to the new chat page with the seed", async () => {
     installFetch([AUTOMATIONS_PLUGIN]);
     const { wrapper: QueryClientWrapper } = createQueryClientTestHarness();
     render(

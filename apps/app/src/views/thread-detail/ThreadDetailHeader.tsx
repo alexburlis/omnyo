@@ -1,4 +1,3 @@
-import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
@@ -46,7 +45,10 @@ import {
   copyRouteLinkToClipboard,
   copyToClipboardWithToast,
 } from "@/lib/clipboard";
-import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
+import {
+  CopyProjectNameMenuItem,
+  ProjectActionsMenuItems,
+} from "@/components/project/ProjectActionsMenu";
 import { PaneHeaderMenuItems } from "./PaneHeaderContextMenu";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
 import {
@@ -314,7 +316,6 @@ export function ThreadDetailHeader({
           >
             {isEditing ? editor : <ThreadTitle title={threadTitle} />}
           </p>
-          {isSplitPaneHeader && !isCompactViewport ? <PaneScopeChip /> : null}
           {isSplitPaneHeader || isCompactViewport ? null : (
             <ThreadHeaderMeta
               checkout={checkout}
@@ -473,17 +474,8 @@ function ThreadProjectGlyph({ threadId }: { threadId: string }) {
           project={project}
           surface="context"
           showManagementActions={false}
-          extraActions={() => (
-            <ContextMenuItem
-              onSelect={() => {
-                void copyToClipboardWithToast(project.name, {
-                  successMessage: "Copied project name",
-                });
-              }}
-            >
-              <Icon name="Copy" aria-hidden="true" />
-              Copy project name
-            </ContextMenuItem>
+          extraActions={(surface) => (
+            <CopyProjectNameMenuItem project={project} surface={surface} />
           )}
         />
       </ContextMenuContent>

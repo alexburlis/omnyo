@@ -63,7 +63,7 @@ export const guide: Guide = {
       body: (
         <Substeps>
           <li>
-            Choose <strong>New thread</strong> and pick the agent, like Claude
+            Choose <strong>New chat</strong> and pick the agent, like Claude
             Code.
           </li>
           <li>
@@ -80,7 +80,7 @@ export const guide: Guide = {
       ),
       shot: {
         src: "/guides/orchestrate-coding-agents/window-start-interview.webp",
-        alt: "Omnyo's new thread page for acme-web with Claude Code's Opus 5.5 Medium selected, the copied orchestration prompt pasted into the message box, and the Start in menu open with New worktree from main checked",
+        alt: "Omnyo's New chat page for acme-web with Claude Code's Opus 5.5 Medium selected, the copied orchestration prompt pasted into the message box, and the Start in menu open with New worktree from main checked",
         width: 2048,
         height: 1280,
       },

@@ -897,7 +897,7 @@ const InboxSidebar = memo(function InboxSidebar({
     <aside className="am-side">
       <p className="am-row am-row--cmd">
         <Icon name="compose" />
-        New thread
+        New chat
         <span className="am-count am-count--attn">1</span>
         <span className="am-count am-count--ok">1</span>
       </p>
@@ -943,7 +943,7 @@ const Sidebar = memo(function Sidebar({ review }: { review: boolean }) {
     <aside className="am-side">
       <p className="am-row am-row--cmd">
         <Icon name="compose" />
-        New thread
+        New chat
         <span className="am-count am-count--attn">{review ? 0 : 1}</span>
         <span className="am-count am-count--ok">{review ? 3 : 2}</span>
       </p>

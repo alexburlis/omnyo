@@ -4,6 +4,7 @@ import {
   prepareCachedQueryVariant,
 } from "../connection.js";
 import { markThreadPruningPolicyWork } from "./thread-pruning-work.js";
+import { threadHoldsWorkspaceLease } from "./plugin-thread-workspace-releases.js";
 import { copyProjectAttachmentOwnership } from "./project-attachments.js";
 import {
   and,
@@ -621,6 +622,7 @@ export interface ListThreadsOptions {
   offset?: number;
   includeHidden?: boolean;
   includePluginHome?: boolean;
+  workspaceLeaseOnly?: boolean;
 }
 
 export function listErroredThreadsForContinuation(
@@ -915,6 +917,7 @@ interface ListThreadsShape {
   hasThreadIds: boolean;
   includeHidden: boolean;
   includePluginHome: boolean;
+  workspaceLeaseOnly: boolean;
   shelved: "any" | "shelved" | "unshelved";
   unsectioned: boolean;
 }
@@ -928,6 +931,7 @@ function listThreadsShape(
     | "hostId"
     | "includeHidden"
     | "includePluginHome"
+    | "workspaceLeaseOnly"
     | "limit"
     | "offset"
     | "originKind"
@@ -973,6 +977,7 @@ function listThreadsShape(
     hasThreadIds: options.threadIds !== undefined,
     includeHidden: options.includeHidden === true,
     includePluginHome: options.includePluginHome === true,
+    workspaceLeaseOnly: options.workspaceLeaseOnly === true,
     shelved:
       options.shelved === true
         ? "shelved"
@@ -1020,6 +1025,7 @@ function buildListThreadsFilters(shape: ListThreadsShape) {
     shape.unsectioned ? isNull(threads.sectionId) : undefined,
     shape.hasGroupId ? eq(threads.groupId, placeholder("groupId")) : undefined,
     nonDeletedThreads(),
+    shape.workspaceLeaseOnly ? threadHoldsWorkspaceLease() : undefined,
     sql`EXISTS (SELECT 1 FROM projects WHERE projects.id = ${threads.projectId} AND projects.deleted_at IS NULL)`,
     shape.includeHidden
       ? undefined

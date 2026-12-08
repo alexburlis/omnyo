@@ -1051,7 +1051,7 @@ function TestFileLink({
 }
 
 /**
- * Stand-in for the host-owned new-thread composer: a textarea plus a submit
+ * Stand-in for the host-owned new chat composer: a textarea plus a submit
  * button that calls `onSubmit` with a fixed, obviously-synthetic request, so
  * plugin tests can drive the create path without the real compose surface.
  */

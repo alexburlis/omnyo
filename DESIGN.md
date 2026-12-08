@@ -327,15 +327,15 @@ icons, which need 3:1.
 
 - The rail has three zones in order. Spaces lead, projects fill the well, and tools sit at the foot. The account avatar opens Settings from the first cell of the desktop status bar.
 - The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill, a filled chip behind its icon and a semibold caption; the caption stays on the rail surface. Agents uses the Sparkles icon.
-- The project well holds visible projects in saved order, "+N" for hidden projects, and Add. Selecting a project puts a 2 px ring on it; clicking it again, clicking Agents while in Agents, or dismissing the scope chip clears the scope back to all projects. Fades appear at an edge while tiles sit beyond it.
+- The project well holds visible projects in saved order, "+N" for hidden projects, and Add. A project tile opens that project, never closes it, and marks it as the current page with a 2 px ring. Agents is the all-projects view: it is lit only while no project is open, and clicking it opens all projects. Fades appear at an edge while tiles sit beyond it.
 - GitHub, Sentry and Workflows are the default pinned tools when available. Search and pin the remaining tools in Tools. If there is room for fewer than six project tiles, pinned tools fold into the launcher from the end.
 - A mark signals work waiting on the owner. A space or tool has one amber count, or red when an item failed. A project has one amber or red dot. Other counts appear in tooltips and the launcher.
 - The Agents list leads with Needs you, Failed and Running. Section headings have plain counts. Five running chats show before the option to reveal the rest. Needs-you rows show the ask on a second line.
 - On macOS, ⌘1 to ⌘9 select the first nine projects, ⌥⌘1 to ⌥⌘4 open spaces, and ⇧⌘L opens Tools.
 
-- Each space remembers its last route. Selecting a project keeps that scope across spaces. The project name leads the window title and appears as a removable chip in the sidebar. The scope ring and sidebar top rule share the project colour. Scoped thread rows reserve a leading indicator for failures.
+- Each space remembers its last route, and each project remembers its last chat. Opening a project from chats or Settings shows that chat, or the project's new-chat composer when it has none, so the sidebar and the main pane always show the same project. Switching projects keeps Team, Work, Canvas and tool pages, which follow the open project; clicking the open project again shows its chats. The project name leads the window title. The sidebar names the open project in a header with its icon, a New chat button and a project menu, which holds Show all projects; there is no dismiss control. Thread rows in an open project reserve a leading indicator for failures.
 - The status-bar bell opens Needs you. Its counts are global and a single dot marks waiting work, red for failures. The page groups agent asks, failed chats, mentions, reviews and tool actions. It has a space filter, archive and undo, and a Recent tab for notification history.
-- Drag a space or tool onto the content, Command-click it, or choose Open beside to open the destination in a neighboring pane. Each pane header names its space and scope.
+- Drag a space or tool onto the content, Command-click it, or choose Open beside to open the destination in a neighboring pane. Each pane header names its space and project: a chat pane shows its own project's icon, and a plugin pane names the open project.
 
 ## Transactional email
 

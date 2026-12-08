@@ -20,6 +20,7 @@ import {
 import {
   ASSESSMENT_VERSION,
   archiveVerdictLabel,
+  modeRpcContract,
   poolPredictionSchema,
   predictionSchema,
   nativeFailureSchema,
@@ -28,6 +29,7 @@ import {
   predictionSkipMessages,
   predictionSkipSchema,
   rpcContract,
+  type PredictedGlanceCard,
   type PredictionSkipReason,
   type PredictionState,
 } from "./contract";
@@ -160,6 +162,33 @@ function reportedBlocker(reply: string): PredictionState["archiveReadiness"] {
   }
 
   return null;
+}
+
+function reconcilePredictedGlanceCard(
+  card: PredictedGlanceCard,
+  archiveReadiness: PredictionState["archiveReadiness"],
+): PredictedGlanceCard {
+  if (card.status !== "done" || archiveReadiness?.ready !== false) return card;
+
+  const cleaned = (archiveReadiness.ask ?? archiveReadiness.reason)
+    .replace(/\p{Cc}+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+  const next =
+    cleaned.length === 0
+      ? null
+      : cleaned.length <= 200
+        ? cleaned
+        : cleaned.slice(0, 200).trimEnd() || null;
+
+  return {
+    ...card,
+    status: "working",
+    phase: card.phase === "done" ? "build" : card.phase,
+    sidebarSummary: null,
+    next,
+  };
 }
 
 const FORCE_UNAVAILABLE_MESSAGE =
@@ -377,6 +406,7 @@ export default async function plugin(api: PluginApi) {
   );
 
   let disposed = false;
+  const disposeController = new AbortController();
   const firstGeneration = Date.now();
   const predictions = new Map<string, Prediction>();
 
@@ -914,10 +944,10 @@ export default async function plugin(api: PluginApi) {
   let seeding: Promise<Set<string>> | null = null;
   let started = false;
 
-  function runDetachedRpc(
+  function trackDetachedTask(
     task: () => Promise<unknown>,
-    warnMessage: string,
     tracking: Set<Promise<void>>,
+    onError: () => void,
   ): void {
     const start = () => {
       try {
@@ -929,14 +959,22 @@ export default async function plugin(api: PluginApi) {
 
     const pending = detachCaller(start)
       .then(() => {})
-      .catch(() => {
-        api.log.warn(warnMessage);
-      })
+      .catch(onError)
       .finally(() => {
         tracking.delete(pending);
       });
 
     tracking.add(pending);
+  }
+
+  function runDetachedRpc(
+    task: () => Promise<unknown>,
+    warnMessage: string,
+    tracking: Set<Promise<void>>,
+  ): void {
+    trackDetachedTask(task, tracking, () => {
+      api.log.warn(warnMessage);
+    });
   }
 
   function cancelPool(threadId: string, requestId: string): void {
@@ -954,30 +992,123 @@ export default async function plugin(api: PluginApi) {
     );
   }
 
-  async function chatTags(): Promise<z.infer<typeof chatTagsSchema>["tags"]> {
+  async function readDownstreamIntegrations(): Promise<{
+    tags: z.infer<typeof chatTagsSchema>["tags"];
+    glanceEnabled: boolean;
+  }> {
+    let plugins: Awaited<
+      ReturnType<PluginApi["sdk"]["plugins"]["list"]>
+    >["plugins"];
+
     try {
       const signal = AbortSignal.timeout(TAG_TIMEOUT_MS);
-      const { plugins } = await api.sdk.plugins.list({ signal });
+      ({ plugins } = await api.sdk.plugins.list({ signal }));
+    } catch {
+      api.log.warn(
+        "Plugin list could not be read. Predicting without integrations.",
+      );
 
-      if (
-        !plugins.some((plugin) => plugin.id === "chat-topics" && plugin.enabled)
-      )
-        return [];
+      return { tags: [], glanceEnabled: false };
+    }
 
+    const glanceEnabled = plugins.some(
+      (plugin) => plugin.id === "glance" && plugin.enabled,
+    );
+
+    if (
+      !plugins.some((plugin) => plugin.id === "chat-topics" && plugin.enabled)
+    )
+      return { tags: [], glanceEnabled };
+
+    try {
       const { tags } = await api.sdk.plugins.callRpc({
         pluginId: "chat-topics",
         method: "tags.list",
         input: {},
         outputSchema: chatTagsSchema,
-        signal,
+        signal: AbortSignal.timeout(TAG_TIMEOUT_MS),
       });
 
-      return tags;
+      return { tags, glanceEnabled };
     } catch {
       api.log.warn("Chat tags could not be read. Predicting without a tag.");
 
-      return [];
+      return { tags: [], glanceEnabled };
     }
+  }
+
+  function applyGlanceCard(
+    threadId: string,
+    sourceSeq: number,
+    card: PredictedGlanceCard,
+  ): void {
+    if (disposed) return;
+
+    trackDetachedTask(
+      () =>
+        api.sdk.plugins.callRpc({
+          pluginId: "glance",
+          method: "card.applyPrediction",
+          input: { threadId, sourceSeq, card },
+          outputSchema: z.object({ applied: z.boolean() }),
+          signal: AbortSignal.any([
+            disposeController.signal,
+            AbortSignal.timeout(TAG_TIMEOUT_MS),
+          ]),
+        }),
+      suggestions,
+      () => {
+        if (!disposed)
+          api.log.warn("The predicted Glance card could not be applied.");
+      },
+    );
+  }
+
+  const isAutomaticMode = () => config.enabled && config.provider === "codex";
+
+  let autoModeSyncSeq = 0;
+
+  async function pushGlanceAutoMode(
+    enabled: boolean,
+    signal: AbortSignal,
+    expectedSeq?: number,
+  ): Promise<void> {
+    const { plugins } = await api.sdk.plugins.list({ signal });
+
+    if (
+      (expectedSeq !== undefined &&
+        (disposed || expectedSeq !== autoModeSyncSeq)) ||
+      !plugins.some((plugin) => plugin.id === "glance" && plugin.enabled)
+    )
+      return;
+
+    await api.sdk.plugins.callRpc({
+      pluginId: "glance",
+      method: "card.setAutoMode",
+      input: { enabled },
+      outputSchema: z.object({ automatic: z.boolean() }),
+      signal,
+    });
+  }
+
+  function syncGlanceAutoMode(enabled: boolean): void {
+    if (disposed) return;
+
+    const expectedSeq = (autoModeSyncSeq += 1);
+
+    trackDetachedTask(
+      () =>
+        pushGlanceAutoMode(
+          enabled,
+          AbortSignal.any([
+            disposeController.signal,
+            AbortSignal.timeout(TAG_TIMEOUT_MS),
+          ]),
+          expectedSeq,
+        ),
+      suggestions,
+      () => {},
+    );
   }
 
   function suggestTag(threadId: string, tagId: string): void {
@@ -1465,11 +1596,11 @@ export default async function plugin(api: PluginApi) {
 
       const hostId = environment.hostId;
 
-      const [machine, tags] = await Promise.all([
+      const [machine, { tags, glanceEnabled }] = await Promise.all([
         checkRead("the chat’s machine", (signal) =>
           api.sdk.hosts.get({ hostId, signal }),
         ),
-        chatTags(),
+        readDownstreamIntegrations(),
       ]);
 
       if (disposed || entry.epoch !== observedEpoch) return entry.state;
@@ -1533,6 +1664,7 @@ export default async function plugin(api: PluginApi) {
             sourceSeq: source.seq,
             basis,
             ...(tags.length === 0 ? {} : { tags }),
+            ...(glanceEnabled ? { includeGlance: true } : {}),
             ...(replyRequired ? { force: true } : {}),
           },
           outputSchema: poolPredictionSchema,
@@ -1655,6 +1787,13 @@ export default async function plugin(api: PluginApi) {
         const tag = tags.find(({ id }) => id === result.tag);
 
         if (tag) suggestTag(threadId, tag.id);
+
+        if (glanceEnabled && result.glance)
+          applyGlanceCard(
+            threadId,
+            source.seq,
+            reconcilePredictedGlanceCard(result.glance, archiveReadiness),
+          );
       };
 
       const infer = () => {
@@ -2191,6 +2330,9 @@ export default async function plugin(api: PluginApi) {
     );
   }
 
+  api.rpc.register(modeRpcContract, {
+    mode: () => ({ automatic: isAutomaticMode() }),
+  });
   api.rpc.register(rpcContract, {
     state: async ({ threadId }) => {
       const entry = prediction(threadId);
@@ -2213,6 +2355,8 @@ export default async function plugin(api: PluginApi) {
     cancel: ({ threadId, generation }) => stop(threadId, generation, "idle"),
   });
 
+  syncGlanceAutoMode(isAutomaticMode());
+
   settings.onChange((next) => {
     config = next;
 
@@ -2220,6 +2364,7 @@ export default async function plugin(api: PluginApi) {
       invalidate(entry, config.enabled ? "idle" : "disabled", true);
 
     clearWarmQueues();
+    syncGlanceAutoMode(isAutomaticMode());
 
     if (started && config.enabled)
       void seed().catch(() =>
@@ -2327,7 +2472,11 @@ export default async function plugin(api: PluginApi) {
   api.events.on("message.cancelled", ({ entry }) => warm(entry.threadId));
 
   api.onDispose(async () => {
+    const wasAutomatic = isAutomaticMode();
+
     disposed = true;
+    autoModeSyncSeq += 1;
+    disposeController.abort();
     clearWarmQueues();
 
     for (const entry of predictions.values()) {
@@ -2339,6 +2488,12 @@ export default async function plugin(api: PluginApi) {
     preparing.clear();
     await Promise.all(cancellations);
     await Promise.all(suggestions);
+
+    if (wasAutomatic)
+      await detachCaller(() =>
+        pushGlanceAutoMode(false, AbortSignal.timeout(TAG_TIMEOUT_MS)),
+      ).catch(() => {});
+
     await publishingWork.catch(() => {});
     await saving.catch(() => {});
   });

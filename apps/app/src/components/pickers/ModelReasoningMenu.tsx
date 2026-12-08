@@ -130,7 +130,7 @@ export function ModelReasoningMenu({
             <div className="shrink-0 border-t border-border" />
             <div className="shrink-0 p-1">
               <MenuActionButton
-                label="Handoff to new thread"
+                label="Handoff to new chat"
                 iconName="MessageSquarePlus"
                 onClick={onStartHandoff}
               />

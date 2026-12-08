@@ -313,7 +313,7 @@ export function createReviewerSession() {
         return error(
           400,
           "demo_submission",
-          "This demo supports new threads and text messages.",
+          "This demo supports new chats and text messages.",
         );
 
       if (result.status !== 200) return result;

@@ -85,7 +85,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         id: "sidebar-entry",
         title: "Sidebar row",
         summary:
-          "Add one labeled row under New thread in the sidebar, in every scope and in the phone drawer. With this, a plugin can:",
+          "Add one labeled row under New chat in the sidebar, in every scope and in the phone drawer. With this, a plugin can:",
         bullets: [
           "Open one of its own pages from a row that stays in reach",
           "Show a small dot, never a number, when something needs attention or failed",
@@ -124,7 +124,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Replace the sidebar's thread list with one your plugin renders. With this, a plugin can:",
         bullets: [
-          "Group rows and add project trees; keep Omnyo's New thread button, search and footer",
+          "Group rows and add project trees; keep Omnyo's New chat button, search and footer",
           "Read live threads, sections, projects, run status, and pull-request checks",
           "Move, pin, rename, restore, archive, and split chats; generate names only while chats are untitled",
           "Warm a thread's bootstrap and timeline while someone is about to open it",
@@ -621,7 +621,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Run plugin actions from the palette or a keyboard shortcut",
           "Suggest a default shortcut that people can rebind",
           "Show a command only when the current thread or project fits",
-          "Open a plugin panel for the focused thread or New thread screen",
+          "Open a plugin panel for the focused thread or New chat screen",
         ],
         apiSymbols: [
           "PluginAppBuilder.commands",
@@ -675,7 +675,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary: "Add a banner above the prompt box. With this, a plugin can:",
         bullets: [
           "Warn or inform before someone sends, such as a rate limit or a retry",
-          "Show only on new threads, open threads, or queued messages",
+          "Show only on new chats, open threads, or queued messages",
           "Sit directly above the editor, such as a chat status line",
         ],
         apiSymbols: [
@@ -847,7 +847,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
     title: "Home page",
     fixtureKind: "spatial",
     blurb:
-      "The screen Omnyo opens on, holding the new-thread composer and a side panel. A plugin can add a section below the composer, and an action in that panel that opens its own tab.",
+      "The screen Omnyo opens on, holding the new chat composer and a side panel. A plugin can add a section below the composer, and an action in that panel that opens its own tab.",
     surfaces: [
       {
         id: "homepage-section",
@@ -864,9 +864,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
       },
       {
         id: "new-thread-panel",
-        title: "New-thread side panel",
+        title: "New chat side panel",
         summary:
-          "Add a side-panel tab to the new-thread screen. With this, a plugin can:",
+          "Add a side-panel tab to the new chat screen. With this, a plugin can:",
         bullets: [
           "Help people set up work while they write the first prompt",
           "Use the project selected in the prompt box",
@@ -1298,7 +1298,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "Provide new places a thread can run, picked like any environment. With this, a plugin can:",
         bullets: [
           "Create a workspace for each thread, such as a worktree or a cloud checkout",
-          "Ask for inputs, such as a branch, on the new-thread screen",
+          "Ask for inputs, such as a branch, on the new chat screen",
           "Stream setup progress, and clean up when the thread is done",
           "Restore a thread's workspace after it was removed",
         ],
@@ -1787,7 +1787,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           "Use Omnyo's own chat, prompt box, and pickers inside plugin pages. With this, a plugin can:",
         bullets: [
-          "Embed a thread, a new-thread prompt box, or a textarea with editable voice input",
+          "Embed a thread, a new chat prompt box, or a textarea with editable voice input",
           "Render Markdown, code, diffs, and file links, and copy text, the way Omnyo does",
           "Add or override app icons, and show project icons",
           "Match Omnyo's styling with no extra work",

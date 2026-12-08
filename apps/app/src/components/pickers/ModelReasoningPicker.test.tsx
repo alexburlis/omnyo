@@ -1109,7 +1109,7 @@ describe("ModelReasoningPicker", () => {
 
     openPicker();
     fireEvent.click(
-      screen.getByRole("button", { name: "Handoff to new thread" }),
+      screen.getByRole("button", { name: "Handoff to new chat" }),
     );
 
     expect(onStart).toHaveBeenCalledOnce();
@@ -1132,7 +1132,7 @@ describe("ModelReasoningPicker", () => {
     openPicker();
 
     expect(
-      screen.queryByRole("button", { name: "Handoff to new thread" }),
+      screen.queryByRole("button", { name: "Handoff to new chat" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Exit handoff" }));
     expect(onExit).toHaveBeenCalledOnce();
@@ -3840,5 +3840,283 @@ describe("ModelReasoningPicker service tiers and options", () => {
     expect(trigger.textContent).toContain("Orchestrator");
     expect(trigger.textContent).toContain("Neon");
     expect(trigger.textContent).not.toContain("gemini-pro-orchestrator-neon");
+  });
+
+  it("renders long and short trigger slots for Antigravity orchestrator variants and standard Gemini models", () => {
+    const antigravityOptions: readonly ProviderPickerOption[] = [
+      {
+        value: "acp-antigravity",
+        label: "Antigravity",
+        icon: ProviderMaskIcon,
+      },
+      ...providerOptions,
+    ];
+
+    const antigravityReasoning: readonly PickerOption<ReasoningLevel>[] = [
+      { value: "low", label: "Low" },
+      { value: "medium", label: "Medium" },
+      { value: "high", label: "High" },
+      { value: "xhigh", label: "xHigh" },
+    ];
+
+    renderPicker({
+      selectedProviderId: "acp-antigravity",
+      pickerProviderOptions: antigravityOptions,
+      modelValue: "gemini-pro-orchestrator-neon",
+      modelOptions: [
+        modelRow("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+      ],
+      pickerReasoningOptions: antigravityReasoning,
+      reasoningValue: "high",
+    });
+
+    let trigger = getTrigger();
+    expect(within(trigger).getByTestId("provider-mask-icon")).toBeTruthy();
+    expect(trigger.textContent).toContain("Neon");
+    expect(trigger.querySelector("[data-promptbox-compact-label]")).toBeNull();
+
+    const orchVariant = trigger.querySelector<HTMLElement>(
+      "[data-model-picker-orchestrator]",
+    );
+
+    expect(orchVariant).not.toBeNull();
+    expect(orchVariant?.querySelector('[data-icon="Workflow"]')).not.toBeNull();
+    expect(
+      orchVariant?.querySelector("[data-promptbox-full-label]")?.textContent,
+    ).toBe("Orchestrator");
+    expect(
+      orchVariant?.querySelector("[data-promptbox-compact-chip]"),
+    ).toBeNull();
+    expect(
+      trigger.querySelector(
+        "[data-model-picker-compact-reasoning][data-promptbox-compact-chip]",
+      )?.textContent,
+    ).toBe("H");
+    expect(
+      trigger.querySelector("[data-promptbox-hide-compact]")?.textContent,
+    ).not.toBe("High");
+
+    cleanup();
+
+    renderPicker({
+      selectedProviderId: "acp-antigravity",
+      pickerProviderOptions: antigravityOptions,
+      modelValue: "antigravity-orchestrator",
+      modelOptions: [modelRow("antigravity-orchestrator", "Orchestrator")],
+      pickerReasoningOptions: antigravityReasoning,
+      reasoningValue: "xhigh",
+    });
+
+    trigger = getTrigger();
+
+    const bareOrch = trigger.querySelector<HTMLElement>(
+      "[data-model-picker-orchestrator]",
+    );
+
+    expect(bareOrch).not.toBeNull();
+    expect(
+      bareOrch?.querySelector("[data-promptbox-full-label]")?.textContent,
+    ).toBe("Orchestrator");
+    expect(
+      bareOrch?.querySelector("[data-promptbox-compact-chip]")?.textContent,
+    ).toBe("Orch");
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]")
+        ?.textContent,
+    ).toBe("xH");
+
+    cleanup();
+
+    renderPicker({
+      selectedProviderId: "acp-antigravity",
+      pickerProviderOptions: antigravityOptions,
+      modelValue: "gemini-pro-orchestrator",
+      modelOptions: [
+        modelRow("gemini-pro-orchestrator", "Gemini Pro Orchestrator"),
+      ],
+      pickerReasoningOptions: antigravityReasoning,
+      reasoningValue: "medium",
+    });
+
+    trigger = getTrigger();
+    expect(
+      trigger.querySelector("[data-promptbox-full-label]")?.textContent,
+    ).toBe("Gemini Pro");
+    expect(
+      trigger.querySelector("[data-promptbox-compact-label]")?.textContent,
+    ).toBe("Pro");
+    expect(
+      trigger.querySelector("[data-model-picker-orchestrator]"),
+    ).not.toBeNull();
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]")
+        ?.textContent,
+    ).toBe("M");
+
+    cleanup();
+
+    renderPicker({
+      selectedProviderId: "acp-antigravity",
+      pickerProviderOptions: antigravityOptions,
+      modelValue: "gemini-4-neon",
+      modelOptions: [modelRow("gemini-4-neon", "Gemini 4 Neon")],
+      pickerReasoningOptions: antigravityReasoning,
+      reasoningValue: "high",
+    });
+
+    trigger = getTrigger();
+    expect(
+      trigger.querySelector("[data-promptbox-full-label]")?.textContent,
+    ).toBe("Gemini 4 Neon");
+    expect(
+      trigger.querySelector("[data-promptbox-compact-label]")?.textContent,
+    ).toBe("4 Neon");
+    expect(
+      trigger.querySelector("[data-model-picker-orchestrator]"),
+    ).toBeNull();
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]")
+        ?.textContent,
+    ).toBe("H");
+  });
+
+  it("renders Claude qualifier tags, Ultracode/Max reasoning, and Codex compact codes", () => {
+    renderPicker({
+      selectedProviderId: "claude-code",
+      modelValue: "claude-opus-4-7[1m]",
+      modelOptions: [modelRow("claude-opus-4-7[1m]", "Claude Opus 4.7 (1M)")],
+      pickerReasoningOptions: [
+        { value: "xhigh", label: "xHigh" },
+        { value: "ultracode", label: "Ultracode" },
+        { value: "max", label: "Max" },
+      ],
+      reasoningValue: "ultracode",
+    });
+
+    let trigger = getTrigger();
+    expect(trigger.textContent).toContain("Opus 4.7");
+    expect(
+      trigger.querySelector("[data-promptbox-hide-compact]")?.textContent,
+    ).toBe("1M");
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]")
+        ?.textContent,
+    ).toBe("UC");
+
+    cleanup();
+
+    renderPicker({
+      selectedProviderId: "claude-code",
+      modelValue: "claude-opus-4-7",
+      modelOptions: [modelRow("claude-opus-4-7", "Claude Opus 4.7")],
+      pickerReasoningOptions: [{ value: "max", label: "Max" }],
+      reasoningValue: "max",
+    });
+
+    trigger = getTrigger();
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]"),
+    ).toBeNull();
+    expect(
+      trigger.querySelector("[data-model-picker-reasoning-same]")?.textContent,
+    ).toBe("Max");
+
+    cleanup();
+
+    const codexAllEfforts: readonly PickerOption<ReasoningLevel>[] = [
+      { value: "none", label: "None" },
+      { value: "xhigh", label: "xHigh" },
+      { value: "ultra", label: "Ultra" },
+    ];
+
+    for (const [value, expectedShort] of [
+      ["xhigh", "xH"],
+      ["none", "Off"],
+      ["ultra", "Ult"],
+    ] as const) {
+      renderPicker({
+        selectedProviderId: "codex",
+        modelValue: "gpt-5.6-sol",
+        modelOptions: [modelRow("gpt-5.6-sol", "GPT-5.6-Sol")],
+        pickerReasoningOptions: codexAllEfforts,
+        reasoningValue: value,
+      });
+
+      expect(
+        getTrigger().querySelector("[data-model-picker-compact-reasoning]")
+          ?.textContent,
+      ).toBe(expectedShort);
+      cleanup();
+    }
+  });
+
+  it("omits thinking level when selects is model and hides orchestrator badge behind streamer placeholder", () => {
+    renderPicker({
+      selects: "model",
+      modelValue: "gemini-pro-orchestrator-neon",
+      modelOptions: [
+        modelRow("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+      ],
+      reasoningValue: "high",
+    });
+
+    let trigger = getTrigger();
+    expect(
+      trigger.querySelector("[data-model-picker-orchestrator]"),
+    ).not.toBeNull();
+    expect(
+      trigger.querySelector("[data-model-picker-compact-reasoning]"),
+    ).toBeNull();
+    expect(
+      trigger.querySelector("[data-model-picker-reasoning-same]"),
+    ).toBeNull();
+
+    cleanup();
+
+    renderPicker({
+      modelValue: "gemini-pro-orchestrator-neon",
+      modelOptions: [],
+      streamerMode: true,
+    });
+
+    trigger = getTrigger();
+    expect(trigger.textContent).toContain("Selected model");
+    expect(
+      trigger.querySelector("[data-model-picker-orchestrator]"),
+    ).toBeNull();
+  });
+
+  it("keeps the provider icon alongside Fast mode when disabled and keeps ReasoningLoadingIndicator visible in compact mode", () => {
+    renderPicker({
+      pickerProviderOptions: [
+        { ...providerOptions[0], icon: ProviderMaskIcon },
+        providerOptions[1],
+      ],
+      serviceTierOptions: [{ id: "fast", label: "Fast" }],
+      serviceTierValue: "fast",
+      disabled: true,
+    });
+
+    const trigger = getTrigger();
+    expect(within(trigger).getByTestId("provider-mask-icon")).toBeTruthy();
+    expect(
+      within(trigger).getByRole("img", { name: "Fast mode" }),
+    ).toBeTruthy();
+
+    cleanup();
+
+    renderPicker({
+      modelOptions: [modelRow("selected", "Selected agent model")],
+      pickerReasoningOptions: [],
+      reasoningIsLoading: true,
+    });
+
+    const loadingStatus = within(getTrigger()).getByRole("status", {
+      name: "Loading reasoning levels",
+    });
+
+    expect(loadingStatus.hasAttribute("data-promptbox-hide-compact")).toBe(
+      false,
+    );
   });
 });

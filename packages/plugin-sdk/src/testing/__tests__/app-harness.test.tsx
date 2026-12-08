@@ -829,7 +829,7 @@ describe("loadPluginApp", () => {
     );
   });
 
-  it("captures and validates New thread panel action registrations", async () => {
+  it("captures and validates New chat panel action registrations", async () => {
     const run = () => {};
 
     const captured = await buildApp((builder) => {

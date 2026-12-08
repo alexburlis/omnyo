@@ -237,7 +237,7 @@ function NewThreadButton() {
   return (
     <span className="cmp-new-thread">
       <HugeiconsIcon icon={BubbleChatAddIcon} className="cmp-new-thread-ic" />
-      New thread
+      New chat
     </span>
   );
 }
@@ -550,7 +550,7 @@ export function AgentSplit() {
                     icon={BubbleChatAddIcon}
                     className="cmp-composer-ic"
                   />
-                  Handoff to new thread
+                  Handoff to new chat
                   <HugeiconsIcon
                     icon={Cancel01Icon}
                     className="cmp-composer-x"

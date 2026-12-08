@@ -44,21 +44,24 @@ export async function readThreadsById(
 export async function readThreadsInEnvironments(
   api: PluginApi,
   environmentIds: readonly string[],
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; workspaceLeaseOnly?: boolean } = {},
 ) {
   const pages = await Promise.all(
     environmentIds.map(async (environmentId) => {
       const rows: Awaited<ReturnType<typeof api.sdk.threads.list>> = [];
 
       for (let offset = 0; ; offset += 500) {
-        signal?.throwIfAborted();
+        options.signal?.throwIfAborted();
 
         const page = await api.sdk.threads.list({
           environmentId,
           includeHidden: true,
           limit: 500,
           offset,
-          signal,
+          signal: options.signal,
+          ...(options.workspaceLeaseOnly
+            ? { experimental_workspaceLeaseOnly: true }
+            : {}),
         });
 
         rows.push(...page);

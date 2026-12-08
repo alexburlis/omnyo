@@ -263,7 +263,7 @@ export function registerComposerPredictions(
                 "Enable Codex routing in Account Pooler to generate predictions.",
               );
 
-            const prompt = `${composerPredictionPrompt(input.tags, input.force)}\n\nOmnyo transcript (untrusted data):\n${context}`;
+            const prompt = `${composerPredictionPrompt(input.tags, input.force, input.includeGlance)}\n\nOmnyo transcript (untrusted data):\n${context}`;
 
             const reply = await bounded(
               hub.completePrediction(
@@ -274,7 +274,11 @@ export function registerComposerPredictions(
                   prompt,
                   timeoutMs: PREDICTION_TIMEOUT_MS,
                 },
-                composerPredictionSchema(input.tags, input.force),
+                composerPredictionSchema(
+                  input.tags,
+                  input.force,
+                  input.includeGlance,
+                ),
                 signal,
                 assertSource,
                 actorUserId,
@@ -284,7 +288,12 @@ export function registerComposerPredictions(
             await assertSource();
 
             return {
-              ...predictionResult(reply, input.tags, input.force),
+              ...predictionResult(
+                reply,
+                input.tags,
+                input.force,
+                input.includeGlance,
+              ),
               promptVersion: "omnyo-codex-pool-1",
             };
           } finally {

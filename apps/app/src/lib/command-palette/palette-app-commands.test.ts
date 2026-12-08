@@ -57,14 +57,14 @@ describe("buildAppCommandActions", () => {
   it("lists only commands that apply right now", () => {
     const { actions } = build(["thread.new", "panel.toggle"]);
     expect(actions.map((action) => action.title)).toEqual([
-      "New thread",
+      "New chat",
       "Toggle panel",
     ]);
   });
 
   it("never lists a palette-hidden command even when it is available", () => {
     const { actions } = build(["thread.jump.1", "palette.open", "thread.new"]);
-    expect(actions.map((action) => action.title)).toEqual(["New thread"]);
+    expect(actions.map((action) => action.title)).toEqual(["New chat"]);
   });
 
   it("carries the group label and the command's current shortcut", () => {

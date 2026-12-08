@@ -83,7 +83,7 @@ import type {
 /** Props passed to a `homepageSection` component. */
 export interface PluginHomepageSectionProps {
   /**
-   * Project selected in the New thread composer; null when the composer is
+   * Project selected in the New chat composer; null when the composer is
    * set to "No project".
    */
   projectId: string | null;
@@ -121,7 +121,7 @@ export interface PluginNavPanelProps {
  * Props passed to a panel tab opened by a `threadPanelAction`.
  *
  * This slot is rendered only for an existing thread. Use
- * `experimental_newThreadPanelAction` for the root New thread screen.
+ * `experimental_newThreadPanelAction` for the root New chat screen.
  */
 export interface PluginThreadPanelProps {
   threadId: string;
@@ -364,7 +364,7 @@ export interface ExperimentalPluginBrowserPage {
 export interface ExperimentalPluginBrowserToolbarActionProps {
   /**
    * Owner of the Browser tab. In a thread's side panel it is the thread id. On
-   * the New thread screen and plugin pages it is an opaque panel key that is
+   * the New chat screen and plugin pages it is an opaque panel key that is
    * not a thread id. Pass it with `tabId` as the `threadId` of
    * `sdk.experimental_desktopBrowsers` calls to reach this tab.
    */
@@ -745,7 +745,7 @@ export interface ExperimentalSidebarEntryStatus {
 
 /**
  * A labeled row the host draws in the sidebar body, directly under "New
- * thread" and above the chat list, in every sidebar scope and in the phone
+ * chat" and above the chat list, in every sidebar scope and in the phone
  * drawer. It stays outside the scrolling list and outside any replacement
  * chat list. The row opens `panel`, one of this plugin's own `navPanel`
  * registrations, and that page gets no rail icon. The host draws the label,
@@ -988,7 +988,7 @@ export interface PluginPanelActionOpenOptions {
 /**
  * Context handed to a `threadPanelAction`'s `run`.
  *
- * The action is thread-only and is never offered on the root New thread
+ * The action is thread-only and is never offered on the root New chat
  * screen, so `threadId` is always present.
  */
 export interface PluginThreadPanelActionContext {
@@ -1048,14 +1048,14 @@ export interface PluginNewThreadPanelActionContext {
   /** Project selected in the root composer; null in projectless compose. */
   projectId: string | null;
   /**
-   * Open a tab in the root New thread screen's side panel rendering this
+   * Open a tab in the root New chat screen's side panel rendering this
    * action's `component`. The title, params, deduplication, return value, and
    * error semantics match `threadPanelAction`.
    */
   openPanel(options?: PluginPanelActionOpenOptions): boolean;
 }
 
-/** Registration for the root New thread screen's panel Actions list. */
+/** Registration for the root New chat screen's panel Actions list. */
 export interface PluginNewThreadPanelActionRegistration {
   /** Unique within this slot for the plugin; letters, digits, `-`, `_`. */
   id: string;
@@ -1843,10 +1843,10 @@ export interface PluginSidebarThreadActions {
    */
   open(threadId: string, options?: { split?: boolean }): void;
   /**
-   * Go to the new-thread screen. Passing `projectId` also makes that project
+   * Go to the new chat screen. Passing `projectId` also makes that project
    * the composer's selection, so the thread is created where you asked.
    * `sectionId` files the new thread under that section, and
-   * `environmentId` reuses that environment (the "New thread in
+   * `environmentId` reuses that environment (the "New chat in
    * environment" affordance), both exactly as Omnyo's own list does.
    * `experimental_placement` explicitly selects the section and pin state,
    * overriding `sectionId`. Omitting placement starts unpinned, outside sections
@@ -2326,7 +2326,7 @@ export interface PluginSidebarThreadSplit {
  * A missing pinned provider or a crashing list shows a placeholder rather than
  * leaving the user with no sidebar.
  *
- * The plugin gets the scrolling list and nothing else. The New-thread button,
+ * The plugin gets the scrolling list and nothing else. The New chat button,
  * the search action, the plugin nav rows, and the footer stay host-rendered in
  * every sidebar — they are shared surfaces (other plugins live in two of
  * them), and a replaced list must not be able to remove them.
@@ -2531,7 +2531,7 @@ export interface PluginCommandContext {
   /**
    * Open one of this plugin's panel components in the focused side panel.
    * In a thread, `actionId` resolves against `threadPanelAction`; on the New
-   * thread screen, it resolves against `experimental_newThreadPanelAction`.
+   * chat screen, it resolves against `experimental_newThreadPanelAction`.
    * Register both slots with the same id to support commands on both screens.
    *
    * Returns true when the host accepted the open; false when it declined —
@@ -2758,7 +2758,7 @@ export interface PluginTimelineRendererRegistration {
 
 /**
  * Props passed to an `experimental_environmentProviderInputs` component — the
- * control the New Thread environment picker renders beside this plugin's
+ * control the New chat environment picker renders beside this plugin's
  * selected environment provider, for the provider's declared `inputs`.
  */
 export interface PluginEnvironmentProviderInputsProps {
@@ -2787,7 +2787,7 @@ export type PluginEnvironmentProviderInputsChange =
 /**
  * Supply the control for one of this plugin's environment providers that
  * declared `inputs` (registered server-side via
- * `api.experimental_environments.register`). The New Thread environment picker
+ * `api.experimental_environments.register`). The New chat environment picker
  * renders the component beside the picker while that provider is selected and
  * submits the component's latest `onChange` value as the selection's `inputs`.
  * A provider whose schema rejects empty inputs cannot be submitted without a
@@ -2862,7 +2862,7 @@ export interface PluginAppSlots {
     registration: ExperimentalTitleBarCenterRegistration,
   ): void;
   /**
-   * Add a labeled row under "New thread" that opens one of this plugin's
+   * Add a labeled row under "New chat" that opens one of this plugin's
    * pages (see {@link ExperimentalSidebarEntryRegistration}). Experimental:
    * see docs/api_to_audit.md.
    */
@@ -2876,7 +2876,7 @@ export interface PluginAppSlots {
    */
   threadPanelAction(registration: PluginThreadPanelActionRegistration): void;
   /**
-   * Add an action to the root New thread screen's panel launcher (see
+   * Add an action to the root New chat screen's panel launcher (see
    * {@link PluginNewThreadPanelActionRegistration}). Experimental: see
    * docs/api_to_audit.md.
    */
@@ -2984,7 +2984,7 @@ export interface PluginAppSlots {
     registration: PluginTimelineRendererRegistration,
   ): void;
   /**
-   * Supply the inputs control the New Thread environment picker renders
+   * Supply the inputs control the New chat environment picker renders
    * beside one of this plugin's selected environment providers (see
    * {@link PluginEnvironmentProviderInputsRegistration}). Experimental:
    * see docs/api_to_audit.md.
@@ -3514,7 +3514,7 @@ export interface PluginComposerMention {
  * One composer: its state and the writes a plugin can make. `useComposer()`
  * returns the composer the calling surface belongs to — inside a composer
  * slot, that composer; in a thread's panels, that thread's composer;
- * elsewhere, the current route's draft (the thread in view, or the new-thread
+ * elsewhere, the current route's draft (the thread in view, or the new chat
  * draft).
  *
  * The handle is stable: the same composer returns the same object across
@@ -3523,7 +3523,7 @@ export interface PluginComposerMention {
  * `draft`, `selection`, `isEmpty`, …) re-render the calling component when they change;
  * depend on those fields, not on the handle, in memo dependency lists.
  *
- * A handle always writes to its own composer's draft. Thread and new-thread
+ * A handle always writes to its own composer's draft. Thread and new chat
  * drafts persist, so a write after the composer left the screen still lands
  * in that draft. When the draft no longer exists (a queued-message or
  * sent-message editor that closed), `insert`, `replace`, `removeMention`, `submit` and
@@ -3538,13 +3538,13 @@ export interface PluginComposerApi {
   scope: PluginComposerScope;
   /**
    * Stable identity for this composer's draft: the same across remounts and
-   * reloads for thread and new-thread composers (including a `ThreadChat`),
+   * reloads for thread and new chat composers (including a `ThreadChat`),
    * and per editing session for queued-message and sent-message editors.
    */
   readonly key: string;
   /** `"compact"` in the collapsed single-line layout, otherwise `"expanded"`. */
   readonly layout: "expanded" | "compact";
-  /** The thread's agent is running or stopping. Always false in a new-thread composer. */
+  /** The thread's agent is running or stopping. Always false in a new chat composer. */
   readonly isRunning: boolean;
   /** The composer is submitting right now. */
   readonly isSubmitting: boolean;
@@ -3665,7 +3665,7 @@ export interface PluginComposerApi {
    * Submit this composer's draft exactly as pressing Enter would: the same
    * checks and the same action (send, or queue while the thread is busy; a
    * provider handoff creates a new thread). The draft's attachments and
-   * @-mentions, and — in the new-thread composer — the provider, model,
+   * @-mentions, and — in the new chat composer — the provider, model,
    * reasoning level, service tier, permission mode and environment the user
    * has selected on screen, all travel with it.
    *
@@ -3693,14 +3693,14 @@ export interface PluginComposerApi {
    * composer has no project or environment; a provider without service tiers
    * has no tier; a fork draft locks its project, provider and environment.
    * Values travel through the same paths the pickers use, so in the
-   * new-thread composer they become the remembered defaults for the next
+   * new chat composer they become the remembered defaults for the next
    * thread and are reported as the user's explicit choices, and in a thread
    * composer a provider change starts the same handoff the picker starts:
    * the handoff block is prepended to the draft and the next send creates a
    * new thread. A same-provider model change in a thread does not start a
    * handoff, exactly like the picker.
    *
-   * In the new-thread composer the project is switched first and awaited
+   * In the new chat composer the project is switched first and awaited
    * (attachments are copied to the new project), then the environment and
    * machine are applied to the new project, then provider, model, reasoning
    * level, service tier and permission mode. A provider change reloads the
@@ -3751,10 +3751,10 @@ export interface PluginComposerApi {
  * composer, the embedded composer and `api.sdk.threads.spawn` alike.
  */
 export interface ComposerSelection {
-  /** New-thread composers only. Omnyo's personal-project id means "Don't work in a project". */
+  /** New chat composers only. Omnyo's personal-project id means "Don't work in a project". */
   projectId?: string;
   /**
-   * New-thread composers only. `{ type: "project-default" }` and a `host`
+   * New chat composers only. `{ type: "project-default" }` and a `host`
    * environment without a `hostId` seed nothing and are ignored. Provider
    * `inputs` are not applied; the provider's own inputs control keeps its
    * value, and the result reports what the composer would submit.
@@ -4149,7 +4149,7 @@ export interface ExperimentalPermissionModePickerProps {
 }
 
 // ---------------------------------------------------------------------------
-// experimental_NewThreadComposer — the host-owned new-thread compose surface.
+// experimental_NewThreadComposer — the host-owned new chat compose surface.
 // ---------------------------------------------------------------------------
 
 /**
@@ -4331,7 +4331,7 @@ interface NewThreadComposerBaseProps {
 
 /**
  * Props of the host-owned `experimental_NewThreadComposer` component — Omnyo's
- * full new-thread compose surface (prompt editor with @-mentions and expand,
+ * full new chat compose surface (prompt editor with @-mentions and expand,
  * attachments, provider/model/reasoning picker, voice, submit, and the row
  * beneath with project, environment, branch-from, and permission mode),
  * rendered by the Omnyo app inside a plugin slot.
@@ -4589,7 +4589,7 @@ export interface experimental_AppNavigate {
    */
   experimental_navigateToPath?(path: string): void;
   /**
-   * Navigate to the root compose surface (the new-thread screen). Pass
+   * Navigate to the root compose surface (the new chat screen). Pass
    * `initialPrompt` to seed the composer draft (serialized thread, project,
    * and section mention tokens become pills) and `focusPrompt` to focus the
    * composer on arrival — the pairing behind "Create via chat" style entry
@@ -4610,7 +4610,7 @@ export interface experimental_AppNavigate {
   /**
    * Open one of this plugin's registered panel actions in the current
    * surface's side panel: a `threadPanelAction` in a thread, or an
-   * `experimental_newThreadPanelAction` on the New thread screen. Plugin
+   * `experimental_newThreadPanelAction` on the New chat screen. Plugin
    * commands and thread actions use the focused thread view's opener. Returns false when the surface has no side
    * panel actions (plugin pages) or the action is unavailable.
    */
@@ -4632,7 +4632,7 @@ export interface experimental_AppNavigate {
    * tab, adding one when needed, and reveal the panel. Create the session
    * first with `useSdk().terminals.create`, whose scope chooses the thread,
    * environment, or host directory it runs in. A thread surface accepts only
-   * that thread's terminals, the New thread screen only terminals in its
+   * that thread's terminals, the New chat screen only terminals in its
    * current terminal scope, and a plugin page any terminal. Resolves false
    * for unknown or exited terminals and surfaces without a terminal panel.
    * Closing the tab closes the terminal. Experimental: see
@@ -4777,7 +4777,7 @@ export interface PluginSdkApp {
   /**
    * Every composer on screen that plugin composer customizations mount in,
    * oldest first: the thread page's composer, a `ThreadChat`'s composer, the
-   * new-thread composer and open queued-message editors. Use it from a panel
+   * new chat composer and open queued-message editors. Use it from a panel
    * or page that writes into a composer the user picks — label each by its
    * `scope`, then call `insert`, `focus` or `submit` on the chosen handle.
    *
@@ -5099,7 +5099,7 @@ export interface PluginSdkApp {
   /** Host-rendered live-file link backed by the shared navigation controller. */
   experimental_FileLink: ComponentType<ExperimentalFileLinkProps>;
   /**
-   * The host-owned new-thread compose surface (see
+   * The host-owned new chat compose surface (see
    * {@link NewThreadComposerProps}). Experimental: see
    * docs/api_to_audit.md for what to audit before the prefix drops.
    */
@@ -5127,7 +5127,7 @@ export interface PluginSdkApp {
   /**
    * Omnyo's branch picker with its branch-options loading for one host and
    * project (see {@link BranchPickerProps}) — the same control
-   * the New Thread composer renders as "Branch from". Experimental: see
+   * the New chat composer renders as "Branch from". Experimental: see
    * docs/api_to_audit.md.
    */
   experimental_BranchPicker: ComponentType<BranchPickerProps>;

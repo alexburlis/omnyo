@@ -237,10 +237,6 @@ function minimize() {
   fireEvent.click(cardToggle());
 }
 
-function openDetails() {
-  fireEvent.click(screen.getByRole("button", { name: /^Details/u }));
-}
-
 const foreignRowStatus = { icon: "Server", label: "Resources job", tone: "running" } as const;
 
 interface TidyState {
@@ -540,7 +536,8 @@ describe("Glance user journeys", () => {
       slot.rerender(<GlanceCard threadId="thr_one" />);
       expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
       expect(document.querySelector("[data-glance-complete]")).toBeNull();
-      expect(cardToggle().textContent).toContain("Working");
+      expect(cardToggle().getAttribute("data-glance-status")).toBe("working");
+      expect(cardToggle().textContent).not.toContain("Working");
     } finally {
       cleanup();
       owner.unload();
@@ -610,12 +607,14 @@ describe("Glance user journeys", () => {
 
       await waitFor(() =>
         expect(
-          within(composer.container).getByRole("button", { name: "Chat card" }).textContent,
-        ).toContain("Waiting"),
+          within(composer.container)
+            .getByRole("button", { name: "Chat card" })
+            .getAttribute("data-glance-status"),
+        ).toBe("waiting"),
       );
-      expect(within(composer.container).getByText("Waiting").className).toContain(
-        "text-muted-foreground",
-      );
+      expect(
+        within(composer.container).getByText("The agent is waiting to continue").className,
+      ).toContain("text-muted-foreground");
       fireEvent.click(within(composer.container).getByRole("button", { name: "Chat card" }));
       expect(within(composer.container).queryByText("Sam selects the release scope")).toBeNull();
       expect(within(composer.container).queryByText("Sam approves the old report")).toBeNull();
@@ -654,18 +653,18 @@ describe("Glance user journeys", () => {
 
       const slot = renderCard(rpc, live);
 
-      await waitFor(() => expect(cardToggle().textContent).toContain("Working"));
+      await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("working"));
       live.runtimeStatus = "idle";
       live.status = "idle";
       slot.rerender(<GlanceCard threadId="thr_one" />);
-      expect(cardToggle().textContent).toContain("Waiting");
+      expect(cardToggle().getAttribute("data-glance-status")).toBe("waiting");
       live.experimental_attention = {
         ...live.experimental_attention,
         requiredCount: mode === "required" ? 1 : 0,
         optionalCount: mode === "optional" ? 1 : 0,
       };
       slot.rerender(<GlanceCard threadId="thr_one" />);
-      expect(cardToggle().textContent).toContain("Needs you");
+      expect(cardToggle().getAttribute("data-glance-status")).toBe("needs-you");
       expect(screen.getByText("A question is open in this chat")).toBeTruthy();
     },
   );
@@ -686,17 +685,17 @@ describe("Glance user journeys", () => {
 
     const slot = renderCard(rpc, live);
 
-    await waitFor(() => expect(cardToggle().textContent).toContain("Waiting"));
+    await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("waiting"));
     const reads = slot.inspection.rpcCalls.length;
     live.runtimeStatus = "active";
     live.status = "active";
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Working");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("working");
     live.runtimeStatus = "idle";
     live.status = "idle";
     live.queuedWork = "none";
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Idle");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("idle");
     expect(screen.queryByText("Sam approves the old report")).toBeNull();
     expect(screen.queryByText("Sam selects the release scope")).toBeNull();
     expect(slot.inspection.rpcCalls).toHaveLength(reads);
@@ -715,7 +714,7 @@ describe("Glance user journeys", () => {
 
     const slot = renderCard(rpc, live);
 
-    await waitFor(() => expect(cardToggle().textContent).toContain("Needs you"));
+    await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("needs-you"));
     const reads = slot.inspection.rpcCalls.length;
     live.experimental_attention = {
       ...live.experimental_attention,
@@ -723,32 +722,32 @@ describe("Glance user journeys", () => {
       requiredCount: 0,
     };
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Waiting");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("waiting");
     expect(screen.queryByText("Sam selects the release scope")).toBeNull();
     live.runtimeStatus = "active";
     live.status = "active";
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Working");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("working");
     live.runtimeStatus = "waiting-for-host";
     live.activity.goals = 1;
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Waiting");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("waiting");
     live.activity.goals = 0;
     live.runtimeStatus = "idle";
     live.status = "idle";
     live.queuedWork = "failed";
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Failed");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("failed");
     live.experimental_attention = {
       ...live.experimental_attention,
       kind: "required-answer",
       requiredCount: 1,
     };
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Failed");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("failed");
     live.queuedWork = "none";
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Needs you");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("needs-you");
     expect(screen.queryByText("Sam selects the release scope")).toBeNull();
     live.experimental_attention = {
       ...live.experimental_attention,
@@ -756,7 +755,7 @@ describe("Glance user journeys", () => {
       requiredCount: 0,
     };
     slot.rerender(<GlanceCard threadId="thr_one" />);
-    expect(cardToggle().textContent).toContain("Idle");
+    expect(cardToggle().getAttribute("data-glance-status")).toBe("idle");
     expect(slot.inspection.rpcCalls).toHaveLength(reads);
   });
 
@@ -998,12 +997,12 @@ describe("Glance user journeys", () => {
 
       const draft = structuredClone(slot.composer.draft);
 
-      await waitFor(() => expect(cardToggle().textContent).toContain("Ready to archive"));
+      await waitFor(() =>
+        expect(cardToggle().getAttribute("data-glance-kind")).toBe("ready-to-archive"),
+      );
       expect(read).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "View image" })).toBeNull();
       fireEvent.click(cardToggle());
-      expect(read).not.toHaveBeenCalled();
-      openDetails();
       expect(read).not.toHaveBeenCalled();
       const imageButton = screen.getByRole("button", { name: "View image" });
 
@@ -1055,33 +1054,19 @@ describe("Glance user journeys", () => {
     expect(screen.getByText("Ship the redesigned preview")).toBeTruthy();
     expect(screen.getByText("Sam selects the release scope")).toBeTruthy();
     expect(screen.getByRole("img", { name: "Phase: Test, step 3 of 4" })).toBeTruthy();
-    expect(screen.getByText("Updated since you last looked.", { exact: false })).toBeTruthy();
-    expect(screen.queryByText("12 passed")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Since you last looked" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^Details/u }).textContent).toMatch(
-      /Facts 1.*Files 1.*Evidence 2.*Changed/u,
-    );
-    openDetails();
+    expect(screen.getByText("Step 3 of 4", { exact: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Details/u })).toBeNull();
     expect(within(screen.getByLabelText("Facts")).getByText("12 passed")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Since you last looked" }).textContent).toContain(
-      "Checking the preview",
-    );
-    expect(screen.getByText("3 new replies")).toBeTruthy();
     expect(slot.inspection.composer.submits).toEqual([]);
     expect(slot.inspection.composer.text).toBe("Existing draft");
-    expect
-      .soft(
-        screen.getByText("12 tests passed").closest("details")?.querySelector("summary")
-          ?.textContent,
-      )
-      .toBe("Reproduced The preview renders");
-    fireEvent.click(screen.getByText("The preview renders", { exact: false }));
+    expect(
+      screen.getByText("12 tests passed").closest("details")?.querySelector("summary")?.textContent,
+    ).toContain("$ pnpm test");
+    fireEvent.click(screen.getByText("$ pnpm test"));
     expect(screen.getByText("Event 42 · completed · Exit 0")).toBeTruthy();
     expect(screen.getByText("Not linked")).toBeTruthy();
     expect(screen.getByText("[Preview \\[desktop\\]](</Users/me/Preview One.html>)")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Since you last looked" }).textContent).toContain(
-      "Delivery",
-    );
+    expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
     minimize();
     expect(screen.queryByRole("region", { name: "Your decision" })).toBeNull();
     fireEvent.click(cardToggle());
@@ -1113,8 +1098,6 @@ describe("Glance user journeys", () => {
     expect(screen.queryByText("Passed")).toBeNull();
     fireEvent.click(cardToggle());
     expect(await screen.findByText("Archive status unavailable")).toBeTruthy();
-    expect(screen.queryByText("Passed")).toBeNull();
-    openDetails();
     expect(screen.getByText("Passed")).toBeTruthy();
     minimize();
     expect(screen.queryByText("Passed")).toBeNull();
@@ -1188,9 +1171,8 @@ describe("Glance user journeys", () => {
       live.activity.goals = 1;
       live.activity.planMode = 1;
       renderCard(rpc, live);
-      await waitFor(() => expect(cardToggle().textContent).toContain("Idle"));
+      await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("idle"));
       fireEvent.click(cardToggle());
-      openDetails();
       const report = screen.getByRole("region", { name: "Last reported" });
       expect(within(report).getByText("Checking the preview")).toBeTruthy();
       expect(within(report).getByText("The agent checks the result")).toBeTruthy();
@@ -1232,7 +1214,6 @@ describe("Glance user journeys", () => {
     expect(cardToggle().getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("The agent checks the result")).toBeNull();
     fireEvent.click(cardToggle());
-    openDetails();
     expect(screen.getAllByText("The agent checks the result")).toHaveLength(1);
     data.view = { ...data.view!, revision: 3 };
     await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 3 });
@@ -1308,8 +1289,6 @@ describe("Glance user journeys", () => {
       screen.getByText("The provider refuses new deployments until the agreement is accepted"),
     ).toBeTruthy();
     expect(screen.getByText("Sam accepts the agreement in the provider console")).toBeTruthy();
-    expect(screen.queryByText("Unchanged")).toBeNull();
-    openDetails();
     expect(screen.getByText("Unchanged")).toBeTruthy();
     minimize();
     expect(cardToggle().getAttribute("aria-expanded")).toBe("false");
@@ -1322,7 +1301,8 @@ describe("Glance user journeys", () => {
       expect(screen.queryByText(hidden)).toBeNull();
 
     const line = screen.getByText("Delivery waits for the provider agreement");
-    expect(line.className).toContain("truncate");
+    expect(line.hasAttribute("data-glance-fade")).toBe(true);
+    expect(line.className).toContain("mask-image:linear-gradient");
     expect(cardToggle().contains(line)).toBe(true);
     first.unmount();
     const second = renderSlot(inlineCard(), {}, options);
@@ -1387,7 +1367,9 @@ describe("Glance user journeys", () => {
     );
 
     await screen.findByText("New Glance card live");
-    await waitFor(() => expect(cardToggle().textContent).toContain("Ready to archive"));
+    await waitFor(() =>
+      expect(cardToggle().getAttribute("data-glance-kind")).toBe("ready-to-archive"),
+    );
     expect(slot.inspection.sdkCalls.map((call) => call.method)).toContain("plugins.callRpc");
 
     const description = (cardToggle().getAttribute("aria-describedby") ?? "")
@@ -1397,25 +1379,17 @@ describe("Glance user journeys", () => {
 
     expect(description).toContain("New Glance card live");
     expect(description).toContain("Ready to archive");
-    expect(within(cardToggle()).getByText("The new card is live in every chat")).toBeTruthy();
-    fireEvent.click(cardToggle());
     expect(within(cardToggle()).queryByText("The new card is live in every chat")).toBeNull();
-    const rows = screen.getByText("The new card is live in every chat").closest("dl");
-
-    if (rows === null) throw new Error("Summary rows are missing");
-    expect(Array.from(rows.querySelectorAll("dt")).map((term) => term.textContent)).toEqual([
-      "Goal",
-      "Now",
-    ]);
-    expect(within(rows).getByText("Chat thr_ready")).toBeTruthy();
-    expect(within(rows).queryByText("Ready to archive")).toBeNull();
+    fireEvent.click(cardToggle());
+    expect(screen.getByText("The new card is live in every chat")).toBeTruthy();
+    expect(screen.getByText("Chat thr_ready")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(1);
     expect(screen.queryByText("The agent marks the chat ready")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Details/u })).toBeNull();
     state.ids = [];
     fireEvent(document, new Event("visibilitychange"));
     await screen.findByText("The agent marks the chat ready");
-    expect(within(rows).queryByText("Ready to archive")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull();
   });
 
   function renderMarked(entry: PluginSidebarThread) {
@@ -1446,7 +1420,7 @@ describe("Glance user journeys", () => {
 
   it("hides Tidy's mark during an active turn", async () => {
     renderMarked({ ...thread("thr_busy"), status: "active", runtimeStatus: "active" });
-    await waitFor(() => expect(cardToggle().textContent).toContain("Working"));
+    await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe("working"));
     await act(async () => {});
     expect(screen.queryByText("Ready to archive")).toBeNull();
   });
@@ -1455,21 +1429,21 @@ describe("Glance user journeys", () => {
     [
       "a background command",
       (base) => ({ ...base, activity: { ...base.activity, backgroundCommands: 1 } }),
-      "Working",
+      "working",
     ],
-    ["an open question", (base) => ({ ...base, hasPendingInteraction: true }), "Needs you"],
-    ["a waiting send", (base) => ({ ...base, queuedWork: "waiting" }), "Waiting"],
+    ["an open question", (base) => ({ ...base, hasPendingInteraction: true }), "needs-you"],
+    ["a waiting send", (base) => ({ ...base, queuedWork: "waiting" }), "waiting"],
     [
       "a chat that has not started",
       (base) => ({ ...base, status: "pending", runtimeStatus: "pending" }),
-      "Waiting",
+      "waiting",
     ],
   ];
 
   for (const [name, open, status] of openWork) {
     it(`hides Tidy's mark while the chat has ${name}`, async () => {
       renderMarked(open(thread("thr_open")));
-      await waitFor(() => expect(cardToggle().textContent).toContain(status));
+      await waitFor(() => expect(cardToggle().getAttribute("data-glance-status")).toBe(status));
       await act(async () => {});
       expect(screen.queryByText("Ready to archive")).toBeNull();
     });
@@ -1573,7 +1547,7 @@ describe("Glance user journeys", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
-  it("summarizes changes in plain words, flags a stale card and shows supporting detail when opened", async () => {
+  it("shows supporting detail immediately without Chat moved on copy or Details toggle", async () => {
     const { data, rpc, view } = fixtures();
     data.view = {
       ...view,
@@ -1607,21 +1581,13 @@ describe("Glance user journeys", () => {
     renderInline(rpc);
 
     await screen.findByText("Checkout works on iPhone again");
-    expect(screen.getByText("Chat moved on")).toBeTruthy();
-    expect(
-      screen.getByText("The chat continued after this card was updated 40m ago.", {
-        exact: false,
-      }),
-    ).toBeTruthy();
+    expect(screen.queryByText("Chat moved on")).toBeNull();
     expect(screen.queryByText("None lost")).toBeNull();
     fireEvent.click(cardToggle());
-    expect(screen.queryByText("None lost")).toBeNull();
-    openDetails();
+    expect(screen.queryByText("Chat moved on")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Details/u })).toBeNull();
     expect(screen.getByText("None lost")).toBeTruthy();
     expect(screen.getByText("The payment path is fixed")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Since you last looked" }).textContent).toContain(
-      "Removed: 70 typecheck tasks",
-    );
   });
 
   it("renders nothing for a chat without a card", async () => {
@@ -1635,7 +1601,7 @@ describe("Glance user journeys", () => {
     expect(slot.container.textContent).toBe("");
   });
 
-  it("shows the server's chat status as one strip when the chat has no card", async () => {
+  it("shows the server's chat status as the one-line bar when the chat has no card", async () => {
     const { data, rpc } = fixtures();
     data.view = null;
     data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
@@ -1646,11 +1612,12 @@ describe("Glance user journeys", () => {
       },
     });
 
-    const strip = await slot.findByRole("region", { name: "Chat status" });
-    expect(strip.textContent).toContain("Waiting");
-    expect(strip.textContent).toContain("The release job is still running.");
-    expect(strip.textContent).toContain("Next: Release job");
-    expect(slot.queryByRole("button", { name: "Chat card" })).toBeNull();
+    const toggle = await slot.findByRole("button", { name: "Chat card" });
+    expect(toggle.getAttribute("data-glance-kind")).toBe("waiting");
+    expect(toggle.textContent).toBe("The release job is still running.");
+    expect(toggle.textContent).not.toContain("Waiting");
+    fireEvent.click(toggle);
+    expect(slot.getByText("Release job")).toBeTruthy();
   });
 
   it("labels the card with the server's status and reason instead of its own guess", async () => {
@@ -1672,16 +1639,15 @@ describe("Glance user journeys", () => {
       experimental_threadWork: { thr_one: serverWork("blocked", reason, ["Sam"]) },
     });
 
-    await waitFor(() => expect(cardToggle().textContent).toContain("Blocked"));
-    expect(cardToggle().textContent).not.toContain("Failed");
-    expect(screen.getByText(reason)).toBeTruthy();
+    await waitFor(() => expect(cardToggle().getAttribute("data-glance-kind")).toBe("blocked"));
+    expect(cardToggle().getAttribute("data-glance-status")).not.toBe("failed");
+    expect(screen.getAllByText(reason).length).toBeGreaterThan(0);
     expect(screen.getByText("Sam")).toBeTruthy();
-    openDetails();
     const report = screen.getByRole("region", { name: "Last reported" });
     expect(within(report).getByText("Launcher logic is built and tested")).toBeTruthy();
   });
 
-  it("keeps the agent's headline and puts its next step on the minimized line while the server agrees", async () => {
+  it("keeps the agent's headline on the one-line bar without duplicating Working text", async () => {
     const { data, rpc, view } = fixtures();
     data.view = {
       ...view,
@@ -1699,9 +1665,9 @@ describe("Glance user journeys", () => {
       },
     });
 
-    await waitFor(() => expect(cardToggle().textContent).toContain("Working"));
-    expect(cardToggle().textContent).toContain("Launcher logic is built and tested");
-    expect(cardToggle().textContent).toContain("Next: The agent builds the dock");
+    await waitFor(() => expect(cardToggle().getAttribute("data-glance-kind")).toBe("working"));
+    expect(cardToggle().textContent).toBe("Launcher logic is built and tested");
+    expect(cardToggle().textContent).not.toContain("Working");
     expect(screen.queryByText("The agent is working.")).toBeNull();
   });
 
@@ -1743,8 +1709,6 @@ describe("Glance user journeys", () => {
     expect(slot.inspection.rpcCalls.find((call) => call.method === "card.markSeen")?.input).toEqual(
       { threadId: "thr_one", revision: 2, conversationSeq: 55 },
     );
-    openDetails();
-    expect(screen.getByRole("region", { name: "Since you last looked" })).toBeTruthy();
     await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 2 });
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(
@@ -1752,16 +1716,14 @@ describe("Glance user journeys", () => {
     ).toEqual({ threadId: "thr_one", revision: 2, conversationSeq: 99 });
   });
 
-  it("refreshes on realtime and reconnect while retaining the visit's diff after read state changes", async () => {
+  it("refreshes on realtime and reconnect", async () => {
     const { data, rpc, view } = fixtures();
 
     const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
-    openDetails();
     data.diff = { ...data.diff, seenRevision: 2, changes: [], newReplies: 0 };
     await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 2 });
-    expect(screen.getByText("Checking the preview")).toBeTruthy();
     data.view = {
       ...view,
       revision: 3,
@@ -1781,7 +1743,7 @@ describe("Glance user journeys", () => {
     };
     await slot.behavior.setRealtimeConnectionState("reconnecting");
     await slot.behavior.setRealtimeConnectionState("connected");
-    expect(await screen.findAllByText("The preview is verified")).toHaveLength(2);
+    expect(await screen.findAllByText("The preview is verified")).not.toHaveLength(0);
   });
 
   it("remounts read and expansion state when the composer switches from a high-revision chat", async () => {
@@ -1821,18 +1783,22 @@ describe("Glance user journeys", () => {
 
   it("does not attach an earlier revision's diff to a mismatched fresh card", async () => {
     const { data, rpc, view } = fixtures();
+    data.diff.changes.push({
+      field: "facts",
+      label: "Checks",
+      before: "8 passed",
+      after: "12 passed",
+    });
 
     const slot = renderInline(rpc);
 
     await screen.findAllByText("Ready to review the preview");
-    openDetails();
-    expect(screen.getByText("Checking the preview")).toBeTruthy();
+    expect(document.querySelector(".bg-timeline-accent")).not.toBeNull();
     data.view = { ...view, revision: 3, card: { ...view.card, headline: "Third revision" } };
     data.diff = { ...data.diff, revision: 4 };
     await slot.behavior.emitRealtime(realtimeChannel, { threadId: "thr_one", revision: 3 });
     await screen.findByText("Third revision");
     expect(screen.queryByText("Checking the preview")).toBeNull();
-    expect(screen.queryByText("Updated since you last looked.", { exact: false })).toBeNull();
   });
 
   it("groups active cards, switches zoom and follows the real chat href without sending", async () => {
@@ -2207,7 +2173,7 @@ describe("Glance user journeys", () => {
     expect(cardToggle().getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("shows only the chat summary beside the chat and marks it seen after two visible seconds", async () => {
+  it("shows the redesigned dynamic view beside the chat and marks it seen after two visible seconds", async () => {
     const { rpc } = fixtures();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 
@@ -2218,26 +2184,12 @@ describe("Glance user journeys", () => {
     const card = await screen.findByRole("region", { name: "Chat card" });
 
     await within(card).findByText("Ship the redesigned preview");
-
-    for (const [label, value] of [
-      ["About", "Chat thr_one"],
-      ["Started", "Ship the redesigned preview"],
-      ["Toward", "Ready to review the preview"],
-    ] as const)
-      expect(within(card).getByText(label).nextElementSibling?.textContent).toBe(value);
-
+    expect(within(card).getByText("Ready to review the preview")).toBeTruthy();
+    expect(within(card).getByText("Sam selects the release scope")).toBeTruthy();
+    expect(within(card).getByText("12 passed")).toBeTruthy();
+    expect(within(card).getByRole("img", { name: "Phase: Test, step 3 of 4" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
-
-    for (const absent of [
-      "Sam selects the release scope",
-      "Updated since you last looked",
-      "12 passed",
-      "Next",
-    ])
-      expect(within(card).queryByText(absent)).toBeNull();
-
     expect(within(card).queryByRole("button", { name: /^Details/u })).toBeNull();
-    expect(within(card).queryByRole("img", { name: /^Phase/u })).toBeNull();
     vi.useFakeTimers();
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
@@ -2249,7 +2201,7 @@ describe("Glance user journeys", () => {
     );
   });
 
-  it("shows a finished chat's result in green in the side card and leaves archive to the composer", async () => {
+  it("shows a finished chat's completed view in the side card and leaves archive to the composer", async () => {
     const { rpc } = completedFixture();
 
     renderPlacement("aside", rpc, {
@@ -2258,11 +2210,9 @@ describe("Glance user journeys", () => {
       sidebarThreads: { threads: [thread("thr_one"), thread("thr_next")] },
     });
 
-    const result = await screen.findByText("Completed result delivered");
+    await screen.findByText("The completed result is delivered");
     expect(screen.getByText("Done")).toBeTruthy();
-    expect(result.closest("dd")?.previousElementSibling?.textContent).toBe("Result");
-    expect(result.parentElement?.className).toContain("text-success-foreground");
-    expect(screen.queryByText("Toward")).toBeNull();
+    expect(screen.getByText("· 4 of 4")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Ready to archive" })).toBeNull();
   });
 
@@ -2337,7 +2287,8 @@ describe("Glance user journeys", () => {
     expect(pill.getAttribute("aria-expanded")).toBe("true");
     expect(within(popover).getByText("Ship the redesigned preview")).toBeTruthy();
     expect(within(popover).getByText("Ready to review the preview")).toBeTruthy();
-    expect(within(popover).queryByText("Sam selects the release scope")).toBeNull();
+    expect(within(popover).getByText("Sam selects the release scope")).toBeTruthy();
+    expect(within(popover).getByText("12 passed")).toBeTruthy();
     expect(within(popover).queryByRole("button", { name: /^Details/u })).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(slot.inspection.rpcCalls.find((call) => call.method === "card.markSeen")?.input).toEqual(
@@ -2486,11 +2437,8 @@ describe("Glance user journeys", () => {
     const card = await aside.findByRole("region", { name: "Chat card" });
 
     expect(card.textContent).toContain("Waiting");
-    expect(
-      within(card).getByText("The release job is still running.").closest("dd")
-        ?.previousElementSibling?.textContent,
-    ).toBe("Toward");
-    expect(within(card).queryByText("Release job")).toBeNull();
+    expect(within(card).getByText("The release job is still running.")).toBeTruthy();
+    expect(within(card).getByText("Release job")).toBeTruthy();
     aside.unmount();
 
     renderSlot(companion(), companionProps("toolbar"), options);
@@ -2499,8 +2447,60 @@ describe("Glance user journeys", () => {
     expect(pill.querySelector(".bg-timeline-accent")).not.toBeNull();
     fireEvent.click(pill);
     expect(
-      within(screen.getByRole("dialog", { name: "Chat card" })).queryByText("Release job"),
-    ).toBeNull();
+      within(screen.getByRole("dialog", { name: "Chat card" })).getByText("Release job"),
+    ).toBeTruthy();
+  });
+
+  it("renders collapsed bar without Working, Chat moved on, or chevron and expands directly to step bars and facts", async () => {
+    const { data, rpc, view } = fixtures();
+    data.view = {
+      ...view,
+      staleSince: Date.now(),
+      card: cardSchema.parse({
+        goal: "Build a crystal clear status card",
+        status: "working",
+        phase: "build",
+        headline: "Wiring progress bars and proof rows",
+        next: "Run plugin verification",
+        facts: [
+          { label: "Checks", value: "18/18" },
+          { label: "Status", value: "Passing cleanly across targets" },
+        ],
+        proof: [{ kind: "reproduced", claim: "Glance renders cleanly", command: "pnpm test" }],
+      }),
+    };
+
+    const live = {
+      ...thread("thr_one"),
+      status: "active" as const,
+      runtimeStatus: "active" as const,
+    };
+
+    renderInline(rpc, {
+      sidebarThreads: { threads: [live] },
+      experimental_threadWork: {
+        thr_one: serverWork("working", "The agent is working.", ["Agent"]),
+      },
+    });
+
+    const toggle = await screen.findByRole("button", { name: "Chat card" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("data-glance-kind")).toBe("working");
+    expect(toggle.textContent).toBe("Wiring progress bars and proof rows");
+    expect(toggle.textContent).not.toContain("Working");
+    expect(toggle.textContent).not.toContain("Chat moved on");
+    expect(toggle.querySelector("[data-glance-mark='working']")).not.toBeNull();
+    expect(toggle.querySelector("[data-glance-fade]")).not.toBeNull();
+
+    fireEvent.click(toggle);
+    expect(cardToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByRole("button", { name: /^Details/u })).toBeNull();
+    expect(screen.getByRole("img", { name: "Phase: Build, step 2 of 4" })).toBeTruthy();
+    expect(screen.getByText("· Step 2 of 4")).toBeTruthy();
+    expect(screen.getByText("Build a crystal clear status card")).toBeTruthy();
+    expect(screen.getByText("Run plugin verification")).toBeTruthy();
+    expect(screen.getByText("18/18")).toBeTruthy();
+    expect(screen.getByText("Glance renders cleanly")).toBeTruthy();
   });
 });
 

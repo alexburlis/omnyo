@@ -458,7 +458,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open in split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -475,7 +475,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -495,7 +495,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open in split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -512,7 +512,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -573,7 +573,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: null,
       desktop: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -590,7 +590,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -610,7 +610,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: twoPaneLayout("pane_other"),
       desktop: [
         "Focus split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -627,7 +627,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -649,7 +649,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: twoPaneLayout("pane_target"),
       desktop: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -666,7 +666,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",

@@ -13,7 +13,11 @@ import {
   threadComments,
   upsertHost,
 } from "../src/index.js";
-import { rewindMultiUserTeams, withDb } from "./helpers/rewind.js";
+import {
+  dropPluginThreadWorkspaceReleases,
+  rewindMultiUserTeams,
+  withDb,
+} from "./helpers/rewind.js";
 
 const journal = JSON.parse(
   readFileSync(
@@ -48,6 +52,7 @@ describe("0182 thread comments migration", () => {
         ownerUserId: "creator",
       });
 
+      dropPluginThreadWorkspaceReleases(db);
       db.$client.exec("DROP TABLE thread_comments");
       db.$client
         .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")

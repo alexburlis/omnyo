@@ -56,7 +56,7 @@ composer on screen.
 Any mounted plugin component can use
 `experimental_useAppNavigate().openThreadPanel(...)` to request one of the
 same plugin's registered panel actions: `threadPanelAction` in a thread,
-`experimental_newThreadPanelAction` on the New thread screen. It returns false
+`experimental_newThreadPanelAction` on the New chat screen. It returns false
 on plugin pages, which have no panel actions.
 
 Use `UrlLink` for a real anchor that applies Omnyo's current

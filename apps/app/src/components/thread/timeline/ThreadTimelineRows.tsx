@@ -30,6 +30,10 @@ import {
   isFoldedTurnRow,
   isUpdatePauseRow,
 } from "./timeline-turn-activity";
+import {
+  groupUnattendedTurns,
+  splitTurnGroupRows,
+} from "./timeline-turn-groups";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -420,6 +424,8 @@ const StreamingAssistantMessageIdContext = createContext<string | null>(null);
 const ActiveAssistantTurnIdContext = createContext<string | null>(null);
 
 const EMPTY_ROW_ID_SET: ReadonlySet<string> = new Set<string>();
+
+const EMPTY_VIEW_ROWS: readonly ThreadTimelineViewRow[] = [];
 
 const ReceiptedAnswerIdsContext =
   createContext<ReadonlySet<string>>(EMPTY_ROW_ID_SET);
@@ -1304,6 +1310,15 @@ function TimelineExpandableBodyContent({
     }
 
     case "turn": {
+      if (row.turnGroup !== undefined) {
+        return (
+          <TurnGroupBody
+            row={row}
+            compactActivityIntents={compactActivityIntents}
+          />
+        );
+      }
+
       const body = (
         <TurnRowBody
           scopeActive={scopeActive && row.status === "pending"}
@@ -1396,6 +1411,54 @@ function WorkRowBodyWithPluginRenderer({
   }
 
   return original();
+}
+
+function TurnGroupBody({
+  compactActivityIntents,
+  row,
+}: {
+  compactActivityIntents: boolean;
+  row: TimelineViewTurnRow;
+}) {
+  const rows = row.children ?? EMPTY_VIEW_ROWS;
+  const sections = useMemo(() => splitTurnGroupRows(rows), [rows]);
+  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(rows);
+  const [showQuick, setShowQuick] = useState(false);
+
+  const searchTargetsQuickRow = [...sections.quickRowIds].some((id) =>
+    searchExpandedRowIds.has(id),
+  );
+
+  const hasNotableRows = sections.notableRows.length > 0;
+  const showsAllRows = showQuick || searchTargetsQuickRow || !hasNotableRows;
+
+  return (
+    <div className="flex flex-col pt-0.5" data-turn-group-details="">
+      <TimelineRowsList
+        rows={showsAllRows ? rows : sections.notableRows}
+        scopeActive={false}
+        showAssistantMessageActions={false}
+        compactActivityIntents={compactActivityIntents}
+        spacing="nested"
+        unreadDividerAutoScroll={false}
+        unreadDividerPlacement={null}
+      />
+      {hasNotableRows && sections.quickTurnCount > 0 ? (
+        <button
+          type="button"
+          className="flex min-h-7 items-center self-start text-xs text-subtle-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11"
+          aria-expanded={showsAllRows}
+          onClick={() => setShowQuick((shown) => !shown)}
+        >
+          {showsAllRows
+            ? "Hide quick steps"
+            : sections.quickTurnCount === 1
+              ? "Show 1 quick step"
+              : `Show ${sections.quickTurnCount} quick steps`}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 function TurnRowBody({
@@ -2670,7 +2733,25 @@ function TimelineRowsList({
   unreadDividerPlacement,
 }: TimelineRowsListProps) {
   const { threadId } = useTimelineRendererStaticContext();
-  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(rows);
+  const isTopLevelList = spacing === "top-level";
+
+  const unreadCutoffAt =
+    unreadDividerPlacement?.kind === "after-cutoff"
+      ? unreadDividerPlacement.cutoffAt
+      : null;
+
+  const displayRows = useMemo(
+    () =>
+      isTopLevelList
+        ? groupUnattendedTurns(
+            foldWarningsIntoFinishedTurns(rows),
+            unreadCutoffAt,
+          )
+        : rows,
+    [isTopLevelList, rows, unreadCutoffAt],
+  );
+
+  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(displayRows);
   const stableSearchExpandedRowIds = useStableReadonlySet(searchExpandedRowIds);
 
   const isInitialRevealPending = useScrollToSearchedMessage(rows, threadId, {
@@ -2683,13 +2764,6 @@ function TimelineRowsList({
   const activeLatestBundleId = useMemo(
     () => findActiveLatestBundleId(rows),
     [rows],
-  );
-
-  const isTopLevelList = spacing === "top-level";
-
-  const displayRows = useMemo(
-    () => (isTopLevelList ? foldWarningsIntoFinishedTurns(rows) : rows),
-    [isTopLevelList, rows],
   );
 
   const receiptedAnswerIds = useMemo(

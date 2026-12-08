@@ -203,6 +203,27 @@ const generationInput = threadInput.extend({
   generation: z.number().int().nonnegative(),
 });
 
+export const predictedGlanceCardSchema = z
+  .object({
+    status: z.enum(["working", "needs-you", "blocked", "done"]),
+    phase: z.enum(["investigate", "build", "test", "ship", "done"]),
+    goal: z.string().trim().min(1).max(120).nullable(),
+    headline: z.string().trim().min(1).max(160),
+    sidebarSummary: z.string().trim().min(1).max(64).nullable(),
+    blocker: z.string().trim().min(1).max(300).nullable(),
+    next: z.string().trim().min(1).max(200).nullable(),
+  })
+  .strict();
+
+export type PredictedGlanceCard = z.infer<typeof predictedGlanceCardSchema>;
+
+export const modeRpcContract = defineRpcContract({
+  mode: {
+    input: z.null(),
+    output: z.object({ automatic: z.boolean() }).strict(),
+  },
+});
+
 export const rpcContract = defineRpcContract({
   state: {
     input: threadInput,
@@ -234,5 +255,6 @@ export const poolPredictionSchema = z
     promptVersion: z.string(),
     archiveReadiness: archiveReadinessSchema.nullable(),
     tag: z.string().nullable().default(null),
+    glance: predictedGlanceCardSchema.nullable().optional(),
   })
   .strict();

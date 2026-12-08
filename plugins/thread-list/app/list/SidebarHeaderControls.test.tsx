@@ -141,7 +141,7 @@ describe("sidebar header controls", () => {
     const { newThread } = setup("Pinned", false, "chronological");
 
     const primary = screen.getByRole("button", {
-      name: "New thread in Pinned",
+      name: "New chat in Pinned",
     });
 
     expect(primary.nextElementSibling?.getAttribute("aria-label")).toBe(

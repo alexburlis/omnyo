@@ -11,7 +11,7 @@ interface PaletteCommand {
 }
 
 const SETTLED: readonly PaletteCommand[] = [
-  { name: "New thread", keys: "⇧ ⌘ O", match: [], fate: "ar" },
+  { name: "New chat", keys: "⇧ ⌘ O", match: [], fate: "ar" },
   { name: "Search threads…", keys: "⌘ K", match: [2, 3, 4, 5], fate: "kept" },
   { name: "Rename thread", keys: null, match: [], fate: "arc" },
   { name: "Archive thread", keys: null, match: [0, 1, 2, 3], fate: "top" },
@@ -68,7 +68,7 @@ export function Visual() {
     <div className="fv fv-keyboard" aria-hidden="true">
       <div className="fv-keys-app">
         <aside className="fv-keys-side">
-          <p className="fv-keys-new">New thread</p>
+          <p className="fv-keys-new">New chat</p>
           <p className="is-on is-gone">
             <i />
             <span>{ARCHIVED}</span>

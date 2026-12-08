@@ -60,7 +60,7 @@ export function Visual() {
             <circle cx="12" cy="12" r="8.5" />
             <path d="M12 8.5v7M8.5 12h7" />
           </svg>
-          New thread
+          New chat
         </p>
         {ROWS.map((section) => (
           <div key={section.group} className="fv-notices-group">

@@ -125,6 +125,7 @@ export function registerWorktrees(
               const page = await api.sdk.threads.list({
                 archived,
                 includeHidden: true,
+                experimental_workspaceLeaseOnly: !archived,
                 limit: 200,
                 offset,
                 signal: lifetime.signal,

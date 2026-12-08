@@ -665,7 +665,7 @@ describe("CommandPalette", () => {
       expect(commandList().querySelectorAll("kbd").length).toBe(
         compact ? 0 : 3,
       );
-      expect(optionTitles().some((t) => t?.includes("New thread"))).toBe(true);
+      expect(optionTitles().some((t) => t?.includes("New chat"))).toBe(true);
       typeQuery("linear");
       const row = screen.getByRole("option");
       expect(row.textContent).toContain("Linear: open issue");
@@ -678,7 +678,7 @@ describe("CommandPalette", () => {
     const event = await openCommandsAndWait();
     expect(event.defaultPrevented).toBe(true);
     const titles = optionTitles();
-    expect(titles?.[0]).toContain("New thread");
+    expect(titles?.[0]).toContain("New chat");
     expect(titles).toEqual(
       expect.arrayContaining([
         expect.stringContaining("Search threads"),
@@ -765,7 +765,7 @@ describe("CommandPalette", () => {
 
     const threadRows = within(bucketGroup("Threads")).getAllByRole("option");
     expect(threadRows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining("New thread"),
+      expect.stringContaining("New chat"),
       expect.stringContaining("Search threads"),
       expect.stringContaining("Next thread"),
     ]);
@@ -872,7 +872,7 @@ describe("CommandPalette", () => {
     const commandsAfterExit = optionTitles();
     expect(commandsAfterExit).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("New thread"),
+        expect.stringContaining("New chat"),
         expect.stringContaining("General settings"),
       ]),
     );
@@ -923,7 +923,7 @@ describe("CommandPalette", () => {
         message.parentElement?.querySelector('[data-icon="MessageSquare"]'),
       ).not.toBeNull();
       const palette = screen.getByTestId("command-palette");
-      expect(within(palette).queryByText("New thread")).toBeNull();
+      expect(within(palette).queryByText("New chat")).toBeNull();
       expect(screen.queryByRole("option")).toBeNull();
       const results = screen.getByRole("listbox", { name: "Threads" });
       expect(within(results).queryAllByRole("group")).toHaveLength(0);
@@ -1872,9 +1872,9 @@ describe("CommandPalette", () => {
   it("finds commands when the query starts with a space", async () => {
     renderPalette();
     expect((await openCommandsAndWait()).defaultPrevented).toBe(true);
-    typeQuery("> new thread");
+    typeQuery("> new chat");
     await waitFor(() => expect(optionTitles()).toHaveLength(1));
-    expect(selectedOption()?.textContent).toContain("New thread");
+    expect(selectedOption()?.textContent).toContain("New chat");
   });
 
   it("wraps at both ends of the list", async () => {
@@ -1884,7 +1884,7 @@ describe("CommandPalette", () => {
     pressKey("ArrowUp");
     expect(selectedOption()?.textContent).toBe(lastTitle);
     pressKey("ArrowDown");
-    expect(selectedOption()?.textContent).toContain("New thread");
+    expect(selectedOption()?.textContent).toContain("New chat");
   });
 
   it.each(["Enter", "ArrowDown", "ArrowUp", "Home", "End"])(

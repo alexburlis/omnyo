@@ -2,80 +2,87 @@ import { Button } from "@omnyo/shared-ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
-import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
-import { projectMonogramHue } from "./useProjectIcon";
 import {
-  INBOX_SIDEBAR_SCOPE,
-  useSetSidebarScope,
-  useSidebarScopedProject,
-} from "./sidebarScope";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
+import {
+  ProjectActionsMenu,
+  ProjectActionsMenuItems,
+} from "@/components/project/ProjectActionsMenu";
+import { useAppCommandRunner } from "@/components/commands/AppCommandProvider";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar";
+import { ProjectIcon } from "./ProjectFace";
+import { useScopedProjectMenuProps } from "./ScopedProject";
+import { useSidebarScopedProject } from "./sidebarScope";
 
-export function sidebarProjectColor(projectId: string) {
-  return `oklch(0.62 0.12 ${projectMonogramHue(projectId)})`;
-}
+const HEADER_ICON_BUTTON_CLASS = "size-6 shrink-0 rounded-md";
 
+/** Names the open project at the top of its thread list. */
 export function SidebarScopeHeader() {
-  const project = useSidebarScopedProject();
-  const setScope = useSetSidebarScope();
+  const scopedMenuProps = useScopedProjectMenuProps(useSidebarScopedProject());
+  const commandRunner = useAppCommandRunner();
+  const closeOnMobile = useCloseMobileSidebar();
 
-  if (!project) return null;
-  const color = sidebarProjectColor(project.id);
+  if (scopedMenuProps === null) return null;
+
+  const { project } = scopedMenuProps;
+
+  const startNewChat = () => {
+    closeOnMobile();
+    commandRunner.dispatch("thread.new", null);
+  };
+
+  const menuProps = { ...scopedMenuProps, onNewChat: startNewChat };
 
   return (
     <div
       data-sidebar-project-scope={project.id}
-      className="shrink-0 border-t-2 px-2 pt-1 pb-1.5"
-      style={{ borderTopColor: color }}
+      className="flex h-9 shrink-0 items-center gap-0.5 pr-2 pl-3.5"
     >
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 max-w-full gap-1.5 rounded-md px-2 text-xs"
-            onClick={() => setScope(INBOX_SIDEBAR_SCOPE)}
-            aria-label={`Clear project scope: ${project.name}`}
+          <h2
+            data-testid="sidebar-project-title"
+            title={project.name}
+            className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-sidebar-foreground select-none"
           >
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: color }}
-            />
+            <ProjectIcon projectId={project.id} className="size-5 rounded-md" />
             <span className="truncate">{project.name}</span>
-            <Icon name="X" className="size-3 shrink-0" aria-hidden="true" />
-          </Button>
+          </h2>
         </ContextMenuTrigger>
         <ContextMenuContent
           size="default"
-          aria-label={truncateMenuLabel(`${project.name} scope options`)}
+          aria-label={truncateMenuLabel(`${project.name} options`)}
         >
-          <ProjectActionsMenuItems
-            project={project}
-            surface="context"
-            isScoped
-            onClearScope={() => setScope(INBOX_SIDEBAR_SCOPE)}
-            showManagementActions={false}
-            extraActions={() => (
-              <ContextMenuItem
-                onSelect={() => {
-                  void copyToClipboardWithToast(project.name, {
-                    successMessage: "Copied project name",
-                  });
-                }}
-              >
-                <Icon name="Copy" aria-hidden="true" />
-                Copy project name
-              </ContextMenuItem>
-            )}
-          />
+          <ProjectActionsMenuItems {...menuProps} surface="context" />
         </ContextMenuContent>
       </ContextMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className={cn(HEADER_ICON_BUTTON_CLASS, "text-muted-foreground")}
+            aria-label={`New chat in ${project.name}`}
+            onClick={startNewChat}
+          >
+            <Icon name="Plus" className="size-4" aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{`New chat in ${project.name}`}</TooltipContent>
+      </Tooltip>
+      <ProjectActionsMenu
+        {...menuProps}
+        triggerClassName={HEADER_ICON_BUTTON_CLASS}
+      />
     </div>
   );
 }

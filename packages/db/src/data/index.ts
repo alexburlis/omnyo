@@ -356,6 +356,13 @@ export {
 
 export type { EnvironmentRow } from "./environments.js";
 
+export { recordPluginThreadWorkspaceRelease } from "./plugin-thread-workspace-releases.js";
+
+export type {
+  RecordPluginThreadWorkspaceReleaseArgs,
+  RecordPluginThreadWorkspaceReleaseOutcome,
+} from "./plugin-thread-workspace-releases.js";
+
 export {
   upsertHost,
   getHost,
@@ -411,6 +418,7 @@ export {
   getStoredProviderSession,
   getLastStoredTurnRequestEvent,
   hasStoredTurnRequestEventSince,
+  getSingleThreadSpawnRequest,
   getStoredTurnRequestEventForTurn,
   getThreadConversationSequences,
   getLatestRequestTokenUsageRow,

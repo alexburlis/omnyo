@@ -88,10 +88,10 @@ verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
 
-Agents can use `report_chat_outcome` to send a CTO-glanceable outcome phrase
+In **Same chat** mode, agents can use `report_chat_outcome` before their reply text to send a CTO-glanceable outcome phrase
 and brief verification reason (aim <= 80 characters each, without SHAs, paths,
 URLs, commands, HTTP codes, or logs), or a blocker and next step, outside the
-visible reply. Reports apply only to the input and successful turn they came
+visible reply. In **Fixed Codex** mode, `report_chat_outcome` is omitted so the agent does not run end-of-turn bookkeeping tools; the post-turn prediction evaluates archive readiness (and, when Glance is enabled, populates the Glance card) in the same call. Reports apply only to the input and successful turn they came
 from. A reported blocker overrides a positive prediction. Older replies with
 explicit `Not ready:` reports can still keep a chat open.
 

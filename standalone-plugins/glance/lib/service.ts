@@ -2,12 +2,16 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   cardSchema,
+  cardSources,
   proofLinkSchema,
   realtimeChannel,
   type Card,
   type CardDiff,
   type CardIndexEntry,
+  type CardInput,
+  type CardSourceKind,
   type CardView,
+  type PredictedCardInput,
 } from "../contract.ts";
 import { compareCards } from "./diff.ts";
 import { linkProof, listEvents } from "./proof.ts";
@@ -17,7 +21,7 @@ const storedCardSchema = z.object({
   revision: z.number(),
   card_json: z.string(),
   updated_at: z.number(),
-  source: z.enum(["tool", "cli"]),
+  source: z.enum(cardSources),
   stale_since: z.number().nullable(),
 });
 
@@ -192,7 +196,7 @@ export class GlanceService {
     })();
   }
 
-  async save(threadId: string, card: Card, source: "tool" | "cli", signal?: AbortSignal) {
+  async save(threadId: string, card: Card, source: CardSourceKind, signal?: AbortSignal) {
     if (this.deleted.has(threadId)) throw new Error("This chat was deleted");
     signal?.throwIfAborted();
     const previews = new Map<string, Set<string>>();
@@ -264,6 +268,54 @@ export class GlanceService {
         eventSeq: proof.eventSeq,
       })),
     };
+  }
+
+  async applyPrediction(
+    input: { threadId: string; sourceSeq: number; card: PredictedCardInput },
+    signal?: AbortSignal,
+  ): Promise<{ applied: boolean }> {
+    if (this.deleted.has(input.threadId)) return { applied: false };
+    signal?.throwIfAborted();
+
+    const [latestTurn] = await listEvents(this.api, {
+      threadId: input.threadId,
+      types: ["turn/started"],
+      order: "desc",
+      limit: "1",
+      signal,
+    });
+
+    if (this.deleted.has(input.threadId)) return { applied: false };
+
+    if (latestTurn !== undefined && latestTurn.seq > input.sourceSeq) return { applied: false };
+
+    const existing = this.current(input.threadId);
+
+    if (
+      existing !== null &&
+      existing.source !== "prediction" &&
+      existing.stale_since === null &&
+      (latestTurn === undefined || existing.updated_at >= latestTurn.createdAt)
+    )
+      return { applied: false };
+
+    const { status, phase, goal, headline, sidebarSummary, blocker, next } = input.card;
+
+    const cardInput: CardInput = { status, phase, headline };
+
+    if (goal) cardInput.goal = goal;
+
+    if (status === "done" && sidebarSummary) cardInput.sidebarSummary = sidebarSummary;
+
+    if (status === "blocked") cardInput.blocker = blocker ?? headline;
+
+    if (status !== "done" && next) cardInput.next = next;
+
+    const card = cardSchema.parse(cardInput);
+
+    await this.save(input.threadId, card, "prediction", signal);
+
+    return { applied: true };
   }
 
   private async latestCursor(threadId: string): Promise<number> {

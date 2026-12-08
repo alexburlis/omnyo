@@ -2019,7 +2019,7 @@ describe("plugin thread panel actions", () => {
   }: PluginNewThreadPanelProps) {
     return (
       <div>
-        new thread panel for {String(projectId)} / {JSON.stringify(params)}
+        new chat panel for {String(projectId)} / {JSON.stringify(params)}
       </div>
     );
   }
@@ -2215,7 +2215,7 @@ describe("plugin thread panel actions", () => {
     expect(screen.queryByText("Issue")).toBeNull();
   });
 
-  it("offers only opted-in New thread actions on the root panel", () => {
+  it("offers only opted-in New chat actions on the root panel", () => {
     setPluginSlotRegistrations(
       "demo",
       registrationSet({
@@ -2273,7 +2273,7 @@ describe("plugin thread panel actions", () => {
     expect(screen.queryByText("Thread issue")).toBeNull();
     fireEvent.click(screen.getByText("Set up thread"));
     expect(
-      screen.getByText('new thread panel for proj_1 / {"source":"root"}'),
+      screen.getByText('new chat panel for proj_1 / {"source":"root"}'),
     ).toBeDefined();
     root.unmount();
 

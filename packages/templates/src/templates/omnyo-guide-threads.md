@@ -290,7 +290,7 @@ Spawning:
   Worktree, and Personal workspace.
 
 Handoff:
-  In the follow-up model picker, Handoff to new thread starts a new-thread
+  In the follow-up model picker, Handoff to new chat starts a new chat
   draft with a reference to the source thread and closes the picker. Choosing
   another provider's model, reasoning cell or favorite starts the same handoff
   on that choice. While handoff is active, every choice, including one from

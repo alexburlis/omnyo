@@ -3318,7 +3318,7 @@ describe("SplitThreadArea", () => {
     expect(screen.queryAllByTestId(/^pane-/)).toHaveLength(1);
   });
 
-  it("closes the only thread into the new-thread page", async () => {
+  it("closes the only thread into the New chat page", async () => {
     const store = renderSplitArea({
       path: threadPath("thr-a"),
       routeAwareContent: true,
@@ -3336,7 +3336,7 @@ describe("SplitThreadArea", () => {
     expect(screen.queryByTestId("close-thr-a")).toBeNull();
   });
 
-  it("closes the only plugin page into the new-thread page", async () => {
+  it("closes the only plugin page into the New chat page", async () => {
     registerDocsPanel();
 
     const store = renderSplitArea({

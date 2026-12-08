@@ -259,7 +259,7 @@ export function SidebarOverflowItem({
             }}
           >
             <Icon name="MessageSquarePlus" aria-hidden="true" />
-            New thread
+            New chat
           </Button>
         ) : null
       ) : (

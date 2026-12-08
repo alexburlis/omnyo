@@ -157,9 +157,9 @@ export default definePluginApp((app) => {
 ### A nav panel page for one project
 
 A `navPanel` page whose sub-path starts with a project ID
-(`/plugins/<pluginId>/<path>/<projectId>/...`) belongs to that project. The
-rail marks the project's tile as the current location, a rail scoped to
-another project moves to it, and `activeProjectId` in a replaced thread list
+(`/plugins/<pluginId>/<path>/<projectId>/...`) belongs to that project.
+While another project is open, opening the page opens its project in the
+rail and sidebar instead, and `activeProjectId` in a replaced thread list
 names it. Pass the project ID raw, exactly as the sidebar lists it, as the
 first segment of `toPluginPanel(path, { subPath })`, which encodes each
 segment itself. Canvas uses `<projectId>/<kind>/<id>`.
@@ -183,9 +183,9 @@ the drawer's sidebar footer (`sidebar`). Older hosts omit the prop and mount car
 the rail, so treat a missing value as `rail`. Tooltips in the footer should
 open upward.
 
-### A row under New thread
+### A row under New chat
 
-`app.slots.experimental_sidebarEntry` adds one labeled row under "New thread"
+`app.slots.experimental_sidebarEntry` adds one labeled row under "New chat"
 that opens one of the plugin's own pages, which then gets no rail icon. The
 host draws the label, icon, selection and a dot; `useStatus` only reports
 state (`dot`, `tooltip`, `state`) and returns `null` while loading. Keep the
@@ -363,7 +363,7 @@ title and icon for a picker. Keys are `omnyo--core/<id>` and `<pluginId>/<id>`.
 address bar of every built-in Browser tab. The component receives the tab's
 owner as `threadId`, current `tabId`, top-level `url`, and `isCompactViewport`
 state. `threadId` is a thread id only in a thread's side panel; on the New
-thread screen and plugin pages it is an opaque panel key. Pass it with `tabId`
+chat screen and plugin pages it is an opaque panel key. Pass it with `tabId`
 to `sdk.experimental_desktopBrowsers` calls; do not treat it as a thread.
 Use these host-provided values to scope actions to the visible tab; do not infer
 the active Browser from global state.

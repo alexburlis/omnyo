@@ -124,7 +124,7 @@ describe("MessageTouchActions", () => {
       "Select text",
       "Copy link",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
       "Reply in side chat",
     ]);
 

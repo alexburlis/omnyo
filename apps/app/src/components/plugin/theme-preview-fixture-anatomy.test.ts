@@ -189,7 +189,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         "{promptBox}",
       ],
       because:
-        "The New thread projection opens on Home's stage: a display greeting, one raised composer card, the project shelf below it and the status cards, placed at 40% of the page height.",
+        "The New chat projection opens on Home's stage: a display greeting, one raised composer card, the project shelf below it and the status cards, placed at 40% of the page height.",
     },
     {
       file: "apps/app/src/views/home-orientation/home-stage.ts",
@@ -245,7 +245,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     {
       file: "apps/app/src/views/RootComposeSecondaryContent.tsx",
       mustContain: ['ROOT_COMPOSE_MAX_WIDTH_CLASS = "max-w-[760px]"'],
-      because: "The New thread projection keeps Omnyo's home column width.",
+      because: "The New chat projection keeps Omnyo's home column width.",
     },
     {
       file: "apps/app/src/components/promptbox/NewThreadPromptBox.tsx",
@@ -255,7 +255,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         '"[&_[data-promptbox-editor-scroll]]:text-lead"',
       ],
       because:
-        "The empty composer uses the current new-thread prompt language, and Home's stage input is set at lead size above a 56px minimum.",
+        "The empty composer uses the current new chat prompt language, and Home's stage input is set at lead size above a 56px minimum.",
     },
   ],
   split: [

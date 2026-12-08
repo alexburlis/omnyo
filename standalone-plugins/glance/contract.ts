@@ -186,12 +186,30 @@ export const proofLinkSchema = z.object({
 
 export type ProofLink = z.infer<typeof proofLinkSchema>;
 
+export const cardSources = ["tool", "cli", "prediction"] as const;
+
+export type CardSourceKind = (typeof cardSources)[number];
+
+export const predictedCardInputSchema = z
+  .object({
+    status: z.enum(cardStatuses),
+    phase: z.enum(cardPhases),
+    goal: line(120).nullable().optional(),
+    headline: line(160),
+    sidebarSummary: line(64).nullable().optional(),
+    blocker: line(300).nullable().optional(),
+    next: line(200).nullable().optional(),
+  })
+  .strict();
+
+export type PredictedCardInput = z.infer<typeof predictedCardInputSchema>;
+
 export const cardViewSchema = z.object({
   threadId: z.string(),
   card: cardSchema,
   revision: z.number().int().positive(),
   updatedAt: z.number(),
-  source: z.enum(["tool", "cli"]),
+  source: z.enum(cardSources),
   staleSince: z.number().nullable(),
   proofs: z.array(proofLinkSchema),
 });
@@ -401,6 +419,20 @@ export const rpcContract = defineRpcContract({
 });
 
 export type GlanceRpcContract = typeof rpcContract;
+
+export const automationRpcContract = defineRpcContract({
+  "card.applyPrediction": {
+    input: threadInput.extend({
+      sourceSeq: z.number().int().positive(),
+      card: predictedCardInputSchema,
+    }),
+    output: z.object({ applied: z.boolean() }),
+  },
+  "card.setAutoMode": {
+    input: z.object({ enabled: z.boolean() }).strict(),
+    output: z.object({ automatic: z.boolean() }),
+  },
+});
 
 export const realtimeChannel = "glance-changed";
 

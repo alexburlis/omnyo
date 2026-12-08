@@ -257,8 +257,8 @@ describe("Theme Preview", () => {
 
         expect(tabs.map((tab) => tab.textContent)).toEqual(
           panelWidth < 808
-            ? ["Thread", "New thread", "Settings"]
-            : ["Thread", "New thread", "Split", "Settings"],
+            ? ["Thread", "New chat", "Settings"]
+            : ["Thread", "New chat", "Split", "Settings"],
         );
         const threadTab = screen.getByRole("tab", { name: "Thread" });
         expect(threadTab.className).toContain("focus-visible:outline-none");

@@ -309,3 +309,124 @@ describe("assessment ask and recap compatibility", () => {
     ).toThrow("invalid prediction");
   });
 });
+
+describe("optional Glance card prediction", () => {
+  const assessment = {
+    ready: true,
+    reason: "Checks passed.",
+    waitingOn: null,
+    ask: null,
+    recap: "The timeline fix is verified.",
+  };
+
+  it("keeps the existing schema and prompt unchanged when includeGlance is false", () => {
+    const prompt = composerPredictionPrompt();
+
+    expect(prompt).not.toContain("status card in `glance`");
+    expect(promptSchema(prompt).required).not.toContain("glance");
+    expect(
+      predictionResult(
+        JSON.stringify({
+          suggestion: "Ship it.",
+          noSuggestionReason: null,
+          archiveReadiness: assessment,
+        }),
+        [],
+      ),
+    ).not.toHaveProperty("glance");
+  });
+
+  it("adds glance instructions, schema, and invariant normalization when includeGlance is true", () => {
+    const prompt = composerPredictionPrompt([], false, true);
+    const schema = promptSchema(prompt);
+
+    expect(prompt).toContain("status card in `glance`");
+    expect(schema.required).toContain("glance");
+    expect(schema.properties.glance).toMatchObject({
+      anyOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "status",
+            "phase",
+            "goal",
+            "headline",
+            "sidebarSummary",
+            "blocker",
+            "next",
+          ],
+        },
+        { type: "null" },
+      ],
+    });
+
+    expect(
+      predictionResult(
+        JSON.stringify({
+          suggestion: null,
+          noSuggestionReason: "Work is complete.",
+          archiveReadiness: assessment,
+          glance: {
+            status: "done",
+            phase: "done",
+            goal: "Fix\nthe timeline",
+            headline: "Timeline fix is live\nand verified",
+            sidebarSummary: "Timeline fixed",
+            blocker: "Should be cleared",
+            next: "Should also be cleared",
+          },
+        }),
+        [],
+        false,
+        true,
+      ).glance,
+    ).toEqual({
+      status: "done",
+      phase: "done",
+      goal: "Fix the timeline",
+      headline: "Timeline fix is live and verified",
+      sidebarSummary: "Timeline fixed",
+      blocker: null,
+      next: null,
+    });
+
+    expect(
+      predictionResult(
+        JSON.stringify({
+          suggestion: "Share token",
+          noSuggestionReason: null,
+          archiveReadiness: { ...assessment, ready: false },
+          glance: {
+            status: "blocked",
+            phase: "ship",
+            goal: "",
+            headline: "Waiting on Apple approval",
+            sidebarSummary: "Should be cleared",
+            blocker: "",
+            next: "Owner submits the build",
+          },
+        }),
+        [],
+        false,
+        true,
+      ).glance,
+    ).toEqual({
+      status: "blocked",
+      phase: "ship",
+      goal: null,
+      headline: "Waiting on Apple approval",
+      sidebarSummary: null,
+      blocker: "Waiting on Apple approval",
+      next: "Owner submits the build",
+    });
+
+    expect(
+      composerPredictionResultSchema.parse({
+        text: null,
+        promptVersion: "older-v1",
+        archiveReadiness: null,
+      }),
+    ).not.toHaveProperty("glance");
+  });
+});

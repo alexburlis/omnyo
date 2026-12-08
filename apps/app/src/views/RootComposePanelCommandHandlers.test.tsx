@@ -78,7 +78,7 @@ afterEach(() => {
 });
 
 describe("RootComposePanelCommandHandlers", () => {
-  it("routes panel shortcuts and desktop close requests only to the focused New Thread pane", async () => {
+  it("routes panel shortcuts and desktop close requests only to the focused New chat pane", async () => {
     const firstToggle = vi.fn();
     const firstClose = vi.fn(() => true);
     const secondToggle = vi.fn();

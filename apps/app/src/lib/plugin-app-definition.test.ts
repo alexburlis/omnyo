@@ -633,7 +633,7 @@ describe("collectPluginAppRegistrations", () => {
       });
       app.slots.experimental_newThreadPanelAction({
         id: "new-thread-panel",
-        title: "New thread panel",
+        title: "New chat panel",
         component: Component,
         layout: "padded",
         run,

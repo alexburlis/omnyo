@@ -1809,9 +1809,9 @@ export function ThreadDetailPromptArea({
       onSubmit: handleBottomComposerSubmit,
       ...(isHandoffSelection
         ? {
-            submitLabel: "New thread",
+            submitLabel: "New chat",
             submitIcon: "MessageSquarePlus",
-            submitTitle: "Create new thread (Enter)",
+            submitTitle: "Create new chat (Enter)",
           }
         : {}),
       compactPromptPlaceholder,

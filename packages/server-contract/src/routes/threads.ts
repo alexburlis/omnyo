@@ -544,7 +544,29 @@ export const threadsRoutes = {
   ),
   output: getRoute(
     "/threads/:id/output",
-    jsonResponse<{ output: string | null }>(),
+    optionalQueryRequest(
+      z.object({ includeTurnRequestSequence: z.literal("1").optional() }),
+    ),
+    jsonResponse<{
+      output: string | null;
+      turnRequestSequence?: number | null;
+    }>(),
+  ),
+  releaseWorkspace: postRoute(
+    "/threads/:id/release-workspace",
+    jsonRequest(
+      z
+        .object({
+          environmentId: z.string().min(1),
+          turnRequestSequence: z
+            .number()
+            .int()
+            .positive()
+            .max(Number.MAX_SAFE_INTEGER),
+        })
+        .strict(),
+    ),
+    jsonResponse<"released" | "already-released" | "busy" | "stale">(),
   ),
   commandProofs: postRoute(
     "/threads/:id/command-proofs",

@@ -50,6 +50,7 @@ function setup(
     pending?: boolean;
     stall?: boolean;
     routing?: boolean;
+    glance?: Record<string, unknown> | null;
   } = {},
 ) {
   const work = experimental_threadIndicatorCases.find(
@@ -134,6 +135,7 @@ function setup(
         suggestion: outcome.text,
         noSuggestionReason: null,
         archiveReadiness: outcome.archiveReadiness,
+        ...(options.glance === undefined ? {} : { glance: options.glance }),
       });
     },
   );
@@ -155,8 +157,8 @@ function setup(
     resolve,
     harness,
     isProviderEnabled,
-    request: (force = false) =>
-      harness.callRpc(predict, { ...input, force }, caller),
+    request: (force = false, extra: { includeGlance?: boolean } = {}) =>
+      harness.callRpc(predict, { ...input, force, ...extra }, caller),
     stop: () => harness.callRpc(cancel, { threadId, requestId }, caller),
   };
 }
@@ -260,4 +262,37 @@ describe("Composer prediction RPC", () => {
       expect(test.calls[0]?.[2].aborted).toBe(true);
     },
   );
+
+  it("requests and returns a normalized Glance card when includeGlance is true", async () => {
+    const test = setup({
+      glance: {
+        status: "working",
+        phase: "test",
+        goal: "Ship\nthe fix",
+        headline: "Checks are running",
+        sidebarSummary: "Ignored while working",
+        blocker: "Ignored unless blocked",
+        next: "Agent reads results",
+      },
+    });
+
+    await expect(
+      test.request(false, { includeGlance: true }),
+    ).resolves.toMatchObject({
+      ...outcome,
+      glance: {
+        status: "working",
+        phase: "test",
+        goal: "Ship the fix",
+        headline: "Checks are running",
+        sidebarSummary: null,
+        blocker: null,
+        next: "Agent reads results",
+      },
+    });
+    expect(test.calls[0]?.[1]).toMatchObject({
+      properties: { glance: expect.any(Object) },
+      required: expect.arrayContaining(["glance"]),
+    });
+  });
 });

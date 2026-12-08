@@ -2,9 +2,17 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createThread } from "@omnyo/db";
+import {
+  createThread,
+  deleteQueuedThreadMessage,
+  environmentHasLiveThreads,
+  updateThread,
+} from "@omnyo/db";
+import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
 import {
   encodeClientTurnRequestIdNumber,
+  threadScope,
+  turnScope,
   type JsonObject,
 } from "@omnyo/domain";
 import {
@@ -20,6 +28,8 @@ import {
   seedEnvironment,
   seedHostSession,
   seedProjectWithSource,
+  seedQueuedMessage,
+  seedStoredEvent,
   seedThread,
   seedThreadIdentity,
   seedThreadRuntimeState,
@@ -142,6 +152,255 @@ async function withIssueLauncher(
 }
 
 describe("thread plugin metadata in agent configuration", () => {
+  it("releases only a consumed turn's owned workspace and retains its history across a retry", async () => {
+    await withIssueLauncher(async ({ server }) => {
+      const { host } = seedHostSession(server.deps, {
+        id: "judge-release-host",
+      });
+
+      const path = "/example/judge-release";
+
+      const { project } = seedProjectWithSource(server.deps, {
+        hostId: host.id,
+        path,
+      });
+
+      const environment = seedEnvironment(server.deps, {
+        hostId: host.id,
+        projectId: project.id,
+        path,
+      });
+
+      const thread = seedThread(server.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        visibility: "hidden",
+        originPluginId: "issue-launcher",
+      });
+
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+      const sdk = server.pluginService.getApi("issue-launcher")!.sdk;
+
+      const args = {
+        threadId: thread.id,
+        environmentId: environment.id,
+        turnRequestSequence: 10,
+      };
+
+      const outputArgs = {
+        threadId: thread.id,
+        experimental_includeTurnRequestSequence: true,
+      };
+
+      const verdict = "MET";
+      const scope = turnScope("judge-turn");
+      const providerThreadId = "provider-judge";
+      const requestId = encodeClientTurnRequestIdNumber({ value: 9 });
+
+      const seed = (
+        event: Omit<Parameters<typeof seedStoredEvent>[1], "threadId">,
+      ) =>
+        seedStoredEvent(server.deps, {
+          ...event,
+          environmentId: environment.id,
+          providerThreadId,
+          threadId: thread.id,
+        });
+
+      seedThreadRuntimeState(server.deps, {
+        sequenceStart: 9,
+        initialSpawn: true,
+        environmentId: environment.id,
+        threadId: thread.id,
+        providerThreadId,
+      });
+      seed({ type: "turn/started", sequence: 11, scope, data: {} });
+      seed({
+        type: "turn/input/accepted",
+        sequence: 12,
+        scope,
+        data: { clientRequestId: requestId },
+      });
+      seed({
+        type: "item/completed",
+        sequence: 13,
+        scope,
+        itemKind: "agentMessage",
+        itemId: "verdict",
+        data: { item: { id: "verdict", type: "agentMessage", text: verdict } },
+      });
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: verdict,
+        turnRequestSequence: null,
+      });
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "stale",
+      );
+      seed({
+        type: "turn/completed",
+        sequence: 14,
+        scope,
+        data: { status: "completed" },
+      });
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: verdict,
+        turnRequestSequence: 10,
+      });
+
+      const moved = seedEnvironment(server.deps, {
+        hostId: host.id,
+        projectId: project.id,
+        path: path + "-moved",
+      });
+
+      updateThread(server.db, server.hub, thread.id, {
+        environmentId: moved.id,
+      });
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: verdict,
+        turnRequestSequence: null,
+      });
+      expect(
+        await sdk.threads.experimental_releaseWorkspace({
+          ...args,
+          environmentId: moved.id,
+        }),
+      ).toBe("stale");
+      expect(environmentHasLiveThreads(server.deps.db, moved.id)).toBe(true);
+      updateThread(server.db, server.hub, thread.id, {
+        environmentId: environment.id,
+      });
+      expect(
+        await sdk.threads.experimental_releaseWorkspace({
+          ...args,
+          environmentId: "other",
+        }),
+      ).toBe("stale");
+
+      const spoof = await fetch(
+        server.baseUrl + "/api/v1/threads/" + thread.id + "/release-workspace",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [LOCAL_AUTH_TOKEN_HEADER]: server.localAuthToken,
+            "x-omnyo-caller-plugin": "issue-launcher",
+          },
+          body: JSON.stringify({
+            environmentId: environment.id,
+            turnRequestSequence: 10,
+          }),
+        },
+      );
+
+      expect(spoof.status).toBe(403);
+      expect(environmentHasLiveThreads(server.deps.db, environment.id)).toBe(
+        true,
+      );
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "released",
+      );
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "already-released",
+      );
+      expect(environmentHasLiveThreads(server.deps.db, environment.id)).toBe(
+        false,
+      );
+      expect(await sdk.threads.output({ threadId: thread.id })).toEqual({
+        output: verdict,
+      });
+      expect(
+        (await sdk.threads.get({ threadId: thread.id })).environmentId,
+      ).toBe(environment.id);
+
+      const queued = seedQueuedMessage(server.deps, {
+        threadId: thread.id,
+        content: textInput("review again"),
+      });
+
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "busy",
+      );
+      expect(environmentHasLiveThreads(server.deps.db, environment.id)).toBe(
+        true,
+      );
+      seed({
+        type: "client/turn/requested",
+        sequence: 20,
+        scope: threadScope(),
+        data: { requestId: encodeClientTurnRequestIdNumber({ value: 20 }) },
+      });
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: verdict,
+        turnRequestSequence: null,
+      });
+      expect(await sdk.threads.experimental_releaseWorkspace(args)).toBe(
+        "stale",
+      );
+      deleteQueuedThreadMessage(server.db, server.hub, queued.id);
+      const reusedScope = turnScope("reused-judge");
+      const secondRequest = encodeClientTurnRequestIdNumber({ value: 20 });
+      seed({
+        type: "turn/started",
+        sequence: 21,
+        scope: reusedScope,
+        data: {},
+      });
+      seed({
+        type: "turn/input/accepted",
+        sequence: 22,
+        scope: reusedScope,
+        data: { clientRequestId: secondRequest },
+      });
+      seed({
+        type: "item/completed",
+        sequence: 23,
+        scope: reusedScope,
+        itemKind: "agentMessage",
+        itemId: "second-verdict",
+        data: {
+          item: {
+            id: "second-verdict",
+            type: "agentMessage",
+            text: "unrelated MET",
+          },
+        },
+      });
+      seed({
+        type: "turn/completed",
+        sequence: 24,
+        scope: reusedScope,
+        data: { status: "completed" },
+      });
+      expect(await sdk.threads.output(outputArgs)).toEqual({
+        output: "unrelated MET",
+        turnRequestSequence: null,
+      });
+      expect(
+        await sdk.threads.experimental_releaseWorkspace({
+          ...args,
+          turnRequestSequence: 20,
+        }),
+      ).toBe("stale");
+      expect(environmentHasLiveThreads(server.deps.db, environment.id)).toBe(
+        true,
+      );
+
+      const other = seedThread(server.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        originPluginId: "other-plugin",
+        visibility: "hidden",
+      });
+
+      await expect(
+        sdk.threads.experimental_releaseWorkspace({
+          ...args,
+          threadId: other.id,
+        }),
+      ).rejects.toThrow();
+    });
+  });
   it("configures the first thread.start from the creation seed without serializing it", async () => {
     await withIssueLauncher(async ({ server, readObservations }) => {
       const { host } = seedHostSession(server.deps, {

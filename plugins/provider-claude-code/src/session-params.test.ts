@@ -112,6 +112,48 @@ describe("buildClaudeSessionParams", () => {
     expect(params.baseInstructions).toContain("Session instructions");
   });
 
+  it("preserves dynamic tool presentation metadata when present and omits it when absent", () => {
+    const presentation = {
+      label: { pending: "Recording outcome", completed: "Recorded outcome" },
+      icon: { glyph: "Toolbox" },
+      suppress: true,
+    };
+
+    const params = buildClaudeSessionParams({
+      threadId: "thread-1",
+      cwd: "/tmp/worktree",
+      instructionMode: "append",
+      dynamicTools: [
+        {
+          name: "report_chat_outcome",
+          description: "Record chat outcome",
+          inputSchema: { type: "object" },
+          presentation,
+        },
+        {
+          name: "plain_tool",
+          description: "Plain tool",
+          inputSchema: { type: "object" },
+        },
+      ],
+      options: FULL_POLICY,
+    });
+
+    expect(params.dynamicTools).toEqual([
+      {
+        name: "report_chat_outcome",
+        description: "Record chat outcome",
+        inputSchema: { type: "object" },
+        presentation,
+      },
+      {
+        name: "plain_tool",
+        description: "Plain tool",
+        inputSchema: { type: "object" },
+      },
+    ]);
+  });
+
   it("falls back to provider defaults when the providerOptions bag is absent", () => {
     const params = buildClaudeSessionParams({
       threadId: "thread-1",
