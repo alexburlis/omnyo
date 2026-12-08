@@ -497,7 +497,16 @@ export function createMac3D({
     run();
   };
 
-  const styled = new MutationObserver(run);
+  const styled = new MutationObserver(() => {
+    const pose = Number.parseFloat(host.style.getPropertyValue("--mac"));
+
+    if (!Number.isFinite(pose) || pose === progress) return;
+
+    if (disposed || !seen || document.hidden) return;
+
+    cancelAnimationFrame(raf);
+    tick();
+  });
 
   const themed = new MutationObserver(() => {
     const next = root.classList.contains("dark");

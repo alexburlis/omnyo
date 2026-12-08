@@ -226,7 +226,7 @@ function Product({ hero }: { hero: ReactNode }) {
       section,
       pin,
       count: STEPS.length,
-      onBeat: (index) => startTransition(() => setActive(index)),
+      onBeat: setActive,
     });
 
     stepperRef.current = stepper;
@@ -302,6 +302,12 @@ function Product({ hero }: { hero: ReactNode }) {
                       <span className="kinetic-sr">Problem: </span>
                       <span className="kinetic-problem-strike">
                         {entry.problem}
+                        <span
+                          className="kinetic-problem-ink"
+                          aria-hidden="true"
+                        >
+                          {entry.problem}
+                        </span>
                       </span>
                     </span>
                   </p>
@@ -334,7 +340,9 @@ function Product({ hero }: { hero: ReactNode }) {
                 >
                   <span className="kinetic-rail-dot" aria-hidden="true" />
                   <span className="kinetic-rail-time">{step(index)}</span>
-                  <span className="kinetic-rail-label">{entry.label}</span>
+                  <span className="kinetic-rail-label" data-label={entry.label}>
+                    {entry.label}
+                  </span>
                 </button>
               </li>
             ))}

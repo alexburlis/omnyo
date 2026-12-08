@@ -81,7 +81,13 @@ const AGENT_NAMES: Record<Agent, string> = {
 
 const at = (seconds: number) => ({ "--d": `${seconds}s` }) as CSSProperties;
 
-function I({ icon, size = 16 }: { icon: IconSvgElement; size?: number }) {
+const I = memo(function I({
+  icon,
+  size = 16,
+}: {
+  icon: IconSvgElement;
+  size?: number;
+}) {
   return (
     <HugeiconsIcon
       icon={icon}
@@ -91,7 +97,7 @@ function I({ icon, size = 16 }: { icon: IconSvgElement; size?: number }) {
       aria-hidden
     />
   );
-}
+});
 
 function AgentMark({ agent }: { agent: Agent }) {
   return (
@@ -221,7 +227,7 @@ const HEADS: Record<
   },
 };
 
-function TopBar({ scene }: { scene: DeskScene }) {
+function TopBar({ scene, run }: { scene: DeskScene; run: number }) {
   const head = scene === "answer" || scene === "check" ? HEADS[scene] : null;
 
   return (
@@ -253,7 +259,9 @@ function TopBar({ scene }: { scene: DeskScene }) {
           <span className="dk-tb">
             <I icon={MoreHorizontalIcon} />
           </span>
-          <p className="dk-glance">{head.glance}</p>
+          <p className="dk-glance" key={run}>
+            {head.glance}
+          </p>
         </>
       ) : null}
       {scene === "board" ? (
@@ -293,7 +301,7 @@ const RAIL_PLUGINS: readonly { icon: IconSvgElement; id: string }[] = [
   { icon: Bookshelf01Icon, id: "library" },
 ];
 
-function Rail({ scene }: { scene: DeskScene }) {
+function Rail({ scene, run }: { scene: DeskScene; run: number }) {
   const inbox = scene === "answer" || scene === "check";
 
   return (
@@ -301,7 +309,7 @@ function Rail({ scene }: { scene: DeskScene }) {
       <span className={inbox ? "dk-rb is-on" : "dk-rb"}>
         <I icon={InboxIcon} size={17} />
         <b className="dk-badge">
-          {scene === "answer" ? <Swap from="2" to="1" /> : "1"}
+          {scene === "answer" ? <Swap key={run} from="2" to="1" /> : "1"}
         </b>
       </span>
       <span className="dk-rb">
@@ -316,7 +324,7 @@ function Rail({ scene }: { scene: DeskScene }) {
       <span className="dk-av dk-av--hl">
         hl
         <b className="dk-badge">
-          {scene === "answer" ? <Swap from="2" to="1" /> : "1"}
+          {scene === "answer" ? <Swap key={run} from="2" to="1" /> : "1"}
         </b>
       </span>
       <span className="dk-av dk-av--an">an</span>
@@ -345,7 +353,7 @@ function Rail({ scene }: { scene: DeskScene }) {
   );
 }
 
-function Foot({ scene }: { scene: DeskScene }) {
+function Foot({ scene, run }: { scene: DeskScene; run: number }) {
   return (
     <footer className="dk-foot">
       <span className="dk-tb">
@@ -355,6 +363,7 @@ function Foot({ scene }: { scene: DeskScene }) {
         <i className="dk-dot dk-dot--attn" />
         {scene === "answer" ? (
           <Swap
+            key={run}
             from={
               <>
                 <b>2</b> need you
@@ -1424,13 +1433,16 @@ export function Desk({ scene, run }: { scene: DeskScene; run: number }) {
         <MenuBar />
         <div className="walk-window" data-anchor="product-frame">
           <div className="dk">
-            <div className="dk-run" key={`${scene}:${run}`}>
-              <TopBar scene={scene} />
-              <Rail scene={scene} />
-              <div className={`dk-panel dk-panel--${scene}`}>
+            <div className="dk-run">
+              <TopBar scene={scene} run={run} />
+              <Rail scene={scene} run={run} />
+              <div
+                className={`dk-panel dk-panel--${scene}`}
+                key={`${scene}:${run}`}
+              >
                 <Scene />
               </div>
-              <Foot scene={scene} />
+              <Foot scene={scene} run={run} />
             </div>
           </div>
         </div>

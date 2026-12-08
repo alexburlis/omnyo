@@ -334,6 +334,139 @@
   opacity: 1;
   transform: none;
 }
+.walk-copy .kinetic-problem-ink {
+  display: none;
+}
+
+/* Crossfade the painted ink and extend the strike on the compositor during a desktop snap. */
+@media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-problem {
+    color: var(--muted);
+    transition:
+      opacity 0.3s,
+      transform 0.7s var(--ease);
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-problem-strike {
+    position: relative;
+    display: inline-block;
+    background: none;
+    transition: none;
+  }
+
+  .lab-launch .walk-copy .kinetic-problem-strike::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: calc(56% - 1.12px);
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.65s var(--ease);
+  }
+
+  .lab-launch .walk-copy .is-current .kinetic-problem-strike::before {
+    transform: scaleX(1);
+    transition-delay: 0.45s;
+  }
+
+  .lab-launch .walk-copy .kinetic-problem-ink {
+    position: absolute;
+    inset: 0;
+    display: block;
+    color: var(--fg);
+    transition: opacity 0.5s;
+  }
+
+  .lab-launch .walk-copy .is-current .kinetic-problem-ink {
+    opacity: 0;
+    transition-delay: 0.6s;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-rail
+    li
+    .kinetic-rail-dot {
+    position: relative;
+    border-color: color-mix(in oklab, var(--fg) 40%, transparent);
+    background: var(--bg);
+    box-shadow: none;
+    transition: none;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::before,
+  .lab-launch .walk-rail .kinetic-rail-dot::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    opacity: 0;
+    transition:
+      opacity 0.3s,
+      transform 0.3s;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::before {
+    inset: -5px;
+    background: color-mix(in oklab, var(--accent) 26%, transparent);
+    transform: scale(0.53);
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::after {
+    background: var(--accent);
+  }
+
+  .lab-launch .walk-rail .is-current .kinetic-rail-dot::before {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .lab-launch .walk-rail :is(.is-current, .is-past) .kinetic-rail-dot::after {
+    opacity: 1;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-rail
+    .kinetic-rail-label {
+    position: relative;
+    color: var(--muted);
+    transition: none;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-label::after {
+    content: attr(data-label) / "";
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--fg);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+
+  .lab-launch .walk-rail .is-current .kinetic-rail-label::after {
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .lab-launch .walk-rail button:hover .kinetic-rail-label::after {
+      opacity: 1;
+    }
+
+    .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+      .walk-rail
+      button:hover
+      .kinetic-rail-dot {
+      border-color: var(--accent);
+    }
+  }
+}
+
 /* A warm key light above the Mac, a floor glow under it and a faint dot grid keep the dark stage from reading as flat black. */
 .walk-sky,
 .walk-sky > * {
