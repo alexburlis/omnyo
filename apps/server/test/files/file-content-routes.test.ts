@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { createDeferredPromise } from "@omnyo/test-helpers";
+import { clearThumbnailMemoryCacheForTests } from "../../src/services/lib/lossless-thumbnails.js";
 import { storeAttachment } from "../../src/services/projects/attachments.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import {
@@ -1594,6 +1595,46 @@ describe("thread host-file thumbnails", () => {
           type: "host.read_image_thumbnail",
           ifNoneMatchRevision: expect.stringMatching(/^[a-f0-9]{64}$/u),
         });
+        const repeatBytes = Buffer.from(await repeat.arrayBuffer());
+        expect(repeatBytes).toEqual(Buffer.from(await first.arrayBuffer()));
+
+        const thumbnailCacheDir = pathModule.join(
+          harness.deps.config.dataDir,
+          "cache",
+          "thumbnails",
+        );
+
+        await vi.waitFor(async () => {
+          const subdirs = await fs.readdir(thumbnailCacheDir);
+
+          const files = (
+            await Promise.all(
+              subdirs.map((subdir) =>
+                fs.readdir(pathModule.join(thumbnailCacheDir, subdir)),
+              ),
+            )
+          ).flat();
+
+          expect(files.some((name) => name.endsWith(".webp"))).toBe(true);
+        });
+
+        clearThumbnailMemoryCacheForTests();
+        commands.length = 0;
+
+        const diskHit = await harness.app.request(retinaUrl);
+        expect(diskHit.status).toBe(200);
+        expect(diskHit.headers.get("content-type")).toBe("image/webp");
+        expect(commands).toEqual([
+          {
+            type: "host.read_image_thumbnail",
+            path: retinaPath,
+            rootPath: "/",
+            width: 1280,
+            mode: "fast",
+            ifNoneMatchRevision: expect.stringMatching(/^[a-f0-9]{64}$/u),
+          },
+        ]);
+        expect(Buffer.from(await diskHit.arrayBuffer())).toEqual(repeatBytes);
 
         commands.length = 0;
 

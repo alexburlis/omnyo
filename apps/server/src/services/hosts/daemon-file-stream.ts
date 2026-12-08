@@ -434,14 +434,20 @@ export async function serveDaemonFileStream(
 
         let ifNoneMatchRevision = clientRev;
 
+        let cachedNotModifiedThumbnail: Awaited<
+          ReturnType<typeof hasCachedThumbnail>
+        > | null = null;
+
+        let knownSourceKey: string | null = null;
+
         if (ifNoneMatchRevision === undefined) {
           const knownRev = knownRemoteFileRevisions.get(revisionKey);
 
           if (knownRev !== undefined) {
-            const knownSourceKey = `host:${target.hostId}:${target.path}:${knownRev}`;
+            const candidateSourceKey = `host:${target.hostId}:${target.path}:${knownRev}`;
 
             const cachedEntry = await hasCachedThumbnail(
-              knownSourceKey,
+              candidateSourceKey,
               thumbnail.width,
               thumbnail.mode,
               cacheDir,
@@ -449,6 +455,8 @@ export async function serveDaemonFileStream(
 
             if (cachedEntry.hit && cachedEntry.thumbnail !== null) {
               ifNoneMatchRevision = knownRev;
+              knownSourceKey = candidateSourceKey;
+              cachedNotModifiedThumbnail = cachedEntry;
             }
           }
         }
@@ -469,17 +477,28 @@ export async function serveDaemonFileStream(
         let sourceKey = `host:${target.hostId}:${target.path}:${thumbResult.revision}`;
 
         if (
+          cachedNotModifiedThumbnail !== null &&
+          sourceKey !== knownSourceKey
+        ) {
+          cachedNotModifiedThumbnail = null;
+        }
+
+        if (
           thumbResult.outcome === "not_modified" &&
           !requestMatchesEntityTag(ifNoneMatchHeader ?? undefined, entityTag)
         ) {
-          const cached = await hasCachedThumbnail(
+          cachedNotModifiedThumbnail ??= await hasCachedThumbnail(
             sourceKey,
             thumbnail.width,
             thumbnail.mode,
             cacheDir,
           );
 
-          if (!cached.hit || cached.thumbnail === null) {
+          if (
+            !cachedNotModifiedThumbnail.hit ||
+            cachedNotModifiedThumbnail.thumbnail === null
+          ) {
+            cachedNotModifiedThumbnail = null;
             thumbResult = await coalescedRemoteThumbnailRpc(
               deps,
               target,
@@ -540,12 +559,14 @@ export async function serveDaemonFileStream(
             return new Response(null, { status: 304, headers });
           }
 
-          const cached = await hasCachedThumbnail(
-            sourceKey,
-            thumbnail.width,
-            thumbnail.mode,
-            cacheDir,
-          );
+          const cached =
+            cachedNotModifiedThumbnail ??
+            (await hasCachedThumbnail(
+              sourceKey,
+              thumbnail.width,
+              thumbnail.mode,
+              cacheDir,
+            ));
 
           if (cached.hit && cached.thumbnail !== null) {
             headers.set("content-type", cached.thumbnail.mimeType);
