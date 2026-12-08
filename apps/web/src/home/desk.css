@@ -407,12 +407,12 @@
 }
 
 .dk-panel.is-active {
-  z-index: 1;
+  z-index: 2;
   animation: dk-fade 0.3s ease backwards;
 }
 
 .dk-panel:not(.is-active) {
-  visibility: hidden;
+  opacity: 0.001;
   pointer-events: none;
   z-index: 0;
 }
@@ -1133,15 +1133,19 @@
 
 .dk-tool--run {
   position: relative;
-  isolation: isolate;
   border-radius: 7px;
+}
+
+.dk-tool--run > * {
+  position: relative;
+  z-index: 1;
 }
 
 .dk-tool--run::before {
   content: "";
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   border-radius: inherit;
   background: var(--dk-active);
   opacity: 0;
@@ -1345,7 +1349,6 @@
   right: 30px;
   bottom: 14px;
   left: 30px;
-  overflow: hidden;
   border: 1px solid var(--dk-border);
   border-radius: 12px;
   background: var(--dk-canvas);
@@ -1363,6 +1366,7 @@
   height: 34px;
   padding: 0 12px;
   border-bottom: 1px solid var(--dk-seam);
+  border-radius: 11px 11px 0 0;
   background: var(--dk-recess);
 }
 
@@ -1405,14 +1409,18 @@
 
 .dk-opt.is-picked {
   position: relative;
-  isolation: isolate;
+}
+
+.dk-opt.is-picked > * {
+  position: relative;
+  z-index: 1;
 }
 
 .dk-opt.is-picked::before {
   content: "";
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   border-radius: inherit;
   background: var(--dk-hover);
   pointer-events: none;
@@ -1663,59 +1671,24 @@
   flex: none;
   width: 13px;
   height: 12px;
-  background: linear-gradient(
-      90deg,
-      var(--dk-ink) 0 3px,
-      transparent 0 5px,
-      var(--dk-ink) 0 8px,
-      transparent 0 10px,
-      var(--dk-ink) 0
-    )
-    bottom / 100% 100% no-repeat;
-  -webkit-mask-image: linear-gradient(
-    90deg,
-    #000 0 3px,
-    transparent 0 5px,
-    #000 0 8px,
-    transparent 0 10px,
-    #000 0
-  );
-  mask-image: linear-gradient(
-    90deg,
-    #000 0 3px,
-    transparent 0 5px,
-    #000 0 8px,
-    transparent 0 10px,
-    #000 0
-  );
-  clip-path: polygon(
-    0 62%,
-    23% 62%,
-    23% 34%,
-    62% 34%,
-    62% 0,
-    100% 0,
-    100% 100%,
-    0 100%
-  );
+  background:
+    linear-gradient(var(--dk-ink), var(--dk-ink)) 0 100% / 3px 38% no-repeat,
+    linear-gradient(var(--dk-ink), var(--dk-ink)) 5px 100% / 3px 66% no-repeat,
+    linear-gradient(var(--dk-ink), var(--dk-ink)) 10px 100% / 3px 100% no-repeat;
 }
 
 .dk-prio--low {
-  background-image: linear-gradient(
-    90deg,
-    var(--dk-ink) 0 3px,
-    transparent 0 5px,
-    var(--dk-border) 0
-  );
+  background-image:
+    linear-gradient(var(--dk-ink), var(--dk-ink)),
+    linear-gradient(var(--dk-border), var(--dk-border)),
+    linear-gradient(var(--dk-border), var(--dk-border));
 }
 
 .dk-prio--mid {
-  background-image: linear-gradient(
-    90deg,
-    var(--dk-ink) 0 8px,
-    transparent 0 10px,
-    var(--dk-border) 0
-  );
+  background-image:
+    linear-gradient(var(--dk-ink), var(--dk-ink)),
+    linear-gradient(var(--dk-ink), var(--dk-ink)),
+    linear-gradient(var(--dk-border), var(--dk-border));
 }
 
 .dk-prio--urgent {
@@ -1726,9 +1699,6 @@
     linear-gradient(#fff, #fff) 50% 26% / 1.8px 5px no-repeat,
     linear-gradient(#fff, #fff) 50% 80% / 1.8px 1.8px no-repeat,
     var(--dk-urgent);
-  -webkit-mask-image: none;
-  mask-image: none;
-  clip-path: none;
 }
 
 .dk-chat-link {
@@ -2049,7 +2019,6 @@
 
 .dk-press {
   position: relative;
-  overflow: hidden;
   animation: dk-press 0.32s ease var(--dk-press-at, 0s);
 }
 

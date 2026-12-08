@@ -1,15 +1,3 @@
-@property --fv-usage-left {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 23;
-}
-
-@property --fv-usage-ring {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 23;
-}
-
 .fv.fv-usage {
   --u-subtle: oklch(0.55 0.01 268);
   --u-claude: oklch(0.64 0.14 42);
@@ -182,6 +170,22 @@
   stroke: var(--fv-soft);
   stroke-width: 1.75;
   stroke-linecap: round;
+}
+
+.fv-usage .fv-usage-arc.is-warn {
+  stroke: var(--u-warn);
+}
+
+.fv-usage .fv-usage-arc.is-bad {
+  stroke: var(--u-bad);
+}
+
+.fv-usage .fv-usage-arc-layer {
+  opacity: 0;
+}
+
+.fv-usage .fv-usage-arc-layer.is-arc0 {
+  opacity: 1;
 }
 
 .fv-usage .fv-usage-gauge .fv-usage-mark {
@@ -424,12 +428,54 @@
   font-variant-numeric: tabular-nums;
 }
 
-.fv-usage .is-draining .fv-usage-value {
-  counter-reset: fv-usage-left var(--fv-usage-left);
+.fv-usage .fv-usage-left-stack,
+.fv-usage .fv-usage-note-stack,
+.fv-usage .fv-usage-ring-stack {
+  display: inline-grid;
 }
 
-.fv-usage .is-draining .fv-usage-value::before {
-  content: counter(fv-usage-left) "%";
+.fv-usage .fv-usage-left-stack > span,
+.fv-usage .fv-usage-note-stack > span,
+.fv-usage .fv-usage-ring-stack > span {
+  grid-area: 1 / 1;
+}
+
+.fv-usage .fv-usage-left-stack > span {
+  text-align: right;
+}
+
+.fv-usage .fv-usage-left-stack > .is-v0 {
+  color: var(--fv-ink);
+}
+
+.fv-usage .fv-usage-left-stack > .is-v1 {
+  color: var(--u-warn);
+  opacity: 0;
+}
+
+.fv-usage .fv-usage-left-stack > .is-v2 {
+  color: var(--fv-bad);
+  opacity: 0;
+}
+
+.fv-usage .fv-usage-left-stack > .is-v3 {
+  color: var(--u-subtle);
+  opacity: 0;
+}
+
+.fv-usage .fv-usage-note-stack > .is-a {
+  color: var(--u-subtle);
+}
+
+.fv-usage .fv-usage-note-stack > .is-b {
+  color: var(--fv-ink);
+  opacity: 0;
+}
+
+.fv-usage .fv-usage-ring-stack > .is-r1,
+.fv-usage .fv-usage-ring-stack > .is-r2,
+.fv-usage .fv-usage-ring-stack > .is-r3 {
+  opacity: 0;
 }
 
 .fv-usage .fv-usage-note {
@@ -470,48 +516,38 @@
   opacity: 0;
 }
 
-.fv-usage .fv-usage-ring.is-codex .fv-usage-ring-value {
-  counter-reset: fv-usage-ring var(--fv-usage-ring);
-}
-
-.fv-usage .fv-usage-ring.is-codex .fv-usage-ring-value::before {
-  content: counter(fv-usage-ring);
-}
-
 .fv-usage .fv-usage-running {
+  position: relative;
   justify-self: start;
-  background: linear-gradient(
-      90deg,
-      var(--u-subtle) 0%,
-      var(--u-subtle) 35%,
-      var(--fv-ink) 50%,
-      var(--u-subtle) 65%,
-      var(--u-subtle) 100%
-    )
-    0 0 / 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--u-subtle);
+}
+
+.fv-usage .fv-usage-shimmer-hl {
+  position: absolute;
+  inset: 0;
+  color: var(--fv-ink);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .fv-usage .is-draining .fv-usage-fill i,
 .fv-usage .is-draining .fv-usage-fill i::before,
 .fv-usage .is-draining .fv-usage-fill i::after,
-.fv-usage .is-draining .fv-usage-value,
-.fv-usage .is-draining .fv-usage-note,
+.fv-usage .is-draining .fv-usage-left-stack > span,
+.fv-usage .is-draining .fv-usage-note-stack > span,
 .fv-usage .is-draining .fv-usage-note svg,
 .fv-usage .is-draining .fv-usage-status::before,
 .fv-usage .is-draining .fv-usage-status::after,
 .fv-usage .is-next .fv-usage-status::before,
 .fv-usage .fv-usage-group li.is-next::before,
 .fv-usage .fv-usage-ready > span,
-.fv-usage .fv-usage-ring.is-codex .fv-usage-arc,
-.fv-usage .fv-usage-ring.is-codex .fv-usage-ring-value {
+.fv-usage .fv-usage-ring.is-codex .fv-usage-arc-layer,
+.fv-usage .fv-usage-ring.is-codex .fv-usage-ring-stack > span {
   animation: var(--u-loop) var(--fv-swap) infinite both;
 }
 
-.fv-usage .fv-usage-running {
-  animation: fv-usage-shimmer 1.6s linear infinite;
+.fv-usage .fv-usage-shimmer-hl {
+  animation: fv-usage-shimmer 1.6s ease-in-out infinite;
 }
 
 .fv-usage .is-draining .fv-usage-fill i {
@@ -526,15 +562,28 @@
   animation-name: fv-usage-critical;
 }
 
-.fv-usage .is-draining .fv-usage-value {
-  animation-name: fv-usage-left;
+.fv-usage .is-draining .fv-usage-left-stack > .is-v0 {
+  animation-name: fv-usage-step0;
 }
 
-.fv-usage .is-draining .fv-usage-note {
-  animation-name: fv-usage-note;
+.fv-usage .is-draining .fv-usage-left-stack > .is-v1 {
+  animation-name: fv-usage-step1;
+}
+
+.fv-usage .is-draining .fv-usage-left-stack > .is-v2 {
+  animation-name: fv-usage-step2;
+}
+
+.fv-usage .is-draining .fv-usage-left-stack > .is-v3 {
+  animation-name: fv-usage-step3;
+}
+
+.fv-usage .is-draining .fv-usage-note-stack > .is-a {
+  animation-name: fv-usage-ready;
 }
 
 .fv-usage .is-draining .fv-usage-note svg,
+.fv-usage .is-draining .fv-usage-note-stack > .is-b,
 .fv-usage .is-draining .fv-usage-status::after,
 .fv-usage .is-next .fv-usage-status::before,
 .fv-usage .fv-usage-ready > .is-after {
@@ -550,16 +599,23 @@
   animation-name: fv-usage-takeover;
 }
 
-.fv-usage .fv-usage-ring.is-codex .fv-usage-arc {
-  animation-name: fv-usage-arc;
+.fv-usage .fv-usage-ring.is-codex :is(.is-arc0, .is-r0) {
+  animation-name: fv-usage-step0;
 }
 
-.fv-usage .fv-usage-ring.is-codex .fv-usage-ring-value {
-  animation-name: fv-usage-ring;
+.fv-usage .fv-usage-ring.is-codex :is(.is-arc1, .is-r1) {
+  animation-name: fv-usage-step1;
 }
 
-.fv-usage .is-draining :is(.fv-usage-fill i, .fv-usage-value),
-.fv-usage .fv-usage-ring.is-codex :is(.fv-usage-arc, .fv-usage-ring-value) {
+.fv-usage .fv-usage-ring.is-codex :is(.is-arc2, .is-r2) {
+  animation-name: fv-usage-step2;
+}
+
+.fv-usage .fv-usage-ring.is-codex :is(.is-arc3, .is-r3) {
+  animation-name: fv-usage-step3;
+}
+
+.fv-usage .is-draining .fv-usage-fill i {
   animation-timing-function: linear;
 }
 
@@ -619,64 +675,59 @@
   }
 }
 
-@keyframes fv-usage-left {
+@keyframes fv-usage-step0 {
   0%,
-  8% {
-    --fv-usage-left: 23;
-    color: var(--fv-ink);
-  }
-
-  13.4% {
-    color: var(--fv-ink);
-  }
-
-  14.4% {
-    color: var(--u-warn);
-  }
-
-  40.6% {
-    color: var(--u-warn);
-  }
-
-  41.6% {
-    color: var(--fv-bad);
-  }
-
-  46% {
-    --fv-usage-left: 2;
-  }
-
-  47% {
-    color: var(--fv-bad);
-  }
-
-  49%,
-  90% {
-    --fv-usage-left: 2;
-    color: var(--u-subtle);
-  }
-
-  97%,
+  13.4%,
+  95%,
   100% {
-    --fv-usage-left: 23;
-    color: var(--fv-ink);
+    opacity: 1;
+  }
+
+  14.4%,
+  92% {
+    opacity: 0;
   }
 }
 
-@keyframes fv-usage-note {
+@keyframes fv-usage-step1 {
   0%,
-  47% {
-    color: var(--u-subtle);
+  13.4%,
+  41.6%,
+  100% {
+    opacity: 0;
+  }
+
+  14.4%,
+  40.6% {
+    opacity: 1;
+  }
+}
+
+@keyframes fv-usage-step2 {
+  0%,
+  40.6%,
+  49%,
+  100% {
+    opacity: 0;
+  }
+
+  41.6%,
+  47.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes fv-usage-step3 {
+  0%,
+  47.5%,
+  95%,
+  100% {
+    opacity: 0;
   }
 
   49%,
-  90% {
-    color: var(--fv-ink);
-  }
-
-  95%,
-  100% {
-    color: var(--u-subtle);
+  92% {
+    opacity: 1;
   }
 }
 
@@ -730,77 +781,14 @@
   }
 }
 
-@keyframes fv-usage-arc {
-  0%,
-  8% {
-    stroke-dashoffset: 77;
-    stroke: var(--fv-soft);
-  }
-
-  13.4% {
-    stroke: var(--fv-soft);
-  }
-
-  14.4% {
-    stroke: var(--u-warn);
-  }
-
-  40.6% {
-    stroke: var(--u-warn);
-  }
-
-  41.6% {
-    stroke: var(--u-bad);
-  }
-
-  46%,
-  47.5% {
-    stroke-dashoffset: 98;
-    stroke: var(--u-bad);
-  }
-
-  49.5%,
-  90% {
-    stroke-dashoffset: 24;
-    stroke: var(--fv-soft);
-  }
-
-  97%,
-  100% {
-    stroke-dashoffset: 77;
-    stroke: var(--fv-soft);
-  }
-}
-
-@keyframes fv-usage-ring {
-  0%,
-  8% {
-    --fv-usage-ring: 23;
-  }
-
-  46%,
-  47.5% {
-    --fv-usage-ring: 2;
-  }
-
-  49.5%,
-  90% {
-    --fv-usage-ring: 76;
-  }
-
-  97%,
-  100% {
-    --fv-usage-ring: 23;
-  }
-}
-
 @keyframes fv-usage-shimmer {
-  from {
-    background-position: 100% 0;
+  0%,
+  100% {
+    opacity: 0;
   }
 
-  to {
-    background-position: 0 0;
+  50% {
+    opacity: 0.7;
   }
 }
 

@@ -183,8 +183,12 @@ body:has(.lab-open-5) {
   animation: none !important;
 }
 
+.lab-open-5 [data-scene="story"][data-idle] .story-pin {
+  visibility: hidden;
+}
+
 .lab-launch .mac[data-mac-hidden] .dk-run {
-  content-visibility: hidden;
+  visibility: hidden;
 }
 
 .lab-launch

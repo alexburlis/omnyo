@@ -20,7 +20,7 @@ const REACH_AFTER = 0.45;
 
 const ARROW_PX = 40;
 
-const GEOMETRY_MS = 250;
+const GEOMETRY_MS = 2000;
 
 const GRACE_MS = 160;
 
@@ -461,11 +461,14 @@ export function startBeatStepper({
 
     if (to === undefined) return;
     finish();
-    announce(target);
     const from = window.scrollY;
     const distance = to - from;
 
-    if (Math.abs(distance) < 1) return;
+    if (Math.abs(distance) < 1) {
+      announce(target);
+
+      return;
+    }
 
     const duration =
       pace === "touch"
@@ -506,10 +509,13 @@ export function startBeatStepper({
     ) {
       expected = to;
       window.scrollTo({ top: to, behavior: "instant" });
+      announce(target);
       pinnedTimer = window.setTimeout(complete, duration);
 
       return;
     }
+
+    announce(target);
 
     if (entering && pace !== "touch" && "onscrollend" in document) {
       const ended = () => {

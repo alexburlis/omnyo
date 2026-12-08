@@ -445,11 +445,24 @@ export function SiteNav({
       }
     };
 
+    let frame = 0;
+
+    const scheduleUpdate = () => {
+      if (frame) return;
+
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        update();
+      });
+    };
+
     update();
-    addEventListener("scroll", update, { passive: true });
+    addEventListener("scroll", scheduleUpdate, { passive: true });
 
     return () => {
-      removeEventListener("scroll", update);
+      removeEventListener("scroll", scheduleUpdate);
+
+      if (frame) cancelAnimationFrame(frame);
     };
   }, [path]);
 

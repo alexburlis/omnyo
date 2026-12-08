@@ -18,7 +18,7 @@ function observeLive(element: HTMLElement) {
         else delete entry.target.dataset.live;
       }
     },
-    { rootMargin: "120px 0px" },
+    { rootMargin: "0px" },
   );
 
   const observer = liveObserver;

@@ -1,6 +1,6 @@
 import "./macbook.css";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 import { MAC } from "./mac3d/dimensions";
 
@@ -26,16 +26,16 @@ const panelStyle = {
   "--island-width": percent(island.width, MAC.screenWidth),
   "--island-height": percent(island.height, MAC.screenHeight),
   "--island-position": percent(island.top, MAC.screenHeight),
-  top: percent(MAC.screenTop, MAC.lidHeight),
-  left: percent(side, MAC.width),
-  width: percent(MAC.screenWidth, MAC.width),
-  height: percent(MAC.screenHeight, MAC.lidHeight),
-  borderRadius: topCorners(
+  "--panel-radius": topCorners(
     MAC.corner - side,
     MAC.screenWidth,
     MAC.screenHeight,
   ),
-};
+  top: percent(MAC.screenTop, MAC.lidHeight),
+  left: percent(side, MAC.width),
+  width: percent(MAC.screenWidth, MAC.width),
+  height: percent(MAC.screenHeight, MAC.lidHeight),
+} as CSSProperties;
 
 let model: Promise<typeof import("./mac3d")> | undefined;
 

@@ -405,7 +405,13 @@
   stroke-dasharray: 4 3;
 }
 
-.fv-stats .fv-stats-ink {
+.fv-stats .fv-stats-ink-clip {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+
+.fv-stats .fv-stats-ink-inner {
   position: absolute;
   inset: 0;
 }
@@ -422,33 +428,43 @@
   color: var(--s-chart);
 }
 
-.fv-stats .is-live {
-  counter-reset: fv-stats-run var(--fv-stats-run) fv-stats-sub
-    var(--fv-stats-sub);
+.fv-stats .fv-stats-swap {
+  display: inline-grid;
 }
 
-.fv-stats .is-speed {
-  counter-reset: fv-stats-tps var(--fv-stats-tps);
+.fv-stats .fv-stats-swap > span {
+  grid-area: 1 / 1;
 }
 
-.fv-stats .fv-stats-run::before {
-  content: counter(fv-stats-run);
+.fv-stats .fv-stats-swap > .is-b,
+.fv-stats .fv-stats-tps > .is-t1,
+.fv-stats .fv-stats-tps > .is-t2,
+.fv-stats .fv-stats-tps > .is-t3 {
+  opacity: 0;
 }
 
-.fv-stats .fv-stats-sub::before {
-  content: counter(fv-stats-sub);
+.fv-stats .is-live .fv-stats-swap > .is-a {
+  animation: fv-stats-agents-a 8s steps(1, end) infinite both;
 }
 
-.fv-stats .fv-stats-tps::before {
-  content: counter(fv-stats-tps);
+.fv-stats .is-live .fv-stats-swap > .is-b {
+  animation: fv-stats-agents-b 8s steps(1, end) infinite both;
 }
 
-.fv-stats .is-live {
-  animation: fv-stats-agents 8s steps(1, end) infinite both;
+.fv-stats .fv-stats-tps > .is-t0 {
+  animation: fv-stats-tps-0 8s steps(1, end) infinite both;
 }
 
-.fv-stats .is-speed {
-  animation: fv-stats-speed 8s cubic-bezier(0.5, 0, 0.2, 1) infinite both;
+.fv-stats .fv-stats-tps > .is-t1 {
+  animation: fv-stats-tps-1 8s steps(1, end) infinite both;
+}
+
+.fv-stats .fv-stats-tps > .is-t2 {
+  animation: fv-stats-tps-2 8s steps(1, end) infinite both;
+}
+
+.fv-stats .fv-stats-tps > .is-t3 {
+  animation: fv-stats-tps-3 8s steps(1, end) infinite both;
 }
 
 .fv-stats .fv-stats-status i::after,
@@ -456,15 +472,22 @@
   animation: fv-stats-pulse 2s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
 }
 
-.fv-box[data-live] .fv-stats .fv-stats-ink {
-  animation: fv-stats-draw 1.5s cubic-bezier(0.45, 0, 0.2, 1) both;
+.fv-box[data-live] .fv-stats .fv-stats-ink-clip {
+  animation: fv-stats-draw-clip 1.5s cubic-bezier(0.45, 0, 0.2, 1) both;
+}
+
+.fv-box[data-live] .fv-stats .fv-stats-ink-inner {
+  animation: fv-stats-draw-inner 1.5s cubic-bezier(0.45, 0, 0.2, 1) both;
 }
 
 .fv-box[data-live] .fv-stats .fv-stats-now {
   animation: fv-stats-dot 0.3s ease-out 1.35s both;
 }
 
-.fv-box[data-live] .fv-stats .is-tps :is(.fv-stats-ink, .fv-stats-now) {
+.fv-box[data-live]
+  .fv-stats
+  .is-tps
+  :is(.fv-stats-ink-clip, .fv-stats-ink-inner, .fv-stats-now) {
   animation-delay: 0.2s;
 }
 
@@ -472,77 +495,80 @@
   animation-delay: 1.55s;
 }
 
-@property --fv-stats-run {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 5;
-}
-
-@property --fv-stats-sub {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 2;
-}
-
-@property --fv-stats-tps {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 142;
-}
-
-@keyframes fv-stats-agents {
-  0% {
-    --fv-stats-run: 5;
-    --fv-stats-sub: 2;
+@keyframes fv-stats-agents-a {
+  0%,
+  76% {
+    opacity: 1;
   }
 
   30% {
-    --fv-stats-run: 6;
-    --fv-stats-sub: 3;
-  }
-
-  76% {
-    --fv-stats-run: 5;
-    --fv-stats-sub: 2;
+    opacity: 0;
   }
 }
 
-@keyframes fv-stats-speed {
-  0% {
-    --fv-stats-tps: 142;
+@keyframes fv-stats-agents-b {
+  0%,
+  76% {
+    opacity: 0;
   }
 
-  16% {
-    --fv-stats-tps: 142;
+  30% {
+    opacity: 1;
   }
+}
 
-  24% {
-    --fv-stats-tps: 168;
-  }
-
-  38% {
-    --fv-stats-tps: 168;
-  }
-
-  46% {
-    --fv-stats-tps: 187;
-  }
-
-  60% {
-    --fv-stats-tps: 187;
-  }
-
-  68% {
-    --fv-stats-tps: 159;
-  }
-
-  84% {
-    --fv-stats-tps: 159;
-  }
-
+@keyframes fv-stats-tps-0 {
+  0%,
   92%,
   100% {
-    --fv-stats-tps: 142;
+    opacity: 1;
+  }
+
+  20%,
+  91% {
+    opacity: 0;
+  }
+}
+
+@keyframes fv-stats-tps-1 {
+  0%,
+  19%,
+  42%,
+  100% {
+    opacity: 0;
+  }
+
+  20%,
+  41% {
+    opacity: 1;
+  }
+}
+
+@keyframes fv-stats-tps-2 {
+  0%,
+  41%,
+  64%,
+  100% {
+    opacity: 0;
+  }
+
+  42%,
+  63% {
+    opacity: 1;
+  }
+}
+
+@keyframes fv-stats-tps-3 {
+  0%,
+  63%,
+  92%,
+  100% {
+    opacity: 0;
+  }
+
+  64%,
+  91% {
+    opacity: 1;
   }
 }
 
@@ -559,13 +585,23 @@
   }
 }
 
-@keyframes fv-stats-draw {
+@keyframes fv-stats-draw-clip {
   from {
-    clip-path: inset(0 100% 0 0);
+    transform: translateX(-100%);
   }
 
   to {
-    clip-path: inset(0 0 0 0);
+    transform: none;
+  }
+}
+
+@keyframes fv-stats-draw-inner {
+  from {
+    transform: translateX(100%);
+  }
+
+  to {
+    transform: none;
   }
 }
 

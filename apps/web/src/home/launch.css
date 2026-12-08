@@ -889,6 +889,10 @@
     0 18px 50px -28px rgb(12 12 13 / 0.4);
 }
 
+.lab-combined-a-v2 .chapter-visual--art {
+  --tile-bg: color-mix(in oklab, var(--fg) 2.5%, var(--bg));
+}
+
 .lab-combined-a-v2 .chapter-visual--art .tile-visual {
   margin-bottom: 0;
 }

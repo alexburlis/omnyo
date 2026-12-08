@@ -1,7 +1,7 @@
 import {
-  siteUsageEventSchema,
+  parseSiteUsageEvent,
   type SiteUsageEvent,
-} from "@omnyo/domain/site-usage";
+} from "@omnyo/domain/site-usage-client";
 
 import { SITE_USAGE_PATH } from "./config";
 import { analyticsAllowedNow } from "./consent";
@@ -19,9 +19,9 @@ export function stopSiteUsage(): void {
 
 export function sendSiteUsage(event: SiteUsageEvent): void {
   if (typeof window === "undefined" || !analyticsAllowedNow()) return;
-  const parsed = siteUsageEventSchema.safeParse(event);
+  const parsed = parseSiteUsageEvent(event);
 
-  if (!parsed.success) return;
+  if (!parsed) return;
   const permission = generation;
   const controller = new AbortController();
   requests.add(controller);
@@ -36,7 +36,7 @@ export function sendSiteUsage(event: SiteUsageEvent): void {
     .fetch(SITE_USAGE_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ event: parsed.data }),
+      body: JSON.stringify({ event: parsed }),
       credentials: "same-origin",
       mode: "same-origin",
       referrerPolicy: "no-referrer",

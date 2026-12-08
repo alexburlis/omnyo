@@ -118,14 +118,25 @@ html:not(.dark) .mac {
 
 .mac-panel {
   position: absolute;
-  overflow: hidden;
+  z-index: 1;
+  overflow: clip;
   background: #030304;
+}
+
+.mac-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  border-radius: var(--panel-radius);
+  box-shadow: 0 0 0 18px #030304;
+  pointer-events: none;
 }
 
 .mac-panel::after {
   content: "";
   position: absolute;
-  z-index: 1;
+  z-index: 101;
   top: var(--island-position);
   left: 50%;
   width: var(--island-width);
@@ -145,9 +156,7 @@ html:not(.dark) .mac {
 .mac-screen {
   position: absolute;
   inset: 0;
-  overflow: hidden;
   background: #000;
-  isolation: isolate;
 }
 
 .mac-screen > * {

@@ -5,9 +5,9 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import { featureMetas } from "../features/features";
 import { meta as terminal } from "../features/pages/terminal.meta";
 import {
-  HomeFeatureVisual,
-  HomeTerminalDemo,
-} from "../features/visuals/home-visuals";
+  DeferredHomeTerminalDemo,
+  DeferredHomeVisual,
+} from "../features/visuals/home-visuals-lazy";
 import { DownloadButton } from "../landing/download";
 import { GitHubButton } from "../landing/github";
 import { REPO_URL, type PublicMacDownload } from "../landing/site";
@@ -103,7 +103,7 @@ function ChapterFigure({ visual }: { visual: ChapterVisual }) {
     return (
       <div className="chapter-visual chapter-visual--art" aria-hidden="true">
         <span className="tile-visual">
-          <HomeFeatureVisual id={visual.id} />
+          <DeferredHomeVisual id={visual.id} />
         </span>
       </div>
     );
@@ -218,7 +218,7 @@ function Bento() {
               Explore the terminal <span aria-hidden="true">→</span>
             </a>
           </div>
-          <HomeTerminalDemo />
+          <DeferredHomeTerminalDemo />
         </article>
         {tiles.map((meta) => (
           <a
@@ -227,7 +227,7 @@ function Bento() {
             key={meta.slug}
           >
             <span className="tile-visual">
-              <HomeFeatureVisual id={meta.visual} />
+              <DeferredHomeVisual id={meta.visual} />
             </span>
             <span className="tile-name">
               {meta.name}
