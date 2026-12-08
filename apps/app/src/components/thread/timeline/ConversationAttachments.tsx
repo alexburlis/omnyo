@@ -21,6 +21,7 @@ import {
   CONTROL_PRESS_TRANSITION,
 } from "@omnyo/shared-ui/motion";
 import {
+  buildFastLightboxImageUrl,
   buildProjectAttachmentContentUrl,
   isAbsoluteLocalPath,
   isProjectAttachmentPath,
@@ -190,8 +191,16 @@ export function ConversationAttachments({
       itemCount: imageItems.length,
     });
 
-    prefetchImageUrl(imageItems[prevIndex]?.src);
-    prefetchImageUrl(imageItems[nextIndex]?.src);
+    const prevItem = imageItems[prevIndex];
+    const nextItem = imageItems[nextIndex];
+
+    if (prevItem && !prevItem.localPreviewSrc) {
+      prefetchImageUrl(buildFastLightboxImageUrl(prevItem.src));
+    }
+
+    if (nextItem && !nextItem.localPreviewSrc) {
+      prefetchImageUrl(buildFastLightboxImageUrl(nextItem.src));
+    }
   }, [expandedImageIndex, imageItems]);
 
   if (filePaths.length === 0 && imageItems.length === 0) {
@@ -218,12 +227,12 @@ export function ConversationAttachments({
                   onClick={() => setExpandedImageIndex(index)}
                   onPointerEnter={() => {
                     if (!imageItem.localPreviewSrc) {
-                      prefetchImageUrl(imageItem.src);
+                      prefetchImageUrl(buildFastLightboxImageUrl(imageItem.src));
                     }
                   }}
                   onPointerDown={() => {
                     if (!imageItem.localPreviewSrc) {
-                      prefetchImageUrl(imageItem.src);
+                      prefetchImageUrl(buildFastLightboxImageUrl(imageItem.src));
                     }
                   }}
                   {...(imageItem.anchorLabel
@@ -450,7 +459,15 @@ export function ConversationAttachments({
       <ImageLightbox
         title="Attached image preview"
         imageSrc={
-          currentImageItem?.localPreviewSrc ?? currentImageItem?.src ?? null
+          currentImageItem
+            ? (currentImageItem.localPreviewSrc ??
+              buildFastLightboxImageUrl(currentImageItem.src))
+            : null
+        }
+        fullResolutionSrc={
+          currentImageItem?.localPreviewSrc
+            ? null
+            : (currentImageItem?.src ?? null)
         }
         placeholderSrc={
           currentImageItem?.localPreviewSrc

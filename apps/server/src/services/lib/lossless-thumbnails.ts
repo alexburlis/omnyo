@@ -31,14 +31,14 @@ const maximumCacheBytes = 64 * 1024 * 1024;
 
 const maximumEntries = 2048;
 
-const maximumPending = 64;
+const maximumPending = 128;
 
 const maxConcurrentEncodes = Math.min(
-  6,
+  8,
   Math.max(2, availableParallelism() - 1),
 );
 
-const maxConcurrentRemoteReads = 4;
+const maxConcurrentRemoteReads = 8;
 
 const sourceBufferMaxBytes = 32 * 1024 * 1024;
 
@@ -52,7 +52,7 @@ const diskCacheTargetBytes = 192 * 1024 * 1024;
 
 const diskCachePruneIntervalWrites = 64;
 
-const diskCacheVersion = "v1";
+const diskCacheVersion = "v2";
 
 export type ThumbnailMode = "lossless" | "fast";
 
@@ -168,7 +168,7 @@ export function attachmentThumbnailEntityTag(
   mode: ThumbnailMode = "lossless",
 ): string {
   const opaque = sourceEtag.trim().replace(/^W\//u, "").replace(/^"|"$/gu, "");
-  const token = mode === "fast" ? "f1" : "t1";
+  const token = mode === "fast" ? "f2" : "t1";
 
   return `"${opaque}-w${width}-${token}"`;
 }
@@ -322,12 +322,30 @@ async function derive(
   const rotated = image.orientation !== undefined && image.orientation >= 5;
   const imageWidth = rotated ? image.height : image.width;
   const imageHeight = rotated ? image.width : image.height;
+  const needsResize = imageWidth > width;
+  const targetWidth = needsResize ? width : imageWidth;
 
-  if (
-    imageWidth <= width ||
-    Math.ceil((imageHeight * width) / imageWidth) > maximumWebpDimension
-  )
-    return null;
+  const targetHeight = needsResize
+    ? Math.ceil((imageHeight * width) / imageWidth)
+    : imageHeight;
+
+  if (mode === "lossless") {
+    if (!needsResize || targetHeight > maximumWebpDimension) return null;
+  } else {
+    if (
+      targetWidth > maximumWebpDimension ||
+      targetHeight > maximumWebpDimension
+    ) {
+      return null;
+    }
+
+    if (
+      !needsResize &&
+      (image.format === "webp" || input.length <= 4 * 1024)
+    ) {
+      return null;
+    }
+  }
 
   if (image.format === "png" && isAnimatedPng(input)) return null;
 
@@ -340,11 +358,29 @@ async function derive(
       pipeline = pipeline.toColourspace("srgb");
     }
 
+    if (needsResize) {
+      pipeline = pipeline.resize({
+        width,
+        withoutEnlargement: true,
+        fastShrinkOnLoad: true,
+      });
+    }
+
     const content = await pipeline
-      .resize({ width, withoutEnlargement: true, fastShrinkOnLoad: true })
       .timeout({ seconds: 15 })
-      .webp({ quality: 82, smartSubsample: true, effort: 1 })
+      .webp({
+        quality: width >= 1920 ? 86 : 82,
+        smartSubsample: false,
+        effort: 0,
+      })
       .toBuffer();
+
+    if (
+      !needsResize &&
+      content.byteLength >= Math.floor(input.byteLength * 0.92)
+    ) {
+      return null;
+    }
 
     return {
       content,
@@ -400,7 +436,7 @@ async function readDiskCache(
       },
     };
   } catch {
-    await stat(origMarkerPath).catch(() => undefined);
+    void 0;
   }
 
   try {
@@ -540,6 +576,52 @@ async function encodeFromSource(
   });
 }
 
+export async function hasCachedThumbnail(
+  key: string,
+  width: number,
+  mode: ThumbnailMode,
+  cacheDir?: string,
+): Promise<{ hit: true; thumbnail: Thumbnail | null } | { hit: false }> {
+  const cacheEntryKey = `${key}:${width}:${mode}`;
+  const memoryCacheKey = `${cacheDir ?? ""}\0${cacheEntryKey}`;
+
+  if (cache.has(memoryCacheKey)) {
+    const thumbnail = cache.get(memoryCacheKey) ?? null;
+    cache.delete(memoryCacheKey);
+    cache.set(memoryCacheKey, thumbnail);
+
+    return { hit: true, thumbnail };
+  }
+
+  if (cacheDir !== undefined) {
+    const diskResult = await readDiskCache(cacheDir, cacheEntryKey);
+
+    if (diskResult.hit) {
+      remember(memoryCacheKey, diskResult.thumbnail);
+
+      return diskResult;
+    }
+  }
+
+  return { hit: false };
+}
+
+export function rememberPreparedThumbnail(
+  key: string,
+  width: number,
+  mode: ThumbnailMode,
+  cacheDir: string | undefined,
+  thumbnail: Thumbnail | null,
+): void {
+  const cacheEntryKey = `${key}:${width}:${mode}`;
+  const memoryCacheKey = `${cacheDir ?? ""}\0${cacheEntryKey}`;
+  remember(memoryCacheKey, thumbnail);
+
+  if (cacheDir !== undefined) {
+    void writeDiskCache(cacheDir, cacheEntryKey, thumbnail);
+  }
+}
+
 export function prepareLosslessThumbnail(
   key: string,
   width: number,
@@ -647,7 +729,8 @@ export async function prewarmAttachmentThumbnails(args: {
     warn: () => undefined,
   };
 
-  const widths = args.bytes.length > 100 * 1024 ? [320, 160, 640] : [320, 160];
+  const widths =
+    args.bytes.length > 50 * 1024 ? [160, 320, 640, 1280] : [160, 320, 640];
 
   await Promise.allSettled(
     widths.map((width) =>

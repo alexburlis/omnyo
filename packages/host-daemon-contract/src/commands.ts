@@ -83,6 +83,7 @@ import {
 export {
   HOST_ARTIFACT_MAX_BYTES,
   HOST_DAEMON_PROTOCOL_VERSION,
+  HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
   CLAUDE_PROFILE_USAGE_PROTOCOL_VERSION,
   CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
 } from "./protocol.js";
@@ -540,7 +541,9 @@ const hostReadFileCommandSchema = z
     }
   });
 
-export const HOST_FILE_CHUNK_MAX_BYTES = 64 * 1024;
+export const HOST_FILE_CHUNK_MAX_BYTES = 256 * 1024;
+
+export const HOST_IMAGE_THUMBNAIL_MAX_BYTES = 4 * 1024 * 1024;
 
 const hostReadFileChunkCommandSchema = z
   .object({
@@ -567,6 +570,41 @@ const hostReadFileChunkResultSchema = z
     content: z
       .instanceof(Uint8Array)
       .refine((content) => content.byteLength <= HOST_FILE_CHUNK_MAX_BYTES),
+  })
+  .strict();
+
+const hostReadImageThumbnailCommandSchema = z
+  .object({
+    type: z.literal("host.read_image_thumbnail"),
+    path: z.string().min(1),
+    rootPath: z.string().min(1),
+    width: z.number().int().min(16).max(4096),
+    mode: z.enum(["lossless", "fast"]),
+    ifNoneMatchRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
+  })
+  .strict();
+
+const hostReadImageThumbnailResultSchema = z
+  .object({
+    path: z.string().min(1),
+    sizeBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    modifiedAtMs: z.number().finite(),
+    mimeType: z.string().nullable(),
+    revision: z.string().regex(/^[a-f0-9]{64}$/u),
+    outcome: z.enum([
+      "thumbnail",
+      "not_modified",
+      "original_inline",
+      "original_stream",
+      "unsupported",
+    ]),
+    thumbnailMimeType: z.literal("image/webp").optional(),
+    content: z
+      .instanceof(Uint8Array)
+      .refine((content) => content.byteLength <= HOST_IMAGE_THUMBNAIL_MAX_BYTES),
   })
   .strict();
 
@@ -2161,6 +2199,12 @@ export const hostDaemonCommandRegistry = {
     "host.read_file_chunk",
     hostReadFileChunkCommandSchema,
     hostReadFileChunkResultSchema,
+    true,
+  ),
+  "host.read_image_thumbnail": onlineRpc(
+    "host.read_image_thumbnail",
+    hostReadImageThumbnailCommandSchema,
+    hostReadImageThumbnailResultSchema,
     true,
   ),
   "host.read_file_relative": onlineRpc(

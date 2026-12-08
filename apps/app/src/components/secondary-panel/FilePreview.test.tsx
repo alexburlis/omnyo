@@ -3,12 +3,14 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderWithoutTooltip,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { act, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import {
   FilePreview,
   buildCsvPreviewData,
@@ -165,6 +167,16 @@ vi.mock("@pierre/diffs/react", async () => {
     VirtualizerContext: React.createContext(undefined),
   };
 });
+
+function render(
+  ui: ReactElement,
+  options?: Parameters<typeof renderWithoutTooltip>[1],
+) {
+  return renderWithoutTooltip(ui, {
+    wrapper: TooltipProvider,
+    ...options,
+  });
+}
 
 function renderWithWorkerPool(ui: ReactElement) {
   const gate: PierreWorkerPoolGate = {
@@ -1340,5 +1352,38 @@ describe("FilePreview", () => {
       />,
     );
     expect(screen.getByTitle(path)).not.toBe(firstIframe);
+  });
+
+  it("renders fast inline thumbnails and opens a fast 2048 lightbox that upgrades to raw on zoom", () => {
+    const originalUrl = "/api/v1/threads/thread-1/host-files/tmp/screen.png";
+
+    render(
+      <FilePreview
+        path="/tmp/screen.png"
+        state={{ kind: "image", url: originalUrl }}
+      />,
+    );
+
+    const inlineImage = screen.getByRole("img", { name: "/tmp/screen.png" });
+    expect(inlineImage.getAttribute("src")).toBe(
+      `${originalUrl}?thumbnailWidth=640&thumbnailMode=fast`,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open /tmp/screen.png in full screen preview",
+      }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+
+    const lightboxImg = () => within(dialog).getByRole("img");
+    expect(lightboxImg().getAttribute("src")).toBe(
+      `${originalUrl}?thumbnailWidth=2048&thumbnailMode=fast`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(lightboxImg().getAttribute("src")).toBe(originalUrl);
   });
 });

@@ -21,6 +21,7 @@ const initialView: View = { scale: 1, x: 0, y: 0 };
 
 export function ZoomableImage({
   src,
+  fullResolutionSrc,
   placeholderSrc,
   alt,
   onClose,
@@ -29,6 +30,7 @@ export function ZoomableImage({
 }: {
   checkerStyle: CSSProperties;
   className?: string;
+  fullResolutionSrc?: string | null;
   placeholderSrc?: string | null;
   src: string;
   alt: string;
@@ -39,17 +41,27 @@ export function ZoomableImage({
   const [view, setView] = useState(initialView);
   const [isZoomAnimating, setIsZoomAnimating] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [upgradedForSrc, setUpgradedForSrc] = useState<string | null>(null);
+
+  const canUpgradeFullResolution =
+    Boolean(fullResolutionSrc) && fullResolutionSrc !== src;
+
+  const upgradeActive = canUpgradeFullResolution && upgradedForSrc === src;
+  const displaySrc = upgradeActive && fullResolutionSrc ? fullResolutionSrc : src;
+  const activePlaceholder = upgradeActive ? src : placeholderSrc;
 
   useLayoutEffect(() => {
     const element = image.current;
 
     if (element?.complete && element.naturalWidth > 0) {
-      setLoadedSrc(src);
+      setLoadedSrc(displaySrc);
     }
-  }, [src]);
+  }, [displaySrc]);
 
   const showPlaceholder =
-    Boolean(placeholderSrc) && placeholderSrc !== src && loadedSrc !== src;
+    Boolean(activePlaceholder) &&
+    activePlaceholder !== displaySrc &&
+    loadedSrc !== displaySrc;
 
   const current = useRef(initialView);
   const pointers = useRef(new Map<number, Point>());
@@ -63,6 +75,10 @@ export function ZoomableImage({
     const element = image.current;
     const area = surface.current;
     const scale = Math.min(8, Math.max(1, next.scale));
+
+    if (scale >= 2 && canUpgradeFullResolution) {
+      setUpgradedForSrc(src);
+    }
 
     const maxX = Math.max(
       0,
@@ -236,10 +252,10 @@ export function ZoomableImage({
           zoom(current.current.scale > 1 ? 1 : 3, point(event));
         }}
       >
-        {showPlaceholder && placeholderSrc ? (
+        {showPlaceholder && activePlaceholder ? (
           <img
             aria-hidden="true"
-            src={placeholderSrc}
+            src={activePlaceholder}
             alt=""
             draggable={false}
             onDragStart={(event) => event.preventDefault()}
@@ -257,12 +273,12 @@ export function ZoomableImage({
         ) : null}
         <img
           ref={image}
-          src={src}
+          src={displaySrc}
           alt={alt}
           decoding="async"
           draggable={false}
-          onLoad={() => setLoadedSrc(src)}
-          onError={() => setLoadedSrc(src)}
+          onLoad={() => setLoadedSrc(displaySrc)}
+          onError={() => setLoadedSrc(displaySrc)}
           onDragStart={(event) => event.preventDefault()}
           data-zoom-animating={isZoomAnimating ? "true" : undefined}
           className={cn(

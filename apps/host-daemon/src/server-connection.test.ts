@@ -940,7 +940,7 @@ describe("ServerConnection", () => {
       });
       expect(
         beforeControl.reduce((sum, [frame]) => sum + wireBytes(frame), 0),
-      ).toBeLessThan(384 * 1024);
+      ).toBeLessThan(1280 * 1024);
       const received = [];
 
       for (const [frame] of sends) {
@@ -975,7 +975,7 @@ describe("ServerConnection", () => {
 
       if (!socket) throw new Error("Expected test socket");
 
-      const content = new Uint8Array(64 * 1024).fill(129);
+      const content = new Uint8Array(256 * 1024).fill(129);
 
       const reply = {
         type: "host-rpc.response" as const,

@@ -1,7 +1,9 @@
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
+import { getSessionById } from "@omnyo/db";
 import {
   HOST_FILE_CHUNK_MAX_BYTES,
+  HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
   type HostDaemonOnlineRpcResultByType,
 } from "@omnyo/host-daemon-contract";
 import { ApiError } from "../../errors.js";
@@ -14,22 +16,132 @@ import {
 } from "./daemon-file-response.js";
 import { parseSingleByteRange } from "./file-byte-range.js";
 import {
+  canReadLocalServerHostDirectly,
+  serveLocalHostFileStream,
+} from "./local-host-file.js";
+import {
   fastThumbnailMimeTypes,
+  hasCachedThumbnail,
   losslessThumbnailMimeTypes,
   prepareLosslessThumbnail,
+  rememberPreparedThumbnail,
   type ThumbnailMode,
 } from "../lib/lossless-thumbnails.js";
 
 const THUMBNAIL_TAG_TOKEN = "t1";
 
-const FAST_THUMBNAIL_TAG_TOKEN = "f1";
+const FAST_THUMBNAIL_TAG_TOKEN = "f2";
 
 const FAST_THUMBNAIL_CACHE_CONTROL =
-  "private, max-age=60, stale-while-revalidate=86400";
+  "private, max-age=300, stale-while-revalidate=86400";
 
 const THUMBNAIL_SOURCE_MAX_BYTES = 16 * 1024 * 1024;
 
-const FILE_READ_AHEAD_CHUNKS = 16;
+const FILE_READ_AHEAD_CHUNKS = 8;
+
+const MAX_KNOWN_REMOTE_REVISIONS = 4096;
+
+const REMOTE_THUMBNAIL_PATH_PATTERN =
+  /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/iu;
+
+type RemoteThumbnailResult =
+  HostDaemonOnlineRpcResultByType["host.read_image_thumbnail"];
+
+const knownRemoteFileRevisions = new Map<string, string>();
+
+const pendingRemoteThumbnails = new Map<string, Promise<RemoteThumbnailResult>>();
+
+function rememberKnownRemoteRevision(key: string, revision: string): void {
+  knownRemoteFileRevisions.delete(key);
+  knownRemoteFileRevisions.set(key, revision);
+
+  while (knownRemoteFileRevisions.size > MAX_KNOWN_REMOTE_REVISIONS) {
+    const oldest = knownRemoteFileRevisions.entries().next().value;
+
+    if (oldest === undefined) break;
+    knownRemoteFileRevisions.delete(oldest[0]);
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function extractClientThumbnailRevision(
+  ifNoneMatch: string | null,
+  width: number,
+  token: string,
+): string | undefined {
+  if (ifNoneMatch === null) return undefined;
+
+  const pattern = new RegExp(
+    `^(?:W/)?"file-([a-f0-9]{64})-w${width}-${escapeRegExp(token)}"$`,
+    "u",
+  );
+
+  for (const part of ifNoneMatch.split(",")) {
+    const match = pattern.exec(part.trim());
+
+    if (match?.[1] !== undefined) return match[1];
+  }
+
+  return undefined;
+}
+
+function withAbortSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason);
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function coalescedRemoteThumbnailRpc(
+  deps: LoggedWorkSessionDeps,
+  target: { hostId: string; path: string; rootPath: string },
+  thumbnail: ThumbnailRequest,
+  ifNoneMatchRevision: string | undefined,
+  signal: AbortSignal,
+): Promise<RemoteThumbnailResult> {
+  const dedupKey = `${target.hostId}\u0000${target.rootPath}\u0000${target.path}\u0000${thumbnail.width}\u0000${thumbnail.mode}\u0000${ifNoneMatchRevision ?? ""}`;
+  let pending = pendingRemoteThumbnails.get(dedupKey);
+
+  if (pending === undefined) {
+    pending = callHostRetryableOnlineRpc(deps, {
+      hostId: target.hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: {
+        type: "host.read_image_thumbnail",
+        path: target.path,
+        rootPath: target.rootPath,
+        width: thumbnail.width,
+        mode: thumbnail.mode,
+        ...(ifNoneMatchRevision !== undefined ? { ifNoneMatchRevision } : {}),
+      },
+    }).finally(() => {
+      if (pendingRemoteThumbnails.get(dedupKey) === pending) {
+        pendingRemoteThumbnails.delete(dedupKey);
+      }
+    });
+
+    pendingRemoteThumbnails.set(dedupKey, pending);
+  }
+
+  return withAbortSignal(pending, signal);
+}
 
 type FileChunk = HostDaemonOnlineRpcResultByType["host.read_file_chunk"];
 
@@ -248,6 +360,33 @@ export async function serveDaemonFileStream(
   prepareHeaders: (metadata: FileChunk) => Headers,
   thumbnail: ThumbnailRequest | null,
 ): Promise<Response> {
+  if (canReadLocalServerHostDirectly(deps, target.hostId)) {
+    return await serveLocalHostFileStream(
+      deps,
+      target,
+      request,
+      prepareHeaders,
+      thumbnail,
+      {
+        thumbnailTagToken: THUMBNAIL_TAG_TOKEN,
+        fastThumbnailTagToken: FAST_THUMBNAIL_TAG_TOKEN,
+        fastThumbnailCacheControl: FAST_THUMBNAIL_CACHE_CONTROL,
+        thumbnailSourceMaxBytes: THUMBNAIL_SOURCE_MAX_BYTES,
+      },
+    ).catch((error) => {
+      if (error instanceof ApiError && error.body.code === "file_changed") {
+        throw new ApiError(
+          409,
+          "file_changed",
+          "File changed during read; retry the request",
+          true,
+        );
+      }
+
+      return remapDaemonFileRouteError(error);
+    });
+  }
+
   const read: ReadChunk = (offset, length, revision, signal) =>
     callHostRetryableOnlineRpc(deps, {
       hostId: target.hostId,
@@ -264,6 +403,236 @@ export async function serveDaemonFileStream(
     });
 
   try {
+    if (
+      thumbnail !== null &&
+      REMOTE_THUMBNAIL_PATH_PATTERN.test(target.path)
+    ) {
+      const sessionId = deps.hub.getDaemonSessionIdForHost(target.hostId);
+
+      const session =
+        sessionId === null ? null : getSessionById(deps.db, { sessionId });
+
+      if (
+        session !== null &&
+        session.protocolVersion >= HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION
+      ) {
+        const cacheDir = join(deps.config.dataDir, "cache", "thumbnails");
+
+        const token =
+          thumbnail.mode === "fast"
+            ? FAST_THUMBNAIL_TAG_TOKEN
+            : THUMBNAIL_TAG_TOKEN;
+
+        const revisionKey = `${target.hostId}\u0000${target.rootPath}\u0000${target.path}`;
+        const ifNoneMatchHeader = request.headers.get("if-none-match");
+
+        const clientRev = extractClientThumbnailRevision(
+          ifNoneMatchHeader,
+          thumbnail.width,
+          token,
+        );
+
+        let ifNoneMatchRevision = clientRev;
+
+        if (ifNoneMatchRevision === undefined) {
+          const knownRev = knownRemoteFileRevisions.get(revisionKey);
+
+          if (knownRev !== undefined) {
+            const knownSourceKey = `host:${target.hostId}:${target.path}:${knownRev}`;
+
+            const cachedEntry = await hasCachedThumbnail(
+              knownSourceKey,
+              thumbnail.width,
+              thumbnail.mode,
+              cacheDir,
+            );
+
+            if (cachedEntry.hit && cachedEntry.thumbnail !== null) {
+              ifNoneMatchRevision = knownRev;
+            }
+          }
+        }
+
+        let thumbResult = await coalescedRemoteThumbnailRpc(
+          deps,
+          target,
+          thumbnail,
+          ifNoneMatchRevision,
+          request.signal,
+        );
+
+        request.signal.throwIfAborted();
+
+        rememberKnownRemoteRevision(revisionKey, thumbResult.revision);
+
+        let entityTag = `W/"file-${thumbResult.revision}-w${thumbnail.width}-${token}"`;
+        let sourceKey = `host:${target.hostId}:${target.path}:${thumbResult.revision}`;
+
+        if (
+          thumbResult.outcome === "not_modified" &&
+          !requestMatchesEntityTag(ifNoneMatchHeader ?? undefined, entityTag)
+        ) {
+          const cached = await hasCachedThumbnail(
+            sourceKey,
+            thumbnail.width,
+            thumbnail.mode,
+            cacheDir,
+          );
+
+          if (!cached.hit || cached.thumbnail === null) {
+            thumbResult = await coalescedRemoteThumbnailRpc(
+              deps,
+              target,
+              thumbnail,
+              undefined,
+              request.signal,
+            );
+            request.signal.throwIfAborted();
+            rememberKnownRemoteRevision(revisionKey, thumbResult.revision);
+            entityTag = `W/"file-${thumbResult.revision}-w${thumbnail.width}-${token}"`;
+            sourceKey = `host:${target.hostId}:${target.path}:${thumbResult.revision}`;
+          }
+        }
+
+        const metadata: FileChunk = {
+          path: thumbResult.path,
+          sizeBytes: thumbResult.sizeBytes,
+          modifiedAtMs: thumbResult.modifiedAtMs,
+          mimeType: thumbResult.mimeType,
+          revision: thumbResult.revision,
+          offset: 0,
+          content:
+            thumbResult.outcome === "original_inline"
+              ? thumbResult.content
+              : new Uint8Array(0),
+        };
+
+        const headers = prepareHeaders(metadata);
+
+        if (!isThumbnailSource(metadata, thumbnail.mode)) {
+          return await createDaemonFileStreamResponse(
+            metadata,
+            read,
+            request,
+            headers,
+          );
+        }
+
+        headers.set("etag", entityTag);
+        headers.set(
+          "last-modified",
+          new Date(metadata.modifiedAtMs).toUTCString(),
+        );
+
+        if (!headers.has("cache-control")) {
+          headers.set(
+            "cache-control",
+            thumbnail.mode === "fast"
+              ? FAST_THUMBNAIL_CACHE_CONTROL
+              : "private, no-cache",
+          );
+        }
+
+        if (thumbResult.outcome === "not_modified") {
+          if (
+            requestMatchesEntityTag(ifNoneMatchHeader ?? undefined, entityTag)
+          ) {
+            return new Response(null, { status: 304, headers });
+          }
+
+          const cached = await hasCachedThumbnail(
+            sourceKey,
+            thumbnail.width,
+            thumbnail.mode,
+            cacheDir,
+          );
+
+          if (cached.hit && cached.thumbnail !== null) {
+            headers.set("content-type", cached.thumbnail.mimeType);
+            headers.set(
+              "content-length",
+              String(cached.thumbnail.content.length),
+            );
+
+            return new Response(
+              request.method === "HEAD"
+                ? null
+                : new Uint8Array(cached.thumbnail.content),
+              { status: 200, headers },
+            );
+          }
+        }
+
+        if (thumbResult.outcome === "thumbnail") {
+          const mimeType = thumbResult.thumbnailMimeType ?? "image/webp";
+
+          rememberPreparedThumbnail(
+            sourceKey,
+            thumbnail.width,
+            thumbnail.mode,
+            cacheDir,
+            {
+              content: Buffer.from(thumbResult.content),
+              etag: entityTag,
+              mimeType,
+            },
+          );
+
+          if (
+            requestMatchesEntityTag(ifNoneMatchHeader ?? undefined, entityTag)
+          ) {
+            return new Response(null, { status: 304, headers });
+          }
+
+          headers.set("content-type", mimeType);
+          headers.set("content-length", String(thumbResult.content.byteLength));
+
+          return new Response(
+            request.method === "HEAD"
+              ? null
+              : new Uint8Array(thumbResult.content),
+            { status: 200, headers },
+          );
+        }
+
+        if (
+          thumbResult.outcome === "original_inline" ||
+          thumbResult.outcome === "original_stream"
+        ) {
+          rememberPreparedThumbnail(
+            sourceKey,
+            thumbnail.width,
+            thumbnail.mode,
+            cacheDir,
+            null,
+          );
+
+          return await createDaemonFileStreamResponse(
+            metadata,
+            read,
+            request,
+            headers,
+            entityTag,
+          );
+        }
+
+        if (thumbResult.outcome === "unsupported") {
+          return await createThumbnailResponse({
+            cacheDir,
+            headers,
+            key: sourceKey,
+            logger: deps.logger,
+            metadata,
+            mode: thumbnail.mode,
+            read,
+            request,
+            sourceKey,
+            width: thumbnail.width,
+          });
+        }
+      }
+    }
+
     const firstLength =
       request.method === "GET" &&
       thumbnail === null &&

@@ -3,6 +3,7 @@ import { CatalogWatchOwner } from "./catalog-watch-owner.js";
 import type { ChildProcess } from "node:child_process";
 import { Socket } from "node:net";
 import path from "node:path";
+import type { WorkloadQosClamp } from "@omnyo/process-utils";
 import {
   abandonManagedChild,
   forkManagedIpcChild,
@@ -101,6 +102,7 @@ class WorkspaceReadProcess {
     private readonly onChange: () => void = () => undefined,
     private readonly options: {
       mutating?: boolean;
+      qosClamp?: WorkloadQosClamp | null;
     } = {},
   ) {}
 
@@ -141,7 +143,8 @@ class WorkspaceReadProcess {
 
               if (
                 request.kind !== "rpc" ||
-                request.command.type !== "host.read_file_chunk" ||
+                (request.command.type !== "host.read_file_chunk" &&
+                  request.command.type !== "host.read_image_thumbnail") ||
                 this.pending.size <= 1
               ) {
                 this.fail(error);
@@ -269,6 +272,9 @@ class WorkspaceReadProcess {
       baseUrl: import.meta.url,
       candidates: READER_ENTRY_CANDIDATES,
       missingMessage: "Workspace read child entry is missing",
+      ...(this.options.qosClamp !== undefined
+        ? { qosClamp: this.options.qosClamp }
+        : {}),
       serialization: this.options.mutating ? undefined : "advanced",
       stderr: "pipe",
     });
@@ -620,7 +626,11 @@ interface IdleReader {
   timer: ReturnType<typeof setTimeout>;
 }
 
-const MAX_SHARED_CHUNK_READS = 16;
+const MAX_SHARED_CHUNK_READS = 128;
+
+const MAX_CHUNK_READERS = 2;
+
+const CHUNK_READER_SCALE_UP_PENDING = 8;
 
 export const STANDBY_IDLE_TIMEOUT_MS = 5 * 60_000;
 
@@ -651,7 +661,7 @@ class FilesystemReaderPool {
 
   start(): void {
     if (this.standby && !this.standby.isStopped()) return;
-    this.standby = new WorkspaceReadProcess();
+    this.standby = new WorkspaceReadProcess(() => undefined, { qosClamp: null });
     this.standby.startIdle();
     this.scheduleStandbyIdleTimer(this.standby);
   }
@@ -661,14 +671,38 @@ class FilesystemReaderPool {
   ): Promise<T> {
     if (!this.standby || this.standby.isStopped()) this.start();
     const epoch = this.drainEpoch;
-    let reader = this.standby?.canReadChunk() ? this.standby : undefined;
 
-    if (!reader) {
-      for (const active of this.chunkReaders) {
-        if (active.canReadChunk()) {
-          reader = active;
-          break;
-        }
+    const candidates: WorkspaceReadProcess[] = [];
+
+    if (this.standby?.canReadChunk()) {
+      candidates.push(this.standby);
+    }
+
+    for (const active of this.chunkReaders) {
+      if (active !== this.standby && active.canReadChunk()) {
+        candidates.push(active);
+      }
+    }
+
+    candidates.sort((left, right) => left.pendingCount - right.pendingCount);
+
+    let reader = candidates[0];
+
+    const liveChunkReaderCount =
+      this.chunkReaders.size +
+      (this.standby &&
+      !this.standby.isStopped() &&
+      !this.chunkReaders.has(this.standby)
+        ? 1
+        : 0);
+
+    if (
+      reader === undefined ||
+      (reader.pendingCount >= CHUNK_READER_SCALE_UP_PENDING &&
+        liveChunkReaderCount < MAX_CHUNK_READERS)
+    ) {
+      if (liveChunkReaderCount < MAX_CHUNK_READERS) {
+        reader = new WorkspaceReadProcess(() => undefined, { qosClamp: null });
       }
     }
 
@@ -688,7 +722,7 @@ class FilesystemReaderPool {
           reader.setReferenced(false);
           this.scheduleStandbyIdleTimer(reader);
         } else {
-          this.release(reader);
+          void reader.dispose();
         }
       }
     }
@@ -904,7 +938,11 @@ export function readIsolatedFilesystemCommand<
     return parseHostDaemonOnlineRpcResultForCommand(command, response.result);
   };
 
-  if (command.type !== "host.read_file_chunk" || options.signal !== undefined)
+  if (
+    (command.type !== "host.read_file_chunk" &&
+      command.type !== "host.read_image_thumbnail") ||
+    options.signal !== undefined
+  )
     return filesystemReaders.run(perform, options.signal);
 
   return filesystemReaders.runChunk(perform);

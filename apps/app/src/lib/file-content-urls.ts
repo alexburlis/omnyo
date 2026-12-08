@@ -105,6 +105,26 @@ export function buildFastInlineImageSources(
   };
 }
 
+export function buildFastLightboxImageUrl(originalUrl: string): string {
+  if (!originalUrl.startsWith("/") || originalUrl.startsWith("//")) {
+    return originalUrl;
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(originalUrl, "http://omnyo.local");
+  } catch {
+    return originalUrl;
+  }
+
+  if (!supportsFastThumbnailUrl(parsed)) {
+    return originalUrl;
+  }
+
+  return withThumbnailParams(parsed, "2048", "fast");
+}
+
 function encodePathSegments(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }

@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import pathModule from "node:path";
 import {
   HOST_FILE_CHUNK_MAX_BYTES,
+  HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
   type HostDaemonOnlineRpcRequestMessage,
 } from "@omnyo/host-daemon-contract";
 import { hostDaemonSessions } from "@omnyo/db";
@@ -43,8 +47,15 @@ function serveFiles(
     hostId: string;
     sessionId: string;
     files: Map<string, HostFile>;
+    protocolVersion?: number;
   },
 ): HostCommand[] {
+  harness.db
+    .update(hostDaemonSessions)
+    .set({ protocolVersion: args.protocolVersion ?? 270 })
+    .where(eq(hostDaemonSessions.id, args.sessionId))
+    .run();
+
   const commands: HostCommand[] = [];
   registerHostRpcResponder(harness, {
     hostId: args.hostId,
@@ -1118,6 +1129,11 @@ describe("thread host-file thumbnails", () => {
       const bytes = await imagePattern(1200, 600);
       const stalled = createDeferredPromise<void>();
       const released = createDeferredPromise<void>();
+      harness.db
+        .update(hostDaemonSessions)
+        .set({ protocolVersion: 270 })
+        .where(eq(hostDaemonSessions.id, session.id))
+        .run();
       registerHostRpcResponder(harness, {
         hostId: host.id,
         sessionId: session.id,
@@ -1214,9 +1230,9 @@ describe("thread host-file thumbnails", () => {
       expect(fast640.status).toBe(200);
       expect(fast320.headers.get("content-type")).toBe("image/webp");
       expect(fast640.headers.get("cache-control")).toBe(
-        "private, max-age=60, stale-while-revalidate=86400",
+        "private, max-age=300, stale-while-revalidate=86400",
       );
-      expect(fast640.headers.get("etag")).toBe(`W/"file-${REVISION}-w640-f1"`);
+      expect(fast640.headers.get("etag")).toBe(`W/"file-${REVISION}-w640-f2"`);
 
       expect(
         chunkLengths(commands, path).filter((length) => length > 0),
@@ -1246,5 +1262,371 @@ describe("thread host-file thumbnails", () => {
       expect(storageThumb.status).toBe(200);
       expect(storageThumb.headers.get("content-type")).toBe("image/webp");
     });
+  });
+
+  it("transcodes narrow retina PNGs in fast mode while preserving exact lossless originals", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session, thread } = seedThreadFixture(harness);
+      const path = "/tmp/thumbnails/narrow-retina.png";
+      const bytes = await imagePattern(750, 1334);
+
+      serveFiles(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        files: new Map([[path, { bytes, mimeType: "image/png" }]]),
+      });
+
+      const base = `/api/v1/threads/${thread.id}/host-files${path}`;
+
+      const fast = await harness.app.request(
+        `${base}?thumbnailWidth=1280&thumbnailMode=fast`,
+      );
+
+      expect(fast.status).toBe(200);
+      expect(fast.headers.get("content-type")).toBe("image/webp");
+      expect(fast.headers.get("etag")).toBe(`W/"file-${REVISION}-w1280-f2"`);
+      expect(fast.headers.get("cache-control")).toBe(
+        "private, max-age=300, stale-while-revalidate=86400",
+      );
+      const fastBytes = Buffer.from(await fast.arrayBuffer());
+      expect(fastBytes.length).toBeLessThan(bytes.length);
+      expect((await sharp(fastBytes).metadata()).width).toBe(750);
+
+      const lossless = await harness.app.request(
+        `${base}?thumbnailWidth=1280&thumbnailMode=lossless`,
+      );
+
+      expect(lossless.status).toBe(200);
+      expect(lossless.headers.get("content-type")).toBe("image/png");
+      expect(digest(new Uint8Array(await lossless.arrayBuffer()))).toBe(
+        digest(bytes),
+      );
+    });
+  });
+
+  it("serves primary local server host files directly from disk with zero RPCs, Range/304, and confinement checks", async () => {
+    const tempDir = await fs.mkdtemp(
+      pathModule.join(os.tmpdir(), "omnyo-local-host-"),
+    );
+
+    try {
+      await withTestHarness(async (harness) => {
+        const { host, session, thread } = seedThreadFixture(harness);
+        seedPrimaryHost(harness.deps, host.id);
+        harness.db
+          .update(hostDaemonSessions)
+          .set({ dataDir: harness.deps.config.dataDir })
+          .where(eq(hostDaemonSessions.id, session.id))
+          .run();
+
+        const localPngPath = pathModule.join(tempDir, "local-retina.png");
+        const pngBytes = await imagePattern(750, 1334);
+        await fs.writeFile(localPngPath, pngBytes);
+
+        const outsideDir = await fs.mkdtemp(
+          pathModule.join(os.tmpdir(), "omnyo-local-outside-"),
+        );
+
+        try {
+          const outsideFile = pathModule.join(outsideDir, "secret.txt");
+          await fs.writeFile(outsideFile, "secret", "utf8");
+          const linkPath = pathModule.join(tempDir, "escape.png");
+          await fs.symlink(outsideFile, linkPath);
+
+          const rpcCalls: string[] = [];
+          registerHostRpcResponder(harness, {
+            hostId: host.id,
+            sessionId: session.id,
+            handle: ({ command }) => {
+              rpcCalls.push(command.type);
+              throw new Error(`Unexpected RPC ${command.type}`);
+            },
+          });
+
+          const url = `/api/v1/threads/${thread.id}/host-files${localPngPath}`;
+
+          const fast = await harness.app.request(
+            `${url}?thumbnailWidth=1280&thumbnailMode=fast`,
+          );
+
+          expect(fast.status).toBe(200);
+          expect(fast.headers.get("content-type")).toBe("image/webp");
+          expect(fast.headers.get("cache-control")).toBe(
+            "private, max-age=300, stale-while-revalidate=86400",
+          );
+          const etag = fast.headers.get("etag")!;
+          expect(etag).toMatch(/^W\/"file-[a-f0-9]{64}-w1280-f2"$/u);
+          expect(rpcCalls).toEqual([]);
+
+          const revalidated = await harness.app.request(
+            `${url}?thumbnailWidth=1280&thumbnailMode=fast`,
+            { headers: { "if-none-match": etag } },
+          );
+
+          expect(revalidated.status).toBe(304);
+          expect(rpcCalls).toEqual([]);
+
+          const rangeRes = await harness.app.request(url, {
+            headers: { range: "bytes=0-15" },
+          });
+
+          expect(rangeRes.status).toBe(206);
+          expect(rangeRes.headers.get("content-range")).toBe(
+            `bytes 0-15/${pngBytes.length}`,
+          );
+          expect(Buffer.from(await rangeRes.arrayBuffer())).toEqual(
+            pngBytes.subarray(0, 16),
+          );
+
+          const headRes = await harness.app.request(url, { method: "HEAD" });
+          expect(headRes.status).toBe(200);
+          expect(headRes.headers.get("content-length")).toBe(
+            String(pngBytes.length),
+          );
+          expect(await headRes.text()).toBe("");
+
+          const missing = await harness.app.request(
+            `/api/v1/threads/${thread.id}/host-files${pathModule.join(tempDir, "missing.png")}`,
+          );
+
+          expect(missing.status).toBe(404);
+
+          const { project } = seedProjectWithSource(harness.deps, {
+            hostId: host.id,
+            path: tempDir,
+          });
+
+          const projectEscape = await harness.app.request(
+            `/api/v1/projects/${project.id}/files/escape.png`,
+          );
+
+          expect(projectEscape.status).toBe(400);
+          expect(rpcCalls).toEqual([]);
+        } finally {
+          await fs.rm(outsideDir, { recursive: true, force: true });
+        }
+      });
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses remote host.read_image_thumbnail on v271 daemons for thumbnail, not_modified, inline, stream, and unsupported fallbacks", async () => {
+    const tempDir = await fs.mkdtemp(
+      pathModule.join(os.tmpdir(), "omnyo-remote-thumb-"),
+    );
+
+    try {
+      await withTestHarness(async (harness) => {
+        const { host, session, thread } = seedThreadFixture(harness);
+        expect(session.protocolVersion).toBe(
+          HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
+        );
+
+        const retinaPath = pathModule.join(tempDir, "retina.png");
+        const svgPath = pathModule.join(tempDir, "small.svg");
+        const streamPath = pathModule.join(tempDir, "narrow-lossless.png");
+        const unsupportedPath = pathModule.join(tempDir, "fallback.png");
+
+        const retinaBytes = await imagePattern(750, 1334);
+        const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+        const narrowBytes = await imagePattern(640, 640);
+        const fallbackBytes = await imagePattern(1200, 600);
+
+        await Promise.all([
+          fs.writeFile(retinaPath, retinaBytes),
+          fs.writeFile(svgPath, svgBytes),
+          fs.writeFile(streamPath, narrowBytes),
+          fs.writeFile(unsupportedPath, fallbackBytes),
+        ]);
+
+        const commands: HostCommand[] = [];
+
+        registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle: async ({ command }) => {
+            commands.push(command);
+
+            if (command.type === "host.read_image_thumbnail") {
+              if (command.path === unsupportedPath) {
+                const stat = await fs.stat(unsupportedPath, { bigint: true });
+
+                const rev = createHash("sha256")
+                  .update(
+                    [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
+                      ":",
+                    ),
+                  )
+                  .digest("hex");
+
+                return {
+                  ok: true,
+                  result: {
+                    path: command.path,
+                    sizeBytes: fallbackBytes.length,
+                    modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+                    mimeType: "image/png",
+                    revision: rev,
+                    outcome: "unsupported",
+                    content: new Uint8Array(0),
+                  },
+                };
+              }
+
+              const bytes = await fs.readFile(command.path);
+              const stat = await fs.stat(command.path, { bigint: true });
+
+              const rev = createHash("sha256")
+                .update(
+                  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
+                    ":",
+                  ),
+                )
+                .digest("hex");
+
+              if (command.ifNoneMatchRevision === rev) {
+                return {
+                  ok: true,
+                  result: {
+                    path: command.path,
+                    sizeBytes: bytes.length,
+                    modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+                    mimeType: "image/png",
+                    revision: rev,
+                    outcome: "not_modified",
+                    content: new Uint8Array(0),
+                  },
+                };
+              }
+
+              if (command.mode === "lossless") {
+                return {
+                  ok: true,
+                  result: {
+                    path: command.path,
+                    sizeBytes: bytes.length,
+                    modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+                    mimeType: "image/png",
+                    revision: rev,
+                    outcome: "original_stream",
+                    content: new Uint8Array(0),
+                  },
+                };
+              }
+
+              const webp = await sharp(bytes)
+                .resize({ width: command.width, withoutEnlargement: true })
+                .webp({ quality: 82, smartSubsample: false, effort: 0 })
+                .toBuffer();
+
+              return {
+                ok: true,
+                result: {
+                  path: command.path,
+                  sizeBytes: bytes.length,
+                  modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+                  mimeType: "image/png",
+                  revision: rev,
+                  outcome: "thumbnail",
+                  thumbnailMimeType: "image/webp",
+                  content: new Uint8Array(webp),
+                },
+              };
+            }
+
+            if (command.type === "host.read_file_chunk") {
+              const bytes = await fs.readFile(command.path);
+              const stat = await fs.stat(command.path, { bigint: true });
+
+              const rev = createHash("sha256")
+                .update(
+                  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
+                    ":",
+                  ),
+                )
+                .digest("hex");
+
+              return {
+                ok: true,
+                result: {
+                  path: command.path,
+                  sizeBytes: bytes.length,
+                  modifiedAtMs: Number(stat.mtimeNs) / 1_000_000,
+                  mimeType:
+                    command.path === svgPath ? "image/svg+xml" : "image/png",
+                  revision: rev,
+                  offset: command.offset,
+                  content: bytes.subarray(
+                    command.offset,
+                    command.offset + command.length,
+                  ),
+                },
+              };
+            }
+
+            throw new Error(`Unexpected command ${command.type}`);
+          },
+        });
+
+        const retinaUrl = `/api/v1/threads/${thread.id}/host-files${retinaPath}?thumbnailWidth=1280&thumbnailMode=fast`;
+        const first = await harness.app.request(retinaUrl);
+        expect(first.status).toBe(200);
+        expect(first.headers.get("content-type")).toBe("image/webp");
+        expect(commands.map((c) => c.type)).toEqual(["host.read_image_thumbnail"]);
+
+        const etag = first.headers.get("etag")!;
+
+        const revalidated = await harness.app.request(retinaUrl, {
+          headers: { "if-none-match": etag },
+        });
+
+        expect(revalidated.status).toBe(304);
+        expect(commands.at(-1)).toMatchObject({
+          type: "host.read_image_thumbnail",
+          ifNoneMatchRevision: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        });
+
+        const repeat = await harness.app.request(retinaUrl);
+        expect(repeat.status).toBe(200);
+        expect(repeat.headers.get("content-type")).toBe("image/webp");
+        expect(commands.at(-1)).toMatchObject({
+          type: "host.read_image_thumbnail",
+          ifNoneMatchRevision: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        });
+
+        commands.length = 0;
+
+        const streamRes = await harness.app.request(
+          `/api/v1/threads/${thread.id}/host-files${streamPath}?thumbnailWidth=1280&thumbnailMode=lossless`,
+        );
+
+        expect(streamRes.status).toBe(200);
+        expect(streamRes.headers.get("content-type")).toBe("image/png");
+        expect(commands[0]?.type).toBe("host.read_image_thumbnail");
+        expect(
+          commands
+            .filter((c) => c.type === "host.read_file_chunk")
+            .every((c) => c.type === "host.read_file_chunk" && c.length > 0),
+        ).toBe(true);
+
+        commands.length = 0;
+
+        const fallbackRes = await harness.app.request(
+          `/api/v1/threads/${thread.id}/host-files${unsupportedPath}?thumbnailWidth=640&thumbnailMode=fast`,
+        );
+
+        expect(fallbackRes.status).toBe(200);
+        expect(fallbackRes.headers.get("content-type")).toBe("image/webp");
+        expect(commands[0]?.type).toBe("host.read_image_thumbnail");
+        expect(
+          commands
+            .filter((c) => c.type === "host.read_file_chunk")
+            .every((c) => c.type === "host.read_file_chunk" && c.length > 0),
+        ).toBe(true);
+      });
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

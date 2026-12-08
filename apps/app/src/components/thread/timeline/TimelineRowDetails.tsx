@@ -32,6 +32,7 @@ import {
 } from "./useTimelineWorkRowFullOutput.js";
 import {
   buildFastInlineImageSources,
+  buildFastLightboxImageUrl,
   buildThreadHostFileContentUrl,
 } from "@/lib/file-content-urls";
 import { prefetchImageUrl } from "@/lib/image-prefetch";
@@ -70,7 +71,7 @@ interface OutputPreviewNoteProps {
 function resolveImageViewSources(
   resolveImageViewSrc: ThreadTimelineImageViewSrcResolver | undefined,
   row: ImageWorkRow,
-): { original: string; preview: string; srcSet?: string } | null {
+): { original: string; preview: string; lightbox: string; srcSet?: string } | null {
   if (!row.path || (row.workKind === "image-generation" && row.error)) {
     return null;
   }
@@ -78,15 +79,17 @@ function resolveImageViewSources(
   if (resolveImageViewSrc) {
     const src = resolveImageViewSrc({ path: row.path, threadId: row.threadId });
 
-    return { original: src, preview: src };
+    return { original: src, preview: src, lightbox: src };
   }
 
   const original = buildThreadHostFileContentUrl(row.threadId, row.path);
   const fast = buildFastInlineImageSources(original, "card");
+  const lightbox = buildFastLightboxImageUrl(original);
 
   return {
     original,
     preview: fast?.src ?? original,
+    lightbox,
     ...(fast ? { srcSet: fast.srcSet } : {}),
   };
 }
@@ -128,8 +131,8 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
           CONTROL_PRESS_FEEDBACK,
         )}
         onClick={() => setLightboxOpen(true)}
-        onPointerEnter={() => prefetchImageUrl(sources.original)}
-        onPointerDown={() => prefetchImageUrl(sources.original)}
+        onPointerEnter={() => prefetchImageUrl(sources.lightbox)}
+        onPointerDown={() => prefetchImageUrl(sources.lightbox)}
         aria-label={`Open image preview: ${imageName}`}
       >
         <img
@@ -145,9 +148,10 @@ function ImageWorkRowBody({ resolveImageViewSrc, row }: ImageWorkRowBodyProps) {
       </button>
       <ImageLightbox
         imageAlt={imageAlt}
-        imageSrc={lightboxOpen ? sources.original : null}
+        imageSrc={lightboxOpen ? sources.lightbox : null}
+        fullResolutionSrc={sources.original}
         placeholderSrc={
-          sources.preview !== sources.original ? sources.preview : null
+          sources.preview !== sources.lightbox ? sources.preview : null
         }
         onClose={() => setLightboxOpen(false)}
         title={imageAlt}

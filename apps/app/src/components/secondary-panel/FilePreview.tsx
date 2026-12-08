@@ -47,7 +47,12 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  buildFastInlineImageSources,
+  buildFastLightboxImageUrl,
+} from "@/lib/file-content-urls";
 import { formatByteSize } from "@/lib/format-byte-size";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import type {
   FilePreviewLineRange,
@@ -1239,12 +1244,30 @@ function CsvFilePreview({ file, onSelectionAddToChat }: CsvFilePreviewProps) {
 function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const imageTabLightbox = useImageTabLightbox();
+  const fastPreview = buildFastInlineImageSources(url, "markdown");
+  const lightboxSrc = buildFastLightboxImageUrl(url);
+
+  const placeholderSrc =
+    fastPreview && fastPreview.src !== lightboxSrc ? fastPreview.src : null;
+
+  const fullResolutionSrc = lightboxSrc !== url ? url : null;
 
   useLayoutEffect(() => {
     if (imageTabLightbox?.isOpen) {
-      imageTabLightbox.update({ alt, src: url });
+      imageTabLightbox.update({
+        alt,
+        src: lightboxSrc,
+        fullResolutionSrc,
+        placeholderSrc,
+      });
     }
-  }, [alt, imageTabLightbox, url]);
+  }, [
+    alt,
+    fullResolutionSrc,
+    imageTabLightbox,
+    lightboxSrc,
+    placeholderSrc,
+  ]);
 
   return (
     <div className="pt-4">
@@ -1252,9 +1275,20 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
         type="button"
         className="block w-full cursor-zoom-in"
         aria-label={`Open ${alt} in full screen preview`}
+        onPointerEnter={
+          fastPreview ? () => prefetchImageUrl(lightboxSrc) : undefined
+        }
+        onPointerDown={
+          fastPreview ? () => prefetchImageUrl(lightboxSrc) : undefined
+        }
         onClick={() => {
           if (imageTabLightbox) {
-            imageTabLightbox.open({ alt, src: url });
+            imageTabLightbox.open({
+              alt,
+              src: lightboxSrc,
+              fullResolutionSrc,
+              placeholderSrc,
+            });
 
             return;
           }
@@ -1262,12 +1296,21 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
           setIsLightboxOpen(true);
         }}
       >
-        <img src={url} alt={alt} className="mx-auto block h-auto max-w-full" />
+        <img
+          src={fastPreview?.src ?? url}
+          srcSet={fastPreview?.srcSet}
+          sizes={fastPreview?.sizes}
+          alt={alt}
+          decoding="async"
+          className="mx-auto block h-auto max-w-full"
+        />
       </button>
       {imageTabLightbox === null ? (
         <ImageLightbox
           title={alt}
-          imageSrc={isLightboxOpen ? url : null}
+          imageSrc={isLightboxOpen ? lightboxSrc : null}
+          fullResolutionSrc={fullResolutionSrc}
+          placeholderSrc={placeholderSrc}
           imageAlt={alt}
           onClose={() => setIsLightboxOpen(false)}
         />

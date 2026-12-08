@@ -7,6 +7,7 @@ import {
   resolveWorkloadQosForkOptions,
   sanitizeInheritedChildProcessEnv,
   supportsProcessGroups,
+  type WorkloadQosClamp,
 } from "@omnyo/process-utils";
 
 export function resolveSiblingEntryPath(
@@ -54,6 +55,7 @@ export function forkManagedIpcChild(args: {
   baseUrl: string;
   candidates: readonly string[];
   missingMessage: string;
+  qosClamp?: WorkloadQosClamp | null;
   serialization?: "advanced";
   stderr?: "pipe" | "ignore";
 }): { child: ChildProcess; entry: string } {
@@ -66,17 +68,20 @@ export function forkManagedIpcChild(args: {
   const child = fork(
     entry,
     [],
-    resolveWorkloadQosForkOptions({
-      detached: supportsProcessGroups(),
-      env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-      execArgv: entry.endsWith(".ts")
-        ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
-        : [],
-      ...(args.serialization !== undefined
-        ? { serialization: args.serialization }
-        : {}),
-      stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
-    }),
+    resolveWorkloadQosForkOptions(
+      {
+        detached: supportsProcessGroups(),
+        env: sanitizeInheritedChildProcessEnv({ env: process.env }),
+        execArgv: entry.endsWith(".ts")
+          ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
+          : [],
+        ...(args.serialization !== undefined
+          ? { serialization: args.serialization }
+          : {}),
+        stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
+      },
+      args.qosClamp,
+    ),
   );
 
   return { child, entry };

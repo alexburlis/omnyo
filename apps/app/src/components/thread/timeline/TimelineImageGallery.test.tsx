@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { sdk } from "@/lib/sdk";
 import { MarkdownPreview } from "@/components/ui/markdown-preview";
 import { conversationRow, turnRow } from "@/test/fixtures/thread-timeline-rows";
@@ -39,7 +40,9 @@ function renderTimeline(children: ReactNode) {
   return render(children, {
     wrapper: ({ children }) => (
       <QueryClientProvider client={client}>
-        <MemoryRouter>{children}</MemoryRouter>
+        <TooltipProvider>
+          <MemoryRouter>{children}</MemoryRouter>
+        </TooltipProvider>
       </QueryClientProvider>
     ),
   });
@@ -447,5 +450,11 @@ it("opens the exact original src while showing the inline thumbnail as placehold
   expect(placeholder?.getAttribute("src")).toBe(
     `${original}?thumbnailWidth=640&thumbnailMode=fast`,
   );
+  expect(lightboxImage().getAttribute("src")).toBe(
+    `${original}?thumbnailWidth=2048&thumbnailMode=fast`,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
   expect(lightboxImage().getAttribute("src")).toBe(original);
 });

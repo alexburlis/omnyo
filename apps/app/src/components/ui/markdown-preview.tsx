@@ -49,7 +49,10 @@ import remarkMath from "remark-math";
 import { ImageLightbox, getWrappedImageIndex } from "./image-lightbox.js";
 import { InlineImageGalleryContext } from "./inline-image-gallery-context.js";
 import { TimelineImagePriorityContext } from "@/components/thread/timeline/timeline-image-priority";
-import { buildFastInlineImageSources } from "@/lib/file-content-urls";
+import {
+  buildFastInlineImageSources,
+  buildFastLightboxImageUrl,
+} from "@/lib/file-content-urls";
 import { prefetchImageUrl } from "@/lib/image-prefetch";
 import { normalizeMathFences } from "./markdown-math-fences.js";
 import { repairMessageDirectiveLines } from "./markdown-message-directive-repair.js";
@@ -1454,10 +1457,14 @@ function MarkdownRenderedImage({
           data-markdown-image-offset={sourceOffset}
           data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
           onPointerEnter={
-            fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+            fastPreview
+              ? () => prefetchImageUrl(buildFastLightboxImageUrl(imageUrl))
+              : undefined
           }
           onPointerDown={
-            fastPreview ? () => prefetchImageUrl(imageUrl) : undefined
+            fastPreview
+              ? () => prefetchImageUrl(buildFastLightboxImageUrl(imageUrl))
+              : undefined
           }
           onClick={(event) => openImagePreview(event.currentTarget)}
         />
@@ -2769,8 +2776,14 @@ function MarkdownPreviewComponent({
       itemCount: imageSources.length,
     });
 
-    prefetchImageUrl(imageSources[prevIndex]);
-    prefetchImageUrl(imageSources[nextIndex]);
+    const prevSource = imageSources[prevIndex];
+    const nextSource = imageSources[nextIndex];
+    prefetchImageUrl(
+      prevSource === undefined ? undefined : buildFastLightboxImageUrl(prevSource),
+    );
+    prefetchImageUrl(
+      nextSource === undefined ? undefined : buildFastLightboxImageUrl(nextSource),
+    );
   }, [expandedImageIndex, imageSources]);
 
   const stepExpandedImage = (direction: "previous" | "next") => {
@@ -2844,7 +2857,10 @@ function MarkdownPreviewComponent({
       </div>
 
       <ImageLightbox
-        imageSrc={expandedImage?.url ?? null}
+        imageSrc={
+          expandedImage ? buildFastLightboxImageUrl(expandedImage.url) : null
+        }
+        fullResolutionSrc={expandedImage?.url ?? null}
         placeholderSrc={expandedImage?.placeholderUrl ?? null}
         imageAlt="Expanded image"
         title="Expanded image preview"

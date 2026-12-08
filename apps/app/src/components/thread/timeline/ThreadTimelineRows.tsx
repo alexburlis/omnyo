@@ -2929,7 +2929,7 @@ function TimelineRowsList({
       >
         {height !== null ? (
           <div aria-hidden="true" data-history-spacer="" style={{ height }} />
-        ) : isTopLevelList && index >= items.length - 3 ? (
+        ) : isTopLevelList && index >= items.length - 6 ? (
           <TimelineImagePriorityContext.Provider value="eager">
             <MemoizedTimelineRowView
               activeLatestBundleId={activeLatestBundleId}

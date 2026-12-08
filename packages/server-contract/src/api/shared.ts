@@ -312,6 +312,7 @@ export const fileThumbnailWidthSchema = z.enum([
   "640",
   "960",
   "1280",
+  "2048",
 ]);
 
 export type FileThumbnailWidth = z.infer<typeof fileThumbnailWidthSchema>;

@@ -44,11 +44,16 @@ it("shows viewed images from a fast responsive derivative and opens the exact or
   fireEvent.click(image);
   await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
 
-  const original = within(screen.getByRole("dialog")).getByRole("img", {
+  const lightboxImg = within(screen.getByRole("dialog")).getByRole("img", {
     name: "Viewed image: dashboard-main.png",
   });
 
-  expect(original.getAttribute("src")).toBe(ORIGINAL);
+  expect(lightboxImg.getAttribute("src")).toBe(
+    `${ORIGINAL}?thumbnailWidth=2048&thumbnailMode=fast`,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(lightboxImg.getAttribute("src")).toBe(ORIGINAL);
 });
 
 it("uses fast responsive previews for generated images while opening the exact original", async () => {
@@ -75,9 +80,14 @@ it("uses fast responsive previews for generated images while opening the exact o
   fireEvent.click(image);
   await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
 
-  const original = within(screen.getByRole("dialog")).getByRole("img", {
+  const lightboxImg = within(screen.getByRole("dialog")).getByRole("img", {
     name: "Generated image: dashboard-main.png",
   });
 
-  expect(original.getAttribute("src")).toBe(ORIGINAL);
+  expect(lightboxImg.getAttribute("src")).toBe(
+    `${ORIGINAL}?thumbnailWidth=2048&thumbnailMode=fast`,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(lightboxImg.getAttribute("src")).toBe(ORIGINAL);
 });

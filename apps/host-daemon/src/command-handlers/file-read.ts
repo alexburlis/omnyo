@@ -50,7 +50,7 @@ export type ReadFileForTransportResult =
   | ReadFileContentForTransportResult
   | ReadFileNotModifiedForTransportResult;
 
-interface ReadFileForTransportArgs {
+export interface ReadFileForTransportArgs {
   ifNoneMatch?: HostReadFileIfNoneMatch;
   resolvedPath: string;
   resultPath: string;
@@ -236,7 +236,7 @@ async function resolveRootPathOrThrowMissingPath(
   }
 }
 
-async function throwMissingTargetOrRethrow(
+export async function throwMissingTargetOrRethrow(
   args: ReadFileForTransportArgs,
   error: unknown,
 ): Promise<never> {
@@ -258,7 +258,7 @@ async function throwMissingTargetOrRethrow(
   throw createMissingTargetError(args.resultPath);
 }
 
-async function resolveReadablePath(
+export async function resolveReadablePath(
   args: ReadFileForTransportArgs,
 ): Promise<string> {
   const rootPath = args.rootPath;
@@ -490,9 +490,9 @@ export async function readRootRelativeFileForTransport(
   });
 }
 
-const MAX_CACHED_CHUNK_HANDLES = 8;
+const MAX_CACHED_CHUNK_HANDLES = 32;
 
-const CHUNK_HANDLE_IDLE_TTL_MS = 2_000;
+const CHUNK_HANDLE_IDLE_TTL_MS = 5_000;
 
 interface CachedChunkHandle {
   key: string;
@@ -595,7 +595,7 @@ export async function closeCachedChunkHandles(): Promise<void> {
   );
 }
 
-function fileRevision(stat: BigIntStats): string {
+export function fileRevision(stat: BigIntStats): string {
   return sha256Hex(
     Buffer.from(
       [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"),
@@ -663,7 +663,7 @@ async function readChunkFromHandle(
 
   if (
     offset !== length ||
-    fileRevision(await file.stat({ bigint: true })) !== revision
+    (length > 0 && fileRevision(await file.stat({ bigint: true })) !== revision)
   ) {
     throw new ExpectedCommandDispatchError(
       "file_changed",

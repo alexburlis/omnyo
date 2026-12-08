@@ -65,9 +65,14 @@ it("loads responsive thumbnails while opening the untouched native image", async
   });
 
   expect(native.getAttribute("src")).toBe(
-    "/api/v1/projects/project-1/attachments/content?path=photo.png",
+    "/api/v1/projects/project-1/attachments/content?path=photo.png&thumbnailWidth=2048&thumbnailMode=fast",
   );
   expect(native.getAttribute("srcset")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(native.getAttribute("src")).toBe(
+    "/api/v1/projects/project-1/attachments/content?path=photo.png",
+  );
 });
 
 it("loads host-file thumbnails for absolute paths while opening the exact host file", async () => {
@@ -97,8 +102,13 @@ it("loads host-file thumbnails for absolute paths while opening the exact host f
     name: "shot.png",
   });
 
-  expect(native.getAttribute("src")).toBe(original);
+  expect(native.getAttribute("src")).toBe(
+    `${original}?thumbnailWidth=2048&thumbnailMode=fast`,
+  );
   expect(native.getAttribute("srcset")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(native.getAttribute("src")).toBe(original);
 });
 
 it("uses the resolved image directly when the resolver has no smaller copy", () => {

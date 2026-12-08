@@ -21,6 +21,8 @@ interface ImageTabLightboxValue {
 interface ImageTabLightboxImage {
   alt: string;
   src: string;
+  fullResolutionSrc?: string | null;
+  placeholderSrc?: string | null;
 }
 
 interface ImageTabLightboxProviderProps {
@@ -108,7 +110,15 @@ export function ImageTabLightboxProvider({
 
       if (activeTabId === null) return;
       setImagesByTabId((current) => {
-        if (current.get(activeTabId)?.src === nextImage.src) return current;
+        const existing = current.get(activeTabId);
+
+        if (
+          existing?.src === nextImage.src &&
+          existing?.fullResolutionSrc === nextImage.fullResolutionSrc &&
+          existing?.placeholderSrc === nextImage.placeholderSrc
+        ) {
+          return current;
+        }
 
         return new Map(current).set(activeTabId, nextImage);
       });
@@ -134,6 +144,8 @@ export function ImageTabLightboxProvider({
       <ImageLightbox
         imageAlt={image?.alt ?? "Image preview"}
         imageSrc={isOpen ? (image?.src ?? null) : null}
+        fullResolutionSrc={isOpen ? (image?.fullResolutionSrc ?? null) : null}
+        placeholderSrc={isOpen ? (image?.placeholderSrc ?? null) : null}
         isOpen={isOpen}
         title={image?.alt ?? "Image preview"}
         hasMultipleImages={imageTabs.length > 1}

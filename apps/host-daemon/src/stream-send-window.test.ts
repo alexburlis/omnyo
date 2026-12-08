@@ -3,7 +3,7 @@ import { StreamSendWindow } from "./stream-send-window.js";
 
 it("opens for acknowledgements, grows on a clean link and backs off when bytes queue", () => {
   const window = new StreamSendWindow();
-  const frameBytes = 64 * 1024;
+  const frameBytes = 256 * 1024;
   const initial = window.window;
 
   for (let index = 0; index < 4; index += 1) window.recordWrite(frameBytes, 0);

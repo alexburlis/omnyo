@@ -21,6 +21,11 @@ import {
   IMAGE_TRANSPARENCY_CHECKER_STYLE,
 } from "@/components/ui/image-lightbox.js";
 import {
+  buildFastInlineImageSources,
+  buildFastLightboxImageUrl,
+} from "@/lib/file-content-urls";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
+import {
   formatGitDiffFileLabel,
   isPreviewableImagePath,
   isSvgGitDiffFile,
@@ -761,40 +766,58 @@ export function GitDiffCardImagePreviewBody({
               : "flex flex-col items-start gap-3 px-3 py-3 @min-[32rem]/diff-preview:flex-row"
           }
         >
-          {imageSides.map((side, index) => (
-            <figure key={side.url} className="min-w-0 max-w-full">
-              <button
-                type="button"
-                className={
-                  fitToFrame
-                    ? "flex h-64 w-full cursor-zoom-in items-center justify-center rounded-md border border-border bg-surface-recessed p-3"
-                    : "block max-w-full cursor-zoom-in"
-                }
-                onClick={() => setExpandedImageIndex(index)}
-              >
-                <img
-                  src={side.url}
-                  alt={getGitDiffCardImageAlt(fileDiffLabel, side)}
-                  style={IMAGE_TRANSPARENCY_CHECKER_STYLE}
+          {imageSides.map((side, index) => {
+            const fast = buildFastInlineImageSources(side.url, "card");
+            const lightboxSrc = buildFastLightboxImageUrl(side.url);
+
+            return (
+              <figure key={side.url} className="min-w-0 max-w-full">
+                <button
+                  type="button"
                   className={
                     fitToFrame
-                      ? "block h-full w-full object-contain"
-                      : "block max-h-80 max-w-full rounded-md border border-border object-contain"
+                      ? "flex h-64 w-full cursor-zoom-in items-center justify-center rounded-md border border-border bg-surface-recessed p-3"
+                      : "block max-w-full cursor-zoom-in"
                   }
-                />
-              </button>
-              {side.caption !== null ? (
-                <figcaption className="mt-1 text-xs text-muted-foreground">
-                  {side.caption}
-                </figcaption>
-              ) : null}
-            </figure>
-          ))}
+                  onPointerEnter={
+                    fast ? () => prefetchImageUrl(lightboxSrc) : undefined
+                  }
+                  onPointerDown={
+                    fast ? () => prefetchImageUrl(lightboxSrc) : undefined
+                  }
+                  onClick={() => setExpandedImageIndex(index)}
+                >
+                  <img
+                    src={fast?.src ?? side.url}
+                    srcSet={fast?.srcSet}
+                    alt={getGitDiffCardImageAlt(fileDiffLabel, side)}
+                    decoding="async"
+                    style={IMAGE_TRANSPARENCY_CHECKER_STYLE}
+                    className={
+                      fitToFrame
+                        ? "block h-full w-full object-contain"
+                        : "block max-h-80 max-w-full rounded-md border border-border object-contain"
+                    }
+                  />
+                </button>
+                {side.caption !== null ? (
+                  <figcaption className="mt-1 text-xs text-muted-foreground">
+                    {side.caption}
+                  </figcaption>
+                ) : null}
+              </figure>
+            );
+          })}
         </div>
       </div>
       <ImageLightbox
         title={`${fileDiffLabel} image preview`}
-        imageSrc={expandedImageSide?.url ?? null}
+        imageSrc={
+          expandedImageSide
+            ? buildFastLightboxImageUrl(expandedImageSide.url)
+            : null
+        }
+        fullResolutionSrc={expandedImageSide?.url ?? null}
         imageAlt={
           expandedImageSide
             ? getGitDiffCardImageAlt(fileDiffLabel, expandedImageSide)
