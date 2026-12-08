@@ -128,9 +128,33 @@ function resolvePresence(args: {
   return "idle";
 }
 
-function formatCycleLabel(cycle: SidebarCycle): string {
+function replicationStopTitle(step: SidebarStep): string {
+  const reason = step.failureReason?.replace(/\s+/g, " ").trim();
+
+  if (step.status === "timed-out" || /^timed out[.!]?$/i.test(reason ?? "")) {
+    return "Replication timed out";
+  }
+
+  if (/not authenticated with .*hardware keys?/i.test(reason ?? "")) {
+    return "Hardware key required";
+  }
+
+  if (/flagged for possible cybersecurity risk/i.test(reason ?? "")) {
+    return "Provider cybersecurity block";
+  }
+
+  if (reason) return reason;
+
+  return step.status === "uncertain" ? "Replication outcome unknown" : "Replication failed";
+}
+
+function formatCycleLabel(cycle: SidebarCycle, problemStep: SidebarStep | undefined): string {
   const label = cycle.label.trim();
-  const title = cycle.title?.trim() ?? "";
+
+  const title =
+    problemStep?.stateId === "reproduce"
+      ? replicationStopTitle(problemStep)
+      : (cycle.title?.trim() ?? "");
 
   if (!title || title === label) return label;
 
@@ -140,6 +164,7 @@ function formatCycleLabel(cycle: SidebarCycle): string {
 }
 
 interface CycleEntry {
+  label: string;
   instanceId: string;
   cycle: SidebarCycle;
   rowState: "checkoff" | "needs-input" | "running" | "done";
@@ -151,6 +176,7 @@ interface CycleEntry {
 }
 
 interface CycleClassification {
+  label: string;
   rowState: "checkoff" | "needs-input" | "running" | "done";
   completedAt: number | null;
   sortOrder: number;
@@ -211,7 +237,7 @@ function classifyCycle(args: {
 
   const hasActiveStep = cycle.steps.some((step) => ACTIVE_STEP_STATUSES.has(step.status));
 
-  const hasUnrecoveredStepFail = cycle.steps.some(
+  const problemStep = cycle.steps.findLast(
     (step) =>
       step.dismissedAt === null &&
       (step.skipped ||
@@ -230,7 +256,7 @@ function classifyCycle(args: {
     attentionKind === "needs-input" ||
     hasThreadAttention ||
     hasThreadFailure ||
-    hasUnrecoveredStepFail ||
+    problemStep !== undefined ||
     undismissedSkippedStep !== null;
 
   const isCheckoff = !isNeedsInput && attentionKind === "checkoff";
@@ -258,6 +284,7 @@ function classifyCycle(args: {
       : null;
 
   const result = {
+    label: formatCycleLabel(cycle, problemStep),
     rowState,
     completedAt,
     sortOrder: Math.max(cycle.updatedAt, latestThreadUpdatedAt),
@@ -342,7 +369,7 @@ function buildCycleSidebarItem(args: {
 
   return {
     id: itemId,
-    label: formatCycleLabel(entry.cycle),
+    label: entry.label,
     icon: rowIcon(entry.rowState),
     href,
     experimental_rowState: entry.rowState,
@@ -500,6 +527,7 @@ export function buildStateMachineSidebarGroups({
           const entry: CycleEntry = {
             instanceId: instance.instanceId,
             cycle,
+            label: classified.label,
             rowState: classified.rowState,
             completedAt: classified.completedAt,
             sortOrder: classified.sortOrder,

@@ -156,6 +156,63 @@ function makeMachine(
 }
 
 describe("state machine sidebar groups", () => {
+  test.each([
+    ["timed-out", null, "Replication timed out"],
+    [
+      "failed",
+      "This content was flagged for possible cybersecurity risk.",
+      "Provider cybersecurity block",
+    ],
+    [
+      "failed",
+      "This session was not authenticated with one of your authorized hardware keys.",
+      "Hardware key required",
+    ],
+    ["failed", "Runner unavailable", "Runner unavailable"],
+    ["failed", null, "Replication failed"],
+  ] as const)(
+    "labels a replication stop from its recorded outcome (%s, %s)",
+    (status, failureReason, expected) => {
+      const groups = buildStateMachineSidebarGroups({
+        projects: [makeProject()],
+        pluginId: "state-machines",
+        openMachine: vi.fn(),
+        openThread: vi.fn(),
+        threads: [],
+        machines: [
+          makeMachine({
+            machineId: "mch_sentry",
+            instances: [
+              {
+                instanceId: "ins_s",
+                cycles: [
+                  {
+                    key: "run_s",
+                    label: "OMNYO-19",
+                    title: "?(assets/startup-shell-BYrEtISR)",
+                    steps: [
+                      {
+                        invocationId: "inv_r",
+                        threadId: "thr_r",
+                        stateId: "reproduce",
+                        stateTitle: "Replicate bug",
+                        status,
+                        failureReason,
+                        skipped: true,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      });
+
+      expect(groups[0]?.items[0]?.children?.[0]?.label).toBe(`OMNYO-19 · ${expected}`);
+    },
+  );
+
   test("hides completed-only machines with no issues and keeps active coworkers without subtitles or chevrons", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
@@ -350,7 +407,7 @@ describe("state machine sidebar groups", () => {
         status: undefined,
       },
       {
-        label: "OMNYO-N · Repro harness timeout",
+        label: "OMNYO-N · Replication timed out",
         rowState: "needs-input",
         completedAt: undefined,
         hasChildren: false,
