@@ -217,3 +217,50 @@ it("groups coworker items for Inbox while excluding claimed coworker threads cle
   const coworkerClaims = inboxCoworkerClaims(mixedGroups);
   assert.deepEqual([...coworkerClaims].sort(), ["thr_home", "thr_legacy", "thr_step_1"]);
 });
+
+it("claims experimental_finishedChildren thread IDs under both project and inbox claims", () => {
+  const withFinished: readonly ExperimentalProjectSidebarGroup[] = [
+    {
+      projectId: "p1",
+      key: "state-machines/sidebar/p1",
+      items: [
+        {
+          id: "sm:m1",
+          label: "Sentry Auto-Solve",
+          icon: "Workflow",
+          href: "/plugins/state-machines/machines/m/m1",
+          experimental_presentation: "coworker",
+          experimental_summaryBadges: [{ count: 1, tone: "success", label: "1 ready" }],
+          children: [
+            {
+              id: "sm:m1:run:active",
+              label: "OMNYO-1 · Crash",
+              icon: "CircleCheck",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r1",
+              experimental_rowState: "checkoff",
+            },
+          ],
+          experimental_finishedChildren: [
+            {
+              id: "sm:m1:run:done",
+              label: "OMNYO-0 · Old bug",
+              icon: "Check",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r0",
+              threadId: "thr_finished",
+              experimental_rowState: "done",
+              experimental_completedAt: 1_700_000_000_000,
+              experimental_claimedThreadIds: ["thr_finished_extra"],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const claims = projectSidebarClaims(withFinished, new Set(["p1"]));
+  assert.deepEqual([...(claims.get("p1") ?? [])].sort(), ["thr_finished", "thr_finished_extra"]);
+  assert.deepEqual([...inboxCoworkerClaims(withFinished)].sort(), [
+    "thr_finished",
+    "thr_finished_extra",
+  ]);
+});

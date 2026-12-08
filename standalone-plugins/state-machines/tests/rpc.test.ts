@@ -685,4 +685,124 @@ describe("public RPC boundary", () => {
       value: [expect.objectContaining({ machineId: machine.machineId })],
     });
   });
+
+  test("projects Option C checkoff/blocked counts and retains sm_cycle_inspect context after cleanup", async () => {
+    const f = fixture();
+    const { createSentryAutoSolveDraft } = await import("../templates/index.js");
+
+    const machine = f.service.createMachine({
+      projectId: "project",
+      name: "Sentry CTO Test",
+      requestId: "create-cto-rpc",
+    });
+
+    const draft = createSentryAutoSolveDraft({
+      machineId: machine.machineId,
+      environmentId: "env_test",
+      defaultExecution: {
+        providerId: "codex",
+        model: "gpt-6.1-sol",
+        reasoningLevel: "max",
+      },
+      initialContext: {
+        deliveryMode: "local",
+        requireReview: false,
+        sentryTriage: "none",
+      },
+    });
+
+    f.service.saveDraft({
+      machineId: machine.machineId,
+      expectedRevision: 0,
+      document: draft,
+      requestId: "save-cto-rpc",
+    });
+
+    const version = f.service.publishVersion({
+      machineId: machine.machineId,
+      expectedRevision: 1,
+      requestId: "publish-cto-rpc",
+    });
+
+    const inst = await f.service.startInstance({
+      machineId: machine.machineId,
+      versionId: version.versionId,
+      environmentId: "env_test",
+      home: { kind: "none" },
+      requestId: "start-cto-rpc",
+    });
+
+    const completeStep = async (
+      expectedStateId: string,
+      outcome: string,
+      payload: Record<string, string | number | boolean> = {},
+    ) => {
+      await f.service.tick();
+      const inv = f.adapter.starts.at(-1);
+      expect(inv?.state.id).toBe(expectedStateId);
+      f.adapter.settle(inv!, {
+        status: "quiescent",
+        confirmedLive: false,
+        result: { type: "result", outcome, payload },
+      });
+      f.advance(35_000);
+      await f.service.tick();
+      await f.service.tick();
+    };
+
+    await completeStep("check-issues", "issue-found", {
+      runId: "run_hist_1",
+      activeRouteId: "route_1",
+      issueKey: "OMNYO-HIST",
+      issueId: "101",
+      shortId: "OMNYO-HIST",
+      issueTitle: "Retained after cleanup",
+      issueUrl: "https://sentry.io/issues/101/",
+      issueSummary: "Crash in worker.ts:12",
+      worktreePath: "/tmp/wt",
+      branch: "fix/hist",
+      baseBranch: "main",
+      baseSha: "a".repeat(40),
+      githubRepository: "example/omnyo",
+    });
+
+    await completeStep("reproduce", "reproduced", {
+      reproEnvironment: "Linux x64",
+      reproCommand: "pnpm test worker.test.ts",
+      rootCause: "Missing null guard on worker exit.",
+    });
+
+    await completeStep("solve", "fixed", {
+      commitSha: "c".repeat(40),
+      summary: "Guard missing worker exit payload.",
+      verificationReport: "All checks green.",
+    });
+
+    await completeStep("cleanup", "cleaned");
+
+    const sidebarRes = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: "project" }, ownerRpcContext),
+    );
+
+    if (!sidebarRes.ok) throw new Error(sidebarRes.error.message);
+
+    const cycle = sidebarRes.value[0]?.instances[0]?.cycles.find((c) => c.key === "run_hist_1");
+    expect(cycle?.completedAt).not.toBeNull();
+    expect(cycle?.attentionKind).toBeNull();
+
+    const overviewRes = stateMachinesRpc.sm_cycle_inspect.output.parse(
+      await f.handlers.sm_cycle_inspect(
+        { instanceId: inst.instanceId, cycleKey: "run_hist_1" },
+        ownerRpcContext,
+      ),
+    );
+
+    if (!overviewRes.ok) throw new Error(overviewRes.error.message);
+
+    expect(overviewRes.value.rowState).toBe("done");
+    expect(overviewRes.value.rootCause.summary).toBe("Missing null guard on worker exit.");
+    expect(overviewRes.value.reproduction.command).toBe("pnpm test worker.test.ts");
+    expect(overviewRes.value.fix.summary).toBe("Guard missing worker exit payload.");
+    expect(overviewRes.value.fix.commitSha).toBe("c".repeat(40));
+  });
 });

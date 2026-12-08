@@ -9,6 +9,7 @@ import {
   type ExperimentalProjectSidebarItem,
 } from "@omnyo/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
+import { useMinuteNow } from "@/components/ui/hooks/use-minute-now";
 import { SECTION_COUNT_CLASS } from "@/components/ui/section-header";
 import {
   ContextMenu,
@@ -26,6 +27,7 @@ import {
   type ActionMenuSurface,
 } from "@/components/ui/action-menu-items";
 import { truncateMenuLabel } from "@/components/ui/menu-styles";
+import { formatThreadAge } from "../rows/ThreadRowAge.js";
 import { useSidebarRename } from "../rows/SidebarInlineRename.js";
 
 const dragType = "application/x-omnyo-project-sidebar-item";
@@ -96,15 +98,6 @@ function resolvePresence(
   }
 }
 
-function formatCoworkerSubtitle(
-  subtitle: string | undefined,
-  projectName: string | undefined,
-): string | undefined {
-  if (projectName && subtitle) return `${projectName} · ${subtitle}`;
-
-  return projectName ?? subtitle;
-}
-
 function runAction(action: () => void | Promise<void>) {
   void Promise.resolve()
     .then(action)
@@ -129,6 +122,10 @@ export function projectSidebarClaims(
       }
 
       if (item.children) visit(item.children, ids);
+
+      if (item.experimental_finishedChildren) {
+        visit(item.experimental_finishedChildren, ids);
+      }
     }
   }
 
@@ -142,12 +139,26 @@ export function projectSidebarClaims(
   return claims;
 }
 
+function FinishedRunAge({ completedAt }: { completedAt: number }) {
+  const now = useMinuteNow();
+
+  return (
+    <time
+      data-finished-run-age=""
+      dateTime={new Date(completedAt).toISOString()}
+      className="pointer-events-none shrink-0 select-none whitespace-nowrap text-2xs tabular-nums text-subtle-foreground"
+    >
+      {formatThreadAge(completedAt, now)}
+    </time>
+  );
+}
+
 function ItemRow({
   item,
   owner,
   depth,
   groupKey,
-  projectName,
+  projectName: _projectName,
   siblings,
   onReorder,
   onNavigate,
@@ -165,15 +176,16 @@ function ItemRow({
 
   const coworker = isCoworkerItem(item, groupKey, depth);
   const presence = coworker ? resolvePresence(item) : undefined;
+  const rowState = item.experimental_rowState;
+  const isCoworkerChild = depth > 0 && rowState !== undefined;
+  const completedAt = item.experimental_completedAt;
+  const summaryBadges = item.experimental_summaryBadges ?? [];
 
-  const rawSubtitle =
-    item.experimental_subtitle ?? (coworker ? item.status?.label : undefined);
+  const subtitle =
+    coworker || isCoworkerChild ? undefined : item.experimental_subtitle;
 
-  const subtitle = coworker
-    ? formatCoworkerSubtitle(rawSubtitle, projectName)
-    : rawSubtitle;
-
-  const badge = item.experimental_badge;
+  const badge =
+    coworker || isCoworkerChild ? undefined : item.experimental_badge;
 
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem(storageKey);
@@ -184,6 +196,8 @@ function ItemRow({
 
     return item.experimental_defaultCollapsed === true;
   });
+
+  const [showFinished, setShowFinished] = useState(false);
 
   const rename = useSidebarRename({
     kind: "section",
@@ -197,6 +211,8 @@ function ItemRow({
   });
 
   const children = item.children ?? [];
+  const finishedChildren = item.experimental_finishedChildren ?? [];
+  const expanded = coworker ? true : !collapsed;
   const canReorder = onReorder !== undefined;
 
   const hasMenuActions = Boolean(
@@ -266,17 +282,18 @@ function ItemRow({
   return (
     <li
       role="treeitem"
-      aria-expanded={children.length > 0 ? !collapsed : undefined}
+      aria-expanded={!coworker && children.length > 0 ? !collapsed : undefined}
     >
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={rename.isEditing}>
           <div
             data-coworker={coworker ? "true" : undefined}
             data-presence={presence}
+            data-row-state={rowState}
             data-depth={depth}
             className={cn(
               "group flex items-center gap-1.5 rounded-md px-2 hover:bg-accent",
-              coworker ? "min-h-10 py-1" : "min-h-8",
+              coworker ? "min-h-9 py-1" : "min-h-8",
             )}
             style={{ paddingLeft: `${8 + depth * 12}px` }}
             draggable={canReorder || item.threadId !== undefined}
@@ -332,7 +349,7 @@ function ItemRow({
               }
             }}
           >
-            {children.length > 0 && (
+            {!coworker && children.length > 0 && (
               <button
                 type="button"
                 aria-expanded={!collapsed}
@@ -365,6 +382,26 @@ function ItemRow({
                   )}
                 />
               </span>
+            ) : rowState === "checkoff" ? (
+              <Icon
+                name="CircleCheck"
+                className="size-4 shrink-0 text-success"
+              />
+            ) : rowState === "needs-input" ? (
+              <Icon
+                name="AlertTriangle"
+                className="size-4 shrink-0 text-warning"
+              />
+            ) : rowState === "running" ? (
+              <Icon
+                name="Loading"
+                className="size-4 shrink-0 animate-spin text-muted-foreground"
+              />
+            ) : rowState === "done" ? (
+              <Icon
+                name="Check"
+                className="size-4 shrink-0 text-muted-foreground/75"
+              />
             ) : (
               <Icon name={item.icon} className="size-4 shrink-0" />
             )}
@@ -372,18 +409,14 @@ function ItemRow({
               rename.editor
             ) : (
               <a
-                aria-label={coworker && subtitle ? item.label : undefined}
+                aria-label={subtitle ? item.label : undefined}
                 title={subtitle}
-                className={cn(
-                  "min-w-0 flex-1 text-sm",
-                  coworker && subtitle
-                    ? "flex flex-col leading-tight"
-                    : "truncate",
-                )}
+                className="min-w-0 flex-1 truncate text-sm"
                 tabIndex={-1}
                 href={item.href}
                 onClick={(event) => {
                   if (
+                    !coworker &&
                     item.experimental_clickToToggle &&
                     children.length > 0 &&
                     event.button === 0 &&
@@ -414,16 +447,45 @@ function ItemRow({
                     : undefined
                 }
               >
-                <span className={cn("truncate", coworker && "font-medium")}>
+                <span
+                  className={cn(
+                    "truncate",
+                    coworker && "font-medium",
+                    (rowState === "running" || rowState === "done") &&
+                      "text-muted-foreground",
+                  )}
+                >
                   {item.label}
                 </span>
-                {coworker && subtitle ? (
-                  <span className="truncate text-[11px] leading-tight text-muted-foreground">
-                    {subtitle}
-                  </span>
-                ) : null}
               </a>
             )}
+            {coworker && summaryBadges.length > 0 ? (
+              <span className="flex shrink-0 items-center gap-1">
+                {summaryBadges.map((summary) => (
+                  <span
+                    key={`${summary.tone}:${summary.count}`}
+                    data-summary-tone={summary.tone}
+                    title={summary.label}
+                    aria-label={summary.label}
+                    className={cn(
+                      "inline-flex size-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-bold tabular-nums",
+                      summary.tone === "success"
+                        ? "bg-success text-white"
+                        : summary.tone === "warning"
+                          ? "bg-warning text-amber-950"
+                          : "bg-destructive text-white",
+                    )}
+                  >
+                    {summary.count}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+            {isCoworkerChild &&
+            rowState === "done" &&
+            completedAt !== undefined ? (
+              <FinishedRunAge completedAt={completedAt} />
+            ) : null}
             {badge ? (
               <span
                 data-sidebar-item-badge-tone={badge.tone}
@@ -435,25 +497,31 @@ function ItemRow({
                 {badge.label}
               </span>
             ) : null}
-            {!coworker && item.indicator && (
+            {!coworker && !isCoworkerChild && item.indicator && (
               <ThreadStatusGlyph indicator={item.indicator} size="compact" />
             )}
-            {!coworker && item.status && !item.indicator && (
-              <span title={item.status.label}>
-                <Icon name={item.status.icon} className="size-3" />
-              </span>
-            )}
-            {item.unread && (
+            {!coworker &&
+              !isCoworkerChild &&
+              item.status &&
+              !item.indicator && (
+                <span title={item.status.label}>
+                  <Icon name={item.status.icon} className="size-3" />
+                </span>
+              )}
+            {!isCoworkerChild && item.unread && (
               <span
                 aria-label="Unseen changes"
                 className="size-1.5 rounded-full bg-primary"
               />
             )}
-            {!coworker && item.count !== undefined && item.count > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {item.count}
-              </span>
-            )}
+            {!coworker &&
+              !isCoworkerChild &&
+              item.count !== undefined &&
+              item.count > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {item.count}
+                </span>
+              )}
             {(item.onRename || item.menuItems?.length || canReorder) && (
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -470,7 +538,7 @@ function ItemRow({
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={truncateMenuLabel(item.label)}>
-          {children.length > 0 ? (
+          {!coworker && children.length > 0 ? (
             <ActionMenuItem
               surface="context"
               icon={collapsed ? "ChevronRight" : "ChevronDown"}
@@ -503,7 +571,7 @@ function ItemRow({
           ) : null}
         </ContextMenuContent>
       </ContextMenu>
-      {children.length > 0 && !collapsed && (
+      {(children.length > 0 || finishedChildren.length > 0) && expanded && (
         <ul role="group">
           {children.map((child) => (
             <ItemRow
@@ -516,6 +584,36 @@ function ItemRow({
               onNavigate={onNavigate}
             />
           ))}
+          {finishedChildren.length > 0 && (
+            <li role="none">
+              <button
+                type="button"
+                aria-expanded={showFinished}
+                style={{ paddingLeft: `${8 + (depth + 1) * 12}px` }}
+                className="flex w-full items-center py-1 pr-2 text-left text-[11px] text-muted-foreground hover:text-foreground"
+                onClick={() => setShowFinished((value) => !value)}
+              >
+                {showFinished
+                  ? "Hide finished runs"
+                  : `Show finished runs (${finishedChildren.length})…`}
+              </button>
+              {showFinished && (
+                <ul role="group">
+                  {finishedChildren.map((child) => (
+                    <ItemRow
+                      key={child.id}
+                      item={child}
+                      owner={owner}
+                      depth={depth + 1}
+                      siblings={finishedChildren}
+                      onReorder={item.onReorder}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </ul>
+              )}
+            </li>
+          )}
         </ul>
       )}
     </li>

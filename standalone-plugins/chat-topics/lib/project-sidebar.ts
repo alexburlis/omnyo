@@ -16,6 +16,10 @@ function collectClaimedIds(
     }
 
     if (item.children) collectClaimedIds(item.children, ids);
+
+    if (item.experimental_finishedChildren) {
+      collectClaimedIds(item.experimental_finishedChildren, ids);
+    }
   }
 }
 

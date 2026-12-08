@@ -7,6 +7,8 @@ import type {
 import type { stateMachinesRpc } from "../../contracts/rpc.js";
 import type { EditorDraft, EditorGuard } from "../../definition/draft.js";
 
+export { isCheckoffAttention } from "../../contracts/rpc.js";
+
 export type {
   ContextSchema,
   Decision,
@@ -50,6 +52,10 @@ export type MachineSummary = SmOutput<"sm_machine_list">[number];
 export type SidebarMachine = SmOutput<"sm_sidebar_list">[number];
 
 export type SidebarInstance = SidebarMachine["instances"][number];
+
+export type SidebarCycle = SidebarInstance["cycles"][number];
+
+export type CycleOverview = SmOutput<"sm_cycle_inspect">;
 
 export type InstanceSummary = SmOutput<"sm_instance_list">[number];
 

@@ -1,7 +1,7 @@
 import type { PluginSidebarProject, PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { describe, expect, test, vi } from "vitest";
 
-import type { SidebarInstance, SidebarMachine } from "../../src/ui/data/contract.js";
+import type { SidebarCycle, SidebarInstance, SidebarMachine } from "../../src/ui/data/contract.js";
 import { buildStateMachineSidebarGroups } from "../../src/ui/sidebar/project-sidebar.js";
 
 function makeProject(id = "proj_1", name = "Omnyo"): PluginSidebarProject {
@@ -66,13 +66,36 @@ function makeThread(overrides: Partial<PluginSidebarThread> & { id: string }): P
   };
 }
 
-type InstanceInput = Omit<Partial<SidebarInstance>, "cycles" | "skippedExceptionCount"> & {
+type CycleInput = Omit<Partial<SidebarCycle>, "steps" | "completedAt" | "attentionKind"> & {
+  key: string;
+  label: string;
+  steps: (Omit<
+    Partial<SidebarCycle["steps"][number]>,
+    "invocationId" | "threadId" | "stateId" | "stateTitle"
+  > & {
+    invocationId: string;
+    threadId: string;
+    stateId: string;
+    stateTitle: string;
+  })[];
+  completedAt?: number | null;
+  attentionKind?: "checkoff" | "needs-input" | null;
+};
+
+type InstanceInput = Omit<
+  Partial<SidebarInstance>,
+  "cycles" | "skippedExceptionCount" | "openCheckoffCount" | "openBlockedCount"
+> & {
   instanceId: string;
-  cycles?: SidebarInstance["cycles"];
+  cycles?: CycleInput[];
   skippedExceptionCount?: number;
+  openCheckoffCount?: number;
+  openBlockedCount?: number;
 };
 
 function makeInstance(overrides: InstanceInput): SidebarInstance {
+  const { cycles = [], ...rest } = overrides;
+
   return {
     lifecycle: "running",
     phase: "waiting",
@@ -80,19 +103,42 @@ function makeInstance(overrides: InstanceInput): SidebarInstance {
     stateTitle: "Watch",
     homeThreadId: null,
     openAttentionCount: 0,
+    openCheckoffCount: 0,
+    openBlockedCount: 0,
     skippedExceptionCount: 0,
     activeStepThreadIds: [],
     stepThreadIds: [],
-    cycles: [],
     updatedAt: 10,
-    ...overrides,
+    ...rest,
+    cycles: cycles.map((cycle) => ({
+      title: null,
+      updatedAt: 10,
+      completedAt: null,
+      attentionKind: null,
+      ...cycle,
+      steps: cycle.steps.map((step) => ({
+        status: "succeeded" as const,
+        attempt: 1,
+        dispatchedAt: 10,
+        completedAt: 12,
+        failureReason: null,
+        dismissedAt: null,
+        skipped: false,
+        ...step,
+      })),
+    })),
   };
 }
 
 function makeMachine(
-  overrides: Omit<Partial<SidebarMachine>, "instances"> & {
+  overrides: Omit<
+    Partial<SidebarMachine>,
+    "instances" | "openCheckoffCount" | "openBlockedCount"
+  > & {
     machineId: string;
     instances?: InstanceInput[];
+    openCheckoffCount?: number;
+    openBlockedCount?: number;
   },
 ): SidebarMachine {
   const { instances = [], ...rest } = overrides;
@@ -101,6 +147,8 @@ function makeMachine(
     projectId: "proj_1",
     name: overrides.machineId,
     openAttentionCount: 0,
+    openCheckoffCount: 0,
+    openBlockedCount: 0,
     instances: instances.map(makeInstance),
     updatedAt: 10,
     ...rest,
@@ -108,42 +156,38 @@ function makeMachine(
 }
 
 describe("state machine sidebar groups", () => {
-  test("hides inactive machines with no unarchived visible chats and keeps running headless leaves", () => {
-    const openMachine = vi.fn();
-    const openThread = vi.fn();
-
+  test("hides completed-only machines with no issues and keeps active coworkers without subtitles or chevrons", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
-      openMachine,
-      openThread,
-      threads: [],
+      openMachine: vi.fn(),
+      openThread: vi.fn(),
+      threads: [makeThread({ id: "thr_done", title: "Completed task", updatedAt: 5 })],
       machines: [
         makeMachine({
-          machineId: "mch_dead",
-          name: "Legacy Draft",
+          machineId: "mch_done",
+          name: "Finished One-Off",
           instances: [
             {
-              instanceId: "ins_stopped",
-              lifecycle: "stopped",
+              instanceId: "ins_done",
+              lifecycle: "completed",
               phase: null,
-              stateId: "wait",
-              stateTitle: "Wait",
-              updatedAt: 5,
+              stateId: "end",
+              stateTitle: "Done",
+              stepThreadIds: ["thr_done"],
             },
           ],
         }),
         makeMachine({
-          machineId: "mch_headless",
-          name: "Headless Watcher",
+          machineId: "mch_watch",
+          name: "Sentry Auto-Solve",
           instances: [
             {
-              instanceId: "ins_run",
+              instanceId: "ins_watch",
               lifecycle: "running",
               phase: "waiting",
               stateId: "watch",
-              stateTitle: "Watch",
-              updatedAt: 20,
+              stateTitle: "Watch Sentry",
             },
           ],
         }),
@@ -151,269 +195,15 @@ describe("state machine sidebar groups", () => {
     });
 
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.items).toEqual([
-      expect.objectContaining({
-        id: "sm:mch_headless",
-        label: "Headless Watcher",
-        icon: "Workflow",
-        href: "/plugins/state-machines/machines/m/mch_headless",
-        experimental_presentation: "coworker",
-        experimental_inboxScope: "group",
-        experimental_presence: "watching",
-        experimental_subtitle: "Watching · Watch",
-        status: { icon: "Play", label: "Watching · Watch" },
-      }),
-    ]);
-    expect(groups[0]?.items[0]?.menuItems?.map((entry) => entry.label)).toEqual(["Open graph"]);
-
-    groups[0]?.items[0]?.menuItems?.[0]?.run();
-    expect(openMachine).toHaveBeenCalledWith("m/mch_headless/i/ins_run");
+    const coworker = groups[0]!.items[0]!;
+    expect(coworker.id).toBe("sm:mch_watch");
+    expect(coworker.experimental_presentation).toBe("coworker");
+    expect(coworker.experimental_subtitle).toBeUndefined();
+    expect(coworker.experimental_badge).toBeUndefined();
+    expect(coworker.experimental_defaultCollapsed).toBeUndefined();
   });
 
-  test("renders a single-chat coworker without duplicating its home thread as a child row", () => {
-    const openThread = vi.fn();
-
-    const groups = buildStateMachineSidebarGroups({
-      projects: [makeProject()],
-      pluginId: "state-machines",
-      openMachine: vi.fn(),
-      openThread,
-      threads: [
-        makeThread({
-          id: "thr_home",
-          title: "Omnyo Sentry Auto-Solve",
-          isUnread: true,
-        }),
-      ],
-      machines: [
-        makeMachine({
-          machineId: "mch_sentry",
-          name: "Omnyo Sentry Auto-Solve",
-          instances: [
-            {
-              instanceId: "ins_sentry",
-              lifecycle: "running",
-              phase: "waiting",
-              stateId: "watch",
-              stateTitle: "Watch Sentry",
-              homeThreadId: "thr_home",
-              updatedAt: 100,
-            },
-          ],
-        }),
-      ],
-    });
-
-    expect(groups[0]?.items).toHaveLength(1);
-    const item = groups[0]!.items[0]!;
-    expect(item).toMatchObject({
-      id: "sm:mch_sentry",
-      label: "Omnyo Sentry Auto-Solve",
-      icon: "Workflow",
-      href: "/plugins/state-machines/machines/m/mch_sentry",
-      threadId: "thr_home",
-      experimental_presentation: "coworker",
-      experimental_inboxScope: "group",
-      experimental_presence: "watching",
-      experimental_subtitle: "Watching · Watch Sentry",
-      indicator: "callback-waiting",
-      unread: true,
-      experimental_claimedThreadIds: ["thr_home"],
-    });
-    expect(item.children).toBeUndefined();
-    expect(item.menuItems?.map((entry) => entry.label)).toEqual(["Open graph", "Open home chat"]);
-    item.menuItems?.[1]?.run();
-    expect(openThread).toHaveBeenCalledWith("thr_home");
-  });
-
-  test("groups step threads into cycles, surfaces amber skipped-warning badges instead of red blocking errors, and supports dismiss", async () => {
-    const openThread = vi.fn();
-    const dismissSkippedException = vi.fn().mockResolvedValue(undefined);
-
-    const groups = buildStateMachineSidebarGroups({
-      projects: [makeProject()],
-      pluginId: "state-machines",
-      openMachine: vi.fn(),
-      openThread,
-      dismissSkippedException,
-      threads: [
-        makeThread({ id: "thr_home", title: "Omnyo Sentry Auto-Solve", updatedAt: 10 }),
-        makeThread({
-          id: "thr_skipped",
-          parentThreadId: "thr_home",
-          title: "OMNYO-N · Replicate bug",
-          status: "error",
-          indicator: "unread-error",
-          updatedAt: 50,
-        }),
-        makeThread({
-          id: "thr_ok_1",
-          parentThreadId: "thr_home",
-          title: "OMNYO-11 · Replicate bug",
-          status: "idle",
-          indicator: "open",
-          updatedAt: 30,
-        }),
-        makeThread({
-          id: "thr_ok_2",
-          parentThreadId: "thr_home",
-          title: "OMNYO-11 · Solve issue",
-          status: "idle",
-          indicator: "open",
-          updatedAt: 40,
-        }),
-        makeThread({
-          id: "thr_archived",
-          parentThreadId: "thr_home",
-          title: "Archived child",
-          isArchived: true,
-          archivedAt: 50,
-        }),
-        makeThread({
-          id: "thr_hidden",
-          parentThreadId: "thr_home",
-          title: "Hidden helper",
-          isHidden: true,
-        }),
-      ],
-      machines: [
-        makeMachine({
-          machineId: "mch_sentry",
-          name: "Omnyo Sentry Auto-Solve",
-          openAttentionCount: 0,
-          instances: [
-            {
-              instanceId: "ins_sentry",
-              lifecycle: "running",
-              phase: "waiting",
-              stateId: "watch",
-              stateTitle: "Watch Sentry",
-              homeThreadId: "thr_home",
-              openAttentionCount: 0,
-              skippedExceptionCount: 1,
-              activeStepThreadIds: [],
-              stepThreadIds: ["thr_skipped", "thr_ok_1", "thr_ok_2"],
-              cycles: [
-                {
-                  key: "asrun_omnyo_n",
-                  label: "OMNYO-N",
-                  title: "TypeError in startup-shell-plugins",
-                  updatedAt: 50,
-                  steps: [
-                    {
-                      invocationId: "inv_skip",
-                      threadId: "thr_skipped",
-                      stateId: "reproduce",
-                      stateTitle: "Replicate bug",
-                      status: "failed",
-                      attempt: 1,
-                      dispatchedAt: 50,
-                      failureReason: "Hardware key required for Daybreak Blue.",
-                      dismissedAt: null,
-                      skipped: true,
-                    },
-                  ],
-                },
-                {
-                  key: "asrun_omnyo_11",
-                  label: "OMNYO-11",
-                  title: "Fix preview route",
-                  updatedAt: 40,
-                  steps: [
-                    {
-                      invocationId: "inv_11_1",
-                      threadId: "thr_ok_1",
-                      stateId: "reproduce",
-                      stateTitle: "Replicate bug",
-                      status: "succeeded",
-                      attempt: 1,
-                      dispatchedAt: 30,
-                      failureReason: null,
-                      dismissedAt: null,
-                      skipped: false,
-                    },
-                    {
-                      invocationId: "inv_11_2",
-                      threadId: "thr_ok_2",
-                      stateId: "solve",
-                      stateTitle: "Solve issue",
-                      status: "succeeded",
-                      attempt: 1,
-                      dispatchedAt: 40,
-                      failureReason: null,
-                      dismissedAt: null,
-                      skipped: false,
-                    },
-                  ],
-                },
-              ],
-              updatedAt: 200,
-            },
-          ],
-        }),
-      ],
-    });
-
-    const holder = groups[0]!.items[0]!;
-    expect(holder).toMatchObject({
-      id: "sm:mch_sentry",
-      label: "Omnyo Sentry Auto-Solve",
-      threadId: "thr_home",
-      experimental_presentation: "coworker",
-      experimental_inboxScope: "group",
-      experimental_presence: "warning",
-      experimental_subtitle: "Watching · Watch Sentry",
-      experimental_badge: { label: "1 skipped", tone: "warning" },
-      experimental_defaultCollapsed: false,
-      indicator: "dependency-failed",
-      count: 2,
-    });
-    expect([...(holder.experimental_claimedThreadIds ?? [])].sort()).toEqual([
-      "thr_home",
-      "thr_ok_1",
-      "thr_ok_2",
-      "thr_skipped",
-    ]);
-
-    const [cycleN, cycle11] = holder.children!;
-    expect(cycleN).toMatchObject({
-      id: "sm:mch_sentry:i:ins_sentry:c:asrun_omnyo_n",
-      label: "OMNYO-N",
-      icon: "GitBranch",
-      experimental_subtitle: "TypeError in startup-shell-plugins",
-      experimental_clickToToggle: true,
-      experimental_defaultCollapsed: false,
-      experimental_badge: { label: "Skipped", tone: "warning" },
-      indicator: "dependency-failed",
-      count: 1,
-    });
-    expect(cycle11).toMatchObject({
-      id: "sm:mch_sentry:i:ins_sentry:c:asrun_omnyo_11",
-      label: "OMNYO-11",
-      icon: "GitBranch",
-      experimental_clickToToggle: true,
-      experimental_defaultCollapsed: true,
-      count: 2,
-    });
-
-    const skippedStep = cycleN!.children![0]!;
-    expect(skippedStep).toMatchObject({
-      id: "sm:mch_sentry:t:thr_skipped",
-      label: "Replicate bug",
-      threadId: "thr_skipped",
-      indicator: "dependency-failed",
-      experimental_badge: { label: "Skipped", tone: "warning" },
-      experimental_subtitle: "Hardware key required for Daybreak Blue.",
-    });
-
-    await skippedStep.menuItems?.find((entry) => entry.id === "dismiss-skipped")?.run();
-    expect(dismissSkippedException).toHaveBeenCalledWith({
-      instanceId: "ins_sentry",
-      invocationId: "inv_skip",
-    });
-  });
-
-  test("escalates blocking openAttentionCount with red attention presence", () => {
+  test("projects Option C summary circle badges, flat run states, and separates finished cycles", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
@@ -421,94 +211,175 @@ describe("state machine sidebar groups", () => {
       openThread: vi.fn(),
       threads: [
         makeThread({ id: "thr_home", title: "Watcher Home", updatedAt: 10 }),
+        makeThread({ id: "thr_checkoff", parentThreadId: "thr_home", updatedAt: 40 }),
         makeThread({
-          id: "thr_step_attention",
+          id: "thr_skip",
           parentThreadId: "thr_home",
-          title: "Approve migration",
-          hasPendingInteraction: true,
-          indicator: "waiting-for-input",
-          updatedAt: 15,
+          indicator: "dependency-failed",
+          updatedAt: 35,
         }),
+        makeThread({
+          id: "thr_running",
+          parentThreadId: "thr_home",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 30,
+        }),
+        makeThread({ id: "thr_done", parentThreadId: "thr_home", updatedAt: 20 }),
       ],
       machines: [
         makeMachine({
-          machineId: "mch_gh",
-          name: "GitHub Events Watcher",
+          machineId: "mch_sentry",
+          name: "Omnyo Sentry Auto-Solve",
           openAttentionCount: 1,
+          openCheckoffCount: 1,
+          openBlockedCount: 1,
           instances: [
             {
-              instanceId: "ins_gh",
+              instanceId: "ins_s",
               lifecycle: "running",
-              phase: "executing",
-              stateId: "solve",
-              stateTitle: "Solve",
+              phase: "needs-person",
+              stateId: "approve-merge",
+              stateTitle: "Approve PR merge",
               homeThreadId: "thr_home",
               openAttentionCount: 1,
-              activeStepThreadIds: ["thr_step_attention"],
-              stepThreadIds: ["thr_step_attention"],
-              updatedAt: 200,
+              openCheckoffCount: 1,
+              openBlockedCount: 1,
+              skippedExceptionCount: 1,
+              activeStepThreadIds: ["thr_running"],
+              stepThreadIds: ["thr_checkoff", "thr_skip", "thr_running", "thr_done"],
+              cycles: [
+                {
+                  key: "run_green",
+                  label: "OMNYO-M",
+                  title: "PR #412 merge gate",
+                  attentionKind: "checkoff",
+                  updatedAt: 40,
+                  steps: [
+                    {
+                      invocationId: "inv_g",
+                      threadId: "thr_checkoff",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "succeeded",
+                    },
+                  ],
+                },
+                {
+                  key: "run_yellow",
+                  label: "OMNYO-N",
+                  title: "Repro harness timeout",
+                  attentionKind: "needs-input",
+                  updatedAt: 35,
+                  steps: [
+                    {
+                      invocationId: "inv_y",
+                      threadId: "thr_skip",
+                      stateId: "reproduce",
+                      stateTitle: "Reproduce",
+                      status: "failed",
+                      skipped: true,
+                      failureReason: "Timed out",
+                    },
+                  ],
+                },
+                {
+                  key: "run_blue",
+                  label: "OMNYO-P",
+                  title: "Fixing type narrowing",
+                  updatedAt: 30,
+                  steps: [
+                    {
+                      invocationId: "inv_r",
+                      threadId: "thr_running",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "running",
+                      completedAt: null,
+                    },
+                  ],
+                },
+                {
+                  key: "run_done",
+                  label: "OMNYO-A",
+                  title: "Old resolved fix",
+                  completedAt: 22,
+                  updatedAt: 22,
+                  steps: [
+                    {
+                      invocationId: "inv_d",
+                      threadId: "thr_done",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "succeeded",
+                      completedAt: 22,
+                    },
+                  ],
+                },
+              ],
             },
           ],
         }),
       ],
     });
 
-    const holder = groups[0]!.items[0]!;
-    expect(holder).toMatchObject({
-      id: "sm:mch_gh",
-      experimental_presence: "attention",
-      experimental_badge: { label: "1 needs you", tone: "error" },
-      indicator: "waiting-for-input",
-      experimental_defaultCollapsed: false,
-    });
-    expect(holder.children?.map((child) => child.id)).toEqual(["sm:mch_gh:t:thr_step_attention"]);
-  });
+    const coworker = groups[0]!.items[0]!;
+    expect(coworker.experimental_summaryBadges).toEqual([
+      { count: 1, tone: "success", label: "1 ready to check off" },
+      { count: 1, tone: "warning", label: "1 needs input or skipped" },
+    ]);
+    expect(coworker.experimental_subtitle).toBeUndefined();
+    expect(coworker.experimental_badge).toBeUndefined();
 
-  test("keeps uncycled visible step threads under coworker without duplicating home chat", () => {
-    const groups = buildStateMachineSidebarGroups({
-      projects: [makeProject()],
-      pluginId: "state-machines",
-      openMachine: vi.fn(),
-      openThread: vi.fn(),
-      threads: [
-        makeThread({ id: "thr_home", title: "Home", updatedAt: 30 }),
-        makeThread({
-          id: "thr_child",
-          parentThreadId: "thr_home",
-          title: "Recent child",
-          updatedAt: 40,
-        }),
-      ],
-      machines: [
-        makeMachine({
-          machineId: "mch_quiet",
-          name: "Quiet Multi",
-          instances: [
-            {
-              instanceId: "ins_q",
-              lifecycle: "running",
-              phase: "waiting",
-              stateId: "wait",
-              stateTitle: "Wait",
-              homeThreadId: "thr_home",
-              stepThreadIds: ["thr_child"],
-              updatedAt: 50,
-            },
-          ],
-        }),
-      ],
-    });
+    // Active / issue rows only in children; finished rows go into experimental_finishedChildren.
+    expect(
+      coworker.children?.map((child) => ({
+        label: child.label,
+        rowState: child.experimental_rowState,
+        hasChildren: Boolean(child.children?.length),
+        href: child.href,
+      })),
+    ).toEqual([
+      {
+        label: "OMNYO-M · PR #412 merge gate",
+        rowState: "checkoff",
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_green",
+      },
+      {
+        label: "OMNYO-N · Repro harness timeout",
+        rowState: "needs-input",
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_yellow",
+      },
+      {
+        label: "OMNYO-P · Fixing type narrowing",
+        rowState: "running",
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_blue",
+      },
+    ]);
 
-    const holder = groups[0]!.items[0]!;
-    expect(holder.children?.map((child) => child.threadId)).toEqual(["thr_child"]);
-    expect(holder.threadId).toBe("thr_home");
-    expect([...(holder.experimental_claimedThreadIds ?? [])].sort()).toEqual([
-      "thr_child",
+    expect(coworker.experimental_finishedChildren).toEqual([
+      expect.objectContaining({
+        label: "OMNYO-A · Old resolved fix",
+        experimental_rowState: "done",
+        experimental_completedAt: 22,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_done",
+      }),
+    ]);
+
+    // Finished threads remain claimed so they never leak into the main chat list.
+    expect([...(coworker.experimental_claimedThreadIds ?? [])].sort()).toEqual([
+      "thr_checkoff",
+      "thr_done",
       "thr_home",
+      "thr_running",
+      "thr_skip",
     ]);
   });
 
-  test("keeps item IDs unique when multiple instances share the same cycle key or step thread", () => {
+  test("keeps item IDs unique when multiple instances share the same cycle key", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
@@ -516,8 +387,20 @@ describe("state machine sidebar groups", () => {
       openThread: vi.fn(),
       threads: [
         makeThread({ id: "thr_home_1", title: "Root 1", updatedAt: 10 }),
-        makeThread({ id: "thr_step_1", title: "Step A", updatedAt: 20 }),
-        makeThread({ id: "thr_step_2", title: "Step B", updatedAt: 30 }),
+        makeThread({
+          id: "thr_step_1",
+          title: "Step A",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 20,
+        }),
+        makeThread({
+          id: "thr_step_2",
+          title: "Step B",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 30,
+        }),
       ],
       machines: [
         makeMachine({
@@ -526,11 +409,12 @@ describe("state machine sidebar groups", () => {
           instances: [
             {
               instanceId: "ins_old",
-              lifecycle: "stopped",
-              phase: null,
+              lifecycle: "running",
+              phase: "executing",
               stateId: "investigate",
               stateTitle: "Investigate",
               homeThreadId: null,
+              activeStepThreadIds: ["thr_step_1"],
               stepThreadIds: ["thr_step_1"],
               cycles: [
                 {
@@ -544,12 +428,8 @@ describe("state machine sidebar groups", () => {
                       threadId: "thr_step_1",
                       stateId: "investigate",
                       stateTitle: "Investigate",
-                      status: "cancelled",
-                      attempt: 1,
-                      dispatchedAt: 20,
-                      failureReason: null,
-                      dismissedAt: null,
-                      skipped: false,
+                      status: "running",
+                      completedAt: null,
                     },
                   ],
                 },
@@ -558,12 +438,13 @@ describe("state machine sidebar groups", () => {
             },
             {
               instanceId: "ins_new",
-              lifecycle: "completed",
-              phase: null,
-              stateId: "done",
-              stateTitle: "Done",
+              lifecycle: "running",
+              phase: "executing",
+              stateId: "fix",
+              stateTitle: "Fix",
               homeThreadId: "thr_home_1",
-              stepThreadIds: ["thr_step_1", "thr_step_2"],
+              activeStepThreadIds: ["thr_step_2"],
+              stepThreadIds: ["thr_step_2"],
               cycles: [
                 {
                   key: "run_8806627f",
@@ -572,28 +453,12 @@ describe("state machine sidebar groups", () => {
                   updatedAt: 30,
                   steps: [
                     {
-                      invocationId: "inv_2a",
-                      threadId: "thr_step_1",
-                      stateId: "investigate",
-                      stateTitle: "Investigate",
-                      status: "succeeded",
-                      attempt: 1,
-                      dispatchedAt: 25,
-                      failureReason: null,
-                      dismissedAt: null,
-                      skipped: false,
-                    },
-                    {
                       invocationId: "inv_2b",
                       threadId: "thr_step_2",
                       stateId: "fix",
                       stateTitle: "Fix",
-                      status: "succeeded",
-                      attempt: 1,
-                      dispatchedAt: 30,
-                      failureReason: null,
-                      dismissedAt: null,
-                      skipped: false,
+                      status: "running",
+                      completedAt: null,
                     },
                   ],
                 },
@@ -610,17 +475,5 @@ describe("state machine sidebar groups", () => {
       "sm:mch_rc:i:ins_new:c:run_8806627f",
       "sm:mch_rc:i:ins_old:c:run_8806627f",
     ]);
-
-    const seenIds = new Set<string>();
-
-    const visit = (items: typeof holder.children) => {
-      for (const item of items ?? []) {
-        expect(seenIds.has(item.id)).toBe(false);
-        seenIds.add(item.id);
-        visit(item.children);
-      }
-    };
-
-    visit([holder]);
   });
 });

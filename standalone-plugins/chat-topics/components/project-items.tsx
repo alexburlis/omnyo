@@ -14,6 +14,7 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { useInlineTextEdit } from "./title-edit.tsx";
+import { RowAge } from "./row-rail.tsx";
 
 function showsUnread(item: ExperimentalProjectSidebarItem): boolean {
   return item.unread === true || (item.children ?? []).some(showsUnread);
@@ -59,7 +60,7 @@ function ItemRow({
   item,
   depth,
   groupKey,
-  projectName,
+  projectName: _projectName,
   activeThreadId,
   onNavigate,
 }: {
@@ -71,13 +72,20 @@ function ItemRow({
   onNavigate(): void;
 }) {
   const [collapsed, setCollapsed] = useState(() => item.experimental_defaultCollapsed === true);
+  const [showFinished, setShowFinished] = useState(false);
   const children = item.children ?? [];
-  const unread = item.unread === true && (collapsed || !children.some(showsUnread));
-  const menuItems = item.menuItems ?? [];
+  const finishedChildren = item.experimental_finishedChildren ?? [];
   const coworker = isCoworkerItem(item, groupKey, depth);
+  const expanded = coworker ? true : !collapsed;
+  const unread = item.unread === true && (!expanded || !children.some(showsUnread));
+  const menuItems = item.menuItems ?? [];
   const presence = coworker ? resolvePresence(item) : undefined;
-  const subtitle = item.experimental_subtitle ?? (coworker ? item.status?.label : undefined);
-  const badge = item.experimental_badge;
+  const rowState = item.experimental_rowState;
+  const isCoworkerChild = depth > 0 && rowState !== undefined;
+  const summaryBadges = item.experimental_summaryBadges ?? [];
+  const completedAt = item.experimental_completedAt;
+  const subtitle = coworker || isCoworkerChild ? undefined : item.experimental_subtitle;
+  const badge = coworker || isCoworkerChild ? undefined : item.experimental_badge;
 
   const nameEdit = useInlineTextEdit({
     read: () => (item.onRename ? item.label : null),
@@ -91,7 +99,7 @@ function ItemRow({
   });
 
   const toggle =
-    children.length > 0 ? (
+    !coworker && children.length > 0 ? (
       <button
         type="button"
         className="ct-kids"
@@ -103,24 +111,58 @@ function ItemRow({
       </button>
     ) : null;
 
+  const renderChildGlyph = () => {
+    switch (rowState) {
+      case "checkoff":
+        return (
+          <span className="ct-run-icon ct-run-icon--checkoff" aria-hidden>
+            <Icon name="CircleCheck" fallback="Check" className="size-3.5" />
+          </span>
+        );
+      case "needs-input":
+        return (
+          <span className="ct-run-icon ct-run-icon--needs-input" aria-hidden>
+            <Icon name="AlertTriangle" fallback="Circle" className="size-3.5" />
+          </span>
+        );
+      case "running":
+        return (
+          <span className="ct-run-icon ct-run-icon--running" aria-hidden>
+            <Icon name="Loading" fallback={item.icon} className="size-3.5 ct-run-spinner" />
+          </span>
+        );
+      case "done":
+        return (
+          <span className="ct-run-icon ct-run-icon--done" aria-hidden>
+            <Icon name="Check" fallback="Circle" className="size-3.5" />
+          </span>
+        );
+      default:
+        return <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />;
+    }
+  };
+
   const row = (
     <div
       className="ct-row"
       data-active={item.threadId !== undefined && item.threadId === activeThreadId}
       data-coworker={coworker ? "true" : undefined}
       data-presence={presence}
+      data-row-state={rowState}
       data-depth={depth}
       style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
     >
-      {children.length > 0 && !coworker ? toggle : null}
+      {toggle}
       {nameEdit.editor ?? (
         <a
           href={item.href}
           className="ct-row-link"
           data-unread={unread}
           data-coworker={coworker ? "true" : undefined}
+          data-row-state={rowState}
           onClick={(event) => {
             if (
+              !coworker &&
               item.experimental_clickToToggle &&
               children.length > 0 &&
               event.button === 0 &&
@@ -143,49 +185,69 @@ function ItemRow({
               <Icon name={item.icon} className="size-3.5" />
               <span className="ct-presence-dot" data-presence={presence} />
             </span>
+          ) : isCoworkerChild ? (
+            renderChildGlyph()
           ) : (
             <Icon name={item.icon} aria-hidden className="size-3.5 shrink-0" />
           )}
           <span className="ct-row-text">
             <span className="ct-row-title">{item.label}</span>
-            {(coworker && projectName) || subtitle ? (
+            {subtitle ? (
               <span className="ct-row-summary">
-                {coworker && projectName ? (
-                  <span className="ct-row-project">{projectName}</span>
-                ) : null}
-                {subtitle ? <span>{subtitle}</span> : null}
+                <span>{subtitle}</span>
               </span>
             ) : null}
           </span>
+          {coworker && summaryBadges.length > 0 ? (
+            <span className="ct-summary-badges">
+              {summaryBadges.map((summary) => (
+                <span
+                  key={`${summary.tone}:${summary.count}`}
+                  className="ct-summary-circle"
+                  data-tone={summary.tone}
+                  title={summary.label}
+                  aria-label={summary.label}
+                >
+                  {summary.count}
+                </span>
+              ))}
+            </span>
+          ) : null}
           {badge ? (
             <span className="ct-item-badge" data-tone={badge.tone}>
               {badge.label}
             </span>
-          ) : coworker ? null : item.indicator ? (
+          ) : coworker || isCoworkerChild ? null : item.indicator ? (
             <ThreadStatusGlyph indicator={item.indicator} size="compact" />
           ) : item.status ? (
             <span title={item.status.label}>
               <Icon name={item.status.icon} className="size-3" />
             </span>
           ) : null}
-          {unread ? <span className="ct-item-dot" aria-label="Unseen changes" /> : null}
-          {item.count !== undefined && item.count > 0 && !coworker ? (
+          {isCoworkerChild && rowState === "done" && completedAt !== undefined ? (
+            <span className="ct-run-age">
+              <RowAge at={completedAt} verb="Finished" />
+            </span>
+          ) : null}
+          {!isCoworkerChild && unread ? (
+            <span className="ct-item-dot" aria-label="Unseen changes" />
+          ) : null}
+          {item.count !== undefined && item.count > 0 && !coworker && !isCoworkerChild ? (
             <span className="ct-count">{item.count}</span>
           ) : null}
         </a>
       )}
-      {coworker ? toggle : null}
     </div>
   );
 
   return (
-    <div role="treeitem" aria-expanded={children.length > 0 ? !collapsed : undefined}>
+    <div role="treeitem" aria-expanded={!coworker && children.length > 0 ? !collapsed : undefined}>
       <ContextMenu modal={false}>
         <ContextMenuTrigger asChild disabled={nameEdit.isEditing}>
           {row}
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={`${item.label} actions`} size="compact">
-          {children.length > 0 ? (
+          {!coworker && children.length > 0 ? (
             <ContextMenuItem onSelect={() => setCollapsed(!collapsed)}>
               <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden />
               {collapsed ? "Expand" : "Collapse"}
@@ -223,7 +285,7 @@ function ItemRow({
           ))}
         </ContextMenuContent>
       </ContextMenu>
-      {!collapsed && children.length > 0 ? (
+      {expanded && (children.length > 0 || finishedChildren.length > 0) ? (
         <div role="group">
           {children.map((child) => (
             <ItemRow
@@ -235,6 +297,33 @@ function ItemRow({
               onNavigate={onNavigate}
             />
           ))}
+          {finishedChildren.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="ct-finished-toggle"
+                aria-expanded={showFinished}
+                style={{ paddingInlineStart: (depth + 1) * 14 + 26 }}
+                onClick={() => setShowFinished((value) => !value)}
+              >
+                {showFinished
+                  ? "Hide finished runs"
+                  : `Show finished runs (${finishedChildren.length})…`}
+              </button>
+              {showFinished
+                ? finishedChildren.map((child) => (
+                    <ItemRow
+                      key={child.id}
+                      item={child}
+                      depth={depth + 1}
+                      groupKey={groupKey}
+                      activeThreadId={activeThreadId}
+                      onNavigate={onNavigate}
+                    />
+                  ))
+                : null}
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

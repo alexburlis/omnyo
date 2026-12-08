@@ -7,9 +7,9 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { type ReactNode, useId, useState } from "react";
 
-import { AttentionCard } from "../attention/AttentionCard.js";
+import { TriageDeck } from "../attention/TriageDeck.js";
 import type { InstanceSummary, InstanceView, MachineSummary } from "../data/contract.js";
-import { useAttention, useInstance, useInstances } from "../data/hooks.js";
+import { useInstance, useInstances } from "../data/hooks.js";
 import { lifecyclePresentation, phaseText } from "../data/projection.js";
 import { InstanceLog } from "../log/InstanceLog.js";
 import {
@@ -52,7 +52,6 @@ export function MachinePage({ machineId }: { machineId: string }) {
 function MachineActivity({ machine }: { machine: MachineSummary }) {
   const { machineId } = machine;
   const instances = useInstances(machineId);
-  const attention = useAttention(machineId, null);
   const now = useNow(true, 30_000);
   const [showAllEnded, setShowAllEnded] = useState(false);
 
@@ -66,7 +65,6 @@ function MachineActivity({ machine }: { machine: MachineSummary }) {
   const ended = all.filter((item) => !isActive(item));
   const shownEnded = showAllEnded ? ended : ended.slice(0, ENDED_CAP);
   const hiddenEnded = ended.length - shownEnded.length;
-  const needsYou = attention.data ?? [];
   const loading = instances.data === undefined && instances.error === null;
 
   return (
@@ -74,16 +72,7 @@ function MachineActivity({ machine }: { machine: MachineSummary }) {
       {machine.description.length > 0 ? (
         <p className="stm-page-lede">{machine.description}</p>
       ) : null}
-      {needsYou.length > 0 ? (
-        <section className="stm-page-section" aria-labelledby="stm-activity-needs-you">
-          <h2 id="stm-activity-needs-you" className="stm-section-title">
-            Needs you
-          </h2>
-          {needsYou.map((item) => (
-            <AttentionCard key={item.attentionId} item={item} />
-          ))}
-        </section>
-      ) : null}
+      {published || machine.openAttentionCount > 0 ? <TriageDeck machineId={machineId} /> : null}
       {instances.error === null ? null : (
         <ErrorAlert error={instances.error} onRetry={instances.refetch} />
       )}

@@ -1439,6 +1439,18 @@ export interface ExperimentalProjectSidebarMenuItem {
   run(): void | Promise<void>;
 }
 
+export interface ExperimentalProjectSidebarSummaryBadge {
+  count: number;
+  tone: "success" | "warning" | "error";
+  label: string;
+}
+
+export type ExperimentalProjectSidebarRowState =
+  | "checkoff"
+  | "needs-input"
+  | "running"
+  | "done";
+
 export interface ExperimentalProjectSidebarItem {
   id: string;
   label: string;
@@ -1469,6 +1481,14 @@ export interface ExperimentalProjectSidebarItem {
     label: string;
     tone: "neutral" | "info" | "warning" | "error" | "success";
   };
+  /** Colored circular summary counts shown on coworker title rows. */
+  experimental_summaryBadges?: readonly ExperimentalProjectSidebarSummaryBadge[];
+  /** Explicit visual state for coworker child run rows. */
+  experimental_rowState?: ExperimentalProjectSidebarRowState;
+  /** Epoch milliseconds completion timestamp shown on finished coworker child rows. */
+  experimental_completedAt?: number;
+  /** Completed child runs revealed on demand behind "Show finished runs...". */
+  experimental_finishedChildren?: readonly ExperimentalProjectSidebarItem[];
   /** Whether this item also renders in a dedicated Coworkers group inside the Inbox view. */
   experimental_inboxScope?: "projects-only" | "group";
   status?: { icon: IconName; label: string };

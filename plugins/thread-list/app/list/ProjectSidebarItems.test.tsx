@@ -298,14 +298,14 @@ it("claims experimental_claimedThreadIds and supports click-to-toggle and defaul
     {
       projectSidebarItems: [
         {
-          key: "state-machines/state-machines/p1",
+          key: "canvas/canvas/p1",
           projectId: "p1",
           items: [
             {
-              id: "sm",
-              label: "Sentry Watcher",
+              id: "canvas",
+              label: "Canvas Watcher",
               icon: "Workflow",
-              href: "/plugins/state-machines/machines/m/m1",
+              href: "/plugins/canvas/p1",
               experimental_claimedThreadIds: ["thr_home", "thr_step"],
               experimental_clickToToggle: true,
               experimental_defaultCollapsed: true,
@@ -327,21 +327,21 @@ it("claims experimental_claimedThreadIds and supports click-to-toggle and defaul
 
   expect(screen.queryByRole("link", { name: "Fixing panic" })).toBeNull();
 
-  const row = screen.getByRole("link", { name: "Sentry Watcher" });
+  const row = screen.getByRole("link", { name: "Canvas Watcher" });
   fireEvent.click(row);
   expect(onNavigate).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: "Fixing panic" })).toBeTruthy();
   expect(
-    localStorage.getItem(
-      "omnyo.sidebar.projectItems.state-machines/state-machines/p1.sm",
-    ),
+    localStorage.getItem("omnyo.sidebar.projectItems.canvas/canvas/p1.canvas"),
   ).toBe("expanded");
 
   fireEvent.click(row, { metaKey: true });
   expect(onNavigate).toHaveBeenCalledTimes(1);
 });
 
-it("renders coworker styling, excludes coworkers under non-coworkers filter, and renders SidebarCoworkersSection across projects", () => {
+it("renders Option C coworker rows without project pills, subtitles, or chevrons, and toggles finished runs", () => {
+  const now = Date.now();
+
   const sidebarGroups = [
     {
       key: "state-machines/state-machines/p1",
@@ -354,32 +354,47 @@ it("renders coworker styling, excludes coworkers under non-coworkers filter, and
           href: "/plugins/state-machines/machines/m/m1",
           experimental_presentation: "coworker" as const,
           experimental_presence: "warning" as const,
-          experimental_subtitle: "Watching · 1 skipped",
-          experimental_badge: { label: "1 skipped", tone: "warning" as const },
           experimental_inboxScope: "group" as const,
+          experimental_summaryBadges: [
+            {
+              count: 1,
+              tone: "success" as const,
+              label: "1 ready to check off",
+            },
+            { count: 2, tone: "warning" as const, label: "2 needs input" },
+          ],
           children: [
             {
-              id: "sm:m1:cycle",
-              label: "OMNYO-N",
-              icon: "GitBranch",
-              href: "/plugins/state-machines/machines/m/m1",
-              experimental_badge: {
-                label: "Skipped",
-                tone: "warning" as const,
-              },
-              children: [
-                {
-                  id: "sm:m1:step",
-                  label: "Replicate bug",
-                  icon: "MessageCircle",
-                  href: "/projects/p1/threads/thr_step",
-                  threadId: "thr_step",
-                  experimental_badge: {
-                    label: "Skipped",
-                    tone: "warning" as const,
-                  },
-                },
-              ],
+              id: "sm:m1:cycle:green",
+              label: "OMNYO-M · Merge checkoff",
+              icon: "CircleCheck",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r1",
+              experimental_rowState: "checkoff" as const,
+            },
+            {
+              id: "sm:m1:cycle:yellow",
+              label: "OMNYO-N · Repro timeout",
+              icon: "AlertTriangle",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r2",
+              experimental_rowState: "needs-input" as const,
+            },
+            {
+              id: "sm:m1:cycle:run",
+              label: "OMNYO-P · Solving",
+              icon: "Loading",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r3",
+              experimental_rowState: "running" as const,
+            },
+          ],
+          experimental_finishedChildren: [
+            {
+              id: "sm:m1:cycle:done",
+              label: "OMNYO-A · Fixed startup",
+              icon: "Check",
+              href: "/plugins/state-machines/machines/m/m1/i/i1/run/r0",
+              experimental_rowState: "done" as const,
+              experimental_completedAt: now - 4 * 60 * 60 * 1000,
+              experimental_claimedThreadIds: ["thr_done"],
             },
           ],
         },
@@ -408,7 +423,6 @@ it("renders coworker styling, excludes coworkers under non-coworkers filter, and
           href: "/plugins/state-machines/machines/m/m2",
           experimental_presentation: "coworker" as const,
           experimental_presence: "watching" as const,
-          experimental_subtitle: "Watching CI",
           experimental_inboxScope: "group" as const,
         },
       ],
@@ -438,15 +452,39 @@ it("renders coworker styling, excludes coworkers under non-coworkers filter, and
   );
 
   expect(coworkerRow).not.toBeNull();
-  expect(screen.getByText("omnyo · Watching · 1 skipped")).toBeTruthy();
-  expect(screen.getByText("paraspeech · Watching CI")).toBeTruthy();
-  expect(screen.getByText("1 skipped")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "OMNYO-N" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Replicate bug" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Canvas" })).toBeTruthy();
+  expect(screen.queryByText(/omnyo ·/i)).toBeNull();
+  expect(screen.queryByText(/paraspeech ·/i)).toBeNull();
   expect(
-    document.querySelectorAll('[data-sidebar-coworkers="true"] a[href]'),
-  ).toHaveLength(4);
+    screen.queryByRole("button", { name: /Collapse Omnyo Sentry Auto-Solve/i }),
+  ).toBeNull();
+
+  expect(
+    document.querySelector('[data-summary-tone="success"]')?.textContent,
+  ).toBe("1");
+  expect(
+    document.querySelector('[data-summary-tone="warning"]')?.textContent,
+  ).toBe("2");
+
+  expect(
+    screen.getByRole("link", { name: "OMNYO-M · Merge checkoff" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "OMNYO-N · Repro timeout" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "OMNYO-P · Solving" })).toBeTruthy();
+  expect(
+    screen.queryByRole("link", { name: "OMNYO-A · Fixed startup" }),
+  ).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Show finished runs \(1\)/i }),
+  );
+  expect(
+    screen.getByRole("link", { name: "OMNYO-A · Fixed startup" }),
+  ).toBeTruthy();
+  expect(document.querySelector("[data-finished-run-age]")?.textContent).toBe(
+    "4h",
+  );
 
   cleanup();
 
@@ -463,6 +501,7 @@ it("renders coworker styling, excludes coworkers under non-coworkers filter, and
   );
 
   expect(screen.queryByText("GitHub Watcher")).toBeNull();
-  expect(screen.getByText("Watching · 1 skipped")).toBeTruthy();
-  expect(screen.queryByText("omnyo · Watching · 1 skipped")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Omnyo Sentry Auto-Solve" }),
+  ).toBeTruthy();
 });

@@ -12,6 +12,7 @@ import { MachineGraph } from "./screens/MachineGraph.js";
 import { MachinePage } from "./screens/MachinePage.js";
 import { MachineSettings } from "./screens/MachineSettings.js";
 import { NewMachine } from "./screens/NewMachine.js";
+import { RunOverviewScreen } from "./screens/RunOverviewScreen.js";
 import { VersionList, VersionScreen } from "./screens/Versions.js";
 import { Announcer, Page, useGo, useConnectionFrozen } from "./shell.js";
 
@@ -49,6 +50,14 @@ function PanelRoute({ subPath }: { subPath: string }) {
           instanceId={route.instanceId}
           view={route.view}
           selection={route.selection}
+        />
+      );
+    case "run":
+      return (
+        <RunOverviewScreen
+          machineId={route.machineId}
+          instanceId={route.instanceId}
+          cycleKey={route.cycleKey}
         />
       );
     case "draft":

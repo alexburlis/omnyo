@@ -2557,3 +2557,95 @@
   padding-bottom: 6px;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
 }
+.ct-summary-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.ct-summary-circle {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ct-summary-circle[data-tone="success"] {
+  background: var(--success, #16a34a);
+  color: #ffffff;
+}
+.ct-summary-circle[data-tone="warning"] {
+  background: var(--warning, #eab308);
+  color: #1c1400;
+}
+.ct-summary-circle[data-tone="error"] {
+  background: var(--destructive, #dc2626);
+  color: #ffffff;
+}
+.ct-run-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.ct-run-icon--checkoff {
+  color: var(--success, #22c55e);
+}
+.ct-run-icon--needs-input {
+  color: var(--warning, #eab308);
+}
+.ct-run-icon--running,
+.ct-run-icon--done {
+  color: var(--muted-foreground);
+  opacity: 0.78;
+}
+.ct-run-spinner {
+  animation: ct-spin 1s linear infinite;
+}
+@keyframes ct-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ct-row-link[data-row-state="running"] .ct-row-title,
+.ct-row-link[data-row-state="done"] .ct-row-title {
+  color: var(--muted-foreground);
+}
+.ct-run-age {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.ct-run-age .ct-age {
+  position: static;
+  opacity: 1;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ct-finished-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 4px 10px 4px 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.ct-finished-toggle:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}

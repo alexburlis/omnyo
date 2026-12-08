@@ -1608,6 +1608,27 @@ export class StateMachineService {
             JSON.stringify(attention),
             attention.attentionId,
           );
+
+          if (attention.cause?.invocationId) {
+            const causeInv = row(
+              invocationSchema,
+              this.query("SELECT document FROM sm_invocations WHERE id=? AND instance_id=?").get(
+                attention.cause.invocationId,
+                instance.instanceId,
+              ),
+            );
+
+            if (
+              causeInv &&
+              causeInv.dismissedAt === null &&
+              isInvocationTerminal(decodeInvocation(causeInv).phase)
+            ) {
+              this.saveInvocation(
+                this.stepInvocation(causeInv, { kind: "dismiss", at: attention.resolvedAt }),
+              );
+            }
+          }
+
           instance.revision++;
           this.saveInstance(instance);
           this.history(instance, "decision", {
@@ -1840,13 +1861,18 @@ export class StateMachineService {
     this.ownedInstance(instanceId, actor);
 
     const instance = this.instance(instanceId);
-    const openAttention = this.listAttention({ instanceId, limit: 100 }, actor);
-    const blockingInvocationIds = new Set<string>();
 
-    for (const item of openAttention) {
-      if (item.invocationId) blockingInvocationIds.add(item.invocationId);
+    const allAttention = rows(
+      attentionSchema,
+      this.query("SELECT document FROM sm_attention WHERE instance_id=?").all(instanceId),
+    );
 
-      if (item.cause?.invocationId) blockingInvocationIds.add(item.cause.invocationId);
+    const attentionInvocationIds = new Set<string>();
+
+    for (const item of allAttention) {
+      if (item.invocationId) attentionInvocationIds.add(item.invocationId);
+
+      if (item.cause?.invocationId) attentionInvocationIds.add(item.cause.invocationId);
     }
 
     return this.listInstanceThreadInvocations(instanceId, actor).filter(
@@ -1856,7 +1882,7 @@ export class StateMachineService {
         (invocation.status === "failed" ||
           invocation.status === "timed-out" ||
           invocation.status === "cancelled") &&
-        !blockingInvocationIds.has(invocation.invocationId),
+        !attentionInvocationIds.has(invocation.invocationId),
     );
   }
   listHomeInstances(): { instance: Instance; machineName: string; summary: string }[] {
@@ -1934,6 +1960,33 @@ export class StateMachineService {
 
       return true;
     });
+  }
+  listCycleEvidence(input: { instanceId: string }, actor?: Actor) {
+    this.ownedInstance(input.instanceId, actor);
+    this.instance(input.instanceId);
+
+    const invocations = rows(
+      invocationSchema,
+      this.query(
+        "SELECT document FROM sm_invocations WHERE instance_id=? ORDER BY rowid DESC LIMIT 500",
+      ).all(input.instanceId),
+    ).reverse();
+
+    const inboxEvents = rows(
+      inboxEventSchema,
+      this.query(
+        "SELECT document FROM sm_inbox WHERE instance_id=? AND json_extract(document,'$.type')!='timer' ORDER BY sequence DESC LIMIT 500",
+      ).all(input.instanceId),
+    ).reverse();
+
+    const attentionItems = rows(
+      attentionSchema,
+      this.query(
+        "SELECT document FROM sm_attention WHERE instance_id=? ORDER BY rowid DESC LIMIT 200",
+      ).all(input.instanceId),
+    ).reverse();
+
+    return { invocations, inboxEvents, attentionItems };
   }
   private historyPageQuery(input: { after?: number; before?: number; limit?: number }) {
     if (input.after !== undefined && input.before !== undefined)

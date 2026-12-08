@@ -224,6 +224,11 @@ async function callLocalHandler(
         stateMachinesRpc.sm_exception_dismiss.input.parse(input),
         rpcContext,
       );
+    case "sm_cycle_inspect":
+      return handlers.sm_cycle_inspect(
+        stateMachinesRpc.sm_cycle_inspect.input.parse(input),
+        rpcContext,
+      );
     default:
       return assertNever(method);
   }

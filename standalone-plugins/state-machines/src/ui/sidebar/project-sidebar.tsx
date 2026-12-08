@@ -1,48 +1,47 @@
 import {
   experimental_useAppNavigate,
-  experimental_usePluginId,
-  experimental_useSidebarThreads,
-  type ExperimentalProjectSidebarGroup,
   type ExperimentalProjectSidebarItem,
-  type ExperimentalProjectSidebarItemsRegistration,
-  type ExperimentalProjectSidebarMenuItem,
+  type ExperimentalProjectSidebarSummaryBadge,
   type PluginSidebarProject,
   type PluginSidebarThread,
   type PluginSidebarThreadIndicator,
+  experimental_usePluginId,
+  experimental_useSidebarThreads,
+  type ExperimentalProjectSidebarGroup,
+  type ExperimentalProjectSidebarItemsRegistration,
+  type ExperimentalProjectSidebarMenuItem,
 } from "@omnyo/plugin-sdk/app";
 import { useMemo } from "react";
 
 import { useSmClient } from "../data/client.js";
-import type { SidebarInstance, SidebarMachine } from "../data/contract.js";
+import type { SidebarCycle, SidebarInstance, SidebarMachine } from "../data/contract.js";
 import { QueryStore, useLiveRefresh, useStoreQuery } from "../data/query.js";
 import { formatRoute, PANEL_PATH } from "../routes.js";
 
 const sidebarStore = new QueryStore();
 
+export function refreshSidebarStore(): void {
+  sidebarStore.refetchAll();
+}
+
 const SIDEBAR_MACHINES_KEY = "sidebar:machines";
 
 const ACTIVE_LIFECYCLES = new Set<SidebarInstance["lifecycle"]>(["running", "paused", "stopping"]);
+
+const ACTIVE_STEP_STATUSES = new Set<string>([
+  "pending",
+  "dispatching",
+  "running",
+  "result-ready",
+  "cancel-requested",
+  "uncertain",
+]);
 
 const MAX_DISPLAYED_CYCLES = 15;
 
 const NO_THREADS: ReadonlySet<string> = new Set();
 
-type SidebarCycle = SidebarInstance["cycles"][number];
-
 type SidebarStep = SidebarCycle["steps"][number];
-
-interface CycleEntry {
-  instanceId: string;
-  cycle: SidebarCycle;
-  runningStep: SidebarStep | null;
-  children: ExperimentalProjectSidebarItem[];
-  hasAttention: boolean;
-  hasBlockingFailure: boolean;
-  hasRunning: boolean;
-  hasSkippedWarning: boolean;
-  hasUnread: boolean;
-  sortOrder: number;
-}
 
 function lifecycleRank(lifecycle: SidebarInstance["lifecycle"]): number {
   switch (lifecycle) {
@@ -79,6 +78,8 @@ function isThreadRunning(
     thread.status === "starting" ||
     thread.status === "active" ||
     thread.status === "stopping" ||
+    thread.indicator === "runtime" ||
+    thread.indicator === "working-draft" ||
     activeStepThreadIds.has(thread.id)
   );
 }
@@ -102,403 +103,254 @@ function isBlockingAttention(
   return thread.indicator === "unread-error" || thread.indicator === "dependency-failed";
 }
 
-function isBlockingFailure(
-  thread: PluginSidebarThread,
-  skippedThreadIds: ReadonlySet<string>,
-): boolean {
-  if (skippedThreadIds.has(thread.id)) return false;
-
-  return thread.indicator === "unread-error" || thread.indicator === "dependency-failed";
-}
-
-interface CoworkerPresentation {
-  presence: NonNullable<ExperimentalProjectSidebarItem["experimental_presence"]>;
-  subtitle: string;
-  indicator: PluginSidebarThreadIndicator | undefined;
-  badge: ExperimentalProjectSidebarItem["experimental_badge"] | undefined;
-  status: ExperimentalProjectSidebarItem["status"];
-}
-
-function resolveCoworkerPresentation(args: {
-  machine: SidebarMachine;
-  primaryInstance: SidebarInstance | null;
+function resolvePresence(args: {
+  checkoffCount: number;
+  blockedCount: number;
+  hasRunning: boolean;
   activeInstances: readonly SidebarInstance[];
-  visibleThreads: readonly PluginSidebarThread[];
-  activeStepThreadIds: ReadonlySet<string>;
-  skippedThreadIds: ReadonlySet<string>;
-  undismissedSkippedCount: number;
-  runningStepLabel: string | null;
-}): CoworkerPresentation {
-  const {
-    machine,
-    primaryInstance,
-    activeInstances,
-    visibleThreads,
-    activeStepThreadIds,
-    skippedThreadIds,
-    undismissedSkippedCount,
-    runningStepLabel,
-  } = args;
+}): NonNullable<ExperimentalProjectSidebarItem["experimental_presence"]> {
+  if (args.blockedCount > 0) return "attention";
 
-  const hasNeedsYou =
-    machine.openAttentionCount > 0 ||
-    activeInstances.some((inst) => inst.phase === "needs-person") ||
-    visibleThreads.some(
-      (thread) =>
-        thread.hasPendingInteraction ||
-        thread.indicator === "waiting-for-input" ||
-        thread.indicator === "input-welcome",
-    );
+  if (args.checkoffCount > 0) return "watching";
 
-  if (hasNeedsYou) {
-    const count = machine.openAttentionCount;
+  if (args.hasRunning) return "running";
 
-    const badgeLabel = count > 0 ? `${count} needs you` : "Needs you";
+  if (args.activeInstances.some((inst) => inst.lifecycle === "running")) return "watching";
 
-    const subtitle = primaryInstance?.stateTitle
-      ? `${badgeLabel} · ${primaryInstance.stateTitle}`
-      : badgeLabel;
-
-    return {
-      presence: "attention",
-      subtitle,
-      indicator: "waiting-for-input",
-      badge: { label: badgeLabel, tone: "error" },
-      status: { icon: "AlertCircle", label: subtitle },
-    };
+  if (
+    args.activeInstances.some(
+      (inst) => inst.lifecycle === "paused" || inst.lifecycle === "stopping",
+    )
+  ) {
+    return "paused";
   }
 
-  const hasBlockingError =
-    activeInstances.some((inst) => inst.phase === "uncertain") ||
-    visibleThreads.some((thread) => isBlockingFailure(thread, skippedThreadIds));
-
-  if (hasBlockingError) {
-    const subtitle = "Failed · Needs recovery";
-
-    return {
-      presence: "error",
-      subtitle,
-      indicator: "unread-error",
-      badge: { label: "Failed", tone: "error" },
-      status: { icon: "AlertCircle", label: subtitle },
-    };
-  }
-
-  const activeThread = visibleThreads.find(
-    (thread) =>
-      isThreadRunning(thread, activeStepThreadIds) ||
-      thread.indicator === "runtime" ||
-      thread.indicator === "working-draft",
-  );
-
-  if (runningStepLabel !== null || activeThread !== undefined) {
-    const stepText =
-      runningStepLabel ?? activeThread?.displayTitle ?? primaryInstance?.stateTitle ?? "Working";
-
-    const subtitle = `Running · ${stepText}`;
-
-    return {
-      presence: "running",
-      subtitle,
-      indicator: "runtime",
-      badge:
-        undismissedSkippedCount > 0
-          ? { label: `${undismissedSkippedCount} skipped`, tone: "warning" }
-          : undefined,
-      status: { icon: "Play", label: subtitle },
-    };
-  }
-
-  if (undismissedSkippedCount > 0) {
-    const isPaused = activeInstances.some((inst) => inst.lifecycle === "paused");
-    const isWatching = activeInstances.some((inst) => inst.lifecycle === "running");
-    const lead = isPaused ? "Paused" : isWatching ? "Watching" : "Active";
-    const subtitle = primaryInstance?.stateTitle ? `${lead} · ${primaryInstance.stateTitle}` : lead;
-
-    return {
-      presence: "warning",
-      subtitle,
-      indicator: "dependency-failed",
-      badge: { label: `${undismissedSkippedCount} skipped`, tone: "warning" },
-      status: { icon: "AlertTriangle", label: subtitle },
-    };
-  }
-
-  if (activeInstances.some((inst) => inst.lifecycle === "running")) {
-    const subtitle = primaryInstance?.stateTitle
-      ? `Watching · ${primaryInstance.stateTitle}`
-      : "Watching";
-
-    return {
-      presence: "watching",
-      subtitle,
-      indicator: "callback-waiting",
-      badge: undefined,
-      status: { icon: "Play", label: subtitle },
-    };
-  }
-
-  if (activeInstances.some((inst) => inst.lifecycle === "paused")) {
-    const subtitle = primaryInstance?.stateTitle
-      ? `Paused · ${primaryInstance.stateTitle}`
-      : "Paused";
-
-    return {
-      presence: "paused",
-      subtitle,
-      indicator: undefined,
-      badge: undefined,
-      status: { icon: "Pause", label: subtitle },
-    };
-  }
-
-  if (activeInstances.some((inst) => inst.lifecycle === "stopping")) {
-    const subtitle = "Stopping";
-
-    return {
-      presence: "paused",
-      subtitle,
-      indicator: undefined,
-      badge: undefined,
-      status: { icon: "Square", label: subtitle },
-    };
-  }
-
-  return {
-    presence: "idle",
-    subtitle: "Idle",
-    indicator: undefined,
-    badge: undefined,
-    status: undefined,
-  };
+  return "idle";
 }
 
-function buildStepSidebarItem(args: {
-  machineItemId: string;
+function formatCycleLabel(cycle: SidebarCycle): string {
+  const label = cycle.label.trim();
+  const title = cycle.title?.trim() ?? "";
+
+  if (!title || title === label) return label;
+
+  if (label.startsWith("ent_") || label.startsWith("run_")) return title;
+
+  return `${label} · ${title}`;
+}
+
+interface CycleEntry {
   instanceId: string;
-  step: SidebarStep;
-  thread: PluginSidebarThread;
-  activeStepThreadIds: ReadonlySet<string>;
-  dismissSkippedException?: (input: { instanceId: string; invocationId: string }) => Promise<void>;
-}) {
-  const { machineItemId, instanceId, step, thread, activeStepThreadIds, dismissSkippedException } =
-    args;
-
-  const isRunning = activeStepThreadIds.has(step.threadId) || thread.status === "active";
-  const isUndismissedSkip = step.skipped && step.dismissedAt === null;
-
-  const isAttention =
-    thread.hasPendingInteraction ||
-    thread.indicator === "waiting-for-input" ||
-    thread.indicator === "input-welcome";
-
-  const isBlockingError =
-    !step.skipped &&
-    (thread.indicator === "unread-error" || thread.indicator === "dependency-failed");
-
-  const indicator: PluginSidebarThreadIndicator | undefined = isUndismissedSkip
-    ? "dependency-failed"
-    : thread.indicator;
-
-  const label = step.attempt > 1 ? `${step.stateTitle} · try ${step.attempt}` : step.stateTitle;
-
-  const item: ExperimentalProjectSidebarItem = {
-    id: `${machineItemId}:t:${step.threadId}`,
-    label,
-    icon: "MessageCircle",
-    href: thread.href,
-    threadId: step.threadId,
-    ...(indicator !== undefined && { indicator }),
-    ...(thread.isUnread && { unread: true }),
-  };
-
-  if (isUndismissedSkip) {
-    item.experimental_badge = { label: "Skipped", tone: "warning" };
-
-    if (step.failureReason) item.experimental_subtitle = step.failureReason;
-
-    if (dismissSkippedException) {
-      item.menuItems = [
-        {
-          id: "dismiss-skipped",
-          label: "Dismiss skipped error",
-          icon: "Check",
-          run: () => dismissSkippedException({ instanceId, invocationId: step.invocationId }),
-        },
-      ];
-    }
-  } else if (step.status === "succeeded") {
-    item.experimental_subtitle = "Succeeded";
-  }
-
-  return { item, isAttention, isBlockingError, isRunning, isUndismissedSkip };
+  cycle: SidebarCycle;
+  rowState: "checkoff" | "needs-input" | "running" | "done";
+  completedAt: number | null;
+  sortOrder: number;
+  hasUnread: boolean;
+  latestThreadId: string | null;
+  undismissedSkippedStep: SidebarStep | null;
 }
 
-function buildMachineCycles(args: {
-  machineItemId: string;
-  machineHref: string;
-  machine: SidebarMachine;
+interface CycleClassification {
+  rowState: "checkoff" | "needs-input" | "running" | "done";
+  completedAt: number | null;
+  sortOrder: number;
+  hasUnread: boolean;
+  latestThreadId: string | null;
+  undismissedSkippedStep: SidebarStep | null;
+  threadIds: string[];
+}
+
+function classifyCycle(args: {
+  instance: SidebarInstance;
+  cycle: SidebarCycle;
   threadById: ReadonlyMap<string, PluginSidebarThread>;
   activeStepThreadIds: ReadonlySet<string>;
-  dismissSkippedException?: (input: { instanceId: string; invocationId: string }) => Promise<void>;
-}) {
-  const {
-    machineItemId,
-    machineHref,
-    machine,
-    threadById,
-    activeStepThreadIds,
-    dismissSkippedException,
-  } = args;
+}): CycleClassification {
+  const { instance, cycle, threadById, activeStepThreadIds } = args;
+  let hasThreadAttention = false;
+  let hasThreadFailure = false;
+  let hasThreadRunning = false;
+  let hasUnread = false;
+  let latestThreadUpdatedAt = 0;
+  let latestThreadId: string | null = null;
+  let undismissedSkippedStep: SidebarStep | null = null;
+  const threadIds: string[] = [];
 
-  const entries: CycleEntry[] = [];
-  const seenStepThreads = new Set<string>();
-  const cycleThreadIds = new Set<string>();
-  let runningStepLabel: string | null = null;
+  for (const step of cycle.steps) {
+    threadIds.push(step.threadId);
+    latestThreadId = step.threadId;
 
-  for (const instance of machine.instances) {
-    for (const cycle of instance.cycles ?? []) {
-      const stepItems: ExperimentalProjectSidebarItem[] = [];
-      let hasAttention = false;
-      let hasBlockingFailure = false;
-      let hasRunning = false;
-      let hasSkippedWarning = false;
-      let hasUnread = false;
-      let runningStep: SidebarStep | null = null;
+    if (step.skipped && step.dismissedAt === null) undismissedSkippedStep = step;
 
-      for (const step of cycle.steps) {
-        const thread = threadById.get(step.threadId);
+    const thread = threadById.get(step.threadId);
 
-        if (thread === undefined || seenStepThreads.has(step.threadId)) continue;
-        seenStepThreads.add(step.threadId);
-        cycleThreadIds.add(step.threadId);
+    if (thread === undefined) continue;
 
-        const built = buildStepSidebarItem({
-          machineItemId,
-          instanceId: instance.instanceId,
-          step,
-          thread,
-          activeStepThreadIds,
-          dismissSkippedException,
-        });
+    hasUnread ||= thread.isUnread;
+    latestThreadUpdatedAt = Math.max(latestThreadUpdatedAt, thread.updatedAt);
 
-        stepItems.push(built.item);
-        hasAttention ||= built.isAttention;
-        hasBlockingFailure ||= built.isBlockingError;
-        hasRunning ||= built.isRunning;
-        hasSkippedWarning ||= built.isUndismissedSkip;
-        hasUnread ||= thread.isUnread;
+    if (
+      thread.hasPendingInteraction ||
+      thread.indicator === "waiting-for-input" ||
+      thread.indicator === "input-welcome"
+    ) {
+      hasThreadAttention = true;
+    }
 
-        if (built.isRunning && runningStep === null) {
-          runningStep = step;
-          runningStepLabel ??= `${cycle.label} · ${step.stateTitle}`;
-        }
-      }
+    if (
+      !step.skipped &&
+      (thread.indicator === "unread-error" || thread.indicator === "dependency-failed")
+    ) {
+      hasThreadFailure = true;
+    }
 
-      if (stepItems.length === 0) continue;
-
-      entries.push({
-        instanceId: instance.instanceId,
-        cycle,
-        runningStep,
-        children: stepItems,
-        hasAttention,
-        hasBlockingFailure,
-        hasRunning,
-        hasSkippedWarning,
-        hasUnread,
-        sortOrder: cycle.updatedAt,
-      });
+    if (isThreadRunning(thread, activeStepThreadIds)) {
+      hasThreadRunning = true;
     }
   }
 
-  entries.sort((left, right) => {
-    const leftPriority =
-      left.hasAttention || left.hasBlockingFailure
-        ? 0
-        : left.hasRunning
-          ? 1
-          : left.hasSkippedWarning
-            ? 2
-            : 3;
+  const hasActiveStep = cycle.steps.some((step) => ACTIVE_STEP_STATUSES.has(step.status));
 
-    const rightPriority =
-      right.hasAttention || right.hasBlockingFailure
-        ? 0
-        : right.hasRunning
-          ? 1
-          : right.hasSkippedWarning
-            ? 2
-            : 3;
-
-    if (leftPriority !== rightPriority) return leftPriority - rightPriority;
-
-    if (right.sortOrder !== left.sortOrder) return right.sortOrder - left.sortOrder;
-
-    return left.cycle.key.localeCompare(right.cycle.key);
-  });
-
-  const shown = entries.slice(0, MAX_DISPLAYED_CYCLES);
-
-  const hasActiveOrIssueCycle = shown.some(
-    (entry) =>
-      entry.hasAttention || entry.hasBlockingFailure || entry.hasRunning || entry.hasSkippedWarning,
+  const hasUnrecoveredStepFail = cycle.steps.some(
+    (step) =>
+      step.dismissedAt === null &&
+      (step.skipped ||
+        ((step.status === "failed" || step.status === "timed-out" || step.status === "uncertain") &&
+          !cycle.steps.some(
+            (later) =>
+              later.stateId === step.stateId &&
+              later.attempt > step.attempt &&
+              (later.status === "succeeded" || ACTIVE_STEP_STATUSES.has(later.status)),
+          ))),
   );
 
-  const seenCycleIds = new Set<string>();
+  const attentionKind = cycle.attentionKind ?? null;
 
-  const cycleItems: ExperimentalProjectSidebarItem[] = shown.map((entry) => {
-    const baseCycleId = `${machineItemId}:i:${entry.instanceId}:c:${entry.cycle.key}`;
-    let cycleId = baseCycleId;
-    let suffix = 2;
+  const isNeedsInput =
+    attentionKind === "needs-input" ||
+    hasThreadAttention ||
+    hasThreadFailure ||
+    hasUnrecoveredStepFail ||
+    undismissedSkippedStep !== null;
 
-    while (seenCycleIds.has(cycleId)) {
-      cycleId = `${baseCycleId}:${suffix++}`;
-    }
+  const isCheckoff = !isNeedsInput && attentionKind === "checkoff";
 
-    seenCycleIds.add(cycleId);
+  const isRunning =
+    !isNeedsInput &&
+    !isCheckoff &&
+    (hasActiveStep ||
+      hasThreadRunning ||
+      (cycle.completedAt === null &&
+        instance.lifecycle === "running" &&
+        instance.phase !== "waiting"));
 
-    const cycleIndicator: PluginSidebarThreadIndicator | undefined = entry.hasAttention
-      ? "waiting-for-input"
-      : entry.hasBlockingFailure
-        ? "unread-error"
-        : entry.hasRunning
-          ? "runtime"
-          : entry.hasSkippedWarning
-            ? "dependency-failed"
-            : undefined;
+  const rowState: CycleEntry["rowState"] = isNeedsInput
+    ? "needs-input"
+    : isCheckoff
+      ? "checkoff"
+      : isRunning
+        ? "running"
+        : "done";
 
-    const cycleBadge: ExperimentalProjectSidebarItem["experimental_badge"] | undefined =
-      entry.hasAttention || entry.hasBlockingFailure
-        ? { label: "Attention", tone: "error" }
-        : entry.hasRunning
-          ? { label: "Running", tone: "info" }
-          : entry.hasSkippedWarning
-            ? { label: "Skipped", tone: "warning" }
-            : undefined;
+  const completedAt =
+    rowState === "done"
+      ? (cycle.completedAt ?? (latestThreadUpdatedAt > 0 ? latestThreadUpdatedAt : cycle.updatedAt))
+      : null;
 
-    const expandByDefault =
-      entry.hasAttention || entry.hasBlockingFailure || entry.hasRunning || entry.hasSkippedWarning;
+  const result = {
+    rowState,
+    completedAt,
+    sortOrder: Math.max(cycle.updatedAt, latestThreadUpdatedAt),
+    hasUnread,
+    latestThreadId,
+    undismissedSkippedStep,
+    threadIds,
+  };
 
-    const item: ExperimentalProjectSidebarItem = {
-      id: cycleId,
-      label: entry.cycle.label,
-      icon: "GitBranch",
-      href: machineHref,
-      experimental_clickToToggle: true,
-      experimental_defaultCollapsed: !expandByDefault,
-      count: entry.children.length,
-      children: entry.children,
-      ...(entry.cycle.title && { experimental_subtitle: entry.cycle.title }),
-      ...(cycleIndicator !== undefined && { indicator: cycleIndicator }),
-      ...(cycleBadge !== undefined && { experimental_badge: cycleBadge }),
-      ...(entry.hasUnread && { unread: true }),
-    };
+  return result;
+}
 
-    return item;
+function rowIcon(rowState: CycleEntry["rowState"]): string {
+  switch (rowState) {
+    case "checkoff":
+      return "CircleCheck";
+    case "needs-input":
+      return "AlertTriangle";
+    case "running":
+      return "Loading";
+    case "done":
+      return "Check";
+  }
+}
+
+function rowIndicator(rowState: CycleEntry["rowState"]): PluginSidebarThreadIndicator | undefined {
+  switch (rowState) {
+    case "needs-input":
+      return "waiting-for-input";
+    case "running":
+      return "runtime";
+    default:
+      return undefined;
+  }
+}
+
+function buildCycleSidebarItem(args: {
+  itemId: string;
+  pluginId: string;
+  machineId: string;
+  entry: CycleEntry;
+  openThread: (threadId: string) => void;
+  dismissSkippedException?: (input: { instanceId: string; invocationId: string }) => Promise<void>;
+}): ExperimentalProjectSidebarItem {
+  const { itemId, pluginId, machineId, entry, openThread, dismissSkippedException } = args;
+
+  const subPath = formatRoute({
+    screen: "run",
+    machineId,
+    instanceId: entry.instanceId,
+    cycleKey: entry.cycle.key,
   });
 
-  return { cycleItems, cycleThreadIds, runningStepLabel, hasActiveOrIssueCycle };
+  const href = `/plugins/${encodeURIComponent(pluginId)}/${PANEL_PATH}/${subPath}`;
+  const menuItems: ExperimentalProjectSidebarMenuItem[] = [];
+
+  if (entry.latestThreadId !== null) {
+    const latestThreadId = entry.latestThreadId;
+    menuItems.push({
+      id: "open-latest-chat",
+      label: "Open step chat",
+      icon: "MessageCircle",
+      run: () => openThread(latestThreadId),
+    });
+  }
+
+  if (entry.undismissedSkippedStep !== null && dismissSkippedException !== undefined) {
+    const skippedInvocationId = entry.undismissedSkippedStep.invocationId;
+    menuItems.push({
+      id: "dismiss-skipped",
+      label: "Dismiss skipped warning",
+      icon: "Check",
+      run: () =>
+        dismissSkippedException({
+          instanceId: entry.instanceId,
+          invocationId: skippedInvocationId,
+        }),
+    });
+  }
+
+  const indicator = rowIndicator(entry.rowState);
+
+  return {
+    id: itemId,
+    label: formatCycleLabel(entry.cycle),
+    icon: rowIcon(entry.rowState),
+    href,
+    experimental_rowState: entry.rowState,
+    ...(entry.completedAt !== null && { experimental_completedAt: entry.completedAt }),
+    ...(indicator !== undefined && { indicator }),
+    ...(entry.hasUnread && entry.rowState !== "done" && { unread: true }),
+    ...(menuItems.length > 0 && { menuItems }),
+  };
 }
 
 export interface BuildStateMachineSidebarGroupsInput {
@@ -559,7 +411,7 @@ export function buildStateMachineSidebarGroups({
           for (const step of cycle.steps) {
             directStepThreadIds.add(step.threadId);
 
-            if (step.skipped) skippedThreadIds.add(step.threadId);
+            if (step.skipped && step.dismissedAt === null) skippedThreadIds.add(step.threadId);
           }
         }
 
@@ -591,16 +443,22 @@ export function buildStateMachineSidebarGroups({
         ACTIVE_LIFECYCLES.has(instance.lifecycle),
       );
 
+      const hasThreadWork = visibleThreads.some(
+        (thread) =>
+          isBlockingAttention(thread, attentionHomeThreadIds, skippedThreadIds) ||
+          isThreadRunning(thread, activeStepThreadIds),
+      );
+
       if (
         activeInstances.length === 0 &&
         machine.openAttentionCount === 0 &&
-        visibleThreads.length === 0
+        undismissedSkippedCount === 0 &&
+        !hasThreadWork
       ) {
         continue;
       }
 
       const primaryInstance = selectPrimaryInstance(machine.instances);
-
       const machineSubPath = formatRoute({ screen: "machine", machineId: machine.machineId });
 
       const graphSubPath = primaryInstance
@@ -616,60 +474,190 @@ export function buildStateMachineSidebarGroups({
       const machineHref = `/plugins/${encodeURIComponent(pluginId)}/${PANEL_PATH}/${machineSubPath}`;
       const itemId = `sm:${machine.machineId}`;
 
-      const { cycleItems, cycleThreadIds, runningStepLabel, hasActiveOrIssueCycle } =
-        buildMachineCycles({
-          machineItemId: itemId,
-          machineHref,
-          machine,
-          threadById,
-          activeStepThreadIds,
+      const activeEntries: CycleEntry[] = [];
+      const finishedEntries: CycleEntry[] = [];
+      const cycleThreadIds = new Set<string>();
+
+      for (const instance of machine.instances) {
+        for (const cycle of instance.cycles ?? []) {
+          const classified = classifyCycle({
+            instance,
+            cycle,
+            threadById,
+            activeStepThreadIds,
+          });
+
+          if (cycle.steps.length === 0 && classified.threadIds.length === 0) continue;
+
+          for (const id of classified.threadIds) cycleThreadIds.add(id);
+
+          const entry: CycleEntry = {
+            instanceId: instance.instanceId,
+            cycle,
+            rowState: classified.rowState,
+            completedAt: classified.completedAt,
+            sortOrder: classified.sortOrder,
+            hasUnread: classified.hasUnread,
+            latestThreadId: classified.latestThreadId,
+            undismissedSkippedStep: classified.undismissedSkippedStep,
+          };
+
+          if (entry.rowState === "done") finishedEntries.push(entry);
+          else activeEntries.push(entry);
+        }
+      }
+
+      activeEntries.sort((left, right) => {
+        const rank = (state: CycleEntry["rowState"]) =>
+          state === "checkoff" ? 0 : state === "needs-input" ? 1 : 2;
+
+        const diff = rank(left.rowState) - rank(right.rowState);
+
+        if (diff !== 0) return diff;
+
+        if (right.sortOrder !== left.sortOrder) return right.sortOrder - left.sortOrder;
+
+        return left.cycle.key.localeCompare(right.cycle.key);
+      });
+
+      finishedEntries.sort(
+        (left, right) =>
+          (right.completedAt ?? right.sortOrder) - (left.completedAt ?? left.sortOrder) ||
+          left.cycle.key.localeCompare(right.cycle.key),
+      );
+
+      const seenCycleIds = new Set<string>();
+
+      const uniqueCycleId = (instanceId: string, key: string) => {
+        const base = `${itemId}:i:${instanceId}:c:${key}`;
+        let candidate = base;
+        let suffix = 2;
+
+        while (seenCycleIds.has(candidate)) {
+          candidate = `${base}:${suffix++}`;
+        }
+
+        seenCycleIds.add(candidate);
+
+        return candidate;
+      };
+
+      const activeCycleItems = activeEntries.slice(0, MAX_DISPLAYED_CYCLES).map((entry) =>
+        buildCycleSidebarItem({
+          itemId: uniqueCycleId(entry.instanceId, entry.cycle.key),
+          pluginId,
+          machineId: machine.machineId,
+          entry,
+          openThread,
           dismissSkippedException,
+        }),
+      );
+
+      const finishedCycleItems = finishedEntries.slice(0, MAX_DISPLAYED_CYCLES).map((entry) =>
+        buildCycleSidebarItem({
+          itemId: uniqueCycleId(entry.instanceId, entry.cycle.key),
+          pluginId,
+          machineId: machine.machineId,
+          entry,
+          openThread,
+          dismissSkippedException,
+        }),
+      );
+
+      const uncycledActive: ExperimentalProjectSidebarItem[] = [];
+      const uncycledFinished: ExperimentalProjectSidebarItem[] = [];
+
+      for (const thread of visibleThreads) {
+        if (homeThreadIds.has(thread.id) || cycleThreadIds.has(thread.id)) continue;
+
+        const isAtt = isBlockingAttention(thread, attentionHomeThreadIds, skippedThreadIds);
+        const isRun = isThreadRunning(thread, activeStepThreadIds);
+
+        if (isAtt || isRun) {
+          const rowState = isAtt ? "needs-input" : "running";
+          uncycledActive.push({
+            id: `${itemId}:t:${thread.id}`,
+            label: thread.displayTitle,
+            icon: rowIcon(rowState),
+            href: thread.href,
+            experimental_rowState: rowState,
+            ...(rowIndicator(rowState) !== undefined && { indicator: rowIndicator(rowState) }),
+            ...(thread.isUnread && { unread: true }),
+          });
+        } else {
+          uncycledFinished.push({
+            id: `${itemId}:t:${thread.id}`,
+            label: thread.displayTitle,
+            icon: rowIcon("done"),
+            href: thread.href,
+            experimental_rowState: "done",
+            experimental_completedAt: thread.updatedAt,
+          });
+        }
+      }
+
+      const activeChildren = [...activeCycleItems, ...uncycledActive];
+
+      const finishedChildren = [...finishedCycleItems, ...uncycledFinished].slice(
+        0,
+        MAX_DISPLAYED_CYCLES,
+      );
+
+      const cycleCheckoffs = activeEntries.filter((entry) => entry.rowState === "checkoff").length;
+      const cycleBlocked = activeEntries.filter((entry) => entry.rowState === "needs-input").length;
+      const checkoffCount = Math.max(machine.openCheckoffCount ?? 0, cycleCheckoffs);
+
+      const blockedCount = Math.max(
+        machine.openBlockedCount ?? 0,
+        cycleBlocked +
+          uncycledActive.filter((item) => item.experimental_rowState === "needs-input").length,
+      );
+
+      if (activeChildren.length === 0 && (checkoffCount > 0 || blockedCount > 0)) {
+        const syntheticState: "checkoff" | "needs-input" =
+          checkoffCount > 0 ? "checkoff" : "needs-input";
+
+        activeChildren.push({
+          id: `${itemId}:gate`,
+          label:
+            primaryInstance?.stateTitle ??
+            (checkoffCount > 0 ? "Ready to check off" : "Needs input"),
+          icon: rowIcon(syntheticState),
+          href: machineHref,
+          experimental_rowState: syntheticState,
+          ...(rowIndicator(syntheticState) !== undefined && {
+            indicator: rowIndicator(syntheticState),
+          }),
         });
+      }
 
-      // Fallback list for non-home step threads that belong to an older fixture or manual subchat without cycles.
-      const uncycledChildren: ExperimentalProjectSidebarItem[] = visibleThreads
-        .filter((thread) => !homeThreadIds.has(thread.id) && !cycleThreadIds.has(thread.id))
-        .sort((left, right) => {
-          const leftAtt = isBlockingAttention(left, attentionHomeThreadIds, skippedThreadIds)
-            ? 0
-            : 1;
+      const summaryBadges: ExperimentalProjectSidebarSummaryBadge[] = [];
 
-          const rightAtt = isBlockingAttention(right, attentionHomeThreadIds, skippedThreadIds)
-            ? 0
-            : 1;
+      if (checkoffCount > 0) {
+        summaryBadges.push({
+          count: checkoffCount,
+          tone: "success",
+          label: `${checkoffCount} ready to check off`,
+        });
+      }
 
-          if (leftAtt !== rightAtt) return leftAtt - rightAtt;
+      if (blockedCount > 0) {
+        summaryBadges.push({
+          count: blockedCount,
+          tone: "warning",
+          label: `${blockedCount} needs input or skipped`,
+        });
+      }
 
-          const leftRun = isThreadRunning(left, activeStepThreadIds) ? 0 : 1;
-          const rightRun = isThreadRunning(right, activeStepThreadIds) ? 0 : 1;
+      const hasRunningWork =
+        activeChildren.some((item) => item.experimental_rowState === "running") ||
+        visibleThreads.some((thread) => isThreadRunning(thread, activeStepThreadIds));
 
-          if (leftRun !== rightRun) return leftRun - rightRun;
-
-          if (right.updatedAt !== left.updatedAt) return right.updatedAt - left.updatedAt;
-
-          return left.id.localeCompare(right.id);
-        })
-        .map((thread) => ({
-          id: `${itemId}:t:${thread.id}`,
-          label: thread.displayTitle,
-          icon: "MessageCircle",
-          href: thread.href,
-          threadId: thread.id,
-          indicator: thread.indicator,
-          ...(thread.isUnread && { unread: true }),
-        }));
-
-      const children = [...cycleItems, ...uncycledChildren];
-
-      const presentation = resolveCoworkerPresentation({
-        machine,
-        primaryInstance,
+      const presence = resolvePresence({
+        checkoffCount,
+        blockedCount,
+        hasRunning: hasRunningWork,
         activeInstances,
-        visibleThreads,
-        activeStepThreadIds,
-        skippedThreadIds,
-        undismissedSkippedCount,
-        runningStepLabel,
       });
 
       const homeCandidates = [...homeThreadIds];
@@ -696,15 +684,7 @@ export function buildStateMachineSidebarGroups({
         });
       }
 
-      const hasBlockingWork =
-        machine.openAttentionCount > 0 ||
-        visibleThreads.some((thread) =>
-          isBlockingAttention(thread, attentionHomeThreadIds, skippedThreadIds),
-        );
-
-      const hasActiveWork =
-        activeInstances.some((inst) => inst.lifecycle === "running") ||
-        visibleThreads.some((thread) => isThreadRunning(thread, activeStepThreadIds));
+      const claimedIds = visibleThreads.map((thread) => thread.id);
 
       const item: ExperimentalProjectSidebarItem = {
         id: itemId,
@@ -713,26 +693,14 @@ export function buildStateMachineSidebarGroups({
         href: machineHref,
         experimental_presentation: "coworker",
         experimental_inboxScope: "group",
-        experimental_presence: presentation.presence,
-        experimental_subtitle: presentation.subtitle,
+        experimental_presence: presence,
         menuItems,
         ...(primaryHomeId && { threadId: primaryHomeId }),
-        ...(presentation.status !== undefined && { status: presentation.status }),
-        ...(presentation.indicator !== undefined && { indicator: presentation.indicator }),
-        ...(presentation.badge !== undefined && { experimental_badge: presentation.badge }),
-        ...(visibleThreads.length > 0 && {
-          experimental_claimedThreadIds: visibleThreads.map((thread) => thread.id),
-        }),
-        ...(children.length > 0 && {
-          experimental_defaultCollapsed: !(
-            hasActiveOrIssueCycle ||
-            hasBlockingWork ||
-            undismissedSkippedCount > 0
-          ),
-          count: children.length,
-          children,
-        }),
-        ...(visibleThreads.some((thread) => thread.isUnread) && { unread: true }),
+        ...(summaryBadges.length > 0 && { experimental_summaryBadges: summaryBadges }),
+        ...(claimedIds.length > 0 && { experimental_claimedThreadIds: claimedIds }),
+        ...(activeChildren.length > 0 && { children: activeChildren }),
+        ...(finishedChildren.length > 0 && { experimental_finishedChildren: finishedChildren }),
+        ...(activeChildren.some((child) => child.unread === true) && { unread: true }),
       };
 
       const updatedAt = Math.max(
@@ -743,8 +711,8 @@ export function buildStateMachineSidebarGroups({
 
       ranked.push({
         item,
-        hasAttention: hasBlockingWork || undismissedSkippedCount > 0,
-        hasActive: hasActiveWork,
+        hasAttention: checkoffCount > 0 || blockedCount > 0,
+        hasActive: hasRunningWork || activeInstances.some((inst) => inst.lifecycle === "running"),
         updatedAt,
         name: machine.name,
       });
