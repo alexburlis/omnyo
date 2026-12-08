@@ -1,12 +1,14 @@
 import { ProjectSidebarItemsCollectors } from "@/lib/plugin-project-sidebar-items";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   PluginSlotMount,
   resetCrashedPluginSlots,
 } from "@/components/plugin/PluginSlotMount";
-import { useSidebar } from "@/components/ui/sidebar.js";
+import { useOptimisticPathname } from "@/components/ui/app-route-anchor";
+import { useIsSidebarCompactViewport } from "@/components/ui/sidebar.js";
 import { uiPreferencesQueryKey } from "@/hooks/queries/query-keys";
+import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useRouteState } from "@/hooks/useRouteState";
 import { appToast } from "@/components/ui/app-toast";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
@@ -28,7 +30,29 @@ export function PluginThreadList({
 }: PluginThreadListProps) {
   const { threadId } = useRouteState();
   const locationProject = useLocationProject();
-  const { isCompactViewport } = useSidebar();
+  const optimisticPathname = useOptimisticPathname();
+
+  const optimisticContent = useMemo(
+    () =>
+      optimisticPathname === null
+        ? null
+        : paneContentForPathname(optimisticPathname),
+    [optimisticPathname],
+  );
+
+  const effectiveActiveThreadId =
+    optimisticPathname === null
+      ? (threadId ?? null)
+      : optimisticContent?.kind === "thread"
+        ? optimisticContent.threadId
+        : null;
+
+  const effectiveActiveProjectId =
+    optimisticContent?.kind === "thread"
+      ? optimisticContent.projectId
+      : (locationProject?.projectId ?? null);
+
+  const isCompactViewport = useIsSidebarCompactViewport();
   const scope = useSidebarScope();
   const bootSettled = usePluginFrontendsSettled();
   const queryClient = useQueryClient();
@@ -103,8 +127,8 @@ export function PluginThreadList({
         pendingFallback={<ThreadListPlaceholder state={{ kind: "loading" }} />}
       >
         <List
-          activeThreadId={threadId ?? null}
-          activeProjectId={locationProject?.projectId ?? null}
+          activeThreadId={effectiveActiveThreadId}
+          activeProjectId={effectiveActiveProjectId}
           isCompactViewport={isCompactViewport}
           experimental_scope={scope}
           onNavigate={onNavigate}

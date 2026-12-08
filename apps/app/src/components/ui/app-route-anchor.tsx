@@ -6,12 +6,15 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useTransition,
   type ComponentPropsWithoutRef,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useNavigate, type NavigateOptions } from "react-router-dom";
+import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
@@ -28,6 +31,8 @@ import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigat
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
 import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
+import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
+import { isThreadViewKept } from "@/lib/kept-thread-views";
 import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 
 interface RouteNavigationProviderProps {
@@ -77,8 +82,14 @@ const PluginDetailRouteNavigationContext = createContext<
 
 const RouteNavigationPendingContext = createContext(false);
 
+const OptimisticPathnameContext = createContext<string | null>(null);
+
 export function useIsRouteNavigationPending(): boolean {
   return useContext(RouteNavigationPendingContext);
+}
+
+export function useOptimisticPathname(): string | null {
+  return useContext(OptimisticPathnameContext);
 }
 
 export function useRouteNavigate(): RouteNavigate {
@@ -146,12 +157,42 @@ export function RouteNavigationProvider({
   const navigate = useNavigate();
   const playChatOpenHaptic = useChatOpenHaptic();
   const store = useStore();
+  const queryClient = useContext(QueryClientContext);
   const isCompact = useIsCompactViewport();
   const navigateRef = useRef(navigate);
   useLayoutEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
   const [isNavigationPending, startNavigationTransition] = useTransition();
+
+  const [optimisticPathname, setOptimisticPathname] = useState<string | null>(
+    null,
+  );
+
+  const optimisticPathnameRef = useRef<string | null>(null);
+  const foregroundNavigationReleaseRef = useRef<(() => void) | null>(null);
+
+  const updateOptimisticPathname = useCallback((next: string | null) => {
+    if (optimisticPathnameRef.current === next) return;
+    optimisticPathnameRef.current = next;
+    setOptimisticPathname(next);
+  }, []);
+
+  useEffect(() => {
+    if (!isNavigationPending) {
+      foregroundNavigationReleaseRef.current?.();
+      foregroundNavigationReleaseRef.current = null;
+      updateOptimisticPathname(null);
+    }
+  }, [isNavigationPending, updateOptimisticPathname]);
+
+  useEffect(
+    () => () => {
+      foregroundNavigationReleaseRef.current?.();
+      foregroundNavigationReleaseRef.current = null;
+    },
+    [],
+  );
 
   const navigateImmediately = useCallback<RouteNavigate>((path, options) => {
     if (options === undefined) {
@@ -165,11 +206,58 @@ export function RouteNavigationProvider({
 
   const navigateRoute = useCallback<RouteNavigate>(
     (path, options) => {
+      const nextPathname = stripRoutePathSuffix(path);
+      const target = paneContentForPathname(nextPathname);
+      foregroundNavigationReleaseRef.current?.();
+
+      if (
+        target?.kind === "thread" &&
+        !isThreadViewKept(target.threadId) &&
+        queryClient !== undefined
+      ) {
+        void prefetchThreadOpen(queryClient, target.threadId);
+      }
+
+      if (target?.kind === "thread" && isThreadViewKept(target.threadId)) {
+        const release = beginForegroundThreadOpen(nextPathname);
+        foregroundNavigationReleaseRef.current = release;
+        updateOptimisticPathname(null);
+        navigateImmediately(path, options);
+
+        const releaseAfterPaint = () => {
+          if (foregroundNavigationReleaseRef.current === release) {
+            foregroundNavigationReleaseRef.current = null;
+          }
+
+          release();
+        };
+
+        if (
+          typeof window !== "undefined" &&
+          typeof window.requestAnimationFrame === "function"
+        ) {
+          window.requestAnimationFrame(releaseAfterPaint);
+        } else {
+          setTimeout(releaseAfterPaint, 0);
+        }
+
+        return;
+      }
+
+      foregroundNavigationReleaseRef.current =
+        beginForegroundThreadOpen(nextPathname);
+      updateOptimisticPathname(nextPathname);
       startNavigationTransition(() => {
         navigateImmediately(path, options);
+        updateOptimisticPathname(null);
       });
     },
-    [navigateImmediately, startNavigationTransition],
+    [
+      navigateImmediately,
+      queryClient,
+      startNavigationTransition,
+      updateOptimisticPathname,
+    ],
   );
 
   const activateRoute = useCallback<RouteNavigate>(
@@ -270,9 +358,11 @@ export function RouteNavigationProvider({
 
   return (
     <RouteNavigationContext.Provider value={value}>
-      <RouteNavigationPendingContext.Provider value={isNavigationPending}>
-        {children}
-      </RouteNavigationPendingContext.Provider>
+      <OptimisticPathnameContext.Provider value={optimisticPathname}>
+        <RouteNavigationPendingContext.Provider value={isNavigationPending}>
+          {children}
+        </RouteNavigationPendingContext.Provider>
+      </OptimisticPathnameContext.Provider>
     </RouteNavigationContext.Provider>
   );
 }

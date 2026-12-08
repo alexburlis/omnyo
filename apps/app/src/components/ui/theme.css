@@ -319,10 +319,10 @@ html[data-native-platform="ios"] :where(input, textarea, [contenteditable="true"
   --motion-duration-fast: 150ms;
   --motion-duration-base: 250ms;
   --motion-duration-slow: 350ms;
-  --motion-duration-sheet: 400ms;
+  --motion-duration-sheet: 240ms;
   --motion-duration-sidebar: 60ms;
   --motion-duration-panel: 90ms;
-  --motion-duration-drawer: 267ms;
+  --motion-duration-drawer: 180ms;
   --motion-duration-stagger: 30ms;
   --ease-in: var(--motion-ease-in);
   --ease-out: var(--motion-ease-out);

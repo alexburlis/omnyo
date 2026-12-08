@@ -45,6 +45,7 @@ function companionKey(slot: ExperimentalThreadCompanionSlot): string {
 }
 
 interface ThreadCompanionPaneSlots {
+  needsPaneWidth: boolean;
   setToolbarSlot: (element: HTMLElement | null) => void;
   setAsideSlot: (element: HTMLElement | null) => void;
   setInlineSlot: (element: HTMLElement | null) => void;
@@ -77,8 +78,11 @@ export function ThreadCompanionHost({
   const [inlineSlot, setInlineSlot] = useState<HTMLElement | null>(null);
   const [asideFits, setAsideFits] = useState(false);
 
+  const needsPaneWidth = !compact && threadCompanions.length > 0;
+
   const paneSlots = useMemo<ThreadCompanionPaneSlots>(
     () => ({
+      needsPaneWidth,
       setAsideSlot,
       setInlineSlot,
       setToolbarSlot: setCompanionToolbar,
@@ -87,7 +91,7 @@ export function ThreadCompanionHost({
           asideFitsBesideChat(width, previous, chatWidth),
         ),
     }),
-    [chatWidth],
+    [chatWidth, needsPaneWidth],
   );
 
   const targets = useMemo<PlacementTargets>(
@@ -232,20 +236,39 @@ export function ThreadPaneTopOverlay({
 }) {
   const paneSlots = useContext(ThreadCompanionPaneSlotsContext);
   const stripRef = useRef<HTMLDivElement>(null);
+  const hasMeasuredRef = useRef(false);
+  const lastWidthRef = useRef(0);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
 
-    if (strip === null || paneSlots === null) return;
+    if (strip === null || paneSlots === null || !paneSlots.needsPaneWidth)
+      return;
 
-    const measure = () => {
-      const width = strip.getBoundingClientRect().width;
-
-      if (width > 0) paneSlots.reportPaneWidth(width);
+    const reportWidth = (width: number) => {
+      if (width <= 0) return;
+      lastWidthRef.current = width;
+      paneSlots.reportPaneWidth(width);
     };
 
-    measure();
-    const observer = new ResizeObserver(measure);
+    if (!hasMeasuredRef.current) {
+      hasMeasuredRef.current = true;
+      reportWidth(strip.getBoundingClientRect().width);
+    } else if (lastWidthRef.current > 0) {
+      paneSlots.reportPaneWidth(lastWidthRef.current);
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+
+      const width =
+        entry?.borderBoxSize?.[0]?.inlineSize ??
+        entry?.contentRect.width ??
+        strip.getBoundingClientRect().width;
+
+      reportWidth(width);
+    });
+
     observer.observe(strip);
 
     return () => observer.disconnect();

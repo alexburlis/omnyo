@@ -1,18 +1,16 @@
 /* Existing Omnyo assistant Markdown only. User text, inputs and file previews retain their styles. */
-html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
-  [data-markdown-preview] {
+html[data-omnyo-inline-ui="true"] [data-message-column].group\/message [data-markdown-preview] {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(p) {
   margin-block: 0.8em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(h1, h2, h3, h4, h5, h6) {
   line-height: 1.3;
@@ -21,45 +19,45 @@ html[data-omnyo-inline-ui="true"]
   margin-block: 1.3em 0.55em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(h1) {
   font-size: 1.4em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(h2) {
   font-size: 1.22em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(h3) {
   font-size: 1.08em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(ul, ol) {
   margin-block: 0.75em;
   padding-inline-start: 1.5em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(li) {
   margin-block: 0.3em;
   padding-inline-start: 0.15em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(li > p) {
   margin-block: 0.3em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(blockquote) {
   margin-block: 1em;
@@ -68,7 +66,7 @@ html[data-omnyo-inline-ui="true"]
   color: var(--muted-foreground);
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(table) {
   font-size: 0.93em;
@@ -78,21 +76,21 @@ html[data-omnyo-inline-ui="true"]
   font-variant-numeric: tabular-nums;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(th, td) {
   padding: 0.65em 0.8em;
   border-bottom: 1px solid var(--border);
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(th) {
   background: var(--muted);
   font-weight: 600;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(code:not(pre code)) {
   font-size: 0.88em;
@@ -101,7 +99,7 @@ html[data-omnyo-inline-ui="true"]
   background: var(--muted);
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(pre.omnyo-code-highlight) {
   border: 1px solid var(--border);
@@ -109,26 +107,26 @@ html[data-omnyo-inline-ui="true"]
   line-height: 1.55;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(a) {
   text-underline-offset: 0.2em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   :where(hr) {
   border-color: var(--border);
   margin-block: 1.4em;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   > :first-child {
   margin-top: 0;
 }
 html[data-omnyo-inline-ui="true"]
-  [data-message-column][class~="group/message"]
+  [data-message-column].group\/message
   [data-markdown-preview]
   > :last-child {
   margin-bottom: 0;

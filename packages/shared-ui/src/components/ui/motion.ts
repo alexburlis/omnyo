@@ -23,10 +23,10 @@ export const MOTION_DURATION_MS = {
   fast: 150,
   base: 250,
   slow: 350,
-  sheet: 400,
+  sheet: 240,
   sidebar: 60,
   panel: 90,
-  drawer: 267,
+  drawer: 180,
   stagger: 30,
 } as const;
 
@@ -191,8 +191,10 @@ export function getDragSettleMs(
 
   const remaining = Math.min(1, Math.max(0, remainingFraction));
 
+  if (remaining <= 0.01) return 0;
+
   return Math.round(
-    Math.min(maxMs, Math.max(MOTION_DURATION_MS.fast, maxMs * remaining)),
+    Math.min(maxMs, Math.max(MOTION_DURATION_MS.sidebar, maxMs * remaining)),
   );
 }
 

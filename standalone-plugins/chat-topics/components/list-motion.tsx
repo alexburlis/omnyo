@@ -25,9 +25,13 @@ export class ListMotion extends Component<ListMotionProps> {
   private ordered: string | null = null;
   private frame: number | null = null;
   private resize: ResizeObserver | null = null;
+  private lastScrollTop = 0;
+  private lastThreadClickAt = Number.NEGATIVE_INFINITY;
 
   componentDidMount() {
     this.scroll = this.root.current?.closest<HTMLElement>(".ct-list") ?? null;
+    this.scroll?.addEventListener("scroll", this.onScroll, { passive: true });
+    this.root.current?.addEventListener("click", this.noteThreadClick, true);
     this.root.current?.addEventListener("pointerdown", this.press, true);
     this.root.current?.addEventListener("dragstart", this.startDrag, true);
     document.addEventListener("dragend", this.endDrag, true);
@@ -44,6 +48,8 @@ export class ListMotion extends Component<ListMotionProps> {
     this.resize?.disconnect();
 
     if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.scroll?.removeEventListener("scroll", this.onScroll);
+    this.root.current?.removeEventListener("click", this.noteThreadClick, true);
     this.root.current?.removeEventListener("pointerdown", this.press, true);
     this.root.current?.removeEventListener("dragstart", this.startDrag, true);
     document.removeEventListener("dragend", this.endDrag, true);
@@ -88,10 +94,35 @@ export class ListMotion extends Component<ListMotionProps> {
       .join("\n");
   }
 
+  private noteThreadClick = (event: MouseEvent) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("a[data-sidebar-thread-id]") !== null
+    ) {
+      this.lastThreadClickAt = performance.now();
+    }
+  };
+
+  private isHiddenOrClosing() {
+    return (
+      (this.root.current?.closest(
+        '[inert], [data-sidebar-mobile-closing="true"], [data-sidebar-state="collapsed"]',
+      ) ?? null) !== null
+    );
+  }
+
+  private onScroll = () => {
+    this.lastScrollTop = this.scroll?.scrollTop ?? 0;
+  };
+
   private paint = () => {
-    if (this.frame !== null) return;
+    if (this.frame !== null || this.isHiddenOrClosing()) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = null;
+
+      if (this.isHiddenOrClosing()) return;
+      this.lastScrollTop = this.scroll?.scrollTop ?? 0;
+      this.ordered = this.order();
       this.painted = this.measure();
     });
   };
@@ -121,11 +152,33 @@ export class ListMotion extends Component<ListMotionProps> {
   }
 
   componentDidUpdate(previousProps: ListMotionProps) {
-    const order = this.order();
     const before = this.painted;
     const rescoped = previousProps.scopeKey !== this.props.scopeKey;
+    const recentThreadClick = performance.now() - this.lastThreadClickAt < 250;
+    const hiddenOrClosing = this.isHiddenOrClosing();
 
-    if (order === this.ordered && !rescoped && !this.shifted(before)) {
+    const canAnchor =
+      before !== null &&
+      !rescoped &&
+      !recentThreadClick &&
+      !hiddenOrClosing &&
+      !this.direct() &&
+      this.scroll !== null &&
+      this.lastScrollTop > 0;
+
+    if (!canAnchor) {
+      if (!recentThreadClick && (!hiddenOrClosing || rescoped || before === null)) {
+        this.ordered = this.order();
+      }
+
+      this.paint();
+
+      return;
+    }
+
+    const order = this.order();
+
+    if (order === this.ordered && !this.shifted(before)) {
       this.paint();
 
       return;
@@ -134,7 +187,7 @@ export class ListMotion extends Component<ListMotionProps> {
     this.ordered = order;
     const viewport = this.scroll?.getBoundingClientRect();
 
-    if (before !== null && !rescoped && !this.direct() && viewport !== undefined) {
+    if (viewport !== undefined) {
       const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
 
       const placed: Placed[] = this.rows().map((element) => {
@@ -222,6 +275,7 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (Math.abs(target - scroll.scrollTop) <= 0.5) return;
     scroll.scrollTop = target;
+    this.lastScrollTop = target;
   }
 
   render() {

@@ -10,7 +10,11 @@ import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
 import { SectionSidebar } from "@/components/sidebar/SectionSidebar";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
-import { useCloseMobileSidebar, useSidebar } from "@/components/ui/sidebar.js";
+import {
+  useCloseMobileSidebar,
+  useIsMobileSidebarClosing,
+  useIsSidebarCompactViewport,
+} from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -73,7 +77,8 @@ export function AppLayoutSidebar({
   isResizing,
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
-  const { isCompactViewport, isMobileSidebarClosing } = useSidebar();
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const isMobileSidebarClosing = useIsMobileSidebarClosing();
   const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
 
   const [lastVisible, setLastVisible] = useState<{

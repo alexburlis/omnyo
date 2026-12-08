@@ -1,6 +1,7 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { defineSplit } from "@/lib/define-split";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
+import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
@@ -105,17 +106,19 @@ export function CommandPalette({ threadId, projectId }: CommandPaletteProps) {
 
     let cancelled = false;
 
-    void whenCriticalLoadsSettled().then(() => {
-      if (cancelled) return;
+    void whenCriticalLoadsSettled()
+      .then(() => whenForegroundThreadIdle())
+      .then(() => {
+        if (cancelled) return;
 
-      if (!LazyCommandPaletteBody.isLoaded()) {
-        void LazyCommandPaletteBody.preload();
-      }
+        if (!LazyCommandPaletteBody.isLoaded()) {
+          void LazyCommandPaletteBody.preload();
+        }
 
-      if (!ThreadSearchPaletteMode.isLoaded()) {
-        void ThreadSearchPaletteMode.preload();
-      }
-    });
+        if (!ThreadSearchPaletteMode.isLoaded()) {
+          void ThreadSearchPaletteMode.preload();
+        }
+      });
 
     return () => {
       cancelled = true;

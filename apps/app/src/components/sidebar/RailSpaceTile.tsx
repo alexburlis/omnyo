@@ -1,4 +1,9 @@
-import { useCloseMobileSidebar } from "@/components/ui/sidebar";
+import {
+  useCloseMobileSidebar,
+  useIsSidebarCompactViewport,
+  useSidebarActions,
+  useSidebarDesktopOpen,
+} from "@/components/ui/sidebar";
 import {
   composeEventHandlers,
   getPluginPanelRouteIntent,
@@ -10,7 +15,6 @@ import {
   usePaneContentSplitDrag,
 } from "./usePaneContentSplitDrag";
 import { railSpacePaneContent } from "./railSpacePaneContent";
-import { useSidebar } from "@/components/ui/sidebar";
 import { useTeamMe } from "@/lib/team";
 import { useLocation } from "react-router-dom";
 import { SPACE_OPEN_APP_COMMAND_IDS } from "@omnyo/domain";
@@ -80,11 +84,9 @@ export function RailSpaceTile({
   const { pathname } = useLocation();
   const { actions } = useSidebarNavigation();
 
-  const {
-    open: isSidebarOpen,
-    setOpen: setSidebarOpen,
-    isCompactViewport,
-  } = useSidebar();
+  const isSidebarOpen = useSidebarDesktopOpen();
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const { setOpen: setSidebarOpen } = useSidebarActions();
 
   const isOwner = useTeamMe().data?.role === "owner";
   const closeOnMobile = useCloseMobileSidebar();
@@ -212,10 +214,14 @@ export function RailSpaceTile({
         aria-label={truncateMenuLabel(`${label} panel options`)}
       >
         <RailSpaceContextMenuItems
-          besideDisabled={isCompactViewport || item?.isDisabled || item?.isLoading}
+          besideDisabled={
+            isCompactViewport || item?.isDisabled || item?.isLoading
+          }
           besideLabel={besideLabel}
           onOpenBeside={() => open(true)}
-          onViewDetails={item && isOwner ? () => actions.openDetails(item.id) : undefined}
+          onViewDetails={
+            item && isOwner ? () => actions.openDetails(item.id) : undefined
+          }
         />
       </ContextMenuContent>
     </ContextMenu>

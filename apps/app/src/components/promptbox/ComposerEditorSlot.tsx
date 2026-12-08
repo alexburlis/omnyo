@@ -1,11 +1,125 @@
-import type { CSSProperties, PointerEvent, ReactNode, RefObject } from "react";
-import { EditorContent, type Editor } from "@tiptap/react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type HTMLProps,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createContentComponent, type Editor } from "@tiptap/react";
+import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   PromptMentionLinkContext,
   type PromptMentionLinkResolver,
 } from "./editor/prompt-mention-link";
+
+type ContentComponent = ReturnType<typeof createContentComponent>;
+
+type PersistentEditor = Editor & {
+  contentComponent?: ContentComponent | null;
+  isEditorContentInitialized?: boolean;
+};
+
+function EditorNodeViewPortals({
+  contentComponent,
+}: {
+  contentComponent: ContentComponent;
+}) {
+  const renderers = useSyncExternalStore(
+    contentComponent.subscribe,
+    contentComponent.getSnapshot,
+    contentComponent.getServerSnapshot,
+  );
+
+  return <>{Object.values(renderers)}</>;
+}
+
+function detachPersistentEditorContent(editor: PersistentEditor): void {
+  editor.isEditorContentInitialized = false;
+
+  if (!editor.isDestroyed) {
+    editor.view.setProps({ nodeViews: {} });
+  }
+
+  editor.contentComponent = null;
+
+  try {
+    const parent = editor.view.dom?.parentNode;
+
+    if (!parent) return;
+    const replacement = document.createElement("div");
+    replacement.append(...parent.childNodes);
+    editor.setOptions({ element: replacement });
+  } catch {
+    return;
+  }
+}
+
+function PersistentEditorContent({
+  editor,
+  ...rest
+}: HTMLProps<HTMLDivElement> & { editor: Editor | null }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const keptLifecycle = useKeptThreadLifecycle();
+
+  const [contentComponent, setContentComponent] =
+    useState<ContentComponent | null>(null);
+
+  useLayoutEffect(() => {
+    const persistentEditor = editor as PersistentEditor | null;
+    const container = containerRef.current;
+
+    if (!persistentEditor || persistentEditor.isDestroyed || !container) {
+      setContentComponent(null);
+
+      return;
+    }
+
+    const dom = persistentEditor.view.dom;
+    const parent = dom?.parentNode ?? null;
+
+    if (dom && parent !== container) {
+      if (parent !== null) {
+        container.append(...parent.childNodes);
+      } else {
+        container.append(dom);
+      }
+
+      persistentEditor.setOptions({ element: container });
+    }
+
+    if (!persistentEditor.contentComponent) {
+      persistentEditor.contentComponent = createContentComponent();
+      persistentEditor.createNodeViews();
+      persistentEditor.isEditorContentInitialized = true;
+    }
+
+    setContentComponent(persistentEditor.contentComponent);
+
+    return () => {
+      if (keptLifecycle !== null && !persistentEditor.isDestroyed) {
+        return;
+      }
+
+      detachPersistentEditorContent(persistentEditor);
+      setContentComponent(null);
+    };
+  }, [editor, keptLifecycle]);
+
+  return (
+    <>
+      <div ref={containerRef} {...rest} />
+      {contentComponent ? (
+        <EditorNodeViewPortals contentComponent={contentComponent} />
+      ) : null}
+    </>
+  );
+}
 
 export type ComposerEditorLayout = "thread" | "root-compose";
 
@@ -94,7 +208,7 @@ export function ComposerEditorSlot({
         </div>
       )}
       <PromptMentionLinkContext.Provider value={resolveMentionLink ?? null}>
-        <EditorContent
+        <PersistentEditorContent
           editor={editor}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;

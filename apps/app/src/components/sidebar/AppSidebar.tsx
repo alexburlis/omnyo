@@ -18,7 +18,9 @@ import {
   SidebarContent,
   SidebarMenu,
   useCloseMobileSidebar,
-  useSidebar,
+  useIsMobileSidebarOpen,
+  useIsSidebarCompactViewport,
+  useIsSidebarShowing,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
 import { PluginThreadList } from "./PluginThreadList";
@@ -129,10 +131,7 @@ export function AppSidebar({
   const navigateRoute = useRouteNavigate();
   const queryClient = useQueryClient();
   const closeOnMobile = useCloseMobileSidebar();
-  const { isCompactViewport, open, openMobile } = useSidebar();
-
-  const isThreadListVisible =
-    !isBodyHidden && (isCompactViewport ? openMobile : open);
+  const isCompactViewport = useIsSidebarCompactViewport();
 
   const footer = useSidebarFooterState();
 
@@ -253,20 +252,6 @@ export function AppSidebar({
     [openSidebarThread],
   );
 
-  useEffect(() => {
-    if (!isCompactViewport) return;
-
-    if (!openMobile || isBodyHidden) closeFooterCustomizing();
-
-    if (!openMobile) setNavigationCustomizing(false);
-  }, [
-    closeFooterCustomizing,
-    isBodyHidden,
-    isCompactViewport,
-    openMobile,
-    setNavigationCustomizing,
-  ]);
-
   const activateVisibleThreadShortcut = useCallback(
     (index: number) => (isBodyHidden ? false : activateThreadShortcut(index)),
     [activateThreadShortcut, isBodyHidden],
@@ -295,6 +280,11 @@ export function AppSidebar({
 
   const body = (
     <>
+      <MobileSidebarCloseSync
+        isBodyHidden={isBodyHidden}
+        closeFooterCustomizing={closeFooterCustomizing}
+        setNavigationCustomizing={setNavigationCustomizing}
+      />
       <SidebarTopReserveRow
         testId="app-sidebar-top-reserve-row"
         headerSlot={
@@ -366,12 +356,12 @@ export function AppSidebar({
           </SidebarContent>
         ) : (
           <SidebarContent ref={scrollRef}>
-            <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
+            <SidebarThreadListVisibility isBodyHidden={isBodyHidden}>
               <PluginThreadList
                 replacement={threadListReplacement}
                 onNavigate={closeOnMobile}
               />
-            </ThreadActionSurfaceVisibility>
+            </SidebarThreadListVisibility>
           </SidebarContent>
         )}
       </div>
@@ -470,5 +460,50 @@ export function AppSidebar({
         </Sidebar>
       </SidebarNavigationModelProvider>
     </SidebarThreadShortcutKeysContext.Provider>
+  );
+}
+
+function MobileSidebarCloseSync({
+  isBodyHidden,
+  closeFooterCustomizing,
+  setNavigationCustomizing,
+}: {
+  isBodyHidden: boolean;
+  closeFooterCustomizing: () => void;
+  setNavigationCustomizing: (customizing: boolean) => void;
+}) {
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const openMobile = useIsMobileSidebarOpen();
+
+  useEffect(() => {
+    if (!isCompactViewport) return;
+
+    if (!openMobile || isBodyHidden) closeFooterCustomizing();
+
+    if (!openMobile) setNavigationCustomizing(false);
+  }, [
+    closeFooterCustomizing,
+    isBodyHidden,
+    isCompactViewport,
+    openMobile,
+    setNavigationCustomizing,
+  ]);
+
+  return null;
+}
+
+function SidebarThreadListVisibility({
+  isBodyHidden,
+  children,
+}: {
+  isBodyHidden: boolean;
+  children: ReactNode;
+}) {
+  const isSidebarShowing = useIsSidebarShowing();
+
+  return (
+    <ThreadActionSurfaceVisibility visible={!isBodyHidden && isSidebarShowing}>
+      {children}
+    </ThreadActionSurfaceVisibility>
   );
 }

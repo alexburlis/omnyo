@@ -9,6 +9,10 @@ import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewp
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { isInsideNativeShell } from "@/lib/native-shell";
 import {
+  isForegroundThreadOpenBusy,
+  subscribeForegroundThreadPriority,
+} from "@/lib/foreground-thread-priority";
+import {
   isDocumentVisible,
   subscribeToDocumentVisibility,
 } from "@/lib/document-visibility";
@@ -20,6 +24,9 @@ import { areTimelineHistorySnapshotsCompatible } from "@omnyo/client-core";
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
 import { prefetchThreadOpen } from "./queries/thread-queries";
 import {
+  allThreadDetailBootstrapQueryKeyPrefix,
+  allThreadPluginBootstrapQueryKeyPrefix,
+  allThreadTimelineQueryKeyPrefix,
   threadDetailBootstrapQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   threadTimelineQueryKey,
@@ -50,12 +57,60 @@ import {
 
 const BACKGROUND_CONCURRENCY = 2;
 
+const MOBILE_BACKGROUND_CONCURRENCY = 1;
+
+const MOBILE_BACKGROUND_PRELOAD_LIMIT = 3;
+
+const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 12;
+
 const BACKGROUND_REFRESH_INTERVAL_MS = 1_000;
+
+const FOREGROUND_IDLE_COOLDOWN_MS = 350;
+
+function isMobileViewportOrShell(): boolean {
+  return isInsideNativeShell() || getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY);
+}
+
+function isSaveDataEnabled(): boolean {
+  if (typeof navigator === "undefined") return false;
+
+  const connection = (
+    navigator as Navigator & { connection?: { saveData?: boolean } }
+  ).connection;
+
+  return connection?.saveData === true;
+}
 
 export function shouldPreloadOtherChats(): boolean {
   return (
-    !isInsideNativeShell() && !getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY)
+    !isInsideNativeShell() &&
+    !getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY) &&
+    !isSaveDataEnabled()
   );
+}
+
+function isForegroundThreadFetching(queryClient: QueryClient): boolean {
+  if (isForegroundThreadOpenBusy()) return true;
+
+  const timelinePrefix = allThreadTimelineQueryKeyPrefix()[0];
+  const bootstrapPrefix = allThreadDetailBootstrapQueryKeyPrefix()[0];
+  const pluginBootstrapPrefix = allThreadPluginBootstrapQueryKeyPrefix()[0];
+
+  for (const query of queryClient.getQueryCache().getAll()) {
+    const kind = query.queryKey[0];
+
+    if (
+      (kind === timelinePrefix ||
+        kind === bootstrapPrefix ||
+        kind === pluginBootstrapPrefix) &&
+      query.isActive() &&
+      query.state.fetchStatus === "fetching"
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function createActiveThreadPreloader(queryClient: QueryClient) {
@@ -73,6 +128,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
   }
 
   let targets = new Set<string>();
+  let olderTargets = new Set<string>();
   let seedGeneration = 0;
   void loadThreadOpenSnapshots();
   const snapshotWriter = createThreadOpenSnapshotWriter(queryClient);
@@ -190,7 +246,9 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     if (
       isDisposed() ||
       !shouldPreloadOtherChats() ||
+      isMobileViewportOrShell() ||
       !isDocumentVisible() ||
+      isForegroundThreadFetching(queryClient) ||
       queued.size > 0 ||
       running.size > 0 ||
       olderFlight !== null
@@ -201,7 +259,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       olderQueued.delete(threadId);
 
       if (
-        !targets.has(threadId) ||
+        !olderTargets.has(threadId) ||
         isThreadOpenBudgetCold(queryClient, threadId)
       )
         continue;
@@ -249,7 +307,18 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       scheduler = { kind: "idle" };
     }
 
-    if (isDisposed() || running.size >= BACKGROUND_CONCURRENCY) return;
+    const concurrency = isMobileViewportOrShell()
+      ? MOBILE_BACKGROUND_CONCURRENCY
+      : BACKGROUND_CONCURRENCY;
+
+    if (isDisposed() || running.size >= concurrency) return;
+
+    if (isForegroundThreadFetching(queryClient)) {
+      cancelOlder();
+
+      return;
+    }
+
     let nextDelay = Infinity;
 
     const catchUpPriority = lastReadWasCatchUp ? -1 : 1;
@@ -268,7 +337,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     );
 
     for (const [threadId, { refreshDetail, refreshTimeline }] of pending) {
-      if (running.size >= BACKGROUND_CONCURRENCY) break;
+      if (running.size >= concurrency) break;
 
       if (running.has(threadId)) continue;
 
@@ -302,12 +371,16 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         refreshTimeline,
       ).finally(() => {
         running.delete(threadId);
-        olderQueued.add(threadId);
+
+        if (olderTargets.has(threadId)) {
+          olderQueued.add(threadId);
+        }
+
         schedule();
       });
     }
 
-    if (nextDelay < Infinity && running.size < BACKGROUND_CONCURRENCY) {
+    if (nextDelay < Infinity && running.size < concurrency) {
       schedule(nextDelay);
     }
 
@@ -405,6 +478,22 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       return;
     }
 
+    if (
+      (kind === allThreadTimelineQueryKeyPrefix()[0] ||
+        kind === allThreadDetailBootstrapQueryKeyPrefix()[0] ||
+        kind === allThreadPluginBootstrapQueryKeyPrefix()[0]) &&
+      event.type === "updated"
+    ) {
+      if (event.query.isActive() && event.action.type === "fetch") {
+        cancelOlder();
+      } else if (
+        (event.action.type === "success" || event.action.type === "error") &&
+        (queued.size > 0 || olderQueued.size > 0)
+      ) {
+        schedule();
+      }
+    }
+
     const owner = queryOwners.get(event.query.queryHash);
 
     if (!owner) return;
@@ -457,7 +546,11 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
           ))
       )
         cancelOlder(owner.threadId);
-      olderQueued.add(owner.threadId);
+
+      if (olderTargets.has(owner.threadId)) {
+        olderQueued.add(owner.threadId);
+      }
+
       schedule();
     }
 
@@ -482,7 +575,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     }
 
     for (const threadId of targets) {
-      olderQueued.add(threadId);
+      if (olderTargets.has(threadId)) olderQueued.add(threadId);
       const state = queryClient.getQueryState(threadTimelineQueryKey(threadId));
 
       if (
@@ -498,28 +591,20 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     schedule();
   });
 
+  const unsubscribeForeground = subscribeForegroundThreadPriority(() => {
+    if (isForegroundThreadOpenBusy()) {
+      cancelOlder();
+
+      return;
+    }
+
+    if (queued.size > 0 || olderQueued.size > 0) {
+      schedule(FOREGROUND_IDLE_COOLDOWN_MS);
+    }
+  });
+
   return {
     update: (threads: readonly ThreadListEntry[]) => {
-      if (!shouldPreloadOtherChats()) {
-        if (targets.size > 0 || retainedObservers.size > 0) {
-          targets = new Set();
-          queued.clear();
-          olderQueued.clear();
-          olderAttempted.clear();
-          cancelOlder();
-
-          for (const unsubscribe of retainedObservers.values()) {
-            for (const release of unsubscribe) release();
-          }
-
-          retainedObservers.clear();
-          retainThreadOpenPreloadTargets(queryClient, targets);
-          snapshotWriter.setTargets(targets);
-        }
-
-        return;
-      }
-
       const eligible = threads.filter(
         (thread) =>
           thread.archivedAt === null &&
@@ -528,10 +613,39 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       );
 
       eligible.sort((a, b) => b.latestAttentionAt - a.latestAttentionAt);
-      targets = new Set(eligible.map((thread) => thread.id));
+
+      const snapshotTargets = new Set(eligible.map((thread) => thread.id));
+      const isMobile = isMobileViewportOrShell();
+
+      targets = !shouldPreloadOtherChats()
+        ? new Set()
+        : isMobile
+          ? new Set(
+              eligible
+                .slice(0, MOBILE_BACKGROUND_PRELOAD_LIMIT)
+                .map((thread) => thread.id),
+            )
+          : snapshotTargets;
+
+      olderTargets =
+        !shouldPreloadOtherChats() || isMobile
+          ? new Set()
+          : new Set(
+              eligible
+                .slice(0, DESKTOP_OLDER_PAGE_PRELOAD_LIMIT)
+                .map((thread) => thread.id),
+            );
 
       for (const threadId of olderAttempted.keys()) {
-        if (!targets.has(threadId)) olderAttempted.delete(threadId);
+        if (!olderTargets.has(threadId)) olderAttempted.delete(threadId);
+      }
+
+      for (const threadId of olderQueued) {
+        if (!olderTargets.has(threadId)) olderQueued.delete(threadId);
+      }
+
+      if (olderFlight !== null && !olderTargets.has(olderFlight.threadId)) {
+        cancelOlder(olderFlight.threadId);
       }
 
       retainThreadOpenPreloadTargets(queryClient, targets);
@@ -558,7 +672,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         enqueue(threadId);
       }
 
-      snapshotWriter.setTargets(targets);
+      snapshotWriter.setTargets(snapshotTargets);
       seedGeneration += 1;
       const generation = seedGeneration;
       void seedThreadOpenSnapshots(
@@ -581,6 +695,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       unsubscribeVisibility();
       unsubscribeBudget();
       unsubscribeUnseen();
+      unsubscribeForeground();
 
       for (const unsubscribe of retainedObservers.values()) {
         for (const release of unsubscribe) release();

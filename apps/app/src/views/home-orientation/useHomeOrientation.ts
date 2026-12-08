@@ -5,7 +5,7 @@ import {
   INBOX_SIDEBAR_SCOPE,
   useSetSidebarScope,
 } from "@/components/sidebar/sidebarScope";
-import { useSidebar } from "@/components/ui/sidebar";
+import { useSidebarActions } from "@/components/ui/sidebar";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { sdk } from "@/lib/sdk";
 import {
@@ -105,7 +105,7 @@ export function useCurrentHour(): number {
 
 export function useOpenInboxSidebar(): () => void {
   const setSidebarScope = useSetSidebarScope();
-  const { setOpen } = useSidebar();
+  const { setOpen } = useSidebarActions();
 
   return () => {
     setSidebarScope(INBOX_SIDEBAR_SCOPE);

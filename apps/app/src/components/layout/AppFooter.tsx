@@ -49,14 +49,12 @@ import { SidebarUpdatesBadge } from "@/components/sidebar/SidebarUpdatesBadge";
 import {
   SidebarMenu,
   useIsSidebarFramed,
-  useSidebar,
+  useSidebarActions,
+  useSidebarDesktopOpen,
   useSidebarWidth,
 } from "@/components/ui/sidebar.js";
 import { useConnectionProblem } from "@/hooks/useConnectionProblem";
-import {
-  setPreferredTheme,
-  useThemePreference,
-} from "@/hooks/useTheme";
+import { setPreferredTheme, useThemePreference } from "@/hooks/useTheme";
 import { useTeamMe } from "@/lib/team";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -244,7 +242,8 @@ function DesktopAppFooter({
     teamMeQuery.data?.role === "owner" &&
     !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
 
-  const { open: isSidebarOpen, toggleSidebar } = useSidebar();
+  const isSidebarOpen = useSidebarDesktopOpen();
+  const { toggleSidebar } = useSidebarActions();
   const navigate = useNavigate();
   const themePreference = useThemePreference();
   const sidebarWidth = useSidebarWidth();
@@ -306,128 +305,131 @@ function DesktopAppFooter({
               : "border-t-[0.5px] border-(--material-line) bg-(--material-chrome)",
           )}
         >
-      <div
-        ref={setStart}
-        data-testid="app-footer-start"
-        className="flex shrink-0 items-stretch"
-        style={
-          isSidebarOpen
-            ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
-            : undefined
-        }
-      >
-        <div
-          data-testid="app-footer-settings-cell"
-          className={cn(
-            "flex shrink-0 items-center justify-center",
-            NAV_RAIL_WIDTH_CLASS,
-          )}
-        >
-          <AccountCornerButton
-            isSettingsActive={isSettingsActive}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
-        </div>
-      </div>
-      <div className="flex min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
-        <div
-          ref={setCenter}
-          data-footer-center={centered ? "centered" : "inline"}
-          className={cn(
-            "flex shrink-0 items-center gap-4 empty:hidden",
-            centered
-              ? "absolute top-0 bottom-[env(safe-area-inset-bottom)] left-1/2 z-[1] -translate-x-1/2"
-              : "ml-1",
-          )}
-        >
-          <PluginFooterCenterCards />
-        </div>
-        <div
-          ref={setEnd}
-          data-testid="app-footer-end"
-          className="ml-auto flex h-full min-w-0 items-center gap-3"
-        >
-          <div className="-mx-2 flex h-full min-w-0 items-center overflow-hidden px-2">
-            <PluginSidebarFooterCards placement="footer" />
-          </div>
-          <Popover open={isPopoverOpen} onOpenChange={handlePopoverOpenChange}>
-            <PopoverAnchor asChild>
-              <SidebarMenu
-                ref={setItems}
-                aria-label="Footer actions"
-                className="w-auto min-w-6 shrink-0 flex-row items-center justify-end gap-1"
-              >
-                <PluginSidebarFooterItems
-                  placement="footer"
-                  onCustomize={footer.startCustomizing}
-                  activeDisclosureKey={disclosure.activeKey}
-                  onDisclosureCommand={handleUserDisclosureCommand}
-                  builtInActions={builtInActions}
-                />
-                {showOwnerBadges ? (
-                  <>
-                    <SidebarPluginAttentionGlyph
-                      className={APP_FOOTER_ACTION_CLASS}
-                    />
-                    <SidebarUpdatesBadge compact />
-                  </>
-                ) : null}
-                <StatusBarNotificationBell />
-              </SidebarMenu>
-            </PopoverAnchor>
-            <PopoverContent
-              side="top"
-              align="end"
-              sideOffset={6}
+          <div
+            ref={setStart}
+            data-testid="app-footer-start"
+            className="flex shrink-0 items-stretch"
+            style={
+              isSidebarOpen
+                ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
+                : undefined
+            }
+          >
+            <div
+              data-testid="app-footer-settings-cell"
               className={cn(
-                "w-80 max-w-[calc(100vw_-_2rem)] bg-sidebar p-1 text-sidebar-foreground",
-                isCustomizing && "max-h-[50svh] overflow-y-auto",
+                "flex shrink-0 items-center justify-center",
+                NAV_RAIL_WIDTH_CLASS,
               )}
-              onCloseAutoFocus={(event) => event.preventDefault()}
-              onOpenAutoFocus={(event) => {
-                if (isCustomizing || !focusContentOnOpenRef.current) {
-                  event.preventDefault();
-                }
-
-                focusContentOnOpenRef.current = false;
-              }}
-              onEscapeKeyDown={(event) => {
-                if (event.defaultPrevented) return;
-                event.preventDefault();
-
-                if (isCustomizing) {
-                  if (!isReordering) finishCustomizing();
-
-                  return;
-                }
-
-                disclosure.dismiss();
-              }}
-              onInteractOutside={(event) => {
-                if (isInside(items, event.target)) {
-                  event.preventDefault();
-                }
-              }}
             >
-              {isCustomizing ? (
-                <LazySidebarFooterCustomize
-                  placement="footer"
-                  onDone={finishCustomizing}
-                  onReorderingChange={setIsReordering}
-                />
-              ) : (
-                <PluginSidebarFooterDisclosure
-                  placement="footer"
-                  item={disclosure.activeItem}
-                  onDismiss={disclosure.dismiss}
-                />
+              <AccountCornerButton
+                isSettingsActive={isSettingsActive}
+                settingsToggleRoutePath={settingsToggleRoutePath}
+              />
+            </div>
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
+            <div
+              ref={setCenter}
+              data-footer-center={centered ? "centered" : "inline"}
+              className={cn(
+                "flex shrink-0 items-center gap-4 empty:hidden",
+                centered
+                  ? "absolute top-0 bottom-[env(safe-area-inset-bottom)] left-1/2 z-[1] -translate-x-1/2"
+                  : "ml-1",
               )}
-            </PopoverContent>
-          </Popover>
-          <AppFooterConnection />
-        </div>
-      </div>
-    </footer>
+            >
+              <PluginFooterCenterCards />
+            </div>
+            <div
+              ref={setEnd}
+              data-testid="app-footer-end"
+              className="ml-auto flex h-full min-w-0 items-center gap-3"
+            >
+              <div className="-mx-2 flex h-full min-w-0 items-center overflow-hidden px-2">
+                <PluginSidebarFooterCards placement="footer" />
+              </div>
+              <Popover
+                open={isPopoverOpen}
+                onOpenChange={handlePopoverOpenChange}
+              >
+                <PopoverAnchor asChild>
+                  <SidebarMenu
+                    ref={setItems}
+                    aria-label="Footer actions"
+                    className="w-auto min-w-6 shrink-0 flex-row items-center justify-end gap-1"
+                  >
+                    <PluginSidebarFooterItems
+                      placement="footer"
+                      onCustomize={footer.startCustomizing}
+                      activeDisclosureKey={disclosure.activeKey}
+                      onDisclosureCommand={handleUserDisclosureCommand}
+                      builtInActions={builtInActions}
+                    />
+                    {showOwnerBadges ? (
+                      <>
+                        <SidebarPluginAttentionGlyph
+                          className={APP_FOOTER_ACTION_CLASS}
+                        />
+                        <SidebarUpdatesBadge compact />
+                      </>
+                    ) : null}
+                    <StatusBarNotificationBell />
+                  </SidebarMenu>
+                </PopoverAnchor>
+                <PopoverContent
+                  side="top"
+                  align="end"
+                  sideOffset={6}
+                  className={cn(
+                    "w-80 max-w-[calc(100vw_-_2rem)] bg-sidebar p-1 text-sidebar-foreground",
+                    isCustomizing && "max-h-[50svh] overflow-y-auto",
+                  )}
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                  onOpenAutoFocus={(event) => {
+                    if (isCustomizing || !focusContentOnOpenRef.current) {
+                      event.preventDefault();
+                    }
+
+                    focusContentOnOpenRef.current = false;
+                  }}
+                  onEscapeKeyDown={(event) => {
+                    if (event.defaultPrevented) return;
+                    event.preventDefault();
+
+                    if (isCustomizing) {
+                      if (!isReordering) finishCustomizing();
+
+                      return;
+                    }
+
+                    disclosure.dismiss();
+                  }}
+                  onInteractOutside={(event) => {
+                    if (isInside(items, event.target)) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
+                  {isCustomizing ? (
+                    <LazySidebarFooterCustomize
+                      placement="footer"
+                      onDone={finishCustomizing}
+                      onReorderingChange={setIsReordering}
+                    />
+                  ) : (
+                    <PluginSidebarFooterDisclosure
+                      placement="footer"
+                      item={disclosure.activeItem}
+                      onDismiss={disclosure.dismiss}
+                    />
+                  )}
+                </PopoverContent>
+              </Popover>
+              <AppFooterConnection />
+            </div>
+          </div>
+        </footer>
       </ContextMenuTrigger>
       <ContextMenuContent size="default" aria-label="Status bar actions">
         <ContextMenuItem onSelect={toggleSidebar}>

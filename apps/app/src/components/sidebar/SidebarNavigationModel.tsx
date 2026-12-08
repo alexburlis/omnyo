@@ -8,6 +8,10 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import {
+  useOptimisticPathname,
+  useOptionalRouteNavigation,
+} from "@/components/ui/app-route-anchor";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   useAppCommandRunner,
@@ -163,7 +167,10 @@ export function SidebarNavigationModelProvider({
   );
 
   const location = useLocation();
-  const navigate = useNavigate();
+  const optimisticPathname = useOptimisticPathname();
+  const routeNavigation = useOptionalRouteNavigation();
+  const routerNavigate = useNavigate();
+  const navigate = routeNavigation?.navigate ?? routerNavigate;
   const commandRunner = useAppCommandRunner();
   const splitActions = usePaneContentSplitActions();
   const setPluginEnabled = useSetPluginEnabled();
@@ -219,7 +226,7 @@ export function SidebarNavigationModelProvider({
 
   const activeItemId = resolveActiveSidebarNavigationItemId({
     rows,
-    pathname: location.pathname,
+    pathname: optimisticPathname ?? location.pathname,
   });
 
   const latest = useRef({

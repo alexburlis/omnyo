@@ -29,8 +29,8 @@ import { RESOURCE_ROUTE_LABEL_EVENT } from "@omnyo/shared-ui/resource-route-labe
 import {
   SidebarProvider,
   SidebarTrigger,
+  useIsMobileSidebarOpen,
   useIsSidebarFramed,
-  useSidebar,
 } from "@/components/ui/sidebar.js";
 import {
   resolveThreadTitleDisplayText,
@@ -351,7 +351,7 @@ function SidebarTriggerOverlay({
   usesDesktopChrome,
 }: SidebarTriggerOverlayProps) {
   const isCompactViewport = useIsCompactViewport();
-  const { openMobile } = useSidebar();
+  const openMobile = useIsMobileSidebarOpen();
   const { pathname } = useLocation();
   const { canGoBack, goBack } = useRouteStateHistoryNavigation();
   const tab = document.documentElement.dataset.nativeTabBar;
@@ -375,6 +375,27 @@ function SidebarTriggerOverlay({
     "aria-keyshortcuts": shortcut?.ariaKeyshortcuts,
     ...appCommandTarget("sidebar.toggle"),
   };
+
+  const showsNativeTabLeadingPair =
+    !isFramed &&
+    !usesDesktopChrome &&
+    isCompactViewport &&
+    !openMobile &&
+    !(tab !== undefined && tabRoot) &&
+    tab !== undefined &&
+    canGoBack;
+
+  useLayoutEffect(() => {
+    if (!showsNativeTabLeadingPair) {
+      return;
+    }
+
+    document.documentElement.setAttribute("data-native-tab-leading", "pair");
+
+    return () => {
+      document.documentElement.removeAttribute("data-native-tab-leading");
+    };
+  }, [showsNativeTabLeadingPair]);
 
   if (isFramed) {
     return (

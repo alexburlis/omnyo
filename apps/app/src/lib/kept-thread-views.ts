@@ -8,7 +8,7 @@ import { threadDetailBootstrapQueryKey } from "@/hooks/queries/query-keys";
 
 export const KEPT_THREAD_VIEW_LIMIT = 6;
 
-export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 4;
+export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 6;
 
 export const THREAD_VIEW_INTENT_DELAY_MS = 60;
 
@@ -150,6 +150,16 @@ export function releaseThreadViewScope(scope: string): void {
 export function keepThreadView(view: KeptThreadView): void {
   if (focusedScope === null) return;
   touch(focusedScope, view);
+}
+
+export function isThreadViewKept(threadId: string): boolean {
+  if (focusedScope !== null) {
+    return entries.some(
+      (entry) => entry.scope === focusedScope && entry.threadId === threadId,
+    );
+  }
+
+  return entries.some((entry) => entry.threadId === threadId);
 }
 
 export function useKeptThreadViews(

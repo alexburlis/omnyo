@@ -45,7 +45,15 @@ import {
   AccountContextMenu,
   openSettingsDestination,
 } from "@/components/layout/AccountContextMenu";
-import { useIsSidebarFramed, useSidebar } from "@/components/ui/sidebar.js";
+import {
+  useOptionalRouteNavigation,
+  useOptimisticPathname,
+} from "@/components/ui/app-route-anchor.js";
+import {
+  useIsSidebarFramed,
+  useSidebarActions,
+  useSidebarDesktopOpen,
+} from "@/components/ui/sidebar.js";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import {
   useAppCommandShortcut,
@@ -273,7 +281,9 @@ function RailItem({
       <ContextMenuContent
         size="default"
         aria-label={truncateMenuLabel(
-          isPluginItem ? `${item.label} panel options` : `${item.label} options`,
+          isPluginItem
+            ? `${item.label} panel options`
+            : `${item.label} options`,
         )}
         onCloseAutoFocus={onMenuCloseAutoFocus}
       >
@@ -428,13 +438,17 @@ export function AppNavRail({
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const routeNavigation = useOptionalRouteNavigation();
+  const optimisticPathname = useOptimisticPathname();
+  const currentPathname = optimisticPathname ?? location.pathname;
   const isChatOnlyMember = useIsChatOnlyMember();
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const isFramed = useIsSidebarFramed();
   const isCompactViewport = useIsCompactViewport();
 
-  const { open: isSidebarOpen, setOpen: setSidebarOpen } = useSidebar();
+  const isSidebarOpen = useSidebarDesktopOpen();
+  const { setOpen: setSidebarOpen } = useSidebarActions();
 
   const catalog = useProjectRailCatalog();
   const sidebarScope = useSidebarScope();
@@ -490,12 +504,15 @@ export function AppNavRail({
   /** Agents is the all-projects view; an open project lights its own tile. */
   const isHomeActive =
     sidebarScope.kind === "inbox" &&
-    sidebarSpaceForPath(location.pathname) === "agents" &&
+    sidebarSpaceForPath(currentPathname) === "agents" &&
     isAppMode &&
-    getPluginPanelRoutePluginId(location.pathname) === null &&
+    getPluginPanelRoutePluginId(currentPathname) === null &&
     (activeItemId === null || activeItemId === NEW_THREAD_NAVIGATION_ITEM_ID);
 
-  const currentRoutePath = `${location.pathname}${location.search}${location.hash}`;
+  const currentRoutePath =
+    optimisticPathname !== null && optimisticPathname !== location.pathname
+      ? optimisticPathname
+      : `${location.pathname}${location.search}${location.hash}`;
 
   const isArranging = customize.isOpen && !isCompactViewport;
 
@@ -503,13 +520,14 @@ export function AppNavRail({
     !isFramed && shouldUseMacosDesktopChrome(desktopInfo);
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
+  const navigateTo = routeNavigation?.navigate ?? navigate;
 
   const openSpace = (space: SidebarSpace, scope = sidebarScope) => {
     if (!isThreadListShowing) setSidebarOpen(true);
     const route = sidebarSpaceRoute(space, spaceRoutes, scope);
 
     if (route !== currentRoutePath)
-      void navigate(route, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
+      void navigateTo(route, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
   };
 
   const handleOpenSpace = (space: SidebarSpace) => {
@@ -536,7 +554,7 @@ export function AppNavRail({
       sidebarScope.kind === "project" && sidebarScope.projectId === projectId;
 
     setSidebarScope(scope);
-    const activeSpace = sidebarSpaceForPath(location.pathname);
+    const activeSpace = sidebarSpaceForPath(currentPathname);
 
     if (!isOpenProject && activeSpace !== null && activeSpace !== "agents") {
       openSpace(activeSpace, scope);
@@ -547,7 +565,7 @@ export function AppNavRail({
     if (
       !isOpenProject &&
       activeSpace === null &&
-      getPluginPanelRoutePluginId(location.pathname) !== null
+      getPluginPanelRoutePluginId(currentPathname) !== null
     )
       return;
 
@@ -560,7 +578,7 @@ export function AppNavRail({
         : locationProject.projectId === projectId);
 
     if (isShowingProject) {
-      if (location.pathname === getRootComposeRoutePath())
+      if (currentPathname === getRootComposeRoutePath())
         setRootComposeProjectId(projectId);
 
       return;
@@ -572,7 +590,9 @@ export function AppNavRail({
     const target = route ?? getRootComposeRoutePath();
 
     if (target !== currentRoutePath)
-      void navigate(target, { state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE });
+      void navigateTo(target, {
+        state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
+      });
   };
 
   const agentsCounts = catalog.inbox;
@@ -660,200 +680,208 @@ export function AppNavRail({
               "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
           )}
         >
-      {observers}
-      {reservesChromeRow ? (
-        <div
-          aria-hidden="true"
-          className={cn(
-            CHROME_ROW_HEIGHT_CLASS,
-            "shrink-0",
-            MACOS_WINDOW_DRAG_CLASS,
-          )}
-        />
-      ) : null}
-      <nav
-        aria-label="Primary navigation"
-        className={cn(
-          "flex min-h-0 flex-1 flex-col items-center pb-2",
-          isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
-          !reservesChromeRow && !isFramed && "pt-2 max-md:pt-3",
-        )}
-      >
-        <Popover open={customize.isOpen} onOpenChange={customize.onOpenChange}>
-          <div
+          {observers}
+          {reservesChromeRow ? (
+            <div
+              aria-hidden="true"
+              className={cn(
+                CHROME_ROW_HEIGHT_CLASS,
+                "shrink-0",
+                MACOS_WINDOW_DRAG_CLASS,
+              )}
+            />
+          ) : null}
+          <nav
+            aria-label="Primary navigation"
             className={cn(
-              "flex shrink-0 flex-col items-center gap-1 pb-1.5",
-              isFramed ? "-mt-0.75" : "pt-1",
+              "flex min-h-0 flex-1 flex-col items-center pb-2",
+              isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
+              !reservesChromeRow && !isFramed && "pt-2 max-md:pt-3",
             )}
           >
-            {spaces.map((space) => (
-              <RailSpaceTile
-                key={space.id}
-                id={space.id}
-                label={space.label}
-                item={space.item}
-                agentsActive={isHomeActive}
-                agentsCounts={agentsCounts}
-                badge={
-                  space.id === "agents"
-                    ? railAttentionBadge(agentsCounts)
-                    : space.id === "team"
-                      ? badges.get("team-chat/chat")
-                      : undefined
-                }
-                onOpenSpace={handleOpenSpace}
-                rememberedRoute={sidebarSpaceRoute(
-                  space.id,
-                  spaceRoutes,
-                  sidebarScope,
-                )}
-              />
-            ))}
-          </div>
-          {!isChatOnlyMember ? (
-            <div
-              aria-hidden="true"
-              data-testid="nav-rail-projects-separator"
-              className={RAIL_SEPARATOR_CLASS}
-            />
-          ) : null}
-          {isChatOnlyMember ? (
-            <div className="flex-1" />
-          ) : (
-            <div
-              ref={projectScrollRef}
-              data-testid="nav-rail-projects"
-              data-overflowing={projectFades.overflows || undefined}
-              data-fade-top={projectFades.fadeTop || undefined}
-              data-fade-bottom={projectFades.fadeBottom || undefined}
-              className={cn(RAIL_SCROLL_CLASS, "flex-1")}
-              style={railFadeMaskStyle(projectFades)}
+            <Popover
+              open={customize.isOpen}
+              onOpenChange={customize.onOpenChange}
             >
-              <ProjectRailTiles
-                ref={projectListRef}
-                entries={catalog.entries}
-                scope={sidebarScope}
-                showsProjectPage={
-                  sidebarSpaceForPath(location.pathname) === "agents" &&
-                  getPluginPanelRoutePluginId(location.pathname) === null
-                }
-                onOpenProject={openProject}
-              />
-            </div>
-          )}
-          {!isChatOnlyMember ? (
-            <div
-              aria-hidden="true"
-              data-testid="nav-rail-separator"
-              className={RAIL_SEPARATOR_CLASS}
-            />
-          ) : null}
-          {isChatOnlyMember ? null : (
-            <>
-              <PopoverAnchor asChild>
+              <div
+                className={cn(
+                  "flex shrink-0 flex-col items-center gap-1 pb-1.5",
+                  isFramed ? "-mt-0.75" : "pt-1",
+                )}
+              >
+                {spaces.map((space) => (
+                  <RailSpaceTile
+                    key={space.id}
+                    id={space.id}
+                    label={space.label}
+                    item={space.item}
+                    agentsActive={isHomeActive}
+                    agentsCounts={agentsCounts}
+                    badge={
+                      space.id === "agents"
+                        ? railAttentionBadge(agentsCounts)
+                        : space.id === "team"
+                          ? badges.get("team-chat/chat")
+                          : undefined
+                    }
+                    onOpenSpace={handleOpenSpace}
+                    rememberedRoute={sidebarSpaceRoute(
+                      space.id,
+                      spaceRoutes,
+                      sidebarScope,
+                    )}
+                  />
+                ))}
+              </div>
+              {!isChatOnlyMember ? (
                 <div
-                  ref={destinationsRef}
-                  data-testid="nav-rail-destinations"
-                  data-arranging={isArranging || undefined}
-                  className="mt-auto flex w-full shrink-0 flex-col items-center gap-1"
+                  aria-hidden="true"
+                  data-testid="nav-rail-projects-separator"
+                  className={RAIL_SEPARATOR_CLASS}
+                />
+              ) : null}
+              {isChatOnlyMember ? (
+                <div className="flex-1" />
+              ) : (
+                <div
+                  ref={projectScrollRef}
+                  data-testid="nav-rail-projects"
+                  data-overflowing={projectFades.overflows || undefined}
+                  data-fade-top={projectFades.fadeTop || undefined}
+                  data-fade-bottom={projectFades.fadeBottom || undefined}
+                  className={cn(RAIL_SCROLL_CLASS, "flex-1")}
+                  style={railFadeMaskStyle(projectFades)}
                 >
-                  {isArranging ? (
-                    <ArrangeableRailItems items={visible} onMove={movePin} />
-                  ) : (
-                    visible.map((item) => (
-                      <RailItem
-                        key={item.id}
-                        item={item}
-                        badge={badges.get(item.id)}
-                        onUnpin={() => togglePin(item.id)}
-                        onCustomize={requestCustomize}
-                        onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
-                      />
-                    ))
-                  )}
-                  {!isCompactViewport && (
-                    <div data-footer-region="sidebar" className="contents">
-                      <PluginFooterSidebarCards />
-                    </div>
-                  )}
-                  <RailToolsLauncher
-                    tools={toolItems}
-                    pinnedKeys={pinnedKeys}
-                    badges={badges}
-                    triggerBadge={foldedBadge}
-                    scopeLabel={
-                      sidebarScope.kind === "inbox"
-                        ? "All projects"
-                        : (catalog.entries.find(
-                            ({ project }) =>
-                              project.id === sidebarScope.projectId,
-                          )?.project.name ?? sidebarScope.projectId)
+                  <ProjectRailTiles
+                    ref={projectListRef}
+                    entries={catalog.entries}
+                    scope={sidebarScope}
+                    showsProjectPage={
+                      sidebarSpaceForPath(currentPathname) === "agents" &&
+                      getPluginPanelRoutePluginId(currentPathname) === null
                     }
-                    onTogglePin={togglePin}
-                    onOpenTool={(id, openInSplit) =>
-                      actions.activate(id, { openInSplit })
-                    }
-                    onOpenPlugins={() =>
-                      actions.activate(PLUGINS_NAVIGATION_ITEM_ID, {
-                        openInSplit: false,
-                      })
-                    }
-                    onCustomize={() => customize.onOpenChange(true)}
-                    buttonRef={moreButtonRef}
-                    arranging={isArranging}
+                    onOpenProject={openProject}
                   />
                 </div>
-              </PopoverAnchor>
-              <PopoverContent
-                side="right"
-                align="end"
-                sideOffset={RAIL_MENU_SIDE_OFFSET}
-                aria-label="Customize rail"
-                mobileTitle="Customize rail"
-                data-testid="nav-rail-customize"
-                className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
-                onInteractOutside={(event) => {
-                  if (
-                    event.target instanceof Node &&
-                    destinationsRef.current?.contains(event.target)
-                  )
-                    event.preventDefault();
-                }}
-                onCloseAutoFocus={(event) => {
-                  event.preventDefault();
-                  moreButtonRef.current?.focus();
-                }}
-              >
-                <SidebarNavigationCustomize
-                  reorderInList={isCompactViewport}
-                  tools={toolItems}
-                  pinnedKeys={pinnedKeys}
-                  onTogglePin={togglePin}
-                  onMovePin={movePin}
-                  spaces={[
-                    ...(items.some((item) => item.id === "team-chat/chat")
-                      ? [{ id: "team", label: "Team" }]
-                      : []),
-                    ...(!isChatOnlyMember &&
-                    items.some((item) => item.id === CANVAS_NAVIGATION_ITEM_ID)
-                      ? [{ id: "canvas", label: "Canvas" }]
-                      : []),
-                  ]}
-                  hiddenSpaces={hiddenSpaces}
-                  onToggleSpace={(id) =>
-                    setHiddenSpaces((current) =>
-                      current.includes(id)
-                        ? current.filter((key) => key !== id)
-                        : [...current, id],
-                    )
-                  }
-                  onClose={() => customize.onOpenChange(false)}
+              )}
+              {!isChatOnlyMember ? (
+                <div
+                  aria-hidden="true"
+                  data-testid="nav-rail-separator"
+                  className={RAIL_SEPARATOR_CLASS}
                 />
-              </PopoverContent>
-            </>
-          )}
-        </Popover>
-      </nav>
+              ) : null}
+              {isChatOnlyMember ? null : (
+                <>
+                  <PopoverAnchor asChild>
+                    <div
+                      ref={destinationsRef}
+                      data-testid="nav-rail-destinations"
+                      data-arranging={isArranging || undefined}
+                      className="mt-auto flex w-full shrink-0 flex-col items-center gap-1"
+                    >
+                      {isArranging ? (
+                        <ArrangeableRailItems
+                          items={visible}
+                          onMove={movePin}
+                        />
+                      ) : (
+                        visible.map((item) => (
+                          <RailItem
+                            key={item.id}
+                            item={item}
+                            badge={badges.get(item.id)}
+                            onUnpin={() => togglePin(item.id)}
+                            onCustomize={requestCustomize}
+                            onMenuCloseAutoFocus={handleMenuCloseAutoFocus}
+                          />
+                        ))
+                      )}
+                      {!isCompactViewport && (
+                        <div data-footer-region="sidebar" className="contents">
+                          <PluginFooterSidebarCards />
+                        </div>
+                      )}
+                      <RailToolsLauncher
+                        tools={toolItems}
+                        pinnedKeys={pinnedKeys}
+                        badges={badges}
+                        triggerBadge={foldedBadge}
+                        scopeLabel={
+                          sidebarScope.kind === "inbox"
+                            ? "All projects"
+                            : (catalog.entries.find(
+                                ({ project }) =>
+                                  project.id === sidebarScope.projectId,
+                              )?.project.name ?? sidebarScope.projectId)
+                        }
+                        onTogglePin={togglePin}
+                        onOpenTool={(id, openInSplit) =>
+                          actions.activate(id, { openInSplit })
+                        }
+                        onOpenPlugins={() =>
+                          actions.activate(PLUGINS_NAVIGATION_ITEM_ID, {
+                            openInSplit: false,
+                          })
+                        }
+                        onCustomize={() => customize.onOpenChange(true)}
+                        buttonRef={moreButtonRef}
+                        arranging={isArranging}
+                      />
+                    </div>
+                  </PopoverAnchor>
+                  <PopoverContent
+                    side="right"
+                    align="end"
+                    sideOffset={RAIL_MENU_SIDE_OFFSET}
+                    aria-label="Customize rail"
+                    mobileTitle="Customize rail"
+                    data-testid="nav-rail-customize"
+                    className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
+                    onInteractOutside={(event) => {
+                      if (
+                        event.target instanceof Node &&
+                        destinationsRef.current?.contains(event.target)
+                      )
+                        event.preventDefault();
+                    }}
+                    onCloseAutoFocus={(event) => {
+                      event.preventDefault();
+                      moreButtonRef.current?.focus();
+                    }}
+                  >
+                    <SidebarNavigationCustomize
+                      reorderInList={isCompactViewport}
+                      tools={toolItems}
+                      pinnedKeys={pinnedKeys}
+                      onTogglePin={togglePin}
+                      onMovePin={movePin}
+                      spaces={[
+                        ...(items.some((item) => item.id === "team-chat/chat")
+                          ? [{ id: "team", label: "Team" }]
+                          : []),
+                        ...(!isChatOnlyMember &&
+                        items.some(
+                          (item) => item.id === CANVAS_NAVIGATION_ITEM_ID,
+                        )
+                          ? [{ id: "canvas", label: "Canvas" }]
+                          : []),
+                      ]}
+                      hiddenSpaces={hiddenSpaces}
+                      onToggleSpace={(id) =>
+                        setHiddenSpaces((current) =>
+                          current.includes(id)
+                            ? current.filter((key) => key !== id)
+                            : [...current, id],
+                        )
+                      }
+                      onClose={() => customize.onOpenChange(false)}
+                    />
+                  </PopoverContent>
+                </>
+              )}
+            </Popover>
+          </nav>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent size="compact" aria-label="Navigation rail options">
@@ -976,7 +1004,9 @@ export function NavRailNewThreadButton() {
           }
         >
           <SidebarNavigationIcon icon={item.icon} />
-          <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+          <span className="min-w-0 flex-1 truncate text-left">
+            {item.label}
+          </span>
           {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
         </Button>
       </ContextMenuTrigger>

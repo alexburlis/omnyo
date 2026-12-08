@@ -53,6 +53,7 @@ import { useFaviconColorSync } from "./lib/favicon-color-preference";
 import { useDesktopThemeSync } from "./hooks/useDesktopThemeSync";
 import { usePluginFrontendBoot } from "./hooks/usePluginFrontendBoot";
 import { requestBrowserIdle } from "./lib/plugin-frontend-boot-schedule";
+import { whenForegroundThreadIdle } from "./lib/foreground-thread-priority";
 import { warmPluginCss } from "./lib/plugin-css";
 import { usePluginSlots } from "./lib/plugin-slots";
 import {
@@ -465,7 +466,35 @@ export function AppRoutes() {
     location.hash.length === 0;
 
   useEffect(() => {
-    if (isThreadView) void trackCriticalLoad(LazyThreadDetailView.preload());
+    if (isThreadView) {
+      void trackCriticalLoad(LazyThreadDetailView.preload());
+
+      return;
+    }
+
+    let active = true;
+    let cancelIdle: (() => void) | null = null;
+    let fallbackTimer: number | null = null;
+
+    void whenRouteContentPainted().then(() => {
+      if (!active) return;
+
+      cancelIdle = requestBrowserIdle(() => {
+        if (!active) return;
+        void LazyThreadDetailView.preload();
+      });
+      fallbackTimer = window.setTimeout(() => {
+        if (!active) return;
+        void LazyThreadDetailView.preload();
+      }, 150);
+    });
+
+    return () => {
+      active = false;
+      cancelIdle?.();
+
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+    };
   }, [isThreadView]);
   useEffect(() => {
     if (!isRootComposeView) return;
@@ -639,6 +668,16 @@ function DesktopRouteWarmup() {
   useEffect(() => {
     let active = true;
     let cancelIdle: (() => void) | null = null;
+    let cancelStepIdle: (() => void) | null = null;
+    let warmupTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const waitNextIdle = () =>
+      new Promise<void>((resolve) => {
+        cancelStepIdle = requestBrowserIdle(() => {
+          cancelStepIdle = null;
+          resolve();
+        });
+      });
 
     void whenRouteContentPainted().then(() => {
       if (!active) return;
@@ -646,17 +685,42 @@ function DesktopRouteWarmup() {
       cancelIdle = requestBrowserIdle(() => {
         if (!active) return;
         setIdleReached(true);
-        void LazyPluginPanelRightPanelHost.preload();
-        void NeedsYouRoute.preload();
-        void PluginsView.preload();
-        void LazyPluginsOverview.preload();
-        void preloadSettingsRoute({ pathname: SETTINGS_ROUTE_PATH });
+        void LazyThreadDetailView.preload();
+
+        warmupTimer = setTimeout(() => {
+          warmupTimer = null;
+
+          if (!active) return;
+
+          const steps = [
+            () => LazyPluginPanelRightPanelHost.preload(),
+            () => NeedsYouRoute.preload(),
+            () => PluginsView.preload(),
+            () => LazyPluginsOverview.preload(),
+            () => preloadSettingsRoute({ pathname: SETTINGS_ROUTE_PATH }),
+          ];
+
+          void (async () => {
+            for (const step of steps) {
+              await whenForegroundThreadIdle();
+
+              if (!active) return;
+              await waitNextIdle();
+
+              if (!active) return;
+              await Promise.resolve(step()).catch(() => {});
+            }
+          })();
+        }, 4_000);
       });
     });
 
     return () => {
       active = false;
       cancelIdle?.();
+      cancelStepIdle?.();
+
+      if (warmupTimer !== null) clearTimeout(warmupTimer);
     };
   }, []);
 
@@ -665,9 +729,19 @@ function DesktopRouteWarmup() {
       return;
     }
 
-    for (const panel of navPanels) {
-      warmPluginCss(panel.pluginId);
-    }
+    let active = true;
+
+    void whenForegroundThreadIdle().then(() => {
+      if (!active) return;
+
+      for (const panel of navPanels) {
+        warmPluginCss(panel.pluginId);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
   }, [idleReached, navPanels]);
 
   return null;

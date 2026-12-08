@@ -1,4 +1,5 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import {
   dropHostDuplicatePluginRules,
@@ -201,11 +202,19 @@ function activateStylesheet(
       return;
     }
 
+    const wasInactive = link.media === "not all";
+
+    if (!wasInactive) {
+      link.media = "not all";
+    }
+
     normalizePluginStylesheet(sheet, pluginId);
     dropHostDuplicatePluginRules(sheet, pluginId, hostStylesheets());
 
-    if (record.consumers > 0 && link.media === "not all") {
+    if (record.consumers > 0) {
       link.media = "all";
+    } else if (!wasInactive) {
+      link.media = "not all";
     }
 
     previous?.remove();
@@ -329,10 +338,53 @@ export function retainPluginCss(pluginId: string): () => void {
 
 export function usePluginCss(pluginId: string | null): void {
   const initialLoad = useThreadInitialLoad();
-  useLayoutEffect(
-    () => (pluginId === null ? undefined : retainPluginCss(pluginId)),
-    [pluginId],
-  );
+  const keptLifecycle = useKeptThreadLifecycle();
+
+  const retainedRef = useRef<{
+    pluginId: string;
+    release: () => void;
+    unregister: () => void;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (keptLifecycle !== null) {
+      if (retainedRef.current?.pluginId === pluginId) {
+        return undefined;
+      }
+
+      if (retainedRef.current !== null) {
+        const previous = retainedRef.current;
+        retainedRef.current = null;
+        previous.unregister();
+        previous.release();
+      }
+
+      if (pluginId !== null) {
+        const release = retainPluginCss(pluginId);
+
+        const unregister = keptLifecycle.registerCleanup(() => {
+          if (retainedRef.current?.release === release) {
+            retainedRef.current = null;
+          }
+
+          release();
+        });
+
+        retainedRef.current = { pluginId, release, unregister };
+      }
+
+      return undefined;
+    }
+
+    if (retainedRef.current !== null) {
+      const previous = retainedRef.current;
+      retainedRef.current = null;
+      previous.unregister();
+      previous.release();
+    }
+
+    return pluginId === null ? undefined : retainPluginCss(pluginId);
+  }, [keptLifecycle, pluginId]);
   useLayoutEffect(() => {
     if (pluginId === null || initialLoad === null) return;
     const link = recordsByPluginId.get(pluginId)?.pendingStylesheet;

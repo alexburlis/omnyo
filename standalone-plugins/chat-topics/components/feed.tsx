@@ -29,6 +29,7 @@ import { useChatSelected } from "./chat-selection.tsx";
 import { useHint } from "./hint.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
+import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
   markInboxMounted,
   setRunningExpanded,
@@ -296,6 +297,7 @@ interface FeedContext {
   retry: (item: Item, targetThreadId: string) => void;
   member: (item: Item, run: InboxRun) => void;
   openThread: (threadId: string, split?: boolean) => void;
+  prefetchThread: (threadId: string) => void;
   shelfDrag: ShelfDrag;
   shelfRoots: ReadonlySet<string>;
 }
@@ -623,11 +625,17 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const titleEdit = useInlineTitleEdit(thread);
   const rename = context.touch ? undefined : titleEdit.start;
 
+  const prefetchHandlers = useThreadPrefetchHandlers({
+    threadId: thread.id,
+    disabled: titleEdit.isEditing,
+    prefetch: context.prefetchThread,
+  });
+
   return (
     <>
       <ChatRowMenu thread={thread} inline={tagItems} onOpenChange={setMenuOpen} onRename={rename}>
         <div
-          className="ctf-kid-row"
+          className="ct-kid-row ctf-kid-row"
           data-state={node.state}
           data-active={active}
           data-menu-open={menuOpen}
@@ -643,6 +651,10 @@ function KidRow({ node, thread, context }: KidRowProps) {
             aria-label={selected ? `${thread.displayTitle}, selected` : undefined}
             data-active={active}
             aria-current={active ? "page" : undefined}
+            onPointerEnter={prefetchHandlers.onPointerEnter}
+            onPointerLeave={prefetchHandlers.onPointerLeave}
+            onPointerDown={prefetchHandlers.onPointerDown}
+            onFocus={prefetchHandlers.onFocus}
             onClick={(event) =>
               openFromClick(event, (split) => context.openThread(thread.id, split))
             }
@@ -701,22 +713,39 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
 
 function ItemLink({ item, label, summary, editing, context, children, ...trigger }: ItemLinkProps) {
   const threadId = itemThreadId(item);
+  const targetThreadId = item.family === null ? openTarget(item.entry, context.threads) : threadId;
   const shortcut = useSidebarThreadShortcut(threadId);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const active = context.activeThreadId === threadId;
   const selected = useChatSelected(threadId);
 
+  const prefetchHandlers = useThreadPrefetchHandlers({
+    threadId: targetThreadId,
+    disabled: editing,
+    prefetch: context.prefetchThread,
+  });
+
   return (
     <a
       {...trigger}
+      onPointerEnter={(event) => {
+        trigger.onPointerEnter?.(event);
+        prefetchHandlers.onPointerEnter(event);
+      }}
+      onPointerLeave={(event) => {
+        trigger.onPointerLeave?.(event);
+        prefetchHandlers.onPointerLeave();
+      }}
       onPointerDown={(event) => {
         trigger.onPointerDown?.(event);
         splitProps.onPointerDown?.(event);
+        prefetchHandlers.onPointerDown(event);
       }}
-      href={
-        context.byId.get(item.family === null ? openTarget(item.entry, context.threads) : threadId)
-          ?.href
-      }
+      onFocus={(event) => {
+        trigger.onFocus?.(event);
+        prefetchHandlers.onFocus();
+      }}
+      href={context.byId.get(targetThreadId)?.href}
       tabIndex={0}
       className="ctf-row-link"
       data-feed-item=""
@@ -2654,6 +2683,9 @@ export function InboxFeed({
     },
     member,
     openThread,
+    prefetchThread: (threadId) => {
+      void navigate.experimental_prefetchThreadOpen?.(threadId);
+    },
     retry: (item, targetThreadId) => void retry(item, targetThreadId),
     stop: (item) => void send(item, archiveRequest(item.entry, true, true)),
     shelfDrag,

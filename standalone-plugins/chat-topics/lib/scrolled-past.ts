@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 const SCROLL_EDGE = 0.5;
 
@@ -10,6 +10,14 @@ export interface ScrolledPastMetrics {
 
 export function isScrolledPast(metrics: ScrolledPastMetrics): boolean {
   return metrics.slotTop < metrics.viewTop + metrics.inset - SCROLL_EDGE;
+}
+
+function isHiddenOrClosing(element: HTMLElement): boolean {
+  return (
+    element.closest(
+      '[inert], [data-sidebar-mobile-closing="true"], [data-sidebar-state="collapsed"]',
+    ) !== null
+  );
 }
 
 function measure(list: HTMLElement, slotTop: () => number | null): boolean {
@@ -29,12 +37,9 @@ export function useScrolledPast(
   slotTop: () => number | null,
 ): boolean {
   const [past, setPast] = useState(false);
-
-  useLayoutEffect(() => {
-    const element = list.current;
-
-    if (element !== null) setPast(measure(element, slotTop));
-  });
+  const slotTopRef = useRef(slotTop);
+  slotTopRef.current = slotTop;
+  const scheduleRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const element = list.current;
@@ -44,24 +49,33 @@ export function useScrolledPast(
 
     const apply = () => {
       frame = 0;
-      setPast(measure(element, slotTop));
+
+      if (isHiddenOrClosing(element)) return;
+      setPast(measure(element, slotTopRef.current));
     };
 
     const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(apply);
+      if (frame === 0 && !isHiddenOrClosing(element)) frame = requestAnimationFrame(apply);
     };
 
+    scheduleRef.current = schedule;
+    schedule();
     const resize = new ResizeObserver(schedule);
 
     element.addEventListener("scroll", schedule, { passive: true });
     resize.observe(element);
 
     return () => {
+      if (scheduleRef.current === schedule) scheduleRef.current = null;
       cancelAnimationFrame(frame);
       element.removeEventListener("scroll", schedule);
       resize.disconnect();
     };
-  }, [list, slotTop]);
+  }, [list]);
+
+  useEffect(() => {
+    scheduleRef.current?.();
+  }, [slotTop]);
 
   return past;
 }

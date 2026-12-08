@@ -32,6 +32,7 @@ import {
 } from "@omnyo/shared-ui/motion";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
 import { useThreadOutlineRequests } from "@/components/thread/toc/thread-outline-request";
+import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
 import {
   Tooltip,
   TooltipContent,
@@ -91,6 +92,8 @@ const TOC_JUMP_MAX_PAGE_LOADS = 1000;
 const TOC_OPEN_REQUEST_FRAMES = 2;
 
 const TOC_JUMP_RENDER_FRAMES = 6;
+
+const TOC_OUTLINE_DEFER_MS = 250;
 
 function toPreviewLabel(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -812,7 +815,9 @@ function TocPanelContents({
                         <span
                           className={cn(
                             "text-xs leading-snug",
-                            active ? "text-foreground" : "text-muted-foreground",
+                            active
+                              ? "text-foreground"
+                              : "text-muted-foreground",
                             pending && "motion-safe:animate-pulse",
                           )}
                         >
@@ -874,6 +879,7 @@ export function ThreadTableOfContents({
   loadOlderTimelineRows,
 }: ThreadTableOfContentsProps) {
   const resolveMentionLabel = useResolveThreadTitle();
+  const initialLoadRevealed = useThreadInitialLoadRevealed();
   const bottomAnchor = useBottomAnchoredScroll();
   const [rootElement, setRootElement] = useState<HTMLElement | null>(null);
   const { mode, maxRailItems } = useThreadTocLayout(rootElement);
@@ -900,8 +906,49 @@ export function ThreadTableOfContents({
 
   const [tab, setTab] = useState<TocTab>("user");
   const outlineTriggerRef = useRef<HTMLButtonElement>(null);
+  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+
+  const [deferredOutlineThreadId, setDeferredOutlineThreadId] = useState<
+    string | null
+  >(null);
+
+  const railHovered = hoveredThreadId === threadId;
+  const outlineDeferredReady = deferredOutlineThreadId === threadId;
   const outlineVisible = railVisible || open;
-  const outlineEnabled = outlineVisible && timelineRows.length > 0;
+
+  useEffect(() => {
+    if (
+      !initialLoadRevealed ||
+      !railVisible ||
+      timelineRows.length === 0 ||
+      open ||
+      railHovered ||
+      outlineDeferredReady
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(
+      () => setDeferredOutlineThreadId(threadId),
+      TOC_OUTLINE_DEFER_MS,
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [
+    initialLoadRevealed,
+    open,
+    outlineDeferredReady,
+    railHovered,
+    railVisible,
+    threadId,
+    timelineRows.length,
+  ]);
+
+  const outlineEnabled =
+    initialLoadRevealed &&
+    outlineVisible &&
+    timelineRows.length > 0 &&
+    (open || (railVisible && (railHovered || outlineDeferredReady)));
 
   const userOutlineQuery = useThreadConversationOutline(threadId, "user", {
     enabled: outlineEnabled,
@@ -1082,7 +1129,7 @@ export function ThreadTableOfContents({
   }, [compact, railVisible, open, rootElement]);
 
   useEffect(() => {
-    if (!outlineVisible) return;
+    if (!outlineVisible || !initialLoadRevealed) return;
     const scrollElement = bottomAnchor?.getScrollElement();
 
     if (!scrollElement) return;
@@ -1144,7 +1191,13 @@ export function ThreadTableOfContents({
         window.clearTimeout(updateTimeout);
       }
     };
-  }, [agentItems, bottomAnchor, outlineVisible, userItems]);
+  }, [
+    agentItems,
+    bottomAnchor,
+    initialLoadRevealed,
+    outlineVisible,
+    userItems,
+  ]);
 
   const handleSelect = useCallback(
     async (id: string) => {
@@ -1255,6 +1308,7 @@ export function ThreadTableOfContents({
       ref={setRootElement}
       data-thread-toc="rail"
       className="group/toc relative w-8"
+      onMouseEnter={() => setHoveredThreadId(threadId)}
       onMouseLeave={(event) => {
         if (event.currentTarget.contains(document.activeElement)) return;
         setOpen(false);

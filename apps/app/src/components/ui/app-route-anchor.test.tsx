@@ -20,6 +20,7 @@ import {
   RouteAnchor,
   RouteNavigationProvider,
   useIsRouteNavigationPending,
+  useOptimisticPathname,
   useRouteAnchorDelegate,
   useRouteNavigate,
 } from "./app-route-anchor";
@@ -45,11 +46,15 @@ const samples: NavigationSample[] = [];
 
 function NavigationSampler() {
   const isPending = useIsRouteNavigationPending();
+  const optimisticPathname = useOptimisticPathname();
   const { pathname } = useLocation();
   samples.push({ isPending, pathname });
+  optimisticSamples.push(optimisticPathname);
 
   return null;
 }
+
+const optimisticSamples: Array<string | null> = [];
 
 function PluginDetailLinkDelegate() {
   const onRouteAnchorClick = useRouteAnchorDelegate();
@@ -98,6 +103,7 @@ describe("RouteAnchor transition navigation", () => {
   it("swaps the route in a later commit than the tap and signals pending in between", () => {
     const shell = installNativeShellForTest();
     samples.length = 0;
+    optimisticSamples.length = 0;
     render(
       <MemoryRouter initialEntries={["/threads/thr-old"]}>
         <RouteNavigationProvider>
@@ -123,6 +129,7 @@ describe("RouteAnchor transition navigation", () => {
       isPending: true,
       pathname: "/threads/thr-old",
     });
+    expect(optimisticSamples).toContain("/threads/thr-new");
     expect(samples.at(-1)).toEqual({
       isPending: false,
       pathname: "/threads/thr-new",

@@ -45,7 +45,8 @@ import { sdk } from "@/lib/sdk";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
-import { useEditor, type Editor } from "@tiptap/react";
+import type { Editor } from "@tiptap/react";
+import { usePersistentTipTapEditor } from "./editor/use-persistent-tiptap-editor";
 import {
   useCallback,
   useContext,
@@ -1862,474 +1863,462 @@ export function PromptBoxInternal({
     [],
   );
 
-  const editor = useEditor(
-    {
-      extensions: editorExtensions,
-      content: initialEditorContent,
-      immediatelyRender: false,
-      editorProps: {
-        attributes: {
-          "aria-label": effectivePlaceholder,
-          "data-placeholder": effectivePlaceholder,
-          ...(onModifierSubmit
-            ? { "aria-keyshortcuts": modifierSubmitShortcutAria() }
-            : {}),
-          autocomplete: "off",
-          class: cn(
-            "min-h-full whitespace-pre-wrap break-words outline-none",
-            "placeholder:select-none placeholder:text-subtle-foreground",
-          ),
-          enterkeyhint: editorEnterKeyHint,
-          ...(id ? { id } : {}),
-          role: "textbox",
-        },
-        transformCopied: (slice, view) =>
-          promptEditorCopiedSlice(slice, view.state.selection),
-        clipboardTextSerializer: (slice, view) =>
-          promptEditorClipboardTextFromSlice(slice, view.state.schema),
-        handleDOMEvents: {
-          auxclick: (_view, event) =>
-            suppressPromptEditorAnchorActivation(event),
-          focus: () => {
-            if (composerMenuRef.current?.kind === "plugin")
-              dismissComposerMenu();
-
-            return false;
-          },
-          blur: () => {
-            pasteWithoutFormattingRef.current = false;
-
-            if (valueRef.current === "") setSuggestionEngagedKey(null);
-
-            if (composerMenuRef.current?.kind === "suggestions")
-              dismissComposerMenu();
-
-            if (dismissedTriggerRef.current) {
-              dismissedTriggerRef.current = {
-                ...dismissedTriggerRef.current,
-                hasLeftRange: true,
-              };
-            }
-
-            return false;
-          },
-          cut: () => {
-            runAfterClipboardCut(() => {
-              const currentEditor = editorRef.current;
-
-              if (!currentEditor || currentEditor.isDestroyed) return;
-              removeEmptyBlockquotes(currentEditor);
-            });
-
-            return false;
-          },
-          compositionend: (_view, event) => {
-            if (!_view.composing) return false;
-            compositionEndedAtRef.current = event.timeStamp;
-
-            return false;
-          },
-          keydown: (_view, event) => {
-            pasteWithoutFormattingRef.current =
-              (event.metaKey || event.ctrlKey) &&
-              event.shiftKey &&
-              matchesAppShortcutKey(event, "v");
-
-            if (
-              !_view.editable ||
-              !isIPadOSWebKitDevice ||
-              !isIPadHardwareEnterCandidate(event) ||
-              _view.composing ||
-              event.isComposing ||
-              event.keyCode === 229
-            ) {
-              return false;
-            }
-
-            if (
-              Math.abs(event.timeStamp - compositionEndedAtRef.current) <
-              SAFARI_POST_COMPOSITION_KEYDOWN_WINDOW_MS
-            ) {
-              compositionEndedAtRef.current = Number.NEGATIVE_INFINITY;
-              postCompositionKeyDownEvents.add(event);
-
-              return false;
-            }
-
-            return handleEditorKeyDownRef.current(event, true);
-          },
-          keyup: () => {
-            pasteWithoutFormattingRef.current = false;
-
-            return false;
-          },
-          click: (_view, event) => suppressPromptEditorAnchorActivation(event),
-        },
-        handleClick: () => {
-          const currentEditor = editorRef.current;
-
-          if (currentEditor) syncTriggerStateRef.current(currentEditor);
+  const editor = usePersistentTipTapEditor({
+    extensions: editorExtensions,
+    content: initialEditorContent,
+    editorProps: {
+      attributes: {
+        "aria-label": effectivePlaceholder,
+        "data-placeholder": effectivePlaceholder,
+        ...(onModifierSubmit
+          ? { "aria-keyshortcuts": modifierSubmitShortcutAria() }
+          : {}),
+        autocomplete: "off",
+        class: cn(
+          "min-h-full whitespace-pre-wrap break-words outline-none",
+          "placeholder:select-none placeholder:text-subtle-foreground",
+        ),
+        enterkeyhint: editorEnterKeyHint,
+        ...(id ? { id } : {}),
+        role: "textbox",
+      },
+      transformCopied: (slice, view) =>
+        promptEditorCopiedSlice(slice, view.state.selection),
+      clipboardTextSerializer: (slice, view) =>
+        promptEditorClipboardTextFromSlice(slice, view.state.schema),
+      handleDOMEvents: {
+        auxclick: (_view, event) => suppressPromptEditorAnchorActivation(event),
+        focus: () => {
+          if (composerMenuRef.current?.kind === "plugin") dismissComposerMenu();
 
           return false;
         },
-        handleKeyDown: (_view, event) => handleEditorKeyDownRef.current(event),
-        handleTextInput: (_view, _from, _to, text) => {
-          const mode = inputModeRef.current;
+        blur: () => {
+          pasteWithoutFormattingRef.current = false;
+
+          if (valueRef.current === "") setSuggestionEngagedKey(null);
+
+          if (composerMenuRef.current?.kind === "suggestions")
+            dismissComposerMenu();
+
+          if (dismissedTriggerRef.current) {
+            dismissedTriggerRef.current = {
+              ...dismissedTriggerRef.current,
+              hasLeftRange: true,
+            };
+          }
+
+          return false;
+        },
+        cut: () => {
+          runAfterClipboardCut(() => {
+            const currentEditor = editorRef.current;
+
+            if (!currentEditor || currentEditor.isDestroyed) return;
+            removeEmptyBlockquotes(currentEditor);
+          });
+
+          return false;
+        },
+        compositionend: (_view, event) => {
+          if (!_view.composing) return false;
+          compositionEndedAtRef.current = event.timeStamp;
+
+          return false;
+        },
+        keydown: (_view, event) => {
+          pasteWithoutFormattingRef.current =
+            (event.metaKey || event.ctrlKey) &&
+            event.shiftKey &&
+            matchesAppShortcutKey(event, "v");
 
           if (
-            mode === undefined ||
-            mode.active ||
-            text !== mode.trigger ||
-            editorRef.current?.isEmpty !== true
+            !_view.editable ||
+            !isIPadOSWebKitDevice ||
+            !isIPadHardwareEnterCandidate(event) ||
+            _view.composing ||
+            event.isComposing ||
+            event.keyCode === 229
           ) {
             return false;
           }
 
-          mode.onActiveChange(true);
+          if (
+            Math.abs(event.timeStamp - compositionEndedAtRef.current) <
+            SAFARI_POST_COMPOSITION_KEYDOWN_WINDOW_MS
+          ) {
+            compositionEndedAtRef.current = Number.NEGATIVE_INFINITY;
+            postCompositionKeyDownEvents.add(event);
 
-          return true;
+            return false;
+          }
+
+          return handleEditorKeyDownRef.current(event, true);
         },
-        handleDrop: (_view, event) => {
-          const key = event.dataTransfer?.getData(IMAGE_ANCHOR_DRAG_TYPE);
-
-          if (!key) return false;
-          event.preventDefault();
-          insertImageAnchorAtPointRef.current(
-            key,
-            event.clientX,
-            event.clientY,
-          );
-
-          return true;
-        },
-        handlePaste: (view, event, slice) => {
-          const skipThreadLinks =
-            nativePasteFormattingRef.current.get(event) ??
-            pasteWithoutFormattingRef.current;
-
+        keyup: () => {
           pasteWithoutFormattingRef.current = false;
-          const html = event.clipboardData?.getData("text/html") ?? "";
 
-          const richClipboard = html.trim()
-            ? promptEditorValueFromRichHtml(html)
-            : null;
+          return false;
+        },
+        click: (_view, event) => suppressPromptEditorAnchorActivation(event),
+      },
+      handleClick: () => {
+        const currentEditor = editorRef.current;
 
-          const threadLinkMetadata = (pastedValue: PromptEditorValue) => {
-            const links = richClipboard?.threadLinks ?? [];
+        if (currentEditor) syncTriggerStateRef.current(currentEditor);
 
-            if (!links.some((link) => link.literal))
-              return { skip: skipThreadLinks };
+        return false;
+      },
+      handleKeyDown: (_view, event) => handleEditorKeyDownRef.current(event),
+      handleTextInput: (_view, _from, _to, text) => {
+        const mode = inputModeRef.current;
 
-            const pastedLinks = findPastedThreadLinkCandidates({
-              text: pastedValue.text,
-              origins: appLinkOrigins(),
-            });
+        if (
+          mode === undefined ||
+          mode.active ||
+          text !== mode.trigger ||
+          editorRef.current?.isEmpty !== true
+        ) {
+          return false;
+        }
 
-            if (
-              pastedLinks.length !== links.length ||
-              pastedLinks.some(
-                (link, index) => link.text !== links[index]?.text,
-              )
-            )
-              return { skip: true };
+        mode.onActiveChange(true);
 
-            return {
-              skip: skipThreadLinks,
-              literalLinkIndexes: links.flatMap((link, index) =>
-                link.literal ? [index] : [],
-              ),
-            };
-          };
+        return true;
+      },
+      handleDrop: (_view, event) => {
+        const key = event.dataTransfer?.getData(IMAGE_ANCHOR_DRAG_TYPE);
 
-          const attachFiles = onAttachFilesRef.current;
-          const clipboardItems = Array.from(event.clipboardData?.items ?? []);
+        if (!key) return false;
+        event.preventDefault();
+        insertImageAnchorAtPointRef.current(key, event.clientX, event.clientY);
 
-          const pastedFiles = clipboardItems
-            .filter((item) => item.kind === "file")
-            .map((item) => item.getAsFile())
-            .filter((file): file is File => file !== null);
+        return true;
+      },
+      handlePaste: (view, event, slice) => {
+        const skipThreadLinks =
+          nativePasteFormattingRef.current.get(event) ??
+          pasteWithoutFormattingRef.current;
 
-          const nativeResolver = getNativeFileResolver();
+        pasteWithoutFormattingRef.current = false;
+        const html = event.clipboardData?.getData("text/html") ?? "";
 
-          if (pastedFiles.length > 0)
-            observePastedFiles(pastedFiles, {
-              clipboardTypes: Array.from(event.clipboardData?.types ?? []),
-              nativeResolver: nativeResolver !== null,
-              replayed: nativePasteFormattingRef.current.has(event),
-            });
+        const richClipboard = html.trim()
+          ? promptEditorValueFromRichHtml(html)
+          : null;
+
+        const threadLinkMetadata = (pastedValue: PromptEditorValue) => {
+          const links = richClipboard?.threadLinks ?? [];
+
+          if (!links.some((link) => link.literal))
+            return { skip: skipThreadLinks };
+
+          const pastedLinks = findPastedThreadLinkCandidates({
+            text: pastedValue.text,
+            origins: appLinkOrigins(),
+          });
 
           if (
-            nativeResolver !== null &&
-            pastedFiles.length > 0 &&
-            !nativePasteFormattingRef.current.has(event)
-          ) {
-            event.preventDefault();
+            pastedLinks.length !== links.length ||
+            pastedLinks.some((link, index) => link.text !== links[index]?.text)
+          )
+            return { skip: true };
 
-            if (nativeFilesPendingRef.current) {
-              appToast.error("Wait a moment, then paste the files again.");
+          return {
+            skip: skipThreadLinks,
+            literalLinkIndexes: links.flatMap((link, index) =>
+              link.literal ? [index] : [],
+            ),
+          };
+        };
 
-              return true;
-            }
+        const attachFiles = onAttachFilesRef.current;
+        const clipboardItems = Array.from(event.clipboardData?.items ?? []);
 
-            const targetEditor = editorRef.current;
+        const pastedFiles = clipboardItems
+          .filter((item) => item.kind === "file")
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => file !== null);
 
-            const data = new Map(
-              Array.from(event.clipboardData?.types ?? [])
-                .filter((type) => type !== "Files")
-                .map((type) => [
-                  type,
-                  event.clipboardData?.getData(type) ?? "",
-                ]),
-            );
+        const nativeResolver = getNativeFileResolver();
 
-            resolveNativeEditorFiles({
-              nativeResolver,
-              files: pastedFiles,
-              editor: targetEditor,
-              doc: view.state.doc,
-              selection: view.state.selection,
-              isFocused: (current) => current.view.hasFocus(),
-              staleMessage: "The draft changed. Paste the files again.",
-              errorMessage:
-                "The files could not be resolved. Copy them and paste again.",
-              onResolved: (resolved, current) => {
-                const clipboardData = new DataTransfer();
-                resolved.files.forEach((file) => clipboardData.items.add(file));
+        if (pastedFiles.length > 0)
+          observePastedFiles(pastedFiles, {
+            clipboardTypes: Array.from(event.clipboardData?.types ?? []),
+            nativeResolver: nativeResolver !== null,
+            replayed: nativePasteFormattingRef.current.has(event),
+          });
 
-                if (resolved.directories.length > 0)
-                  clipboardData.setData(
-                    "text/plain",
-                    resolved.directories.join("\n"),
-                  );
-                else
-                  data.forEach((value, type) =>
-                    clipboardData.setData(type, value),
-                  );
-
-                const replay = new ClipboardEvent("paste", {
-                  clipboardData,
-                  bubbles: true,
-                  cancelable: true,
-                });
-
-                nativePasteFormattingRef.current.set(replay, skipThreadLinks);
-                current.view.dom.dispatchEvent(replay);
-              },
-            });
-
-            return true;
-          }
-
-          const copiedMessage = skipThreadLinks
-            ? null
-            : readMessageClipboardHtml(html);
-
-          if (copiedMessage) {
-            event.preventDefault();
-            editorRef.current
-              ?.chain()
-              .focus()
-              .insertContent(
-                promptEditorInlineContentFromValue({
-                  text: copiedMessage.text,
-                  mentions: [],
-                }),
-              )
-              .setMeta("uiEvent", "paste")
-              .setMeta(promptThreadLinkPasteKey, { skip: skipThreadLinks })
-              .run();
-
-            if (attachFiles) {
-              if (pastedFiles.length > 0) {
-                attachFilesWithHistoryRef.current(pastedFiles);
-              } else {
-                const editor = editorRef.current;
-                const href = window.location.href;
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 30000);
-                void readMessageClipboardImage(
-                  copiedMessage.imageUrl,
-                  controller.signal,
-                )
-                  .then((file) => {
-                    if (
-                      editor &&
-                      !editor.isDestroyed &&
-                      editorRef.current === editor &&
-                      window.location.href === href
-                    )
-                      attachFilesWithHistoryRef.current([file]);
-                  })
-                  .catch(() => {
-                    if (
-                      editor &&
-                      !editor.isDestroyed &&
-                      editorRef.current === editor &&
-                      window.location.href === href
-                    )
-                      appToast.error("The copied image could not be attached");
-                  })
-                  .finally(() => clearTimeout(timer));
-              }
-            }
-
-            return true;
-          }
-
-          const plainText = event.clipboardData?.getData("text/plain") ?? "";
-
-          if (attachFiles && pastedFiles.length > 0) {
-            event.preventDefault();
-            attachFilesWithHistoryRef.current(pastedFiles);
-          } else if (
-            attachFiles &&
-            plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH
-          ) {
-            event.preventDefault();
-
-            const file = new File([plainText], "Pasted text.txt", {
-              type: "text/plain",
-            });
-
-            attachFilesWithHistoryRef.current([file], (id, currentEditor) => {
-              const previousDoc = currentEditor.state.doc;
-              recordPastedTextHistory(
-                currentEditor,
-                id,
-                promptEditorValueFromPlainText(plainText, promptActions),
-              );
-
-              if (currentEditor.state.doc.eq(previousDoc)) return;
-
-              syncEditorValue(
-                trimTrailingPromptNewlines(
-                  promptEditorValueFromDoc(currentEditor.state.doc),
-                ),
-              );
-            });
-            view.focus();
-
-            return true;
-          }
-
-          const sliceHasBlockquote = promptEditorSliceHasBlockquote(slice);
-
-          if (sliceHasBlockquote || plainTextHasQuoteLine(plainText)) {
-            event.preventDefault();
-
-            const pastedValue = trimTrailingPromptNewlines(
-              sliceHasBlockquote
-                ? promptEditorValueFromSlice(slice, view.state.schema)
-                : promptEditorValueFromPlainText(plainText, promptActions),
-            );
-
-            if (pastedValue.text.length === 0) return true;
-
-            const currentEditor = editorRef.current;
-
-            const pastedContent =
-              promptEditorContentFromValue(pastedValue).content ?? [];
-
-            currentEditor
-              ?.chain()
-              .focus()
-              .insertContent(pastedContent)
-              .setMeta("uiEvent", "paste")
-              .setMeta(
-                promptThreadLinkPasteKey,
-                threadLinkMetadata(pastedValue),
-              )
-              .run();
-
-            if (currentEditor && !currentEditor.isDestroyed) {
-              syncEditorValue(
-                trimTrailingPromptNewlines(
-                  promptEditorValueFromDoc(currentEditor.state.doc),
-                ),
-              );
-            }
-
-            return true;
-          }
-
-          const pastedValue = promptEditorValueFromClipboardPaste(
-            event.clipboardData ?? null,
-            promptActions,
-            richClipboard,
-          );
-
-          if (pastedValue === null) {
-            return attachFiles !== undefined && pastedFiles.length > 0;
-          }
-
+        if (
+          nativeResolver !== null &&
+          pastedFiles.length > 0 &&
+          !nativePasteFormattingRef.current.has(event)
+        ) {
           event.preventDefault();
 
-          if (pastedValue.text.length === 0) return true;
+          if (nativeFilesPendingRef.current) {
+            appToast.error("Wait a moment, then paste the files again.");
 
+            return true;
+          }
+
+          const targetEditor = editorRef.current;
+
+          const data = new Map(
+            Array.from(event.clipboardData?.types ?? [])
+              .filter((type) => type !== "Files")
+              .map((type) => [type, event.clipboardData?.getData(type) ?? ""]),
+          );
+
+          resolveNativeEditorFiles({
+            nativeResolver,
+            files: pastedFiles,
+            editor: targetEditor,
+            doc: view.state.doc,
+            selection: view.state.selection,
+            isFocused: (current) => current.view.hasFocus(),
+            staleMessage: "The draft changed. Paste the files again.",
+            errorMessage:
+              "The files could not be resolved. Copy them and paste again.",
+            onResolved: (resolved, current) => {
+              const clipboardData = new DataTransfer();
+              resolved.files.forEach((file) => clipboardData.items.add(file));
+
+              if (resolved.directories.length > 0)
+                clipboardData.setData(
+                  "text/plain",
+                  resolved.directories.join("\n"),
+                );
+              else
+                data.forEach((value, type) =>
+                  clipboardData.setData(type, value),
+                );
+
+              const replay = new ClipboardEvent("paste", {
+                clipboardData,
+                bubbles: true,
+                cancelable: true,
+              });
+
+              nativePasteFormattingRef.current.set(replay, skipThreadLinks);
+              current.view.dom.dispatchEvent(replay);
+            },
+          });
+
+          return true;
+        }
+
+        const copiedMessage = skipThreadLinks
+          ? null
+          : readMessageClipboardHtml(html);
+
+        if (copiedMessage) {
+          event.preventDefault();
           editorRef.current
             ?.chain()
             .focus()
-            .insertContent(promptEditorInlineContentFromValue(pastedValue))
+            .insertContent(
+              promptEditorInlineContentFromValue({
+                text: copiedMessage.text,
+                mentions: [],
+              }),
+            )
+            .setMeta("uiEvent", "paste")
+            .setMeta(promptThreadLinkPasteKey, { skip: skipThreadLinks })
+            .run();
+
+          if (attachFiles) {
+            if (pastedFiles.length > 0) {
+              attachFilesWithHistoryRef.current(pastedFiles);
+            } else {
+              const editor = editorRef.current;
+              const href = window.location.href;
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 30000);
+              void readMessageClipboardImage(
+                copiedMessage.imageUrl,
+                controller.signal,
+              )
+                .then((file) => {
+                  if (
+                    editor &&
+                    !editor.isDestroyed &&
+                    editorRef.current === editor &&
+                    window.location.href === href
+                  )
+                    attachFilesWithHistoryRef.current([file]);
+                })
+                .catch(() => {
+                  if (
+                    editor &&
+                    !editor.isDestroyed &&
+                    editorRef.current === editor &&
+                    window.location.href === href
+                  )
+                    appToast.error("The copied image could not be attached");
+                })
+                .finally(() => clearTimeout(timer));
+            }
+          }
+
+          return true;
+        }
+
+        const plainText = event.clipboardData?.getData("text/plain") ?? "";
+
+        if (attachFiles && pastedFiles.length > 0) {
+          event.preventDefault();
+          attachFilesWithHistoryRef.current(pastedFiles);
+        } else if (
+          attachFiles &&
+          plainText.length >= PASTED_TEXT_ATTACHMENT_MIN_LENGTH
+        ) {
+          event.preventDefault();
+
+          const file = new File([plainText], "Pasted text.txt", {
+            type: "text/plain",
+          });
+
+          attachFilesWithHistoryRef.current([file], (id, currentEditor) => {
+            const previousDoc = currentEditor.state.doc;
+            recordPastedTextHistory(
+              currentEditor,
+              id,
+              promptEditorValueFromPlainText(plainText, promptActions),
+            );
+
+            if (currentEditor.state.doc.eq(previousDoc)) return;
+
+            syncEditorValue(
+              trimTrailingPromptNewlines(
+                promptEditorValueFromDoc(currentEditor.state.doc),
+              ),
+            );
+          });
+          view.focus();
+
+          return true;
+        }
+
+        const sliceHasBlockquote = promptEditorSliceHasBlockquote(slice);
+
+        if (sliceHasBlockquote || plainTextHasQuoteLine(plainText)) {
+          event.preventDefault();
+
+          const pastedValue = trimTrailingPromptNewlines(
+            sliceHasBlockquote
+              ? promptEditorValueFromSlice(slice, view.state.schema)
+              : promptEditorValueFromPlainText(plainText, promptActions),
+          );
+
+          if (pastedValue.text.length === 0) return true;
+
+          const currentEditor = editorRef.current;
+
+          const pastedContent =
+            promptEditorContentFromValue(pastedValue).content ?? [];
+
+          currentEditor
+            ?.chain()
+            .focus()
+            .insertContent(pastedContent)
             .setMeta("uiEvent", "paste")
             .setMeta(promptThreadLinkPasteKey, threadLinkMetadata(pastedValue))
             .run();
 
+          if (currentEditor && !currentEditor.isDestroyed) {
+            syncEditorValue(
+              trimTrailingPromptNewlines(
+                promptEditorValueFromDoc(currentEditor.state.doc),
+              ),
+            );
+          }
+
           return true;
-        },
-      },
-      onCreate({ editor: createdEditor }) {
-        editorRef.current = createdEditor;
-      },
-      onSelectionUpdate({ editor: updatedEditor, transaction }) {
-        if (transaction.docChanged) return;
-        syncTriggerStateRef.current(updatedEditor);
-        scheduleRevealEditorSelection();
-      },
-      onUpdate({ editor: updatedEditor, transaction }) {
-        if (skipEditorChangeRef.current) return;
-        const dismissedTrigger = dismissedTriggerRef.current;
-
-        if (
-          dismissedTrigger !== null &&
-          transaction.docChanged &&
-          !isRestoringAppliedMentionRef.current
-        ) {
-          const mappedStart = transaction.mapping.mapResult(
-            dismissedTrigger.start,
-            1,
-          );
-
-          dismissedTriggerRef.current = mappedStart.deleted
-            ? null
-            : {
-                ...dismissedTrigger,
-                start: mappedStart.pos,
-                end: transaction.mapping.map(dismissedTrigger.end, -1),
-              };
         }
 
-        const nextValue = promptEditorValueFromDoc(updatedEditor.state.doc);
-        syncEditorValue(nextValue);
-        syncTriggerStateRef.current(updatedEditor);
+        const pastedValue = promptEditorValueFromClipboardPaste(
+          event.clipboardData ?? null,
+          promptActions,
+          richClipboard,
+        );
 
-        if (transaction.getMeta("uiEvent") !== undefined) {
-          scheduleRevealEditorSelection();
+        if (pastedValue === null) {
+          return attachFiles !== undefined && pastedFiles.length > 0;
         }
+
+        event.preventDefault();
+
+        if (pastedValue.text.length === 0) return true;
+
+        editorRef.current
+          ?.chain()
+          .focus()
+          .insertContent(promptEditorInlineContentFromValue(pastedValue))
+          .setMeta("uiEvent", "paste")
+          .setMeta(promptThreadLinkPasteKey, threadLinkMetadata(pastedValue))
+          .run();
+
+        return true;
       },
     },
-    [],
-  );
+    onCreate({ editor: createdEditor }) {
+      editorRef.current = createdEditor;
+    },
+    onSelectionUpdate({ editor: updatedEditor, transaction }) {
+      if (transaction.docChanged) return;
+      syncTriggerStateRef.current(updatedEditor);
+      scheduleRevealEditorSelection();
+    },
+    onUpdate({ editor: updatedEditor, transaction }) {
+      if (skipEditorChangeRef.current) return;
+      const dismissedTrigger = dismissedTriggerRef.current;
+
+      if (
+        dismissedTrigger !== null &&
+        transaction.docChanged &&
+        !isRestoringAppliedMentionRef.current
+      ) {
+        const mappedStart = transaction.mapping.mapResult(
+          dismissedTrigger.start,
+          1,
+        );
+
+        dismissedTriggerRef.current = mappedStart.deleted
+          ? null
+          : {
+              ...dismissedTrigger,
+              start: mappedStart.pos,
+              end: transaction.mapping.map(dismissedTrigger.end, -1),
+            };
+      }
+
+      const nextValue = promptEditorValueFromDoc(updatedEditor.state.doc);
+      syncEditorValue(nextValue);
+      syncTriggerStateRef.current(updatedEditor);
+
+      if (transaction.getMeta("uiEvent") !== undefined) {
+        scheduleRevealEditorSelection();
+      }
+    },
+  });
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const editable = !composerInputLocked && !showVoiceActionGroup;
 
     if (editor.isEditable !== editable) editor.setEditable(editable);
-    editor.view.dom.tabIndex = editable ? 0 : -1;
+    const nextTabIndex = editable ? 0 : -1;
+
+    if (editor.view.dom.getAttribute("tabindex") !== String(nextTabIndex)) {
+      editor.view.dom.tabIndex = nextTabIndex;
+    }
 
     if (editable) {
-      editor.view.dom.removeAttribute("aria-readonly");
-    } else {
+      if (editor.view.dom.hasAttribute("aria-readonly")) {
+        editor.view.dom.removeAttribute("aria-readonly");
+      }
+    } else if (editor.view.dom.getAttribute("aria-readonly") !== "true") {
       editor.view.dom.setAttribute("aria-readonly", "true");
     }
   }, [composerInputLocked, editor, showVoiceActionGroup]);
@@ -2369,8 +2358,30 @@ export function PromptBoxInternal({
     });
   }, [editor]);
 
+  const lastDecorationsRefreshRef = useRef<{
+    editor: Editor;
+    scopeKey: string | undefined;
+    contributions: typeof pluginRichTextContributions;
+  } | null>(null);
+
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
+    const previous = lastDecorationsRefreshRef.current;
+
+    if (
+      previous !== null &&
+      previous.editor === editor &&
+      previous.scopeKey === composerScopeKey &&
+      previous.contributions === pluginRichTextContributions
+    ) {
+      return;
+    }
+
+    lastDecorationsRefreshRef.current = {
+      editor,
+      scopeKey: composerScopeKey,
+      contributions: pluginRichTextContributions,
+    };
     refreshPromptDecorations(editor);
   }, [composerScopeKey, editor, pluginRichTextContributions]);
 
@@ -2392,17 +2403,55 @@ export function PromptBoxInternal({
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed) return;
 
-    editor.view.dom.setAttribute("aria-label", effectivePlaceholder);
-    editor.view.dom.setAttribute(
-      "data-placeholder",
-      suggestionOverlayShown ? "" : effectivePlaceholder,
-    );
-    editor.view.dom.setAttribute("enterkeyhint", editorEnterKeyHint);
-    editor.view.dispatch(editor.state.tr);
+    const dom = editor.view.dom;
+    const nextPlaceholder = suggestionOverlayShown ? "" : effectivePlaceholder;
+
+    const nextKeyShortcuts = onModifierSubmit
+      ? modifierSubmitShortcutAria()
+      : null;
+
+    const nextId = id ?? null;
+    let shouldDispatch = false;
+
+    if (dom.getAttribute("aria-label") !== effectivePlaceholder) {
+      dom.setAttribute("aria-label", effectivePlaceholder);
+      shouldDispatch = true;
+    }
+
+    if (dom.getAttribute("data-placeholder") !== nextPlaceholder) {
+      dom.setAttribute("data-placeholder", nextPlaceholder);
+      shouldDispatch = true;
+    }
+
+    if (dom.getAttribute("enterkeyhint") !== editorEnterKeyHint) {
+      dom.setAttribute("enterkeyhint", editorEnterKeyHint);
+    }
+
+    if (nextKeyShortcuts === null) {
+      if (dom.hasAttribute("aria-keyshortcuts")) {
+        dom.removeAttribute("aria-keyshortcuts");
+      }
+    } else if (dom.getAttribute("aria-keyshortcuts") !== nextKeyShortcuts) {
+      dom.setAttribute("aria-keyshortcuts", nextKeyShortcuts);
+    }
+
+    if (nextId === null) {
+      if (dom.hasAttribute("id")) {
+        dom.removeAttribute("id");
+      }
+    } else if (dom.getAttribute("id") !== nextId) {
+      dom.setAttribute("id", nextId);
+    }
+
+    if (shouldDispatch) {
+      editor.view.dispatch(editor.state.tr);
+    }
   }, [
     editor,
     editorEnterKeyHint,
     effectivePlaceholder,
+    id,
+    onModifierSubmit,
     suggestionOverlayShown,
   ]);
 

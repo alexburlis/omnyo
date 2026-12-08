@@ -11,7 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import {
   afterEach,
   beforeAll,
@@ -23,11 +23,18 @@ import {
 } from "vitest";
 import type { ServerRuntimeIdentity } from "@omnyo/server-contract";
 
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import {
+  RouteNavigationProvider,
+  useIsRouteNavigationPending,
+  useOptimisticPathname,
+} from "@/components/ui/app-route-anchor";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { sdk } from "@/lib/sdk";
 import {
   threadDetailBootstrapQueryKey,
+  threadQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import {
@@ -283,9 +290,17 @@ describe("plugin SDK navigation components", () => {
 
     const getTimeline = vi
       .spyOn(sdk.threads, "timeline")
-      .mockResolvedValue(makeThreadTimelineResponse());
+      .mockResolvedValue(
+        makeThreadTimelineResponse({ runtimeId: "runtime-prefetch" }),
+      );
 
     const queryClient = new QueryClient();
+
+    onTestFinished(() => {
+      getThread.mockRestore();
+      getTimeline.mockRestore();
+      queryClient.clear();
+    });
 
     function Probe() {
       const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
@@ -314,7 +329,18 @@ describe("plugin SDK navigation components", () => {
     fireEvent.click(screen.getByRole("button", { name: "Warm thread" }));
 
     await waitFor(() => {
-      expect(getThread).toHaveBeenCalledTimes(1);
+      expect(getThread).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thr_prefetch",
+          include: "environment,host",
+        }),
+      );
+      expect(getThread).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thr_prefetch",
+          include: "experimental_pluginData",
+        }),
+      );
       expect(getTimeline).toHaveBeenCalledTimes(1);
     });
     expect(
@@ -323,6 +349,128 @@ describe("plugin SDK navigation components", () => {
     expect(
       queryClient.getQueryData(threadTimelineQueryKey("thr_prefetch")),
     ).toMatchObject({ rows: [] });
+  });
+
+  it("updates optimistic pathname and prefetches when navigating via RouteNavigationProvider", async () => {
+    const runtimeStatus = vi
+      .spyOn(sdk.server, "runtimeIdentity")
+      .mockResolvedValue({
+        runtimeId: "runtime-opt",
+      } satisfies ServerRuntimeIdentity);
+
+    onTestFinished(() => runtimeStatus.mockRestore());
+
+    const thread = {
+      ...makeThreadResponse({
+        id: "thr_opt",
+        projectId: "proj_opt",
+        environmentId: null,
+        title: "Optimistic",
+        titleFallback: "Optimistic",
+        latestAttentionAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+      environment: null,
+      host: null,
+    };
+
+    const getThread = vi.spyOn(sdk.threads, "get").mockResolvedValue(thread);
+
+    const getTimeline = vi
+      .spyOn(sdk.threads, "timeline")
+      .mockResolvedValue(
+        makeThreadTimelineResponse({ runtimeId: "runtime-opt" }),
+      );
+
+    onTestFinished(() => {
+      getThread.mockRestore();
+      getTimeline.mockRestore();
+    });
+
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(threadQueryKey("thr_opt"), thread);
+    const optimisticSamples: Array<string | null> = [];
+    const pendingSamples: boolean[] = [];
+
+    function Probe() {
+      const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
+      const optimisticPathname = useOptimisticPathname();
+      const isPending = useIsRouteNavigationPending();
+      const { pathname } = useLocation();
+
+      optimisticSamples.push(optimisticPathname);
+      pendingSamples.push(isPending);
+
+      return (
+        <div>
+          <output data-testid="current-path">{pathname}</output>
+          <button type="button" onClick={() => navigate.toThread("thr_opt")}>
+            Open optimistic
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <MemoryRouter>
+            <RouteNavigationProvider>
+              <PluginSlotMount
+                pluginId="demo"
+                slotKind="test"
+                slotId="opt-probe"
+              >
+                <Probe />
+              </PluginSlotMount>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </CompactViewportOverrideProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
+
+    expect(optimisticSamples).toContain("/projects/proj_opt/threads/thr_opt");
+    expect(pendingSamples).toContain(true);
+    expect(screen.getByTestId("current-path").textContent).toBe(
+      "/projects/proj_opt/threads/thr_opt",
+    );
+    await waitFor(() => {
+      expect(getTimeline).toHaveBeenCalledTimes(1);
+    });
+
+    cleanup();
+    optimisticSamples.length = 0;
+    pendingSamples.length = 0;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CompactViewportOverrideProvider isCompactViewport={false}>
+          <MemoryRouter>
+            <RouteNavigationProvider>
+              <PluginSlotMount
+                pluginId="demo"
+                slotKind="test"
+                slotId="desktop-probe"
+              >
+                <Probe />
+              </PluginSlotMount>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </CompactViewportOverrideProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
+
+    expect(pendingSamples).not.toContain(true);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+    expect(screen.getByTestId("current-path").textContent).toBe(
+      "/projects/proj_opt/threads/thr_opt",
+    );
+    queryClient.clear();
   });
 
   it("plays chat tap feedback before loading the chat and leaves programmatic opens quiet", () => {

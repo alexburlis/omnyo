@@ -22,6 +22,8 @@ export function useToolbarScrollEdge(
     let wasScrolled = false;
 
     const sync = () => {
+      if (active.size === 0 && !wasScrolled) return;
+
       for (const element of active)
         if (!root.contains(element) || element.scrollTop <= 0)
           active.delete(element);
@@ -49,20 +51,76 @@ export function useToolbarScrollEdge(
 
     root.addEventListener("scroll", onScroll, { capture: true, passive: true });
 
-    const readNewViewports = () => {
-      const current = new Set(
-        root.querySelectorAll<HTMLElement>("[data-toolbar-scroll-edge]"),
+    const known = new Set<HTMLElement>();
+
+    for (const viewport of knownViewports.current) {
+      if (root.contains(viewport)) known.add(viewport);
+    }
+
+    knownViewports.current = known;
+
+    const registerViewport = (viewport: HTMLElement): boolean => {
+      if (known.has(viewport)) return false;
+      known.add(viewport);
+
+      if (viewport.scrollTop > 0) {
+        active.add(viewport);
+
+        return true;
+      }
+
+      return false;
+    };
+
+    const readAllViewports = () => {
+      const current = root.querySelectorAll<HTMLElement>(
+        "[data-toolbar-scroll-edge]",
       );
 
-      for (const viewport of current)
-        if (!knownViewports.current.has(viewport) && viewport.scrollTop > 0)
-          active.add(viewport);
-      knownViewports.current = current;
+      for (const viewport of current) registerViewport(viewport);
+
       sync();
     };
 
-    readNewViewports();
-    const observer = new MutationObserver(readNewViewports);
+    const onMutations = (records: MutationRecord[]) => {
+      let addedActive = false;
+      let removedElement = false;
+
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement)) continue;
+
+          if (
+            node.hasAttribute("data-toolbar-scroll-edge") &&
+            registerViewport(node)
+          )
+            addedActive = true;
+
+          if (node.firstElementChild === null) continue;
+
+          for (const descendant of node.querySelectorAll<HTMLElement>(
+            "[data-toolbar-scroll-edge]",
+          )) {
+            if (registerViewport(descendant)) addedActive = true;
+          }
+        }
+
+        for (const node of record.removedNodes) {
+          if (node instanceof HTMLElement) removedElement = true;
+        }
+      }
+
+      if (removedElement) {
+        for (const viewport of known) {
+          if (!root.contains(viewport)) known.delete(viewport);
+        }
+      }
+
+      if (addedActive || (removedElement && active.size > 0)) sync();
+    };
+
+    readAllViewports();
+    const observer = new MutationObserver(onMutations);
     observer.observe(root, { childList: true, subtree: true });
 
     return () => {

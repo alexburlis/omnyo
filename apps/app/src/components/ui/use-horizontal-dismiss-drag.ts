@@ -5,7 +5,6 @@ import {
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { hasTextSelectionWithin } from "./gesture-dom";
 import {
   HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX,
   useHorizontalSwipeGesture,
@@ -112,7 +111,8 @@ export function useHorizontalDismissDrag(options: Options) {
     suppressClick: options.suppressClick,
     computeProgress: (deltaX, width, directionSign) =>
       Math.min(1, Math.max(0, 1 - (deltaX * directionSign) / width)),
-    onDragStart: () => {
+    onDragStart: (session) => {
+      session.width = Math.max(optionsRef.current.getWidth(), 1);
       optionsRef.current.onDragStart?.();
     },
     onDragMove: (session) => {
@@ -158,8 +158,7 @@ export function useHorizontalDismissDrag(options: Options) {
       if (
         !optionsRef.current.enabled ||
         (target instanceof Element &&
-          target.closest(IGNORED_TARGET_SELECTOR) !== null) ||
-        hasTextSelectionWithin(boundary)
+          target.closest(IGNORED_TARGET_SELECTOR) !== null)
       ) {
         return false;
       }
@@ -203,13 +202,13 @@ export function useHorizontalDismissDrag(options: Options) {
         x: event.clientX,
         y: event.clientY,
         timeStamp: Date.now(),
-        width: optionsRef.current.getWidth(),
+        width: 1,
         initialProgress: 1,
         target: event.target,
         boundary: event.currentTarget,
       });
     },
-    [canStartAt, optionsRef, sessionRef, startSession],
+    [canStartAt, sessionRef, startSession],
   );
 
   const beginTouchDrag = React.useCallback<
@@ -243,13 +242,13 @@ export function useHorizontalDismissDrag(options: Options) {
         x: touch.clientX,
         y: touch.clientY,
         timeStamp: Date.now(),
-        width: optionsRef.current.getWidth(),
+        width: 1,
         initialProgress: 1,
         target: event.target,
         boundary: event.currentTarget,
       });
     },
-    [canStartAt, clearSession, optionsRef, sessionRef, startSession],
+    [canStartAt, clearSession, sessionRef, startSession],
   );
 
   React.useLayoutEffect(() => {

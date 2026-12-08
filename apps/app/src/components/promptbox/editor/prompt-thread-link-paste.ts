@@ -38,12 +38,18 @@ interface PasteMetadata {
 
 export const promptThreadLinkPasteKey = new PluginKey("promptThreadLinkPaste");
 
+const pendingByEditor = new WeakMap<Editor, Set<PendingPaste>>();
+
 function pasteMetadata(transaction: Transaction): PasteMetadata {
   return transaction.getMeta(promptThreadLinkPasteKey) ?? {};
 }
 
 export function cancelPromptThreadLinkPaste(editor: Editor): void {
   if (editor.isDestroyed) return;
+  const pending = pendingByEditor.get(editor);
+
+  if (pending === undefined || pending.size === 0) return;
+
   editor.view.dispatch(
     editor.state.tr.setMeta(promptThreadLinkPasteKey, { cancel: true }),
   );
@@ -297,7 +303,11 @@ export function createPromptThreadLinkPasteExtension(
   return Extension.create({
     name: "promptThreadLinkPaste",
     priority: 50,
+    onCreate({ editor }) {
+      pendingByEditor.set(editor, pending);
+    },
     onTransaction({ editor, transaction, appendedTransactions }) {
+      pendingByEditor.set(editor, pending);
       const added: PendingPaste[] = [];
 
       for (const current of [transaction, ...appendedTransactions]) {

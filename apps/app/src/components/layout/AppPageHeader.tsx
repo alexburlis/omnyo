@@ -155,7 +155,7 @@ export function AppPageHeader({
           windowTopLeftReserveClassName,
           isCompactViewport &&
             ownsWindowTopLeft &&
-            "[html:has([data-native-tab-leading=pair])_&]:pl-[88px]",
+            "[html[data-native-tab-leading=pair]_&]:pl-[88px]",
         )}
       >
         {center ? (

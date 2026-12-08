@@ -189,7 +189,7 @@ export function ThreadDetailHeader({
       measuredPaneWidth < NARROW_SPLIT_HEADER_MAX_WIDTH);
 
   useLayoutEffect(() => {
-    if (!isSplitPaneHeader) {
+    if (!isSplitPaneHeader || isCompactViewport) {
       return;
     }
 
@@ -212,7 +212,7 @@ export function ThreadDetailHeader({
     return () => {
       observer.disconnect();
     };
-  }, [isSplitPaneHeader]);
+  }, [isCompactViewport, isSplitPaneHeader]);
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {

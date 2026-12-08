@@ -1053,7 +1053,7 @@ describe("mobile sidebar persistence", () => {
 
     fireEvent.click(screen.getByTestId("sidebar-mobile-backdrop"));
     act(() => {
-      vi.advanceTimersByTime(120);
+      vi.advanceTimersByTime(Math.floor(SIDEBAR_MOBILE_SPRING.durationMs / 2));
     });
 
     fireTouch(inset, "touchstart", createTouch(30, 160));
@@ -1138,7 +1138,8 @@ describe("mobile sidebar persistence", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     const openingPanel = getMobilePanel();
-    expect(openingPanel?.dataset.state).toBe("closed");
+    expect(openingPanel?.dataset.state).toBe("open");
+    expect(openingPanel?.hasAttribute("inert")).toBe(false);
     expect(getDrawerPanelTranslate()).toBe(DRAWER_OPEN_TRANSLATE);
     expect(inset.style.translate).toBe("");
     settleMobileToggle();
@@ -1146,6 +1147,7 @@ describe("mobile sidebar persistence", () => {
     const openPanel = getMobilePanel();
     expect(openPanel?.dataset.state).toBe("open");
     expect(openPanel?.hasAttribute("inert")).toBe(false);
+    expect(openPanel?.style.translate).toBe("");
 
     const panelParent = openPanel?.parentElement;
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");

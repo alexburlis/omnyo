@@ -177,18 +177,34 @@ function scheduleSubscribedThreadIdsFlush(): void {
   );
 }
 
-function retainThreadId(threadId: string): () => void {
+function incrementRetainedThreadCount(threadId: string): void {
   subscribedThreadCounts.set(
     threadId,
     (subscribedThreadCounts.get(threadId) ?? 0) + 1,
   );
+}
+
+function decrementRetainedThreadCount(threadId: string): void {
+  const count = subscribedThreadCounts.get(threadId) ?? 0;
+
+  if (count <= 1) subscribedThreadCounts.delete(threadId);
+  else subscribedThreadCounts.set(threadId, count - 1);
+}
+
+function retainThreadIdWithoutFlush(threadId: string): () => void {
+  incrementRetainedThreadCount(threadId);
+
+  return () => {
+    decrementRetainedThreadCount(threadId);
+  };
+}
+
+function retainThreadId(threadId: string): () => void {
+  incrementRetainedThreadCount(threadId);
   scheduleSubscribedThreadIdsFlush();
 
   return () => {
-    const count = subscribedThreadCounts.get(threadId) ?? 0;
-
-    if (count <= 1) subscribedThreadCounts.delete(threadId);
-    else subscribedThreadCounts.set(threadId, count - 1);
+    decrementRetainedThreadCount(threadId);
     scheduleSubscribedThreadIdsFlush();
   };
 }
@@ -235,14 +251,21 @@ function createGatedThreadActionSurface(
       visible = next;
 
       if (next) {
+        if (counts.size === 0) return;
+
         for (const threadId of counts.keys())
-          releases.set(threadId, retainThreadId(threadId));
+          releases.set(threadId, retainThreadIdWithoutFlush(threadId));
+
+        scheduleSubscribedThreadIdsFlush();
 
         return;
       }
 
+      if (releases.size === 0) return;
+
       for (const release of releases.values()) release();
       releases.clear();
+      scheduleSubscribedThreadIdsFlush();
     },
   };
 }

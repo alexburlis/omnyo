@@ -52,6 +52,7 @@ import { tagMenuItems } from "./components/tags.tsx";
 import { useListDiagnostics } from "./lib/list-diagnostics.ts";
 import { rowLine, rowSummary } from "./lib/feed.ts";
 import { chatTapOptions } from "./lib/chat-tap.ts";
+import { useThreadPrefetchHandlers } from "./lib/thread-prefetch.ts";
 import { chatCount } from "./lib/naming.ts";
 import {
   groupFoldKey,
@@ -321,6 +322,19 @@ const ChatRow = memo(function ChatRow({
   const title = thread.displayTitle;
   const selected = useChatSelected(thread.id);
 
+  const prefetchThread = useCallback(
+    (id: string) => {
+      void navigate.experimental_prefetchThreadOpen?.(id);
+    },
+    [navigate],
+  );
+
+  const prefetchHandlers = useThreadPrefetchHandlers({
+    threadId: thread.id,
+    disabled: isRenaming,
+    prefetch: prefetchThread,
+  });
+
   const childCount = familyChildCount(node);
   const shelved = section === "shelf";
   const unread = !shelved && showsUnread(node) && !active;
@@ -391,11 +405,21 @@ const ChatRow = memo(function ChatRow({
           aria-description={label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
+            prefetchHandlers.onPointerEnter(event);
+
             if (isRenaming) return;
 
             if (event.pointerType === "mouse") onHint(event.currentTarget, title, summary);
           }}
-          onPointerLeave={onHintEnd}
+          onPointerLeave={() => {
+            prefetchHandlers.onPointerLeave();
+            onHintEnd();
+          }}
+          onPointerDown={(event) => {
+            prefetchHandlers.onPointerDown(event);
+            splitProps.onPointerDown?.(event);
+          }}
+          onFocus={prefetchHandlers.onFocus}
           onClick={(event) => {
             if (isRenaming) {
               event.preventDefault();

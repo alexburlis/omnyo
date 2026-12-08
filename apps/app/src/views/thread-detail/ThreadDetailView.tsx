@@ -4,6 +4,10 @@ import { blocksTurn } from "@/components/thread/pending-interactions/interaction
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  environmentPullRequestQueryKey,
+  threadListQueryKey,
+} from "@/hooks/queries/query-keys";
+import {
   hasPersistedThreadTimelineDisplay,
   hasThreadOpenDisplay,
 } from "@/hooks/cache-owners/thread-open-cache-owner";
@@ -18,6 +22,7 @@ import {
   useKeptThreadViews,
   useStableThreadViewOrder,
 } from "@/lib/kept-thread-views";
+import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
   ThreadInitialLoad,
   useThreadInitialLoadPending,
@@ -487,21 +492,47 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let pendingThreadId: string | null = null;
     let preparedThreadId: string | null = null;
+    let touchOrigin: { threadId: string; x: number; y: number } | null = null;
+
+    const prepareThreadView = (threadId: string) => {
+      timer = null;
+
+      const view = resolveThreadViewIntent(queryClient, threadId);
+
+      if (view !== null) {
+        preparedThreadId = threadId;
+        keepThreadView(view);
+      }
+    };
 
     const handleIntent = (event: PointerEvent | FocusEvent) => {
-      if (
-        ("pointerType" in event &&
-          (event.pointerType === "touch" ||
-            (event.type === "pointerdown" &&
-              (!event.isPrimary || event.button !== 0)))) ||
-        !(event.target instanceof Element)
-      )
-        return;
+      if (!(event.target instanceof Element)) return;
 
       const threadId =
         event.target
           .closest<HTMLElement>("[data-sidebar-thread-id]")
           ?.getAttribute("data-sidebar-thread-id") ?? null;
+
+      if ("pointerType" in event && event.pointerType === "touch") {
+        if (
+          event.type === "pointerdown" &&
+          event.isPrimary &&
+          threadId !== null &&
+          threadId !== currentThreadId
+        ) {
+          touchOrigin = { threadId, x: event.clientX, y: event.clientY };
+        }
+
+        return;
+      }
+
+      if (
+        "pointerType" in event &&
+        event.type === "pointerdown" &&
+        (!event.isPrimary || event.button !== 0)
+      ) {
+        return;
+      }
 
       const immediate = event.type !== "pointerover";
 
@@ -517,19 +548,58 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
 
       if (threadId === null || threadId === currentThreadId) return;
 
-      const prepare = () => {
-        timer = null;
+      if (immediate) prepareThreadView(threadId);
+      else
+        timer = setTimeout(
+          () => prepareThreadView(threadId),
+          THREAD_VIEW_INTENT_DELAY_MS,
+        );
+    };
 
-        const view = resolveThreadViewIntent(queryClient, threadId);
+    const handlePointerMove = (event: PointerEvent) => {
+      if (
+        touchOrigin !== null &&
+        Math.hypot(
+          event.clientX - touchOrigin.x,
+          event.clientY - touchOrigin.y,
+        ) > 8
+      ) {
+        touchOrigin = null;
+      }
+    };
 
-        if (view !== null) {
-          preparedThreadId = threadId;
-          keepThreadView(view);
-        }
-      };
+    const handlePointerCancel = () => {
+      touchOrigin = null;
+    };
 
-      if (immediate) prepare();
-      else timer = setTimeout(prepare, THREAD_VIEW_INTENT_DELAY_MS);
+    const handlePointerUp = (event: PointerEvent) => {
+      const origin = touchOrigin;
+      touchOrigin = null;
+
+      if (
+        event.pointerType !== "touch" ||
+        origin === null ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) {
+        return;
+      }
+
+      const threadId =
+        event.target
+          .closest<HTMLElement>("[data-sidebar-thread-id]")
+          ?.getAttribute("data-sidebar-thread-id") ?? origin.threadId;
+
+      if (
+        threadId &&
+        threadId !== currentThreadId &&
+        preparedThreadId !== threadId
+      ) {
+        prepareThreadView(threadId);
+      }
     };
 
     document.addEventListener("pointerover", handleIntent, {
@@ -540,11 +610,23 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
     document.addEventListener("pointerdown", handleIntent, {
       passive: true,
     });
+    document.addEventListener("pointermove", handlePointerMove, {
+      passive: true,
+    });
+    document.addEventListener("pointerup", handlePointerUp, {
+      passive: true,
+    });
+    document.addEventListener("pointercancel", handlePointerCancel, {
+      passive: true,
+    });
 
     return () => {
       document.removeEventListener("pointerover", handleIntent);
       document.removeEventListener("focusin", handleIntent);
       document.removeEventListener("pointerdown", handleIntent);
+      document.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("pointerup", handlePointerUp);
+      document.removeEventListener("pointercancel", handlePointerCancel);
 
       if (timer !== null) clearTimeout(timer);
     };
@@ -582,17 +664,44 @@ function KeptThreadDetailViews({
   useEffect(() => () => releaseThreadViewScope(paneId), [paneId]);
 
   return views.map((view) => (
-    <Activity
-      key={view.threadId}
-      mode={view.threadId === threadId ? "visible" : "hidden"}
-    >
-      <KeptThreadDetailView
-        projectId={view.projectId}
-        threadId={view.threadId}
-        timelineEnabled={timelineEnabled}
-      />
-    </Activity>
+    <KeptThreadLifecycleScope key={view.threadId}>
+      <Activity mode={view.threadId === threadId ? "visible" : "hidden"}>
+        <KeptThreadDetailView
+          projectId={view.projectId}
+          threadId={view.threadId}
+          timelineEnabled={timelineEnabled}
+        />
+      </Activity>
+    </KeptThreadLifecycleScope>
   ));
+}
+
+function useDeferredThreadSupportReady(
+  resetKey: string,
+  immediatelyReady: boolean,
+  delayMs: number,
+): boolean {
+  const [readyKey, setReadyKey] = useState<string | null>(() =>
+    immediatelyReady ? resetKey : null,
+  );
+
+  useEffect(() => {
+    if (immediatelyReady) {
+      setReadyKey(resetKey);
+
+      return;
+    }
+
+    if (readyKey === resetKey) return;
+
+    const timer = setTimeout(() => {
+      setReadyKey(resetKey);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [delayMs, immediatelyReady, readyKey, resetKey]);
+
+  return immediatelyReady || readyKey === resetKey;
 }
 
 function RoutedThreadDetailView() {
@@ -704,6 +813,7 @@ function ThreadDetailViewInternal(
     isBoundedPane,
   } = usePaneContext();
 
+  const queryClient = useQueryClient();
   const navigate = useImmediateRouteNavigate();
   useFixedPanelTabsStorageMaintenance();
   const systemConfigQuery = useSystemConfig();
@@ -726,7 +836,7 @@ function ThreadDetailViewInternal(
       threadDetailBootstrapQuery,
     )
       ? false
-      : "always",
+      : true,
   });
 
   const confirmedThreadNotFound =
@@ -736,7 +846,6 @@ function ThreadDetailViewInternal(
 
   const environmentQuery = useEnvironment(thread?.environmentId, {
     enabled: Boolean(thread?.environmentId),
-    staleTime: 5_000,
   });
 
   const environment = environmentQuery.data;
@@ -913,10 +1022,17 @@ function ThreadDetailViewInternal(
       threadId,
     });
 
+  const threadStorageReady = useDeferredThreadSupportReady(
+    threadId,
+    isSecondaryPanelOpen,
+    500,
+  );
+
   const threadStorageLocationQuery = useThreadStorageLocation(threadId, {
     enabled:
       Boolean(thread?.environmentId) &&
-      (!renderSecondaryPanelAsDrawer || isSecondaryPanelOpen),
+      (isSecondaryPanelOpen ||
+        (!renderSecondaryPanelAsDrawer && threadStorageReady)),
   });
 
   const threadStorageRootPath =
@@ -1019,15 +1135,31 @@ function ThreadDetailViewInternal(
     parentThreadId: thread?.id,
   });
 
+  const handoffFilter = thread
+    ? {
+        archived: false as const,
+        originKind: "handoff" as const,
+        projectId: thread.projectId,
+        sourceThreadId: thread.id,
+      }
+    : null;
+
+  const hasCachedHandoffThreads =
+    handoffFilter !== null &&
+    queryClient.getQueryData(threadListQueryKey(handoffFilter)) !== undefined;
+
+  const handoffThreadsReady = useDeferredThreadSupportReady(
+    threadId,
+    hasCachedHandoffThreads,
+    250,
+  );
+
   const handoffThreadsQuery = useThreads(
-    {
+    handoffFilter ?? {
       archived: false,
       originKind: "handoff",
-      ...(thread
-        ? { projectId: thread.projectId, sourceThreadId: thread.id }
-        : {}),
     },
-    { enabled: threadQueryState.status === "ready" },
+    { enabled: threadQueryState.status === "ready" && handoffThreadsReady },
   );
 
   const parentThreads = useMemo(
@@ -1955,8 +2087,22 @@ function ThreadDetailViewInternal(
       ? workStatusResponse.failure
       : undefined;
 
+  const pullRequestEnvironmentId = thread?.environmentId;
+
+  const hasCachedPullRequest =
+    Boolean(pullRequestEnvironmentId) &&
+    queryClient.getQueryData(
+      environmentPullRequestQueryKey(pullRequestEnvironmentId),
+    ) !== undefined;
+
+  const pullRequestReady = useDeferredThreadSupportReady(
+    `${threadId}:${pullRequestEnvironmentId ?? ""}`,
+    hasCachedPullRequest,
+    300,
+  );
+
   const pullRequestQuery = useEnvironmentPullRequest(thread?.environmentId, {
-    enabled: canUseGitUi && environment !== undefined,
+    enabled: canUseGitUi && environment !== undefined && pullRequestReady,
   });
 
   const pullRequest = getEnvironmentPullRequestFromResponse(
@@ -2700,9 +2846,7 @@ function ThreadDetailViewInternal(
     true,
   );
 
-  useThreadInitialLoadPending(
-    pendingInteractionsQuery.isLoading || environmentQuery.isLoading,
-  );
+  useThreadInitialLoadPending(pendingInteractionsQuery.isLoading);
 
   const timelineNotFound =
     timelineError instanceof OmnyoHttpError && timelineError.status === 404;

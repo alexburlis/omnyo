@@ -51,6 +51,10 @@ import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries"
 import { createRecordingToast } from "@/lib/notifications/plugin-toast-recording";
 import { appQueryClient } from "./app-query-client";
 import {
+  isForegroundThreadOpenBusy,
+  whenForegroundThreadIdle,
+} from "./foreground-thread-priority";
+import {
   beginPluginFrontendDiscoveryPass,
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
@@ -1265,6 +1269,21 @@ async function reconcileOneCandidate(
     return;
   }
 
+  const isPriority =
+    pluginId === deps.routePluginId() ||
+    pluginId === "chat-topics" ||
+    pluginId === BUNDLED_THREAD_LIST_PLUGIN_ID ||
+    (deps.threadBootstrapPluginIds?.() ?? []).includes(pluginId) ||
+    candidate.bundle.startupHints?.includes("sidebar-items") === true;
+
+  if (!isPriority && isForegroundThreadOpenBusy()) {
+    await whenForegroundThreadIdle();
+
+    if (state.tornDown || isCandidateUpToDate(candidate, state)) {
+      return;
+    }
+  }
+
   deps.resetCrashedSlots(pluginId);
   const previous = state.records.get(pluginId);
   const previousAttempt = state.failedImportAttempts.get(pluginId);
@@ -1318,6 +1337,14 @@ async function reconcileOneCandidate(
       warn: deps.warn,
     },
   );
+
+  if (!isPriority && isForegroundThreadOpenBusy()) {
+    await whenForegroundThreadIdle();
+
+    if (state.tornDown) {
+      return;
+    }
+  }
 
   if (record.status === "failed") {
     state.failedImportAttempts.set(pluginId, {

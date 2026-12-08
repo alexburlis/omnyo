@@ -260,6 +260,69 @@ export function formatShortMessageTime(timestamp: number, now: Date): string {
   return `${day} - ${time}`;
 }
 
+const TIMESTAMP_WIDTH_CACHE_LIMIT = 256;
+
+const measuredTimestampWidthCache = new Map<string, number>();
+
+interface PendingTimestampMeasure {
+  label: string;
+  onMeasure: (width: number) => void;
+  onMeasured: () => void;
+}
+
+const pendingTimestampMeasures = new Map<
+  HTMLTimeElement,
+  PendingTimestampMeasure
+>();
+
+let timestampMeasureFrameId: number | null = null;
+
+function flushPendingTimestampMeasures(): void {
+  timestampMeasureFrameId = null;
+  const entries = [...pendingTimestampMeasures.entries()];
+  pendingTimestampMeasures.clear();
+
+  const measured: Array<{ entry: PendingTimestampMeasure; width: number }> = [];
+
+  for (const [node, entry] of entries) {
+    if (!node.isConnected) continue;
+    const width = Math.ceil(node.getBoundingClientRect().width);
+    measured.push({ entry, width });
+  }
+
+  for (const { entry, width } of measured) {
+    if (width > 0) {
+      if (measuredTimestampWidthCache.size >= TIMESTAMP_WIDTH_CACHE_LIMIT) {
+        const oldest = measuredTimestampWidthCache.keys().next().value;
+
+        if (oldest !== undefined) measuredTimestampWidthCache.delete(oldest);
+      }
+
+      measuredTimestampWidthCache.set(entry.label, width);
+      entry.onMeasured();
+    }
+
+    entry.onMeasure(width);
+  }
+}
+
+function scheduleTimestampMeasure(
+  node: HTMLTimeElement,
+  entry: PendingTimestampMeasure,
+): () => void {
+  pendingTimestampMeasures.set(node, entry);
+
+  if (timestampMeasureFrameId === null) {
+    timestampMeasureFrameId = window.requestAnimationFrame(
+      flushPendingTimestampMeasures,
+    );
+  }
+
+  return () => {
+    pendingTimestampMeasures.delete(node);
+  };
+}
+
 export function MessageTimestamp({
   timestamp,
   alignment = "start",
@@ -273,9 +336,43 @@ export function MessageTimestamp({
   const date = new Date(timestamp);
   const label = formatShortMessageTime(timestamp, new Date(now));
   const timeRef = useRef<HTMLTimeElement>(null);
+  const measuredLabelRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    onMeasure?.(Math.ceil(timeRef.current?.getBoundingClientRect().width ?? 0));
+    if (onMeasure === undefined || measuredLabelRef.current === label) return;
+
+    const cachedWidth = measuredTimestampWidthCache.get(label);
+
+    if (cachedWidth !== undefined) {
+      measuredLabelRef.current = label;
+      onMeasure(cachedWidth);
+
+      return;
+    }
+
+    const node = timeRef.current;
+
+    if (node === null) return;
+
+    if (
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      const width = Math.ceil(node.getBoundingClientRect().width);
+
+      if (width > 0) measuredLabelRef.current = label;
+      onMeasure(width);
+
+      return;
+    }
+
+    return scheduleTimestampMeasure(node, {
+      label,
+      onMeasure,
+      onMeasured: () => {
+        measuredLabelRef.current = label;
+      },
+    });
   }, [label, onMeasure]);
 
   const exactTime = date.toLocaleString(undefined, {

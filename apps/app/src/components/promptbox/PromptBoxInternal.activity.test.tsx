@@ -8,6 +8,7 @@ import type { Editor, TiptapEditorHTMLElement } from "@tiptap/core";
 import { orderPromptMentionSuggestions } from "@/hooks/promptMentionCandidates";
 import type { PromptTextMention } from "@omnyo/domain";
 import { PromptBoxInternal, type TypeaheadConfig } from "./PromptBoxInternal";
+import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 
 const nativeHost = vi.hoisted(() => ({ localHostId: "host-local" }));
 
@@ -68,6 +69,28 @@ function KeptChat({ visible }: { visible: boolean }) {
   );
 }
 
+function ScopedKeptChat({
+  mounted,
+  visible,
+}: {
+  mounted: boolean;
+  visible: boolean;
+}) {
+  return (
+    <MemoryRouter>
+      <TooltipProvider>
+        {mounted ? (
+          <KeptThreadLifecycleScope>
+            <Activity mode={visible ? "visible" : "hidden"}>
+              <StoredPromptBox />
+            </Activity>
+          </KeptThreadLifecycleScope>
+        ) : null}
+      </TooltipProvider>
+    </MemoryRouter>
+  );
+}
+
 function currentEditor(): Editor {
   const element = document.querySelector(".ProseMirror");
 
@@ -118,5 +141,31 @@ describe("PromptBoxInternal inside a kept chat view", () => {
       currentEditor().chain().focus("end").insertContent(" and more").run();
     });
     expect(stored.text).toBe("unsent words and more");
+  });
+
+  it("reuses the exact same editor instance across Activity toggles and destroys on scope unmount", async () => {
+    const view = render(<ScopedKeptChat mounted visible />);
+    await settle();
+
+    const initialEditor = currentEditor();
+    act(() => {
+      initialEditor.commands.insertContent("kept draft");
+    });
+    expect(stored.text).toBe("kept draft");
+
+    for (let round = 0; round < 3; round += 1) {
+      view.rerender(<ScopedKeptChat mounted visible={false} />);
+      await settle();
+      view.rerender(<ScopedKeptChat mounted visible />);
+      await settle();
+
+      expect(currentEditor()).toBe(initialEditor);
+      expect(initialEditor.isDestroyed).toBe(false);
+      expect(initialEditor.getText()).toBe("kept draft");
+    }
+
+    view.rerender(<ScopedKeptChat mounted={false} visible={false} />);
+    await settle();
+    expect(initialEditor.isDestroyed).toBe(true);
   });
 });

@@ -73,6 +73,7 @@ import {
 import type { ModelPickerMatrixFavoritesNotice } from "./ModelPickerMatrix";
 import { ModelReasoningMenu } from "./ModelReasoningMenuSplit";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
+import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
 import {
   MODEL_SPEED_BUTTON_CLASS_NAME,
   ModelSpeedControl,
@@ -342,13 +343,15 @@ function scheduleModelReasoningMenuPreload(): void {
   if (modelMenuPreloadScheduled || ModelReasoningMenu.isLoaded()) return;
   modelMenuPreloadScheduled = true;
 
-  void whenCriticalLoadsSettled().then(() => {
-    modelMenuPreloadScheduled = false;
+  void whenCriticalLoadsSettled()
+    .then(() => whenForegroundThreadIdle())
+    .then(() => {
+      modelMenuPreloadScheduled = false;
 
-    if (!ModelReasoningMenu.isLoaded()) {
-      void ModelReasoningMenu.preload();
-    }
-  });
+      if (!ModelReasoningMenu.isLoaded()) {
+        void ModelReasoningMenu.preload();
+      }
+    });
 }
 
 export function ModelReasoningPicker({

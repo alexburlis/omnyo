@@ -325,7 +325,7 @@ export function useThreadInboxReasonData(
     queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     enabled: snapshot !== null,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: (previous, query) =>
       query?.queryKey[2] === threadId ? previous : undefined,
@@ -370,7 +370,7 @@ export function useThreadInboxReasonData(
     queryFn: ({ signal }) =>
       sdk.experimental_inbox.waits({ threadId: primaryWaitThreadId, signal }),
     enabled: primaryWaitThreadId !== threadId,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
 

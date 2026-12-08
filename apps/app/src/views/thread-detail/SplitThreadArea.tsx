@@ -1264,10 +1264,12 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [onMovePaneToSide, paneId],
   );
 
+  const contentRef = useLatestRef(content);
+
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, content, thread, options),
-    [content, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, contentRef.current, thread, options),
+    [contentRef, onNavigateInPane, paneId],
   );
 
   const beginPaneDrag = useMemo(
@@ -1414,10 +1416,12 @@ function StandalonePaneContent({
     [canRequestClose, onRequestCloseRef],
   );
 
+  const contentRef = useLatestRef(content);
+
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, content, thread, options),
-    [content, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, contentRef.current, thread, options),
+    [contentRef, onNavigateInPane, paneId],
   );
 
   if (content.kind === "thread" || content.kind === "new-thread") {
