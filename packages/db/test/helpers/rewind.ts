@@ -211,7 +211,12 @@ export function dropNativeThreadImportsTable(db: DbConnection): void {
   dropTables(db, ["native_thread_imports"]);
 }
 
+export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
+  dropColumnIfPresent(db, "thread_failures", "error_code");
+}
+
 export function dropPluginThreadWorkspaceReleases(db: DbConnection): void {
+  dropThreadFailureErrorCodeColumn(db);
   db.$client.exec(`
     DROP TRIGGER IF EXISTS plugin_workspace_release_thread_use;
     DROP TRIGGER IF EXISTS plugin_workspace_release_queue_insert;

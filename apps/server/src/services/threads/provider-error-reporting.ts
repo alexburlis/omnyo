@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq, gte, and } from "drizzle-orm";
+import { normalizeErrorCodeToken } from "@omnyo/domain";
 import {
   getThread,
   getAppSettings,
@@ -10,7 +11,12 @@ import {
   captureProcessError,
   type ErrorDiagnosticContext,
 } from "@omnyo/process-utils/error-reporting";
-import { readAllowedCommandErrorCode } from "@omnyo/process-utils/error-reporting-privacy";
+import {
+  readAllowedCommandErrorCode,
+  readAllowedFailureCode,
+  readAllowedProviderCategory,
+  readAllowedProviderId,
+} from "@omnyo/process-utils/error-reporting-privacy";
 import { listOpenFailures } from "../inbox/store.js";
 import {
   buildTurnFailedEvent,
@@ -45,6 +51,95 @@ const expectedCategories = new Set([
   "budget-exceeded",
   "active-turn-not-steerable",
 ]);
+
+const HOST_INTERRUPTION_CODES = new Set([
+  "host_daemon_restarted",
+  "host_connection_lost",
+  "host_shutdown",
+  "host_disconnected",
+]);
+
+function mapDomainProviderCategory(
+  category: string | undefined,
+): ReturnType<typeof readAllowedProviderCategory> {
+  switch (category) {
+    case "unauthorized":
+      return "auth";
+    case "billing":
+      return "billing";
+    case "rate-limit":
+      return "rate_limit";
+    case "budget-exceeded":
+      return "quota";
+    case "overloaded":
+      return "overloaded";
+    case "context-window-exceeded":
+      return "context_length";
+    case "connection-failed":
+    case "stream-disconnected":
+      return "network";
+    case "internal":
+      return "server";
+    case "bad-request":
+    case "policy":
+    case "active-turn-not-steerable":
+      return "invalid_request";
+    default:
+      return "unknown";
+  }
+}
+
+function mapProviderFailureCode(
+  category: string | undefined,
+): NonNullable<ReturnType<typeof readAllowedFailureCode>> {
+  switch (category) {
+    case "unauthorized":
+      return "provider_auth_error";
+    case "billing":
+      return "provider_billing_error";
+    case "rate-limit":
+      return "provider_rate_limit";
+    case "budget-exceeded":
+      return "provider_quota_exceeded";
+    case "overloaded":
+      return "provider_overloaded";
+    case "context-window-exceeded":
+      return "provider_context_length";
+    case "connection-failed":
+    case "stream-disconnected":
+      return "provider_network_error";
+    case "internal":
+      return "provider_server_error";
+    case "bad-request":
+    case "policy":
+    case "active-turn-not-steerable":
+      return "provider_invalid_request";
+    default:
+      return "provider_error";
+  }
+}
+
+function mapStartupFailureCode(
+  commandCode: string,
+): NonNullable<ReturnType<typeof readAllowedFailureCode>> {
+  switch (commandCode) {
+    case "missing_executable":
+      return "provider_cli_missing";
+    case "provider_cli_unsupported_version":
+      return "provider_cli_unsupported_version";
+    case "provider_turn_start_deadline":
+      return "provider_turn_start_deadline";
+    case "provider_turn_start_failed":
+      return "provider_turn_start_failed";
+    case "thread_provisioning_failed":
+      return "thread_provisioning_failed";
+    case "command_failed":
+    case "thread_command_failed":
+      return "thread_command_failed";
+    default:
+      return readAllowedFailureCode(commandCode) ?? "other";
+  }
+}
 
 function failureClass(
   category: string | undefined,
@@ -172,11 +267,26 @@ export function captureActionableProviderFailures(
       systemError?.errorInfo?.providerCode,
     );
 
+    const normalizedProviderCode = normalizeErrorCodeToken(
+      errorInfo?.providerCode,
+    );
+
+    const interruptionCode =
+      readAllowedFailureCode(failure.errorCode) ??
+      readAllowedFailureCode(commandCode) ??
+      readAllowedFailureCode(normalizedProviderCode?.replaceAll("-", "_"));
+
+    const isHostInterruption =
+      interruptionCode !== undefined &&
+      HOST_INTERRUPTION_CODES.has(interruptionCode) &&
+      expectedFailure !== true;
+
     if (
-      expectedFailure === true ||
-      expectedCodes.has(commandCode ?? "") ||
-      (errorInfo === null &&
-        (commandCode === undefined || expectedFailure !== false))
+      !isHostInterruption &&
+      (expectedFailure === true ||
+        expectedCodes.has(commandCode ?? "") ||
+        (errorInfo === null &&
+          (commandCode === undefined || expectedFailure !== false)))
     )
       continue;
 
@@ -187,11 +297,47 @@ export function captureActionableProviderFailures(
 
     const operationId = `${eventId.slice(0, 8)}-${eventId.slice(8, 12)}-${eventId.slice(12, 16)}-${eventId.slice(16, 20)}-${eventId.slice(20)}`;
     const status = errorInfo?.httpStatusCode;
+    const safeProviderId = readAllowedProviderId(thread.providerId) ?? "other";
+
+    if (isHostInterruption) {
+      const error = new Error(
+        `Thread interrupted: ${interruptionCode} (${operationId})`,
+      );
+
+      error.stack = undefined;
+      captureProcessError(error, {
+        level: "error",
+        stage: "request",
+        eventId,
+        diagnostic: {
+          operation: "thread-interrupted",
+          stage: "execute",
+          failureClass: "connection",
+          outcome: "terminal",
+          retryable: false,
+          dependency: "host-daemon",
+          operationId,
+          attempt: failed.attemptNumber,
+          providerId: safeProviderId,
+          failureCode: interruptionCode,
+        },
+      });
+      continue;
+    }
+
+    const mappedProviderCategory = mapDomainProviderCategory(category);
+
+    const resolvedFailureCode =
+      modelConfirmationClass !== undefined
+        ? undefined
+        : commandCode === undefined
+          ? mapProviderFailureCode(category)
+          : mapStartupFailureCode(commandCode);
 
     const error = new Error(
       modelConfirmationClass === undefined
-        ? "Provider operation failed"
-        : `Claude model confirmation failed: ${modelConfirmationClass}`,
+        ? `Provider operation failed: ${resolvedFailureCode ?? "unknown"} (${operationId})`
+        : `Claude model confirmation failed: ${modelConfirmationClass} (${operationId})`,
     );
 
     error.stack = undefined;
@@ -218,6 +364,13 @@ export function captureActionableProviderFailures(
             : "host-daemon",
         operationId,
         attempt: failed.attemptNumber,
+        providerId: safeProviderId,
+        ...(commandCode === undefined && modelConfirmationClass === undefined
+          ? { providerCategory: mappedProviderCategory }
+          : {}),
+        ...(resolvedFailureCode === undefined
+          ? {}
+          : { failureCode: resolvedFailureCode }),
         ...(commandCode !== undefined && modelConfirmationClass === undefined
           ? {
               commandErrorCode:

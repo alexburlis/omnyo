@@ -17,6 +17,7 @@ import {
   writeSafeProcessDiagnosticReport,
 } from "@omnyo/process-utils";
 import {
+  buildStartupDiagnostic,
   captureProcessError,
   exitAfterFlushingProcessErrorReports,
   initProcessErrorReporting,
@@ -58,7 +59,11 @@ function reportStartupFailure(args: ReportStartupFailureArgs): void {
     });
   } catch {}
 
-  captureProcessError(args.error, { level: "fatal", stage: "startup" });
+  captureProcessError(args.error, {
+    level: "fatal",
+    stage: "startup",
+    diagnostic: buildStartupDiagnostic(args.error),
+  });
 
   const message =
     args.error instanceof Error

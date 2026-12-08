@@ -1944,6 +1944,8 @@ export interface ExperimentalNeedsYouItem {
   kind: ExperimentalNeedsYouKind;
   title: string;
   description?: string;
+  /** Optional machine-readable error code for failed items. */
+  code?: string;
   /** Null or omitted for items that span projects. */
   projectId?: string | null;
   since?: number;

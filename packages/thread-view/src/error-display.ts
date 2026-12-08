@@ -1,9 +1,15 @@
-import type { ProviderErrorCategory } from "@omnyo/domain";
+import {
+  describeProviderErrorCategory,
+  normalizeErrorCodeToken,
+  resolveProviderFailureCode,
+  type ProviderErrorCategory,
+} from "@omnyo/domain";
 import type { EventProjectionErrorMessage } from "./event-projection-types.js";
 
 interface TimelineErrorDisplay {
   title: string;
   detail: string | null;
+  errorCode: string | null;
 }
 
 const providerErrorCategoryTitles = {
@@ -149,21 +155,32 @@ function reconnectDisplay(
   return { progress: first.trim(), cause: nonEmpty(rest.join("\n")) };
 }
 
+function resolveTimelineErrorCode(
+  message: EventProjectionErrorMessage,
+): string | null {
+  return (
+    normalizeErrorCodeToken(message.commandErrorCode) ??
+    resolveProviderFailureCode(message.providerErrorInfo) ??
+    normalizeErrorCodeToken(message.systemErrorCode)
+  );
+}
+
 export function buildTimelineErrorDisplay(
   message: EventProjectionErrorMessage,
 ): TimelineErrorDisplay {
+  const errorCode = resolveTimelineErrorCode(message);
   const reconnect = reconnectDisplay(message);
 
   if (reconnect) {
-    return { title: reconnect.progress, detail: reconnect.cause };
+    return { title: reconnect.progress, detail: reconnect.cause, errorCode };
   }
 
-  return resolveErrorTitleDetail(message);
+  return { ...resolveErrorTitleDetail(message), errorCode };
 }
 
 function resolveErrorTitleDetail(
   message: EventProjectionErrorMessage,
-): TimelineErrorDisplay {
+): Omit<TimelineErrorDisplay, "errorCode"> {
   if (
     message.rawType === "provider/error" &&
     message.providerErrorInfo &&
@@ -178,6 +195,19 @@ function resolveErrorTitleDetail(
   if (message.rawType === "provider/error") {
     const content =
       nonEmpty(message.detail) ?? nonEmpty(message.message) ?? "Provider error";
+
+    if (
+      content === "Provider error" &&
+      message.providerErrorInfo?.httpStatusCode != null
+    ) {
+      return {
+        title: describeProviderErrorCategory(
+          message.providerErrorInfo.category,
+          message.providerErrorInfo.httpStatusCode,
+        ),
+        detail: null,
+      };
+    }
 
     const { headline, simplifiedJson } = extractReadableErrorHeadline(content);
 

@@ -29,6 +29,7 @@ import {
 } from "@/lib/notifications/notification-store";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 import {
   beginContinueThreadTransaction,
@@ -93,7 +94,22 @@ const SourceObserver = memo(function SourceObserver({
 });
 
 function errorDescription(error: unknown): string | undefined {
-  return error instanceof Error ? error.message : undefined;
+  if (error === undefined || error === null) return undefined;
+
+  return error instanceof Error ||
+    (typeof error === "object" && "message" in error)
+    ? formatErrorForDisplay(error)
+    : undefined;
+}
+
+function normalizeFailureCompareText(text: string): string {
+  return text
+    .trim()
+    .replace(/^failed:\s*/iu, "")
+    .replace(/\s*\[[A-Za-z0-9_.:-]{2,64}\]$/u, "")
+    .replace(/[.!…]+$/u, "")
+    .trim()
+    .toLowerCase();
 }
 
 function toInboxRow(
@@ -129,7 +145,9 @@ function toInboxRow(
     refresh();
 
     if (moveId === null)
-      throw new Error("The inbox item changed. Refresh and try again.");
+      throw new Error(
+        "The inbox item changed. Refresh and try again [inbox_updated].",
+      );
 
     return async () => {
       await sdk.experimental_inbox.undo({ moveId });
@@ -212,20 +230,40 @@ function toInboxRow(
     });
   }
 
-  const description = entry.card?.failure?.reason ?? entry.reason.text;
+  const failure = entry.card?.failure;
+  const description = failure?.reason ?? entry.reason.text;
+  const code = failure?.errorCode ?? undefined;
 
   const rawDetails = causes.map((cause) => cause.summary).filter(Boolean);
 
-  const details = [
-    ...new Set(
-      description
-        ? rawDetails.filter(
-            (detail) =>
-              !/^turn finished(?:\s*[×x]\s*\d+)?[.!…]*$/iu.test(detail),
-          )
-        : rawDetails,
-    ),
-  ];
+  const descriptionKey = description
+    ? normalizeFailureCompareText(description)
+    : null;
+
+  const seenDetails = new Set<string>();
+  const details: string[] = [];
+
+  for (const detail of rawDetails) {
+    if (
+      description &&
+      /^turn finished(?:\s*[×x]\s*\d+)?[.!…]*$/iu.test(detail)
+    ) {
+      continue;
+    }
+
+    const detailKey = normalizeFailureCompareText(detail);
+
+    if (descriptionKey && detailKey === descriptionKey) {
+      continue;
+    }
+
+    if (seenDetails.has(detailKey)) {
+      continue;
+    }
+
+    seenDetails.add(detailKey);
+    details.push(detail);
+  }
 
   return {
     id: entry.threadId,
@@ -234,6 +272,7 @@ function toInboxRow(
     kind: entry.state === "failed" ? "failed" : "waiting",
     title: entry.title,
     description,
+    ...(code ? { code } : {}),
     details,
     projectId: entry.projectId,
     since: Math.max(entry.card?.since ?? 0, entry.sortAt),

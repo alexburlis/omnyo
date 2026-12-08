@@ -284,6 +284,7 @@ interface SystemRowArgs extends RowBaseOverrideArgs {
   completedAt?: number | null;
   detail?: string | null;
   durationMs?: number | null;
+  errorCode?: string | null;
   id?: string;
   parentChange?: TimelineParentChange;
   operationKind?: TimelineSystemOperationKind;
@@ -1186,6 +1187,7 @@ export function systemRow({
   createdAt,
   detail = "Running setup\nProvisioned thread (2s)",
   durationMs,
+  errorCode,
   id = DEFAULT_SYSTEM_ID,
   parentChange,
   operationKind,
@@ -1220,6 +1222,7 @@ export function systemRow({
     return {
       ...base,
       systemKind,
+      ...(errorCode !== undefined ? { errorCode } : {}),
     };
   }
 

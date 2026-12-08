@@ -511,6 +511,75 @@ describe("omnyo inbox command output", () => {
     ]);
   });
 
+  it("prints failure errorCode and deduplicates duplicate Failed causes", async () => {
+    const codedProblem = entry({
+      state: "failed",
+      reason: {
+        kind: "failure",
+        text: "Failed: Upstream timed out [provider_timeout]",
+        threadId: "thr_coded",
+      },
+      threadId: "thr_coded",
+      title: "Coded failure",
+      latch: "latch-coded",
+      card: card({
+        kind: "problem",
+        primary: {
+          kind: "resume",
+          targetThreadId: "thr_coded",
+          targetTitle: null,
+        },
+        actions: ["archive", "reply"],
+        causes: [
+          cause("c1", "Failed: Upstream timed out"),
+          cause("c2", "Failed: Upstream timed out [provider_timeout]"),
+          cause("c3", "Retry limit reached"),
+        ],
+        failure: {
+          threadId: "thr_coded",
+          reason: "Upstream timed out",
+          errorCode: "provider_timeout",
+          queuedCount: 0,
+          scheduledCount: 0,
+        },
+      }),
+    });
+
+    const { lines } = await runCliCase({
+      args: ["inbox"],
+      register,
+      api: {
+        "v1.inbox.$get": snapshot({
+          inbox: [codedProblem],
+          waiting: [],
+          running: [],
+          shelf: [],
+          counts: {
+            needsYou: 1,
+            inbox: 1,
+            questions: 0,
+            running: 0,
+            waiting: 0,
+            onYou: [],
+            nextBackAt: null,
+          },
+        }),
+      },
+    });
+
+    expect(lines()).toEqual([
+      "Inbox 1",
+      "0 running · 0 waiting",
+      "",
+      "Inbox",
+      "  Failed · Coded failure (thr_coded)",
+      "    State: failed · Failed: Upstream timed out [provider_timeout]",
+      "    Retry limit reached",
+      "    Failed: Upstream timed out [provider_timeout]",
+      "    Primary: Resume",
+    ]);
+  });
+
   it("says All clear when nothing needs you", async () => {
     const { lines } = await runCliCase({
       args: ["inbox"],

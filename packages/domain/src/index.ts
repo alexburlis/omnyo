@@ -174,6 +174,8 @@ export * from "./thread-attention.js";
 
 export * from "./thread-indicator.js";
 
+export * from "./error-codes.js";
+
 export * from "./error-message.js";
 
 export * from "./thread-work.js";

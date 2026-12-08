@@ -1369,6 +1369,29 @@ function TimelineExpandableBodyContent({
         ) : null;
       }
 
+      if (row.systemKind === "error") {
+        if (!row.detail && !row.errorCode) return null;
+
+        return (
+          <div className="space-y-1.5">
+            {row.errorCode ? (
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>Error code</span>
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+                  {row.errorCode}
+                </code>
+              </div>
+            ) : null}
+            {row.detail ? (
+              <TimelineSystemDetailBlock
+                detail={row.detail}
+                streaming={row.status === "pending"}
+              />
+            ) : null}
+          </div>
+        );
+      }
+
       return row.detail ? (
         <TimelineSystemDetailBlock
           detail={row.detail}
@@ -2208,6 +2231,13 @@ function TimelineRowView({
             }
           />
           <TitleView title={titleState.title} onTitleAction={onTitleAction} />
+          {row.kind === "system" &&
+          row.systemKind === "error" &&
+          row.errorCode ? (
+            <code className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+              {row.errorCode}
+            </code>
+          ) : null}
         </span>
       </TimelineStaticRowHeader>
     );

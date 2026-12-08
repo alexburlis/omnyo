@@ -5,8 +5,11 @@ import {
 import type { SystemConfigResponse } from "@omnyo/server-contract";
 import {
   createErrorReportingBoundary,
+  readAllowedFailureCode,
+  type ErrorDiagnosticContext,
   type ErrorReportIdentity,
 } from "@omnyo/process-utils/error-reporting-privacy";
+import { OmnyoHttpError, OmnyoRequestTimeoutError } from "@omnyo/sdk/browser";
 import {
   scrubBrowserErrorEvent,
   SLOW_SHELF_MOVE_MESSAGE,
@@ -165,6 +168,181 @@ export function scrubWebErrorEvent(
   return scrubBrowserErrorEvent(event, identity);
 }
 
+const DOM_EXCEPTION_DIAGNOSTICS: Readonly<
+  Record<
+    string,
+    {
+      failureClass: ErrorDiagnosticContext["failureClass"];
+      failureCode: NonNullable<ReturnType<typeof readAllowedFailureCode>>;
+    }
+  >
+> = {
+  AbortError: { failureClass: "cancelled", failureCode: "dom_abort_error" },
+  QuotaExceededError: {
+    failureClass: "internal",
+    failureCode: "dom_quota_exceeded",
+  },
+  NotAllowedError: {
+    failureClass: "upstream-rejected",
+    failureCode: "dom_not_allowed",
+  },
+  SecurityError: {
+    failureClass: "upstream-rejected",
+    failureCode: "dom_security_error",
+  },
+  NetworkError: {
+    failureClass: "connection",
+    failureCode: "dom_network_error",
+  },
+  InvalidStateError: {
+    failureClass: "internal",
+    failureCode: "dom_invalid_state",
+  },
+};
+
+export function classifyWebRuntimeDiagnostic(
+  error: unknown,
+): ErrorDiagnosticContext | undefined {
+  if (error instanceof OmnyoHttpError) {
+    return {
+      operation: "web-runtime",
+      stage: "receive",
+      failureClass:
+        error.status >= 500
+          ? "upstream-unavailable"
+          : error.status === 429
+            ? "rate-limit"
+            : "upstream-rejected",
+      outcome: "terminal",
+      status: error.status,
+      failureCode: readAllowedFailureCode(error.code) ?? "web_http_error",
+    };
+  }
+
+  const errorName =
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    typeof error.name === "string"
+      ? error.name
+      : undefined;
+
+  if (
+    error instanceof OmnyoRequestTimeoutError ||
+    errorName === "TimeoutError"
+  ) {
+    return {
+      operation: "web-runtime",
+      stage: "receive",
+      failureClass: "timeout",
+      outcome: "terminal",
+      failureCode: "web_request_timeout",
+    };
+  }
+
+  if (errorName !== undefined && errorName in DOM_EXCEPTION_DIAGNOSTICS) {
+    const mapped = DOM_EXCEPTION_DIAGNOSTICS[errorName];
+
+    if (mapped !== undefined) {
+      return {
+        operation: "web-runtime",
+        stage: "execute",
+        failureClass: mapped.failureClass,
+        outcome: "terminal",
+        failureCode: mapped.failureCode,
+      };
+    }
+  }
+
+  if (!(error instanceof Error)) return undefined;
+
+  const message = error.message;
+
+  if (
+    /Cannot read propert|Cannot set propert|is undefined|is null|null is not an object|undefined is not an object/u.test(
+      message,
+    )
+  ) {
+    return {
+      operation: "web-runtime",
+      stage: "execute",
+      failureClass: "internal",
+      outcome: "terminal",
+      failureCode: "web_null_dereference",
+    };
+  }
+
+  if (/is not a function/u.test(message)) {
+    return {
+      operation: "web-runtime",
+      stage: "execute",
+      failureClass: "internal",
+      outcome: "terminal",
+      failureCode: "web_not_a_function",
+    };
+  }
+
+  if (
+    /^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource)$/u.test(
+      message,
+    )
+  ) {
+    return {
+      operation: "web-runtime",
+      stage: "receive",
+      failureClass: "connection",
+      outcome: "terminal",
+      failureCode: "web_fetch_failed",
+    };
+  }
+
+  if (error instanceof SyntaxError && /JSON|Unexpected token/u.test(message)) {
+    return {
+      operation: "web-runtime",
+      stage: "decode",
+      failureClass: "invalid-response",
+      outcome: "terminal",
+      failureCode: "web_json_parse_failed",
+    };
+  }
+
+  if (
+    /Loading chunk|Failed to fetch dynamically imported module|Importing a module script failed/u.test(
+      message,
+    )
+  ) {
+    return {
+      operation: "web-runtime",
+      stage: "connect",
+      failureClass: "connection",
+      outcome: "terminal",
+      failureCode: "web_chunk_load_failed",
+    };
+  }
+
+  if (/ResizeObserver loop/u.test(message)) {
+    return {
+      operation: "web-runtime",
+      stage: "execute",
+      failureClass: "internal",
+      outcome: "terminal",
+      failureCode: "web_resize_observer_loop",
+    };
+  }
+
+  if (/Minified React error #/u.test(message)) {
+    return {
+      operation: "web-runtime",
+      stage: "execute",
+      failureClass: "internal",
+      outcome: "terminal",
+      failureCode: "web_react_invariant",
+    };
+  }
+
+  return undefined;
+}
+
 export function createWebErrorReportingOptions(
   target: WebErrorReportingTarget,
   isActive: () => boolean,
@@ -173,12 +351,17 @@ export function createWebErrorReportingOptions(
   const boundary = createErrorReportingBoundary(
     () => ({ enabled: isActive(), generation: 0 }),
     (event, hint) => {
-      const diagnostic = readSplitFailureDiagnostic(hint?.originalException);
+      const diagnostic =
+        readSplitFailureDiagnostic(hint?.originalException) ??
+        classifyWebRuntimeDiagnostic(hint?.originalException);
 
       return scrubWebErrorEvent(
         diagnostic === undefined
           ? event
-          : { ...event, contexts: { ...event.contexts, diagnostic } },
+          : {
+              ...event,
+              contexts: { ...event.contexts, diagnostic: { ...diagnostic } },
+            },
         target,
       );
     },

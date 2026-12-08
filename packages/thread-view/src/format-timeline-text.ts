@@ -505,7 +505,10 @@ function formatRow(
 
       if (row.systemKind === "error") {
         return [
-          rowHeader("Error", context),
+          rowHeader(
+            row.errorCode ? `Error [${row.errorCode}]` : "Error",
+            context,
+          ),
           dim(indentBlock(row.title, "  "), context.color),
           row.detail ? dim(indentBlock(row.detail, "  "), context.color) : "",
         ]

@@ -185,7 +185,14 @@ const EVENT_MAX = 60;
 
 const ARRIVE_MS = 600;
 
-const FAILED_TEXT = "Couldn't do that. Try again.";
+function formatFailedOutcomeNotice(
+  outcome: Extract<InboxOutcome, { kind: "failed" }> | undefined,
+): string {
+  const code = outcome?.code?.trim() || "inbox_action_failed";
+  const base = outcome?.message?.trim() || "Couldn't complete that action. Try again.";
+
+  return base.includes(`[${code}]`) ? base : `${base} [${code}]`;
+}
 
 const CHANGED_TEXT = "This card just changed. Check it and try again.";
 
@@ -2032,7 +2039,11 @@ export function InboxFeed({
       if (outcome.kind === "updated") {
         setNotice(CHANGED_TEXT);
         setChanges((previous) => new Map(previous).set(threadId, Date.now()));
-      } else setNotice(outcome.kind === "refused" ? outcome.message : FAILED_TEXT);
+      } else {
+        setNotice(
+          outcome.kind === "refused" ? outcome.message : formatFailedOutcomeNotice(outcome),
+        );
+      }
 
       return;
     }
@@ -2191,7 +2202,7 @@ export function InboxFeed({
     const outcome = await flight;
 
     if (outcome?.kind === "refused") setNotice(outcome.message);
-    else if (outcome?.kind === "failed") setNotice(FAILED_TEXT);
+    else if (outcome?.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
   const retryAll = async () => {
@@ -2200,7 +2211,7 @@ export function InboxFeed({
     const outcome = await inbox.retryAll();
 
     if (outcome.kind === "refused") setNotice(outcome.message);
-    else if (outcome.kind === "failed") setNotice(FAILED_TEXT);
+    else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
   const openThread = (threadId: string, split = false, userInitiated = true) => {
@@ -2440,7 +2451,18 @@ export function InboxFeed({
 
     if (archived === 0) {
       dispatchToast({ type: "CLEAR_IF", id });
-      setNotice(FAILED_TEXT);
+
+      const firstRefused = outcomes.find(
+        (outcome): outcome is Extract<InboxOutcome, { kind: "refused" }> =>
+          outcome.kind === "refused",
+      );
+
+      const firstFailed = outcomes.find(
+        (outcome): outcome is Extract<InboxOutcome, { kind: "failed" }> =>
+          outcome.kind === "failed",
+      );
+
+      setNotice(firstRefused ? firstRefused.message : formatFailedOutcomeNotice(firstFailed));
 
       return;
     }

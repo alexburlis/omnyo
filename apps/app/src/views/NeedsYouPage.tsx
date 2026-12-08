@@ -12,6 +12,8 @@ import {
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { formatErrorWithCode } from "@omnyo/domain";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
@@ -71,10 +73,19 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
           />
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-medium break-words">{row.title}</h3>
-            {row.description ? (
-              <p className="text-xs break-words text-muted-foreground">
-                {row.description}
-              </p>
+            {row.description || row.code ? (
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                {row.description ? (
+                  <p className="text-xs break-words text-muted-foreground">
+                    {row.description}
+                  </p>
+                ) : null}
+                {row.code ? (
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+                    {row.code}
+                  </code>
+                ) : null}
+              </div>
             ) : null}
             {row.details && row.details.length > 0 ? (
               <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
@@ -96,8 +107,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                     .then(action.run)
                     .catch((error: unknown) => {
                       appToast.error("Could not complete the action", {
-                        description:
-                          error instanceof Error ? error.message : undefined,
+                        description: formatErrorForDisplay(error),
                       });
                     });
                 }}
@@ -136,8 +146,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                 .then(action.run)
                 .catch((error: unknown) => {
                   appToast.error("Could not complete the action", {
-                    description:
-                      error instanceof Error ? error.message : undefined,
+                    description: formatErrorForDisplay(error),
                   });
                 });
             }}
@@ -148,12 +157,18 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
         ))}
         <ContextMenuSeparator />
         <ContextMenuItem
-          onSelect={() =>
+          onSelect={() => {
+            const detailLine = row.description
+              ? formatErrorWithCode(row.description, row.code)
+              : row.code
+                ? `[${row.code}]`
+                : null;
+
             void copyToClipboardWithToast(
-              row.description ? `${row.title}\n${row.description}` : row.title,
+              detailLine ? `${row.title}\n${detailLine}` : row.title,
               { successMessage: "Copied item" },
-            )
-          }
+            );
+          }}
         >
           <Icon name="Copy" aria-hidden />
           Copy details

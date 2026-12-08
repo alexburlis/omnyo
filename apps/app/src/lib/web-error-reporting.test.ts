@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { defaultAppSettings } from "@omnyo/domain";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { BrowserClient, captureException, getClient } from "@sentry/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -1026,5 +1027,95 @@ describe("split failure capture ownership", () => {
       },
     });
     expect(JSON.stringify(envelopes)).not.toContain("private-value");
+  });
+});
+
+describe("web runtime error classification", () => {
+  it("classifies OmnyoHttpError, DOMException, and common JS errors without leaking raw text", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const client = getClient();
+
+    captureException(
+      new OmnyoHttpError({
+        status: 500,
+        code: "db_busy",
+        message: "private-db-secret",
+        body: { code: "db_busy", message: "private-db-secret" },
+      }),
+    );
+    captureException(
+      new DOMException("private-quota-path", "QuotaExceededError"),
+    );
+    captureException(
+      new TypeError(
+        "Cannot read properties of undefined (reading 'privateProp')",
+      ),
+    );
+
+    await client?.flush(1_000);
+    const events = sentEvents(envelopes);
+    expect(events).toHaveLength(3);
+    expect(JSON.stringify(events)).not.toContain("private-");
+
+    expect(events[0]).toMatchObject({
+      tags: { service: "web", failure_code: "db_busy" },
+      contexts: {
+        diagnostic: {
+          operation: "web-runtime",
+          stage: "receive",
+          failureClass: "upstream-unavailable",
+          status: 500,
+          failureCode: "db_busy",
+        },
+      },
+      exception: {
+        values: [
+          {
+            value: "Web runtime error: upstream-unavailable [db_busy]",
+          },
+        ],
+      },
+    });
+
+    expect(events[1]).toMatchObject({
+      tags: { service: "web", failure_code: "dom_quota_exceeded" },
+      contexts: {
+        diagnostic: {
+          operation: "web-runtime",
+          failureClass: "internal",
+          failureCode: "dom_quota_exceeded",
+        },
+      },
+    });
+
+    expect(events[2]).toMatchObject({
+      tags: { service: "web", failure_code: "web_null_dereference" },
+      contexts: {
+        diagnostic: {
+          operation: "web-runtime",
+          failureClass: "internal",
+          failureCode: "web_null_dereference",
+        },
+      },
+    });
+  });
+
+  it("leaves unclassified TypeError messages untouched and tag-free", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const client = getClient();
+
+    captureException(new TypeError("private-unclassified-error"));
+    await client?.flush(1_000);
+
+    const [event] = sentEvents(envelopes);
+    expect(JSON.stringify(event)).not.toContain("private-");
+    expect(event?.tags).toEqual({ service: "web" });
+    expect(event).toMatchObject({
+      exception: {
+        values: [{ type: "TypeError", value: "TypeError" }],
+      },
+    });
   });
 });

@@ -45,6 +45,7 @@ export const threadWorkInputSchema = z.object({
 
 export const threadWorkFailureSchema = z.object({
   code: text,
+  errorCode: text.optional(),
   text,
   sourceId: z.string().nullable(),
   failureId: z.string().nullable().optional(),

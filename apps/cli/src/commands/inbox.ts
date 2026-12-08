@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import {
   chatsWaitingPhrase,
+  formatErrorWithCode,
   type InboxActRequest,
   type InboxActResult,
   type InboxCard,
@@ -471,9 +472,17 @@ function primaryLabel(card: InboxCard): string {
   }
 }
 
+function normalizeFailureCompareText(text: string): string {
+  return text
+    .replace(/^(?:failed:\s*)+/iu, "")
+    .replace(/\s*\[[a-z0-9_]+\]$/iu, "")
+    .trim()
+    .toLowerCase();
+}
+
 function failureLine(failure: NonNullable<InboxCard["failure"]>): string {
   return [
-    `Failed: ${failure.reason}`,
+    formatErrorWithCode(`Failed: ${failure.reason}`, failure.errorCode),
     ...(failure.queuedCount === 0
       ? []
       : [`${plural(failure.queuedCount, "queued message")} waiting`]),
@@ -491,10 +500,22 @@ function cardLines(entry: InboxEntry, card: InboxCard): string[] {
     ...(card.questionFrom === null ? [] : [`from ${card.questionFrom}`]),
   ].join(" · ");
 
+  const failureKey =
+    card.failure === null
+      ? null
+      : normalizeFailureCompareText(card.failure.reason);
+
+  const visibleCauses =
+    failureKey === null
+      ? card.causes
+      : card.causes.filter(
+          (cause) => normalizeFailureCompareText(cause.summary) !== failureKey,
+        );
+
   return [
     head,
     `  State: ${entry.state} · ${entry.reason.text}`,
-    ...card.causes.map(
+    ...visibleCauses.map(
       (cause) =>
         `  ${cause.summary}${cause.fromTitle === null ? "" : ` · from ${cause.fromTitle}`}`,
     ),

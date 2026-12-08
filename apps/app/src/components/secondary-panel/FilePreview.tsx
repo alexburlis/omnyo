@@ -688,7 +688,9 @@ function FilePreviewBody({
         icon="AlertTriangle"
         tone="error"
         title="Couldn’t open this file"
-        description={state.message ?? "Something went wrong while loading it."}
+        description={
+          state.message ?? "Could not load this file [file_preview_failed]."
+        }
         role="alert"
       />
     );

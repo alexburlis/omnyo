@@ -348,4 +348,98 @@ describe("Needs you", () => {
     );
     await waitFor(() => expect(continueAll).toHaveBeenCalledOnce());
   });
+
+  it("displays failure errorCode badge and deduplicates identical Failed causes", async () => {
+    inbox.snapshot = {
+      revision: "rev_failed",
+      generatedAt: Date.now(),
+      inbox: [
+        {
+          ...entry("thr_coded_fail", "Failing task", "failed"),
+          reason: {
+            threadId: "thr_coded_fail",
+            kind: "failure",
+            text: "Failed: Upstream request timed out [provider_timeout]",
+          },
+          card: {
+            kind: "problem",
+            causes: [
+              {
+                receiptId: "rcpt_dup_1",
+                cause: "problem",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Failed: Upstream request timed out",
+                at: 100,
+              },
+              {
+                receiptId: "rcpt_dup_2",
+                cause: "problem",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Upstream request timed out [provider_timeout]",
+                at: 100,
+              },
+              {
+                receiptId: "rcpt_unique",
+                cause: "result",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Retry limit reached",
+                at: 100,
+              },
+            ],
+            primary: {
+              kind: "resume",
+              targetThreadId: "thr_coded_fail",
+              targetTitle: null,
+            },
+            actions: ["archive", "reply"],
+            questionIds: [],
+            questionMode: null,
+            questionFrom: null,
+            snoozedQuestionUntil: null,
+            stillOnYou: null,
+            notAssessed: null,
+            failure: {
+              threadId: "thr_coded_fail",
+              reason: "Upstream request timed out",
+              errorCode: "provider_timeout",
+              queuedCount: 0,
+              scheduledCount: 0,
+            },
+            since: 100,
+          },
+        },
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 1,
+        inbox: 1,
+        questions: 0,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderPage();
+
+    const failedSection = await screen.findByRole("region", { name: "Failed" });
+    expect(within(failedSection).getByText("Failing task")).toBeTruthy();
+    expect(
+      within(failedSection).getByText("Upstream request timed out"),
+    ).toBeTruthy();
+    expect(within(failedSection).getByText("provider_timeout").tagName).toBe(
+      "CODE",
+    );
+    expect(
+      within(failedSection).queryByText("Failed: Upstream request timed out"),
+    ).toBeNull();
+    expect(within(failedSection).getByText("Retry limit reached")).toBeTruthy();
+  });
 });

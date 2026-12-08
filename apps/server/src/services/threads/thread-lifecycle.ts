@@ -58,6 +58,9 @@ import {
   TURN_START_UNCONFIRMED_ERROR_CODE,
 } from "@omnyo/host-daemon-contract";
 import {
+  describeInterruptionFailure,
+  FAILURE_ERROR_CODES,
+  resolveProviderFailureCode,
   type ProvisioningTranscriptEntry,
   type SystemThreadInterruptedReason,
   type Thread,
@@ -102,7 +105,10 @@ import {
 import {
   applyLoggedThreadLifecycleEvent,
   applyLoggedThreadLifecycleEventInTransaction,
+  type InboxRunEndHint,
 } from "./lifecycle-outcome.js";
+import { captureActionableProviderFailures } from "./provider-error-reporting.js";
+import { resolveFailedTurnDetails } from "./turn-failed.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import {
   addRequestIdToTurnSubmitCommandPayload,
@@ -503,6 +509,24 @@ function lifecycleEventForInterruptedThread(
   }
 }
 
+function interruptionInboxRunEndHint(
+  reason: RuntimeThreadInterruptionReason,
+  resolved?: { message: string; code: string } | null,
+): InboxRunEndHint | undefined {
+  if (lifecycleEventForInterruptedThread(reason).type !== "run.failed") {
+    return undefined;
+  }
+
+  const described = describeInterruptionFailure(reason);
+
+  return {
+    outcome: "failed",
+    reason: resolved?.message ?? described.message,
+    errorCode: resolved?.code ?? described.code,
+    summary: null,
+  };
+}
+
 function pendingInteractionStopReason(
   reason: RuntimeThreadInterruptionReason,
 ): string {
@@ -760,10 +784,14 @@ function applyActiveTurnInterruptionInTransaction(
   const appendedThreadInterruptedEvent =
     appendThreadInterruptedEventIfMissingInTransaction(deps, args);
 
-  applyLoggedThreadLifecycleEventInTransaction(deps, {
-    event: lifecycleEventForInterruptedThread(args.reason),
-    threadId: args.threadId,
-  });
+  applyLoggedThreadLifecycleEventInTransaction(
+    deps,
+    {
+      event: lifecycleEventForInterruptedThread(args.reason),
+      threadId: args.threadId,
+    },
+    interruptionInboxRunEndHint(args.reason),
+  );
 
   return appendedThreadInterruptedEvent;
 }
@@ -1032,10 +1060,28 @@ function settleThreadCommandFailure(
     scope: getThreadFailureCommandErrorScope(args.command),
   });
 
-  const outcome = applyLoggedThreadLifecycleEventInTransaction(args.deps, {
-    event: { type: "run.failed" },
-    threadId: thread.id,
-  });
+  const failureReason =
+    args.report.errorMessage?.trim() || `Command ${args.report.type} failed`;
+
+  const failureCode =
+    args.report.errorCode ??
+    resolveProviderFailureCode(args.report.errorInfo) ??
+    FAILURE_ERROR_CODES.threadCommandFailed;
+
+  const outcome = applyLoggedThreadLifecycleEventInTransaction(
+    args.deps,
+    {
+      event: { type: "run.failed" },
+      threadId: thread.id,
+    },
+    {
+      outcome: "failed",
+      reason: failureReason,
+      errorCode: failureCode,
+      summary: null,
+      requestId: args.command.requestId,
+    },
+  );
 
   if (outcome.applied) {
     const failure = listOpenFailures(args.deps.db, [thread.id]).at(-1);
@@ -1052,6 +1098,9 @@ function settleThreadCommandFailure(
       ["status-changed"],
       audienceForThread(args.deps.db, thread.id),
     );
+    postCommitActions.push({
+      run: (deps) => captureActionableProviderFailures(deps.db, [thread.id]),
+    });
   }
 
   if (isParentNotifiableChildThread(thread)) {
@@ -2749,6 +2798,8 @@ function interruptActiveThreads(
               activeTurnId !== null ? turnScope(activeTurnId) : threadScope(),
             data: buildSystemErrorEventData({
               code: "thread_command_failed",
+              commandErrorCode:
+                describeInterruptionFailure(effectiveReason).code,
               message: failureMessage,
               detail:
                 threadCommandFailureDetailForInterruption(effectiveReason),
@@ -2790,10 +2841,11 @@ function interruptActiveThreads(
           { db: tx, hub: shelfChanges, logger: deps.logger },
           { event: lifecycleEvent, threadId: candidate.threadId },
           candidate.failureMessage === null
-            ? undefined
+            ? interruptionInboxRunEndHint(effectiveReason)
             : {
                 outcome: "failed",
                 reason: candidate.failureMessage,
+                errorCode: describeInterruptionFailure(effectiveReason).code,
                 summary: null,
                 ...(candidate.requestId === undefined
                   ? {}
@@ -2881,6 +2933,11 @@ function interruptActiveThreads(
       });
     }
   }
+
+  captureActionableProviderFailures(
+    deps.db,
+    results.map((result) => result.threadId),
+  );
 
   return { threads: results };
 }
@@ -3239,6 +3296,11 @@ export function finalizeStoppedThreadInTransaction(
       threadId: currentThread.id,
     }) ?? "manual-stop";
 
+  const resolvedFailure =
+    interruptionReason === "provider-turn-idle"
+      ? resolveFailedTurnDetails(deps.db, currentThread.id)
+      : null;
+
   let appendedThreadInterruptedEvent = false;
 
   if (
@@ -3258,10 +3320,14 @@ export function finalizeStoppedThreadInTransaction(
     );
 
     if (!appendedThreadInterruptedEvent) {
-      const outcome = applyLoggedThreadLifecycleEventInTransaction(deps, {
-        event: lifecycleEventForInterruptedThread(interruptionReason),
-        threadId: currentThread.id,
-      });
+      const outcome = applyLoggedThreadLifecycleEventInTransaction(
+        deps,
+        {
+          event: lifecycleEventForInterruptedThread(interruptionReason),
+          threadId: currentThread.id,
+        },
+        interruptionInboxRunEndHint(interruptionReason, resolvedFailure),
+      );
 
       if (outcome.applied) {
         deps.hub.notifyThread(
@@ -3272,10 +3338,14 @@ export function finalizeStoppedThreadInTransaction(
       }
     }
   } else if (isPreStartThreadStatus(currentThread.status)) {
-    const outcome = applyLoggedThreadLifecycleEventInTransaction(deps, {
-      event: lifecycleEventForInterruptedThread(interruptionReason),
-      threadId: currentThread.id,
-    });
+    const outcome = applyLoggedThreadLifecycleEventInTransaction(
+      deps,
+      {
+        event: lifecycleEventForInterruptedThread(interruptionReason),
+        threadId: currentThread.id,
+      },
+      interruptionInboxRunEndHint(interruptionReason, resolvedFailure),
+    );
 
     if (outcome.applied) {
       deps.hub.notifyThread(

@@ -38,6 +38,7 @@ import {
   waitingLane,
   waitingNextAt,
   type InboxEntry,
+  type InboxFailure,
   type InboxPrimary,
   type KeyInput,
 } from "../lib/inbox.ts";
@@ -199,6 +200,23 @@ describe("Inbox card lines", () => {
       },
     );
 
+    const codedFailure: InboxFailure = {
+      threadId: "root",
+      reason: "Provider timed out",
+      errorCode: "provider_timeout",
+      queuedCount: 0,
+      scheduledCount: 0,
+    };
+
+    const coded = card(
+      { kind: "resume", targetThreadId: "root", targetTitle: null },
+      {
+        kind: "problem",
+        failure: codedFailure,
+      },
+    );
+
+    assert.deepEqual(cardLines(coded, NOW), ["Failed: Provider timed out [provider_timeout]"]);
     assert.deepEqual(cardLines(failure, NOW), [
       "Failed: Provider timed out",
       "1 queued message waiting",

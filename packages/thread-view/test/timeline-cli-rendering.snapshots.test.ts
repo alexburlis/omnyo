@@ -3206,7 +3206,7 @@ describe("timeline CLI rendering snapshots", () => {
     expect(timeline.text).toMatchInlineSnapshot(`
       "── Reconnecting... 2/3 ─────────────────────────────────────
 
-      ── Error ───────────────────────────────────────────────────
+      ── Error [provider_runtime_error] ──────────────────────────
         Provider runtime is unavailable"
     `);
   });

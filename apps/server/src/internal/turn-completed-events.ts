@@ -5,6 +5,9 @@ import {
   hasRootStoredTurnStarted,
 } from "@omnyo/db";
 import {
+  describeInterruptionFailure,
+  FAILURE_ERROR_CODES,
+  isGenericFailureReason,
   requireThreadEventScopeTurnId,
   systemThreadInterruptedEventDataSchema,
   type ChildThreadOutcome,
@@ -12,6 +15,7 @@ import {
   type ThreadLifecycleEvent,
   type ThreadStatus,
 } from "@omnyo/domain";
+import { resolveFailedTurnDetails } from "../services/threads/turn-failed.js";
 import type { AppDeps } from "../types.js";
 import {
   pruneThreadEventHistoryBestEffort,
@@ -208,27 +212,48 @@ function inboxRunEndHint(
   if (payload.status === "completed")
     return { outcome: "completed", reason: null, summary: null };
 
-  if (payload.status === "failed")
+  if (payload.status === "failed") {
+    const resolved = resolveFailedTurnDetails(deps.db, payload.threadId, {
+      turnId,
+    });
+
+    const rawMessage = payload.error?.message?.trim() || null;
+
     return {
       outcome: "failed",
-      reason: payload.error?.message ?? null,
+      reason:
+        rawMessage !== null && !isGenericFailureReason(rawMessage)
+          ? rawMessage
+          : (resolved?.message ??
+            "The turn failed without reporting an error."),
+      errorCode: resolved?.code ?? FAILURE_ERROR_CODES.turnFailedUnknown,
       summary: null,
     };
+  }
 
-  const reason = getTurnInterruption(deps, {
+  const interruption = getTurnInterruption(deps, {
     threadId: payload.threadId,
     turnId,
-  })?.reason;
+  });
 
-  if (reason === "manual-stop")
+  if (interruption?.reason === "manual-stop")
     return { outcome: "stopped", reason: null, summary: null };
 
-  if (reason === "app-update")
+  if (interruption?.reason === "app-update")
     return { outcome: "suspended", reason: null, summary: null };
+
+  const resolved = resolveFailedTurnDetails(deps.db, payload.threadId, {
+    turnId,
+  });
+
+  const described = describeInterruptionFailure(
+    interruption?.cause ?? interruption?.reason,
+  );
 
   return {
     outcome: "failed",
-    reason: "The turn was interrupted.",
+    reason: resolved?.message ?? described.message,
+    errorCode: resolved?.code ?? described.code,
     summary: null,
   };
 }

@@ -18,6 +18,7 @@ import {
   type ThreadConversationSequences,
 } from "@omnyo/db";
 import {
+  isGenericFailureReason,
   pendingInteractionPayloadSchema,
   projectThreadWork,
   queuedMessageWaitingOnSchema,
@@ -41,7 +42,10 @@ import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import { listOpenFailures, type FailureRow } from "../inbox/store.js";
 import { getLastThreadErrorMessage } from "./thread-data.js";
-import { loadFailedTurnErrorMessage } from "./turn-failed.js";
+import {
+  loadFailedTurnErrorMessage,
+  resolveFailedTurnDetails,
+} from "./turn-failed.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   readBoundCompletionReports,
@@ -958,23 +962,49 @@ export function buildThreadWorkSummaries(
 
     const retrying = retryingFailures.get(source.id);
 
-    if (source.status === "error" && retrying !== undefined)
+    if (source.status === "error" && retrying !== undefined) {
+      const retryReason = !isGenericFailureReason(retrying.reason)
+        ? retrying.reason
+        : (resolveFailedTurnDetails(db, source.id)?.message ?? retrying.reason);
+
       evidence.waits.push({
         id: retrying.id,
-        reason: `Retrying: ${retrying.reason}`.slice(0, 1000),
+        reason: `Retrying: ${retryReason}`.slice(0, 1000),
         actor: { kind: "external", id: retrying.id, label: "Automatic retry" },
       });
-    else if (source.status === "error") {
+    } else if (source.status === "error") {
       const openFailure = openFailureByThread.get(source.id);
 
+      const needsFallback =
+        openFailure === undefined ||
+        isGenericFailureReason(openFailure.reason) ||
+        openFailure.errorCode === null;
+
+      const resolved = needsFallback
+        ? resolveFailedTurnDetails(db, source.id, {
+            turnId: openFailure?.turnId ?? null,
+          })
+        : null;
+
       const rawReason =
-        openFailure?.reason.trim() ||
+        (openFailure !== undefined &&
+        !isGenericFailureReason(openFailure.reason)
+          ? openFailure.reason.trim()
+          : "") ||
+        resolved?.message.trim() ||
         loadFailedTurnErrorMessage(db, source.id)?.trim() ||
         getLastThreadErrorMessage(db, source.id)?.trim() ||
         "";
 
+      const errorCode = openFailure?.errorCode ?? resolved?.code;
+
       evidence.failures.push({
         code: "run-failed",
+        ...(errorCode ? { errorCode } : {}),
+        ...(resolved?.category ? { category: resolved.category } : {}),
+        ...(resolved?.providerCode
+          ? { providerCode: resolved.providerCode }
+          : {}),
         text: rawReason
           ? rawReason.slice(0, 1000)
           : "The last agent run failed and needs recovery.",

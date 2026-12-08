@@ -1525,6 +1525,7 @@ export const threadFailures = sqliteTable(
     waitId: text("wait_id"),
     state: text("state").$type<InboxFailureState>().notNull(),
     reason: text("reason").notNull(),
+    errorCode: text("error_code"),
     decisionDeadline: integer("decision_deadline"),
     retryQueuedMessageId: text("retry_queued_message_id"),
     receiptId: text("receipt_id"),

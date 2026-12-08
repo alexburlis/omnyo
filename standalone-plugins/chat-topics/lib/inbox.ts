@@ -15,6 +15,10 @@ export type InboxCard = NonNullable<InboxEntry["card"]>;
 
 export type InboxPrimary = InboxCard["primary"];
 
+export type InboxFailure = NonNullable<InboxCard["failure"]> & {
+  errorCode?: string | null;
+};
+
 /** What a waiting chat waits for; mirrors the host's `inboxWaitingKindSchema`. */
 export type InboxWaitingKind = "check" | "scheduled" | "retry" | "chat" | "event";
 
@@ -232,12 +236,21 @@ function primaryLines(card: InboxCard): string[] {
   return [card.notAssessed === null ? "Nothing next" : `Not assessed: ${card.notAssessed}`];
 }
 
+function formatFailureLine(reason: string, errorCode?: string | null): string {
+  const code = errorCode?.trim();
+  const line = `Failed: ${reason}`;
+
+  if (!code || line.includes(`[${code}]`)) return line;
+
+  return `${line} [${code}]`;
+}
+
 export function cardLines(card: InboxCard, now: number): string[] {
   const lines: string[] = [];
-  const failure = card.failure;
+  const failure: InboxFailure | null = card.failure;
 
   if (failure !== null) {
-    lines.push(`Failed: ${failure.reason}`);
+    lines.push(formatFailureLine(failure.reason, failure.errorCode));
 
     if (failure.queuedCount > 0)
       lines.push(`${plural(failure.queuedCount, "queued message")} waiting`);

@@ -227,6 +227,7 @@ const timelineSystemRowBaseSchema = timelineRowBaseSchema.extend({
 export const timelineNonOperationSystemRowSchema =
   timelineSystemRowBaseSchema.extend({
     systemKind: z.enum(["debug", "error", "reconnect"]),
+    errorCode: z.string().nullable().optional(),
   });
 
 export type TimelineNonOperationSystemRow = z.infer<

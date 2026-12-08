@@ -874,6 +874,9 @@ function convertMessage(
           systemKind: isReconnect ? "reconnect" : "error",
           title: errorDisplay.title,
           detail: errorDisplay.detail,
+          ...(!isReconnect && errorDisplay.errorCode
+            ? { errorCode: errorDisplay.errorCode }
+            : {}),
           status: isReconnect ? null : "error",
         },
       ];

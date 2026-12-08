@@ -36,6 +36,7 @@ import {
 } from "@omnyo/host-daemon-contract";
 import {
   maskProviderEnvironmentEvent,
+  resolveProviderFailureCode,
   THREAD_SESSION_OPTIONS_STATE_KIND,
   requireThreadEventScopeTurnId,
   getThreadEventScopeTurnId,
@@ -897,17 +898,29 @@ function applyEventEffects(
         continue;
       }
 
+      const detailText = event.detail?.trim();
+
+      const failureReason = detailText
+        ? detailText.includes(event.message)
+          ? detailText
+          : `${event.message}: ${detailText}`
+        : event.message;
+
+      const failureCode =
+        resolveProviderFailureCode(event.errorInfo) ?? event.code;
+
       const outcome = applyLoggedThreadLifecycleEvent(
         deps,
         { event: { type: "run.failed" }, threadId: entry.threadId },
-        turnStartFailed && rejectedRequestId !== null
-          ? {
-              outcome: "failed",
-              reason: null,
-              summary: null,
-              requestId: rejectedRequestId,
-            }
-          : undefined,
+        {
+          outcome: "failed",
+          reason: failureReason,
+          errorCode: failureCode,
+          summary: null,
+          ...(turnStartFailed && rejectedRequestId !== null
+            ? { requestId: rejectedRequestId }
+            : {}),
+        },
       );
 
       if (outcome.applied) {

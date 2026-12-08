@@ -10,6 +10,8 @@ import {
 } from "@omnyo/db";
 import {
   buildInboxSnapshot,
+  formatErrorWithCode,
+  isGenericFailureReason,
   isChatStallReceipt,
   projectInboxFamily,
   type InboxChatFacts,
@@ -26,6 +28,7 @@ import { readWorkContinuations } from "../threads/thread-completion.js";
 import { toThreadListEntryResponses } from "../threads/thread-runtime-display.js";
 import { readActiveRootWorkSignals } from "../threads/thread-work.js";
 import { ThreadWorkFacts } from "../threads/thread-work-facts.js";
+import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { isAdmittingToInbox } from "./admission.js";
 import { listFamilyThreads, type InboxThreadRow } from "./family.js";
 import { readTurnProgress } from "./turn-progress.js";
@@ -97,6 +100,7 @@ interface FailureRetryMetadata {
 }
 
 function failureFacts(
+  db: DbConnection,
   retryByMessageId: ReadonlyMap<string, FailureRetryMetadata>,
   failure: FailureRow,
   queuedCount: number,
@@ -107,6 +111,19 @@ function failureFacts(
       ? undefined
       : retryByMessageId.get(failure.retryQueuedMessageId);
 
+  const needsFallback =
+    isGenericFailureReason(failure.reason) || failure.errorCode === null;
+
+  const resolved = needsFallback
+    ? resolveFailedTurnDetails(db, failure.threadId, { turnId: failure.turnId })
+    : null;
+
+  const reason = !isGenericFailureReason(failure.reason)
+    ? failure.reason
+    : (resolved?.message ?? failure.reason);
+
+  const errorCode = failure.errorCode ?? resolved?.code ?? null;
+
   return {
     id: failure.id,
     state:
@@ -116,7 +133,8 @@ function failureFacts(
         failure.decisionDeadline === null)
         ? "actionable"
         : failure.state,
-    reason: failure.reason,
+    reason,
+    errorCode,
     retryAt: retry?.sendAt ?? (retry === undefined ? null : failure.updatedAt),
     decisionDeadline: failure.decisionDeadline,
     attempt: retry?.attempt ?? null,
@@ -130,7 +148,7 @@ function failureFacts(
         ? null
         : {
             key: failure.incidentKey,
-            label: failure.incidentLabel ?? failure.reason,
+            label: failure.incidentLabel ?? reason,
             resetAt: failure.resetAt,
           },
   };
@@ -542,6 +560,7 @@ export function collectInboxEntries(
           failure === undefined
             ? null
             : failureFacts(
+                db,
                 retryByMessageId,
                 failure,
                 ownerQueued.length - scheduled,
@@ -651,6 +670,13 @@ export function collectInboxEntries(
         createdBy: wait.createdBy,
       }));
 
+    const failureById = new Map(
+      chats
+        .map((chat) => chat.failure)
+        .filter((failure): failure is InboxFailureFacts => failure !== null)
+        .map((failure) => [failure.id, failure]),
+    );
+
     const facts: InboxFamilyFacts = {
       ...(continuation ? { continuation } : {}),
       rootId: root.id,
@@ -683,20 +709,42 @@ export function collectInboxEntries(
             (!isChatStallReceipt(receipt) ||
               ownerStallReceiptIds.has(receipt.id)),
         )
-        .map((receipt) => ({
-          id: receipt.id,
-          seq: receipt.seq,
-          threadId: receipt.threadId,
-          fromTitle:
-            receipt.threadId === root.id ? null : titleOf(receipt.threadId),
-          cause: receipt.cause,
-          summary: receipt.summary,
-          waitId: receipt.waitId,
-          agentEventDeadline:
-            receipt.waitId !== null &&
-            agentEventDeadlines.get(receipt.waitId) === receipt.threadId,
-          createdAt: receipt.createdAt,
-        })),
+        .map((receipt) => {
+          let summary = receipt.summary;
+
+          if (receipt.cause === "problem") {
+            const stripped = summary.replace(/^Failed:\s*/iu, "");
+
+            const linked =
+              receipt.outcomeRef === null
+                ? undefined
+                : failureById.get(receipt.outcomeRef);
+
+            if (linked !== undefined && isGenericFailureReason(stripped)) {
+              summary = formatErrorWithCode(
+                `Failed: ${linked.reason}`,
+                linked.errorCode,
+              );
+            } else if (linked !== undefined && linked.errorCode) {
+              summary = formatErrorWithCode(summary, linked.errorCode);
+            }
+          }
+
+          return {
+            id: receipt.id,
+            seq: receipt.seq,
+            threadId: receipt.threadId,
+            fromTitle:
+              receipt.threadId === root.id ? null : titleOf(receipt.threadId),
+            cause: receipt.cause,
+            summary,
+            waitId: receipt.waitId,
+            agentEventDeadline:
+              receipt.waitId !== null &&
+              agentEventDeadlines.get(receipt.waitId) === receipt.threadId,
+            createdAt: receipt.createdAt,
+          };
+        }),
       waits: familyWaits,
       waiters,
       assessment: {

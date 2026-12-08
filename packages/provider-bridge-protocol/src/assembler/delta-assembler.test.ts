@@ -745,6 +745,7 @@ describe("delta assembler", () => {
         type: "turn/completed",
         scope: turnScope(turnId),
         status: "failed",
+        error: { message: "quota exhausted" },
       }),
     ]);
     expect(assembler.getOpenTurnId(THREAD_ID)).toBeUndefined();

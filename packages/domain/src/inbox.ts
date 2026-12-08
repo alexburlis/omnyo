@@ -1,3 +1,4 @@
+import { formatErrorWithCode } from "./error-codes.js";
 import { z } from "zod";
 import { threadQuestionInputSchema } from "./thread-attention.js";
 
@@ -366,6 +367,7 @@ export const inboxCardSchema = z.object({
     .object({
       threadId: z.string(),
       reason: z.string(),
+      errorCode: z.string().nullable().optional(),
       queuedCount: z.number().int().nonnegative(),
       scheduledCount: z.number().int().nonnegative(),
     })
@@ -517,6 +519,7 @@ export interface InboxFailureFacts {
   id: string;
   state: Exclude<InboxFailureState, "resolved">;
   reason: string;
+  errorCode?: string | null;
   retryAt: number | null;
   decisionDeadline: number | null;
   attempt: number | null;
@@ -1010,6 +1013,7 @@ function failureSummary(
   return {
     threadId: chat.threadId,
     reason: failure.reason,
+    ...(failure.errorCode ? { errorCode: failure.errorCode } : {}),
     queuedCount: failure.queuedCount,
     scheduledCount: failure.scheduledCount,
   };
@@ -1332,7 +1336,10 @@ export function decideInboxState(
     return result(
       "failed",
       "failure",
-      `Failed: ${failed.failure.reason}`,
+      formatErrorWithCode(
+        `Failed: ${failed.failure.reason}`,
+        failed.failure.errorCode,
+      ),
       failed.chat.threadId,
     );
   const gap = facts.chats.find((chat) => chat.coverageGap !== null);

@@ -27,12 +27,13 @@ export function resolveOpenFailuresForThreadInTransaction(
 export function listRetryingFailures(
   db: DbConnection,
   ids: readonly string[],
-): Map<string, { id: string; reason: string }> {
+): Map<string, { id: string; reason: string; errorCode: string | null }> {
   const latest = new Map<
     string,
     {
       id: string;
       reason: string;
+      errorCode: string | null;
       state: string;
       retryQueuedMessageId: string | null;
       decisionDeadline: number | null;
@@ -46,6 +47,7 @@ export function listRetryingFailures(
         threadId: threadFailures.threadId,
         state: threadFailures.state,
         reason: threadFailures.reason,
+        errorCode: threadFailures.errorCode,
         retryQueuedMessageId: threadFailures.retryQueuedMessageId,
         decisionDeadline: threadFailures.decisionDeadline,
       })
@@ -104,6 +106,9 @@ export function listRetryingFailures(
 
         return true;
       })
-      .map(([threadId, row]) => [threadId, { id: row.id, reason: row.reason }]),
+      .map(([threadId, row]) => [
+        threadId,
+        { id: row.id, reason: row.reason, errorCode: row.errorCode },
+      ]),
   );
 }

@@ -1,3 +1,4 @@
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { type ReactNode, useEffect, useMemo } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { DiffPresentation } from "@/components/code/code-rendering";
@@ -331,11 +332,11 @@ export function GitDiffTabContent({
         tone="error"
         role="alert"
         title="Couldn’t load the changes"
-        description={
-          diffFilesError instanceof Error && diffFilesError.message.trim()
-            ? diffFilesError.message
-            : "Something went wrong while reading this workspace’s Git changes."
-        }
+        description={formatErrorForDisplay(
+          diffFilesError,
+          "Could not read this workspace’s Git changes.",
+          "git_diff_load_failed",
+        )}
         actions={
           isQueryEnabled ? (
             <Button

@@ -52,6 +52,7 @@ import {
   threads,
 } from "@omnyo/db";
 import {
+  FAILURE_ERROR_CODES,
   canonicalizeHostPath,
   evaluateEnvironmentLifecycleEvent,
   isAbsoluteHostPath,
@@ -1569,10 +1570,20 @@ function recordEnvironmentProvisioningFailureInTransaction(
       scope: threadScope(),
     });
 
-    const outcome = applyLoggedThreadLifecycleEventInTransaction(deps, {
-      event: { type: "run.failed" },
-      threadId: thread.id,
-    });
+    const outcome = applyLoggedThreadLifecycleEventInTransaction(
+      deps,
+      {
+        event: { type: "run.failed" },
+        threadId: thread.id,
+      },
+      {
+        outcome: "failed",
+        reason:
+          args.failureReason?.trim() || "Environment provisioning failed.",
+        errorCode: FAILURE_ERROR_CODES.threadProvisioningFailed,
+        summary: null,
+      },
+    );
 
     if (outcome.applied) {
       deps.hub.notifyThread(

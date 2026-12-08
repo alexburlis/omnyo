@@ -185,4 +185,40 @@ describe("system summary overflow", () => {
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/at reconnect/).textContent).toContain(detail);
   });
+
+  it("renders errorCode badges on static and expandable system error rows", () => {
+    renderRow(
+      systemRow({
+        id: "err-static",
+        systemKind: "error",
+        title: "Host daemon restarted",
+        status: "error",
+        detail: null,
+        errorCode: "host_daemon_restarted",
+      }),
+    );
+
+    expect(screen.getByText("host_daemon_restarted").tagName).toBe("CODE");
+
+    cleanup();
+
+    renderRow(
+      systemRow({
+        id: "err-detail",
+        systemKind: "error",
+        title: "Upstream request timed out",
+        status: "error",
+        detail: "Timeout after 30s",
+        errorCode: "provider_timeout",
+      }),
+    );
+
+    const disclosure = screen.getByRole("button", {
+      name: /Upstream request timed out/,
+    });
+
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("provider_timeout").tagName).toBe("CODE");
+    expect(screen.getByText("Timeout after 30s")).toBeTruthy();
+  });
 });

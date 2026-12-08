@@ -8,6 +8,7 @@ import {
   MAX_DIAGNOSTIC_ERROR_CAUSE_DEPTH,
 } from "../src/diagnostics.js";
 import {
+  buildStartupDiagnostic,
   buildUncaughtExceptionDiagnostic,
   captureProcessError,
   createProcessErrorReportingOptions,
@@ -985,6 +986,133 @@ describe("uncaught timeout and command error code diagnostics", () => {
       stage: "complete",
       failureClass: "internal",
       outcome: "terminal",
+    });
+  });
+
+  it("preserves allowlisted failureCode, providerId, providerCategory, and httpRoute while stripping unsafe values", () => {
+    const providerScrubbed = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "provider-request",
+            stage: "complete",
+            failureClass: "upstream-rejected",
+            outcome: "terminal",
+            failureCode: "provider_invalid_request",
+            providerId: "claude-code",
+            providerCategory: "invalid_request",
+          },
+        },
+      }),
+      homeDir,
+      {
+        service: "coordinator",
+        release: "1.0.73",
+      },
+    );
+
+    expect(providerScrubbed.tags).toMatchObject({
+      service: "coordinator",
+      failure_code: "provider_invalid_request",
+      provider: "claude-code",
+      provider_category: "invalid_request",
+    });
+    expect(providerScrubbed.fingerprint).toEqual([
+      "{{ default }}",
+      "provider-request",
+      "upstream-rejected",
+      "provider_invalid_request",
+    ]);
+
+    const requestScrubbed = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "request",
+            stage: "execute",
+            failureClass: "internal",
+            outcome: "terminal",
+            failureCode: "db_busy",
+            httpMethod: "POST",
+            httpRoute: "/api/v1/threads/:id",
+          },
+        },
+      }),
+      homeDir,
+      { service: "coordinator" },
+    );
+
+    expect(requestScrubbed.fingerprint).toEqual([
+      "{{ default }}",
+      "request",
+      "internal",
+      "db_busy",
+      "/api/v1/threads/:id",
+    ]);
+
+    const stripped = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "request",
+            stage: "execute",
+            failureClass: "internal",
+            outcome: "terminal",
+            failureCode: "private-customer-code",
+            providerId: "secret-provider",
+            providerCategory: "secret-cat",
+            httpRoute: "/api/v1/secret/foo?token=bar",
+          },
+        },
+      }),
+      homeDir,
+      { service: "coordinator" },
+    );
+
+    expect(stripped.contexts?.diagnostic).toEqual({
+      operation: "request",
+      stage: "execute",
+      failureClass: "internal",
+      outcome: "terminal",
+    });
+    expect(stripped.tags).toEqual({ service: "coordinator" });
+  });
+
+  it("classifies startup SQLite and filesystem errors via buildStartupDiagnostic", () => {
+    expect(
+      buildStartupDiagnostic(
+        Object.assign(new Error("busy"), { code: "SQLITE_BUSY" }),
+      ),
+    ).toMatchObject({
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_busy",
+    });
+
+    expect(
+      buildStartupDiagnostic(
+        Object.assign(new Error("port in use"), { code: "EADDRINUSE" }),
+      ),
+    ).toMatchObject({
+      operation: "startup",
+      stage: "startup",
+      failureClass: "connection",
+      transportCode: "EADDRINUSE",
+      failureCode: "startup_failed",
+    });
+
+    expect(
+      buildStartupDiagnostic(
+        Object.assign(new Error("no space"), { code: "ENOSPC" }),
+      ),
+    ).toMatchObject({
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      commandErrorCode: "ENOSPC",
+      failureCode: "fs_enospc",
     });
   });
 });

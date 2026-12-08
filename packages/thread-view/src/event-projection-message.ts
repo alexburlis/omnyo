@@ -520,6 +520,7 @@ export interface EventProjectionErrorMessage extends EventProjectionMessageBase 
   detail: string | null;
   rawType: string;
   systemErrorCode: string | null;
+  commandErrorCode?: string | null;
   providerErrorInfo?: ProviderErrorInfo;
   willRetry?: boolean;
 }

@@ -126,7 +126,7 @@ export function MarketplacesSettingsSection() {
       }
 
       appToast.error("Refreshing the marketplace failed", {
-        description: `${failed[0]?.error ?? "Unknown error"}. The last catalog Omnyo validated is still in use.`,
+        description: `${failed[0]?.error ?? "Marketplace sync failed [marketplace_sync_failed]"}. The last catalog Omnyo validated is still in use.`,
       });
     },
     onError: (error, _name, transaction) => {
@@ -259,51 +259,51 @@ export function MarketplacesSettingsSection() {
               items={items}
             >
               <li className="flex items-start gap-3 rounded-md border border-border p-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-2 text-sm text-foreground">
-                {marketplace.displayName}
-                <span className="font-mono text-2xs text-subtle-foreground">
-                  {marketplace.name}
-                </span>
-                {marketplace.official ? (
-                  <Badge variant="outline" className="text-2xs font-normal">
-                    Official
-                  </Badge>
-                ) : null}
-              </div>
-              <p className="truncate font-mono text-2xs text-subtle-foreground">
-                {marketplace.source}
-                {marketplace.subdirectory === null
-                  ? null
-                  : ` · subdirectory ${marketplace.subdirectory}`}
-              </p>
-              <p className="text-2xs text-subtle-foreground">
-                {marketplace.entryCount} plugins ·{" "}
-                {formatRefreshedAt(marketplace)}
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label={`Refresh ${marketplace.displayName}`}
-                onClick={() => refresh.mutate(marketplace.name)}
-              >
-                Refresh
-              </Button>
-              {marketplace.official ? null : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Remove ${marketplace.displayName}`}
-                  onClick={() => setRemoving(marketplace)}
-                >
-                  Remove
-                </Button>
-              )}
-            </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 text-sm text-foreground">
+                    {marketplace.displayName}
+                    <span className="font-mono text-2xs text-subtle-foreground">
+                      {marketplace.name}
+                    </span>
+                    {marketplace.official ? (
+                      <Badge variant="outline" className="text-2xs font-normal">
+                        Official
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="truncate font-mono text-2xs text-subtle-foreground">
+                    {marketplace.source}
+                    {marketplace.subdirectory === null
+                      ? null
+                      : ` · subdirectory ${marketplace.subdirectory}`}
+                  </p>
+                  <p className="text-2xs text-subtle-foreground">
+                    {marketplace.entryCount} plugins ·{" "}
+                    {formatRefreshedAt(marketplace)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Refresh ${marketplace.displayName}`}
+                    onClick={() => refresh.mutate(marketplace.name)}
+                  >
+                    Refresh
+                  </Button>
+                  {marketplace.official ? null : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Remove ${marketplace.displayName}`}
+                      onClick={() => setRemoving(marketplace)}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
               </li>
             </ResourceContextMenu>
           );
