@@ -1280,7 +1280,7 @@ function MarkdownTable({ children }: MarkdownTableProps) {
   return (
     <div
       ref={breakoutRef}
-      className="my-2 flex justify-center"
+      className="my-2 flex min-w-0 justify-center"
       style={
         contained
           ? undefined
@@ -1290,7 +1290,6 @@ function MarkdownTable({ children }: MarkdownTableProps) {
             }
       }
     >
-      {}
       <div
         role="region"
         aria-label="Table (scroll horizontally for more columns)"
@@ -1298,7 +1297,7 @@ function MarkdownTable({ children }: MarkdownTableProps) {
         className={cn(
           "w-max max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "rounded-2xl border border-border-hairline",
-          contained && "max-h-[min(32rem,65dvh)] overflow-y-auto",
+          contained && "w-full",
         )}
         style={{
           minWidth: contained
@@ -1322,15 +1321,7 @@ function MarkdownTable({ children }: MarkdownTableProps) {
 }
 
 function MarkdownTableHead({ children }: MarkdownTableHeadProps) {
-  const contained = useContext(MarkdownTablesContainedContext);
-
-  return (
-    <thead
-      className={cn("bg-surface-recessed", contained && "sticky top-0 z-10")}
-    >
-      {children}
-    </thead>
-  );
+  return <thead className="bg-surface-recessed">{children}</thead>;
 }
 
 function MarkdownTableHeader({
@@ -1342,10 +1333,10 @@ function MarkdownTableHeader({
   return (
     <th
       className={cn(
-        "whitespace-nowrap border-b px-3 py-2 text-left align-top font-medium",
+        "border-b px-3 py-2 text-left align-top font-medium",
         contained
-          ? "border-border-seam text-xs font-semibold text-foreground"
-          : "border-border",
+          ? "min-w-24 whitespace-normal border-border-seam text-xs font-semibold text-foreground [overflow-wrap:anywhere]"
+          : "whitespace-nowrap border-border",
         contained &&
           numeric !== undefined &&
           "min-w-20 text-right tabular-nums",
@@ -1367,7 +1358,7 @@ function MarkdownTableCell({
       className={cn(
         "max-w-[28rem] border-b px-3 py-2 align-top",
         contained
-          ? "min-w-[8rem] border-border-seam [overflow-wrap:anywhere]"
+          ? "min-w-24 border-border-seam [overflow-wrap:anywhere]"
           : "border-border",
         contained &&
           numeric !== undefined &&

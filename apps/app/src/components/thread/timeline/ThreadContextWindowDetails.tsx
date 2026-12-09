@@ -19,6 +19,80 @@ const CATEGORY_COLORS = [
   "var(--ansi-8)",
 ];
 
+export function ThreadContextWindowGrid({
+  usage,
+}: {
+  usage: {
+    usedTokens: number;
+    modelContextWindow: number;
+    snapshot?: ContextSnapshot;
+  };
+}) {
+  const capacity = usage.modelContextWindow;
+  const used = Math.min(Math.max(usage.usedTokens, 0), capacity);
+
+  const categories =
+    usage.snapshot?.usedTokens === usage.usedTokens
+      ? usage.snapshot.categories.filter((category) => category.kind === "used")
+      : [];
+
+  let offset = 0;
+
+  const segments = categories.map((category, index) => {
+    const start = offset;
+    offset += category.tokens;
+
+    return {
+      id: category.id,
+      start,
+      end: Math.min(offset, used),
+      color: CATEGORY_COLORS[index % CATEGORY_COLORS.length],
+    };
+  });
+
+  return (
+    <div
+      aria-hidden="true"
+      className="grid grid-cols-20 gap-1 rounded-md border border-border-hairline p-2"
+    >
+      {Array.from({ length: 100 }, (_, index) => {
+        const start = (capacity * index) / 100;
+        const cellCapacity = capacity / 100;
+
+        return (
+          <span
+            key={index}
+            className="relative h-2 overflow-hidden rounded-[2px] bg-border"
+          >
+            <span
+              className="absolute inset-y-0 left-0 bg-current"
+              style={{
+                width: `${capacity > 0 ? Math.min(Math.max((used - start) / cellCapacity, 0), 1) * 100 : 0}%`,
+              }}
+            />
+            {segments.map((segment) => {
+              const from = Math.max(segment.start, start);
+              const to = Math.min(segment.end, start + cellCapacity);
+
+              return to > from ? (
+                <span
+                  key={segment.id}
+                  className="absolute inset-y-0"
+                  style={{
+                    left: `${((from - start) / cellCapacity) * 100}%`,
+                    width: `${((to - from) / cellCapacity) * 100}%`,
+                    backgroundColor: segment.color,
+                  }}
+                />
+              ) : null;
+            })}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ThreadContextWindowSegments({
   details,
   modelContextWindow,

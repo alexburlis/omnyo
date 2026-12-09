@@ -9,6 +9,7 @@ import {
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -53,6 +54,12 @@ export function ComposerSuggestionCard({
   send: ComposerSuggestionCardSend | null;
   onEdit: () => void;
 }) {
+  const isCompactViewport = useIsCompactViewport();
+
+  const [expandedSuggestion, setExpandedSuggestion] = useState<string | null>(
+    null,
+  );
+
   const dismissAction = (compact: boolean) => (
     <CardIconAction
       icon="X"
@@ -63,6 +70,43 @@ export function ComposerSuggestionCard({
   );
 
   const notice = suggestion.status === "failed" || suggestion.status === "none";
+
+  if (
+    isCompactViewport &&
+    suggestion.status === "ready" &&
+    expandedSuggestion !== suggestion.text
+  ) {
+    return (
+      <section
+        aria-label="Suggested reply"
+        data-composer-suggestion-card="ready"
+        className="flex min-w-0 items-center border-b border-border-hairline px-3"
+      >
+        <button
+          type="button"
+          aria-label="Show suggested reply"
+          aria-expanded={false}
+          data-composer-suggestion-action=""
+          className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+          onMouseDown={preventFocusSteal}
+          onClick={() => setExpandedSuggestion(suggestion.text)}
+        >
+          <Icon
+            name="Sparkles"
+            className="size-3.5 shrink-0 text-subtle-foreground"
+          />
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {suggestion.text}
+          </span>
+          <Icon
+            name="ChevronDown"
+            className="size-3.5 shrink-0 text-subtle-foreground"
+          />
+        </button>
+        {dismissAction(true)}
+      </section>
+    );
+  }
 
   return (
     <section
@@ -90,7 +134,27 @@ export function ComposerSuggestionCard({
       case "ready":
         return (
           <>
-            <CardHeader icon="Sparkles" title="Suggested reply">
+            <CardHeader
+              icon="Sparkles"
+              title={
+                isCompactViewport ? (
+                  <button
+                    type="button"
+                    aria-label="Hide suggested reply"
+                    aria-expanded={true}
+                    data-composer-suggestion-action=""
+                    className="flex cursor-pointer items-center gap-1 focus-visible:outline-2 focus-visible:outline-ring"
+                    onMouseDown={preventFocusSteal}
+                    onClick={() => setExpandedSuggestion(null)}
+                  >
+                    Suggested reply
+                    <Icon name="ChevronUp" className="size-3.5" />
+                  </button>
+                ) : (
+                  "Suggested reply"
+                )
+              }
+            >
               {suggestion.onRegenerate === undefined ? null : (
                 <CardIconAction
                   icon="RotateCcw"

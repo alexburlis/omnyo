@@ -9,7 +9,6 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { formatCompactTokenCount } from "@/components/thread/timeline/thread-context-window-usage";
-import { PromptStackCard } from "./banner/PromptStackCard";
 
 export interface CompactBeforeSendOffer {
   compactFirst: boolean;
@@ -70,36 +69,6 @@ export function CompactBeforeSendChip({
           : `The next send keeps all ${tokensLabel} tokens. Click to compact first`}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-export function CompactBeforeSendNotice({
-  tokens,
-  onCompactFirstChange,
-}: Pick<CompactBeforeSendOffer, "tokens" | "onCompactFirstChange">) {
-  return (
-    <PromptStackCard ariaLabel="Compact before sending">
-      <div className="flex min-h-8 items-center gap-1.5 py-0.5 pr-1 pl-3 text-xs">
-        <Icon
-          name="CircleArrowShrink"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-          aria-hidden
-        />
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">
-          {`Next send compacts ${formatCompactTokenCount(tokens)} tokens`}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          className="shrink-0"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onCompactFirstChange(false)}
-        >
-          Keep history
-        </Button>
-      </div>
-    </PromptStackCard>
   );
 }
 
