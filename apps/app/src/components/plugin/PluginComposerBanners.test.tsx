@@ -175,7 +175,7 @@ describe("ComposerBannersSlot", () => {
     ).toBeNull();
   });
 
-  it("places adjacent-to-composer banners from every plugin in one shared row", () => {
+  it("keeps adjacent composer banners in one ordered stack across plugins", () => {
     for (const pluginId of ["a-status-plugin", "b-chip-plugin"]) {
       setPluginSlotRegistrations(
         pluginId,
