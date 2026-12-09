@@ -2,6 +2,7 @@
 
 import {
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -190,5 +191,85 @@ describe("OnboardingPermissionsStep", () => {
         mode: "auto",
       }),
     );
+  });
+
+  it("shows the inline Omnyo drag tile when desktop drag is available and auto-dismisses when granted", () => {
+    const startMacosAppBundleDrag = vi.fn();
+    const revealMacosAppBundle = vi.fn();
+    const dismissMacosPermissionHelper = vi.fn();
+
+    window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+      ...createNoopDesktopBrowserApi(),
+      startMacosAppBundleDrag,
+      revealMacosAppBundle,
+      dismissMacosPermissionHelper,
+    });
+
+    const { rerender } = render(
+      <OnboardingPermissionsStep
+        chrome={chrome}
+        hostId="host_mac"
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+        checking={false}
+        onRecheck={vi.fn()}
+        onBack={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    const tile = screen.getByTestId("macos-app-drag-tile");
+    const dragEvent = createEvent.dragStart(tile);
+    fireEvent(tile, dragEvent);
+    expect(dragEvent.defaultPrevented).toBe(true);
+    expect(startMacosAppBundleDrag).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
+    expect(revealMacosAppBundle).toHaveBeenCalledTimes(1);
+    expect(dismissMacosPermissionHelper).not.toHaveBeenCalled();
+
+    rerender(
+      <OnboardingPermissionsStep
+        chrome={chrome}
+        hostId="host_mac"
+        permissions={makePermissions({
+          overall: "ready",
+          fullDiskAccess: { status: "granted" },
+        })}
+        checking={false}
+        onRecheck={vi.fn()}
+        onBack={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
+    expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the inline Omnyo drag tile in browser-only sessions without desktop drag API", () => {
+    delete window.omnyoDesktop;
+
+    render(
+      <OnboardingPermissionsStep
+        chrome={chrome}
+        hostId="host_mac"
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+        checking={false}
+        onRecheck={vi.fn()}
+        onBack={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
   });
 });

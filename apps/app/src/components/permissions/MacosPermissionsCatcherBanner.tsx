@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -23,6 +23,7 @@ import { hostMacosPermissionsQueryKey } from "@/hooks/queries/query-keys";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
+import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { getSettingsMachineRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
 
@@ -408,6 +409,18 @@ export function MacosPermissionsCatcherBanner({
         currentPathname: location.pathname,
       })
     : null;
+
+  const hadActiveAlertRef = useRef(false);
+
+  useEffect(() => {
+    const hasAlert = alert !== null;
+
+    if (hadActiveAlertRef.current && !hasAlert) {
+      getDesktopBrowserApi()?.dismissMacosPermissionHelper?.();
+    }
+
+    hadActiveAlertRef.current = hasAlert;
+  }, [alert]);
 
   const activeHostId = alert?.host.id ?? null;
 

@@ -406,6 +406,9 @@ export interface OmnyoDesktopBrowserApi {
   ): Promise<OmnyoDesktopBrowserImportCookiesResult>;
   openFullDiskAccessSettings?(): void;
   openMacosPrivacySettings?(pane: OmnyoDesktopMacosPrivacyPane): void;
+  startMacosAppBundleDrag?(): void;
+  revealMacosAppBundle?(): void;
+  dismissMacosPermissionHelper?(): void;
   cookieSyncStatus?(): Promise<DesktopBrowserCookieSyncStatus>;
   configureCookieSync?(
     source: DesktopBrowserCookieSyncSource | null,

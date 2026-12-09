@@ -14,6 +14,7 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
+import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 
 export interface MacosPermissionsSectionProps {
   hostId?: string | null;
@@ -131,13 +132,18 @@ export function MacosPermissionsSection({
   const {
     actionError,
     canDismissCaughtIssue,
+    canDragMacosAppBundle,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
+    canRevealMacosAppBundle,
     dismissCaughtIssue,
+    dismissMacosPermissionHelper,
     dismissing,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
+    revealMacosAppBundle,
+    startMacosAppBundleDrag,
   } = useMacosPermissionsActions({
     hostId,
     isThisMachine,
@@ -146,6 +152,12 @@ export function MacosPermissionsSection({
     onRecheck,
     hostsApi,
   });
+
+  useEffect(() => {
+    if (isThisMachine && permissions.overall === "ready") {
+      dismissMacosPermissionHelper();
+    }
+  }, [dismissMacosPermissionHelper, isThisMachine, permissions.overall]);
 
   useEffect(() => {
     if (!isThisMachine || !onRecheck) {
@@ -304,6 +316,22 @@ export function MacosPermissionsSection({
             ))}
           </StatusList>
         </div>
+      ) : null}
+
+      {isThisMachine &&
+      canDragMacosAppBundle &&
+      (fdaStatus === "denied" || caughtIssues.length > 0) ? (
+        <MacosAppDragTile
+          targetLabel={
+            caughtIssues[0] !== undefined
+              ? macosPermissionDisplayLabel(caughtIssues[0].permission)
+              : "Full Disk Access"
+          }
+          onStartDrag={startMacosAppBundleDrag}
+          onRevealInFinder={
+            canRevealMacosAppBundle ? revealMacosAppBundle : undefined
+          }
+        />
       ) : null}
 
       {attribution.status === "standaloneNode" ? (

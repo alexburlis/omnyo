@@ -20,6 +20,7 @@ import {
 import {
   OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
   OMNYO_DESKTOP_BROWSER_DETACH_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
   OMNYO_DESKTOP_BROWSER_FOCUS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_HOST_FOCUS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_FOCUSED_CHANNEL,
@@ -28,13 +29,16 @@ import {
   OMNYO_DESKTOP_BROWSER_GO_BACK_CHANNEL,
   OMNYO_DESKTOP_BROWSER_GO_FORWARD_CHANNEL,
   OMNYO_DESKTOP_BROWSER_NAVIGATE_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL,
   OMNYO_DESKTOP_BROWSER_RELOAD_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SCOPED_OPEN_TAB_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SET_BOUNDS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SET_VISIBLE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SNAPSHOT_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STATE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STOP_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STOP_FIND_IN_PAGE_CHANNEL,
@@ -275,6 +279,7 @@ describe("desktop preload browser API", () => {
       "configureCookieSync",
       "cookieSyncStatus",
       "detach",
+      "dismissMacosPermissionHelper",
       "evaluate",
       "findInPage",
       "focus",
@@ -298,11 +303,13 @@ describe("desktop preload browser API", () => {
       "openMacosPrivacySettings",
       "releaseControl",
       "reload",
+      "revealMacosAppBundle",
       "runCookieSync",
       "setBounds",
       "setHostFocus",
       "setVisible",
       "setVisibleWithoutFocus",
+      "startMacosAppBundleDrag",
       "stop",
       "stopFindInPage",
     ]);
@@ -324,6 +331,10 @@ describe("desktop preload browser API", () => {
     api.browser.setVisibleWithoutFocus?.(visibleRequest);
     api.browser.findInPage?.(findRequest);
     api.browser.stopFindInPage?.(stopFindRequest);
+    api.browser.openMacosPrivacySettings?.("fullDiskAccess");
+    api.browser.startMacosAppBundleDrag?.();
+    api.browser.revealMacosAppBundle?.();
+    api.browser.dismissMacosPermissionHelper?.();
     expect(api.focusWindow).toBeTypeOf("function");
     api.focusWindow?.();
     api.setTheme("dark");
@@ -392,6 +403,22 @@ describe("desktop preload browser API", () => {
       {
         channel: OMNYO_DESKTOP_BROWSER_STOP_FIND_IN_PAGE_CHANNEL,
         payload: stopFindRequest,
+      },
+      {
+        channel: OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+        payload: "fullDiskAccess",
+      },
+      {
+        channel: OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
+        payload: undefined,
+      },
+      {
+        channel: OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
+        payload: undefined,
+      },
+      {
+        channel: OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
+        payload: undefined,
       },
       { channel: OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL, payload: undefined },
       { channel: OMNYO_DESKTOP_SET_THEME_CHANNEL, payload: "dark" },

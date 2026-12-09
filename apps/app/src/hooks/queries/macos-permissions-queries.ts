@@ -378,6 +378,32 @@ export function useMacosPermissionsActions({
   const canDismissCaughtIssue =
     hostId !== null && typeof api?.dismissMacosPermissionIssue === "function";
 
+  const canDragMacosAppBundle =
+    isThisMachine && desktopBrowser?.startMacosAppBundleDrag !== undefined;
+
+  const startMacosAppBundleDrag = useCallback((): void => {
+    if (!canDragMacosAppBundle) {
+      return;
+    }
+
+    desktopBrowser?.startMacosAppBundleDrag?.();
+  }, [canDragMacosAppBundle, desktopBrowser]);
+
+  const canRevealMacosAppBundle =
+    isThisMachine && desktopBrowser?.revealMacosAppBundle !== undefined;
+
+  const revealMacosAppBundle = useCallback((): void => {
+    if (!canRevealMacosAppBundle) {
+      return;
+    }
+
+    desktopBrowser?.revealMacosAppBundle?.();
+  }, [canRevealMacosAppBundle, desktopBrowser]);
+
+  const dismissMacosPermissionHelper = useCallback((): void => {
+    desktopBrowser?.dismissMacosPermissionHelper?.();
+  }, [desktopBrowser]);
+
   const dismissCaughtIssue = useCallback(
     async (permission?: MacosPermissionKind): Promise<void> => {
       if (
@@ -412,12 +438,17 @@ export function useMacosPermissionsActions({
   return {
     actionError,
     canDismissCaughtIssue,
+    canDragMacosAppBundle,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
+    canRevealMacosAppBundle,
     dismissCaughtIssue,
+    dismissMacosPermissionHelper,
     dismissing,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase: effectiveRepairPhase,
+    revealMacosAppBundle,
+    startMacosAppBundleDrag,
   };
 }

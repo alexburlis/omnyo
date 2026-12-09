@@ -12,6 +12,7 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
+import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
 
 export interface OnboardingPermissionsStepProps {
@@ -95,11 +96,16 @@ export function OnboardingPermissionsStep({
 
   const {
     actionError,
+    canDragMacosAppBundle,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
+    canRevealMacosAppBundle,
+    dismissMacosPermissionHelper,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
+    revealMacosAppBundle,
+    startMacosAppBundleDrag,
   } = useMacosPermissionsActions({
     hostId,
     isThisMachine: true,
@@ -108,6 +114,12 @@ export function OnboardingPermissionsStep({
     onRecheck,
     hostsApi,
   });
+
+  useEffect(() => {
+    if (fdaStatus === "granted") {
+      dismissMacosPermissionHelper();
+    }
+  }, [dismissMacosPermissionHelper, fdaStatus]);
 
   const canOpenSettingsDirectly =
     fdaStatus === "denied" && canOpenSettingsForPermission("fullDiskAccess");
@@ -244,6 +256,16 @@ export function OnboardingPermissionsStep({
             />
           ) : null}
         </StatusList>
+
+        {fdaStatus !== "granted" && canDragMacosAppBundle ? (
+          <MacosAppDragTile
+            targetLabel="Full Disk Access"
+            onStartDrag={startMacosAppBundleDrag}
+            onRevealInFinder={
+              canRevealMacosAppBundle ? revealMacosAppBundle : undefined
+            }
+          />
+        ) : null}
 
         {attribution?.status === "standaloneNode" ? (
           <Notice

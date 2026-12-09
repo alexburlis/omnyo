@@ -2,6 +2,7 @@
 
 import {
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -277,5 +278,65 @@ describe("MacosPermissionsSection", () => {
     );
 
     expect(screen.getByText("Signed app")).toBeTruthy();
+  });
+
+  it("renders inline drag tile only for this local desktop machine and dismisses helper once ready", () => {
+    const startMacosAppBundleDrag = vi.fn();
+    const revealMacosAppBundle = vi.fn();
+    const dismissMacosPermissionHelper = vi.fn();
+
+    window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+      ...createNoopDesktopBrowserApi(),
+      startMacosAppBundleDrag,
+      revealMacosAppBundle,
+      dismissMacosPermissionHelper,
+    });
+
+    const { rerender } = render(
+      <MacosPermissionsSection
+        hostId="host_mac"
+        hostName="Mac Pro"
+        isThisMachine
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+      />,
+    );
+
+    const tile = screen.getByTestId("macos-app-drag-tile");
+    fireEvent(tile, createEvent.dragStart(tile));
+    expect(startMacosAppBundleDrag).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
+    expect(revealMacosAppBundle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MacosPermissionsSection
+        hostId="host_mac"
+        hostName="Remote Mac"
+        isThisMachine={false}
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+      />,
+    );
+
+    expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
+
+    rerender(
+      <MacosPermissionsSection
+        hostId="host_mac"
+        hostName="Mac Pro"
+        isThisMachine
+        permissions={makePermissions({
+          overall: "ready",
+          fullDiskAccess: { status: "granted" },
+        })}
+      />,
+    );
+
+    expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
   });
 });

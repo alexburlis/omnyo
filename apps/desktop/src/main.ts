@@ -320,7 +320,6 @@ import {
   omnyoDesktopMacosPrivacyPaneSchema,
   omnyoDesktopZoomCommandSchema,
   omnyoDesktopWindowFindRequestSchema,
-  type OmnyoDesktopMacosPrivacyPane,
   type OmnyoDesktopZoomCommand,
 } from "@omnyo/desktop-contract";
 import { nextZoomFactor } from "./desktop-zoom.js";
@@ -332,7 +331,14 @@ import {
   OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
 } from "./desktop-browser-ipc.js";
+import {
+  createMacosPermissionGuidanceController,
+  type MacosPermissionGuidanceController,
+} from "./macos-permission-guidance.js";
 import { parseDesktopSystemConfig } from "./desktop-system-config.js";
 import { ensurePackagedUserShellPath } from "./desktop-shell-path.js";
 import { resolveDesktopReloadShortcut } from "./desktop-reload-shortcut.js";
@@ -557,6 +563,8 @@ let logViewerTailer: LogTailer | null = null;
 let logViewerWindow: BrowserWindow | null = null;
 
 let logViewerWindowUrl: string | null = null;
+
+let macosPermissionGuidance: MacosPermissionGuidanceController | null = null;
 
 let systemConfigSync: SystemConfigSync | null = null;
 
@@ -1495,7 +1503,8 @@ function refreshApplicationMenu(): void {
 
       if (
         !(browserWindow instanceof BrowserWindow) ||
-        browserWindow === logViewerWindow
+        browserWindow === logViewerWindow ||
+        macosPermissionGuidance?.isGuidanceWindow(browserWindow)
       ) {
         browserWindow.close();
 
@@ -3132,6 +3141,7 @@ async function finishQuit(): Promise<void> {
   desktopAutoUpdateService?.stop();
   desktopBrowserViewManager?.destroyAll();
   desktopFindViewManager?.destroyAll();
+  macosPermissionGuidance?.dismiss();
   await desktopWindowFactory?.persistOpenWindows();
   await stopOwnedRuntime();
 }
@@ -4045,6 +4055,10 @@ async function runDesktopApp(): Promise<void> {
     "server-url-dialog-preload.cjs",
   );
 
+  const resolvedMacosGuidancePreloadPath = distPreloadPath(
+    "macos-permission-guidance-preload.cjs",
+  );
+
   const serverUrl = resolveDesktopServerUrl({ env: process.env });
   builtinServerUrl = serverUrl;
   desktopBridgePath = bridgePath;
@@ -4060,6 +4074,10 @@ async function runDesktopApp(): Promise<void> {
       resolvedExistingServerDialogPreloadPath,
     ],
     ["log viewer preload script", resolvedLogViewerPreloadPath],
+    [
+      "macOS permission guidance preload script",
+      resolvedMacosGuidancePreloadPath,
+    ],
     ["preload script", preloadPath],
     ["browser page preload script", browserPagePreloadPath],
     ["find bar preload script", findBarPreloadPath],
@@ -4068,6 +4086,12 @@ async function runDesktopApp(): Promise<void> {
   ] as const) {
     assertPathExists({ label, path });
   }
+
+  macosPermissionGuidance = createMacosPermissionGuidanceController({
+    preloadPath: resolvedMacosGuidancePreloadPath,
+    iconPath,
+    logWarning: (message) => desktopLogger.warn(message),
+  });
 
   if (
     process.platform === "darwin" &&
@@ -4532,36 +4556,35 @@ async function runDesktopApp(): Promise<void> {
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
     () => {
-      if (process.platform !== "darwin") return;
-      void shell.openExternal(
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-      );
+      macosPermissionGuidance?.openSettingsWithGuidance("fullDiskAccess");
     },
   );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
     (_event, payload: unknown) => {
-      if (process.platform !== "darwin") return;
       const parsed = omnyoDesktopMacosPrivacyPaneSchema.safeParse(payload);
 
       if (!parsed.success) return;
 
-      const paneUrlByKind: Record<OmnyoDesktopMacosPrivacyPane, string> = {
-        fullDiskAccess:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-        filesAndFolders:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
-        accessibility:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        screenRecording:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-        microphone:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-        automation:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
-      };
-
-      void shell.openExternal(paneUrlByKind[parsed.data]);
+      macosPermissionGuidance?.openSettingsWithGuidance(parsed.data);
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
+    (event) => {
+      macosPermissionGuidance?.startAppBundleDrag(event.sender);
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
+    () => {
+      macosPermissionGuidance?.revealAppBundle();
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
+    () => {
+      macosPermissionGuidance?.dismiss();
     },
   );
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, (event) => {

@@ -12,5 +12,5 @@ export const LazyPluginPanelRightPanelHost = defineSplit<
     import("./PluginPanelRightPanelHost").then(
       (module) => module.PluginPanelRightPanelHost,
     ),
-  loading: PluginPanelLoading,
+  loading: () => <PluginPanelLoading />,
 });
