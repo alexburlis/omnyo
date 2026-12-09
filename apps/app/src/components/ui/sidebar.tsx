@@ -1263,6 +1263,10 @@ function scheduleSidebarMobileRealization(realize: () => void): () => void {
 
 type MobileSidebarMotionDirection = "opening" | "closing" | null;
 
+type MobileCloseSpringState =
+  | { phase: "idle" }
+  | { phase: "closing"; requestId: number };
+
 type SidebarContext = {
   state: "expanded" | "collapsed";
   open: boolean;
@@ -1481,8 +1485,12 @@ const SidebarProvider = React.forwardRef<
     const [suppressMobileCloseAnimation, setSuppressMobileCloseAnimation] =
       React.useState(false);
 
-    const [isMobileSidebarClosing, setIsMobileSidebarClosing] =
-      React.useState(false);
+    const [mobileCloseState, setMobileCloseState] =
+      React.useState<MobileCloseSpringState>({ phase: "idle" });
+
+    const isMobileSidebarClosing = mobileCloseState.phase === "closing";
+    const closeRequestIdRef = React.useRef(0);
+    const pendingCloseSpringRef = React.useRef(false);
 
     const [hasRealizedMobileSidebar, setHasRealizedMobileSidebar] =
       React.useState(false);
@@ -1556,10 +1564,11 @@ const SidebarProvider = React.forwardRef<
     const cancelMobileMotion = React.useCallback(() => {
       const active = mobileMotionRef.current;
       mobileMotionRef.current = { direction: null, cancel: null };
+      pendingCloseSpringRef.current = false;
       clearMobileSettleTimeout();
       cancelSidebarMobileSpringAnimations();
       active.cancel?.();
-      setIsMobileSidebarClosing(false);
+      setMobileCloseState({ phase: "idle" });
     }, [clearMobileSettleTimeout]);
 
     const openMobileRef = React.useRef(openMobile);
@@ -1612,26 +1621,73 @@ const SidebarProvider = React.forwardRef<
     const closeMobileSidebar = React.useCallback(() => {
       if (
         !openMobileRef.current ||
-        mobileMotionRef.current.direction === "closing"
+        getMobileMotionDirection() === "closing" ||
+        pendingCloseSpringRef.current
       ) {
         return;
       }
 
       cancelMobileMotion();
-      setIsMobileSidebarClosing(true);
+      closeRequestIdRef.current += 1;
+      const requestId = closeRequestIdRef.current;
+      pendingCloseSpringRef.current = true;
+      registerMobileMotion("closing", () => {
+        pendingCloseSpringRef.current = false;
+        clearMobileSettleTimeout();
+      });
+      setMobileCloseState({ phase: "closing", requestId });
       shellHaptic("impact-light");
-      const settleMs = springSidebarMobileProgress(1, 0);
-      registerMobileMotion("closing", clearMobileSettleTimeout);
-      mobileSettleTimeoutRef.current = window.setTimeout(() => {
+    }, [
+      cancelMobileMotion,
+      clearMobileSettleTimeout,
+      getMobileMotionDirection,
+      registerMobileMotion,
+    ]);
+
+    React.useLayoutEffect(() => {
+      if (
+        mobileCloseState.phase !== "closing" ||
+        !pendingCloseSpringRef.current
+      ) {
+        return;
+      }
+
+      pendingCloseSpringRef.current = false;
+
+      if (!openMobileRef.current) {
+        registerMobileMotion(null, null);
+        setMobileCloseState({ phase: "idle" });
+
+        return;
+      }
+
+      const finishClose = () => {
         mobileSettleTimeoutRef.current = null;
         registerMobileMotion(null, null);
-        pendingClearDragAttributesRef.current = true;
+
+        if (openMobileRef.current) {
+          pendingClearDragAttributesRef.current = true;
+        } else {
+          clearSidebarMobileDragStyles();
+        }
+
         setSuppressMobileOpenAnimation(false);
         setSuppressMobileCloseAnimation(true);
-        setIsMobileSidebarClosing(false);
+        setMobileCloseState({ phase: "idle" });
         setOpenMobile(false);
-      }, settleMs);
-    }, [cancelMobileMotion, clearMobileSettleTimeout, registerMobileMotion]);
+      };
+
+      const settleMs = springSidebarMobileProgress(1, 0);
+
+      if (settleMs <= 0) {
+        finishClose();
+
+        return;
+      }
+
+      registerMobileMotion("closing", clearMobileSettleTimeout);
+      mobileSettleTimeoutRef.current = window.setTimeout(finishClose, settleMs);
+    }, [clearMobileSettleTimeout, mobileCloseState, registerMobileMotion]);
 
     const scheduleDeferredMobileOpenCommit = React.useCallback(
       (commitOpenState: () => void) => {

@@ -24,6 +24,7 @@ import {
   type SetStateAction,
 } from "react";
 import { useRouteState } from "@/hooks/useRouteState";
+import { isPendingChatId } from "@/lib/pending-chat-creations";
 import {
   getThreadRoutePath,
   type ThreadRoutePathArgs,
@@ -863,9 +864,85 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     [navigate, setMaximizedPaneId, store],
   );
 
+  const activeCompactThread = useMemo<ThreadRoutePathArgs | null>(
+    () =>
+      !splitWorkspaceActive &&
+      currentContent?.kind === "thread" &&
+      !isPendingChatId(currentContent.threadId)
+        ? {
+            projectId: currentContent.projectId,
+            threadId: currentContent.threadId,
+          }
+        : null,
+    [currentContent, splitWorkspaceActive],
+  );
+
+  const [lastCompactThread, setLastCompactThread] =
+    useState<ThreadRoutePathArgs | null>(() => activeCompactThread);
+
+  useLayoutEffect(() => {
+    if (splitWorkspaceActive) {
+      setLastCompactThread(null);
+
+      return;
+    }
+
+    if (activeCompactThread !== null) {
+      setLastCompactThread((previous) =>
+        previous !== null &&
+        previous.projectId === activeCompactThread.projectId &&
+        previous.threadId === activeCompactThread.threadId
+          ? previous
+          : activeCompactThread,
+      );
+    }
+  }, [activeCompactThread, splitWorkspaceActive]);
+
+  const retainedCompactThread = splitWorkspaceActive
+    ? null
+    : (activeCompactThread ?? lastCompactThread);
+
+  const compactFocusedPaneIdRef = useLatestRef(layout?.focusedPaneId ?? null);
+
+  const retainedCompactThreadContent = useMemo<PaneContent | null>(
+    () =>
+      retainedCompactThread === null
+        ? null
+        : threadPaneContent(retainedCompactThread),
+    [retainedCompactThread],
+  );
+
+  const closePaneRef = useLatestRef(closePane);
+
+  const closeCompactThreadPane = useCallback(() => {
+    const focusedPaneId = compactFocusedPaneIdRef.current;
+
+    if (focusedPaneId !== null) {
+      closePaneRef.current(focusedPaneId);
+    }
+  }, [closePaneRef, compactFocusedPaneIdRef]);
+
+  const navigateCompactThreadInPane = useCallback(
+    (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) => {
+      const focusedPaneId = compactFocusedPaneIdRef.current;
+
+      if (focusedPaneId !== null && retainedCompactThreadContent !== null) {
+        navigateInPane(
+          focusedPaneId,
+          retainedCompactThreadContent,
+          thread,
+          options,
+        );
+      }
+    },
+    [compactFocusedPaneIdRef, navigateInPane, retainedCompactThreadContent],
+  );
+
   if (layout === null || currentContent === null) return null;
 
   if (!splitWorkspaceActive) {
+    const showingRetainedCompactThread = activeCompactThread !== null;
+
     const renderContent = (content: PaneContent) => (
       <StandalonePaneContent
         content={content}
@@ -880,15 +957,33 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     );
 
     return (
-      <RetainedPluginPanels
-        key={layout.focusedPaneId}
-        content={currentContent}
-        renderPanel={renderContent}
-      >
-        {currentContent.kind === "plugin-panel"
-          ? null
-          : renderContent(currentContent)}
-      </RetainedPluginPanels>
+      <>
+        {retainedCompactThread !== null ? (
+          <DefaultPaneContextProvider
+            isFocused={showingRetainedCompactThread}
+            onRequestClose={closeCompactThreadPane}
+            navigateInPane={navigateCompactThreadInPane}
+          >
+            <ThreadDetailView
+              surface="pane"
+              projectId={retainedCompactThread.projectId}
+              threadId={retainedCompactThread.threadId}
+              timelineEnabled
+              visible={showingRetainedCompactThread}
+            />
+          </DefaultPaneContextProvider>
+        ) : null}
+        <RetainedPluginPanels
+          key={layout.focusedPaneId}
+          content={currentContent}
+          renderPanel={renderContent}
+        >
+          {currentContent.kind === "plugin-panel" ||
+          showingRetainedCompactThread
+            ? null
+            : renderContent(currentContent)}
+        </RetainedPluginPanels>
+      </>
     );
   }
 
@@ -1264,12 +1359,10 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [onMovePaneToSide, paneId],
   );
 
-  const contentRef = useLatestRef(content);
-
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, contentRef.current, thread, options),
-    [contentRef, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, content, thread, options),
+    [content, onNavigateInPane, paneId],
   );
 
   const beginPaneDrag = useMemo(
@@ -1416,12 +1509,10 @@ function StandalonePaneContent({
     [canRequestClose, onRequestCloseRef],
   );
 
-  const contentRef = useLatestRef(content);
-
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, contentRef.current, thread, options),
-    [contentRef, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, content, thread, options),
+    [content, onNavigateInPane, paneId],
   );
 
   if (content.kind === "thread" || content.kind === "new-thread") {

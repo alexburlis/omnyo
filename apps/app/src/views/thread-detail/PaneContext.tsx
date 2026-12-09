@@ -145,19 +145,21 @@ export function useOptionalPaneContext(): PaneContextValue | null {
 
 interface DefaultPaneContextProviderProps {
   children: ReactNode;
+  isFocused?: boolean;
   onRequestClose: (() => void) | null;
   navigateInPane: PaneContextValue["navigateInPane"];
 }
 
 export function DefaultPaneContextProvider({
   children,
+  isFocused = true,
   onRequestClose,
   navigateInPane,
 }: DefaultPaneContextProviderProps) {
   const value = useMemo<PaneContextValue>(
     () => ({
       paneId: "main",
-      isFocused: true,
+      isFocused,
       isSplitPane: false,
       secondaryPanelHost: null,
       reservesWindowPanelToggle: false,
@@ -169,7 +171,7 @@ export function DefaultPaneContextProvider({
       ownsWindowTopLeft: true,
       navigateInPane,
     }),
-    [navigateInPane, onRequestClose],
+    [isFocused, navigateInPane, onRequestClose],
   );
 
   return <PaneContext.Provider value={value}>{children}</PaneContext.Provider>;
