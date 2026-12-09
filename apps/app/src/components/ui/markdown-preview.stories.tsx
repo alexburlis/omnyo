@@ -44,6 +44,36 @@ function PreviewStage({ children }: { children: ReactNode }) {
   );
 }
 
+function storyScreenDataUrl({
+  accent,
+  height,
+  label,
+  width,
+}: {
+  accent: string;
+  height: number;
+  label: string;
+  width: number;
+}) {
+  const headerHeight = Math.max(8, Math.round(height * 0.09));
+  const inset = Math.max(4, Math.round(Math.min(width, height) * 0.05));
+  const fontSize = Math.max(10, Math.round(Math.min(width, height) * 0.07));
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="12" fill="#18181b" stroke="#52525b" stroke-width="2"/><rect x="${inset}" y="${inset}" width="${Math.max(8, width - inset * 2)}" height="${headerHeight}" rx="6" fill="${accent}"/><text x="${width / 2}" y="${height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Inter, Arial, sans-serif" font-size="${fontSize}" font-weight="600" fill="#f4f4f5">${label}</text></svg>`;
+
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function storyBadgeDataUrl(label: string, accent: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="20" viewBox="0 0 90 20"><rect width="90" height="20" rx="4" fill="${accent}"/><text x="45" y="13" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="600" fill="#ffffff">${label}</text></svg>`;
+
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function storySvgUrlTransform(url: string): string {
+  return url.startsWith("data:image/svg+xml;") ? url : "";
+}
+
 const BASICS_MARKDOWN = `# Heading 1
 
 ## Heading 2
@@ -209,6 +239,73 @@ horizontally inside it.
 Notice the scrollbar inside the wrapper — the surrounding paragraphs stay at
 the column width.`;
 
+const PORTRAIT_SHOTS = [
+  storyScreenDataUrl({
+    accent: "#2563eb",
+    height: 844,
+    label: "Picker Top",
+    width: 390,
+  }),
+  storyScreenDataUrl({
+    accent: "#059669",
+    height: 844,
+    label: "Scrolled",
+    width: 390,
+  }),
+  storyScreenDataUrl({
+    accent: "#d97706",
+    height: 844,
+    label: "Plan Preview",
+    width: 390,
+  }),
+  storyScreenDataUrl({
+    accent: "#7c3aed",
+    height: 844,
+    label: "Guide",
+    width: 390,
+  }),
+  storyScreenDataUrl({
+    accent: "#db2777",
+    height: 844,
+    label: "Chest",
+    width: 390,
+  }),
+  storyScreenDataUrl({
+    accent: "#0891b2",
+    height: 844,
+    label: "Workout",
+    width: 390,
+  }),
+] as const;
+
+const LANDSCAPE_SHOTS = [
+  storyScreenDataUrl({
+    accent: "#2563eb",
+    height: 720,
+    label: "Desktop 1",
+    width: 1280,
+  }),
+  storyScreenDataUrl({
+    accent: "#059669",
+    height: 720,
+    label: "Desktop 2",
+    width: 1280,
+  }),
+  storyScreenDataUrl({
+    accent: "#d97706",
+    height: 720,
+    label: "Desktop 3",
+    width: 1280,
+  }),
+] as const;
+
+const BADGE_SHOTS = [
+  storyBadgeDataUrl("build pass", "#16a34a"),
+  storyBadgeDataUrl("v1.0.310", "#2563eb"),
+  storyBadgeDataUrl("cov 98%", "#0d9488"),
+  storyBadgeDataUrl("MIT", "#52525b"),
+] as const;
+
 export function Overview() {
   return (
     <StoryCard>
@@ -287,6 +384,183 @@ export function Overview() {
       >
         <PreviewStage>
           <MarkdownPreview content={SCROLLING_TABLE_MARKDOWN} />
+        </PreviewStage>
+      </StoryRow>
+    </StoryCard>
+  );
+}
+
+export function ImageGroups() {
+  const fourAdjacent = [
+    "### Live iPhone Screenshots",
+    `![Picker Top](${PORTRAIT_SHOTS[0]})`,
+    `![Scrolled](${PORTRAIT_SHOTS[1]})`,
+    `![Plan Preview](${PORTRAIT_SHOTS[2]})`,
+    `![Guide](${PORTRAIT_SHOTS[3]})`,
+  ].join("\n");
+
+  const fourBlankSeparated = [
+    `![Picker Top](${PORTRAIT_SHOTS[0]})`,
+    `![Scrolled](${PORTRAIT_SHOTS[1]})`,
+    `![Plan Preview](${PORTRAIT_SHOTS[2]})`,
+    `![Guide](${PORTRAIT_SHOTS[3]})`,
+  ].join("\n\n");
+
+  const twoLandscape = LANDSCAPE_SHOTS.slice(0, 2)
+    .map((src, index) => `![Desktop ${index + 1}](${src})`)
+    .join("\n");
+
+  const threeLandscape = LANDSCAPE_SHOTS.map(
+    (src, index) => `![Desktop ${index + 1}](${src})`,
+  ).join("\n");
+
+  const sixPortrait = PORTRAIT_SHOTS.map(
+    (src, index) => `![Shot ${index + 1}](${src})`,
+  ).join("\n");
+
+  const mixedShapes = [
+    `![Desktop](${LANDSCAPE_SHOTS[0]})`,
+    `![Mobile](${PORTRAIT_SHOTS[0]})`,
+  ].join("\n");
+
+  const badges = BADGE_SHOTS.map(
+    (src, index) => `![Badge ${index + 1}](${src})`,
+  ).join(" ");
+
+  const threePortrait = PORTRAIT_SHOTS.slice(0, 3)
+    .map((src, index) => `![Bubble ${index + 1}](${src})`)
+    .join("\n");
+
+  return (
+    <StoryCard>
+      <StoryRow
+        label="4 portrait (adjacent lines)"
+        hint="4 phone screenshots sit side-by-side on one row"
+      >
+        <PreviewStage>
+          <div data-story-case="portrait-4-adjacent">
+            <MarkdownPreview
+              content={fourAdjacent}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="4 portrait (blank lines)"
+        hint="blank-line-separated image paragraphs group into the same row"
+      >
+        <PreviewStage>
+          <div data-story-case="portrait-4-blank">
+            <MarkdownPreview
+              content={fourBlankSeparated}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow label="2 landscape" hint="2 wide screenshots share 2 columns">
+        <PreviewStage>
+          <div data-story-case="landscape-2">
+            <MarkdownPreview
+              content={twoLandscape}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow label="3 landscape" hint="3 wide screenshots share 3 columns">
+        <PreviewStage>
+          <div data-story-case="landscape-3">
+            <MarkdownPreview
+              content={threeLandscape}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="6 portrait"
+        hint="4 per row on desktop wrapping cleanly to 4+2"
+      >
+        <PreviewStage>
+          <div data-story-case="portrait-6">
+            <MarkdownPreview
+              content={sixPortrait}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="mixed shapes"
+        hint="landscape and portrait images preserve natural aspect ratios"
+      >
+        <PreviewStage>
+          <div data-story-case="mixed-2">
+            <MarkdownPreview
+              content={mixedShapes}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="4 small badges"
+        hint="intrinsic small images keep their natural dimensions"
+      >
+        <PreviewStage>
+          <div data-story-case="badges-4">
+            <MarkdownPreview
+              content={badges}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="single standalone portrait"
+        hint="single image keeps natural aspect without stretching to 16:9"
+      >
+        <PreviewStage>
+          <div data-story-case="portrait-1">
+            <MarkdownPreview
+              content={`![Single](${PORTRAIT_SHOTS[0]})`}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="user bubble (w-fit)"
+        hint="shrink-wrapped user message bubble expands around grouped images"
+      >
+        <PreviewStage>
+          <div
+            data-story-case="user-bubble"
+            className="ml-auto w-fit max-w-[70%] rounded-2xl border border-border-seam bg-surface-recessed px-4 py-2.5"
+          >
+            <MarkdownPreview
+              content={threePortrait}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
+        </PreviewStage>
+      </StoryRow>
+      <StoryRow
+        label="narrow column (350px)"
+        hint="narrow container respects 8rem minimum slot width"
+      >
+        <PreviewStage>
+          <div
+            data-story-case="narrow-350"
+            className="w-[350px] max-w-full rounded-lg border border-border p-3"
+          >
+            <MarkdownPreview
+              content={fourAdjacent}
+              urlTransform={storySvgUrlTransform}
+            />
+          </div>
         </PreviewStage>
       </StoryRow>
     </StoryCard>

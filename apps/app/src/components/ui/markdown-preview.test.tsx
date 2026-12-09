@@ -1119,4 +1119,137 @@ describe("MarkdownPreview", () => {
       container.querySelector('a[href="https://example.com"]')?.textContent,
     ).toBe("This should remain a link");
   });
+
+  it("groups consecutive Markdown images without forcing 16:9 aspect-video", () => {
+    const cases: ReadonlyArray<{
+      content: string;
+      count: number;
+      preserveSoftBreaks?: boolean;
+    }> = [
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+          "![Four](https://example.com/4.png)",
+        ].join("\n"),
+        count: 4,
+      },
+      {
+        content:
+          "![One](https://example.com/1.png) ![Two](https://example.com/2.png)",
+        count: 2,
+      },
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+        ].join("\n"),
+        count: 3,
+        preserveSoftBreaks: true,
+      },
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+        ].join("\n\n"),
+        count: 3,
+      },
+      {
+        content: [
+          "[![One](https://example.com/1.png)](https://example.com/a)",
+          "[![Two](https://example.com/2.png)](https://example.com/b)",
+        ].join("\n"),
+        count: 2,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const { container, unmount } = render(
+        <MarkdownPreview
+          content={testCase.content}
+          threadMentions={
+            testCase.preserveSoftBreaks
+              ? { mentions: [], preserveSoftBreaks: true }
+              : undefined
+          }
+        />,
+      );
+
+      const group = container.querySelector("[data-markdown-image-group]");
+      expect(group).not.toBeNull();
+      expect(group?.getAttribute("data-markdown-image-count")).toBe(
+        String(testCase.count),
+      );
+      expect(group?.querySelectorAll("p")).toHaveLength(0);
+
+      const images = Array.from(group?.querySelectorAll("img") ?? []);
+      expect(images).toHaveLength(testCase.count);
+
+      for (const image of images) {
+        expect(image.classList.contains("aspect-video")).toBe(false);
+        expect(image.classList.contains("w-full")).toBe(false);
+      }
+
+      unmount();
+    }
+  });
+
+  it("does not wrap a single standalone image or images mixed with prose", () => {
+    for (const content of [
+      "![Solo](https://example.com/solo.png)",
+      "Before ![One](https://example.com/1.png) and ![Two](https://example.com/2.png)",
+      "![One](https://example.com/1.png)\n\nBetween.\n\n![Two](https://example.com/2.png)",
+    ]) {
+      const { container, unmount } = render(
+        <MarkdownPreview content={content} />,
+      );
+
+      expect(container.querySelector("[data-markdown-image-group]")).toBeNull();
+
+      for (const image of container.querySelectorAll("img")) {
+        expect(image.classList.contains("aspect-video")).toBe(false);
+        expect(image.classList.contains("w-full")).toBe(false);
+      }
+
+      unmount();
+    }
+  });
+
+  it("renders inline fallbacks without a group when imagePolicy is alt-text", () => {
+    const { container } = render(
+      <MarkdownPreview
+        content={
+          "![One](https://example.com/1.png)\n![Two](https://example.com/2.png)"
+        }
+        imagePolicy="alt-text"
+      />,
+    );
+
+    expect(container.querySelector("[data-markdown-image-group]")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(
+      container.querySelectorAll("[data-markdown-image-fallback]"),
+    ).toHaveLength(2);
+  });
+
+  it("groups sanitized HTML images and strips untrusted group attributes", () => {
+    const { container } = render(
+      <MarkdownPreview
+        allowHtml
+        content={[
+          '<div data-markdown-image-group="" data-markdown-image-count="9">Untrusted</div>',
+          '<img src="https://example.com/1.png" alt="One">\n<img src="https://example.com/2.png" alt="Two">',
+        ].join("\n\n")}
+      />,
+    );
+
+    const groups = container.querySelectorAll("[data-markdown-image-group]");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.getAttribute("data-markdown-image-count")).toBe("2");
+    expect(groups[0]?.querySelectorAll("img")).toHaveLength(2);
+    expect(screen.getByText("Untrusted")).toBeTruthy();
+  });
 });

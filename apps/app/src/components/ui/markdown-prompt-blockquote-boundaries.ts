@@ -5,6 +5,8 @@ const MARKDOWN_ANY_INDENT_FENCE_PATTERN = /^\s*(`{3,}|~{3,})/u;
 export const MARKDOWN_LIST_MARKER_PATTERN =
   /^\s{0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/u;
 
+export const MARKDOWN_IMAGE_LINE_START_PATTERN = /^ {0,3}(?:!\[|\[!\[)/u;
+
 export const MARKDOWN_INDENTED_CONTINUATION_PATTERN = /^(?: {2,}|\t)/u;
 
 export interface MarkdownFence {
@@ -91,6 +93,10 @@ export function isMarkdownListLikeLine(line: string): boolean {
     MARKDOWN_LIST_MARKER_PATTERN.test(line) ||
     MARKDOWN_INDENTED_CONTINUATION_PATTERN.test(line)
   );
+}
+
+export function isMarkdownImageLikeLine(line: string): boolean {
+  return MARKDOWN_IMAGE_LINE_START_PATTERN.test(line);
 }
 
 export function normalizePromptBlockquoteBoundaries(markdown: string): string {
