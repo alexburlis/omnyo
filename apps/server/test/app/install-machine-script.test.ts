@@ -1760,6 +1760,133 @@ fi
     expect(nodeAfterSession.stdout.trim()).toBe(process.version);
   });
 
+  it("wraps the macOS launch agent with Omnyo.app and launchd-supervisor when present", () => {
+    const fixture = createFixture();
+    writeJoinedState(fixture);
+    writeServerInstallTools(fixture, 200);
+    writeExecutable(join(fixture.binDir, "uname"), "#!/bin/sh\necho Darwin\n");
+
+    const supervisorDir = join(
+      fixture.dataDir,
+      "npm/lib/node_modules/omnyo-app/dist",
+    );
+
+    mkdirSync(supervisorDir, { recursive: true });
+    writeFileSync(join(supervisorDir, "launchd-supervisor.mjs"), "");
+
+    const appBundle = join(fixture.dataDir, "Omnyo.app");
+    const appExec = join(appBundle, "Contents/MacOS/Omnyo");
+    mkdirSync(dirname(appExec), { recursive: true });
+    writeExecutable(appExec, "#!/bin/sh\nexit 0\n");
+
+    writeExecutable(
+      join(fixture.binDir, "launchctl"),
+      `#!/bin/sh
+if [ "$1" = bootstrap ]; then
+  port=$(sed -n '1p' "${join(fixture.dataDir, "host-daemon-port")}")
+  OMNYO_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/omnyo-app")}" host-daemon --host-daemon-port "$port" --server-url https://coordinator.example >/dev/null 2>&1 &
+  echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
+fi
+if [ "$1" = bootout ] && [ -f "${join(fixture.dataDir, "service-daemon.pid")}" ]; then
+  kill "$(sed -n '1p' "${join(fixture.dataDir, "service-daemon.pid")}")" 2>/dev/null || true
+  rm -f "${join(fixture.dataDir, "service-daemon.pid")}"
+fi
+`,
+    );
+
+    const wrappedResult = runScript([...BOOTSTRAP_ARGS], fixture, {
+      OMNYO_MACOS_APP_BUNDLE: appBundle,
+    });
+
+    const pidFile = join(fixture.dataDir, "service-daemon.pid");
+
+    try {
+      expect(wrappedResult.status, wrappedResult.stderr).toBe(0);
+
+      const plistPath = join(
+        fixture.homeDir,
+        "Library/LaunchAgents/app.omnyo.host-daemon.coordinator-example-host-test.plist",
+      );
+
+      const wrappedPlist = readFileSync(plistPath, "utf8");
+      const realDataDir = realpathSync(fixture.dataDir);
+
+      const expectedAppExec = join(
+        realDataDir,
+        "Omnyo.app/Contents/MacOS/Omnyo",
+      );
+
+      const expectedSupervisor = join(
+        realDataDir,
+        "npm/lib/node_modules/omnyo-app/dist/launchd-supervisor.mjs",
+      );
+
+      expect(wrappedPlist).toContain(
+        `<array>\n    <string>${expectedAppExec}</string>\n    <string>${expectedSupervisor}</string>\n    <string>--</string>\n    <string>`,
+      );
+      expect(wrappedPlist).toContain(
+        "<key>ELECTRON_RUN_AS_NODE</key><string>1</string>",
+      );
+    } finally {
+      if (existsSync(pidFile)) {
+        spawnSync("kill", [readFileSync(pidFile, "utf8").trim()]);
+      }
+    }
+  });
+
+  it("falls back to direct node in the macOS launch agent when Omnyo.app bundle is unset", () => {
+    const directFixture = createFixture();
+    writeJoinedState(directFixture);
+    writeServerInstallTools(directFixture, 200);
+    writeExecutable(
+      join(directFixture.binDir, "uname"),
+      "#!/bin/sh\necho Darwin\n",
+    );
+
+    const directSupervisorDir = join(
+      directFixture.dataDir,
+      "npm/lib/node_modules/omnyo-app/dist",
+    );
+
+    mkdirSync(directSupervisorDir, { recursive: true });
+    writeFileSync(join(directSupervisorDir, "launchd-supervisor.mjs"), "");
+    writeExecutable(
+      join(directFixture.binDir, "launchctl"),
+      `#!/bin/sh
+if [ "$1" = bootstrap ]; then
+  port=$(sed -n '1p' "${join(directFixture.dataDir, "host-daemon-port")}")
+  OMNYO_DATA_DIR="${directFixture.dataDir}" "${join(directFixture.dataDir, "npm/bin/omnyo-app")}" host-daemon --host-daemon-port "$port" --server-url https://coordinator.example >/dev/null 2>&1 &
+  echo $! >"${join(directFixture.dataDir, "service-daemon.pid")}"
+fi
+`,
+    );
+
+    const directResult = runScript([...BOOTSTRAP_ARGS], directFixture, {
+      OMNYO_MACOS_APP_BUNDLE: "",
+    });
+
+    const directPidFile = join(directFixture.dataDir, "service-daemon.pid");
+
+    try {
+      expect(directResult.status, directResult.stderr).toBe(0);
+
+      const directPlist = readFileSync(
+        join(
+          directFixture.homeDir,
+          "Library/LaunchAgents/app.omnyo.host-daemon.coordinator-example-host-test.plist",
+        ),
+        "utf8",
+      );
+
+      expect(directPlist).not.toContain("ELECTRON_RUN_AS_NODE");
+      expect(directPlist).not.toContain("launchd-supervisor.mjs");
+    } finally {
+      if (existsSync(directPidFile)) {
+        spawnSync("kill", [readFileSync(directPidFile, "utf8").trim()]);
+      }
+    }
+  });
+
   it("refuses replacing a V1 macOS agent when its recorded port differs", () => {
     const fixture = createFixture();
     writeJoinedState(fixture);
@@ -2430,10 +2557,7 @@ describeOnPosix("host artifact release signature verification", () => {
 
     for (const scenario of cases) {
       const fixture = createFixture();
-      writeExecutable(
-        join(fixture.binDir, "uname"),
-        "#!/bin/sh\necho Linux\n",
-      );
+      writeExecutable(join(fixture.binDir, "uname"), "#!/bin/sh\necho Linux\n");
       writeSignedServerInstallTools(fixture, { headers: scenario.headers });
 
       const result = runScript(BOOTSTRAP_ARGS, fixture, {
@@ -2488,20 +2612,23 @@ describeOnPosix("host artifact release signature verification", () => {
       ],
     });
 
-    const headerResult = spawnSync("sh", [headerScriptPath, ...BOOTSTRAP_ARGS], {
-      encoding: "utf8",
-      env: createScriptEnv(headerFixture, { OMNYO_INSTALL_SKIP_SERVICE: "1" }),
-    });
+    const headerResult = spawnSync(
+      "sh",
+      [headerScriptPath, ...BOOTSTRAP_ARGS],
+      {
+        encoding: "utf8",
+        env: createScriptEnv(headerFixture, {
+          OMNYO_INSTALL_SKIP_SERVICE: "1",
+        }),
+      },
+    );
 
     expect(headerResult.status).toBe(0);
     expect(existsSync(join(headerFixture.binDir, "npm.log"))).toBe(true);
 
     const fallbackFixture = createFixture();
 
-    const fallbackScriptPath = join(
-      fallbackFixture.dataDir,
-      "install-test.sh",
-    );
+    const fallbackScriptPath = join(fallbackFixture.dataDir, "install-test.sh");
 
     writeFileSync(fallbackScriptPath, patchedScript, { mode: 0o755 });
     writeExecutable(
@@ -2539,10 +2666,7 @@ describeOnPosix("host artifact release signature verification", () => {
 
     const mismatchFixture = createFixture();
 
-    const mismatchScriptPath = join(
-      mismatchFixture.dataDir,
-      "install-test.sh",
-    );
+    const mismatchScriptPath = join(mismatchFixture.dataDir, "install-test.sh");
 
     writeFileSync(mismatchScriptPath, patchedScript, { mode: 0o755 });
     writeExecutable(

@@ -143,6 +143,13 @@ const stages = await Promise.allSettled([
       }),
       buildNodeEsmEntry({
         cleanDist: false,
+        entryPoint: resolve(packageRoot, "src", "launchd-supervisor.ts"),
+        executable: true,
+        outfile: resolve(packageRoot, "dist", "launchd-supervisor.mjs"),
+        packageRoot,
+      }),
+      buildNodeEsmEntry({
+        cleanDist: false,
         entryPoint: resolve(scriptsDir, "prune-omnyo-chunks.mjs"),
         outfile: resolve(packageRoot, "dist", "prune-omnyo-chunks.mjs"),
         packageRoot,

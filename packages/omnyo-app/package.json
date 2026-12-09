@@ -25,7 +25,8 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./dist/omnyo-app.js": "./dist/omnyo-app.js"
+    "./dist/omnyo-app.js": "./dist/omnyo-app.js",
+    "./dist/launchd-supervisor.mjs": "./dist/launchd-supervisor.mjs"
   },
   "types": "./dist/index.d.ts",
   "os": [
