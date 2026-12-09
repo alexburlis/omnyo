@@ -393,12 +393,15 @@ describe("answering a single-select question", () => {
     const slot = render(singleSelect);
     const preview = "CREATE TABLE users (id uuid primary key);";
 
-    expect(slot.queryByText(preview)).toBeNull();
+    expect(slot.container.textContent).not.toContain(preview);
     fireEvent.click(getButtonByText(slot, "Postgres"));
-    expect(slot.getByText(preview)).toBeTruthy();
+    expect(slot.container.textContent).toContain(preview);
+    expect(
+      slot.container.querySelector('[data-question-preview-language="sql"]'),
+    ).not.toBeNull();
 
     fireEvent.click(getButtonByText(slot, "SQLite"));
-    expect(slot.queryByText(preview)).toBeNull();
+    expect(slot.container.textContent).not.toContain(preview);
   });
 
   it("replaces the chosen option with typed text and clears the text when an option is chosen again", async () => {

@@ -187,8 +187,17 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
 }
 
 export default function NeedsYouPage() {
-  const { rows, counts, enabled, loading, unavailable, refresh, generatedAt } =
-    useNeedsYou();
+  const {
+    rows,
+    counts,
+    enabled,
+    loading,
+    unavailable,
+    refresh,
+    generatedAt,
+    startTriage,
+    triageCount,
+  } = useNeedsYou();
 
   usePageBackgroundRefresh("needs-you", loading);
 
@@ -319,7 +328,17 @@ export default function NeedsYouPage() {
                       <h2 className="text-xs font-medium text-subtle-foreground">
                         {label}
                       </h2>
-                      {id === "failed" ? (
+                      {id === "waiting" && startTriage !== null ? (
+                        <Button
+                          type="button"
+                          variant="soft"
+                          size="xs"
+                          onClick={startTriage}
+                        >
+                          Start triage
+                          {triageCount > 1 ? ` (${triageCount})` : ""}
+                        </Button>
+                      ) : id === "failed" ? (
                         <Button
                           type="button"
                           variant="ghost"

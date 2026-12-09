@@ -80,6 +80,33 @@ export function useRegisterDecisionViewHost(
   }, [enabled, threadId]);
 }
 
+export function clearMinimizedDecisionRequests(threadId: string): void {
+  updateState(threadId, (current) => {
+    if (current.minimizedKeys.size === 0) return current;
+
+    return { ...current, minimizedKeys: new Set() };
+  });
+}
+
+export function expandDecisionRequest(
+  threadId: string,
+  request: DecisionViewRequestIdentity,
+): void {
+  updateState(threadId, (current) => {
+    if (request.optional) {
+      return current.expandedOptionalKey === request.key
+        ? current
+        : { ...current, expandedOptionalKey: request.key };
+    }
+
+    if (!current.minimizedKeys.has(request.key)) return current;
+    const minimizedKeys = new Set(current.minimizedKeys);
+    minimizedKeys.delete(request.key);
+
+    return { ...current, minimizedKeys };
+  });
+}
+
 export function useDecisionViewPresentation(
   threadId: string,
   request: DecisionViewRequestIdentity | null,
@@ -120,18 +147,7 @@ export function useDecisionViewPresentation(
 
   const expand = useCallback(() => {
     if (key === null) return;
-    updateState(threadId, (current) => {
-      if (optional)
-        return current.expandedOptionalKey === key
-          ? current
-          : { ...current, expandedOptionalKey: key };
-
-      if (!current.minimizedKeys.has(key)) return current;
-      const minimizedKeys = new Set(current.minimizedKeys);
-      minimizedKeys.delete(key);
-
-      return { ...current, minimizedKeys };
-    });
+    expandDecisionRequest(threadId, { key, optional });
   }, [key, optional, threadId]);
 
   return { hosted, expanded, minimize, expand };

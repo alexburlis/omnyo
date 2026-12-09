@@ -66,6 +66,7 @@ interface SecondaryPanelLayoutProps {
   mainPanelId: string;
   mainHeader?: ReactNode;
   main: ReactNode;
+  mainTakeover?: ReactNode;
   collapse?: {
     active: boolean;
     onToggle: () => void;
@@ -87,6 +88,7 @@ export function SecondaryPanelLayout({
   mainPanelId,
   mainHeader,
   main,
+  mainTakeover,
   collapse,
   renderPanel: renderWorkspacePanel,
   renderHostedPanel,
@@ -339,6 +341,15 @@ export function SecondaryPanelLayout({
 
   usePaneSecondaryPanelRegistration(secondaryPanelHost, hostedPanelModel);
 
+  const mainTakeoverNode = mainTakeover ? (
+    <div
+      data-pane-takeover=""
+      className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
+    >
+      {mainTakeover}
+    </div>
+  ) : null;
+
   const mainContent = (
     <div
       data-split-pane-id={
@@ -346,7 +357,7 @@ export function SecondaryPanelLayout({
       }
       inert={isMainCollapsed}
       className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col transition-opacity",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col transition-opacity",
         secondaryPanelHost === null && "h-full",
         PANEL_COLLAPSE_TRANSITION_CLASS,
         isMainCollapsed && "opacity-0",
@@ -354,15 +365,17 @@ export function SecondaryPanelLayout({
     >
       {secondaryPanelHost === null ? mainHeader : null}
       {main}
+      {secondaryPanelHost === null ? mainTakeoverNode : null}
     </div>
   );
 
   if (secondaryPanelHost !== null) {
     return (
-      <>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {mainHeader}
         {mainContent}
-      </>
+        {mainTakeoverNode}
+      </div>
     );
   }
 

@@ -1,16 +1,27 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type {
+  ApprovalPendingInteractionPayload,
   PendingInteraction,
+  PendingInteractionApprovalDecision,
+  PendingInteractionApprovalSubject,
+  PendingInteractionResolution,
   PendingInteractionUserQuestionQuestion,
   ThreadQuestion,
 } from "@omnyo/domain";
+import { buildPendingInteractionApprovalResolution } from "@omnyo/domain/core-ui";
 import type {
   Question,
   QuestionAnswer,
 } from "@omnyo/shared-ui/question-form-state";
 import { useThreadAttention } from "@/hooks/queries/thread-attention";
 import { orderPendingInteractions } from "@/hooks/queries/thread-queries";
-import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
+import { useResolveThreadPendingInteraction } from "@/hooks/mutations/thread-interaction-mutations";
+import { useSendThreadMessage } from "@/hooks/mutations/thread-runtime-mutations";
+import {
+  blocksTurn,
+  classifyInteractionRequest,
+  type InteractionRequestView,
+} from "@/components/thread/pending-interactions/interaction-request";
 import {
   nativeQuestionSetKey,
   nativeQuestionsAskedAt,
@@ -21,8 +32,12 @@ import {
   useProviderQuestionAnswering,
   type ProviderQuestionAnswering,
 } from "@/components/thread/user-questions/provider-question-answering";
+import type { ThreadInboxNeedsYou } from "@/components/thread/ThreadInboxReason";
+import { getMutationErrorMessage } from "@/lib/mutation-errors";
+import { shellHaptic } from "@/lib/native-shell/native-shell";
 
-export interface DecisionRequest {
+export interface QuestionDecisionRequest {
+  kind: "question";
   key: string;
   source: "native" | "provider";
   optional: boolean;
@@ -38,6 +53,69 @@ export interface DecisionRequest {
   cancel: () => Promise<void>;
 }
 
+export interface PlanReviewDecisionRequest {
+  kind: "plan_review";
+  key: string;
+  optional: false;
+  interaction: PendingInteraction;
+  interactionId: string;
+  askedAt: number;
+  title: string;
+  plan: string;
+  planFilePath: string | null;
+  availableDecisions: readonly PendingInteractionApprovalDecision[];
+  busy: boolean;
+  loadingDecision: PendingInteractionApprovalDecision | null;
+  error: string | null;
+  decide: (
+    decision: PendingInteractionApprovalDecision,
+    note?: string,
+  ) => Promise<void>;
+}
+
+export type NonPlanApprovalSubject = Exclude<
+  PendingInteractionApprovalSubject,
+  { kind: "plan" }
+>;
+
+export interface ApprovalDecisionRequest {
+  kind: "approval";
+  key: string;
+  optional: false;
+  interaction: PendingInteraction;
+  interactionId: string;
+  askedAt: number;
+  payload: ApprovalPendingInteractionPayload;
+  subject: NonPlanApprovalSubject;
+  availableDecisions: readonly PendingInteractionApprovalDecision[];
+  busy: boolean;
+  loadingDecision: PendingInteractionApprovalDecision | null;
+  error: string | null;
+  decide: (
+    decision: PendingInteractionApprovalDecision,
+    note?: string,
+  ) => Promise<void>;
+}
+
+export interface ProseAskDecisionRequest {
+  kind: "prose_ask";
+  key: string;
+  optional: true;
+  interactionId: null;
+  askedAt: number;
+  needsYou: ThreadInboxNeedsYou;
+  busy: boolean;
+  error: string | null;
+  sendReply: (text: string) => Promise<void>;
+  dismiss: () => void;
+}
+
+export type DecisionRequest =
+  | QuestionDecisionRequest
+  | PlanReviewDecisionRequest
+  | ApprovalDecisionRequest
+  | ProseAskDecisionRequest;
+
 const NO_NATIVE_QUESTIONS: readonly ThreadQuestion[] = [];
 
 const NO_PROVIDER_QUESTIONS: readonly PendingInteractionUserQuestionQuestion[] =
@@ -47,33 +125,73 @@ export function providerDecisionKey(interactionId: string): string {
   return `pi:${interactionId}`;
 }
 
-export function firstBlockingQuestionInteraction(
+export function proseAskDecisionKey(threadId: string, latch: string): string {
+  return `prose:${threadId}:${latch}`;
+}
+
+function approvalResolutionDecision(
+  resolution: PendingInteractionResolution | null,
+): PendingInteractionApprovalDecision | null {
+  if (!resolution || "kind" in resolution) {
+    return null;
+  }
+
+  return resolution.decision;
+}
+
+export function firstBlockingDecisionInteraction(
   interactions: readonly PendingInteraction[] | undefined,
-): { first: PendingInteraction | null; question: PendingInteraction | null } {
+): {
+  first: PendingInteraction | null;
+  handled: {
+    interaction: PendingInteraction;
+    view:
+      | Extract<InteractionRequestView, { family: "approval" }>
+      | Extract<InteractionRequestView, { kind: "user_question" }>
+      | Extract<InteractionRequestView, { kind: "plan_review" }>;
+  } | null;
+} {
   const first =
     orderPendingInteractions(interactions).find((interaction) =>
       blocksTurn(interaction),
     ) ?? null;
 
-  const question =
-    first !== null &&
-    first.payload.kind === "user_question" &&
-    (first.status === "pending" || first.status === "resolving")
-      ? first
-      : null;
+  if (
+    first === null ||
+    (first.status !== "pending" && first.status !== "resolving")
+  ) {
+    return { first, handled: null };
+  }
 
-  return { first, question };
+  const view = classifyInteractionRequest(first);
+
+  if (
+    view.family === "approval" ||
+    view.kind === "user_question" ||
+    view.kind === "plan_review"
+  ) {
+    return { first, handled: { interaction: first, view } };
+  }
+
+  return { first, handled: null };
 }
 
 export interface DecisionSelectionOptions {
   includeOptional: boolean;
   pendingInteractions: readonly PendingInteraction[] | undefined;
+  proseAsk?: {
+    needsYou: ThreadInboxNeedsYou;
+    askedAt: number;
+    onDismiss?: () => void;
+  } | null;
   enabled?: boolean;
 }
 
-/** The question that owns the Decision view, without any answering state. */
+/** The request that owns the Decision screen, without any answering state. */
 export interface DecisionSummary {
   key: string;
+  kind: DecisionRequest["kind"];
+  label: string;
   optional: boolean;
   prompt: string;
   askedAt: number;
@@ -81,25 +199,48 @@ export interface DecisionSummary {
 }
 
 type DecisionTarget =
-  | { kind: "provider"; interaction: PendingInteraction }
-  | { kind: "native"; questions: readonly ThreadQuestion[] };
+  | { kind: "provider_question"; interaction: PendingInteraction }
+  | {
+      kind: "plan_review";
+      interaction: PendingInteraction;
+      review: Extract<InteractionRequestView, { kind: "plan_review" }>;
+    }
+  | {
+      kind: "approval";
+      interaction: PendingInteraction;
+      approval: Extract<InteractionRequestView, { family: "approval" }>;
+    }
+  | { kind: "native_question"; questions: readonly ThreadQuestion[] }
+  | {
+      kind: "prose_ask";
+      needsYou: ThreadInboxNeedsYou;
+      askedAt: number;
+      onDismiss?: () => void;
+    };
 
 interface DecisionSelection {
   nativeQuestions: readonly ThreadQuestion[];
-  providerInteraction: PendingInteraction | null;
+  providerQuestionInteraction: PendingInteraction | null;
+  approvalInteraction: PendingInteraction | null;
   target: DecisionTarget | null;
 }
 
 /**
- * A provider question wins when it is the first blocking request. Any other
- * blocking request (an approval, a plan review) keeps the Decision view away;
- * otherwise the chat's native question set takes it.
+ * Hard blockers auto-open in priority order:
+ * 1. First blocking pending interaction (user_question, plan_review, or approval).
+ *    A blocking plugin interaction keeps its own composer card instead.
+ * 2. Required native thread questions.
+ *
+ * Non-blocking / soft items stay 1-click away (`optional: true`):
+ * 3. Optional native thread questions (when `includeOptional` is true).
+ * 4. Prose asks from inbox assessment (when `proseAsk` is supplied).
  */
 function useDecisionSelection(
   threadId: string,
   {
     includeOptional,
     pendingInteractions,
+    proseAsk = null,
     enabled = true,
   }: DecisionSelectionOptions,
 ): DecisionSelection {
@@ -113,27 +254,104 @@ function useDecisionSelection(
     [attention.data, threadId],
   );
 
-  const { first, question: providerInteraction } =
-    firstBlockingQuestionInteraction(pendingInteractions);
+  const { first, handled } =
+    firstBlockingDecisionInteraction(pendingInteractions);
+
+  const providerQuestionInteraction =
+    handled !== null &&
+    handled.view.family === "request" &&
+    handled.view.kind === "user_question"
+      ? handled.interaction
+      : null;
+
+  const approvalInteraction =
+    handled !== null &&
+    (handled.view.family === "approval" ||
+      (handled.view.family === "request" &&
+        handled.view.kind === "plan_review"))
+      ? handled.interaction
+      : null;
 
   const target = ((): DecisionTarget | null => {
     if (!enabled) return null;
 
-    if (providerInteraction !== null)
-      return { kind: "provider", interaction: providerInteraction };
+    if (handled !== null) {
+      if (handled.view.family === "approval") {
+        return {
+          kind: "approval",
+          interaction: handled.interaction,
+          approval: handled.view,
+        };
+      }
 
-    if (first !== null || nativeQuestions.length === 0) return null;
+      if (handled.view.kind === "user_question") {
+        return { kind: "provider_question", interaction: handled.interaction };
+      }
 
-    const allOptional = nativeQuestions.every(
-      (question) => question.question.mode === "optional",
-    );
+      return {
+        kind: "plan_review",
+        interaction: handled.interaction,
+        review: handled.view,
+      };
+    }
 
-    if (allOptional && !includeOptional) return null;
+    if (first !== null) return null;
 
-    return { kind: "native", questions: nativeQuestions };
+    if (nativeQuestions.length > 0) {
+      const allOptional = nativeQuestions.every(
+        (question) => question.question.mode === "optional",
+      );
+
+      if (!allOptional || includeOptional) {
+        return { kind: "native_question", questions: nativeQuestions };
+      }
+    }
+
+    if (
+      includeOptional &&
+      proseAsk !== null &&
+      proseAsk.needsYou.action.kind !== "open-chat"
+    ) {
+      return {
+        kind: "prose_ask",
+        needsYou: proseAsk.needsYou,
+        askedAt: proseAsk.askedAt,
+        onDismiss: proseAsk.onDismiss,
+      };
+    }
+
+    return null;
   })();
 
-  return { nativeQuestions, providerInteraction, target };
+  return {
+    nativeQuestions,
+    providerQuestionInteraction,
+    approvalInteraction,
+    target,
+  };
+}
+
+function approvalSummaryTitle(
+  approval: Extract<InteractionRequestView, { family: "approval" }>,
+): string {
+  const { payload, subject } = approval;
+
+  if (payload.reason) return payload.reason;
+
+  switch (subject.kind) {
+    case "command":
+      return subject.command;
+    case "file_change":
+      return subject.writeScope
+        ? `Edit ${subject.writeScope}`
+        : "Review file changes";
+    case "permission_grant":
+      return subject.toolName
+        ? `Grant permission to ${subject.toolName}`
+        : "Grant permission";
+    case "tool_use":
+      return subject.tool;
+  }
 }
 
 export function useThreadDecisionSummary(
@@ -144,67 +362,304 @@ export function useThreadDecisionSummary(
 
   if (target === null) return null;
 
-  if (target.kind === "provider") {
-    const { interaction } = target;
+  switch (target.kind) {
+    case "provider_question": {
+      const { interaction } = target;
 
-    return {
-      key: providerDecisionKey(interaction.id),
-      optional: false,
-      prompt:
-        interaction.payload.kind === "user_question"
-          ? (interaction.payload.questions[0]?.prompt ?? "")
-          : "",
-      askedAt: interaction.createdAt,
-      interactionId: interaction.id,
-    };
+      return {
+        key: providerDecisionKey(interaction.id),
+        kind: "question",
+        label: "Needs your answer",
+        optional: false,
+        prompt:
+          interaction.payload.kind === "user_question"
+            ? (interaction.payload.questions[0]?.prompt ?? "")
+            : "",
+        askedAt: interaction.createdAt,
+        interactionId: interaction.id,
+      };
+    }
+
+    case "plan_review":
+      return {
+        key: providerDecisionKey(target.interaction.id),
+        kind: "plan_review",
+        label: "Plan review",
+        optional: false,
+        prompt: target.review.approval.reason ?? "Ready to code?",
+        askedAt: target.interaction.createdAt,
+        interactionId: target.interaction.id,
+      };
+    case "approval":
+      return {
+        key: providerDecisionKey(target.interaction.id),
+        kind: "approval",
+        label: "Approval needed",
+        optional: false,
+        prompt: approvalSummaryTitle(target.approval),
+        askedAt: target.interaction.createdAt,
+        interactionId: target.interaction.id,
+      };
+    case "native_question":
+      return {
+        key: nativeQuestionSetKey(target.questions),
+        kind: "question",
+        label: "Needs your answer",
+        optional: target.questions.every(
+          (question) => question.question.mode === "optional",
+        ),
+        prompt: target.questions[0]?.question.prompt ?? "",
+        askedAt: nativeQuestionsAskedAt(target.questions),
+        interactionId: null,
+      };
+    case "prose_ask":
+      return {
+        key: proseAskDecisionKey(threadId, target.needsYou.latch),
+        kind: "prose_ask",
+        label: "Needs you",
+        optional: true,
+        prompt: target.needsYou.text,
+        askedAt: target.askedAt,
+        interactionId: null,
+      };
   }
-
-  return {
-    key: nativeQuestionSetKey(target.questions),
-    optional: target.questions.every(
-      (question) => question.question.mode === "optional",
-    ),
-    prompt: target.questions[0]?.question.prompt ?? "",
-    askedAt: nativeQuestionsAskedAt(target.questions),
-    interactionId: null,
-  };
 }
 
 export function useThreadDecisionRequest(
   threadId: string,
-  options: DecisionSelectionOptions,
+  options: DecisionSelectionOptions & {
+    onResolved?: (kind: DecisionRequest["kind"]) => void;
+  },
 ): DecisionRequest | null {
-  const { nativeQuestions, providerInteraction, target } = useDecisionSelection(
-    threadId,
-    options,
-  );
+  const { onResolved, ...selectionOptions } = options;
+
+  const {
+    nativeQuestions,
+    providerQuestionInteraction,
+    approvalInteraction,
+    target,
+  } = useDecisionSelection(threadId, selectionOptions);
 
   const native = useNativeQuestionAnswering(threadId, nativeQuestions);
 
   const providerQuestions =
-    providerInteraction?.payload.kind === "user_question"
-      ? providerInteraction.payload.questions
+    providerQuestionInteraction?.payload.kind === "user_question"
+      ? providerQuestionInteraction.payload.questions
       : NO_PROVIDER_QUESTIONS;
 
   const provider = useProviderQuestionAnswering({
     threadId,
-    interactionId: providerInteraction?.id ?? "",
+    interactionId: providerQuestionInteraction?.id ?? "",
     questions: providerQuestions,
-    isResolving: providerInteraction?.status === "resolving",
+    isResolving: providerQuestionInteraction?.status === "resolving",
   });
+
+  const resolveApprovalMutation = useResolveThreadPendingInteraction(
+    threadId,
+    approvalInteraction?.id ?? "",
+  );
+
+  const sendMessageMutation = useSendThreadMessage();
+  const [proseError, setProseError] = useState<string | null>(null);
+  const [proseBusy, setProseBusy] = useState(false);
+
+  const decideApproval = useCallback(
+    async (
+      interaction: PendingInteraction,
+      kind: "approval" | "plan_review",
+      decision: PendingInteractionApprovalDecision,
+      note?: string,
+    ) => {
+      const resolution = buildPendingInteractionApprovalResolution(
+        interaction,
+        decision,
+      );
+
+      shellHaptic("impact-medium");
+
+      try {
+        await resolveApprovalMutation.mutateAsync({
+          threadId,
+          interactionId: interaction.id,
+          resolution,
+        });
+
+        const trimmedNote = note?.trim() ?? "";
+
+        if (trimmedNote.length > 0) {
+          await sendMessageMutation
+            .mutateAsync({
+              id: threadId,
+              input: [{ type: "text", text: trimmedNote, mentions: [] }],
+              mode: "queue-if-active",
+            })
+            .catch(() => {});
+        }
+
+        onResolved?.(kind);
+      } catch (error) {
+        shellHaptic("error");
+        throw error;
+      }
+    },
+    [onResolved, resolveApprovalMutation, sendMessageMutation, threadId],
+  );
+
+  const sendProseReply = useCallback(
+    async (text: string, onDismiss?: () => void) => {
+      const trimmed = text.trim();
+
+      if (trimmed.length === 0) return;
+      setProseError(null);
+      setProseBusy(true);
+
+      try {
+        await sendMessageMutation.mutateAsync({
+          id: threadId,
+          input: [{ type: "text", text: trimmed, mentions: [] }],
+          mode: "queue-if-active",
+        });
+        shellHaptic("success");
+        onDismiss?.();
+        onResolved?.("prose_ask");
+      } catch (error) {
+        shellHaptic("error");
+        setProseError(
+          getMutationErrorMessage({
+            error,
+            fallbackMessage: "Couldn’t send reply",
+            lifecycleOperation: "send_message",
+          }),
+        );
+        throw error;
+      } finally {
+        setProseBusy(false);
+      }
+    },
+    [onResolved, sendMessageMutation, threadId],
+  );
 
   if (target === null) return null;
 
-  return target.kind === "provider"
-    ? providerDecisionRequest(target.interaction, provider)
-    : nativeDecisionRequest(native);
+  switch (target.kind) {
+    case "provider_question": {
+      const base = providerDecisionRequest(target.interaction, provider);
+
+      return {
+        ...base,
+        submit: async (answers) => {
+          await base.submit(answers);
+          onResolved?.("question");
+        },
+      };
+    }
+
+    case "native_question": {
+      const base = nativeDecisionRequest(native);
+
+      return {
+        ...base,
+        submit: async (answers) => {
+          await base.submit(answers);
+          onResolved?.("question");
+        },
+        cancel: async () => {
+          await base.cancel();
+          onResolved?.("question");
+        },
+      };
+    }
+
+    case "plan_review": {
+      const { interaction, review } = target;
+      const isResolving = interaction.status === "resolving";
+
+      const error = resolveApprovalMutation.error
+        ? getMutationErrorMessage({
+            error: resolveApprovalMutation.error,
+            fallbackMessage: "Failed to resolve plan review",
+            lifecycleOperation: "resolve_interaction",
+          })
+        : null;
+
+      return {
+        kind: "plan_review",
+        key: providerDecisionKey(interaction.id),
+        optional: false,
+        interaction,
+        interactionId: interaction.id,
+        askedAt: interaction.createdAt,
+        title: review.approval.reason ?? "Ready to code?",
+        plan: review.review.plan,
+        planFilePath: review.review.planFilePath,
+        availableDecisions: review.approval.availableDecisions,
+        busy: resolveApprovalMutation.isPending || isResolving,
+        loadingDecision: isResolving
+          ? approvalResolutionDecision(interaction.resolution)
+          : null,
+        error,
+        decide: (decision, note) =>
+          decideApproval(interaction, "plan_review", decision, note),
+      };
+    }
+
+    case "approval": {
+      const { interaction, approval } = target;
+      const isResolving = interaction.status === "resolving";
+
+      const error = resolveApprovalMutation.error
+        ? getMutationErrorMessage({
+            error: resolveApprovalMutation.error,
+            fallbackMessage: "Failed to resolve approval",
+            lifecycleOperation: "resolve_interaction",
+          })
+        : null;
+
+      return {
+        kind: "approval",
+        key: providerDecisionKey(interaction.id),
+        optional: false,
+        interaction,
+        interactionId: interaction.id,
+        askedAt: interaction.createdAt,
+        payload: approval.payload,
+        subject: approval.subject,
+        availableDecisions: approval.payload.availableDecisions,
+        busy: resolveApprovalMutation.isPending || isResolving,
+        loadingDecision: isResolving
+          ? approvalResolutionDecision(interaction.resolution)
+          : null,
+        error,
+        decide: (decision, note) =>
+          decideApproval(interaction, "approval", decision, note),
+      };
+    }
+
+    case "prose_ask":
+      return {
+        kind: "prose_ask",
+        key: proseAskDecisionKey(threadId, target.needsYou.latch),
+        optional: true,
+        interactionId: null,
+        askedAt: target.askedAt,
+        needsYou: target.needsYou,
+        busy: proseBusy || sendMessageMutation.isPending,
+        error: proseError,
+        sendReply: (text) => sendProseReply(text, target.onDismiss),
+        dismiss: () => {
+          target.onDismiss?.();
+          onResolved?.("prose_ask");
+        },
+      };
+  }
 }
 
 export function providerDecisionRequest(
   interaction: Pick<PendingInteraction, "id" | "createdAt">,
   provider: ProviderQuestionAnswering,
-): DecisionRequest {
+): QuestionDecisionRequest {
   return {
+    kind: "question",
     key: providerDecisionKey(interaction.id),
     source: "provider",
     optional: false,
@@ -223,8 +678,9 @@ export function providerDecisionRequest(
 
 export function nativeDecisionRequest(
   native: NativeQuestionAnswering,
-): DecisionRequest {
+): QuestionDecisionRequest {
   return {
+    kind: "question",
     key: native.setKey,
     source: "native",
     optional: native.allOptional,

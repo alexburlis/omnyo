@@ -8,10 +8,12 @@ import {
   screen,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import {
   defaultAppSettings,
+  type InboxEntry,
+  type InboxSnapshot,
   type PendingInteraction,
   type ThreadQuestion,
 } from "@omnyo/domain";
@@ -19,27 +21,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
+import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
 import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
 import {
   installControlledResizeObserver,
   stubMatchMedia,
 } from "@/test/mocks/browser-apis";
-import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
-import type { TimelineRow } from "@omnyo/server-contract";
 import {
+  conversationRow,
+  fileChangeRow,
+} from "@/test/fixtures/thread-timeline-rows";
+import type { TimelineRow } from "@omnyo/server-contract";
+import { resetCollapsedDecisionProseForTests } from "./decision-duplicate-prose";
+import {
+  expandDecisionRequest,
   resetDecisionViewStoreForTests,
   useDecisionViewPresentation,
 } from "./decision-view-store";
 import { DecisionMinimizedBar } from "./DecisionMinimizedBar";
 import { DecisionTimelineProvider } from "./DecisionTimelineContext";
 import { ThreadDecisionViewLayer } from "./ThreadDecisionViewLayer";
-import { useThreadDecisionSummary } from "./useThreadDecisionRequest";
+import {
+  useThreadDecisionSummary,
+  type DecisionSelectionOptions,
+} from "./useThreadDecisionRequest";
 
 const mocks = vi.hoisted(() => ({
-  resolve: vi.fn(),
-  stop: vi.fn(),
+  resolve: vi.fn().mockResolvedValue(undefined),
+  stop: vi.fn().mockResolvedValue(undefined),
+  sendMessage: vi.fn().mockResolvedValue(undefined),
   scrollIntoView: vi.fn(),
+  inboxSnapshot: null as InboxSnapshot | null,
 }));
 
 vi.mock("@/lib/sdk", () => ({
@@ -76,6 +89,18 @@ vi.mock("@/hooks/mutations/thread-interaction-mutations", () => ({
 
 vi.mock("@/hooks/mutations/thread-runtime-mutations", () => ({
   useStopThread: () => ({ mutateAsync: mocks.stop, isPending: false }),
+  useSendThreadMessage: () => ({
+    mutateAsync: mocks.sendMessage,
+    isPending: false,
+  }),
+}));
+
+vi.mock("@/hooks/queries/use-inbox-snapshot", () => ({
+  useInboxSnapshot: () => ({
+    snapshot: mocks.inboxSnapshot,
+    refresh: vi.fn(),
+    status: "ready",
+  }),
 }));
 
 vi.mock("@/hooks/useVoiceInput", () => ({
@@ -115,7 +140,14 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   }),
 }));
 
-vi.mock("@/lib/omnyo-desktop", () => ({ getOmnyoDesktopInfo: () => null }));
+vi.mock("@/lib/omnyo-desktop", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/omnyo-desktop")>();
+
+  return {
+    ...actual,
+    getOmnyoDesktopInfo: () => null,
+  };
+});
 
 vi.mock("@/components/thread/timeline/ConversationMessageContent", () => ({
   ConversationMessageContent: ({ text }: { text: string }) => (
@@ -198,7 +230,67 @@ const approval: PendingInteraction = {
   },
 };
 
+const planApproval: PendingInteraction = {
+  id: "pi_plan",
+  threadId: THREAD_ID,
+  turnId: "turn_2",
+  providerId: "codex",
+  providerThreadId: "provider-thread",
+  providerRequestId: "provider-request-plan",
+  status: "pending",
+  statusReason: null,
+  createdAt: 950,
+  resolvedAt: null,
+  resolution: null,
+  payload: {
+    kind: "approval",
+    subject: {
+      kind: "plan",
+      itemId: "item_plan",
+      plan: "## Rollout plan\n1. Update header takeover.\n2. Run tests.",
+      planFilePath: "docs/plan.md",
+    },
+    reason: "Ready to code?",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+  },
+};
+
+function makeInboxEntry(id: string, title: string, sortAt: number): InboxEntry {
+  return {
+    threadId: id,
+    projectId: "proj_1",
+    title,
+    state: "needs-you",
+    shelved: false,
+    automationId: null,
+    reason: { threadId: id, kind: "question", text: "Needs decision" },
+    recap: null,
+    archiveReady: false,
+    optionalQuestion: null,
+    pendingResults: 0,
+    view: "inbox",
+    card: null,
+    waiting: null,
+    running: null,
+    runs: null,
+    incident: null,
+    sortAt,
+    latch: `latch_${id}`,
+  };
+}
+
 let client: QueryClient;
+
+function LocationProbe() {
+  const location = useLocation();
+
+  return (
+    <output data-testid="decision-route">
+      {location.pathname}
+      {location.search}
+    </output>
+  );
+}
 
 function MinimizedBarFooter({
   pendingInteractions,
@@ -217,6 +309,7 @@ function MinimizedBarFooter({
   return (
     <DecisionMinimizedBar
       threadId={THREAD_ID}
+      label={summary.label}
       prompt={summary.prompt}
       providerName="Codex"
       askedAt={summary.askedAt}
@@ -228,36 +321,64 @@ function MinimizedBarFooter({
 function Harness({
   pendingInteractions = [],
   timelineRows = [],
+  proseAsk = null,
   compact = false,
+  initialPath = `/projects/proj_1/threads/${THREAD_ID}`,
 }: {
   pendingInteractions?: readonly PendingInteraction[];
   timelineRows?: readonly TimelineRow[];
+  proseAsk?: DecisionSelectionOptions["proseAsk"];
   compact?: boolean;
+  initialPath?: string;
 }) {
   return (
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath]}>
       <QueryClientProvider client={client}>
         <TooltipProvider>
           <AppCommandProvider>
             <CompactViewportOverrideProvider isCompactViewport={compact}>
               <DecisionTimelineProvider value={{ timelineRows }}>
-                <BottomAnchoredScrollBody
-                  maxWidthClassName="max-w-3xl"
-                  footer={
-                    <MinimizedBarFooter
-                      pendingInteractions={pendingInteractions}
-                    />
+                <SecondaryPanelLayout
+                  open={false}
+                  onToggle={() => {}}
+                  onClose={() => {}}
+                  resetKey={THREAD_ID}
+                  contentKey={THREAD_ID}
+                  drawerLabel="Thread details"
+                  drawerFallback={null}
+                  mainPanelId="thread-detail-timeline-panel"
+                  renderPanel={() => null}
+                  composerHost={null}
+                  mainHeader={
+                    <header data-testid="pane-header">
+                      Chat header chrome
+                    </header>
                   }
-                  takeover={
+                  mainTakeover={
                     <ThreadDecisionViewLayer
                       threadId={THREAD_ID}
+                      threadTitle="Settings redesign"
                       providerName="Codex"
                       pendingInteractions={pendingInteractions}
+                      proseAsk={proseAsk}
                     />
                   }
-                >
-                  <div data-timeline-row-id="msg_before">Transcript row</div>
-                </BottomAnchoredScrollBody>
+                  main={
+                    <BottomAnchoredScrollBody
+                      maxWidthClassName="max-w-3xl"
+                      footer={
+                        <MinimizedBarFooter
+                          pendingInteractions={pendingInteractions}
+                        />
+                      }
+                    >
+                      <div data-timeline-row-id="msg_before">
+                        Transcript row
+                      </div>
+                    </BottomAnchoredScrollBody>
+                  }
+                />
+                <LocationProbe />
               </DecisionTimelineProvider>
             </CompactViewportOverrideProvider>
           </AppCommandProvider>
@@ -320,6 +441,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetDecisionViewStoreForTests();
+  resetCollapsedDecisionProseForTests();
+  mocks.inboxSnapshot = null;
   client.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -327,18 +450,19 @@ afterEach(() => {
 });
 
 describe("ThreadDecisionViewLayer", () => {
-  it("takes over the transcript with one question form and no context column when the agent gave none", () => {
+  it("replaces the full pane including header with one question form and no context column when the agent gave none", () => {
     renderLayer([nativeQuestion()]);
 
     const view = decisionView();
 
     expect(view).not.toBeNull();
-    expect(view?.closest("[data-scroll-takeover]")).not.toBeNull();
+    expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
     expect(view?.dataset.decisionLayout).toBe("single");
     expect(document.querySelectorAll("[data-question-form]")).toHaveLength(1);
     expect(
-      screen.queryByRole("region", { name: "What this question refers to" }),
+      screen.queryByRole("region", { name: "What this decision refers to" }),
     ).toBeNull();
+    expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
     expect(isInert(screen.getByText("Transcript row"))).toBe(true);
     expect(view?.querySelectorAll("[data-thread-waiting-status]")).toHaveLength(
       1,
@@ -402,18 +526,259 @@ describe("ThreadDecisionViewLayer", () => {
     expect(minimizedBar()).toBeNull();
   });
 
-  it("leaves an approval inline when it blocks before the question", () => {
+  it("auto-opens a blocking command approval ahead of a question in the Decision Screen", () => {
     renderLayer([nativeQuestion()], { pendingInteractions: [approval] });
 
-    expect(decisionView()).toBeNull();
-    expect(minimizedBar()).toBeNull();
+    const view = decisionView();
+
+    expect(view).not.toBeNull();
+    expect(view?.dataset.decisionKind).toBe("approval");
+    expect(view?.textContent).toContain("git push");
+    expect(view?.textContent).toContain("/repo");
+    expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
   });
 
-  it("keeps the inline drawer on compact viewports", () => {
+  it("auto-opens a blocking plan review in the Decision Screen and resolves with approval", async () => {
+    renderLayer([], { pendingInteractions: [planApproval] });
+
+    const view = decisionView();
+
+    expect(view).not.toBeNull();
+    expect(view?.dataset.decisionKind).toBe("plan_review");
+    expect(view?.textContent).toContain("Rollout plan");
+    expect(view?.textContent).toContain("docs/plan.md");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Approve/u }));
+    });
+
+    expect(mocks.resolve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: THREAD_ID,
+        interactionId: "pi_plan",
+      }),
+    );
+  });
+
+  it("renders file-change approval diffs in the Decision Screen", () => {
+    const fileApproval: PendingInteraction = {
+      ...approval,
+      id: "pi_file",
+      payload: {
+        kind: "approval",
+        reason: "Update header layout",
+        availableDecisions: ["allow_once", "deny"],
+        subject: {
+          kind: "file_change",
+          itemId: "item_file_1",
+          writeScope: "/repo",
+          sessionGrant: null,
+        },
+      },
+    };
+
+    renderLayer([], {
+      pendingInteractions: [fileApproval],
+      timelineRows: [
+        fileChangeRow({
+          id: "fc_1",
+          callId: "item_file_1",
+          approvalStatus: "waiting_for_approval",
+          path: "src/header.tsx",
+          kind: "update",
+          diff: "@@ -1,2 +1,2 @@\n-old\n+new\n",
+        }),
+      ],
+    });
+
+    const view = decisionView();
+
+    expect(view?.dataset.decisionKind).toBe("approval");
+    expect(view?.textContent).toContain("src/header.tsx");
+  });
+
+  it("uses the fullscreen Decision Screen on compact viewports too", () => {
     renderLayer([nativeQuestion()], { compact: true });
 
+    const view = decisionView();
+
+    expect(view).not.toBeNull();
+    expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
+  });
+
+  it("keeps prose asks closed by default and opens them on explicit 1-click expand", () => {
+    const proseAsk = {
+      needsYou: {
+        latch: "latch_prose",
+        text: "Approve publishing the release notes",
+        targetThreadId: THREAD_ID,
+        targetProjectId: "proj_1",
+        action: {
+          kind: "approve" as const,
+          label: "Approve" as const,
+          exactReply: "Approved: publishing the release notes.",
+        },
+      },
+      askedAt: 1_200,
+    };
+
+    renderLayer([], {
+      proseAsk,
+      timelineRows: [
+        conversationRow({
+          id: "msg_prose",
+          createdAt: 1_000,
+          role: "assistant",
+          text: "Release notes draft is ready for your sign-off.",
+        }),
+      ],
+    });
+
     expect(decisionView()).toBeNull();
-    expect(minimizedBar()).toBeNull();
+
+    act(() => {
+      expandDecisionRequest(THREAD_ID, {
+        key: `prose:${THREAD_ID}:latch_prose`,
+        optional: true,
+      });
+    });
+
+    const view = decisionView();
+
+    expect(view).not.toBeNull();
+    expect(view?.dataset.decisionKind).toBe("prose_ask");
+    expect(view?.textContent).toContain("Approve publishing the release notes");
+  });
+
+  it("shows 1 of N triage navigation and auto-advances only in Needs You triage mode", async () => {
+    mocks.inboxSnapshot = {
+      revision: "rev_triage",
+      generatedAt: 2_000,
+      inbox: [
+        makeInboxEntry(THREAD_ID, "First waiting task", 300),
+        makeInboxEntry("thr_second", "Second waiting task", 200),
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderLayer([], {
+      pendingInteractions: [approval],
+      initialPath: `/projects/proj_1/threads/${THREAD_ID}?triage=needs-you`,
+    });
+
+    const triageNav = screen.getByRole("navigation", {
+      name: "Needs you triage",
+    });
+
+    expect(triageNav.textContent).toContain("1 of 2");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Allow/u }));
+    });
+
+    expect(screen.getByTestId("decision-route").textContent).toBe(
+      "/projects/proj_1/threads/thr_second?triage=needs-you",
+    );
+  });
+
+  it("does not auto-advance outside Needs You triage mode", async () => {
+    mocks.inboxSnapshot = {
+      revision: "rev_normal",
+      generatedAt: 2_000,
+      inbox: [
+        makeInboxEntry(THREAD_ID, "First waiting task", 300),
+        makeInboxEntry("thr_second", "Second waiting task", 200),
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderLayer([], {
+      pendingInteractions: [approval],
+      initialPath: `/projects/proj_1/threads/${THREAD_ID}`,
+    });
+
+    expect(
+      screen.queryByRole("navigation", { name: "Needs you triage" }),
+    ).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Allow/u }));
+    });
+
+    expect(screen.getByTestId("decision-route").textContent).toBe(
+      `/projects/proj_1/threads/${THREAD_ID}`,
+    );
+  });
+
+  it("opens prose asks directly inside explicit Needs You triage mode with 1 of N navigation", () => {
+    mocks.inboxSnapshot = {
+      revision: "rev_triage_prose",
+      generatedAt: 1_000,
+      inbox: [
+        makeInboxEntry(THREAD_ID, "Prose waiting task", 300),
+        makeInboxEntry("thr_second", "Second waiting task", 200),
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderLayer([], {
+      initialPath: `/projects/proj_1/threads/${THREAD_ID}?triage=needs-you`,
+      proseAsk: {
+        askedAt: 600,
+        needsYou: {
+          latch: "latch_triage_prose",
+          text: "Approve pushing branch?",
+          targetThreadId: THREAD_ID,
+          targetProjectId: "proj_1",
+          action: {
+            kind: "approve",
+            label: "Approve",
+            exactReply: "Approved: pushing branch.",
+          },
+        },
+      },
+    });
+
+    expect(decisionView()?.dataset.decisionKind).toBe("prose_ask");
+    expect(
+      screen.getByRole("navigation", { name: "Needs you triage" }).textContent,
+    ).toContain("1 of 2");
   });
 
   it("shows what the agent said before asking and opens it in the chat", () => {

@@ -22,6 +22,8 @@ import {
 } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { highlightCommand } from "@/components/thread/timeline/TimelineCodeBlock";
+import "@/components/ui/markdown-code-highlight.css";
 import { MarkdownPreview } from "@/components/ui/markdown-preview.js";
 import { getDetailScrollMaxHeightClass } from "@/components/ui/detail-scroll-size.js";
 import { UserQuestionAnswerForm } from "@/components/thread/user-questions/UserQuestionInteractionContent.js";
@@ -719,6 +721,12 @@ function CommandPreview({
       ? command
       : lines.slice(0, COMMAND_PREVIEW_LINE_COUNT).join("\n");
 
+  const highlightedCommand = useMemo(
+    () =>
+      visibleCommand.length > 128_000 ? null : highlightCommand(visibleCommand),
+    [visibleCommand],
+  );
+
   return (
     <div
       className="min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card"
@@ -727,10 +735,17 @@ function CommandPreview({
       <pre
         className={cn(
           getDetailScrollMaxHeightClass("base"),
-          "max-w-full overflow-auto whitespace-pre px-3 py-2 font-mono text-xs leading-relaxed text-foreground",
+          "omnyo-code-highlight max-w-full overflow-auto whitespace-pre px-3 py-2 font-mono text-xs leading-relaxed text-foreground",
         )}
       >
-        $ {visibleCommand}
+        <span aria-hidden="true" className="select-none text-subtle-foreground">
+          ${" "}
+        </span>
+        {highlightedCommand === null ? (
+          visibleCommand
+        ) : (
+          <code dangerouslySetInnerHTML={{ __html: highlightedCommand }} />
+        )}
       </pre>
       {hiddenLineCount > 0 ? (
         <button

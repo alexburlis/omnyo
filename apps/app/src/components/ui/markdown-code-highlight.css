@@ -38,25 +38,36 @@
 }
 
 .omnyo-code-highlight .sh__line--diff-add {
-  background-color: color-mix(in oklab, var(--diff-added) 14%, transparent);
+  background-color: color-mix(in oklab, var(--diff-added) 15%, transparent);
+  box-shadow: inset 2px 0 0 var(--diff-added);
+  padding-inline: 0.375rem;
+  --sh-identifier: var(--diff-added);
+  --sh-sign: var(--diff-added);
 }
 
 .omnyo-code-highlight .sh__line--diff-remove {
-  background-color: color-mix(in oklab, var(--diff-removed) 14%, transparent);
+  background-color: color-mix(in oklab, var(--diff-removed) 15%, transparent);
+  box-shadow: inset 2px 0 0 var(--diff-removed);
+  padding-inline: 0.375rem;
+  --sh-identifier: var(--diff-removed);
+  --sh-sign: var(--diff-removed);
 }
 
 .omnyo-code-highlight .sh__line--diff-hunk {
-  background-color: color-mix(
-    in oklab,
-    var(--muted-foreground) 8%,
-    transparent
-  );
+  background-color: color-mix(in oklab, var(--sh-class) 10%, transparent);
+  padding-inline: 0.375rem;
+  --sh-identifier: var(--sh-class);
+  --sh-sign: var(--sh-class);
 }
 
 .omnyo-code-highlight .sh__line--diff-meta {
   background-color: color-mix(
     in oklab,
-    var(--muted-foreground) 4%,
+    var(--muted-foreground) 6%,
     transparent
   );
+  padding-inline: 0.375rem;
+  font-weight: 500;
+  --sh-identifier: var(--muted-foreground);
+  --sh-sign: var(--subtle-foreground);
 }
