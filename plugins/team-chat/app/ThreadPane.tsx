@@ -341,6 +341,17 @@ export const ThreadPane = memo(function ThreadPane({
             className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
           >
             <span>{displayError}</span>
+            {threadState.error && !threadError ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void store.loadThread(rpc, rootMessageId, { force: true })
+                }
+              >
+                Retry
+              </Button>
+            ) : null}
             <button
               type="button"
               aria-label="Dismiss thread error"

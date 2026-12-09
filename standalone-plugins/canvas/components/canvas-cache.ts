@@ -106,11 +106,15 @@ export async function fetchBoardsBatch(
 
     if (!batchUnsupported.has(rpc)) {
       try {
-        const response = await rpc.call("board.batch", {
-          boards: chunk.map((sectionId) => ({ sectionId })),
-          includeSources: true,
-          includeMedia: true,
-        });
+        const response = await rpc.call(
+          "board.batch",
+          {
+            boards: chunk.map((sectionId) => ({ sectionId })),
+            includeSources: true,
+            includeMedia: true,
+          },
+          { pageLoad: true },
+        );
 
         for (const item of response.media) {
           seedMediaManifest(
@@ -146,7 +150,7 @@ export async function fetchBoardsBatch(
 
     const fallback = await Promise.all(
       chunk.map((sectionId) =>
-        rpc.call("board.get", { board: { sectionId } }).then((value) => ({
+        rpc.call("board.get", { board: { sectionId } }, { pageLoad: true }).then((value) => ({
           sectionId,
           board: value.board,
         })),

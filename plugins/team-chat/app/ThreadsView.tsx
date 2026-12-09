@@ -79,7 +79,18 @@ export const ThreadsView = memo(function ThreadsView({
           </p>
         </div>
 
-        {myThreads.loading && threads.length === 0 ? (
+        {myThreads.error && !myThreads.loaded ? (
+          <div role="alert" className="flex items-center gap-2 text-sm">
+            <span>{myThreads.error}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void store.loadMyThreads(rpc)}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : myThreads.loading && threads.length === 0 ? (
           showSkeleton ? (
             <div className="space-y-3">
               <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />

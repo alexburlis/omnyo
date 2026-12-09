@@ -56,7 +56,7 @@ export function useCanvasMode(threadId: string | null) {
 
   const read = useCallback(async () => {
     if (threadId === null) return null;
-    const value = await rpc.call("mode.get", { threadId });
+    const value = await rpc.call("mode.get", { threadId }, { pageLoad: true });
     const previous = modes.read(threadId).value;
 
     return previous !== null &&
@@ -129,7 +129,7 @@ export function useBoard(threadId: string) {
   );
 
   const read = useCallback(async () => {
-    const { board } = await rpc.call("board.get", { threadId });
+    const { board } = await rpc.call("board.get", { threadId }, { pageLoad: true });
     const previous = boards.read(threadId).value;
 
     return board !== null &&

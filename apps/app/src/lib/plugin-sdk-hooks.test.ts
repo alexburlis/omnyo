@@ -56,6 +56,56 @@ describe("callPluginRpc", () => {
     );
   });
 
+  it.each(["headers", "body"])(
+    "aborts a stalled page read during %s and permits a fresh read",
+    async (phase) => {
+      vi.useFakeTimers();
+
+      try {
+        const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
+          const signal = init?.signal;
+
+          if (!signal) throw new Error("Missing page read deadline");
+
+          const stalled = new Promise<never>((_resolve, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            }),
+          );
+
+          return phase === "headers"
+            ? stalled
+            : { ok: true, status: 200, json: () => stalled };
+        });
+
+        const read = () =>
+          callPluginRpc(
+            fetchImpl,
+            "team-chat",
+            "bootstrap",
+            {},
+            { pageLoad: true },
+          );
+
+        const timedOut = expect(read()).rejects.toMatchObject({
+          code: "timeout",
+          message: "The page took too long to load.",
+        });
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await timedOut;
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        fetchImpl.mockResolvedValueOnce(
+          jsonResponse({ ok: true, result: "loaded" }),
+        );
+        await expect(read()).resolves.toBe("loaded");
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("serializes an omitted input as null", async () => {
     const fetchImpl = vi.fn<FetchLike>(async () =>
       jsonResponse({ ok: true, result: null }),
@@ -64,6 +114,7 @@ describe("callPluginRpc", () => {
     await callPluginRpc(fetchImpl, "demo", "ping");
     const init = fetchImpl.mock.calls[0]?.[1];
     expect(init?.body).toBe("null");
+    expect(init?.signal).toBeUndefined();
   });
 
   it("surfaces { ok: false, error } as a thrown Error", async () => {

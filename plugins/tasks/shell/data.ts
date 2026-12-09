@@ -571,7 +571,8 @@ const projectsSnapshot = {
 
 export function useProjects() {
   return useTasksQuery(
-    async (rpc) => (await rpc.call("listProjects", {})).projects,
+    async (rpc) =>
+      (await rpc.call("listProjects", {}, { pageLoad: true })).projects,
     ["projects:changed"],
     [],
     { snapshot: projectsSnapshot },
@@ -588,7 +589,10 @@ export function usePresets(options: { enabled?: boolean } = {}) {
 }
 
 export function useWorkSession() {
-  return useTasksQuery(async (rpc) => rpc.call("workSession"), []);
+  return useTasksQuery(
+    async (rpc) => rpc.call("workSession", undefined, { pageLoad: true }),
+    [],
+  );
 }
 
 const sidebarSummarySnapshot = {

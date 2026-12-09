@@ -30,8 +30,8 @@ export function readProjectSummary(
   projectId: string,
 ) {
   return Promise.all([
-    rpc.call("project.get", { projectId }),
-    rpc.call("project.unseen", { projectId }),
+    rpc.call("project.get", { projectId }, { pageLoad: true }),
+    rpc.call("project.unseen", { projectId }, { pageLoad: true }),
   ]);
 }
 

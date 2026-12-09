@@ -4,6 +4,7 @@ import {
   experimental_useViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { useNowTick } from "../activity/time";
 import { NewTaskDialog } from "../manage/new-task-dialog";
 import { useWorkSession } from "../../shell/data";
@@ -284,9 +285,20 @@ export function WorkView({ route }: { route: WorkRoute }) {
 
   const inspector = (close: () => void) =>
     detail.error || viewer.error ? (
-      <p className="p-4 text-sm" role="alert">
-        {detail.error ?? viewer.error}
-      </p>
+      <div className="flex items-center gap-2 p-4 text-sm" role="alert">
+        <span>{detail.error ?? viewer.error}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            if (detail.error) detail.refresh();
+
+            if (viewer.error) viewer.refresh();
+          }}
+        >
+          {WORK_COPY.tryAgain}
+        </Button>
+      </div>
     ) : itemDetail && session ? (
       <WorkDetail
         key={itemDetail.key}

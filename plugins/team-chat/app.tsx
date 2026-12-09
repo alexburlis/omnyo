@@ -708,7 +708,22 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           </div>
         ) : null}
 
-        {route.kind === "threads" ? (
+        {bootstrapState.error != null && !hasBootstrap ? (
+          <div role="alert" className="flex items-center gap-2 p-4 text-sm">
+            <span>
+              {bootstrapState.error instanceof Error
+                ? bootstrapState.error.message
+                : "Couldn’t load Team."}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={bootstrapState.invalidate}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : route.kind === "threads" ? (
           <ThreadsView
             profilesById={profilesById}
             channelsById={channelsById}
@@ -802,7 +817,18 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               </div>
             ) : null}
 
-            {channelState.loading && channelState.messages.length === 0 ? (
+            {channelState.error && !channelState.loaded ? (
+              <div role="alert" className="flex items-center gap-2 p-4 text-sm">
+                <span>{channelState.error}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void store.loadChannel(rpc, activeChannelId)}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : channelState.loading && channelState.messages.length === 0 ? (
               showLoadSkeleton ? (
                 <div className="flex flex-1 flex-col gap-3 px-4 py-4">
                   <div className="h-12 animate-pulse rounded-lg bg-surface-recessed" />

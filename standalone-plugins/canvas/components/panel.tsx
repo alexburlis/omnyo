@@ -128,7 +128,7 @@ function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
   useEffect(() => {
     if (!inProject) return;
     let live = true;
-    void rpc.call("project.link", { threadId: chat }).then(
+    void rpc.call("project.link", { threadId: chat }, { pageLoad: true }).then(
       (value) => {
         if (!live) return;
 
@@ -325,7 +325,7 @@ export function BoardView({
   const refreshProjectLink = useCallback(() => {
     const requestId = ++linkRequestRef.current;
 
-    void rpc.call("project.link", { threadId }).then(
+    void rpc.call("project.link", { threadId }, { pageLoad: true }).then(
       (value) => {
         if (!mountedRef.current || requestId !== linkRequestRef.current) return;
 

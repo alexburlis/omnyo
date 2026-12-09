@@ -1691,10 +1691,12 @@ describe("Work board states", () => {
     ).toHaveLength(6);
   });
 
-  it("shows a load error with Try again when there is no data", async () => {
+  it("recovers a first load error with Try again", async () => {
     const { slot, state } = setup({
-      listWorkItems: () => {
-        throw new Error(LOAD_ERROR);
+      listWorkItems: (read, real) => {
+        if (read === 1) throw new Error(LOAD_ERROR);
+
+        return real();
       },
     });
 
@@ -1706,6 +1708,8 @@ describe("Work board states", () => {
     const reads = state.reads;
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(state.reads).toBeGreaterThan(reads));
+    await ready(slot);
+    expect(slot.queryByText("Couldn't load Work")).toBeNull();
   });
 
   it("keeps the board and adds a refresh notice when a later read fails", async () => {

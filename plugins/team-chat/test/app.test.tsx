@@ -165,6 +165,41 @@ describe("plugins/team-chat app", () => {
     );
   });
 
+  it.each(["bootstrap", "messages.list"])(
+    "retries a failed %s read from the Team page",
+    async (method) => {
+      const data = makeBootstrap();
+      const bootstrap = vi.fn().mockResolvedValue(data);
+
+      const messages = vi.fn().mockResolvedValue({
+        channel: data.channels[0],
+        messages: [],
+        hasMore: false,
+      });
+
+      const failed = method === "bootstrap" ? bootstrap : messages;
+      failed.mockRejectedValueOnce(
+        new Error("The page took too long to load."),
+      );
+      renderSlot(
+        { component: TeamChatPanel },
+        { subPath: `c/${GENERAL_CHANNEL_ID}` },
+        {
+          rpc: {
+            bootstrap,
+            "messages.list": messages,
+            "reads.mark": () => ({}),
+            "pins.list": () => ({ messages: [] }),
+          },
+        },
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(failed).toHaveBeenCalledTimes(2));
+      await screen.findByText("Welcome to #general");
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    },
+  );
+
   it("renders ChatSidebar with Threads unread pill, public/private channels, and online DM dot", async () => {
     const loaded = await loadPluginApp(() => import("../app.js"));
     const Sidebar = loaded.navPanels[0]!.experimental_sidebar!;

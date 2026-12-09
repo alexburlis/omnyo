@@ -9,11 +9,11 @@ import {
 import { Button } from "@omnyo/shared-ui/button";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { LOCAL_OWNER, type AccessListEntry } from "../access-contract";
-import { useCanvasList, useCanvasViewer, useWorkspaceName } from "./access-data";
+import { useCanvasList, useCanvasViewerState, useWorkspaceName } from "./access-data";
 import { describeAudience, teamPhrase } from "./share-model";
 import { projectPath, readProjectRoute } from "./project-route";
 
-export type CanvasViewer = NonNullable<ReturnType<typeof useCanvasViewer>>;
+export type CanvasViewer = NonNullable<ReturnType<typeof useCanvasViewerState>["value"]>;
 
 export interface CanvasGroups {
   mine: AccessListEntry[];
@@ -68,7 +68,8 @@ export function groupCanvases({
 }
 
 export function useCanvasGroups() {
-  const viewer = useCanvasViewer();
+  const viewerState = useCanvasViewerState();
+  const viewer = viewerState.value;
   const { entries, error, reload } = useCanvasList();
   const teamName = useWorkspaceName();
 
@@ -99,8 +100,11 @@ export function useCanvasGroups() {
     viewer,
     groups,
     teamName,
-    error,
-    reload,
+    error: viewerState.error ?? error,
+    reload: () => {
+      if (viewerState.error) viewerState.reload();
+      reload();
+    },
     loading: viewer === null || entries === null,
     open,
   };

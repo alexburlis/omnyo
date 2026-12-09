@@ -720,7 +720,7 @@ function ProjectCanvasBody({
   const refresh = useCallback(() => {
     const requestId = ++projectRequestRef.current;
 
-    void rpc.call("project.get", { projectId }).then(
+    void rpc.call("project.get", { projectId }, { pageLoad: true }).then(
       (value) => {
         if (mountedRef.current && requestId === projectRequestRef.current) {
           setProject(value);
@@ -753,7 +753,7 @@ function ProjectCanvasBody({
 
       requests.current.set(sectionId, "loading");
       void rpc
-        .call("board.get", { board: { sectionId } })
+        .call("board.get", { board: { sectionId } }, { pageLoad: true })
         .then(
           ({ board }) => {
             if (!mountedRef.current) return;
@@ -2454,6 +2454,7 @@ function ProjectCanvasBody({
                 setProjectLoadError(null);
                 editor.clearError();
                 refresh();
+                refreshBoardsBatch(sections.map((section) => section.id));
               }}
             >
               Reload

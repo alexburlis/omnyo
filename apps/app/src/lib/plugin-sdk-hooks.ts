@@ -211,6 +211,43 @@ export async function callPluginRpc(
   pluginId: string,
   method: string,
   input?: unknown,
+  options?: { readonly pageLoad: true },
+): Promise<unknown> {
+  if (!options?.pageLoad)
+    return sendPluginRpc(fetchImpl, pluginId, method, input);
+
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    return await sendPluginRpc(
+      fetchImpl,
+      pluginId,
+      method,
+      input,
+      controller.signal,
+    );
+  } catch (cause) {
+    if (!controller.signal.aborted) throw cause;
+    throw Object.assign(
+      new Error("The page took too long to load.", { cause }),
+      {
+        code: "timeout",
+        stage: "transport",
+        status: null,
+      },
+    );
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+async function sendPluginRpc(
+  fetchImpl: FetchLike,
+  pluginId: string,
+  method: string,
+  input: unknown,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const serializedInput = serializePluginRpcInput(input ?? null);
 
@@ -220,6 +257,7 @@ export async function callPluginRpc(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: serializedInput,
+      signal,
     },
   ).catch((cause) => {
     const error =
@@ -339,7 +377,11 @@ export function useRpc<
 
   const client = useMemo(
     () => ({
-      call: (method: string, input?: unknown) => {
+      call: (
+        method: string,
+        input?: unknown,
+        options?: { readonly pageLoad: true },
+      ) => {
         const finishInitialLoad =
           initialLoad === null
             ? beginThreadInitialLoad(input)
@@ -360,10 +402,12 @@ export function useRpc<
 
         pendingCalls.add(finish);
 
-        return callPluginRpc(fetch, pluginId, method, input).finally(() => {
-          pendingCalls.delete(finish);
-          finish();
-        });
+        return callPluginRpc(fetch, pluginId, method, input, options).finally(
+          () => {
+            pendingCalls.delete(finish);
+            finish();
+          },
+        );
       },
     }),
     [initialLoad, pageRefreshActivity, pendingCalls, pluginId],

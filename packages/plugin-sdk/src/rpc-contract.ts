@@ -160,8 +160,14 @@ type PluginRpcCallInput<Method extends PluginRpcMethodContract> =
 
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [input?: PluginRpcCallInput<Method>]
-    : [input: PluginRpcCallInput<Method>];
+    ? [
+        input?: PluginRpcCallInput<Method>,
+        options?: { readonly pageLoad: true },
+      ]
+    : [
+        input: PluginRpcCallInput<Method>,
+        options?: { readonly pageLoad: true },
+      ];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

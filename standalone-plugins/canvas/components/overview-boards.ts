@@ -52,7 +52,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
       }
 
       const promise = rpc
-        .call("board.get", { board: { sectionId } })
+        .call("board.get", { board: { sectionId } }, { pageLoad: true })
         .then(({ board }) => {
           if (board === null) throw new Error("Section board is unavailable");
           cache.boards.set(sectionId, board);

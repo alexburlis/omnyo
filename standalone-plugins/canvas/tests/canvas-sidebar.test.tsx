@@ -182,6 +182,23 @@ describe("Canvas sidebar grouping", () => {
     fireEvent.click(failure.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
+  it("recovers the canvas list after the viewer request times out", async () => {
+    const viewer = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("The page took too long to load."))
+      .mockResolvedValue(priya);
+
+    const view = renderSlot(
+      { component: CanvasSidebar },
+      { subPath: "", onNavigate: vi.fn() },
+      { pluginId: "canvas", rpc: { "access.viewer": viewer, "access.list": () => [teamCanvas] } },
+    );
+
+    expect((await view.findByRole("alert")).textContent).toContain("too long to load");
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await view.findByRole("button", { name: /Team designs/u });
+    expect(viewer).toHaveBeenCalledTimes(2);
+  });
   it("opens the canonical project route and closes the host sidebar", async () => {
     const onNavigate = vi.fn();
 

@@ -54,16 +54,25 @@ function useCanvasResource<Value>(load: () => Promise<Value>) {
   return { value: current?.value ?? null, error: current?.error ?? null, reload };
 }
 
-export function useCanvasViewer() {
+export function useCanvasViewerState() {
   const rpc = useRpc<CanvasRpcContract>();
   const load = useCallback(() => readCachedCanvasViewer(rpc), [rpc]);
 
-  return useCanvasResource(load).value;
+  return useCanvasResource(load);
+}
+
+export function useCanvasViewer() {
+  return useCanvasViewerState().value;
 }
 
 export function useCanvasAccess(projectId: string) {
   const rpc = useRpc<CanvasRpcContract>();
-  const load = useCallback(() => rpc.call("access.get", { projectId }), [rpc, projectId]);
+
+  const load = useCallback(
+    () => rpc.call("access.get", { projectId }, { pageLoad: true }),
+    [rpc, projectId],
+  );
+
   const { value, error, reload } = useCanvasResource(load);
 
   useRealtime(accessRealtimeChannel, (payload) => {
@@ -77,7 +86,7 @@ export function useCanvasAccess(projectId: string) {
 
 export function useCanvasList() {
   const rpc = useRpc<CanvasRpcContract>();
-  const load = useCallback(() => rpc.call("access.list", {}), [rpc]);
+  const load = useCallback(() => rpc.call("access.list", {}, { pageLoad: true }), [rpc]);
   const { value, error, reload } = useCanvasResource(load);
   useRealtime(accessRealtimeChannel, reload);
 

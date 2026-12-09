@@ -152,7 +152,12 @@ export function useTeamChatBootstrap() {
     key: ["team-chat", "bootstrap"],
     load: async () => {
       const initialChannelId = getLastVisitedChannelId();
-      const data = await rpc.call("bootstrap", { initialChannelId });
+
+      const data = await rpc.call(
+        "bootstrap",
+        { initialChannelId },
+        { pageLoad: true },
+      );
 
       store.syncFromResource(data, false, null, () => invalidateRef.current());
 

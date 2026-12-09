@@ -3187,7 +3187,8 @@ export interface PluginRpcClient<
    * Invoke one of the plugin's `api.rpc` methods (POST
    * /api/v1/plugins/&lt;id&gt;/rpc/&lt;method&gt;). Resolves with the method's
    * inferred output; rejects with an `Error` carrying the server's message,
-   * stable `code`, and validation `issues` when present.
+   * stable `code`, and validation `issues` when present. Pass `{ pageLoad: true }`
+   * for a repeatable page request to abort it after 15 seconds, including the response body.
    */
   call<Method extends Extract<keyof Contract, string>>(
     method: Method,
