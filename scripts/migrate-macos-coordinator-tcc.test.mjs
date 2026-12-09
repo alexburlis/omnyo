@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import {
+  assertNonRootMacosUid,
   findActiveCoordinatorAgentPids,
   isPidInCoordinatorTree,
+  reloadLaunchAgent,
   rewriteCoordinatorPlistForOmnyoApp,
 } from "./migrate-macos-coordinator-tcc.mjs";
 
@@ -123,4 +125,68 @@ test("process tree helpers detect in-tree execution and active agent children", 
     ),
     [25108],
   );
+});
+
+test("assertNonRootMacosUid rejects sudo uid 0 and undefined", () => {
+  assert.throws(
+    () => assertNonRootMacosUid(0),
+    /Do not run this script with sudo/u,
+  );
+  assert.throws(() => assertNonRootMacosUid(undefined), /Missing POSIX uid/u);
+  assert.equal(assertNonRootMacosUid(501), 501);
+});
+
+test("reloadLaunchAgent waits for bootout teardown and retries transient bootstrap errors", async () => {
+  const calls = [];
+  let printCount = 0;
+  let bootstrapCount = 0;
+
+  await reloadLaunchAgent({
+    domain: "gui/501",
+    label: "app.omnyo.private-coordinator",
+    plistPath: "/tmp/app.omnyo.private-coordinator.plist",
+    sleep: async () => {},
+    runLaunchctl: (args) => {
+      calls.push(args);
+
+      if (args[0] === "bootout") {
+        return "";
+      }
+
+      if (args[0] === "print") {
+        printCount += 1;
+
+        if (printCount < 3) {
+          return "state = running";
+        }
+
+        const notFound = new Error("Could not find service");
+        notFound.status = 113;
+        throw notFound;
+      }
+
+      if (args[0] === "bootstrap") {
+        bootstrapCount += 1;
+
+        if (bootstrapCount === 1) {
+          const ioError = new Error("Bootstrap failed: 5: Input/output error");
+          ioError.status = 5;
+          throw ioError;
+        }
+
+        return "";
+      }
+
+      return "";
+    },
+  });
+
+  assert.deepEqual(calls, [
+    ["bootout", "gui/501/app.omnyo.private-coordinator"],
+    ["print", "gui/501/app.omnyo.private-coordinator"],
+    ["print", "gui/501/app.omnyo.private-coordinator"],
+    ["print", "gui/501/app.omnyo.private-coordinator"],
+    ["bootstrap", "gui/501", "/tmp/app.omnyo.private-coordinator.plist"],
+    ["bootstrap", "gui/501", "/tmp/app.omnyo.private-coordinator.plist"],
+  ]);
 });

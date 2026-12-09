@@ -163,11 +163,20 @@ function ensureElectronRunAsNodeEnv(content) {
   );
 }
 
-export function rewriteCoordinatorPlistForOmnyoApp({
-  plistContent,
-  appExecutable = DEFAULT_APP_EXECUTABLE,
-  supervisorPath = DEFAULT_SUPERVISOR_PATH,
-}) {
+function formatErrorDetail(error) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const stderr =
+    "stderr" in error && error.stderr !== undefined && error.stderr !== null
+      ? String(error.stderr)
+      : "";
+
+  return stderr ? `${error.message}\n${stderr}` : error.message;
+}
+
+function readPlistLabel(plistContent) {
   const labelMatch = LABEL_RE.exec(plistContent);
 
   if (!labelMatch) {
@@ -175,6 +184,34 @@ export function rewriteCoordinatorPlistForOmnyoApp({
   }
 
   const label = unescapeXml(labelMatch[1] ?? "").trim();
+
+  if (!label) {
+    throw new Error("Coordinator plist <key>Label</key> is empty");
+  }
+
+  return label;
+}
+
+export function assertNonRootMacosUid(uid) {
+  if (uid === undefined) {
+    throw new Error("Missing POSIX uid for launchctl domain");
+  }
+
+  if (uid === 0) {
+    throw new Error(
+      "Do not run this script with sudo (macOS LaunchAgents live in your user gui/<uid> domain, not gui/0). Re-run as your normal macOS user without sudo.",
+    );
+  }
+
+  return uid;
+}
+
+export function rewriteCoordinatorPlistForOmnyoApp({
+  plistContent,
+  appExecutable = DEFAULT_APP_EXECUTABLE,
+  supervisorPath = DEFAULT_SUPERVISOR_PATH,
+}) {
+  const label = readPlistLabel(plistContent);
   const programArgsMatch = PROGRAM_ARGS_RE.exec(plistContent);
 
   if (!programArgsMatch) {
@@ -360,7 +397,25 @@ async function waitForHealth(healthUrl, timeoutMs) {
       });
 
       if (response.ok) {
-        return;
+        const bodyText = await response.text();
+
+        if (!bodyText.trim()) {
+          return;
+        }
+
+        try {
+          const parsed = JSON.parse(bodyText);
+
+          if (!parsed || typeof parsed !== "object" || !("ok" in parsed)) {
+            return;
+          }
+
+          if (parsed.ok === true) {
+            return;
+          }
+        } catch {
+          return;
+        }
       }
     } catch {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
@@ -392,24 +447,91 @@ function writeFileAtomicallySync(targetPath, content) {
   renameSync(tempPath, targetPath);
 }
 
-function reloadLaunchAgent(domain, plistPath) {
-  try {
-    execFileSync("launchctl", ["bootout", domain, plistPath], {
-      encoding: "utf8",
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+function isLaunchctlNotLoadedError(error) {
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? error.status
+      : undefined;
 
-    if (!/No such process|Could not find specified service/iu.test(message)) {
-      execFileSync("launchctl", ["bootout", domain, plistPath], {
-        encoding: "utf8",
-      });
+  return (
+    status === 3 ||
+    /No such process|Could not find specified service/iu.test(
+      formatErrorDetail(error),
+    )
+  );
+}
+
+function isTransientBootstrapError(error) {
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? error.status
+      : undefined;
+
+  return (
+    status === 5 ||
+    status === 36 ||
+    /Input\/output error|already in progress|status 5|status 36/iu.test(
+      formatErrorDetail(error),
+    )
+  );
+}
+
+export async function reloadLaunchAgent({
+  domain,
+  label,
+  plistPath,
+  runLaunchctl = (args) =>
+    execFileSync("launchctl", args, { encoding: "utf8" }),
+  sleep = (ms) =>
+    new Promise((resolvePromise) => setTimeout(resolvePromise, ms)),
+  bootoutTimeoutMs = 15_000,
+  bootstrapAttempts = 3,
+}) {
+  try {
+    runLaunchctl(["bootout", `${domain}/${label}`]);
+  } catch (error) {
+    if (!isLaunchctlNotLoadedError(error)) {
+      throw error;
     }
   }
 
-  execFileSync("launchctl", ["bootstrap", domain, plistPath], {
-    encoding: "utf8",
-  });
+  let unloaded = false;
+  const deadline = Date.now() + bootoutTimeoutMs;
+
+  while (true) {
+    try {
+      runLaunchctl(["print", `${domain}/${label}`]);
+    } catch {
+      unloaded = true;
+      break;
+    }
+
+    if (Date.now() >= deadline) {
+      break;
+    }
+
+    await sleep(250);
+  }
+
+  if (!unloaded) {
+    throw new Error(
+      `Timed out waiting ${bootoutTimeoutMs}ms for ${domain}/${label} to unload`,
+    );
+  }
+
+  for (let attempt = 1; attempt <= bootstrapAttempts; attempt += 1) {
+    try {
+      runLaunchctl(["bootstrap", domain, plistPath]);
+
+      return;
+    } catch (error) {
+      if (attempt >= bootstrapAttempts || !isTransientBootstrapError(error)) {
+        throw error;
+      }
+
+      await sleep(500);
+    }
+  }
 }
 
 function parseCliArgs(argv) {
@@ -463,19 +585,133 @@ async function runCli(argv) {
   const options = parseCliArgs(argv);
 
   if (options.mode === "rollback") {
+    if (process.platform !== "darwin") {
+      throw new Error("Coordinator TCC migration requires macOS");
+    }
+
+    const uid = assertNonRootMacosUid(process.getuid?.());
+
     if (!options.rollbackPath) {
       throw new Error("--rollback requires a backup plist path");
     }
 
     const backupContent = readFileSync(options.rollbackPath, "utf8");
+    const label = readPlistLabel(backupContent);
     lintPlistXml(backupContent);
-    const domain = `gui/${process.getuid?.() ?? 501}`;
+    const domain = `gui/${uid}`;
     writeFileAtomicallySync(options.plistPath, backupContent);
-    reloadLaunchAgent(domain, options.plistPath);
-    await waitForHealth(options.healthUrl, 20_000);
+    await reloadLaunchAgent({ domain, label, plistPath: options.plistPath });
+    await waitForHealth(options.healthUrl, 45_000);
     process.stdout.write(
       `Rolled back ${options.plistPath} from ${options.rollbackPath} and verified health.\n`,
     );
+
+    return;
+  }
+
+  if (options.mode === "apply") {
+    if (process.platform !== "darwin") {
+      throw new Error("Coordinator TCC migration requires macOS");
+    }
+
+    const uid = assertNonRootMacosUid(process.getuid?.());
+    const currentContent = readFileSync(options.plistPath, "utf8");
+
+    const rewritten = rewriteCoordinatorPlistForOmnyoApp({
+      plistContent: currentContent,
+      appExecutable: options.appExecutable,
+      supervisorPath: options.supervisorPath,
+    });
+
+    accessSync(options.appExecutable, constants.X_OK);
+    accessSync(options.supervisorPath, constants.R_OK);
+    lintPlistXml(rewritten.content);
+
+    const domain = `gui/${uid}`;
+
+    const coordinatorPid = readCoordinatorPidFromLaunchctl(
+      domain,
+      rewritten.label,
+    );
+
+    const psOutput = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
+      encoding: "utf8",
+    });
+
+    if (
+      !options.allowInTree &&
+      coordinatorPid !== null &&
+      isPidInCoordinatorTree({
+        currentPid: process.pid,
+        coordinatorPid,
+        psOutput,
+      })
+    ) {
+      throw new Error(
+        `Refusing to restart coordinator PID ${coordinatorPid} from inside its own process tree; run this script from an external terminal.`,
+      );
+    }
+
+    if (!options.allowActiveChats && coordinatorPid !== null) {
+      const activeAgents = findActiveCoordinatorAgentPids({
+        coordinatorPid,
+        psOutput,
+      });
+
+      if (activeAgents.length > 0) {
+        throw new Error(
+          `Refusing to restart coordinator while ${activeAgents.length} active agent/ACP process(es) are running; wait for chats to go idle or re-run WITHOUT sudo using: node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply --allow-active-chats`,
+        );
+      }
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
+    const backupPath = `${options.plistPath}.bak-${stamp}`;
+    copyFileSync(options.plistPath, backupPath);
+
+    try {
+      writeFileAtomicallySync(options.plistPath, rewritten.content);
+      execFileSync("plutil", ["-lint", "-s", options.plistPath], {
+        encoding: "utf8",
+      });
+      await reloadLaunchAgent({
+        domain,
+        label: rewritten.label,
+        plistPath: options.plistPath,
+      });
+      await waitForHealth(options.healthUrl, 45_000);
+      const activeProgram = readLaunchctlProgram(domain, rewritten.label);
+
+      if (activeProgram !== options.appExecutable) {
+        throw new Error(
+          `Expected launchd program ${options.appExecutable}, observed ${activeProgram}`,
+        );
+      }
+
+      process.stdout.write(
+        JSON.stringify(
+          {
+            applied: true,
+            backupPath,
+            healthUrl: options.healthUrl,
+            label: rewritten.label,
+            plistPath: options.plistPath,
+            program: activeProgram,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    } catch (error) {
+      const rollbackContent = readFileSync(backupPath, "utf8");
+      writeFileAtomicallySync(options.plistPath, rollbackContent);
+      await reloadLaunchAgent({
+        domain,
+        label: rewritten.label,
+        plistPath: options.plistPath,
+      });
+      throw error;
+    }
 
     return;
   }
@@ -488,116 +724,20 @@ async function runCli(argv) {
     supervisorPath: options.supervisorPath,
   });
 
-  if (options.mode === "dry-run") {
-    lintPlistXml(rewritten.content);
-    process.stdout.write(
-      JSON.stringify(
-        {
-          changed: rewritten.changed,
-          label: rewritten.label,
-          plistPath: options.plistPath,
-          programArguments: rewritten.programArguments,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-    process.stdout.write(rewritten.content);
-
-    return;
-  }
-
-  if (process.platform !== "darwin") {
-    throw new Error("Coordinator TCC migration requires macOS");
-  }
-
-  accessSync(options.appExecutable, constants.X_OK);
-  accessSync(options.supervisorPath, constants.R_OK);
   lintPlistXml(rewritten.content);
-
-  const uid = process.getuid?.();
-
-  if (uid === undefined) {
-    throw new Error("Missing POSIX uid for launchctl domain");
-  }
-
-  const domain = `gui/${uid}`;
-
-  const coordinatorPid = readCoordinatorPidFromLaunchctl(
-    domain,
-    rewritten.label,
+  process.stdout.write(
+    JSON.stringify(
+      {
+        changed: rewritten.changed,
+        label: rewritten.label,
+        plistPath: options.plistPath,
+        programArguments: rewritten.programArguments,
+      },
+      null,
+      2,
+    ) + "\n",
   );
-
-  const psOutput = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
-    encoding: "utf8",
-  });
-
-  if (
-    !options.allowInTree &&
-    coordinatorPid !== null &&
-    isPidInCoordinatorTree({
-      currentPid: process.pid,
-      coordinatorPid,
-      psOutput,
-    })
-  ) {
-    throw new Error(
-      `Refusing to restart coordinator PID ${coordinatorPid} from inside its own process tree; run this script from an external terminal.`,
-    );
-  }
-
-  if (!options.allowActiveChats && coordinatorPid !== null) {
-    const activeAgents = findActiveCoordinatorAgentPids({
-      coordinatorPid,
-      psOutput,
-    });
-
-    if (activeAgents.length > 0) {
-      throw new Error(
-        `Refusing to restart coordinator while ${activeAgents.length} active agent process(es) are running; wait for chats to go idle or pass --allow-active-chats.`,
-      );
-    }
-  }
-
-  const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
-  const backupPath = `${options.plistPath}.bak-${stamp}`;
-  copyFileSync(options.plistPath, backupPath);
-
-  try {
-    writeFileAtomicallySync(options.plistPath, rewritten.content);
-    execFileSync("plutil", ["-lint", "-s", options.plistPath], {
-      encoding: "utf8",
-    });
-    reloadLaunchAgent(domain, options.plistPath);
-    await waitForHealth(options.healthUrl, 20_000);
-    const activeProgram = readLaunchctlProgram(domain, rewritten.label);
-
-    if (activeProgram !== options.appExecutable) {
-      throw new Error(
-        `Expected launchd program ${options.appExecutable}, observed ${activeProgram}`,
-      );
-    }
-
-    process.stdout.write(
-      JSON.stringify(
-        {
-          applied: true,
-          backupPath,
-          healthUrl: options.healthUrl,
-          label: rewritten.label,
-          plistPath: options.plistPath,
-          program: activeProgram,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-  } catch (error) {
-    const rollbackContent = readFileSync(backupPath, "utf8");
-    writeFileAtomicallySync(options.plistPath, rollbackContent);
-    reloadLaunchAgent(domain, options.plistPath);
-    throw error;
-  }
+  process.stdout.write(rewritten.content);
 }
 
 function resolveRealPathOrSelf(filePath) {
