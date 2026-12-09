@@ -28,14 +28,18 @@ export function installDesktopReadPreview(template: string): void {
     finishPriority = resolve;
   });
 
-  window.__omnyoPrioritizeSavedRead = () =>
-    new Promise<void>((resolve) => {
+  window.__omnyoPrioritizeSavedRead = (work) => {
+    if (work === "preload") return firstPaint;
+
+    return new Promise<void>((resolve) => {
       const limit = setTimeout(resolve, 200);
       void firstPaint.then(() => {
         clearTimeout(limit);
         resolve();
       });
     });
+  };
+
   let closed = false;
   let iframe: HTMLIFrameElement | null = null;
   let bodyObserver: MutationObserver | undefined;
@@ -116,20 +120,22 @@ export function installDesktopReadPreview(template: string): void {
       finishPriority();
       const nav = iframe.contentDocument?.querySelector("nav");
       const width = nav?.getBoundingClientRect().width ?? 0;
+
       if (width > 0 && nav?.querySelector("a[data-sidebar-thread-id]")) {
-        // Only the saved sidebar overlays the page. A live empty chat, its
-        // composer or a connection error can appear in the uncovered pane.
         iframe.style.clipPath = `inset(0 calc(100% - ${width}px) 0 0)`;
+
         const takeLiveSidebar = () => {
           for (const row of document.querySelectorAll<HTMLElement>(
             "[data-sidebar-thread-id]",
           )) {
             if (row.getBoundingClientRect().width > 0) {
               close();
+
               return;
             }
           }
         };
+
         sidebarObserver?.disconnect();
         sidebarObserver = new MutationObserver(takeLiveSidebar);
         sidebarObserver.observe(document.body, {
@@ -137,9 +143,11 @@ export function installDesktopReadPreview(template: string): void {
           subtree: true,
         });
         takeLiveSidebar();
+
         return;
       }
     }
+
     if (event.data.kind === "closed" || event.data.kind === "missing") {
       close();
 
@@ -163,6 +171,7 @@ export function installDesktopReadPreview(template: string): void {
     )
       return;
     sidebarObserver?.disconnect();
+
     if (iframe) iframe.style.clipPath = "";
     displayedPath = event.data.path;
     history.pushState(history.state, "", event.data.path);

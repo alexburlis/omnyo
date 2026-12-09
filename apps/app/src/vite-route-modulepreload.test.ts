@@ -314,6 +314,7 @@ it("holds explicit bootstrap and route preloads only behind the saved-read gate,
     });
 
     expect(priority).toHaveBeenCalledOnce();
+    expect(priority).toHaveBeenCalledWith("preload");
     expect(held).toEqual([]);
     resume();
     await waiting;

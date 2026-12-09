@@ -133,7 +133,7 @@ export function routeModulePreload(
           "    }",
           "  };",
           "  const priority = window.__omnyoPrioritizeSavedRead;",
-          '  if (typeof priority === "function") void priority().then(preload, preload);',
+          '  if (typeof priority === "function") void priority("preload").then(preload, preload);',
           "  else preload();",
           "})();",
         ].join("\n");

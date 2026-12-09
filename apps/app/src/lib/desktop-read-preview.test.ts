@@ -125,6 +125,29 @@ it("lets the saved reader paint before evaluating the full desktop app and bound
   await stalled;
 });
 
+it("keeps speculative downloads parked after the app recovery deadline until the saved reader paints", async () => {
+  installDesktopReadPreview(template);
+  await tick();
+  const iframe = document.querySelector("iframe")!;
+  const start = window.__omnyoPrioritizeSavedRead!;
+  const boot = vi.fn();
+  const preload = vi.fn();
+  void start().then(boot);
+  const pending = start("preload").then(preload);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(boot).toHaveBeenCalledOnce();
+  expect(preload).not.toHaveBeenCalled();
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: iframe.contentWindow,
+      origin: location.origin,
+      data: { type: "omnyo-saved-document", kind: "painted", path: route },
+    }),
+  );
+  await pending;
+  expect(preload).toHaveBeenCalledOnce();
+});
+
 it("runs the actual serialized hook without module-loader dependencies", async () => {
   const code = `(${installDesktopReadPreview.toString()})(${JSON.stringify(template)});`;
   new Function(code)();
