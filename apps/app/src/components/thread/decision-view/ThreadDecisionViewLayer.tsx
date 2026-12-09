@@ -104,7 +104,9 @@ export function ThreadDecisionViewLayer({
 
   const presentation = useDecisionViewPresentation(
     threadId,
-    request === null ? null : { key: request.key, optional: request.optional },
+    request === null
+      ? null
+      : { key: request.key, optional: request.optional && triage === null },
   );
 
   const arriving = useChangedSinceMount(request?.key ?? null);

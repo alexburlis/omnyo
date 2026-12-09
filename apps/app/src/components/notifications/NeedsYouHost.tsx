@@ -29,6 +29,7 @@ import {
 } from "@/lib/notifications/notification-store";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { clearMinimizedDecisionRequests } from "@/components/thread/decision-view/decision-view-store";
 import {
   buildNeedsYouTriagePath,
   selectNeedsYouTriageQueue,
@@ -133,13 +134,20 @@ function toInboxRow(
     entry.card?.causes.filter((cause) => cause.summary.length > 0) ?? [];
 
   const open = () => {
+    if (entry.state === "needs-you") {
+      clearMinimizedDecisionRequests(target);
+      void navigate(
+        buildNeedsYouTriagePath({
+          projectId: entry.projectId,
+          threadId: target,
+        }),
+      );
+
+      return;
+    }
+
     void navigate(
-      entry.state === "needs-you"
-        ? buildNeedsYouTriagePath({
-            projectId: entry.projectId,
-            threadId: target,
-          })
-        : getThreadRoutePath({ projectId: entry.projectId, threadId: target }),
+      getThreadRoutePath({ projectId: entry.projectId, threadId: target }),
     );
   };
 
@@ -393,6 +401,7 @@ export function NeedsYouHost({
       firstTriageTarget === null
         ? null
         : () => {
+            clearMinimizedDecisionRequests(firstTriageTarget.threadId);
             void navigate(buildNeedsYouTriagePath(firstTriageTarget));
           },
     [firstTriageTarget, navigate],

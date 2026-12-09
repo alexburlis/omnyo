@@ -734,6 +734,53 @@ describe("ThreadDecisionViewLayer", () => {
     );
   });
 
+  it("opens prose asks directly inside explicit Needs You triage mode with 1 of N navigation", () => {
+    mocks.inboxSnapshot = {
+      revision: "rev_triage_prose",
+      generatedAt: 1_000,
+      inbox: [
+        makeInboxEntry(THREAD_ID, "Prose waiting task", 300),
+        makeInboxEntry("thr_second", "Second waiting task", 200),
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderLayer([], {
+      initialPath: `/projects/proj_1/threads/${THREAD_ID}?triage=needs-you`,
+      proseAsk: {
+        askedAt: 600,
+        needsYou: {
+          latch: "latch_triage_prose",
+          text: "Approve pushing branch?",
+          targetThreadId: THREAD_ID,
+          targetProjectId: "proj_1",
+          action: {
+            kind: "approve",
+            label: "Approve",
+            exactReply: "Approved: pushing branch.",
+          },
+        },
+      },
+    });
+
+    expect(decisionView()?.dataset.decisionKind).toBe("prose_ask");
+    expect(
+      screen.getByRole("navigation", { name: "Needs you triage" }).textContent,
+    ).toContain("1 of 2");
+  });
+
   it("shows what the agent said before asking and opens it in the chat", () => {
     renderLayer([nativeQuestion()], {
       timelineRows: [

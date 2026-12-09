@@ -80,6 +80,14 @@ export function useRegisterDecisionViewHost(
   }, [enabled, threadId]);
 }
 
+export function clearMinimizedDecisionRequests(threadId: string): void {
+  updateState(threadId, (current) => {
+    if (current.minimizedKeys.size === 0) return current;
+
+    return { ...current, minimizedKeys: new Set() };
+  });
+}
+
 export function expandDecisionRequest(
   threadId: string,
   request: DecisionViewRequestIdentity,

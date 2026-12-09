@@ -853,7 +853,8 @@ function collapseDecisionProsePreview(text: string): string {
   const cleaned = text
     .replace(/```[\s\S]*?```/g, " [code] ")
     .replace(/^[#>*\-\s]+/gm, "")
-    .replace(/[*_`~]/g, "")
+    .replace(/[*`~]/g, "")
+    .replace(/(^|[^\w])_+|_+([^\w]|$)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
 

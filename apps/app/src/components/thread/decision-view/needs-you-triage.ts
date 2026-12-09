@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { InboxEntry } from "@omnyo/domain";
 import { appToast } from "@/components/ui/app-toast";
@@ -8,6 +8,7 @@ import {
   NEEDS_YOU_ROUTE_PATH,
 } from "@/lib/needs-you-model";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { clearMinimizedDecisionRequests } from "./decision-view-store";
 
 export const NEEDS_YOU_TRIAGE_PARAM = "triage";
 
@@ -106,6 +107,25 @@ export function useNeedsYouTriage(
     (entry) => entry.threadId === currentThreadId,
   );
 
+  const lastKnownIndexRef = useRef<{ threadId: string; index: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (currentIndex >= 0) {
+      lastKnownIndexRef.current = {
+        threadId: currentThreadId,
+        index: currentIndex,
+      };
+
+      return;
+    }
+
+    if (lastKnownIndexRef.current?.threadId !== currentThreadId) {
+      lastKnownIndexRef.current = null;
+    }
+  }, [currentIndex, currentThreadId]);
+
   const total = currentIndex >= 0 ? queue.length : Math.max(queue.length, 1);
   const index = currentIndex >= 0 ? currentIndex : 0;
 
@@ -130,6 +150,7 @@ export function useNeedsYouTriage(
 
   const goToTarget = useCallback(
     (target: NeedsYouTriageTarget) => {
+      clearMinimizedDecisionRequests(target.threadId);
       navigate(buildNeedsYouTriagePath(target));
     },
     [navigate],
@@ -145,15 +166,31 @@ export function useNeedsYouTriage(
   );
 
   const advanceAfterResolve = useCallback(() => {
-    if (nextTarget !== null && nextTarget.threadId !== currentThreadId) {
-      goToTarget(nextTarget);
+    const remaining = queue.filter(
+      (entry) => entry.threadId !== currentThreadId,
+    );
+
+    const rememberedIndex =
+      lastKnownIndexRef.current?.threadId === currentThreadId
+        ? lastKnownIndexRef.current.index
+        : currentIndex;
+
+    const target =
+      remaining.length === 0
+        ? null
+        : (remaining[rememberedIndex >= 0 ? rememberedIndex : 0] ??
+          remaining[0] ??
+          null);
+
+    if (target !== null) {
+      goToTarget(target);
 
       return;
     }
 
     appToast.message("You’re caught up");
     navigate(NEEDS_YOU_ROUTE_PATH);
-  }, [currentThreadId, goToTarget, navigate, nextTarget]);
+  }, [currentIndex, currentThreadId, goToTarget, navigate, queue]);
 
   const exitTriage = useCallback(() => {
     const params = new URLSearchParams(location.search);

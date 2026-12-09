@@ -262,6 +262,9 @@ describe("ThreadTimelineRows duplicate decision prose collapse", () => {
       "collapsed",
     );
     expect(screen.getByText("Pre-ask context shown in decision")).toBeTruthy();
+    expect(collapsedNode?.textContent).toContain(
+      "UNIQUE_DUPLICATE_PRE_ASK_BODY_TEXT",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show raw" }));
 
