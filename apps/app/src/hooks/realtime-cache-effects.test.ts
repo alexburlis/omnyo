@@ -529,6 +529,16 @@ describe("createRealtimeCacheEffects", () => {
     },
   );
 
+  it("invalidates macOS permissions queries on macos-permissions-changed host events", () => {
+    const { emitHost, invalidated, seed } = createRealtimeEffectsTestContext();
+    const permissionsKey = ["hostMacosPermissions", "host-1"];
+    seed([[permissionsKey, { platform: "darwin" }]]);
+
+    emitHost(["macos-permissions-changed"], "host-1");
+
+    expect(invalidated(permissionsKey)).toBe(true);
+  });
+
   it("isolates project workspace caches between selected hosts", () => {
     expect(
       projectPathsQueryKey("project-1", null, "host-a", "src", 8, true, true),

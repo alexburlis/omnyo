@@ -317,8 +317,10 @@ import {
 import { createDesktopBrowserBrokerClient } from "./desktop-browser-broker-client.js";
 import {
   omnyoDesktopBrowserTabRefSchema,
+  omnyoDesktopMacosPrivacyPaneSchema,
   omnyoDesktopZoomCommandSchema,
   omnyoDesktopWindowFindRequestSchema,
+  type OmnyoDesktopMacosPrivacyPane,
   type OmnyoDesktopZoomCommand,
 } from "@omnyo/desktop-contract";
 import { nextZoomFactor } from "./desktop-zoom.js";
@@ -329,6 +331,7 @@ import {
   OMNYO_DESKTOP_BROWSER_LIST_IMPORT_SOURCES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
 } from "./desktop-browser-ipc.js";
 import { parseDesktopSystemConfig } from "./desktop-system-config.js";
 import { ensurePackagedUserShellPath } from "./desktop-shell-path.js";
@@ -4533,6 +4536,32 @@ async function runDesktopApp(): Promise<void> {
       void shell.openExternal(
         "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
       );
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+    (_event, payload: unknown) => {
+      if (process.platform !== "darwin") return;
+      const parsed = omnyoDesktopMacosPrivacyPaneSchema.safeParse(payload);
+
+      if (!parsed.success) return;
+
+      const paneUrlByKind: Record<OmnyoDesktopMacosPrivacyPane, string> = {
+        fullDiskAccess:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+        filesAndFolders:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        accessibility:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        screenRecording:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        microphone:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        automation:
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+      };
+
+      void shell.openExternal(paneUrlByKind[parsed.data]);
     },
   );
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, (event) => {

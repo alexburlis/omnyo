@@ -2037,8 +2037,12 @@ const STORY_MACOS_PERMISSIONS: HostMacosPermissionsResponse = {
     appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
     appBundleInstalled: true,
     plistUpdatedPendingRestart: false,
-    migrationCommand:
-      "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+    canRepairInApp: true,
+  },
+  caughtIssues: [],
+  launchAgentRepair: {
+    pendingWhenIdle: false,
+    activeThreadCount: 0,
   },
 };
 
@@ -2053,6 +2057,7 @@ function PermissionsFrame(chrome: StepChromeProps) {
         onSelectStep: chrome.onSelectStep ?? noop,
         onSkipAll: chrome.onSkipAll ?? noop,
       }}
+      hostId={STORY_HOST_ID}
       permissions={STORY_MACOS_PERMISSIONS}
       checking={false}
       onRecheck={noop}

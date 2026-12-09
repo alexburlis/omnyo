@@ -1,5 +1,13 @@
-import { useMemo } from "react";
 import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  QueryClientContext,
   queryOptions,
   skipToken,
   useQueries,
@@ -7,7 +15,19 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import type { Host } from "@omnyo/domain";
-import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import type {
+  HostMacosDismissPermissionArgs,
+  HostMacosLaunchAgentRepairArgs,
+  HostMacosOpenPrivacySettingsArgs,
+} from "@omnyo/sdk";
+import type {
+  HostMacosDismissPermissionResponse,
+  HostMacosLaunchAgentRepairResponse,
+  HostMacosOpenPrivacySettingsResponse,
+  HostMacosPermissionsResponse,
+  MacosPermissionKind,
+} from "@omnyo/server-contract";
+import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { sdk } from "@/lib/sdk";
 import type { QueryOptions } from "./query-helpers";
 import { hostMacosPermissionsQueryKey } from "./query-keys";
@@ -16,11 +36,75 @@ export const MACOS_PERMISSIONS_REFETCH_INTERVAL_MS = 5 * 60_000;
 
 export const MACOS_PERMISSIONS_STALE_TIME_MS = 60_000;
 
+const LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS = 1_500;
+
+const LAUNCH_AGENT_REPAIR_MAX_POLLS = 15;
+
 const EMPTY_MACOS_PERMISSIONS_LIST: readonly (
   | HostMacosPermissionsResponse
   | null
   | undefined
 )[] = Object.freeze([]);
+
+const PERMISSION_DISPLAY_LABELS: Record<MacosPermissionKind, string> = {
+  fullDiskAccess: "Full Disk Access",
+  filesAndFolders: "Files and Folders",
+  accessibility: "Accessibility",
+  screenRecording: "Screen Recording",
+  microphone: "Microphone",
+  automation: "Automation",
+};
+
+export interface MacosPermissionsActionClient {
+  repairMacosLaunchAgent?: (
+    args: HostMacosLaunchAgentRepairArgs,
+  ) => Promise<HostMacosLaunchAgentRepairResponse>;
+  openMacosPrivacySettings?: (
+    args: HostMacosOpenPrivacySettingsArgs,
+  ) => Promise<HostMacosOpenPrivacySettingsResponse>;
+  dismissMacosPermissionIssue?: (
+    args: HostMacosDismissPermissionArgs,
+  ) => Promise<HostMacosDismissPermissionResponse>;
+}
+
+export type MacosLaunchAgentRepairPhase =
+  | "idle"
+  | "submitting"
+  | "restarting"
+  | "scheduled_when_idle";
+
+export interface UseMacosPermissionsActionsArgs {
+  hostId: string | null;
+  isThisMachine: boolean;
+  attributionStatus?:
+    | HostMacosPermissionsResponse["launchAgentAttribution"]["status"]
+    | null;
+  pendingWhenIdle?: boolean;
+  onRecheck?: () => void;
+  hostsApi?: MacosPermissionsActionClient;
+}
+
+export function macosPermissionDisplayLabel(
+  permission: MacosPermissionKind,
+): string {
+  return PERMISSION_DISPLAY_LABELS[permission];
+}
+
+export function isThisMacosMachineHost({
+  hostId,
+  localDaemonHostId,
+  primaryHostId,
+}: {
+  hostId: string;
+  localDaemonHostId: string | null;
+  primaryHostId: string | null;
+}): boolean {
+  if (localDaemonHostId !== null) {
+    return hostId === localDaemonHostId;
+  }
+
+  return primaryHostId !== null && hostId === primaryHostId;
+}
 
 function hasMacosPermissionsApi(): boolean {
   return typeof sdk?.hosts?.macosPermissions === "function";
@@ -110,4 +194,230 @@ export function useHostsMacosPermissions(
 
     return byHostId;
   }, [connectedHosts, permissionsList]);
+}
+
+export function useMacosPermissionsActions({
+  hostId,
+  isThisMachine,
+  attributionStatus = null,
+  pendingWhenIdle = false,
+  onRecheck,
+  hostsApi,
+}: UseMacosPermissionsActionsArgs) {
+  const queryClient = useContext(QueryClientContext);
+  const desktopBrowser = getDesktopBrowserApi();
+  const api = hostsApi ?? sdk?.hosts;
+
+  const [repairPhase, setRepairPhase] =
+    useState<MacosLaunchAgentRepairPhase>("idle");
+
+  const [dismissing, setDismissing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopPolling, [stopPolling]);
+
+  useEffect(() => {
+    if (attributionStatus === "appBundle") {
+      stopPolling();
+      setRepairPhase("idle");
+      setActionError(null);
+    }
+  }, [attributionStatus, stopPolling]);
+
+  const effectiveRepairPhase: MacosLaunchAgentRepairPhase =
+    attributionStatus === "appBundle"
+      ? "idle"
+      : repairPhase !== "idle"
+        ? repairPhase
+        : pendingWhenIdle
+          ? "scheduled_when_idle"
+          : "idle";
+
+  const refreshHostPermissions = useCallback(() => {
+    if (hostId !== null) {
+      void queryClient?.invalidateQueries({
+        queryKey: hostMacosPermissionsQueryKey(hostId),
+      });
+    }
+
+    onRecheck?.();
+  }, [hostId, onRecheck, queryClient]);
+
+  const canOpenSettingsForPermission = useCallback(
+    (permission: MacosPermissionKind): boolean => {
+      if (!isThisMachine) {
+        return false;
+      }
+
+      if (desktopBrowser?.openMacosPrivacySettings !== undefined) {
+        return true;
+      }
+
+      if (
+        permission === "fullDiskAccess" &&
+        desktopBrowser?.openFullDiskAccessSettings !== undefined
+      ) {
+        return true;
+      }
+
+      return (
+        hostId !== null && typeof api?.openMacosPrivacySettings === "function"
+      );
+    },
+    [api, desktopBrowser, hostId, isThisMachine],
+  );
+
+  const openPrivacySettings = useCallback(
+    (permission: MacosPermissionKind): void => {
+      if (!canOpenSettingsForPermission(permission)) {
+        return;
+      }
+
+      setActionError(null);
+
+      if (desktopBrowser?.openMacosPrivacySettings !== undefined) {
+        desktopBrowser.openMacosPrivacySettings(permission);
+
+        return;
+      }
+
+      if (
+        permission === "fullDiskAccess" &&
+        desktopBrowser?.openFullDiskAccessSettings !== undefined
+      ) {
+        desktopBrowser.openFullDiskAccessSettings();
+
+        return;
+      }
+
+      if (
+        hostId !== null &&
+        typeof api?.openMacosPrivacySettings === "function"
+      ) {
+        void api
+          .openMacosPrivacySettings({ hostId, permission })
+          .catch((error) => {
+            setActionError(
+              error instanceof Error
+                ? error.message
+                : "Could not open System Settings.",
+            );
+          });
+      }
+    },
+    [api, canOpenSettingsForPermission, desktopBrowser, hostId],
+  );
+
+  const canRepairLaunchAgent =
+    hostId !== null && typeof api?.repairMacosLaunchAgent === "function";
+
+  const repairLaunchAgent = useCallback(
+    async (mode: "auto" | "now" = "auto"): Promise<void> => {
+      if (
+        hostId === null ||
+        typeof api?.repairMacosLaunchAgent !== "function"
+      ) {
+        return;
+      }
+
+      stopPolling();
+      setActionError(null);
+      setRepairPhase("submitting");
+
+      try {
+        const result = await api.repairMacosLaunchAgent({ hostId, mode });
+
+        if (result.status === "scheduled_when_idle") {
+          setRepairPhase("scheduled_when_idle");
+          refreshHostPermissions();
+
+          return;
+        }
+
+        if (result.status === "already_configured") {
+          setRepairPhase("idle");
+          refreshHostPermissions();
+
+          return;
+        }
+
+        setRepairPhase("restarting");
+        refreshHostPermissions();
+
+        let attempts = 0;
+
+        pollTimerRef.current = setInterval(() => {
+          attempts += 1;
+          refreshHostPermissions();
+
+          if (attempts >= LAUNCH_AGENT_REPAIR_MAX_POLLS) {
+            stopPolling();
+            setRepairPhase("idle");
+          }
+        }, LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS);
+      } catch (error) {
+        setRepairPhase("idle");
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : "Could not restart the background service.",
+        );
+      }
+    },
+    [api, hostId, refreshHostPermissions, stopPolling],
+  );
+
+  const canDismissCaughtIssue =
+    hostId !== null && typeof api?.dismissMacosPermissionIssue === "function";
+
+  const dismissCaughtIssue = useCallback(
+    async (permission?: MacosPermissionKind): Promise<void> => {
+      if (
+        hostId === null ||
+        typeof api?.dismissMacosPermissionIssue !== "function"
+      ) {
+        return;
+      }
+
+      setActionError(null);
+      setDismissing(true);
+
+      try {
+        await api.dismissMacosPermissionIssue({
+          hostId,
+          ...(permission === undefined ? {} : { permission }),
+        });
+        refreshHostPermissions();
+      } catch (error) {
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : "Could not dismiss permission alert.",
+        );
+      } finally {
+        setDismissing(false);
+      }
+    },
+    [api, hostId, refreshHostPermissions],
+  );
+
+  return {
+    actionError,
+    canDismissCaughtIssue,
+    canOpenSettingsForPermission,
+    canRepairLaunchAgent,
+    dismissCaughtIssue,
+    dismissing,
+    openPrivacySettings,
+    repairLaunchAgent,
+    repairPhase: effectiveRepairPhase,
+  };
 }

@@ -48,6 +48,9 @@ vi.mock("@/lib/sdk", () => ({
       experimental_deleteOldServerCopy: vi.fn(),
       list: vi.fn(),
       macosPermissions: vi.fn(),
+      repairMacosLaunchAgent: vi.fn(),
+      openMacosPrivacySettings: vi.fn(),
+      dismissMacosPermissionIssue: vi.fn(),
       experimental_listProviders: vi.fn(),
       providerCliStatus: vi.fn(),
       experimental_resume: vi.fn(),
@@ -221,7 +224,12 @@ function macosPermissionsFixture(
       appBundlePath: null,
       appBundleInstalled: false,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
+    },
+    caughtIssues: [],
+    launchAgentRepair: {
+      pendingWhenIdle: false,
+      activeThreadCount: 0,
     },
     ...overrides,
   };
@@ -840,7 +848,12 @@ describe("MachineSettingsView", () => {
           appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
           appBundleInstalled: true,
           plistUpdatedPendingRestart: false,
-          migrationCommand: null,
+          canRepairInApp: false,
+        },
+        caughtIssues: [],
+        launchAgentRepair: {
+          pendingWhenIdle: false,
+          activeThreadCount: 0,
         },
       }),
     );

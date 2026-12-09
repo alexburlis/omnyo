@@ -8,18 +8,22 @@ import {
   StatusRow,
   type StatusTone,
 } from "@omnyo/shared-ui/status-row";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
-import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
+import {
+  type MacosPermissionsActionClient,
+  useMacosPermissionsActions,
+} from "@/hooks/queries/macos-permissions-queries";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
 
 export interface OnboardingPermissionsStepProps {
   chrome: OnboardingStepChrome;
+  hostId?: string | null;
   permissions: HostMacosPermissionsResponse | null;
   checking: boolean;
   onRecheck: () => void;
   onBack: () => void;
   onContinue: () => void;
   onSkip: () => void;
+  hostsApi?: MacosPermissionsActionClient;
 }
 
 function fullDiskRowState(
@@ -64,16 +68,15 @@ function fullDiskRowState(
 
 export function OnboardingPermissionsStep({
   chrome,
+  hostId = null,
   permissions,
   checking,
   onRecheck,
   onBack,
   onContinue,
   onSkip,
+  hostsApi,
 }: OnboardingPermissionsStepProps) {
-  const desktopBrowser = getDesktopBrowserApi();
-  const openFullDiskAccess = desktopBrowser?.openFullDiskAccessSettings;
-
   useEffect(() => {
     const handleFocus = () => {
       onRecheck();
@@ -88,11 +91,29 @@ export function OnboardingPermissionsStep({
 
   const fdaRow = fullDiskRowState(permissions, checking);
   const attribution = permissions?.launchAgentAttribution;
-  const migrationCommand = attribution?.migrationCommand ?? null;
   const fdaStatus = permissions?.fullDiskAccess.status ?? "unknown";
 
+  const {
+    actionError,
+    canOpenSettingsForPermission,
+    canRepairLaunchAgent,
+    openPrivacySettings,
+    repairLaunchAgent,
+    repairPhase,
+  } = useMacosPermissionsActions({
+    hostId,
+    isThisMachine: true,
+    attributionStatus: attribution?.status ?? null,
+    pendingWhenIdle: permissions?.launchAgentRepair.pendingWhenIdle ?? false,
+    onRecheck,
+    hostsApi,
+  });
+
   const canOpenSettingsDirectly =
-    fdaStatus === "denied" && openFullDiskAccess !== undefined;
+    fdaStatus === "denied" && canOpenSettingsForPermission("fullDiskAccess");
+
+  const isRepairBusy =
+    repairPhase === "submitting" || repairPhase === "restarting";
 
   return (
     <OnboardingLayout
@@ -109,7 +130,9 @@ export function OnboardingPermissionsStep({
           : "outline"
       }
       onPrimary={
-        canOpenSettingsDirectly ? () => openFullDiskAccess() : onContinue
+        canOpenSettingsDirectly
+          ? () => openPrivacySettings("fullDiskAccess")
+          : onContinue
       }
       secondaryLabel={
         permissions?.overall === "ready" ? undefined : "Skip for now"
@@ -118,7 +141,7 @@ export function OnboardingPermissionsStep({
       onBack={onBack}
       footerNote={
         attribution?.status === "standaloneNode"
-          ? "Ongoing checks stay active in Settings → Machines."
+          ? "Checks stay active in Settings → Machines."
           : "macOS may ask you to reopen Omnyo after toggling Full Disk Access."
       }
     >
@@ -131,12 +154,13 @@ export function OnboardingPermissionsStep({
             detail={fdaRow.detail}
             actions={
               <div className="flex flex-wrap items-center gap-1.5">
-                {openFullDiskAccess && !canOpenSettingsDirectly ? (
+                {canOpenSettingsForPermission("fullDiskAccess") &&
+                !canOpenSettingsDirectly ? (
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    onClick={() => openFullDiskAccess()}
+                    onClick={() => openPrivacySettings("fullDiskAccess")}
                   >
                     Open System Settings
                   </Button>
@@ -166,33 +190,54 @@ export function OnboardingPermissionsStep({
               status={
                 attribution.status === "appBundle"
                   ? "Signed app"
-                  : attribution.plistUpdatedPendingRestart
-                    ? "Restart required"
-                    : "Needs switch"
+                  : repairPhase === "scheduled_when_idle"
+                    ? "Queued for idle"
+                    : repairPhase === "restarting"
+                      ? "Restarting…"
+                      : attribution.plistUpdatedPendingRestart
+                        ? "Restart required"
+                        : "Needs switch"
               }
               detail={
                 attribution.status === "appBundle"
                   ? "Running under Omnyo.app so agents inherit Full Disk Access."
-                  : attribution.plistUpdatedPendingRestart
-                    ? "LaunchAgent plist is updated; restart the coordinator when chats are idle to apply."
-                    : "Background LaunchAgent runs standalone node directly, so macOS ignores Omnyo's grant for agent commands."
+                  : repairPhase === "scheduled_when_idle"
+                    ? "LaunchAgent restart is queued and will run automatically once active chats finish."
+                    : attribution.plistUpdatedPendingRestart
+                      ? "LaunchAgent plist is updated; restart it to apply Omnyo.app attribution."
+                      : attribution.appBundleInstalled
+                        ? "Background LaunchAgent runs standalone node directly, so macOS ignores Omnyo's grant for agent commands."
+                        : "Install Omnyo in /Applications/Omnyo.app so background agents inherit Full Disk Access."
               }
               actions={
                 attribution.status === "standaloneNode" &&
-                migrationCommand !== null ? (
+                attribution.canRepairInApp &&
+                canRepairLaunchAgent ? (
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
+                    disabled={isRepairBusy}
                     onClick={() =>
-                      void copyToClipboardWithToast(migrationCommand, {
-                        successMessage: "Switch command copied",
-                        errorMessage: "Couldn't copy switch command",
-                      })
+                      void repairLaunchAgent(
+                        repairPhase === "scheduled_when_idle" ? "now" : "auto",
+                      )
                     }
                   >
-                    <Icon name="Copy" aria-hidden className="size-3" />
-                    Copy command
+                    {isRepairBusy ? (
+                      <Icon
+                        name="Loading"
+                        aria-hidden
+                        className="size-3 animate-spin"
+                      />
+                    ) : null}
+                    {isRepairBusy
+                      ? "Restarting…"
+                      : repairPhase === "scheduled_when_idle"
+                        ? "Restart now"
+                        : attribution.plistUpdatedPendingRestart
+                          ? "Restart service"
+                          : "Fix background service"}
                   </Button>
                 ) : undefined
               }
@@ -201,19 +246,41 @@ export function OnboardingPermissionsStep({
         </StatusList>
 
         {attribution?.status === "standaloneNode" ? (
-          <Notice tone="warning" heading="LaunchAgent switch recommended">
-            {migrationCommand !== null ? (
-              <>
-                Run{" "}
-                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[11px]">
-                  {migrationCommand}
-                </code>{" "}
-                in Terminal without sudo when you finish setup.
-              </>
-            ) : (
-              "Restart the Omnyo LaunchAgent under Omnyo.app so background agents inherit Full Disk Access."
-            )}
+          <Notice
+            tone="warning"
+            heading="LaunchAgent switch recommended."
+            actions={
+              attribution.canRepairInApp && canRepairLaunchAgent ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="soft"
+                  disabled={isRepairBusy}
+                  onClick={() =>
+                    void repairLaunchAgent(
+                      repairPhase === "scheduled_when_idle" ? "now" : "auto",
+                    )
+                  }
+                >
+                  {isRepairBusy
+                    ? "Restarting…"
+                    : repairPhase === "scheduled_when_idle"
+                      ? "Restart now"
+                      : "Fix now"}
+                </Button>
+              ) : undefined
+            }
+          >
+            {attribution.canRepairInApp
+              ? "Switch the Omnyo LaunchAgent under Omnyo.app right here — no Terminal commands required."
+              : "Install Omnyo in /Applications/Omnyo.app, then switch the LaunchAgent here."}
           </Notice>
+        ) : null}
+
+        {actionError !== null ? (
+          <p role="alert" className="text-xs text-destructive-text">
+            {actionError}
+          </p>
         ) : null}
       </div>
     </OnboardingLayout>

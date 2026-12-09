@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MacosPermissionsActionClient } from "@/hooks/queries/macos-permissions-queries";
 import {
   createNoopDesktopBrowserApi,
   createOmnyoDesktopApi,
@@ -36,7 +43,12 @@ function makePermissions(
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
+    },
+    caughtIssues: [],
+    launchAgentRepair: {
+      pendingWhenIdle: false,
+      activeThreadCount: 0,
     },
     ...overrides,
   };
@@ -51,6 +63,7 @@ describe("MacosPermissionsSection", () => {
   it("renders granted status and signed app attribution without warnings", () => {
     render(
       <MacosPermissionsSection
+        hostId="host_mac"
         hostName="Mac Pro"
         isThisMachine
         permissions={makePermissions()}
@@ -59,17 +72,17 @@ describe("MacosPermissionsSection", () => {
 
     expect(screen.getByText("Granted")).toBeTruthy();
     expect(screen.getByText("Signed app")).toBeTruthy();
-    expect(screen.queryByText("LaunchAgent switch needed")).toBeNull();
-    expect(screen.queryByText("Coordinator restart needed")).toBeNull();
+    expect(screen.queryByText("LaunchAgent switch needed.")).toBeNull();
+    expect(screen.queryByText("Coordinator restart needed.")).toBeNull();
   });
 
-  it("shows Open System Settings only on this desktop machine and triggers rechecks", () => {
-    const openFullDiskAccessSettings = vi.fn();
+  it("opens System Settings via desktop IPC or server RPC on this machine and hides it remotely", async () => {
+    const openMacosPrivacySettings = vi.fn();
     const onRecheck = vi.fn();
 
     window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
       ...createNoopDesktopBrowserApi(),
-      openFullDiskAccessSettings,
+      openMacosPrivacySettings,
     });
 
     const denied = makePermissions({
@@ -79,6 +92,7 @@ describe("MacosPermissionsSection", () => {
 
     const { rerender } = render(
       <MacosPermissionsSection
+        hostId="host_mac"
         hostName="Mac Pro"
         isThisMachine
         permissions={denied}
@@ -90,31 +104,84 @@ describe("MacosPermissionsSection", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    expect(openFullDiskAccessSettings).toHaveBeenCalledOnce();
+    expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
 
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(onRecheck).toHaveBeenCalledOnce();
 
     rerender(
       <MacosPermissionsSection
+        hostId="host_remote"
         hostName="Remote Mac"
         isThisMachine={false}
         permissions={denied}
         onRecheck={onRecheck}
+        hostsApi={{}}
       />,
     );
 
     expect(
       screen.queryByRole("button", { name: "Open System Settings" }),
     ).toBeNull();
+
+    delete window.omnyoDesktop;
+    const serverOpenSettings = vi.fn().mockResolvedValue({ opened: true });
+
+    rerender(
+      <MacosPermissionsSection
+        hostId="host_mac"
+        hostName="Mac Pro"
+        isThisMachine
+        permissions={denied}
+        onRecheck={onRecheck}
+        hostsApi={{ openMacosPrivacySettings: serverOpenSettings }}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open System Settings" }),
+    );
+    await waitFor(() =>
+      expect(serverOpenSettings).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        permission: "fullDiskAccess",
+      }),
+    );
   });
 
-  it("distinguishes pending LaunchAgent switch from pending coordinator restart", () => {
-    const migrationCommand =
-      "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply";
+  it("triggers 1-click LaunchAgent repair and renders caught issues with dismiss", async () => {
+    const repairMacosLaunchAgent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: "scheduled_when_idle",
+        activeThreadCount: 2,
+        plistPath:
+          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+        label: "app.omnyo.coordinator",
+        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      })
+      .mockResolvedValueOnce({
+        status: "restarting",
+        activeThreadCount: 2,
+        plistPath:
+          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+        label: "app.omnyo.coordinator",
+        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      });
+
+    const dismissMacosPermissionIssue = vi
+      .fn()
+      .mockResolvedValue({ dismissed: 1 });
+
+    const hostsApi: MacosPermissionsActionClient = {
+      repairMacosLaunchAgent,
+      dismissMacosPermissionIssue,
+      openMacosPrivacySettings: vi.fn().mockResolvedValue({ opened: true }),
+    };
 
     const { rerender } = render(
       <MacosPermissionsSection
+        hostId="host_mac"
         hostName="Mac Pro"
         isThisMachine
         permissions={makePermissions({
@@ -129,39 +196,86 @@ describe("MacosPermissionsSection", () => {
             appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
             appBundleInstalled: true,
             plistUpdatedPendingRestart: false,
-            migrationCommand,
+            canRepairInApp: true,
           },
+          caughtIssues: [
+            {
+              permission: "accessibility",
+              source: "command",
+              summary: "Accessibility permission blocked",
+              detail:
+                "macOS denied Accessibility access required to inspect UI elements.",
+              targetPath: null,
+              threadId: "thr_1",
+              detectedAt: "2026-12-09T19:00:00.000Z",
+              occurrenceCount: 3,
+            },
+          ],
         })}
+        hostsApi={hostsApi}
       />,
     );
 
     expect(screen.getByText("Needs switch")).toBeTruthy();
-    expect(screen.getByText("LaunchAgent switch needed")).toBeTruthy();
-    expect(screen.getByText(migrationCommand)).toBeTruthy();
+    expect(screen.getByText("LaunchAgent switch needed.")).toBeTruthy();
+    expect(screen.getByText("Recent blocked permissions")).toBeTruthy();
+    expect(screen.getByText("Accessibility")).toBeTruthy();
+    expect(screen.getByText("3×")).toBeTruthy();
+    expect(screen.queryByText(/migrate-macos-coordinator-tcc/u)).toBeNull();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Fix background service" })[0]!,
+    );
+
+    await waitFor(() =>
+      expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        mode: "auto",
+      }),
+    );
+
+    expect(await screen.findByText("Queued for idle")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Restart now" })[0]!);
+    await waitFor(() =>
+      expect(repairMacosLaunchAgent).toHaveBeenLastCalledWith({
+        hostId: "host_mac",
+        mode: "now",
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() =>
+      expect(dismissMacosPermissionIssue).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        permission: "accessibility",
+      }),
+    );
 
     rerender(
       <MacosPermissionsSection
+        hostId="host_mac"
         hostName="Mac Pro"
         isThisMachine
         permissions={makePermissions({
           overall: "needsAttention",
           fullDiskAccess: { status: "granted" },
           launchAgentAttribution: {
-            status: "standaloneNode",
+            status: "appBundle",
             plistPath:
               "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
             label: "app.omnyo.coordinator",
-            currentProgram: "/opt/homebrew/bin/node",
+            currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
             appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
             appBundleInstalled: true,
-            plistUpdatedPendingRestart: true,
-            migrationCommand,
+            plistUpdatedPendingRestart: false,
+            canRepairInApp: false,
           },
         })}
+        hostsApi={hostsApi}
       />,
     );
 
-    expect(screen.getByText("Restart required")).toBeTruthy();
-    expect(screen.getByText("Coordinator restart needed")).toBeTruthy();
+    expect(screen.getByText("Signed app")).toBeTruthy();
   });
 });

@@ -62,6 +62,7 @@ import {
   environmentPullRequestQueryKey,
   environmentWorkStatusQueryKeyPrefix,
   hostsQueryKey,
+  hostMacosPermissionsQueryKey,
   serverMoveStatusQueryKey,
   systemAppUpdateQueryKey,
   pluginInstallJobsQueryKey,
@@ -653,12 +654,16 @@ export const REALTIME_HOST_CHANGE_REGISTRY = {
   "host-connected": {
     dirty: [
       ...HOST_CONNECTION_DIRTY_HANDLERS,
+      dirtyHostMacosPermissionsQueries,
       dirtyHostSystemExecutionOptionQueries,
       dirtyAllThreadStorageQueries,
     ],
   },
   "host-disconnected": {
     dirty: HOST_CONNECTION_DIRTY_HANDLERS,
+  },
+  "macos-permissions-changed": {
+    dirty: [dirtyHostMacosPermissionsQueries],
   },
   "provider-model-catalog-changed": {
     dirty: [dirtyHostSystemExecutionOptionQueries],
@@ -1513,6 +1518,14 @@ function dirtyHostAvailabilityQueries({
   }
 
   return [hostsQueryKey(), allHostQueryKeyPrefix(), ["team", "me"]];
+}
+
+function dirtyHostMacosPermissionsQueries({
+  hostId,
+}: HostRealtimeDirtyContext): QueryKey[] {
+  return [
+    hostId ? hostMacosPermissionsQueryKey(hostId) : ["hostMacosPermissions"],
+  ];
 }
 
 function invalidateWithoutCanceling(

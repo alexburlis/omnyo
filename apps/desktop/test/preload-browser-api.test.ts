@@ -295,6 +295,7 @@ describe("desktop preload browser API", () => {
       "onSnapshot",
       "onState",
       "openFullDiskAccessSettings",
+      "openMacosPrivacySettings",
       "releaseControl",
       "reload",
       "runCookieSync",

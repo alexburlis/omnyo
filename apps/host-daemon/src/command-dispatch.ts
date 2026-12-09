@@ -82,6 +82,10 @@ import type { FilesystemMutationCommand } from "./workspace-read-protocol.js";
 import type { ReadonlyFilesystemCommand } from "./workspace-read-protocol.js";
 import { workspaceReadKey } from "./workspace-read-coalescer.js";
 import { inspectMacosPermissions } from "./macos-permissions.js";
+import {
+  openMacosPrivacySettings,
+  repairMacosLaunchAgent,
+} from "./macos-launch-agent-repair.js";
 
 const THREAD_STOP_ACTIVE_TURN_WAIT_MS = 5_000;
 
@@ -775,6 +779,17 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.macos_permissions": async (_command, options) =>
     inspectMacosPermissions({
       dataDir: options.dataDir,
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_permissions.repair_launch_agent": async (command, options) =>
+    repairMacosLaunchAgent({
+      dataDir: options.dataDir,
+      restart: command.restart,
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_permissions.open_settings": async (command, options) =>
+    openMacosPrivacySettings({
+      permission: command.permission,
       env: options.runtimeManager.getShellEnv(),
     }),
   "host.detect_provider_clis": async (command, options) => {

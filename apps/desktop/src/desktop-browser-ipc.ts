@@ -90,6 +90,9 @@ export const OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL =
 export const OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL =
   "omnyo-desktop:browser:open-full-disk-access-settings";
 
+export const OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL =
+  "omnyo-desktop:browser:open-macos-privacy-settings";
+
 export const OMNYO_DESKTOP_BROWSER_EVALUATE_CHANNEL =
   "omnyo-desktop:browser:evaluate";
 

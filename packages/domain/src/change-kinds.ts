@@ -62,6 +62,7 @@ export type EnvironmentChangeKind = (typeof ENVIRONMENT_CHANGE_KINDS)[number];
 export const HOST_CHANGE_KINDS = [
   "host-connected",
   "host-disconnected",
+  "macos-permissions-changed",
   "provider-model-catalog-changed",
 ] as const;
 

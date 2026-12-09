@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MacosPermissionsActionClient } from "@/hooks/queries/macos-permissions-queries";
 import {
   createNoopDesktopBrowserApi,
   createOmnyoDesktopApi,
@@ -46,7 +53,12 @@ function makePermissions(
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
+    },
+    caughtIssues: [],
+    launchAgentRepair: {
+      pendingWhenIdle: false,
+      activeThreadCount: 0,
     },
     ...overrides,
   };
@@ -64,6 +76,7 @@ describe("OnboardingPermissionsStep", () => {
     render(
       <OnboardingPermissionsStep
         chrome={chrome}
+        hostId="host_mac"
         permissions={makePermissions()}
         checking={false}
         onRecheck={vi.fn()}
@@ -82,18 +95,19 @@ describe("OnboardingPermissionsStep", () => {
   });
 
   it("opens System Settings directly on desktop when denied and rechecks on focus", () => {
-    const openFullDiskAccessSettings = vi.fn();
+    const openMacosPrivacySettings = vi.fn();
     const onRecheck = vi.fn();
     const onSkip = vi.fn();
 
     window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
       ...createNoopDesktopBrowserApi(),
-      openFullDiskAccessSettings,
+      openMacosPrivacySettings,
     });
 
     render(
       <OnboardingPermissionsStep
         chrome={chrome}
+        hostId="host_mac"
         permissions={makePermissions({
           overall: "needsAttention",
           fullDiskAccess: { status: "denied" },
@@ -111,7 +125,7 @@ describe("OnboardingPermissionsStep", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    expect(openFullDiskAccessSettings).toHaveBeenCalledOnce();
+    expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
 
     window.dispatchEvent(new Event("focus"));
     expect(onRecheck).toHaveBeenCalledOnce();
@@ -120,13 +134,23 @@ describe("OnboardingPermissionsStep", () => {
     expect(onSkip).toHaveBeenCalledOnce();
   });
 
-  it("displays the standalone LaunchAgent switch notice and exact command", () => {
-    const migrationCommand =
-      "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply";
+  it("repairs standalone LaunchAgent in app with zero Terminal commands", async () => {
+    const repairMacosLaunchAgent = vi.fn().mockResolvedValue({
+      status: "restarting",
+      activeThreadCount: 0,
+      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+      label: "app.omnyo.coordinator",
+      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+    });
+
+    const hostsApi: MacosPermissionsActionClient = {
+      repairMacosLaunchAgent,
+    };
 
     render(
       <OnboardingPermissionsStep
         chrome={chrome}
+        hostId="host_mac"
         permissions={makePermissions({
           overall: "needsAttention",
           fullDiskAccess: { status: "granted" },
@@ -139,7 +163,7 @@ describe("OnboardingPermissionsStep", () => {
             appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
             appBundleInstalled: true,
             plistUpdatedPendingRestart: false,
-            migrationCommand,
+            canRepairInApp: true,
           },
         })}
         checking={false}
@@ -147,11 +171,24 @@ describe("OnboardingPermissionsStep", () => {
         onBack={vi.fn()}
         onContinue={vi.fn()}
         onSkip={vi.fn()}
+        hostsApi={hostsApi}
       />,
     );
 
     expect(screen.getByText("Needs switch")).toBeTruthy();
-    expect(screen.getByText("LaunchAgent switch recommended")).toBeTruthy();
-    expect(screen.getByText(migrationCommand)).toBeTruthy();
+    expect(screen.getByText("LaunchAgent switch recommended.")).toBeTruthy();
+    expect(screen.queryByText(/migrate-macos-coordinator-tcc/u)).toBeNull();
+    expect(screen.queryByText(/Copy command/u)).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Fix background service" }),
+    );
+
+    await waitFor(() =>
+      expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        mode: "auto",
+      }),
+    );
   });
 });

@@ -7,7 +7,13 @@ import {
   permissionModeSchema,
 } from "@omnyo/domain";
 import type { Host } from "@omnyo/domain";
-import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
+import {
+  macosPermissionKindSchema,
+  type HostDaemonOnlineRpcResult,
+  type MacosPermissionCaughtIssue,
+  type MacosPermissionCaughtSource,
+  type MacosPermissionKind,
+} from "@omnyo/host-daemon-contract";
 import {
   pathsExistRequestSchema,
   providerCliInstallEventSchema,
@@ -193,8 +199,66 @@ export type HostPathsExistResponse = PathsExistResponse;
 export type HostRtkStatusResponse =
   HostDaemonOnlineRpcResult<"host.rtk_status">;
 
+export type {
+  MacosPermissionCaughtIssue,
+  MacosPermissionCaughtSource,
+  MacosPermissionKind,
+};
+
 export type HostMacosPermissionsResponse =
-  HostDaemonOnlineRpcResult<"host.macos_permissions">;
+  HostDaemonOnlineRpcResult<"host.macos_permissions"> & {
+    caughtIssues: MacosPermissionCaughtIssue[];
+    launchAgentRepair: {
+      pendingWhenIdle: boolean;
+      activeThreadCount: number;
+    };
+  };
+
+export const hostMacosLaunchAgentRepairRequestSchema = z
+  .object({
+    mode: z.enum(["auto", "now"]).default("auto"),
+  })
+  .strict();
+
+export type HostMacosLaunchAgentRepairRequest = z.infer<
+  typeof hostMacosLaunchAgentRepairRequestSchema
+>;
+
+export type HostMacosLaunchAgentRepairResponse = {
+  status: "restarting" | "scheduled_when_idle" | "already_configured";
+  activeThreadCount: number;
+  plistPath: string;
+  label: string;
+  appBundlePath: string;
+};
+
+export const hostMacosOpenPrivacySettingsRequestSchema = z
+  .object({
+    permission: macosPermissionKindSchema,
+  })
+  .strict();
+
+export type HostMacosOpenPrivacySettingsRequest = z.infer<
+  typeof hostMacosOpenPrivacySettingsRequestSchema
+>;
+
+export type HostMacosOpenPrivacySettingsResponse = {
+  opened: boolean;
+};
+
+export const hostMacosDismissPermissionRequestSchema = z
+  .object({
+    permission: macosPermissionKindSchema.optional(),
+  })
+  .strict();
+
+export type HostMacosDismissPermissionRequest = z.infer<
+  typeof hostMacosDismissPermissionRequestSchema
+>;
+
+export type HostMacosDismissPermissionResponse = {
+  dismissed: number;
+};
 
 export type HostProviderCliDetectionResponse =
   HostDaemonOnlineRpcResult<"host.detect_provider_clis"> & {

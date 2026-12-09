@@ -70,6 +70,14 @@ import {
   callHostRetryableOnlineRpc,
 } from "../services/hosts/online-rpc.js";
 import {
+  clearPendingMacosLaunchAgentRepair,
+  countBlockingActiveThreadsForMacosRepair,
+  dismissCaughtMacosPermission,
+  isMacosLaunchAgentRepairPending,
+  reconcileCaughtMacosPermissions,
+  scheduleMacosLaunchAgentRepairWhenIdle,
+} from "../services/hosts/macos-permission-catcher.js";
+import {
   handleHostRemoved,
   settleRemovedHostWork,
 } from "../internal/session-owner-side-effects.js";
@@ -682,7 +690,145 @@ export function registerHostRoutes(
       command: { type: "host.macos_permissions" },
     });
 
+    if (result.launchAgentAttribution.status === "appBundle") {
+      clearPendingMacosLaunchAgentRepair(deps.db, hostId);
+    }
+
+    const caughtIssues = reconcileCaughtMacosPermissions(
+      deps.db,
+      hostId,
+      result,
+    );
+
+    const pendingWhenIdle = isMacosLaunchAgentRepairPending(deps.db, hostId);
+
+    const activeThreadCount = countBlockingActiveThreadsForMacosRepair(
+      deps,
+      hostId,
+    );
+
+    return context.json({
+      ...result,
+      overall: caughtIssues.length > 0 ? "needsAttention" : result.overall,
+      caughtIssues,
+      launchAgentRepair: {
+        pendingWhenIdle,
+        activeThreadCount,
+      },
+    });
+  });
+
+  post(routes.repairMacosLaunchAgent, async (context, payload) => {
+    requireOwnerRole(context, "repair the macOS background service");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const activeThreadCount = countBlockingActiveThreadsForMacosRepair(
+      deps,
+      hostId,
+    );
+
+    if (payload.mode === "auto" && activeThreadCount > 0) {
+      const result = await callHostOnlineRpcForWork(deps, {
+        hostId,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+        command: {
+          type: "host.macos_permissions.repair_launch_agent",
+          restart: false,
+        },
+      });
+
+      if (result.status === "already_configured") {
+        clearPendingMacosLaunchAgentRepair(deps.db, hostId);
+        deps.hub.notifyHost(
+          hostId,
+          ["macos-permissions-changed"],
+          audienceForHost(deps.db, hostId),
+        );
+
+        return context.json({
+          status: "already_configured" as const,
+          activeThreadCount,
+          plistPath: result.plistPath,
+          label: result.label,
+          appBundlePath: result.appBundlePath,
+        });
+      }
+
+      scheduleMacosLaunchAgentRepairWhenIdle(deps, hostId);
+
+      return context.json({
+        status: "scheduled_when_idle" as const,
+        activeThreadCount,
+        plistPath: result.plistPath,
+        label: result.label,
+        appBundlePath: result.appBundlePath,
+      });
+    }
+
+    clearPendingMacosLaunchAgentRepair(deps.db, hostId);
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: {
+        type: "host.macos_permissions.repair_launch_agent",
+        restart: true,
+      },
+    });
+
+    deps.hub.notifyHost(
+      hostId,
+      ["macos-permissions-changed"],
+      audienceForHost(deps.db, hostId),
+    );
+
+    return context.json({
+      status:
+        result.status === "already_configured"
+          ? ("already_configured" as const)
+          : ("restarting" as const),
+      activeThreadCount,
+      plistPath: result.plistPath,
+      label: result.label,
+      appBundlePath: result.appBundlePath,
+    });
+  });
+
+  post(routes.openMacosPrivacySettings, async (context, payload) => {
+    requireOwnerRole(context, "open macOS System Settings");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: {
+        type: "host.macos_permissions.open_settings",
+        permission: payload.permission,
+      },
+    });
+
     return context.json(result);
+  });
+
+  post(routes.dismissMacosPermissionIssue, async (context, payload) => {
+    requireOwnerRole(context, "dismiss macOS permission alert");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const dismissed = dismissCaughtMacosPermission(deps, {
+      hostId,
+      permission: payload.permission,
+    });
+
+    return context.json({ dismissed });
   });
 
   post(routes.pickFolder, async (context, payload) => {

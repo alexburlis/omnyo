@@ -4,7 +4,6 @@ import {
   accessSync,
   closeSync,
   constants,
-  existsSync,
   opendirSync,
   openSync,
   readdirSync,
@@ -42,26 +41,22 @@ export interface InspectMacosPermissionsOptions {
   readFile?: (filePath: string) => string;
   canonicalPath?: (targetPath: string) => string;
   isExecutable?: (filePath: string) => boolean;
-  fileExists?: (filePath: string) => boolean;
 }
 
 const DEFAULT_MACOS_APP_BUNDLE = "/Applications/Omnyo.app";
 
 const execFileAsync = promisify(execFile);
 
-const MIGRATION_SCRIPT_COMMAND =
-  "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply --allow-active-chats";
-
-const OMNYO_APP_EXECUTABLE_PATTERN =
+export const OMNYO_APP_EXECUTABLE_PATTERN =
   /(?:^|\/)Omnyo[^/]*\.app\/Contents\/MacOS\/Omnyo(?:\s|$)/u;
 
-interface MatchedLaunchAgent {
+export interface MatchedLaunchAgent {
   plistPath: string;
   label: string;
   programArguments: string[];
 }
 
-function defaultCanonicalPath(targetPath: string): string {
+export function defaultCanonicalPath(targetPath: string): string {
   try {
     return realpathSync(targetPath);
   } catch {
@@ -102,7 +97,7 @@ function defaultProbePath(targetPath: string): FullDiskAccessPathProbeResult {
   }
 }
 
-async function defaultReadPsOutput(): Promise<string> {
+export async function defaultReadPsOutput(): Promise<string> {
   try {
     const { stdout } = await execFileAsync(
       "ps",
@@ -118,7 +113,7 @@ async function defaultReadPsOutput(): Promise<string> {
   }
 }
 
-function defaultReaddir(dirPath: string): string[] {
+export function defaultReaddir(dirPath: string): string[] {
   try {
     return readdirSync(dirPath);
   } catch {
@@ -126,11 +121,11 @@ function defaultReaddir(dirPath: string): string[] {
   }
 }
 
-function defaultReadFile(filePath: string): string {
+export function defaultReadFile(filePath: string): string {
   return readFileSync(filePath, "utf8");
 }
 
-function defaultIsExecutable(filePath: string): boolean {
+export function defaultIsExecutable(filePath: string): boolean {
   try {
     accessSync(filePath, constants.X_OK);
 
@@ -166,7 +161,7 @@ function resolveFullDiskAccessStatus(
   return "unknown";
 }
 
-function parseAncestorCommands(pid: number, psOutput: string): string[] {
+export function parseAncestorCommands(pid: number, psOutput: string): string[] {
   const rows = new Map<number, { ppid: number; command: string }>();
 
   for (const rawLine of psOutput.split(/\r?\n/u)) {
@@ -229,7 +224,7 @@ function readDataDirFlag(programArguments: readonly string[]): string | null {
   return null;
 }
 
-function findMatchingLaunchAgent({
+export function findMatchingLaunchAgent({
   homeDir,
   dataDir,
   readdir,
@@ -291,7 +286,7 @@ function findMatchingLaunchAgent({
   return null;
 }
 
-function resolveCandidateAppExecutable(env: NodeJS.ProcessEnv): string {
+export function resolveCandidateAppExecutable(env: NodeJS.ProcessEnv): string {
   const rawBundle = env.OMNYO_MACOS_APP_BUNDLE?.trim();
   const appBundleRoot = rawBundle || DEFAULT_MACOS_APP_BUNDLE;
 
@@ -344,7 +339,7 @@ export async function inspectMacosPermissions(
         appBundlePath: null,
         appBundleInstalled: false,
         plistUpdatedPendingRestart: false,
-        migrationCommand: null,
+        canRepairInApp: false,
       },
     };
   }
@@ -357,7 +352,6 @@ export async function inspectMacosPermissions(
   const readFile = options.readFile ?? defaultReadFile;
   const canonicalPath = options.canonicalPath ?? defaultCanonicalPath;
   const isExecutable = options.isExecutable ?? defaultIsExecutable;
-  const fileExists = options.fileExists ?? existsSync;
 
   const fullDiskAccessStatus = resolveFullDiskAccessStatus(homeDir, probePath);
   const ancestorCommands = parseAncestorCommands(pid, await readPsOutput());
@@ -381,13 +375,6 @@ export async function inspectMacosPermissions(
   const appBundleInstalled = isExecutable(candidateAppExecutable);
   const appBundlePath = appBundleInstalled ? candidateAppExecutable : null;
 
-  const migratorPath = join(
-    homeDir,
-    ".omnyo",
-    "bin",
-    "migrate-macos-coordinator-tcc.mjs",
-  );
-
   let attributionStatus: MacosLaunchAgentAttributionStatus;
   let plistUpdatedPendingRestart = false;
 
@@ -410,10 +397,10 @@ export async function inspectMacosPermissions(
     ancestorCommands[0]?.split(/\s+/u)[0] ??
     null;
 
-  const migrationCommand =
-    attributionStatus === "standaloneNode" && fileExists(migratorPath)
-      ? MIGRATION_SCRIPT_COMMAND
-      : null;
+  const canRepairInApp =
+    attributionStatus === "standaloneNode" &&
+    appBundleInstalled &&
+    matchingLaunchAgent !== null;
 
   const overall = resolveOverallStatus({
     fullDiskAccessStatus,
@@ -433,7 +420,7 @@ export async function inspectMacosPermissions(
       appBundlePath,
       appBundleInstalled,
       plistUpdatedPendingRestart,
-      migrationCommand,
+      canRepairInApp,
     },
   };
 }

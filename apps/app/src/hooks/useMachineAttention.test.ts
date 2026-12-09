@@ -19,7 +19,12 @@ function makePermissions(
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
+    },
+    caughtIssues: [],
+    launchAgentRepair: {
+      pendingWhenIdle: false,
+      activeThreadCount: 0,
     },
     ...overrides,
   };
@@ -69,11 +74,45 @@ describe("macosPermissionsAttentionIssue", () => {
         "denied",
         "appBundle",
         false,
+        [],
       ]),
       label: "Mac Pro needs Full Disk Access",
       offline: false,
       targetPath: "/settings/machines/host_mac",
     });
+  });
+
+  it("re-alerts when a new dynamic runtime permission denial is caught", () => {
+    const baseline = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "denied" },
+      }),
+    );
+
+    const dynamicCaught = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "denied" },
+        caughtIssues: [
+          {
+            permission: "automation",
+            source: "command",
+            summary: "Automation permission blocked",
+            detail: "macOS denied Apple Events control.",
+            targetPath: null,
+            threadId: "thr_1",
+            detectedAt: "2026-12-09T19:00:00.000Z",
+            occurrenceCount: 1,
+          },
+        ],
+      }),
+    );
+
+    expect(dynamicCaught?.label).toBe("Mac Pro blocked Automation");
+    expect(dynamicCaught?.key).not.toBe(baseline?.key);
   });
 
   it("assigns distinct keys and labels across standaloneNode failure states", () => {
@@ -91,8 +130,7 @@ describe("macosPermissionsAttentionIssue", () => {
           appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
           appBundleInstalled: true,
           plistUpdatedPendingRestart: false,
-          migrationCommand:
-            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+          canRepairInApp: true,
         },
       }),
     );
@@ -111,8 +149,7 @@ describe("macosPermissionsAttentionIssue", () => {
           appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
           appBundleInstalled: true,
           plistUpdatedPendingRestart: false,
-          migrationCommand:
-            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+          canRepairInApp: true,
         },
       }),
     );
@@ -131,8 +168,7 @@ describe("macosPermissionsAttentionIssue", () => {
           appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
           appBundleInstalled: true,
           plistUpdatedPendingRestart: true,
-          migrationCommand:
-            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+          canRepairInApp: true,
         },
       }),
     );

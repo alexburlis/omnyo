@@ -2026,6 +2026,7 @@ export function OnboardingFlow({
         return (
           <OnboardingPermissionsStep
             chrome={chrome}
+            hostId={hostId}
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}

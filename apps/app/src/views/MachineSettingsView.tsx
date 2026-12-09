@@ -569,6 +569,7 @@ export function MachineSettingsView() {
 
         {macosPermissions !== null && macosPermissions.platform === "darwin" ? (
           <MacosPermissionsSection
+            hostId={host.id}
             hostName={host.name}
             isThisMachine={
               host.id === localDaemonHostId ||

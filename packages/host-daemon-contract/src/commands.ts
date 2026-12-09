@@ -9,7 +9,12 @@ import {
   acpDetectionAgentSchema,
   providerCliDetectionResponseSchema,
 } from "./provider-detection.js";
-import { macosPermissionsStatusSchema } from "./macos-permissions.js";
+import {
+  macosLaunchAgentRepairResultSchema,
+  macosOpenPrivacySettingsResultSchema,
+  macosPermissionKindSchema,
+  macosPermissionsStatusSchema,
+} from "./macos-permissions.js";
 import {
   desktopBrowserCommandSchemas,
   desktopBrowserResultSchemas,
@@ -2060,6 +2065,28 @@ export const hostDaemonCommandRegistry = {
     z.object({ type: z.literal("host.macos_permissions") }).strict(),
     macosPermissionsStatusSchema,
     true,
+  ),
+  "host.macos_permissions.repair_launch_agent": onlineRpc(
+    "host.macos_permissions.repair_launch_agent",
+    z
+      .object({
+        type: z.literal("host.macos_permissions.repair_launch_agent"),
+        restart: z.boolean().default(true),
+      })
+      .strict(),
+    macosLaunchAgentRepairResultSchema,
+    false,
+  ),
+  "host.macos_permissions.open_settings": onlineRpc(
+    "host.macos_permissions.open_settings",
+    z
+      .object({
+        type: z.literal("host.macos_permissions.open_settings"),
+        permission: macosPermissionKindSchema,
+      })
+      .strict(),
+    macosOpenPrivacySettingsResultSchema,
+    false,
   ),
   "host.detect_provider_clis": onlineRpc(
     "host.detect_provider_clis",

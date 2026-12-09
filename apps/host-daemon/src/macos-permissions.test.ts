@@ -70,7 +70,7 @@ describe("inspectMacosPermissions", () => {
         appBundlePath: null,
         appBundleInstalled: false,
         plistUpdatedPendingRestart: false,
-        migrationCommand: null,
+        canRepairInApp: false,
       },
     });
   });
@@ -94,7 +94,6 @@ describe("inspectMacosPermissions", () => {
       canonicalPath: (target) => target,
       isExecutable: (path) =>
         path === "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      fileExists: () => true,
       probePath: (target) =>
         target === "/Library/Application Support/com.apple.TCC/TCC.db"
           ? "granted"
@@ -134,7 +133,7 @@ describe("inspectMacosPermissions", () => {
         appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
         appBundleInstalled: true,
         plistUpdatedPendingRestart: false,
-        migrationCommand: null,
+        canRepairInApp: false,
       },
     });
   });
@@ -149,7 +148,6 @@ describe("inspectMacosPermissions", () => {
       now: FIXED_NOW,
       canonicalPath: (target) => target,
       isExecutable: () => true,
-      fileExists: () => false,
       probePath: () => "denied",
       readPsOutput: () =>
         " 9001     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo daemon.js",
@@ -161,7 +159,7 @@ describe("inspectMacosPermissions", () => {
     expect(result.launchAgentAttribution.status).toBe("appBundle");
   });
 
-  it("flags standaloneNode when coordinator LaunchAgent matches --data-dir and offers migration command", async () => {
+  it("flags standaloneNode when coordinator LaunchAgent matches --data-dir and enables in-app repair", async () => {
     const homeDir = "/Users/alex";
     const dataDir = "/Users/alex/.omnyo";
 
@@ -180,8 +178,6 @@ describe("inspectMacosPermissions", () => {
       canonicalPath: (target) => target,
       isExecutable: (path) =>
         path === "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      fileExists: (path) =>
-        path === join(homeDir, ".omnyo/bin/migrate-macos-coordinator-tcc.mjs"),
       probePath: () => "denied",
       readPsOutput: () =>
         " 6109     1 /Users/alex/.nvm/versions/node/v24.22.1/bin/node omnyo-app.js",
@@ -208,8 +204,7 @@ describe("inspectMacosPermissions", () => {
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand:
-        "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply --allow-active-chats",
+      canRepairInApp: true,
     });
   });
 
@@ -231,7 +226,6 @@ describe("inspectMacosPermissions", () => {
       now: FIXED_NOW,
       canonicalPath: (target) => target,
       isExecutable: () => true,
-      fileExists: () => false,
       probePath: () => "granted",
       readPsOutput: () => " 7777     1 /opt/homebrew/bin/node daemon.js",
       readdir: () => ["app.omnyo.host-daemon.example.plist"],
@@ -254,7 +248,7 @@ describe("inspectMacosPermissions", () => {
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: true,
-      migrationCommand: null,
+      canRepairInApp: true,
     });
   });
 
@@ -268,7 +262,6 @@ describe("inspectMacosPermissions", () => {
       now: FIXED_NOW,
       canonicalPath: (target) => target,
       isExecutable: () => true,
-      fileExists: () => true,
       probePath: () => "granted",
       readPsOutput: () => " 5150     1 /opt/homebrew/bin/node dev-daemon.js",
       readdir: () => [],
@@ -284,7 +277,7 @@ describe("inspectMacosPermissions", () => {
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
     });
   });
 });

@@ -95,6 +95,10 @@ import { observeTurnTraceEventBatch } from "../services/system/turn-trace.js";
 import { advanceDaemonEventReceipt } from "../services/hosts/event-receipt-watermarks.js";
 import { collectAfterCommit } from "../services/lib/after-commit.js";
 import {
+  maybeRunPendingMacosLaunchAgentRepair,
+  observeDaemonEventsForMacosPermissions,
+} from "../services/hosts/macos-permission-catcher.js";
+import {
   isMaintenanceFrozen,
   isServerMoveSnapshotFenced,
   serverMovingError,
@@ -1887,6 +1891,22 @@ export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
           (candidate) => () =>
             maybePruneActiveThreadEventHistory(deps, candidate),
         ),
+        () =>
+          observeDaemonEventsForMacosPermissions(deps, {
+            hostId: session.hostId,
+            events: postableEvents,
+          }),
+        () => {
+          if (
+            postableEvents.some(
+              (entry) =>
+                entry.event.type === "turn/completed" ||
+                entry.event.type === "system/thread/interrupted",
+            )
+          ) {
+            void maybeRunPendingMacosLaunchAgentRepair(deps, session.hostId);
+          }
+        },
         () => deferEventFollowUpBatch(deps, followUps),
       ]);
 

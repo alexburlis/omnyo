@@ -429,8 +429,21 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
       appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       appBundleInstalled: true,
       plistUpdatedPendingRestart: false,
-      migrationCommand: null,
+      canRepairInApp: false,
     },
+  },
+  "host.macos_permissions.repair_launch_agent": {
+    status: "restarting",
+    plistPath:
+      "/Users/me/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
+    label: "app.omnyo.private-coordinator",
+    appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+    supervisorPath: "/Users/me/.omnyo/bin/launchd-supervisor.mjs",
+    backupPath:
+      "/Users/me/Library/LaunchAgents/app.omnyo.private-coordinator.plist.bak",
+  },
+  "host.macos_permissions.open_settings": {
+    opened: true,
   },
   "host.detect_provider_clis": { providers: [] },
   "project.inspect": {

@@ -3,7 +3,10 @@ import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import type { Host } from "@omnyo/domain";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
-import { useHostsMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
+import {
+  macosPermissionDisplayLabel,
+  useHostsMacosPermissions,
+} from "@/hooks/queries/macos-permissions-queries";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import {
   getSettingsMachineRoutePath,
@@ -76,6 +79,8 @@ export function macosPermissionsAttentionIssue(
 
   const fdaStatus = permissions.fullDiskAccess.status;
   const attribution = permissions.launchAgentAttribution;
+  const caughtIssues = permissions.caughtIssues ?? [];
+  const topCaughtIssue = caughtIssues[0] ?? null;
 
   const key = JSON.stringify([
     host.id,
@@ -83,11 +88,14 @@ export function macosPermissionsAttentionIssue(
     fdaStatus,
     attribution.status,
     attribution.plistUpdatedPendingRestart,
+    caughtIssues.map((issue) => [issue.permission, issue.occurrenceCount]),
   ]);
 
   let label: string;
 
-  if (attribution.status === "standaloneNode") {
+  if (topCaughtIssue !== null) {
+    label = `${host.name} blocked ${macosPermissionDisplayLabel(topCaughtIssue.permission)}`;
+  } else if (attribution.status === "standaloneNode") {
     if (attribution.plistUpdatedPendingRestart) {
       label = `Restart ${host.name} coordinator to apply macOS permissions`;
     } else if (fdaStatus === "denied") {
