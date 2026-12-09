@@ -17,6 +17,7 @@ interface TranscribeVoiceInputArgs {
   prompt?: string;
   signal: AbortSignal;
   diagnostic?: VoiceTranscriptionContext;
+  willRetryProviderFailure?: boolean;
 }
 
 const VOICE_TRANSCRIPTION_MAX_BYTES = 25 * 1024 * 1024;
@@ -180,7 +181,10 @@ export async function transcribeVoiceInput(
     return outcome.value;
   }
 
-  if (outcome.reason === "failed" || outcome.reason === "timeout") {
+  if (
+    !args.willRetryProviderFailure &&
+    (outcome.reason === "failed" || outcome.reason === "timeout")
+  ) {
     captureProcessError(
       outcome.error ?? new Error("Voice transcription failed"),
       {

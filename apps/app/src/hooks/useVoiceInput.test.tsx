@@ -33,6 +33,7 @@ class Recorder {
   static isTypeSupported = () => true;
   mimeType = "audio/webm";
   state = "inactive";
+  onerror = () => {};
   onstart = () => {};
   ondataavailable = (_event: { data: Blob }) => {};
   onstop = async () => {};
@@ -241,6 +242,78 @@ it("keeps a newer microphone request pending when a cancelled startup fails late
   expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
   await act(async () => finishCurrent?.(new MediaStream()));
   expect(result.current.state).toBe("recording");
+});
+
+it.each([false, true])(
+  "delivers final audio after a recorder error without a failure toast (background: %s)",
+  async (backgroundTranscription) => {
+    vi.stubGlobal("MediaRecorder", DeferredRecorder);
+    const onTranscript = vi.fn();
+
+    const { result } = renderHook(() =>
+      useVoiceInput({
+        backgroundTranscription,
+        onTranscribe: async () => "Final words",
+        onTranscript,
+      }),
+    );
+
+    await act(() => result.current.start());
+    vi.advanceTimersByTime(1500);
+    act(() => result.current.stop());
+    act(() => DeferredRecorder.current.onerror());
+    await act(() => DeferredRecorder.current.finish());
+    expect(onTranscript).toHaveBeenCalledExactlyOnceWith("Final words");
+    expect(appToast.error).not.toHaveBeenCalled();
+  },
+);
+
+it("reports a recorder error once when finalization supplies no audio", async () => {
+  vi.stubGlobal("MediaRecorder", DeferredRecorder);
+  const onTranscribe = vi.fn();
+  const onFailure = vi.fn();
+
+  const { result } = renderHook(() =>
+    useVoiceInput({ onTranscribe, onTranscript: vi.fn() }),
+  );
+
+  await act(() => result.current.start());
+  vi.advanceTimersByTime(1500);
+  act(() => result.current.stop(undefined, onFailure));
+  act(() => DeferredRecorder.current.onerror());
+  await act(() => DeferredRecorder.current.onstop());
+  expect(onFailure).toHaveBeenCalledOnce();
+  expect(onTranscribe).not.toHaveBeenCalled();
+  expect(appToast.error).toHaveBeenCalledExactlyOnceWith(
+    "Voice input failed",
+    expect.objectContaining({ description: "Voice recording failed" }),
+  );
+});
+
+it("reports only the final automatic provider attempt as terminal", async () => {
+  const failure = Object.assign(new Error("Unavailable"), { status: 502 });
+
+  const onTranscribe = vi
+    .fn<Parameters<typeof useVoiceInput>[0]["onTranscribe"]>()
+    .mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValue("Recovered");
+
+  const onTranscript = vi.fn();
+
+  const { result } = renderHook(() =>
+    useVoiceInput({ onTranscribe, onTranscript }),
+  );
+
+  await act(() => result.current.start());
+  vi.advanceTimersByTime(1500);
+  await act(async () => result.current.stop());
+  await act(async () => vi.runAllTimersAsync());
+  expect(
+    onTranscribe.mock.calls.map(([args]) => args.willRetryProviderFailure),
+  ).toEqual([true, true, false]);
+  expect(onTranscript).toHaveBeenCalledExactlyOnceWith("Recovered");
+  expect(appToast.error).not.toHaveBeenCalled();
 });
 
 it("measures minimum recording duration from the recorder start event", async () => {

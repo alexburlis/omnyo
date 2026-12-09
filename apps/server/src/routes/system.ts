@@ -1115,6 +1115,9 @@ export function registerSystemRoutes(
             : undefined,
         signal: context.req.raw.signal,
         diagnostic: diagnostic?.success ? diagnostic.data : undefined,
+        willRetryProviderFailure:
+          diagnostic?.success === true &&
+          formData.get("willRetryProviderFailure") === "true",
       }),
     });
   });
