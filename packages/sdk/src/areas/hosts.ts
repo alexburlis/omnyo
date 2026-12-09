@@ -22,6 +22,7 @@ import type {
   HostProviderCliStatusResponse,
   HostProviderCliDetectionResponse,
   HostRtkStatusResponse,
+  HostMacosPermissionsResponse,
   HostRetryUpdateResponse,
   DeleteOldServerCopyResponse,
   UpdateHostRequest,
@@ -180,6 +181,7 @@ export interface HostsArea {
     args: HostGetArgs,
   ): Promise<HostProviderCliDetectionResponse>;
   rtkStatus(args: HostGetArgs): Promise<HostRtkStatusResponse>;
+  macosPermissions(args: HostGetArgs): Promise<HostMacosPermissionsResponse>;
   experimental_resume(args: HostActionArgs): Promise<Host>;
   experimental_retryCleanup(args: HostActionArgs): Promise<HostActionResult>;
   retryUpdate(args: HostRetryUpdateArgs): Promise<HostRetryUpdateResult>;
@@ -430,6 +432,14 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
     async rtkStatus(input) {
       return transport.readJson(
         transport.api.v1.hosts[":id"].tools.rtk.$get(
+          { param: { id: input.hostId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async macosPermissions(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-permissions"].$get(
           { param: { id: input.hostId } },
           ...signalRequestArgs(input.signal),
         ),

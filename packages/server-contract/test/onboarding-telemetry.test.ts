@@ -15,6 +15,15 @@ describe("onboarding telemetry events", () => {
     expect(recordTelemetryEventRequestSchema.parse(event)).toEqual(event);
   });
 
+  it("accepts the permissions step", () => {
+    const event = {
+      name: "onboarding_step_reached",
+      properties: { step: "permissions", entry: "first_run" },
+    };
+
+    expect(recordTelemetryEventRequestSchema.parse(event)).toEqual(event);
+  });
+
   it("accepts the automations step", () => {
     const event = {
       name: "onboarding_step_reached",

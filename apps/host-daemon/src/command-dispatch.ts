@@ -81,6 +81,7 @@ import {
 import type { FilesystemMutationCommand } from "./workspace-read-protocol.js";
 import type { ReadonlyFilesystemCommand } from "./workspace-read-protocol.js";
 import { workspaceReadKey } from "./workspace-read-coalescer.js";
+import { inspectMacosPermissions } from "./macos-permissions.js";
 
 const THREAD_STOP_ACTIVE_TURN_WAIT_MS = 5_000;
 
@@ -771,6 +772,11 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
         env: options.runtimeManager.getShellEnv(),
       }) !== undefined,
   }),
+  "host.macos_permissions": async (_command, options) =>
+    inspectMacosPermissions({
+      dataDir: options.dataDir,
+      env: options.runtimeManager.getShellEnv(),
+    }),
   "host.detect_provider_clis": async (command, options) => {
     const env = options.runtimeManager.getShellEnv();
 

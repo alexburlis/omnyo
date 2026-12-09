@@ -55,6 +55,8 @@ import {
   useUpdateHostPermissionCeiling,
 } from "@/hooks/mutations/host-mutations";
 import { useHosts } from "@/hooks/queries/host-queries";
+import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
+import { MacosPermissionsSection } from "@/components/settings/MacosPermissionsSection";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
 import { useTeamMe, useTeamMembers } from "@/lib/team";
@@ -351,6 +353,14 @@ export function MachineSettingsView() {
     enabled: canCheckProviderStatus,
   });
 
+  const macosPermissionsQuery = useHostMacosPermissions(host?.id ?? null, {
+    enabled: canCheckProviderStatus,
+  });
+
+  const macosPermissions = canCheckProviderStatus
+    ? (macosPermissionsQuery.data ?? null)
+    : null;
+
   const providerStatus = canCheckProviderStatus
     ? providerStatusQuery.data
     : undefined;
@@ -556,6 +566,21 @@ export function MachineSettingsView() {
             }
           />
         </SettingsSection>
+
+        {macosPermissions !== null && macosPermissions.platform === "darwin" ? (
+          <MacosPermissionsSection
+            hostName={host.name}
+            isThisMachine={
+              host.id === localDaemonHostId ||
+              (localDaemonHostId === null && isPrimary)
+            }
+            permissions={macosPermissions}
+            checking={macosPermissionsQuery.isFetching}
+            onRecheck={() => {
+              void macosPermissionsQuery.refetch();
+            }}
+          />
+        ) : null}
 
         <SettingsSection title="Provider CLIs">
           <SettingsRowList>

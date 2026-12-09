@@ -1,8 +1,21 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import type { Host } from "@omnyo/domain";
+import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import { useHostsMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
+import {
+  getSettingsMachineRoutePath,
+  getSettingsRoutePath,
+} from "@/lib/route-paths";
+
+export interface MachineAttentionIssue {
+  key: string;
+  label: string;
+  offline: boolean;
+  targetPath?: string;
+}
 
 const acknowledgedIssuesAtom = atomWithStorage<string[]>(
   "omnyo.sidebar.machineAttentionAcknowledged",
@@ -16,7 +29,7 @@ const acknowledgedIssuesAtom = atomWithStorage<string[]>(
 
 export function machineAttentionIssue(
   host: Host,
-): { key: string; label: string; offline: boolean } | null {
+): MachineAttentionIssue | null {
   if (host.type === "ephemeral") return null;
 
   if (
@@ -46,14 +59,91 @@ export function machineAttentionIssue(
   };
 }
 
-export function useMachineAttention(hosts: Host[], isLoading: boolean) {
+export function macosPermissionsAttentionIssue(
+  host: Host,
+  permissions: HostMacosPermissionsResponse | null | undefined,
+): MachineAttentionIssue | null {
+  if (
+    host.type === "ephemeral" ||
+    host.lifecycle.phase !== "active" ||
+    host.status !== "connected" ||
+    permissions == null ||
+    permissions.platform !== "darwin" ||
+    permissions.overall !== "needsAttention"
+  ) {
+    return null;
+  }
+
+  const fdaStatus = permissions.fullDiskAccess.status;
+  const attribution = permissions.launchAgentAttribution;
+
+  const key = JSON.stringify([
+    host.id,
+    "macos-permissions",
+    fdaStatus,
+    attribution.status,
+    attribution.plistUpdatedPendingRestart,
+  ]);
+
+  let label: string;
+
+  if (attribution.status === "standaloneNode") {
+    if (attribution.plistUpdatedPendingRestart) {
+      label = `Restart ${host.name} coordinator to apply macOS permissions`;
+    } else if (fdaStatus === "denied") {
+      label = `${host.name} needs Full Disk Access and coordinator switch`;
+    } else {
+      label = `${host.name} needs coordinator launch switch for macOS permissions`;
+    }
+  } else {
+    label = `${host.name} needs Full Disk Access`;
+  }
+
+  return {
+    key,
+    label,
+    offline: false,
+    targetPath: getSettingsMachineRoutePath(host.id),
+  };
+}
+
+export function useMachineAttention(
+  hosts: Host[],
+  isLoading: boolean,
+): {
+  label: string | null;
+  acknowledge: () => void;
+  targetPath?: string;
+} {
   const [acknowledged, setAcknowledged] = useAtom(acknowledgedIssuesAtom);
 
-  const issues = hosts.flatMap((host) => {
-    const issue = machineAttentionIssue(host);
-
-    return issue === null ? [] : [issue];
+  const macosPermissionsByHost = useHostsMacosPermissions(hosts, {
+    enabled: !isLoading,
   });
+
+  const issues = useMemo(
+    () =>
+      hosts.flatMap((host) => {
+        const result: MachineAttentionIssue[] = [];
+        const lifecycleIssue = machineAttentionIssue(host);
+
+        if (lifecycleIssue !== null) {
+          result.push(lifecycleIssue);
+        }
+
+        const permissionsIssue = macosPermissionsAttentionIssue(
+          host,
+          macosPermissionsByHost.get(host.id),
+        );
+
+        if (permissionsIssue !== null) {
+          result.push(permissionsIssue);
+        }
+
+        return result;
+      }),
+    [hosts, macosPermissionsByHost],
+  );
 
   useEffect(() => {
     if (isLoading || hosts.length === 0) return;
@@ -67,14 +157,25 @@ export function useMachineAttention(hosts: Host[], isLoading: boolean) {
     }
   }, [acknowledged, hosts.length, isLoading, issues, setAcknowledged]);
 
+  const unacknowledged = issues.filter(
+    (issue) => !acknowledged.includes(issue.key),
+  );
+
+  const singleIssue = issues.length === 1 ? issues[0] : undefined;
+
+  const targetPath =
+    singleIssue?.targetPath ?? getSettingsRoutePath("machines");
+
   return {
-    label: issues.every((issue) => acknowledged.includes(issue.key))
-      ? null
-      : issues.length === 1
-        ? issues[0]!.label
-        : issues.every((issue) => issue.offline)
-          ? "Machines offline"
-          : `${issues.length} machines need attention`,
+    label:
+      unacknowledged.length === 0
+        ? null
+        : singleIssue !== undefined
+          ? singleIssue.label
+          : issues.every((issue) => issue.offline)
+            ? "Machines offline"
+            : `${issues.length} machines need attention`,
     acknowledge: () => setAcknowledged(issues.map((issue) => issue.key)),
+    targetPath,
   };
 }

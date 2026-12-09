@@ -312,6 +312,7 @@ type ExpectedHostsKey =
   | "experimental_retryCleanup"
   | "retryUpdate"
   | "rtkStatus"
+  | "macosPermissions"
   | "experimental_setAvailability"
   | "experimental_suspend"
   | "experimental_reconcile"

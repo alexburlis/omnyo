@@ -193,6 +193,9 @@ export type HostPathsExistResponse = PathsExistResponse;
 export type HostRtkStatusResponse =
   HostDaemonOnlineRpcResult<"host.rtk_status">;
 
+export type HostMacosPermissionsResponse =
+  HostDaemonOnlineRpcResult<"host.macos_permissions">;
+
 export type HostProviderCliDetectionResponse =
   HostDaemonOnlineRpcResult<"host.detect_provider_clis"> & {
     acpPluginId: "omnyo--provider-acp-next" | "provider-acp" | null;

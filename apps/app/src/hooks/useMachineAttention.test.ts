@@ -1,0 +1,153 @@
+import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import { describe, expect, it } from "vitest";
+import { macosPermissionsAttentionIssue } from "./useMachineAttention";
+
+function makePermissions(
+  overrides: Partial<HostMacosPermissionsResponse> = {},
+): HostMacosPermissionsResponse {
+  return {
+    platform: "darwin",
+    checkedAt: "2026-12-09T12:00:00.000Z",
+    overall: "ready",
+    fullDiskAccess: { status: "granted" },
+    launchAgentAttribution: {
+      status: "appBundle",
+      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+      label: "app.omnyo.coordinator",
+      currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      appBundleInstalled: true,
+      plistUpdatedPendingRestart: false,
+      migrationCommand: null,
+    },
+    ...overrides,
+  };
+}
+
+describe("macosPermissionsAttentionIssue", () => {
+  const macHost = makeHost({ id: "host_mac", name: "Mac Pro" });
+
+  it("ignores non-darwin, ready, offline, ephemeral, and unloaded hosts", () => {
+    expect(macosPermissionsAttentionIssue(macHost, null)).toBeNull();
+    expect(
+      macosPermissionsAttentionIssue(macHost, makePermissions()),
+    ).toBeNull();
+    expect(
+      macosPermissionsAttentionIssue(
+        macHost,
+        makePermissions({ platform: "linux", overall: "needsAttention" }),
+      ),
+    ).toBeNull();
+    expect(
+      macosPermissionsAttentionIssue(
+        makeHost({ id: "host_mac", name: "Mac Pro", status: "disconnected" }),
+        makePermissions({ overall: "needsAttention" }),
+      ),
+    ).toBeNull();
+    expect(
+      macosPermissionsAttentionIssue(
+        makeHost({ id: "host_eph", name: "Temp", type: "ephemeral" }),
+        makePermissions({ overall: "needsAttention" }),
+      ),
+    ).toBeNull();
+  });
+
+  it("routes denied Full Disk Access issues to the machine settings page", () => {
+    const issue = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "denied" },
+      }),
+    );
+
+    expect(issue).toEqual({
+      key: JSON.stringify([
+        "host_mac",
+        "macos-permissions",
+        "denied",
+        "appBundle",
+        false,
+      ]),
+      label: "Mac Pro needs Full Disk Access",
+      offline: false,
+      targetPath: "/settings/machines/host_mac",
+    });
+  });
+
+  it("assigns distinct keys and labels across standaloneNode failure states", () => {
+    const both = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "denied" },
+        launchAgentAttribution: {
+          status: "standaloneNode",
+          plistPath:
+            "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+          label: "app.omnyo.coordinator",
+          currentProgram: "/opt/homebrew/bin/node",
+          appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+          appBundleInstalled: true,
+          plistUpdatedPendingRestart: false,
+          migrationCommand:
+            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+        },
+      }),
+    );
+
+    const switchOnly = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "granted" },
+        launchAgentAttribution: {
+          status: "standaloneNode",
+          plistPath:
+            "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+          label: "app.omnyo.coordinator",
+          currentProgram: "/opt/homebrew/bin/node",
+          appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+          appBundleInstalled: true,
+          plistUpdatedPendingRestart: false,
+          migrationCommand:
+            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+        },
+      }),
+    );
+
+    const pendingRestart = macosPermissionsAttentionIssue(
+      macHost,
+      makePermissions({
+        overall: "needsAttention",
+        fullDiskAccess: { status: "granted" },
+        launchAgentAttribution: {
+          status: "standaloneNode",
+          plistPath:
+            "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+          label: "app.omnyo.coordinator",
+          currentProgram: "/opt/homebrew/bin/node",
+          appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+          appBundleInstalled: true,
+          plistUpdatedPendingRestart: true,
+          migrationCommand:
+            "node ~/.omnyo/bin/migrate-macos-coordinator-tcc.mjs --apply",
+        },
+      }),
+    );
+
+    expect(both?.label).toBe(
+      "Mac Pro needs Full Disk Access and coordinator switch",
+    );
+    expect(switchOnly?.label).toBe(
+      "Mac Pro needs coordinator launch switch for macOS permissions",
+    );
+    expect(pendingRestart?.label).toBe(
+      "Restart Mac Pro coordinator to apply macOS permissions",
+    );
+    expect(
+      new Set([both?.key, switchOnly?.key, pendingRestart?.key]).size,
+    ).toBe(3);
+  });
+});

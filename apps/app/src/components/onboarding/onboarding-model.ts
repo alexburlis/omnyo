@@ -7,6 +7,7 @@ import type {
 
 export type OnboardingStepId =
   | "agent"
+  | "permissions"
   | "projects"
   | "chats"
   | "browser"
@@ -24,6 +25,7 @@ export interface OnboardingStep {
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   { id: "agent", label: "Agent" },
+  { id: "permissions", label: "Permissions" },
   { id: "projects", label: "Projects" },
   { id: "chats", label: "Chats" },
   { id: "browser", label: "Browser" },
@@ -36,11 +38,13 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 ];
 
 export function onboardingSteps({
+  macosPermissions = false,
   browserLogins,
   chatImporterEnabled,
   automationsEnabled,
   teamChatAvailable = true,
 }: {
+  macosPermissions?: boolean;
   browserLogins: boolean;
   chatImporterEnabled: boolean;
   automationsEnabled: boolean;
@@ -48,6 +52,7 @@ export function onboardingSteps({
 }): readonly OnboardingStep[] {
   return ONBOARDING_STEPS.filter(
     (step) =>
+      (step.id !== "permissions" || macosPermissions) &&
       (step.id !== "browser" || browserLogins) &&
       (step.id !== "chats" || chatImporterEnabled) &&
       (step.id !== "automations" || automationsEnabled) &&

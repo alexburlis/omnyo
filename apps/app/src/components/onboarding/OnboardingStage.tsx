@@ -73,6 +73,7 @@ type StageRegion =
 /** Team Chat and Analytics have no region of their own, so no region is focused for them. */
 const STEP_REGION: Record<OnboardingStepId, StageRegion | null> = {
   agent: "composer",
+  permissions: "devices",
   projects: "sidebar",
   chats: "sidebar",
   browser: "browser",

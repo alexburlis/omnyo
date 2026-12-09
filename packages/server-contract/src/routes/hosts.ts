@@ -81,6 +81,7 @@ import {
   type HostReconnectResponse,
   type HostRetryUpdateResponse,
   type HostRtkStatusResponse,
+  type HostMacosPermissionsResponse,
 } from "../api-types.js";
 
 export const desktopBrowsersRoutes = {
@@ -266,6 +267,10 @@ export const hostsRoutes = {
   rtkStatus: getRoute(
     "/hosts/:id/tools/rtk",
     jsonResponse<HostRtkStatusResponse>(),
+  ),
+  macosPermissions: getRoute(
+    "/hosts/:id/macos-permissions",
+    jsonResponse<HostMacosPermissionsResponse>(),
   ),
   pickFolder: postRoute(
     "/hosts/:id/pick-folder",

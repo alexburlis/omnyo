@@ -671,6 +671,20 @@ export function registerHostRoutes(
     return context.json(result);
   });
 
+  get(routes.macosPermissions, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostRetryableOnlineRpc(deps, {
+      hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: { type: "host.macos_permissions" },
+    });
+
+    return context.json(result);
+  });
+
   post(routes.pickFolder, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");

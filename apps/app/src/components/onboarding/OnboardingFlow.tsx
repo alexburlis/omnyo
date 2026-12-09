@@ -36,6 +36,7 @@ import {
   useHosts,
   usePrimaryHost,
 } from "@/hooks/queries/host-queries";
+import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { terminalOutputTailQueryKey } from "@/hooks/queries/query-keys";
@@ -96,6 +97,7 @@ import {
   OnboardingBrowserStep,
   browserLoginApi,
 } from "./OnboardingBrowserStep";
+import { OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
 import {
   AUTOMATIONS_PLUGIN_ID,
   CHAT_IMPORTER_PLUGIN_ID,
@@ -1771,6 +1773,16 @@ export function OnboardingFlow({
   const hostId = primaryHost?.id ?? null;
   useHostDiscoveredRepos(hostId);
 
+  const macosPermissionsQuery = useHostMacosPermissions(hostId, {
+    enabled: primaryHost?.status === "connected" && hostId !== null,
+  });
+
+  const { refetch: refetchMacosPermissions } = macosPermissionsQuery;
+
+  const handleRecheckMacosPermissions = useCallback(() => {
+    void refetchMacosPermissions();
+  }, [refetchMacosPermissions]);
+
   const agentStatesQuery = useSystemProviderStates({
     enabled: hostId !== null,
     poll: false,
@@ -1956,6 +1968,9 @@ export function OnboardingFlow({
       : pluginList.some((plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID);
 
   const steps = onboardingSteps({
+    macosPermissions:
+      desktopInfo?.platform === "macos" ||
+      macosPermissionsQuery.data?.platform === "darwin",
     browserLogins: browserLogins !== null,
     chatImporterEnabled,
     automationsEnabled: pluginEnabled(AUTOMATIONS_PLUGIN_ID),
@@ -2005,6 +2020,18 @@ export function OnboardingFlow({
               setProviderSelection((current) => ({ ...current, [id]: enabled }))
             }
             onContinue={(ready) => advance(ready ? "completed" : "skipped")()}
+          />
+        );
+      case "permissions":
+        return (
+          <OnboardingPermissionsStep
+            chrome={chrome}
+            permissions={macosPermissionsQuery.data ?? null}
+            checking={macosPermissionsQuery.isFetching}
+            onRecheck={handleRecheckMacosPermissions}
+            onBack={goTo(-1)}
+            onContinue={advance("completed")}
+            onSkip={advance("skipped")}
           />
         );
       case "projects":

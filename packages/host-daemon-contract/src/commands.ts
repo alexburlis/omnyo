@@ -9,6 +9,7 @@ import {
   acpDetectionAgentSchema,
   providerCliDetectionResponseSchema,
 } from "./provider-detection.js";
+import { macosPermissionsStatusSchema } from "./macos-permissions.js";
 import {
   desktopBrowserCommandSchemas,
   desktopBrowserResultSchemas,
@@ -604,7 +605,9 @@ const hostReadImageThumbnailResultSchema = z
     thumbnailMimeType: z.literal("image/webp").optional(),
     content: z
       .instanceof(Uint8Array)
-      .refine((content) => content.byteLength <= HOST_IMAGE_THUMBNAIL_MAX_BYTES),
+      .refine(
+        (content) => content.byteLength <= HOST_IMAGE_THUMBNAIL_MAX_BYTES,
+      ),
   })
   .strict();
 
@@ -2050,6 +2053,12 @@ export const hostDaemonCommandRegistry = {
     "host.rtk_status",
     z.object({ type: z.literal("host.rtk_status") }).strict(),
     z.object({ installed: z.boolean() }).strict(),
+    true,
+  ),
+  "host.macos_permissions": onlineRpc(
+    "host.macos_permissions",
+    z.object({ type: z.literal("host.macos_permissions") }).strict(),
+    macosPermissionsStatusSchema,
     true,
   ),
   "host.detect_provider_clis": onlineRpc(
