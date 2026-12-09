@@ -2,6 +2,7 @@
 
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import type { ContextType } from "react";
+import { TimelineImagePriorityContext } from "@/components/thread/timeline/timeline-image-priority";
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 
 import {
@@ -20,6 +21,7 @@ import {
   MarkdownTablesContainedContext,
 } from "./markdown-preview";
 import {
+  buildMarkdownMessageLinkRouting,
   MarkdownLocalFileContextMenuContext,
   MarkdownLocalFileOpenTargetsContext,
   type MarkdownLinkRouting,
@@ -69,6 +71,37 @@ function requireElement(container: ParentNode, selector: string): Element {
 }
 
 describe("MarkdownPreview", () => {
+  it("preloads the responsive source only for eager local previews", () => {
+    const preview = (
+      <MarkdownPreview
+        content="![Preview](/tmp/sample.png)"
+        linkRouting={buildMarkdownMessageLinkRouting({
+          threadId: "thr_sample",
+        })}
+      />
+    );
+
+    const { rerender } = render(
+      <TimelineImagePriorityContext.Provider value="lazy">
+        {preview}
+      </TimelineImagePriorityContext.Provider>,
+    );
+
+    const image = screen.getByRole("img", { name: "Preview" });
+    const preloadSelector = 'link[rel="preload"][as="image"]';
+    expect(document.head.querySelector(preloadSelector)).toBeNull();
+    expect(image.getAttribute("decoding")).toBe("async");
+    rerender(
+      <TimelineImagePriorityContext.Provider value="eager">
+        {preview}
+      </TimelineImagePriorityContext.Provider>,
+    );
+    const hint = requireElement(document.head, preloadSelector);
+    expect(hint.getAttribute("imagesrcset")).toBe(image.getAttribute("srcset"));
+    expect(hint.getAttribute("imagesizes")).toBe(image.getAttribute("sizes"));
+    expect(image.getAttribute("decoding")).toBe("sync");
+  });
+
   it("keeps loaded media mounted when message link handlers refresh", () => {
     const content =
       "![Chart](https://example.com/chart.png)\n\n```mermaid\ngraph TD; A-->B;\n```";
@@ -180,6 +213,8 @@ describe("MarkdownPreview", () => {
   });
 
   it("keeps tables inside the column where breakout is turned off", () => {
+    const { observed } = mockResizeObserverDeliveries();
+
     const { container } = render(
       <>
         <MarkdownPreview content={"| A |\n| - |\n| B |"} />
@@ -197,6 +232,7 @@ describe("MarkdownPreview", () => {
     expect(breakout?.style.width).toContain("max(100%");
     expect(contained?.style.width).toBe("");
     expect(contained?.style.marginInline).toBe("");
+    expect(observed.size).toBe(1);
   });
 
   it("right-aligns only numeric columns of chat tables", () => {

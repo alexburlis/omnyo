@@ -21,6 +21,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { preload } from "react-dom";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import {
   ContextMenu,
@@ -1273,8 +1274,8 @@ function MarkdownBlockquote({ children }: MarkdownBlockquoteProps) {
 }
 
 function MarkdownTable({ children }: MarkdownTableProps) {
-  const breakoutRef = useMarkdownTableContentWidthVariable();
   const contained = useContext(MarkdownTablesContainedContext);
+  const breakoutRef = useMarkdownTableContentWidthVariable(contained);
 
   return (
     <div
@@ -1300,7 +1301,9 @@ function MarkdownTable({ children }: MarkdownTableProps) {
           contained && "max-h-[min(32rem,65dvh)] overflow-y-auto",
         )}
         style={{
-          minWidth: `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
+          minWidth: contained
+            ? "100%"
+            : `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
         }}
       >
         <table
@@ -1396,6 +1399,20 @@ function MarkdownRenderedImage({
   const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
     imageAttributes;
 
+  const eagerPreview =
+    fastPreview !== null && (loading ?? imagePriority) === "eager";
+
+  if (eagerPreview) {
+    preload(fastPreview.src, {
+      as: "image",
+      imageSrcSet: fastPreview.srcSet,
+      imageSizes: fastPreview.sizes,
+      fetchPriority: fetchPriority ?? "high",
+      crossOrigin: restAttributes.crossOrigin,
+      referrerPolicy: restAttributes.referrerPolicy,
+    });
+  }
+
   const altText = typeof alt === "string" && alt.length > 0 ? alt : "Image";
 
   const openImagePreview = (element: HTMLImageElement | null) => {
@@ -1462,7 +1479,7 @@ function MarkdownRenderedImage({
               : "my-2 max-h-[max(384px,50vh)]",
           )}
           loading={loading ?? imagePriority}
-          decoding="async"
+          decoding={eagerPreview ? "sync" : "async"}
           fetchPriority={
             fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
           }
@@ -2181,10 +2198,11 @@ function observeMarkdownTableGeometry(
   };
 }
 
-function useMarkdownTableContentWidthVariable() {
+function useMarkdownTableContentWidthVariable(contained: boolean) {
   const breakoutRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
+    if (contained) return;
     const breakout = breakoutRef.current;
     const content = breakout?.closest<HTMLElement>("[data-markdown-preview]");
 
@@ -2209,7 +2227,7 @@ function useMarkdownTableContentWidthVariable() {
     }
 
     return observeMarkdownTableGeometry(registration);
-  }, []);
+  }, [contained]);
 
   return breakoutRef;
 }

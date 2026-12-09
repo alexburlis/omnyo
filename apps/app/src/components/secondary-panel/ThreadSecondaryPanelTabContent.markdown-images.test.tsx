@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FilePreviewTabContent } from "./ThreadSecondaryPanelTabContent";
@@ -98,6 +99,7 @@ it("renders project HTML through the selected host's file route", () => {
       projectId="proj_preview"
       rootPath="/workspace"
     />,
+    { wrapper: TooltipProvider },
   );
 
   expect(view.container.querySelector("iframe")?.getAttribute("src")).toBe(
@@ -118,13 +120,14 @@ describe("secondary-panel Markdown image routing", () => {
         statusLabel={null}
         threadId="thr_preview"
       />,
+      { wrapper: TooltipProvider },
     );
 
     expect(imageSrc("absolute")).toBe(
-      "/api/v1/threads/thr_preview/host-files/workspace/generated.png",
+      "/api/v1/threads/thr_preview/host-files/workspace/generated.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("relative")).toBe(
-      "/api/v1/environments/env_preview/files/docs/images/chart.png",
+      "/api/v1/environments/env_preview/files/docs/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("escape")).toBe("../../outside.png");
   });
@@ -141,13 +144,14 @@ describe("secondary-panel Markdown image routing", () => {
         projectId="proj_preview"
         rootPath="/workspace"
       />,
+      { wrapper: TooltipProvider },
     );
 
     expect(imageSrc("absolute")).toBe(
-      "/api/v1/projects/proj_preview/hosts/host_preview/files/generated.png",
+      "/api/v1/projects/proj_preview/hosts/host_preview/files/generated.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("relative")).toBe(
-      "/api/v1/projects/proj_preview/hosts/host_preview/files/docs/images/chart.png",
+      "/api/v1/projects/proj_preview/hosts/host_preview/files/docs/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("escape")).toBe("../../outside.png");
   });
@@ -163,13 +167,14 @@ describe("secondary-panel Markdown image routing", () => {
         lineRange={null}
         threadId="thr_preview"
       />,
+      { wrapper: TooltipProvider },
     );
 
     expect(imageSrc("absolute")).toBe(
-      "/api/v1/threads/thr_preview/host-files/workspace/generated.png",
+      "/api/v1/threads/thr_preview/host-files/workspace/generated.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("relative")).toBe(
-      "/api/v1/threads/thr_preview/host-files/workspace/docs/images/chart.png",
+      "/api/v1/threads/thr_preview/host-files/workspace/docs/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("escape")).toBe("../../outside.png");
   });
@@ -183,11 +188,12 @@ describe("secondary-panel Markdown image routing", () => {
         isPanelOpen
         lineRange={null}
       />,
+      { wrapper: TooltipProvider },
     );
 
     expect(imageSrc("absolute")).toBe("/workspace/generated.png");
     expect(imageSrc("relative")).toBe(
-      "/api/v1/hosts/host_preview/files/workspace/docs/images/chart.png",
+      "/api/v1/hosts/host_preview/files/workspace/docs/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("escape")).toBe("../../outside.png");
   });
@@ -201,13 +207,14 @@ describe("secondary-panel Markdown image routing", () => {
         lineRange={null}
         threadId="thr_preview"
       />,
+      { wrapper: TooltipProvider },
     );
 
     expect(imageSrc("absolute")).toBe(
-      "/api/v1/threads/thr_preview/host-files/workspace/generated.png",
+      "/api/v1/threads/thr_preview/host-files/workspace/generated.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("relative")).toBe(
-      "/api/v1/threads/thr_preview/thread-storage/files/docs/images/chart.png",
+      "/api/v1/threads/thr_preview/thread-storage/files/docs/images/chart.png?thumbnailWidth=640&thumbnailMode=fast",
     );
     expect(imageSrc("escape")).toBe("../../outside.png");
   });
