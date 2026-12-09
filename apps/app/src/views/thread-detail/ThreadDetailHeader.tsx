@@ -25,6 +25,11 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { useAtomValue } from "jotai";
 import { Icon } from "@omnyo/shared-ui/icon";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@omnyo/shared-ui/popover";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
@@ -119,7 +124,7 @@ export function ThreadDetailHeader({
   const isCompactViewport = useIsCompactViewport();
   const isPointerCoarse = usePointerCoarse();
   const hasTeam = Boolean(useTeamMe().data?.hasTeam);
-  const [compactShareOpen, setCompactShareOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const { renameThreadAsync } = useThreadActions();
 
   const handleRename = useCallback(
@@ -246,10 +251,7 @@ export function ThreadDetailHeader({
           includeResponsiveActions: usesResponsiveActionOverflow,
           isCompactViewport,
           requestRename: requestRenameFromMenu,
-          requestShare:
-            isCompactViewport && hasTeam
-              ? () => setCompactShareOpen(true)
-              : undefined,
+          requestShare: hasTeam ? () => setShareOpen(true) : undefined,
           onCloseAutoFocus: handleActionsMenuCloseAutoFocus,
         })}
       </span>
@@ -295,7 +297,7 @@ export function ThreadDetailHeader({
             !isSplitPaneHeader &&
               !isCompactViewport &&
               !isEditing &&
-              "flex flex-1 items-baseline gap-2.5",
+              "flex flex-1 items-center gap-1",
             isSplitPaneHeader &&
               "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
             isSplitPaneHeader && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
@@ -325,11 +327,10 @@ export function ThreadDetailHeader({
           >
             {isEditing ? editor : <ThreadTitle title={threadTitle} />}
           </p>
-          {isSplitPaneHeader || isCompactViewport ? null : (
-            <ThreadHeaderMeta
+          {isSplitPaneHeader || isCompactViewport || isEditing ? null : (
+            <ThreadHeaderContext
               checkout={checkout}
               environmentLabel={environmentLabel}
-              inline={!isEditing}
               threadId={threadId}
               usesDesktopChrome={usesDesktopChrome}
             />
@@ -390,15 +391,17 @@ export function ThreadDetailHeader({
       {isCompactViewport ? menu : null}
       <SharePopover
         threadId={threadId}
-        threadTitle={threadTitle}
-        compact={isCompactViewport}
-        open={isCompactViewport ? compactShareOpen : undefined}
-        onOpenChange={isCompactViewport ? setCompactShareOpen : undefined}
-        hideTrigger={isCompactViewport}
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        trigger={isCompactViewport ? "hidden" : "when-shared"}
       />
       {isCompactViewport ? null : menu}
       <div
-        className="ml-1 flex shrink-0 items-center gap-0.5"
+        className={cn(
+          "ml-1 flex shrink-0 items-center gap-0.5",
+          !isCompactViewport &&
+            "before:mr-1 before:h-4 before:w-px before:shrink-0 before:bg-border before:content-['']",
+        )}
         data-thread-header-pane-actions=""
       >
         <PaneMaximizeButton />
@@ -444,6 +447,7 @@ export function ThreadDetailHeader({
       isWindowDragRegion={isTopRow}
       ownsWindowTopLeft={ownsWindowTopLeft}
       className={beginPaneDrag ? "z-[21]" : undefined}
+      dense
     />
   );
 }
@@ -534,21 +538,19 @@ export function formatThreadCreatedAt(createdAt: number, now: number): string {
     : CREATED_OLDER_FORMAT.format(createdAt);
 }
 
-interface ThreadHeaderMetaProps {
+interface ThreadHeaderContextProps {
   checkout: WorkspaceCheckoutDisplay | undefined;
   environmentLabel: string | undefined;
-  inline?: boolean;
   threadId: string;
   usesDesktopChrome: boolean;
 }
 
-function ThreadHeaderMeta({
+function ThreadHeaderContext({
   checkout,
   environmentLabel,
-  inline = false,
   threadId,
   usesDesktopChrome,
-}: ThreadHeaderMetaProps) {
+}: ThreadHeaderContextProps) {
   const { data: thread } = useThread(threadId);
   const { data: environment } = useEnvironment(thread?.environmentId);
   const { data: hosts } = useHosts();
@@ -564,128 +566,84 @@ function ThreadHeaderMeta({
     ? hosts?.find((host) => host.id === environment.hostId)?.name
     : undefined;
 
-  const segments = [
-    {
-      key: "checkout",
-      content: checkout ? (
-        <ThreadHeaderCheckout
-          checkout={checkout}
-          usesDesktopChrome={usesDesktopChrome}
-        />
-      ) : null,
-    },
-    { key: "provider", content: providerName },
-    { key: "environment", content: environmentLabel ?? hostName },
-    {
-      key: "created",
-      content: `Created ${formatThreadCreatedAt(thread.createdAt, Date.now())}`,
-    },
-  ].filter((segment) => Boolean(segment.content));
+  const environmentName = environmentLabel ?? hostName;
+  const created = formatThreadCreatedAt(thread.createdAt, Date.now());
+
+  const summary = checkout
+    ? ({ icon: "GitBranch", text: checkout.label } as const)
+    : environmentName
+      ? ({ icon: "Laptop", text: environmentName } as const)
+      : ({ icon: "Clock", text: created } as const);
+
+  const rows = [
+    { key: "checkout", label: checkout?.rowLabel, value: checkout?.label },
+    { key: "provider", label: "Agent", value: providerName },
+    { key: "environment", label: "Environment", value: environmentName },
+    { key: "created", label: "Created", value: created },
+  ].filter((row) => Boolean(row.value));
+
+  const copyValue = checkout?.copyValue ?? null;
 
   return (
-    <p
-      data-testid="thread-header-meta"
-      className={cn(
-        inline ? "min-w-0 flex-1" : "mt-0.5",
-        "truncate text-caption text-subtle-foreground",
-      )}
-    >
-      {segments.map((segment, index) => (
-        <Fragment key={segment.key}>
-          {index === 0 ? null : " · "}
-          {segment.content}
-        </Fragment>
-      ))}
-    </p>
-  );
-}
-
-const THREAD_HEADER_CHECKOUT_CLASS =
-  "inline-flex h-[1lh] max-w-full items-center gap-1 align-top";
-
-function ThreadHeaderCheckout({
-  checkout,
-  usesDesktopChrome,
-}: {
-  checkout: WorkspaceCheckoutDisplay;
-  usesDesktopChrome: boolean;
-}) {
-  const content = (
-    <>
-      <Icon name="GitBranch" className="size-[1.1em] shrink-0" aria-hidden />
-      <span className="truncate">{checkout.label}</span>
-    </>
-  );
-
-  const copyValue = checkout.copyValue;
-
-  if (copyValue === null) {
-    return (
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <span className={THREAD_HEADER_CHECKOUT_CLASS} title={checkout.title}>
-            {content}
-          </span>
-        </ContextMenuTrigger>
-        <ContextMenuContent size="compact" aria-label="Checkout options">
-          <ContextMenuItem
-            onSelect={() => {
-              void copyToClipboardWithToast(checkout.label, {
-                successMessage: "Copied checkout",
-              });
-            }}
-          >
-            <Icon name="Copy" aria-hidden="true" />
-            {`Copy ${checkout.rowLabel.toLowerCase()}`}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-    );
-  }
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <span className="inline-flex">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  THREAD_HEADER_CHECKOUT_CLASS,
-                  "cursor-pointer rounded-xs transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                )}
-                onClick={() => {
-                  void copyToClipboardWithToast(copyValue, {
-                    successMessage:
-                      checkout.copySuccessMessage ?? "Value copied",
-                    errorMessage:
-                      checkout.copyErrorMessage ?? "Failed to copy value",
-                  });
-                }}
-              >
-                {content}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{checkout.title}</TooltipContent>
-          </Tooltip>
-        </span>
-      </ContextMenuTrigger>
-      <ContextMenuContent size="compact" aria-label="Checkout options">
-        <ContextMenuItem
-          onSelect={() => {
-            void copyToClipboardWithToast(copyValue, {
-              successMessage: checkout.copySuccessMessage ?? "Value copied",
-              errorMessage: checkout.copyErrorMessage ?? "Failed to copy value",
-            });
-          }}
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid="thread-header-context"
+          aria-label={`${summary.text}, chat details`}
+          className={cn(
+            "inline-flex h-6 max-w-48 min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-state-hover aria-expanded:text-foreground",
+            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+          )}
         >
-          <Icon name="Copy" aria-hidden="true" />
-          {`Copy ${checkout.rowLabel.toLowerCase()}`}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          <Icon
+            name={summary.icon}
+            className="size-3.5 shrink-0"
+            aria-hidden="true"
+          />
+          <span className="hidden truncate @[560px]/page-header:inline">
+            {summary.text}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        mobileTitle="Chat details"
+        className="w-64 p-1.5"
+      >
+        <dl
+          data-testid="thread-header-meta"
+          className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 text-xs"
+        >
+          {rows.map((row) => (
+            <Fragment key={row.key}>
+              <dt className="px-1.5 py-1 text-muted-foreground">{row.label}</dt>
+              <dd className="flex min-w-0 items-center justify-end gap-1 px-1.5 py-1 font-medium text-foreground">
+                <span className="truncate">{row.value}</span>
+                {row.key === "checkout" && checkout && copyValue !== null ? (
+                  <button
+                    type="button"
+                    aria-label={checkout.copyLabel ?? "Copy"}
+                    className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      void copyToClipboardWithToast(copyValue, {
+                        successMessage:
+                          checkout.copySuccessMessage ?? "Value copied",
+                        errorMessage:
+                          checkout.copyErrorMessage ?? "Failed to copy value",
+                      });
+                    }}
+                  >
+                    <Icon name="Copy" className="size-3" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
   );
 }
 

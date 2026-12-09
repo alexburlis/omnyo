@@ -177,7 +177,7 @@ afterEach(() => {
 });
 
 describe("ThreadDetailHeader", () => {
-  describe("meta line", () => {
+  describe("context chip", () => {
     const branchCheckout: WorkspaceCheckoutDisplay = {
       copyErrorMessage: "Failed to copy branch name",
       copyLabel: "Copy branch name",
@@ -240,39 +240,57 @@ describe("ThreadDetailHeader", () => {
       );
     }
 
-    it("lists branch, provider, machine and creation time while the glyph names the project", () => {
+    function openDetails() {
+      fireEvent.click(screen.getByTestId("thread-header-context"));
+
+      const meta = screen.getByTestId("thread-header-meta");
+
+      return [...meta.querySelectorAll("dt")].map((term) => [
+        term.textContent,
+        term.nextElementSibling?.textContent,
+      ]);
+    }
+
+    it("shows only the branch in the bar and lists agent, environment and creation time in its popover", () => {
       seedThread();
       renderHeader({ checkout: branchCheckout, environmentLabel: "Worktree" });
 
-      const parts = screen
-        .getByTestId("thread-header-meta")
-        .textContent?.split(" · ");
+      const chip = screen.getByTestId("thread-header-context");
+      expect(chip.textContent).toBe("omnyo/footer-move");
+      expect(chip.querySelector('[data-icon="GitBranch"]')).not.toBeNull();
+      expect(screen.queryByTestId("thread-header-meta")).toBeNull();
 
-      expect(parts?.slice(0, 3)).toEqual([
-        "omnyo/footer-move",
-        "Codex",
-        "Worktree",
+      const rows = openDetails();
+
+      expect(rows.slice(0, 3)).toEqual([
+        ["Branch", "omnyo/footer-move"],
+        ["Agent", "Codex"],
+        ["Environment", "Worktree"],
       ]);
-      expect(parts?.at(-1)).toMatch(/^Created /);
-      expect(parts).toHaveLength(4);
+      expect(rows.at(-1)?.[0]).toBe("Created");
+      expect(rows).toHaveLength(4);
     });
 
-    it("names the machine when no environment label is known", () => {
+    it("names the machine in the bar when there is no checkout", () => {
       seedThread();
       renderHeader({});
 
-      expect(screen.getByTestId("thread-header-meta").textContent).toMatch(
-        /^Codex · Mac Studio · Created /,
-      );
+      const chip = screen.getByTestId("thread-header-context");
+      expect(chip.textContent).toBe("Mac Studio");
+      expect(chip.querySelector('[data-icon="Laptop"]')).not.toBeNull();
+      expect(openDetails().map(([label]) => label)).toEqual([
+        "Agent",
+        "Environment",
+        "Created",
+      ]);
     });
 
-    it("copies the branch name from the meta line", () => {
+    it("copies the branch name from the popover", () => {
       seedThread();
       renderHeader({ checkout: branchCheckout, environmentLabel: "Worktree" });
+      openDetails();
 
-      const branch = screen.getByRole("button", { name: "omnyo/footer-move" });
-      expect(branch.querySelector('[data-icon="GitBranch"]')).not.toBeNull();
-      fireEvent.click(branch);
+      fireEvent.click(screen.getByRole("button", { name: "Copy branch name" }));
 
       expect(mocks.copyToClipboardWithToast).toHaveBeenCalledExactlyOnceWith(
         "omnyo/footer-move",
@@ -283,7 +301,7 @@ describe("ThreadDetailHeader", () => {
       );
     });
 
-    it("shows a checkout it cannot copy as plain text", () => {
+    it("offers no copy action for a checkout it cannot copy", () => {
       seedThread();
       renderHeader({
         checkout: {
@@ -298,15 +316,10 @@ describe("ThreadDetailHeader", () => {
         environmentLabel: "Worktree",
       });
 
-      expect(screen.getByTestId("thread-header-meta").textContent).toContain(
-        "detached HEAD · Codex · Worktree",
-      );
+      expect(openDetails()[0]).toEqual(["Checkout", "detached HEAD"]);
       expect(
-        screen.queryByRole("button", { name: "detached HEAD" }),
+        within(screen.getByTestId("thread-header-meta")).queryByRole("button"),
       ).toBeNull();
-      expect(screen.getByTitle("Detached HEAD").textContent).toBe(
-        "detached HEAD",
-      );
     });
   });
 
@@ -1233,7 +1246,7 @@ it("names a split chat's own project rather than the sidebar's open project", ()
   expect(screen.getByRole("img", { name: "Scoped project" })).toBeDefined();
 });
 
-it("hides the thread visibility chip in solo workspaces and shows it in team workspaces", () => {
+it("shows the thread visibility chip only for a shared chat in a team workspace", () => {
   queryHarness.queryClient.setQueryData(teamMeQueryKey(), {
     userId: "usr_solo",
     role: "owner",
@@ -1296,12 +1309,10 @@ it("hides the thread visibility chip in solo workspaces and shows it in team wor
 
   const chip = document.querySelector("[data-thread-visibility-chip]");
   expect(chip).not.toBeNull();
-  expect(chip?.getAttribute("data-thread-visibility-state")).toBe("shared");
   expect(chip?.textContent?.trim()).toBe("");
 });
 
-it("moves team share control into actionsMenu on compact viewports", () => {
-  viewportState.isCompactViewport = true;
+it("offers Share through the actions menu at every width while a team chat is private", () => {
   queryHarness.queryClient.setQueryData(teamMeQueryKey(), {
     userId: "usr_owner",
     role: "owner",
@@ -1313,28 +1324,33 @@ it("moves team share control into actionsMenu on compact viewports", () => {
     avatarUrl: null,
   });
 
-  const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
-    current: null,
-  };
+  for (const isCompactViewport of [true, false]) {
+    viewportState.isCompactViewport = isCompactViewport;
 
-  render(
-    <PaneContext.Provider value={PANE_CONTEXT}>
-      <ThreadDetailHeader
-        actionsMenu={(args) => {
-          menuArgs.current = args;
+    const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
+      current: null,
+    };
 
-          return <button type="button" aria-label="Thread actions" />;
-        }}
-        isSecondaryPanelOpen={false}
-        onToggleSecondaryPanel={vi.fn()}
-        threadId={THREAD_ID}
-        threadTitle="Compact team chat"
-      />
-    </PaneContext.Provider>,
-  );
+    const view = render(
+      <PaneContext.Provider value={PANE_CONTEXT}>
+        <ThreadDetailHeader
+          actionsMenu={(args) => {
+            menuArgs.current = args;
 
-  expect(document.querySelector("[data-thread-visibility-chip]")).toBeNull();
-  expect(typeof menuArgs.current?.requestShare).toBe("function");
+            return <button type="button" aria-label="Thread actions" />;
+          }}
+          isSecondaryPanelOpen={false}
+          onToggleSecondaryPanel={vi.fn()}
+          threadId={THREAD_ID}
+          threadTitle="Private team chat"
+        />
+      </PaneContext.Provider>,
+    );
+
+    expect(document.querySelector("[data-thread-visibility-chip]")).toBeNull();
+    expect(typeof menuArgs.current?.requestShare).toBe("function");
+    view.unmount();
+  }
 });
 
 it("renders the fixed Archive chat button left of the panel toggle and archives or unarchives directly", async () => {

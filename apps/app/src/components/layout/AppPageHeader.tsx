@@ -4,6 +4,7 @@ import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
 import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import {
+  useIsSidebarFramed,
   useIsSidebarShowing,
   useSidebarKeepsCollapsedRail,
 } from "@/components/ui/sidebar.js";
@@ -41,10 +42,13 @@ export const HEADER_SEAM_CLASS = "border-b border-border-seam-vertical/60";
 
 export const APP_PAGE_HEADER_SURFACE_CLASS = "bg-surface-scrim";
 
+const DENSE_ROW_HEIGHT_CLASS = "[--omnyo-app-chrome-row-height:2.5rem]";
+
 interface AppPageHeaderProps {
   center?: ReactNode;
   actions?: ReactNode;
   className?: string;
+  dense?: boolean;
   headerRef?: Ref<HTMLElement>;
   isWindowDragRegion?: boolean;
   ownsWindowTopLeft?: boolean;
@@ -54,11 +58,13 @@ export function AppPageHeader({
   center,
   actions,
   className,
+  dense = false,
   headerRef,
   isWindowDragRegion = true,
   ownsWindowTopLeft = true,
 }: AppPageHeaderProps) {
   const isSidebarShowing = useIsSidebarShowing();
+  const sharesWindowTitleRow = !useIsSidebarFramed();
   const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
   const localHeaderRef = useRef<HTMLElement>(null);
@@ -118,6 +124,10 @@ export function AppPageHeader({
       }
       className={cn(
         CHROME_ROW_HEIGHT_CLASS,
+        dense &&
+          !sharesWindowTitleRow &&
+          !isCompactViewport &&
+          DENSE_ROW_HEIGHT_CLASS,
         isCompactViewport && !scrollUnder && HEADER_SEAM_CLASS,
         !isCompactViewport && "bg-background",
         isCompactViewport && !scrollUnder && APP_PAGE_HEADER_SURFACE_CLASS,
@@ -151,7 +161,9 @@ export function AppPageHeader({
           CHROME_ROW_CLASS,
           "relative z-10 gap-1 md:gap-2",
           isCompactViewport && "pointer-events-none",
-          usesDesktopChrome && MACOS_CHROME_CONTROL_AXIS_CLASS,
+          usesDesktopChrome &&
+            sharesWindowTitleRow &&
+            MACOS_CHROME_CONTROL_AXIS_CLASS,
           windowTopLeftReserveClassName,
           isCompactViewport &&
             ownsWindowTopLeft &&
