@@ -16,7 +16,7 @@ import type {
 import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
-import { PROMPT_STACK_TRACK_CLASS } from "@/components/promptbox/banner/PromptStackCard";
+import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 import {
   NewChatDock,
   NewChatStageDock,
@@ -384,7 +384,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       className={cn("w-full", staged && STAGE_INPUT_CLASS)}
     >
       <div
-        className={`mb-2 hidden gap-2 has-[>:not(:empty)]:grid ${PROMPT_STACK_TRACK_CLASS}`}
+        className={`mb-2 hidden has-[>:not(:empty)]:grid ${COMPOSER_BANNER_GRID_CLASS}`}
       >
         <ComposerBannersSlot ownerPlacement="before">
           {modeConfig.banner}

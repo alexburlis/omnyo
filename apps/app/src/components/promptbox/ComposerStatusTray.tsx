@@ -15,7 +15,7 @@ import {
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
-import { PROMPT_STACK_TRACK_CLASS } from "./banner/PromptStackCard";
+import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 
 export function ComposerStatusTray({
   id,
@@ -121,8 +121,8 @@ export function ComposerStatusTray({
       <div
         ref={contentRef}
         className={cn(
-          "grid min-w-0 gap-2",
-          PROMPT_STACK_TRACK_CLASS,
+          "grid",
+          COMPOSER_BANNER_GRID_CLASS,
           shown &&
             "max-h-[min(24rem,calc(var(--omnyo-shell-height,100dvh)*0.45))] overflow-x-hidden overflow-y-auto overscroll-contain",
         )}
