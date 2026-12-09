@@ -14,6 +14,8 @@ interface MobilePendingInteractionOwner {
   register: (id: string, expandedByDefault: boolean) => () => void;
   open: (id: string) => void;
   minimize: (id: string) => void;
+  onDismiss?: () => void;
+  hideTrigger: boolean;
 }
 
 const MobilePendingInteractionContext =
@@ -21,8 +23,12 @@ const MobilePendingInteractionContext =
 
 export function MobilePendingInteractionProvider({
   children,
+  onDismiss,
+  hideTrigger = false,
 }: {
   children: ReactNode;
+  onDismiss?: () => void;
+  hideTrigger?: boolean;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -42,8 +48,8 @@ export function MobilePendingInteractionProvider({
   const open = useCallback((id: string) => setActiveId(id), []);
 
   const owner = useMemo(
-    () => ({ activeId, register, open, minimize }),
-    [activeId, register, open, minimize],
+    () => ({ activeId, register, open, minimize, onDismiss, hideTrigger }),
+    [activeId, register, open, minimize, onDismiss, hideTrigger],
   );
 
   return (
@@ -72,6 +78,7 @@ export function useMobilePendingInteraction({
   const register = owner?.register;
   const open = owner?.open;
   const minimize = owner?.minimize;
+  const onDismiss = owner?.onDismiss;
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -85,11 +92,18 @@ export function useMobilePendingInteraction({
     (next: boolean) => {
       if (open && minimize) {
         if (next) open(id);
-        else minimize(id);
+        else {
+          minimize(id);
+          onDismiss?.();
+        }
       } else setLocalOpen(next);
     },
-    [id, minimize, open],
+    [id, minimize, open, onDismiss],
   );
 
-  return { isOpen: owner ? owner.activeId === id : localOpen, setOpen };
+  return {
+    isOpen: owner ? owner.activeId === id : localOpen,
+    setOpen,
+    hideTrigger: owner?.hideTrigger ?? false,
+  };
 }

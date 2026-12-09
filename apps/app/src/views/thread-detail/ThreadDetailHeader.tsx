@@ -1,3 +1,4 @@
+import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
@@ -383,6 +384,9 @@ export function ThreadDetailHeader({
   const actions = (
     <>
       {workflowActions}
+      {isCompactViewport ? (
+        <MobileNeedsYouHeaderButton threadId={threadId} />
+      ) : null}
       {isCompactViewport ? menu : null}
       <SharePopover
         threadId={threadId}

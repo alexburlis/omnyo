@@ -260,6 +260,7 @@ export function PendingInteractionShell({
     return (
       <>
         <section
+          hidden={mobile.hideTrigger}
           ref={rootRef}
           aria-label={label}
           data-testid={testId}

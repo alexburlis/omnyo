@@ -475,6 +475,7 @@ export function useThreadInboxReasonData(
 }
 
 function NeedsYouLip({
+  expandedByDefault = false,
   needsYou,
   layout,
   role,
@@ -485,6 +486,7 @@ function NeedsYouLip({
   onFocusComposer,
   onDismiss,
 }: {
+  expandedByDefault?: boolean;
   needsYou: ThreadInboxNeedsYou;
   layout: "attached" | "standalone";
   role?: "status";
@@ -495,7 +497,10 @@ function NeedsYouLip({
   onFocusComposer?: () => void;
   onDismiss: () => void;
 }) {
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(
+    expandedByDefault ? `${needsYou.latch}:${needsYou.text}` : null,
+  );
+
   const expandKey = `${needsYou.latch}:${needsYou.text}`;
   const expanded = expandedKey === expandKey;
   const { action } = needsYou;
@@ -608,6 +613,7 @@ function NeedsYouLip({
 }
 
 export interface ThreadInboxReasonProps {
+  expandNeedsYou?: boolean;
   threadId: string;
   parentThreadId: string | null;
   section?: "all" | "needs-you" | "waiting";
@@ -620,6 +626,7 @@ export interface ThreadInboxReasonProps {
 }
 
 export function ThreadInboxReason({
+  expandNeedsYou = false,
   threadId,
   parentThreadId,
   section = "all",
@@ -722,6 +729,7 @@ export function ThreadInboxReason({
 
     return (
       <NeedsYouLip
+        expandedByDefault={expandNeedsYou}
         needsYou={needsYou}
         layout={layout}
         role="status"
@@ -793,6 +801,7 @@ export function ThreadInboxReason({
     <div className="space-y-1.5" role="status">
       {showLip && needsYou !== null ? (
         <NeedsYouLip
+          expandedByDefault={expandNeedsYou}
           needsYou={needsYou}
           layout={layout}
           sending={sending}

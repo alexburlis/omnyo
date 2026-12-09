@@ -53,6 +53,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 
 interface ThreadPendingInteractionBannersProps {
+  expandFirstOnMobile?: boolean;
   interactions: readonly PendingInteraction[];
   sourceThread?: PendingInteractionSourceThread;
   threadId: string;
@@ -141,6 +142,7 @@ export function ThreadPendingInteractionBanners({
   providerName,
   onStop,
   stopPending = false,
+  expandFirstOnMobile = false,
 }: ThreadPendingInteractionBannersProps) {
   const isCompactViewport = useIsCompactViewport();
 
@@ -191,7 +193,8 @@ export function ThreadPendingInteractionBanners({
         ) : undefined
       }
       collapsedByDefault={
-        index > 0 || (isCompactViewport && !blocksTurn(interaction))
+        index > 0 ||
+        (isCompactViewport && !blocksTurn(interaction) && !expandFirstOnMobile)
       }
     />
   ));
