@@ -62,6 +62,7 @@ export type {
 } from "./internal/mcp-elicitation.js";
 
 import type {
+  PluginRequestError,
   PluginRpcCallArgs,
   PluginRpcContract,
   PluginRpcResult,
@@ -3186,9 +3187,10 @@ export interface PluginRpcClient<
   /**
    * Invoke one of the plugin's `api.rpc` methods (POST
    * /api/v1/plugins/&lt;id&gt;/rpc/&lt;method&gt;). Resolves with the method's
-   * inferred output; rejects with an `Error` carrying the server's message,
+   * inferred output. A PluginRequestError carries a unique errorId, the reason,
    * stable `code`, and validation `issues` when present. Pass `{ pageLoad: true }`
-   * for a repeatable page request to abort it after 15 seconds, including the response body.
+   * for a repeatable section read to abort it after five seconds, including the response body.
+   * Render available sections while the request is pending.
    */
   call<Method extends Extract<keyof Contract, string>>(
     method: Method,
@@ -4767,6 +4769,11 @@ export interface PluginSdkApp {
    * docs/api_to_audit.md.
    */
   experimental_usePluginId(): string;
+  /** Identify a local plugin failure for display and eligible crash reporting. Use a static operation name. */
+  experimental_useErrorReporter(): (
+    operation: string,
+    cause: unknown,
+  ) => PluginRequestError;
   /**
    * The answer shortcuts Omnyo binds while a pending interaction is open. Inside
    * a `pendingInteraction` component the form shows each option's shortcut and

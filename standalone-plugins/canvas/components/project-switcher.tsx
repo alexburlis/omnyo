@@ -2,70 +2,27 @@ import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewer } from "./access-data";
 import { ProjectBoardRow } from "./project-board-row";
 import { projectPath } from "./project-route";
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import {
-  experimental_Icon as Icon,
-  experimental_useSidebarThreads,
-  useRpc,
-} from "@omnyo/plugin-sdk/app";
-import type { CanvasRpcContract } from "../contract";
-import { readProjectSummary } from "./project-data";
-import { ModelCache } from "./model-cache";
+import { useCallback, useMemo } from "react";
+import { experimental_Icon as Icon, experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
+import { useProjectSidebarData } from "./project-data";
 
 export type OtherCanvas = { projectId: string; name: string; unread: boolean };
-
-type CanvasRow = { projectId: string; unread: boolean };
-
-const canvases = new ModelCache<readonly CanvasRow[]>("Other canvases could not load.");
 
 export function useOtherCanvases(projectId: string, search: string, enabled = true) {
   const viewer = useCanvasViewer();
   const active = enabled && viewer?.userId === LOCAL_OWNER;
-  const rpc = useRpc<CanvasRpcContract>();
   const { projects } = experimental_useSidebarThreads();
 
-  const key = (active ? projects : [])
-    .map((project) => project.id)
-    .filter((id) => id !== projectId)
-    .sort()
-    .join(",");
-
-  const entry = useSyncExternalStore(
-    useCallback((listener: () => void) => canvases.subscribe(key, listener), [key]),
-    () => canvases.read(key),
+  const eligible = useMemo(
+    () => (active ? projects.filter((project) => project.id !== projectId) : []),
+    [active, projects, projectId],
   );
 
-  const read = useCallback(async () => {
-    if (!active) return [];
-    const ids = key === "" ? [] : key.split(",");
-    const rows: CanvasRow[] = [];
-    let cursor = 0;
-
-    await Promise.all(
-      Array.from({ length: Math.min(4, ids.length) }, async () => {
-        while (cursor < ids.length) {
-          const id = ids[cursor++];
-
-          if (id === undefined) return;
-
-          const [project, unseen] = await readProjectSummary(rpc, id);
-
-          if (project.sections.some((section) => section.archivedAt === null))
-            rows.push({ projectId: id, unread: unseen.sectionIds.length > 0 });
-        }
-      }),
-    );
-
-    return rows;
-  }, [rpc, key, active]);
-
-  useEffect(() => {
-    if (active) return canvases.load(key, read);
-  }, [key, read, active]);
+  const { entry, retryProject } = useProjectSidebarData(eligible);
 
   const retry = useCallback(() => {
-    if (active) canvases.load(key, read, true);
-  }, [key, read, active]);
+    for (const row of entry.value) if (row.error || row.unseenError) retryProject(row.projectId);
+  }, [entry.value, retryProject]);
 
   const list = useMemo(() => {
     if (!active) return [];
@@ -74,13 +31,23 @@ export function useOtherCanvases(projectId: string, search: string, enabled = tr
     return projects.flatMap((project): OtherCanvas[] => {
       const row = entry.value?.find((item) => item.projectId === project.id);
 
-      return row && project.name.toLowerCase().includes(query)
-        ? [{ projectId: project.id, name: project.name, unread: row.unread }]
+      return row?.project?.sections.some((section) => section.archivedAt === null) &&
+        project.name.toLowerCase().includes(query)
+        ? [{ projectId: project.id, name: project.name, unread: row.unseen.length > 0 }]
         : [];
     });
   }, [entry.value, projects, search, active]);
 
-  return { canvases: list, error: active ? entry.error : null, retry };
+  return {
+    canvases: list,
+    error: active
+      ? (entry.error ??
+        entry.value?.find((row) => row.error || row.unseenError)?.error ??
+        entry.value?.find((row) => row.unseenError)?.unseenError ??
+        null)
+      : null,
+    retry,
+  };
 }
 
 export function OtherCanvases({

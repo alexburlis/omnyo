@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResourceContextMenu } from "@/components/ui/resource-list";
 import type { teamChatRpcContract } from "../contract";
@@ -96,6 +97,8 @@ export const SearchModal = memo(function SearchModal({
   const [results, setResults] = useState<SearchResultItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const reqIdRef = useRef(0);
 
   const queryTokens = useMemo(
@@ -123,6 +126,7 @@ export const SearchModal = memo(function SearchModal({
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
+    setError(null);
 
     if (!trimmed) {
       setResults([]);
@@ -188,20 +192,31 @@ export const SearchModal = memo(function SearchModal({
 
     const timer = setTimeout(() => {
       void rpc
-        .call("search.messages", {
-          query: trimmed,
-          limit: 25,
-          ...(filterChannelId ? { channelId: filterChannelId } : {}),
-          includeArchived,
-          ...(hasFile ? { hasFile: true } : {}),
-          ...(onlyPinned ? { onlyPinned: true } : {}),
-        })
+        .call(
+          "search.messages",
+          {
+            query: trimmed,
+            limit: 25,
+            ...(filterChannelId ? { channelId: filterChannelId } : {}),
+            includeArchived,
+            ...(hasFile ? { hasFile: true } : {}),
+            ...(onlyPinned ? { onlyPinned: true } : {}),
+          },
+          { pageLoad: true },
+        )
         .then((res) => {
           if (!cancelled && reqIdRef.current === reqId) {
             const filtered = applyFilter(res.results);
             store.setCachedSearchResults(cacheKey, filtered);
             setResults(filtered);
             setSelectedIndex(0);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled && reqIdRef.current === reqId) {
+            setError(
+              err instanceof Error ? err.message : "Could not search messages",
+            );
           }
         })
         .finally(() => {
@@ -223,6 +238,7 @@ export const SearchModal = memo(function SearchModal({
     onlyPinned,
     open,
     query,
+    retry,
     rpc,
     store,
     threadsOnly,
@@ -348,6 +364,18 @@ export const SearchModal = memo(function SearchModal({
             </button>
           </div>
           <div className="max-h-80 space-y-1.5 overflow-y-auto">
+            {error ? (
+              <div role="alert" className="flex items-center gap-2 text-xs">
+                <span>{error}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setRetry((value) => value + 1)}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
             {query.trim().length === 0 ? (
               <p className="py-6 text-center text-xs text-muted-foreground">
                 Search messages, filenames, and threads across Team Chat.
@@ -356,7 +384,7 @@ export const SearchModal = memo(function SearchModal({
               <p className="py-4 text-center text-xs text-muted-foreground">
                 Searching…
               </p>
-            ) : results.length === 0 ? (
+            ) : results.length === 0 && !error ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 No matching messages found.
               </p>

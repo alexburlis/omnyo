@@ -1,6 +1,10 @@
 import type { TeamChatRole } from "../contract-shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_Icon as Icon,
+  experimental_useErrorReporter,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
@@ -13,7 +17,11 @@ import {
   type SlackImportJob,
   type SlackImportProgress,
 } from "../contract-shared";
-import { getChatStore, subscribeChatRealtimeEvent, useTeamChatBootstrap } from "./state";
+import {
+  getChatStore,
+  subscribeChatRealtimeEvent,
+  useTeamChatBootstrap,
+} from "./state";
 import { formatBytes } from "./types";
 
 interface TeamMemberRosterItem {
@@ -46,6 +54,7 @@ export function SlackImportView({
   hideTitle?: boolean;
 }) {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const reportError = experimental_useErrorReporter();
   const store = getChatStore(rpc);
   const initialCached = store.getSlackImportState();
   const bootstrapState = useTeamChatBootstrap();
@@ -103,6 +112,8 @@ export function SlackImportView({
 
   const [loading, setLoading] = useState(() => initialCached === null);
   const [error, setError] = useState<string | null>(null);
+  const [stateError, setStateError] = useState<string | null>(null);
+  const [rosterError, setRosterError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [subdomain, setSubdomain] = useState("");
@@ -153,14 +164,18 @@ export function SlackImportView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshState = useCallback(async () => {
-    if (!isOwner) {
-      setLoading(false);
+    if (!isOwner) return;
 
-      return;
-    }
+    setStateError(null);
+    setLoading(store.getSlackImportState() === null);
 
     try {
-      const state = await rpc.call("slackImport.getState", {});
+      const state = await rpc.call(
+        "slackImport.getState",
+        {},
+        { pageLoad: true },
+      );
+
       store.setSlackImportState({
         job: state.job,
         identities: state.identities,
@@ -200,7 +215,7 @@ export function SlackImportView({
         setTotalBudgetGb(capGb.toFixed(1).replace(/\.0$/u, ""));
       }
     } catch (err) {
-      setError(
+      setStateError(
         err instanceof Error
           ? err.message
           : "Failed to load Slack import state",
@@ -215,7 +230,14 @@ export function SlackImportView({
       ? "/api/v1/team/members?requireSync=1"
       : "/api/v1/team/members";
 
-    const res = await fetch(endpoint);
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const readRoster = async () => {
+        const res = await fetch(
+          endpoint,
+          requireSync ? undefined : { signal: controller.signal },
+        );
 
     if (!res.ok) {
       const payload = (await res.json().catch(() => null)) as {
@@ -235,17 +257,54 @@ export function SlackImportView({
       invites?: TeamInviteRosterItem[];
     };
 
+        return data;
+      };
+
+      try {
+        const data = requireSync
+          ? await readRoster()
+          : await Promise.race([
+              readRoster(),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  reject(
+                    new Error("Loading teammates took longer than 5 seconds."),
+                  );
+                  controller.abort();
+                }, 5_000);
+              }),
+            ]);
+
     setTeamMembers(data.members ?? []);
     setTeamInvites(data.invites ?? []);
-  }, []);
+      } catch (cause) {
+        throw reportError("Load Team roster", cause);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    },
+    [reportError],
+  );
+
+  const refreshRoster = useCallback(async () => {
+    setRosterError(null);
+
+    try {
+      await loadTeamRoster(false);
+    } catch (err) {
+      setRosterError(
+        err instanceof Error ? err.message : "Could not load teammates",
+      );
+    }
+  }, [loadTeamRoster]);
 
   useEffect(() => {
     void refreshState();
 
     if (isOwner) {
-      void loadTeamRoster(false).catch(() => undefined);
+      void refreshRoster();
     }
-  }, [isOwner, loadTeamRoster, refreshState]);
+  }, [isOwner, refreshRoster, refreshState]);
 
   useEffect(
     () =>
@@ -618,7 +677,9 @@ export function SlackImportView({
       }
 
       if (createdRecords.length > 0) {
-        await rpc.call("slackImport.recordInvites", { invites: createdRecords });
+        await rpc.call("slackImport.recordInvites", {
+          invites: createdRecords,
+        });
         setJoinUrlsByInviteId(nextUrls);
         await Promise.all([refreshState(), loadTeamRoster(false)]);
       }
@@ -792,6 +853,27 @@ export function SlackImportView({
     });
   };
 
+  if (!bootstrap) {
+    return bootstrapState.error != null ? (
+      <div role="alert" className="flex items-center gap-2 p-6 text-sm">
+        <span>
+          {bootstrapState.error instanceof Error
+            ? bootstrapState.error.message
+            : "Could not load workspace"}
+        </span>
+        <Button size="sm" variant="outline" onClick={bootstrapState.invalidate}>
+          Retry
+        </Button>
+      </div>
+    ) : (
+      <div
+        role="status"
+        aria-label="Loading workspace"
+        className="m-6 h-24 animate-pulse rounded-xl bg-surface-recessed"
+      />
+    );
+  }
+
   if (!isOwner) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
@@ -804,14 +886,6 @@ export function SlackImportView({
             team invite links.
           </p>
         </div>
-      </div>
-    );
-  }
-
-  if (loading) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-        Loading Slack importer…
       </div>
     );
   }
@@ -926,6 +1000,40 @@ export function SlackImportView({
           </div>
         ) : null}
 
+        {stateError ? (
+          <Notice
+            role="alert"
+            tone="error"
+            actions={
+              <Button
+                size="xs"
+                variant="soft"
+                onClick={() => void refreshState()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {stateError}
+          </Notice>
+        ) : null}
+        {rosterError ? (
+          <Notice
+            role="alert"
+            tone="error"
+            actions={
+              <Button
+                size="xs"
+                variant="soft"
+                onClick={() => void refreshRoster()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {rosterError}
+          </Notice>
+        ) : null}
         {error ? (
           <Notice
             role="alert"
@@ -947,7 +1055,14 @@ export function SlackImportView({
 
         {notice ? <Notice tone="success">{notice}</Notice> : null}
 
-        {activeTab === "export" ? (
+        {activeTab === "import" && loading ? (
+          <div
+            role="status"
+            aria-label="Loading Slack importer"
+            className="h-40 animate-pulse rounded-xl bg-surface-recessed"
+          />
+        ) : activeTab === "import" && stateError && !job ? null : activeTab ===
+          "export" ? (
           <div className="space-y-4 rounded-xl border border-border bg-card p-5">
             <div className="space-y-2">
               <h3 className="text-base font-semibold text-foreground">
@@ -1080,8 +1195,9 @@ export function SlackImportView({
                   .
                 </li>
                 <li>
-                  Download the finished <span className="font-mono">.zip</span>{" "}
-                  archive and drop it below.
+                      Download the finished{" "}
+                      <span className="font-mono">.zip</span> archive and drop
+                      it below.
                 </li>
               </ol>
             </div>
@@ -1326,7 +1442,9 @@ export function SlackImportView({
                     <select
                       value={perFileCapBytes}
                       onChange={(e) =>
-                        setPerFileCapBytes(Number.parseInt(e.target.value, 10))
+                            setPerFileCapBytes(
+                              Number.parseInt(e.target.value, 10),
+                            )
                       }
                       className="h-9 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
                     >
@@ -1340,9 +1458,10 @@ export function SlackImportView({
                   <label className="space-y-1">
                     <span className="font-medium text-muted-foreground">
                       Total workspace attachment budget (GB, max{" "}
-                      {(maxAllowedBudgetBytes / (1024 * 1024 * 1024)).toFixed(
-                        1,
-                      )}{" "}
+                          {(
+                            maxAllowedBudgetBytes /
+                            (1024 * 1024 * 1024)
+                          ).toFixed(1)}{" "}
                       GB)
                     </span>
                     <Input

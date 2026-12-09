@@ -1,3 +1,4 @@
+import { CanvasLoadStatus } from "./load-status";
 import { CanvasCacheBoundary } from "./canvas-cache";
 import { LOCAL_OWNER } from "../access-contract";
 import { CanvasSidebarView, useCanvasGroups } from "./canvas-sidebar";
@@ -81,7 +82,7 @@ function OwnerCanvasOverview() {
     experimental_lifecycles: ["active", "shelved"],
   });
 
-  const { entry, refresh } = useProjectSidebarData(projects);
+  const { entry, refresh, retryProject } = useProjectSidebarData(projects);
 
   const sectionKey = JSON.stringify(
     entry.value
@@ -291,6 +292,15 @@ function OwnerCanvasOverview() {
                     </button>
                   </section>
                 </ResourceContextMenu>
+                {!board || boards.get(section.id)?.error ? (
+                  <div style={rectStyle({ ...rect, height: 120 })} className="absolute">
+                    <CanvasLoadStatus
+                      label={section.title}
+                      error={boards.get(section.id)?.error}
+                      onRetry={() => void load(section.id)}
+                    />
+                  </div>
+                ) : null}
                 {showContent && board ? (
                   <div inert={overview}>
                     <ProjectSectionLayer
@@ -392,19 +402,17 @@ function OwnerCanvasOverview() {
     });
   }
 
-  const failedSections = sectionIds.filter((id) => boards.get(id)?.kind === "error");
-  const projectError = entry.error ?? entry.value?.find((row) => row.error !== null)?.error;
+  const projectError = entry.error;
 
-  const error =
-    status === "error"
-      ? "Projects could not load."
-      : (projectError ??
-        (failedSections.length > 0 ? "Some canvas sections could not load." : null));
+  const error = status === "error" ? "Projects could not load." : projectError;
 
   const loading =
-    status !== "ready" || entry.value === null || sectionIds.some((id) => !boards.has(id));
+    status !== "ready" ||
+    entry.value === null ||
+    entry.value.some((row) => row.pending) ||
+    sectionIds.some((id) => !boards.has(id));
 
-  const showScene = !loading && groups.length > 0;
+  const showScene = groups.length > 0;
 
   useEffect(() => {
     if (showScene && !hasOpened) setHasOpened(true);
@@ -428,6 +436,21 @@ function OwnerCanvasOverview() {
           />
         </div>
       ) : null}
+      <div className="cnv-project-toasts">
+        {entry.value
+          ?.filter((row) => row.pending || row.error || row.unseenError)
+          .map((row) => (
+            <div key={row.projectId} className="cnv-project-toast">
+              <CanvasLoadStatus
+                label={
+                  projects.find((project) => project.id === row.projectId)?.name ?? row.projectId
+                }
+                error={row.error ?? row.unseenError}
+                onRetry={() => retryProject(row.projectId)}
+              />
+            </div>
+          ))}
+      </div>
       {error ? (
         <div className="cnv-project-toasts">
           <div className="cnv-project-toast" data-tone="destructive" role="alert">
@@ -438,8 +461,6 @@ function OwnerCanvasOverview() {
                 className="cnv-project-toast-action"
                 onClick={() => {
                   if (projectError) refresh();
-
-                  for (const id of failedSections) void load(id);
                 }}
               >
                 Retry
@@ -447,7 +468,7 @@ function OwnerCanvasOverview() {
             )}
           </div>
         </div>
-      ) : loading ? (
+      ) : loading && !showScene ? (
         <div className="cnv-notice" role="status">
           Loading canvases…
         </div>

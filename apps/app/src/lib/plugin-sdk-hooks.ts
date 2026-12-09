@@ -8,6 +8,10 @@ import {
   usePageBackgroundRefresh,
   usePageRefreshActivity,
 } from "@/lib/page-refresh-activity";
+import {
+  identifyPluginError,
+  PLUGIN_READ_DEADLINE_MS,
+} from "./plugin-request-error";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
   useCallback,
@@ -213,11 +217,10 @@ export async function callPluginRpc(
   input?: unknown,
   options?: { readonly pageLoad: true },
 ): Promise<unknown> {
-  if (!options?.pageLoad)
-    return sendPluginRpc(fetchImpl, pluginId, method, input);
+  const controller = options?.pageLoad ? new AbortController() : undefined;
 
-  const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 15_000);
+  const deadline =
+    controller && setTimeout(() => controller.abort(), PLUGIN_READ_DEADLINE_MS);
 
   try {
     return await sendPluginRpc(
@@ -225,18 +228,32 @@ export async function callPluginRpc(
       pluginId,
       method,
       input,
-      controller.signal,
+      controller?.signal,
     );
   } catch (cause) {
-    if (!controller.signal.aborted) throw cause;
-    throw Object.assign(
-      new Error("The page took too long to load.", { cause }),
-      {
-        code: "timeout",
-        stage: "transport",
-        status: null,
-      },
-    );
+    if (controller?.signal.aborted) {
+      const status =
+        cause instanceof Error ? Reflect.get(cause, "status") : null;
+
+      const receivedHeaders = typeof status === "number";
+
+      const reason = receivedHeaders
+        ? "The response body did not finish within 5 seconds"
+        : "The server sent no response within 5 seconds";
+
+      throw identifyPluginError(
+        pluginId,
+        method,
+        Object.assign(new Error(reason, { cause }), {
+          code: "timeout",
+          status,
+          stage: receivedHeaders ? "response" : "transport",
+        }),
+        "transport",
+      );
+    }
+
+    throw identifyPluginError(pluginId, method, cause, "input");
   } finally {
     clearTimeout(deadline);
   }
@@ -272,10 +289,9 @@ async function sendPluginRpc(
   });
 
   const body = (await response.json().catch((cause) => {
-    const error = new Error(
-      `rpc "${method}" failed (HTTP ${response.status})`,
-      { cause },
-    );
+    const error = new Error("The server returned an unreadable response", {
+      cause,
+    });
 
     Reflect.set(error, "status", response.status);
     Reflect.set(error, "stage", response.ok ? "response" : "http");
@@ -300,7 +316,9 @@ async function sendPluginRpc(
         ? String(Reflect.get(structured, "message"))
         : typeof body?.error === "string"
           ? body.error
-          : `rpc "${method}" failed (HTTP ${response.status})`;
+          : response.ok
+            ? "The response did not contain a successful RPC result"
+            : "The server rejected the request";
 
     const error = new Error(message);
 

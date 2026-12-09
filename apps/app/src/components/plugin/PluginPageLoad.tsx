@@ -38,7 +38,6 @@ function PanelLoadingSkeleton({ inline }: { inline: boolean }) {
 export function PluginPageLoad({
   children,
   inline = false,
-  pluginId,
   pluginIds,
 }: {
   children: ReactNode;
@@ -48,9 +47,7 @@ export function PluginPageLoad({
 }) {
   const outerActivity = usePageRefreshActivity();
 
-  const cssPending =
-    (pluginId != null && isPluginCssLoading(pluginId)) ||
-    (pluginIds?.some((id) => isPluginCssLoading(id)) ?? false);
+  const cssPending = pluginIds?.some((id) => isPluginCssLoading(id)) ?? false;
 
   const surface = (
     <InitialLoadSurface

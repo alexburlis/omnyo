@@ -89,10 +89,13 @@ describe("callPluginRpc", () => {
 
         const timedOut = expect(read()).rejects.toMatchObject({
           code: "timeout",
-          message: "The page took too long to load.",
+          message: expect.stringContaining(
+            phase === "headers" ? "no response" : "response body",
+          ),
+          errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
         });
 
-        await vi.advanceTimersByTimeAsync(15_000);
+        await vi.advanceTimersByTimeAsync(5_000);
         await timedOut;
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         fetchImpl.mockResolvedValueOnce(
@@ -146,7 +149,7 @@ describe("callPluginRpc", () => {
     const promise = callPluginRpc(fetchImpl, "demo", "lookup", {});
     await expect(promise).rejects.toMatchObject({
       code: "invalid_input",
-      message: "rpc input validation failed",
+      message: expect.stringContaining("rpc input validation failed"),
       issues: [{ path: ["id"], message: "Required" }],
     });
   });
@@ -181,7 +184,7 @@ describe("callPluginRpc", () => {
       status: 503,
       stage: "http",
       code: "handler_error",
-      message: "Plugin not running",
+      message: expect.stringContaining("Plugin not running"),
     });
   });
 
@@ -225,7 +228,7 @@ describe("callPluginRpc", () => {
     }));
 
     await expect(callPluginRpc(fetchImpl, "demo", "boom")).rejects.toThrow(
-      'rpc "boom" failed (HTTP 503)',
+      "HTTP 503",
     );
   });
 });

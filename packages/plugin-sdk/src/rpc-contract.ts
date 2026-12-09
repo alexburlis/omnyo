@@ -16,6 +16,25 @@ export type PluginRpcErrorCode =
   | "non_json_result"
   | "unknown_method";
 
+/** Browser failure reference shared with the eligible crash report. */
+export interface PluginRequestError extends Error {
+  readonly errorId: string;
+  readonly pluginId: string;
+  readonly operation: string;
+  readonly stage:
+    | "input"
+    | "transport"
+    | "http"
+    | "response"
+    | "resource"
+    | "stylesheet"
+    | "render"
+    | "frontend";
+  readonly status: number | null;
+  readonly code?: string;
+  readonly issues?: PluginRpcValidationIssue[];
+}
+
 /** Structured RPC failure returned as `{ ok: false, error }`. */
 export interface PluginRpcError {
   code: PluginRpcErrorCode;

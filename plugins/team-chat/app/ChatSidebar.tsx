@@ -801,6 +801,33 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       data-testid="team-chat-sidebar"
       className="flex flex-col gap-3 px-2 py-1 text-sm"
     >
+      {bootstrapState.error != null ? (
+        <div role="alert" className="flex items-center gap-2 text-xs">
+          <span>
+            {bootstrapState.error instanceof Error
+              ? bootstrapState.error.message
+              : "Could not load conversations"}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={bootstrapState.invalidate}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      {!bootstrap && bootstrapState.error == null ? (
+        <div
+          role="status"
+          aria-label="Loading conversations"
+          className="space-y-2"
+        >
+          <div className="h-7 animate-pulse rounded-lg bg-surface-recessed" />
+          <div className="h-7 animate-pulse rounded-lg bg-surface-recessed" />
+          <div className="h-7 animate-pulse rounded-lg bg-surface-recessed" />
+        </div>
+      ) : null}
       {sidebarError ? (
         <div
           role="alert"

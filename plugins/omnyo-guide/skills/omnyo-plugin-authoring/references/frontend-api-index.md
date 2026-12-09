@@ -13,6 +13,7 @@ Read the installed SDK declarations for the exact current signatures.
   unknown project or while the catalog loads. Pass `projectId`, `className?`
   and `style?`; the host owns icon discovery and caching.
 
+- `experimental_useErrorReporter`
 - `definePluginApp`
 - `ThreadChat`
 - `experimental_ResponsiveDrawerShell` — the host responsive drawer; pass

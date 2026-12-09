@@ -12,7 +12,6 @@ import {
   type ExperimentalViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -214,6 +213,7 @@ export interface WorkPageProps {
   /** The history entry's saved position; the app passes the host slot, stories leave it out. */
   viewState?: WorkViewState;
   initialSearch?: string;
+  sectionNotices?: ReactNode;
   /** Stories pin a mode; the app measures the pane. */
   modeOverride?: PaneMode;
 }
@@ -231,6 +231,7 @@ export function WorkPage({
   renderInspector,
   viewState,
   initialSearch = "",
+  sectionNotices,
   modeOverride,
 }: WorkPageProps) {
   const idBase = useId().replace(/:/g, "");
@@ -662,6 +663,7 @@ export function WorkPage({
 
   const notices = (
     <>
+      {sectionNotices}
       {github && github.status !== "ready" ? (
         <Notice>
           {WORK_COPY.githubUnavailable} {githubReason(github)}
@@ -802,13 +804,12 @@ export function WorkPage({
           <span role="status" className="sr-only">
             {WORK_COPY.loadingWork}
           </span>
-          <DelayedLoading>
-            <div className="flex flex-col gap-3">
-              {[0, 1, 2].map((index) => (
-                <Skeleton key={index} className="h-4 w-2/3" />
-              ))}
-            </div>
-          </DelayedLoading>
+
+          <div className="flex flex-col gap-3">
+            {[0, 1, 2].map((index) => (
+              <Skeleton key={index} className="h-4 w-2/3" />
+            ))}
+          </div>
         </div>
       ) : (
         <WorkList

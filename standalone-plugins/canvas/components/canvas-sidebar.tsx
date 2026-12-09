@@ -156,77 +156,75 @@ export function CanvasSidebarView({
       ) : empty ? (
         <p className="text-sm text-muted-foreground">Nothing is shared with you yet.</p>
       ) : null}
-      {!error && !loading
-        ? headings.map((group) =>
-            groups[group.key].length ? (
-              <section key={group.key} aria-label={group.label}>
-                <h2 className="mb-1 flex items-center gap-2 px-2 text-xs font-semibold text-muted-foreground">
-                  <Icon name={group.icon} className="size-3.5" aria-hidden />
-                  <span>{group.label}</span>
-                  <span className="ml-auto tabular-nums">{groups[group.key].length}</span>
-                </h2>
-                <div className="space-y-1">
-                  {groups[group.key].map((entry) => {
-                    const label =
-                      group.key === "mine"
-                        ? describeAudience(entry, teamName).label
-                        : group.key === "team"
-                          ? entry.level === "edit" || entry.level === "owner"
-                            ? "Can edit"
-                            : "Can view"
-                          : `${entry.peopleCount} people`;
+      {headings.map((group) =>
+        groups[group.key].length ? (
+          <section key={group.key} aria-label={group.label}>
+            <h2 className="mb-1 flex items-center gap-2 px-2 text-xs font-semibold text-muted-foreground">
+              <Icon name={group.icon} className="size-3.5" aria-hidden />
+              <span>{group.label}</span>
+              <span className="ml-auto tabular-nums">{groups[group.key].length}</span>
+            </h2>
+            <div className="space-y-1">
+              {groups[group.key].map((entry) => {
+                const label =
+                  group.key === "mine"
+                    ? describeAudience(entry, teamName).label
+                    : group.key === "team"
+                      ? entry.level === "edit" || entry.level === "owner"
+                        ? "Can edit"
+                        : "Can view"
+                      : `${entry.peopleCount} people`;
 
-                    return (
-                      <ResourceContextMenu
-                        key={entry.projectId}
-                        label={entry.projectName ?? entry.projectId}
-                        items={[
-                          {
-                            label: "Open canvas",
-                            icon: "ArrowUpRight",
-                            onSelect: () => onOpen(entry.projectId),
-                          },
-                          {
-                            label: "Copy canvas name",
-                            icon: "Copy",
-                            onSelect: () =>
-                              void experimental_copyToClipboard({
-                                text: entry.projectName ?? entry.projectId,
-                              }),
-                          },
-                        ]}
-                      >
-                        <button
-                          type="button"
-                          aria-current={activeProjectId === entry.projectId ? "page" : undefined}
-                          className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
-                          onClick={() => onOpen(entry.projectId)}
-                        >
-                          <Icon
-                            name="GridView"
-                            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium">
-                              {entry.projectName ?? entry.projectId}
-                            </span>
-                            {group.key === "shared" ? (
-                              <span className="block truncate text-xs text-muted-foreground">
-                                from {entry.ownerName ?? entry.ownerUserId}
-                              </span>
-                            ) : null}
-                            <span className="block text-xs text-muted-foreground">{label}</span>
+                return (
+                  <ResourceContextMenu
+                    key={entry.projectId}
+                    label={entry.projectName ?? entry.projectId}
+                    items={[
+                      {
+                        label: "Open canvas",
+                        icon: "ArrowUpRight",
+                        onSelect: () => onOpen(entry.projectId),
+                      },
+                      {
+                        label: "Copy canvas name",
+                        icon: "Copy",
+                        onSelect: () =>
+                          void experimental_copyToClipboard({
+                            text: entry.projectName ?? entry.projectId,
+                          }),
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      aria-current={activeProjectId === entry.projectId ? "page" : undefined}
+                      className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
+                      onClick={() => onOpen(entry.projectId)}
+                    >
+                      <Icon
+                        name="GridView"
+                        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">
+                          {entry.projectName ?? entry.projectId}
+                        </span>
+                        {group.key === "shared" ? (
+                          <span className="block truncate text-xs text-muted-foreground">
+                            from {entry.ownerName ?? entry.ownerUserId}
                           </span>
-                        </button>
-                      </ResourceContextMenu>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null,
-          )
-        : null}
+                        ) : null}
+                        <span className="block text-xs text-muted-foreground">{label}</span>
+                      </span>
+                    </button>
+                  </ResourceContextMenu>
+                );
+              })}
+            </div>
+          </section>
+        ) : null,
+      )}
     </div>
   );
 }

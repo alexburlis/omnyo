@@ -1,8 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { identifyPluginError } from "@/lib/plugin-request-error";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import { Pill } from "@omnyo/shared-ui/pill";
 import { useRouteAnchorDelegate } from "@/components/ui/app-route-anchor";
 import {
+  getPluginCssFailure,
   retryPluginCss,
   usePluginCss,
   usePluginCssStatus,
@@ -13,7 +15,10 @@ import {
   type PluginSlotOwnershipRegistry,
 } from "./plugin-context";
 
-const crashedSlotInstances = new Map<string, string | undefined>();
+const crashedSlotInstances = new Map<
+  string,
+  { resetKey: string | undefined; error?: Error }
+>();
 
 function isSlotInstanceCrashed(
   instanceKey: string,
@@ -21,7 +26,7 @@ function isSlotInstanceCrashed(
 ): boolean {
   return (
     crashedSlotInstances.has(instanceKey) &&
-    crashedSlotInstances.get(instanceKey) === resetKey
+    crashedSlotInstances.get(instanceKey)?.resetKey === resetKey
   );
 }
 
@@ -97,6 +102,7 @@ function CrashedPluginChip({ pluginId }: { pluginId: string }) {
 
 interface PluginSlotBoundaryProps {
   pluginId: string;
+  page: boolean;
   appOverlay?: { slotId: string; bundleHash: string | undefined };
   instanceKey: string;
   children: ReactNode;
@@ -156,7 +162,17 @@ class PluginSlotBoundary extends Component<
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     releaseSlotInstanceOwnedState(this.props.instanceKey);
     this.ownedStateReleases.clear();
-    crashedSlotInstances.set(this.props.instanceKey, this.props.resetKey);
+
+    const failure = this.props.page
+      ? identifyPluginError(this.props.pluginId, "render", error, "render")
+      : undefined;
+
+    crashedSlotInstances.set(this.props.instanceKey, {
+      resetKey: this.props.resetKey,
+      ...(failure && { error: failure }),
+    });
+
+    if (failure) this.forceUpdate();
     console.warn(
       this.props.resetKey === undefined
         ? `[plugin:${this.props.pluginId}] slot "${this.props.instanceKey}" crashed and is disabled for this session: ${error.message}`
@@ -193,6 +209,25 @@ class PluginSlotBoundary extends Component<
       this.state.crashed ||
       isSlotInstanceCrashed(this.props.instanceKey, this.props.resetKey)
     ) {
+      const failure = crashedSlotInstances.get(this.props.instanceKey)?.error;
+
+      if (this.props.page && failure) {
+        return (
+          <div role="alert" className="p-4 text-sm">
+            <p>{failure.message}</p>
+            <button
+              type="button"
+              onClick={() => {
+                crashedSlotInstances.delete(this.props.instanceKey);
+                this.setState({ crashed: false });
+              }}
+            >
+              Retry panel
+            </button>
+          </div>
+        );
+      }
+
       return this.props.fallback === undefined ? (
         <CrashedPluginChip pluginId={this.props.pluginId} />
       ) : (
@@ -206,6 +241,10 @@ class PluginSlotBoundary extends Component<
       </PluginSlotOwnershipContext.Provider>
     );
   }
+}
+
+export function isPluginPageBoundary(boundary: unknown): boolean {
+  return boundary instanceof PluginSlotBoundary && boundary.props.page;
 }
 
 export function readAppOverlayCrashContext(boundary: unknown) {
@@ -246,30 +285,37 @@ export function PluginSlotMount({
   const cssStatus = usePluginCssStatus(pluginId);
   const initialLoad = useThreadInitialLoad();
 
+  const isPage =
+    slotKind === "navPanel" ||
+    slotKind === "navPanelFixedTab" ||
+    slotKind === "navPanelSidebar";
+
   const loadBehindShell =
-    (slotKind === "navPanel" ||
-      slotKind === "settingsSection" ||
-      slotKind === "navPanelFixedTab") &&
+    slotKind === "settingsSection" &&
     initialLoad !== null &&
     !initialLoad.isRevealed();
 
-  if (cssStatus === "failed") {
-    if (crashFallback === null) return null;
+  const stylesError =
+    cssStatus === "failed" && (isPage || crashFallback !== null) ? (
+      <div role="alert" className="px-2 py-1 text-xs text-muted-foreground">
+        <span>{getPluginCssFailure(pluginId)?.message}</span>
+        <button
+          type="button"
+          className="inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 hover:bg-state-hover hover:text-foreground"
+          onClick={() => retryPluginCss(pluginId)}
+        >
+          Retry {pluginId} styles
+        </button>
+      </div>
+    ) : null;
 
-    return (
-      <button
-        type="button"
-        className="inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
-        onClick={() => retryPluginCss(pluginId)}
-      >
-        Retry {pluginId} styles
-      </button>
-    );
-  }
+  if (cssStatus === "failed" && !isPage) return stylesError;
 
   return (
     <PluginContext.Provider value={pluginId}>
+      {stylesError}
       <PluginSlotBoundary
+        page={isPage}
         pluginId={pluginId}
         {...(slotKind === "appOverlay"
           ? { appOverlay: { slotId, bundleHash: appOverlayBundleHash } }
@@ -291,7 +337,7 @@ export function PluginSlotMount({
           className="contents"
           onClick={onRouteAnchorClick}
         >
-          {cssStatus === "ready" || loadBehindShell
+          {isPage || cssStatus === "ready" || loadBehindShell
             ? children
             : pendingFallback}
         </div>

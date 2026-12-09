@@ -1,5 +1,11 @@
+import { experimental_errorMessage } from "@omnyo/plugin-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { experimental_usePluginId, useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_useErrorReporter,
+  experimental_usePluginId,
+  useRealtime,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import { realtimeChannel, realtimePayloadSchema, type CanvasRpcContract } from "../contract";
 import { fetchBoardsBatch, useCanvasCache } from "./canvas-cache";
 import type { OverviewBoard } from "./overview-layout";
@@ -12,6 +18,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
   const rpc = useRpc<CanvasRpcContract>();
   const cache = useCanvasCache();
   const pluginId = experimental_usePluginId();
+  const reportError = experimental_useErrorReporter();
 
   const [boards, setBoards] = useState<ReadonlyMap<string, OverviewBoard>>(() => {
     const initial = new Map<string, OverviewBoard>();
@@ -51,15 +58,26 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
         return existing.promise;
       }
 
-      const promise = rpc
-        .call("board.get", { board: { sectionId } }, { pageLoad: true })
-        .then(({ board }) => {
-          if (board === null) throw new Error("Section board is unavailable");
+      const promise = fetchBoardsBatch(cache, rpc, [sectionId], pluginId)
+        .then((result): OverviewBoard => {
+          const board = result.get(sectionId);
+
+          if (board == null)
+            return {
+              kind: "error",
+              error: reportError("Load canvas section", new Error("Section board is unavailable"))
+                .message,
+            };
           cache.boards.set(sectionId, board);
 
           return { kind: "ready", board } satisfies OverviewBoard;
         })
-        .catch((): OverviewBoard => ({ kind: "error" }))
+        .catch((reason): OverviewBoard => {
+          const previous = boardsRef.current.get(sectionId);
+          const error = experimental_errorMessage(reason);
+
+          return previous?.kind === "ready" ? { ...previous, error } : { kind: "error", error };
+        })
         .then((result) => {
           if (!mountedRef.current || !activeIdsRef.current.has(sectionId)) return;
 
@@ -70,7 +88,8 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
               previous?.kind === "ready" &&
               result.kind === "ready" &&
               previous.board.revision === result.board.revision &&
-              previous.board.seenRevision === result.board.seenRevision
+              previous.board.seenRevision === result.board.seenRevision &&
+              previous.error === result.error
             )
               return current;
 
@@ -93,7 +112,7 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
 
       return promise;
     },
-    [cache, rpc],
+    [cache, rpc, pluginId, reportError],
   );
 
   const load = useCallback((sectionId: string) => loadSection(sectionId, false), [loadSection]);
@@ -135,82 +154,22 @@ export function useOverviewBoards(sectionIds: readonly string[]) {
     if (missingIds.length === 0) return;
 
     void (async () => {
-      for (let start = 0; start < missingIds.length && !stopped; start += 32) {
-        const chunk = missingIds.slice(start, start + 32);
-        const activeChunk = chunk.filter((id) => !requests.current.has(id));
+      let cursor = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(8, missingIds.length) }, async () => {
+          while (!stopped && cursor < missingIds.length) {
+            const id = missingIds[cursor++];
 
-        if (activeChunk.length === 0) continue;
-
-        const chunkPromise = fetchBoardsBatch(cache, rpc, activeChunk, pluginId)
-          .then((batchResult) => {
-            if (!mountedRef.current) return;
-
-            setBoards((current) => {
-              let next: Map<string, OverviewBoard> | null = null;
-
-              for (const id of activeChunk) {
-                if (!activeIdsRef.current.has(id)) continue;
-                const board = batchResult.get(id) ?? null;
-
-                const row: OverviewBoard =
-                  board !== null ? { kind: "ready", board } : { kind: "error" };
-
-                const previous = current.get(id);
-
-                if (
-                  previous?.kind === "ready" &&
-                  row.kind === "ready" &&
-                  previous.board.revision === row.board.revision &&
-                  previous.board.seenRevision === row.board.seenRevision
-                )
-                  continue;
-
-                next ??= new Map(current);
-                next.set(id, row);
-              }
-
-              return next ?? current;
-            });
-          })
-          .catch(() => {
-            if (!mountedRef.current) return;
-
-            setBoards((current) => {
-              const next = new Map(current);
-
-              for (const id of activeChunk) {
-                if (activeIdsRef.current.has(id) && !next.has(id)) next.set(id, { kind: "error" });
-              }
-
-              return next;
-            });
-          })
-          .finally(() => {
-            for (const id of activeChunk) {
-              const current = requests.current.get(id);
-              requests.current.delete(id);
-
-              if (
-                current?.kind === "reloading" &&
-                mountedRef.current &&
-                activeIdsRef.current.has(id)
-              )
-                void loadSection(id, false);
-            }
-          });
-
-        for (const id of activeChunk) {
-          requests.current.set(id, { kind: "loading", promise: chunkPromise });
-        }
-
-        await chunkPromise;
-      }
+            if (id !== undefined) await loadSection(id, false);
+          }
+        }),
+      );
     })();
 
     return () => {
       stopped = true;
     };
-  }, [cache, sectionIds, rpc, pluginId]);
+  }, [cache, sectionIds, loadSection]);
 
   useRealtime(realtimeChannel, (payload) => {
     const event = realtimePayloadSchema.safeParse(payload);

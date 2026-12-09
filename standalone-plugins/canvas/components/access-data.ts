@@ -22,13 +22,14 @@ const accessSignal = z.object({ projectId: z.string() });
 
 const workspace = z.object({ workspaceName: z.string().nullable().optional() });
 
-function useCanvasResource<Value>(load: () => Promise<Value>) {
+function useCanvasResource<Value>(load: () => Promise<Value>, retainOnFailure = false) {
   const [version, setVersion] = useState(0);
 
   const [result, setResult] = useState<{
     load: () => Promise<Value>;
     value: Value | null;
     error: string | null;
+    version: number;
   } | null>(null);
 
   const reload = useCallback(() => setVersion((value) => value + 1), []);
@@ -37,28 +38,38 @@ function useCanvasResource<Value>(load: () => Promise<Value>) {
     let active = true;
     void load().then(
       (value) => {
-        if (active) setResult({ load, value, error: null });
+        if (active) setResult({ load, value, error: null, version });
       },
       (error) => {
-        if (active) setResult({ load, value: null, error: experimental_errorMessage(error) });
+        if (active)
+          setResult((current) => ({
+            load,
+            version,
+            value: retainOnFailure && current?.load === load ? current.value : null,
+            error: experimental_errorMessage(error),
+          }));
       },
     );
 
     return () => {
       active = false;
     };
-  }, [load, version]);
+  }, [load, version, retainOnFailure]);
 
-  const current = result?.load === load ? result : null;
+  const current =
+    result?.load === load && (retainOnFailure || result.version === version) ? result : null;
 
-  return { value: current?.value ?? null, error: current?.error ?? null, reload };
+  return { value: current?.value ?? null, error: current?.error ?? null, reload, epoch: version };
 }
 
 export function useCanvasViewerState() {
   const rpc = useRpc<CanvasRpcContract>();
   const load = useCallback(() => readCachedCanvasViewer(rpc), [rpc]);
 
-  return useCanvasResource(load);
+  const state = useCanvasResource(load);
+  useRealtime(accessRealtimeChannel, state.reload);
+
+  return state;
 }
 
 export function useCanvasViewer() {
@@ -87,7 +98,7 @@ export function useCanvasAccess(projectId: string) {
 export function useCanvasList() {
   const rpc = useRpc<CanvasRpcContract>();
   const load = useCallback(() => rpc.call("access.list", {}, { pageLoad: true }), [rpc]);
-  const { value, error, reload } = useCanvasResource(load);
+  const { value, error, reload } = useCanvasResource(load, true);
   useRealtime(accessRealtimeChannel, reload);
 
   return { entries: value, error, reload };

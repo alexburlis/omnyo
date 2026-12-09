@@ -1477,6 +1477,30 @@ function retainResourceScope(key: object): () => void {
 }
 
 const testPluginSdkApp = {
+  experimental_useErrorReporter: function useErrorReporter() {
+    const { pluginId } = useSlotEnv("experimental_useErrorReporter");
+
+    return useCallback(
+      (operation: string, cause: unknown) => {
+        const original =
+          cause instanceof Error ? cause : new Error(String(cause));
+
+        const errorId = crypto.randomUUID().replaceAll("-", "");
+
+        return Object.assign(
+          new Error(`${original.message} · Error ID ${errorId}`, { cause }),
+          {
+            errorId,
+            operation,
+            pluginId,
+            status: null,
+            stage: "resource" as const,
+          },
+        );
+      },
+      [pluginId],
+    );
+  },
   usePluginResource<T>(options: PluginResourceOptions<T>) {
     const env = useSlotEnv("usePluginResource");
     const scope = resourceScopes.get(env.resourceScope);

@@ -81,7 +81,7 @@ export const ThreadPane = memo(function ThreadPane({
   const store = getChatStore(rpc);
   const threadState = useThreadData(rpc, rootMessageId);
   const [threadError, setThreadError] = useState<string | null>(null);
-  const [showThreadSkeleton, setShowThreadSkeleton] = useState(false);
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const prevReplyCountRef = useRef(0);
   const countedRootRef = useRef(rootMessageId);
@@ -142,32 +142,6 @@ export const ThreadPane = memo(function ThreadPane({
     setThreadError(null);
     void store.loadThread(rpc, rootMessageId);
   }, [rootMessageId, rpc, store]);
-
-  useEffect(() => {
-    const waiting =
-      threadState.loading &&
-      (!threadState.rootMessage ||
-        (threadState.replies.length === 0 && !threadState.loaded));
-
-    if (!waiting) {
-      setShowThreadSkeleton(false);
-
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setShowThreadSkeleton(true);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    threadState.loaded,
-    threadState.loading,
-    threadState.replies.length,
-    threadState.rootMessage,
-  ]);
 
   useEffect(
     () =>
@@ -363,12 +337,14 @@ export const ThreadPane = memo(function ThreadPane({
           </div>
         ) : null}
         {threadState.loading && !rootMessage ? (
-          showThreadSkeleton ? (
-            <div className="space-y-3 py-2">
+          <div
+            role="status"
+            aria-label="Loading thread"
+            className="space-y-3 py-2"
+          >
               <div className="h-14 animate-pulse rounded-lg bg-surface-recessed" />
               <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
             </div>
-          ) : null
         ) : rootMessage ? (
           <>
             <div className="rounded-xl bg-surface-recessed/70 p-1.5">
@@ -400,7 +376,7 @@ export const ThreadPane = memo(function ThreadPane({
                 </span>
                 <div className="h-px flex-1 bg-border-hairline" />
               </div>
-            ) : threadState.loading && showThreadSkeleton ? (
+            ) : threadState.loading ? (
               <div className="mt-3 space-y-2">
                 <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
                 <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
@@ -435,11 +411,11 @@ export const ThreadPane = memo(function ThreadPane({
               ))}
             </div>
           </>
-        ) : (
+        ) : !threadState.error ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
             Thread not found.
           </p>
-        )}
+        ) : null}
       </div>
 
       {rootMessage && rootMessage.deletedAt === null && channelId ? (

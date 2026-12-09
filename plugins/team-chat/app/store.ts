@@ -1159,19 +1159,12 @@ export class ChatStore {
           this.markChannelRead(rpc, channelId, res.channel.latestSeq);
         }
       } catch (err) {
-        if (!options?.silent && !this.ensureChannelEntry(channelId).loaded) {
           this.setChannelState(channelId, (prev) => ({
             ...prev,
             loading: false,
             error:
               err instanceof Error ? err.message : "Could not load messages",
           }));
-        } else {
-          this.setChannelState(channelId, (prev) => ({
-            ...prev,
-            loading: false,
-          }));
-        }
       } finally {
         this.inFlightChannelLoads.delete(channelId);
 

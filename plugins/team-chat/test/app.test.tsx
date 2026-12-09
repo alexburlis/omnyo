@@ -178,9 +178,13 @@ describe("plugins/team-chat app", () => {
       });
 
       const failed = method === "bootstrap" ? bootstrap : messages;
-      failed.mockRejectedValueOnce(
-        new Error("The page took too long to load."),
-      );
+      let rejectRead!: (error: Error) => void;
+
+      const pending = new Promise<never>((_resolve, reject) => {
+        rejectRead = reject;
+      });
+
+      failed.mockReturnValueOnce(pending);
       renderSlot(
         { component: TeamChatPanel },
         { subPath: `c/${GENERAL_CHANNEL_ID}` },
@@ -193,8 +197,22 @@ describe("plugins/team-chat app", () => {
           },
         },
       );
-      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-      await waitFor(() => expect(failed).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        rejectRead(new Error("The server did not respond"));
+        await pending.catch(() => {});
+      });
+
+      const retry = await screen.findByRole(
+        "button",
+        { name: "Retry" },
+        { timeout: 10_000 },
+      );
+
+      fireEvent.click(retry);
+      await waitFor(() => expect(failed).toHaveBeenCalledTimes(2), {
+        timeout: 10_000,
+      });
       await screen.findByText("Welcome to #general");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     },

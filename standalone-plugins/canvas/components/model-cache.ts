@@ -1,3 +1,5 @@
+import { experimental_errorMessage } from "@omnyo/plugin-sdk";
+
 export interface Model<Value> {
   value: Value | null;
   error: string | null;
@@ -190,7 +192,7 @@ export class ModelCache<Value> {
 
           this.finishLoad(key, entry);
         },
-        () => {
+        (reason) => {
           if (this.entries.get(key) !== entry) return;
 
           if (entry.version === version) {
@@ -205,7 +207,7 @@ export class ModelCache<Value> {
               kind: "failed",
               lastValue,
               bytes: dataBytes(entry.data),
-              error: this.error,
+              error: reason == null ? this.error : experimental_errorMessage(reason),
             });
           }
 

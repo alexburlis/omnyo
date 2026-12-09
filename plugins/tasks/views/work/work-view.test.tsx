@@ -101,6 +101,9 @@ function RouteHarness({ subPath }: { subPath: string }) {
 
 interface SetupOptions {
   session?: WorkSession;
+  workSession?: () => unknown;
+  workSummary?: () => unknown;
+  getWorkItem?: () => unknown;
   subPath?: string;
   items?: WorkItem[];
   /** Replaces the ledger read; `real` is the normal answer. */
@@ -191,8 +194,8 @@ function setup(options: SetupOptions = {}) {
   };
 
   const rpc = {
-    workSession: () => session,
-    workSummary: () => WORK_SUMMARY,
+    workSession: options.workSession ?? (() => session),
+    workSummary: options.workSummary ?? (() => WORK_SUMMARY),
     listProjects: () => ({ projects }),
     listWorkItems: (raw: unknown) => {
       state.reads++;
@@ -201,7 +204,7 @@ function setup(options: SetupOptions = {}) {
         ? options.listWorkItems(state.reads, () => ledger(raw))
         : ledger(raw);
     },
-    getWorkItem: () => ({ item: WORK_DETAIL }),
+    getWorkItem: options.getWorkItem ?? (() => ({ item: WORK_DETAIL })),
     updateTask: async (raw: unknown) => {
       const input = tasksRpcContract.updateTask.input.parse(raw);
       state.updates.push(rpcInput(raw));
@@ -1732,5 +1735,107 @@ describe("Work board states", () => {
     expect(
       slipsIn(slot.getByRole("region", { name: "In progress" }), "In progress"),
     ).toHaveLength(6);
+  });
+});
+
+describe("progressive Work sections", () => {
+  it.each(["workSession", "workSummary", "getWorkItem"] as const)(
+    "shows the board while %s is held",
+    async (method) => {
+      const { slot } = setup({
+        subPath: "work/all?item=ATL-311",
+        [method]: () => new Promise(() => {}),
+      });
+
+      await ready(slot);
+      expect(slot.getByRole("region", { name: "In progress" })).toBeDefined();
+      expect(
+        slot.getAllByRole("button", { name: /^[A-Z]+-\d+, / }).length,
+      ).toBeGreaterThan(0);
+      expect(
+        slot.getByRole("status", {
+          name: `Loading ${method === "workSession" ? "session" : method === "workSummary" ? "summary" : "item"}`,
+        }),
+      ).toBeDefined();
+    },
+  );
+
+  it.each(["workSession", "workSummary", "getWorkItem"] as const)(
+    "keeps the board and retries a failed %s section",
+    async (method) => {
+      let fail = true;
+      const message = `${method} failed [request-123]`;
+
+      const { slot } = setup({
+        subPath: "work/all?item=ATL-311",
+        [method]: () => {
+          if (fail) throw new Error(message);
+
+          return method === "workSession"
+            ? WORK_SESSION
+            : method === "workSummary"
+              ? WORK_SUMMARY
+              : { item: WORK_DETAIL };
+        },
+      });
+
+      await ready(slot);
+
+      const alert = (await slot.findAllByRole("alert")).find(
+        (entry) =>
+          entry.textContent?.includes(message) &&
+          entry.closest("[data-work-sidebar]") === null,
+      );
+
+      expect(alert).toBeDefined();
+
+      if (!alert) throw new Error("Missing section error");
+      expect(
+        slot.getAllByRole("button", { name: /^[A-Z]+-\d+, / }).length,
+      ).toBeGreaterThan(0);
+      fail = false;
+      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(alert.isConnected).toBe(false));
+    },
+  );
+
+  it("keeps known item controls when a detail refresh fails", async () => {
+    let fail = false;
+
+    const { slot } = setup({
+      subPath: "work/all?item=ATL-311",
+      getWorkItem: () => {
+        if (fail) throw new Error("Item refresh failed [detail-123]");
+
+        return { item: WORK_DETAIL };
+      },
+    });
+
+    await ready(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeDefined();
+    fail = true;
+    await slot.behavior.emitRealtime("work:changed", {});
+    await slot.findByText("Item: Item refresh failed [detail-123]");
+    expect(slot.getByRole("button", { name: "Close" })).toBeDefined();
+    expect(slot.getByRole("region", { name: "In progress" })).toBeDefined();
+  });
+
+  it("does not show the previous project's items while its replacement ledger is held", async () => {
+    let hold = false;
+
+    const { slot } = setup({
+      listWorkItems: (_read, real) => (hold ? new Promise(() => {}) : real()),
+    });
+
+    await ready(slot);
+    hold = true;
+    await act(async () =>
+      slot.lifecycle.rerender(
+        <RouteHarness subPath={`work/all?project=${BEACON}`} />,
+      ),
+    );
+    expect(slot.queryAllByRole("button", { name: /^ATL-\d+, / })).toHaveLength(
+      0,
+    );
   });
 });

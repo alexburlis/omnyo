@@ -221,7 +221,7 @@ describe("PluginPageLoad", () => {
     expect(screen.queryByTestId("page-updating-badge")).toBeNull();
   });
 
-  it("holds reveal while cold CSS loads, but reveals on frame 1 when CSS is already warm", () => {
+  it("reveals registered panels on the first render with cold or warm styles", () => {
     setPluginSlotRegistrations(
       "styled",
       makePluginRegistrationSet({
@@ -257,7 +257,10 @@ describe("PluginPageLoad", () => {
     );
 
     const surface = document.querySelector("[aria-busy]")!;
-    expect(surface.getAttribute("aria-busy")).toBe("true");
+    expect(surface.getAttribute("aria-busy")).toBe("false");
+    expect(
+      screen.getByText("Styled body").closest('[style*="hidden"]'),
+    ).toBeNull();
 
     mockParsedStylesheet();
     act(() => {

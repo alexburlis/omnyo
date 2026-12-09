@@ -1,3 +1,5 @@
+import { experimental_errorMessage } from "@omnyo/plugin-sdk";
+import { CanvasLoadStatus } from "./load-status";
 import { ProjectBoardRow } from "./project-board-row";
 import { ProjectContentsTree, ProjectOutline } from "./project-outline";
 import {
@@ -33,8 +35,9 @@ import {
   experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
-  experimental_usePluginId,
   experimental_useViewStateSlot,
+  experimental_useErrorReporter,
+  experimental_usePluginId,
   ThreadTitle,
   useRealtime,
   type PluginNavPanelProps,
@@ -394,14 +397,16 @@ function ProjectCanvasBody({
   const rpc = useCanvasRpc();
   const accessState = useCanvasAccessState();
   const { edit: canEdit, owner: canOwn, level } = useCanvasCapabilities();
-  const pluginId = experimental_usePluginId();
   const navigate = experimental_useAppNavigate();
 
   const cache = useCanvasCache();
+  const pluginId = experimental_usePluginId();
+  const reportError = experimental_useErrorReporter();
   const [project, setProject] = useState<ProjectCanvas | null>(null);
   const remember = useProjectHistory(setProject);
   const [error, setError] = useState<string | null>(null);
   const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
+  const [sectionErrors, setSectionErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [boards, setBoards] = useState<ReadonlyMap<string, Board>>(new Map());
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
@@ -752,20 +757,40 @@ function ProjectCanvasBody({
       }
 
       requests.current.set(sectionId, "loading");
-      void rpc
-        .call("board.get", { board: { sectionId } }, { pageLoad: true })
+
+      return fetchBoardsBatch(cache, rpc, [sectionId], pluginId)
         .then(
-          ({ board }) => {
+          (result) => {
+            const board = result.get(sectionId);
+
             if (!mountedRef.current) return;
 
             if (board) {
+              setSectionErrors((current) => {
+                const next = new Map(current);
+                next.delete(sectionId);
+
+                return next;
+              });
               cache.boards.set(sectionId, board);
               setBoards((current) => new Map(current).set(sectionId, board));
             } else {
               setPendingNavigation((current) =>
                 current.kind === "view" ? { kind: "idle" } : current,
               );
-              setError("That canvas section is no longer available.");
+              setBoards((current) => {
+                const next = new Map(current);
+                next.delete(sectionId);
+
+                return next;
+              });
+
+              const failure = reportError(
+                "Load canvas section",
+                new Error("That canvas section is no longer available."),
+              );
+
+              setSectionErrors((current) => new Map(current).set(sectionId, failure.message));
             }
           },
           (reason) => {
@@ -773,7 +798,9 @@ function ProjectCanvasBody({
             setPendingNavigation((current) =>
               current.kind === "view" ? { kind: "idle" } : current,
             );
-            setError(reason instanceof Error ? reason.message : "Section could not load.");
+            setSectionErrors((current) =>
+              new Map(current).set(sectionId, experimental_errorMessage(reason)),
+            );
           },
         )
         .finally(() => {
@@ -783,74 +810,27 @@ function ProjectCanvasBody({
           if (status === "reloading" && mountedRef.current) refreshBoard(sectionId);
         });
     },
-    [cache, rpc],
+    [cache, rpc, pluginId, reportError],
   );
 
   const refreshBoardsBatch = useCallback(
     (sectionIds: readonly string[]) => {
-      const pendingIds: string[] = [];
+      const missing = sectionIds.filter(
+        (id) => !boardsRef.current.has(id) && !requests.current.has(id),
+      );
 
-      for (const id of sectionIds) {
-        if (requests.current.has(id) || boardsRef.current.has(id)) continue;
-        requests.current.set(id, "loading");
-        pendingIds.push(id);
-      }
+      let cursor = 0;
+      void Promise.all(
+        Array.from({ length: Math.min(8, missing.length) }, async () => {
+          while (mountedRef.current && cursor < missing.length) {
+            const id = missing[cursor++];
 
-      if (pendingIds.length === 0) return;
-
-      void fetchBoardsBatch(cache, rpc, pendingIds, pluginId)
-        .then(
-          (results) => {
-            if (!mountedRef.current) return;
-
-            let missing = false;
-
-            setBoards((current) => {
-              let next: Map<string, Board> | null = null;
-
-              for (const id of pendingIds) {
-                const board = results.get(id);
-
-                if (board === undefined) continue;
-
-                if (board === null) {
-                  missing = true;
-                  continue;
-                }
-
-                cache.boards.set(id, board);
-                next ??= new Map(current);
-                next.set(id, board);
-              }
-
-              return next ?? current;
-            });
-
-            if (missing) {
-              setPendingNavigation((current) =>
-                current.kind === "view" ? { kind: "idle" } : current,
-              );
-              setError("That canvas section is no longer available.");
-            }
-          },
-          (reason) => {
-            if (!mountedRef.current) return;
-            setPendingNavigation((current) =>
-              current.kind === "view" ? { kind: "idle" } : current,
-            );
-            setError(reason instanceof Error ? reason.message : "Section could not load.");
-          },
-        )
-        .finally(() => {
-          for (const id of pendingIds) {
-            const status = requests.current.get(id);
-            requests.current.delete(id);
-
-            if (status === "reloading" && mountedRef.current) refreshBoard(id);
+            if (id !== undefined) await refreshBoard(id);
           }
-        });
+        }),
+      );
     },
-    [cache, rpc, pluginId, refreshBoard],
+    [refreshBoard],
   );
 
   useRealtime("canvas.changed", (payload) => {
@@ -2822,6 +2802,15 @@ function ProjectCanvasBody({
                                 </DropdownMenu>
                               ) : null}
                             </header>
+                            {!board || sectionErrors.has(section.id) ? (
+                              <CanvasLoadStatus
+                                label={section.title}
+                                error={sectionErrors.get(section.id)}
+                                onRetry={() => {
+                                  void refreshBoard(section.id);
+                                }}
+                              />
+                            ) : null}
                             {viewport.zoom <= 0.12 ? (
                               <div className="cnv-project-atlas">
                                 <h2>{section.title}</h2>

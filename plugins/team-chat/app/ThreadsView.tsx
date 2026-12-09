@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect } from "react";
 import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
@@ -35,27 +35,9 @@ export const ThreadsView = memo(function ThreadsView({
   const store = getChatStore(rpc);
   const myThreads = useMyThreads(rpc);
   const threads = myThreads.threads;
-  const [showSkeleton, setShowSkeleton] = useState(false);
-
   useEffect(() => {
     void store.loadMyThreads(rpc);
   }, [rpc, store]);
-
-  useEffect(() => {
-    if (!myThreads.loading || threads.length > 0) {
-      setShowSkeleton(false);
-
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setShowSkeleton(true);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [myThreads.loading, threads.length]);
 
   useEffect(
     () =>
@@ -79,25 +61,24 @@ export const ThreadsView = memo(function ThreadsView({
           </p>
         </div>
 
-        {myThreads.error && !myThreads.loaded ? (
+        {myThreads.error ? (
           <div role="alert" className="flex items-center gap-2 text-sm">
             <span>{myThreads.error}</span>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void store.loadMyThreads(rpc)}
+              onClick={() => void store.loadMyThreads(rpc, { force: true })}
             >
               Retry
             </Button>
           </div>
-        ) : myThreads.loading && threads.length === 0 ? (
-          showSkeleton ? (
-            <div className="space-y-3">
+        ) : null}
+        {myThreads.loading && threads.length === 0 ? (
+          <div role="status" aria-label="Loading threads" className="space-y-3">
               <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
               <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
             </div>
-          ) : null
-        ) : threads.length === 0 ? (
+        ) : threads.length === 0 && !myThreads.error ? (
           <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             No active threads yet. Reply to any message to start a thread.
           </p>

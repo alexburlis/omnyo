@@ -17,7 +17,7 @@ Use `usePluginResource` from `@omnyo/plugin-sdk/app` for read-only page data:
 const rpc = useRpc<MyContract>();
 const page = usePluginResource({
   key: ["issues", projectId, filter],
-  load: () => rpc.call("listIssues", { projectId, filter }),
+  load: () => rpc.call("listIssues", { projectId, filter }, { pageLoad: true }),
 });
 ```
 
@@ -36,8 +36,16 @@ render `error` so a failed refresh is visible. A different key has its own data 
 loading state. `enabled: false` prevents automatic and explicit reads until the
 scope is available. Mutations are ordinary uncached RPC calls.
 
-The host includes first reads in its initial page loading boundary. Refreshes do
-not hide previously loaded content. For isolated component tests, `renderSlot`
+Render the panel shell immediately and give each independent read its own
+resource key, skeleton and retry action. A repeatable RPC with `pageLoad: true`
+aborts after five seconds, including time spent reading the response body.
+RPC and resource errors include a display message and an `errorId`. Show the
+message beside the affected content. With crash reporting active, the same ID
+identifies the Sentry event. For a failure outside these SDK reads,
+`experimental_useErrorReporter()` returns a function that takes a static
+operation name and the caught error and returns an identified error for display.
+
+For isolated component tests, `renderSlot`
 provides the same implementation. Standalone component/browser fixtures can call
 `installTestPluginResourceRuntime()` from `@omnyo/plugin-sdk/testing/app` once,
 then call its returned `dispose()` after unmounting the fixture.
