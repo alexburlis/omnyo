@@ -20,7 +20,7 @@ export function DialogStage({ className, children }: DialogStageProps) {
         )}
       >
         {children}
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
+        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
           <Icon name="X" className="h-4 w-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

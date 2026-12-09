@@ -11,6 +11,7 @@ import {
   rollbackUsagePrivacyCacheTransaction,
 } from "@/hooks/cache-owners/system-config-cache-owner";
 import { sdk } from "@/lib/sdk";
+import { useTeamMe } from "@/lib/team";
 import {
   readClientUsageConsent,
   saveClientUsageConsent,
@@ -195,6 +196,20 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
   );
 }
 
+/** The weekly-count notice for the workspace owner, shown at the top of the app content until they choose. */
+export function OwnerOnlyUsageCountNotice() {
+  const { data: teamMe, isLoading } = useTeamMe();
+
+  if (
+    (teamMe !== undefined && teamMe.role !== "owner") ||
+    (teamMe === undefined && isLoading)
+  ) {
+    return null;
+  }
+
+  return <UsageCountNotice />;
+}
+
 export function UsageCountNotice() {
   const usage = useUsagePrivacy();
 
@@ -203,7 +218,7 @@ export function UsageCountNotice() {
   return (
     <aside
       aria-label="Weekly activity count notice"
-      className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b px-3 py-1.5 text-xs leading-5"
+      className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-1 border-b px-3 py-1.5 text-xs leading-5"
     >
       <p className="min-w-[min(100%,16rem)] flex-1">
         Burlis Management GmbH uses a weekly count to understand use of Omnyo.

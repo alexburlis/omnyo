@@ -247,7 +247,7 @@ export function PendingInteractionShell({
             </div>
           ) : null}
           {footer && !isCompactViewport ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
               {footer}
             </div>
           ) : null}
@@ -372,7 +372,10 @@ export function PendingInteractionShell({
           <span className="min-w-0 flex-1 text-sm font-medium leading-5 text-foreground">
             {title ? (
               <span data-pending-interaction-summary="">
-                <span className="line-clamp-2" title={title}>
+                <span
+                  className="line-clamp-2 @max-[22rem]:line-clamp-1"
+                  title={title}
+                >
                   {title}
                 </span>
               </span>
@@ -391,7 +394,11 @@ export function PendingInteractionShell({
         {isExpanded ? sourceThreadLink : null}
         {progress}
         {headerActions}
-        {statusNode}
+        {status ? (
+          <span className="flex min-w-0 shrink overflow-hidden text-xs font-normal text-subtle-foreground @max-[26rem]:hidden">
+            {status}
+          </span>
+        ) : null}
         {onExpand ? (
           <button
             type="button"

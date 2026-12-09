@@ -479,7 +479,7 @@ export function Disclosure({
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="group rounded-lg border border-border bg-surface-raised"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-3 py-2.5 outline-none hover:bg-state-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-3 py-2.5 outline-none hover:bg-state-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60 [&::-webkit-details-marker]:hidden">
         <span className="grid size-8 shrink-0 place-items-center rounded-md bg-state-hover text-muted-foreground">
           <Icon name={icon} className="size-4" aria-hidden />
         </span>
@@ -946,7 +946,7 @@ function CodeDetails({ title, children }: { title: string; children: string }) {
 
   return (
     <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5 text-sm outline-none hover:bg-state-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5 text-sm outline-none hover:bg-state-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60 [&::-webkit-details-marker]:hidden">
         <Icon
           name="FileText"
           className="size-4 shrink-0 text-muted-foreground"

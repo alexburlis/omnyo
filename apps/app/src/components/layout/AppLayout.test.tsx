@@ -123,6 +123,7 @@ vi.mock("./AppFooter", () => ({
 }));
 
 vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemVersion: () => ({ data: undefined, isError: false }),
   useSystemConfig: () => ({
     data: {
       experiments: {},

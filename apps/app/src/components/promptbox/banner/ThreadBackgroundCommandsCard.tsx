@@ -273,7 +273,10 @@ function BackgroundCommandsCard({
           />
           {useCompactSummary ? (
             <>
-              <span className="min-w-0 flex-1 truncate text-left font-medium">
+              <span
+                className="min-w-0 flex-1 truncate text-left font-medium"
+                title={compactLabel}
+              >
                 {compactLabel}
               </span>
               <PromptStackTrailing isExpanded={isExpanded} />
@@ -371,7 +374,7 @@ function BackgroundCommandsCard({
                         className={cn(
                           "min-w-0 flex-1 text-foreground",
                           useCompactSummary
-                            ? "line-clamp-2 break-all"
+                            ? "line-clamp-2 break-words"
                             : "truncate",
                         )}
                         title={row.description}

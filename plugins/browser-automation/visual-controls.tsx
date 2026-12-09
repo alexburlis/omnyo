@@ -268,7 +268,7 @@ export function VisualControls({
         <>
           <button
             type="button"
-            className="block max-h-[60dvh] w-full overflow-hidden rounded-md border border-border bg-background outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60"
+            className="block max-h-[60dvh] w-full overflow-hidden rounded-md border border-border bg-background outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60"
             aria-label="Select an element in the frozen image"
             disabled={busy}
             onClick={(event) => {

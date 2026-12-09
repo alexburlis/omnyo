@@ -283,6 +283,11 @@ local variant.
 | Keyboard focus                      | `FOCUS_RING_CLASS` on controls, `INSET_FOCUS_RING_CLASS` inside tight tracks, `FIELD_FOCUS_RING_CLASS` on inputs.                                |
 | Right-click menu                    | `ContextMenu` or `ResponsiveContextMenu` with text labels or `textValue`. Use `DropdownMenu` or `Popover` for a button-triggered menu.           |
 
+Use `INSET_FOCUS_RING_CLASS` on a full-bleed row inside an `overflow-hidden`
+card, where an outside ring is clipped. A hand-rolled ring after
+`outline-none` also needs `focus-visible:outline-solid`; without it Tailwind v4
+draws no outline.
+
 Consequence confirmations use `intent="consequence"` for the destructive
 style and leave Return inactive until a button receives focus. Undoable
 actions take effect immediately and record an `ActionHistory` entry.

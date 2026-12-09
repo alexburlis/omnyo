@@ -110,7 +110,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
               data-waiting-to-send={entry.state.kind}
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
             >
-              <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-1.5">
+              <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-1.5 @max-[26rem]:flex-wrap">
                 <Icon
                   name={paused ? "AlertCircle" : "Spinner"}
                   className={cn(
@@ -121,7 +121,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
                   )}
                   aria-hidden
                 />
-                <span className="min-w-8 truncate text-foreground">
+                <span className="min-w-8 truncate text-foreground @max-[26rem]:flex-1">
                   {entryPreview(entry)}
                 </span>
                 <span
@@ -136,7 +136,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
                       Not sent
                     </span>
                     <span
-                      className="min-w-0 truncate text-muted-foreground"
+                      className="min-w-0 truncate text-muted-foreground @max-[26rem]:order-last @max-[26rem]:line-clamp-2 @max-[26rem]:basis-full @max-[26rem]:whitespace-normal @max-[26rem]:pl-5.5"
                       title={entry.state.message}
                     >
                       {entry.state.message}

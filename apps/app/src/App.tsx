@@ -5,7 +5,6 @@ import {
   PluginPortalRetentionBoundary,
 } from "./lib/plugin-portal-retention";
 import { usePluginPageSession } from "./lib/plugin-session";
-import { UsageCountNotice } from "./components/settings/UsagePrivacyControls";
 import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { LazyPluginsOverview } from "./components/plugin/PluginsOverviewSplit";
@@ -133,19 +132,6 @@ import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
 import { useTeamMe } from "./lib/team";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { markStartupChatRendered } from "./lib/startup-settled";
-
-function OwnerOnlyUsageCountNotice() {
-  const { data: teamMe, isLoading } = useTeamMe();
-
-  if (
-    (teamMe !== undefined && teamMe.role !== "owner") ||
-    (teamMe === undefined && isLoading)
-  ) {
-    return null;
-  }
-
-  return <UsageCountNotice />;
-}
 
 function OwnerOnlyGlobalHosts() {
   const { data: teamMe, isLoading } = useTeamMe();
@@ -809,7 +795,6 @@ export function App() {
                     <DesktopWindowReporter />
                     <UiPreferencesSync />
                     <ExtendedAnalyticsViewTracker />
-                    <OwnerOnlyUsageCountNotice />
                     <Routes>
                       <Route
                         path={AUTH_CALLBACK_ROUTE_PATH}
