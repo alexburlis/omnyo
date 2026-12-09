@@ -3,7 +3,6 @@ import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ThreadWithRuntime, ThreadWorkSummary } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
-import { Icon } from "@omnyo/shared-ui/icon";
 import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import {
@@ -143,9 +142,8 @@ export function MobileArchiveReadinessRow({
     <div
       role="group"
       aria-label="Ready to archive"
-      className="flex h-10 min-w-0 items-center gap-1 border-t border-border-seam px-3"
+      className="flex h-10 min-w-0 items-center gap-1 border-t border-border-seam px-1"
     >
-      <Icon name="Archive" className="size-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate text-xs font-medium">
         Ready to archive
       </span>
@@ -153,6 +151,7 @@ export function MobileArchiveReadinessRow({
         type="button"
         variant="ghost"
         size="xs"
+        className="pointer-coarse:px-2"
         disabled={busy}
         onClick={onNotReady}
       >
@@ -162,6 +161,7 @@ export function MobileArchiveReadinessRow({
         type="button"
         variant="soft"
         size="xs"
+        className="pointer-coarse:px-2"
         disabled={busy}
         onClick={onArchive}
       >
