@@ -1,4 +1,5 @@
 import { ANALYTICS_CONSENT_HEADER } from "@omnyo/domain/usage-telemetry";
+import * as localAuth from "./local-auth-prompt";
 import { saveClientUsageConsent } from "./usage-consent";
 import { APP_SURFACE_HEADER_NAME } from "@omnyo/config/app-surface";
 import {
@@ -72,6 +73,38 @@ describe("app surface request metadata", () => {
     );
   });
 
+  it("checks local sign-in challenges only on the desktop's own loopback origin", async () => {
+    const check = vi
+      .spyOn(localAuth, "checkLocalAuthRequired")
+      .mockResolvedValue(true);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 401 })),
+    );
+    const desktop = createOmnyoDesktopApi(desktopInfo);
+
+    try {
+      for (const origin of [
+        "http://127.0.0.1:38886",
+        "https://relay.example",
+      ]) {
+        vi.stubGlobal("window", {
+          location: new URL(origin),
+          omnyoDesktop: desktop,
+        });
+        await fetchWithAppSurface("/api/v1/system/config");
+        await fetchWithAppSurface(
+          "https://external.example/api/v1/system/config",
+        );
+      }
+
+      expect(check).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   it("marks requests from the Omnyo mobile shell as mobile", () => {
     const fakeWindow: Record<string, unknown> = {
       ReactNativeWebView: { postMessage: () => {} },
@@ -119,6 +152,12 @@ describe("app surface request metadata", () => {
       await fetchWithAppSurface("/api/v1/plugins/private/rpc/call", {
         method: "POST",
       });
+      expect(
+        new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get(
+          ANALYTICS_CONSENT_HEADER,
+        ),
+      ).toBe(proof);
+      await fetchWithAppSurface("/api/v1/plugins/private", { method: "GET" });
       await fetchWithAppSurface("https://external.example/api/v1/threads", {
         method: "POST",
       });
@@ -126,7 +165,7 @@ describe("app surface request metadata", () => {
         method: "POST",
       });
 
-      for (const call of fetchMock.mock.calls.slice(1))
+      for (const call of fetchMock.mock.calls.slice(2))
         expect(
           new Headers(call[1]?.headers).has(ANALYTICS_CONSENT_HEADER),
         ).toBe(false);
