@@ -2,17 +2,41 @@ import { createContext, useLayoutEffect, useRef, useState } from "react";
 
 export const ToolbarScrollEdgeContext = createContext(false);
 
+export const TOOLBAR_SCROLL_EDGE_SYNC_EVENT = "omnyo:toolbar-scroll-edge-sync";
+
+export function notifyToolbarScrollEdge(element: HTMLElement): void {
+  element.dispatchEvent(new Event(TOOLBAR_SCROLL_EDGE_SYNC_EVENT));
+}
+
+function isViewportHidden(viewport: HTMLElement, root: HTMLElement): boolean {
+  let current: HTMLElement | null = viewport;
+
+  while (current !== null && current !== root) {
+    if (
+      current.hidden ||
+      current.style.display === "none" ||
+      current.getAttribute("aria-hidden") === "true" ||
+      current.style.contentVisibility === "hidden"
+    ) {
+      return true;
+    }
+
+    current = current.parentElement;
+  }
+
+  return false;
+}
+
 export function useToolbarScrollEdge(
   root: HTMLElement | null,
   pathname: string,
 ): boolean {
   const [scrolled, setScrolled] = useState(false);
-  const knownViewports = useRef<ReadonlySet<HTMLElement>>(new Set());
+  const knownVisibleViewports = useRef<ReadonlySet<HTMLElement>>(new Set());
   useLayoutEffect(() => {
-    setScrolled(false);
-
     if (!root) {
-      knownViewports.current = new Set();
+      setScrolled(false);
+      knownVisibleViewports.current = new Set();
 
       return;
     }
@@ -25,7 +49,11 @@ export function useToolbarScrollEdge(
       if (active.size === 0 && !wasScrolled) return;
 
       for (const element of active)
-        if (!root.contains(element) || element.scrollTop <= 0)
+        if (
+          !root.contains(element) ||
+          isViewportHidden(element, root) ||
+          element.scrollTop <= 0
+        )
           active.delete(element);
       const next = active.size > 0;
 
@@ -34,6 +62,15 @@ export function useToolbarScrollEdge(
       root.toggleAttribute("data-toolbar-scrolled", next);
       setScrolled(next);
     };
+
+    const known = new Set<HTMLElement>();
+
+    for (const viewport of knownVisibleViewports.current) {
+      if (root.contains(viewport) && !isViewportHidden(viewport, root))
+        known.add(viewport);
+    }
+
+    knownVisibleViewports.current = known;
 
     const onScroll = (event: Event) => {
       const target = event.target;
@@ -44,22 +81,34 @@ export function useToolbarScrollEdge(
       )
         return;
 
+      if (isViewportHidden(target, root)) {
+        known.delete(target);
+        active.delete(target);
+        sync();
+
+        return;
+      }
+
+      known.add(target);
+
       if (target.scrollTop > 0) active.add(target);
       else active.delete(target);
       sync();
     };
 
     root.addEventListener("scroll", onScroll, { capture: true, passive: true });
-
-    const known = new Set<HTMLElement>();
-
-    for (const viewport of knownViewports.current) {
-      if (root.contains(viewport)) known.add(viewport);
-    }
-
-    knownViewports.current = known;
+    root.addEventListener(TOOLBAR_SCROLL_EDGE_SYNC_EVENT, onScroll, {
+      capture: true,
+      passive: true,
+    });
 
     const registerViewport = (viewport: HTMLElement): boolean => {
+      if (isViewportHidden(viewport, root)) {
+        known.delete(viewport);
+
+        return false;
+      }
+
       if (known.has(viewport)) return false;
       known.add(viewport);
 
@@ -79,7 +128,10 @@ export function useToolbarScrollEdge(
 
       for (const viewport of current) registerViewport(viewport);
 
-      sync();
+      const initialScrolled = active.size > 0;
+      wasScrolled = initialScrolled;
+      root.toggleAttribute("data-toolbar-scrolled", initialScrolled);
+      setScrolled(initialScrolled);
     };
 
     const onMutations = (records: MutationRecord[]) => {
@@ -112,7 +164,8 @@ export function useToolbarScrollEdge(
 
       if (removedElement) {
         for (const viewport of known) {
-          if (!root.contains(viewport)) known.delete(viewport);
+          if (!root.contains(viewport) || isViewportHidden(viewport, root))
+            known.delete(viewport);
         }
       }
 
@@ -126,6 +179,7 @@ export function useToolbarScrollEdge(
     return () => {
       observer.disconnect();
       root.removeEventListener("scroll", onScroll, true);
+      root.removeEventListener(TOOLBAR_SCROLL_EDGE_SYNC_EVENT, onScroll, true);
       root.removeAttribute("data-toolbar-scrolled");
     };
   }, [root, pathname]);
