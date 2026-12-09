@@ -109,7 +109,7 @@ function ComposerBannerRows({
           data-composer-banner-attached={
             placement === "adjacent" ? "" : undefined
           }
-          className={`hidden has-[>[data-omnyo-plugin-root]>:not(:empty)]:grid ${COMPOSER_BANNER_GRID_CLASS}`}
+          className={COMPOSER_BANNER_GRID_CLASS}
         >
           {adjacentRows}
         </div>

@@ -1307,35 +1307,50 @@ describe("FollowUpPromptBox", () => {
     expect(screen.queryByTestId("stack-banner")).toBeNull();
   });
 
-  it("places attached banners after the queue", () => {
+  it("joins the Needs You and plugin banners to the same persistent editor frame", () => {
     registerGitBanners();
 
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const props = {
+      ...createFollowUpPromptBoxProps({ kind: "ready" }),
+      pluginComposerScope: { kind: "thread", threadId: "thr_test" } as const,
+      queue: <div data-testid="queue">Message queued</div>,
+    };
 
-    const { container } = render(
+    const { container, rerender } = render(
       <FollowUpPromptBox
         {...props}
-        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
-        queue={<div data-testid="queue">Message queued</div>}
+        composerLip={<div data-testid="needs-you">Suggested reply</div>}
       />,
     );
 
     const order = [
       ...container.querySelectorAll(
-        '[data-testid="queue"], [data-testid="changes-tray"], [data-testid="prompt-box"]',
+        '[data-testid="queue"], [data-testid="needs-you"], [data-testid="changes-tray"], [data-testid="prompt-box"]',
       ),
     ].map((row) => row.getAttribute("data-testid"));
 
-    expect(order).toEqual(["queue", "changes-tray", "prompt-box"]);
-    expect(
-      screen
-        .getByTestId("changes-tray")
-        .closest("[data-composer-banner-attached]")?.parentElement,
-    ).toBe(
-      screen
-        .getByTestId("prompt-box")
-        .closest("[data-follow-up-composer-anchor]"),
-    );
+    const promptBox = screen.getByTestId("prompt-box");
+    const frame = promptBox.closest("[data-follow-up-composer-anchor]");
+
+    const band = screen
+      .getByTestId("needs-you")
+      .closest("[data-composer-banner-band]");
+
+    expect(order).toEqual(["queue", "needs-you", "changes-tray", "prompt-box"]);
+    expect(frame?.hasAttribute("data-composer-prompt-visible")).toBe(true);
+    expect(band?.parentElement).toBe(frame);
+    expect(band?.contains(screen.getByTestId("changes-tray"))).toBe(true);
+
+    const input = screen.getByLabelText<HTMLInputElement>("Follow-up prompt");
+    input.value = "Keep typing";
+    input.focus();
+    rerender(<FollowUpPromptBox {...props} />);
+
+    expect(screen.queryByTestId("needs-you")).toBeNull();
+    expect(band?.contains(screen.getByTestId("changes-tray"))).toBe(true);
+    expect(screen.getByTestId("prompt-box")).toBe(promptBox);
+    expect(input.value).toBe("Keep typing");
+    expect(document.activeElement).toBe(input);
   });
 
   it.each([
