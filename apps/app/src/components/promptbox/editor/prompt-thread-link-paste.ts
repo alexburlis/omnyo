@@ -240,11 +240,6 @@ export function createPromptThreadLinkPasteExtension(
       }
     };
 
-    const timeout = setTimeout(finish, 2_000);
-    signal.addEventListener("abort", () => clearTimeout(timeout), {
-      once: true,
-    });
-
     try {
       findLinks = (await import("../mentions/pasted-thread-links"))
         .findPastedThreadLinks;
@@ -266,6 +261,10 @@ export function createPromptThreadLinkPasteExtension(
         else missing.push(id);
       }
 
+      const timeout = setTimeout(finish, 2_000);
+      signal.addEventListener("abort", () => clearTimeout(timeout), {
+        once: true,
+      });
       const batches: Promise<void>[] = [];
 
       for (
