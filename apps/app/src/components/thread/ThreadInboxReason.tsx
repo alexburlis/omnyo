@@ -521,10 +521,9 @@ function NeedsYouLip({
       data-needs-you-layout={layout}
       role={role}
       className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 border border-attention/30 bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))] py-1.5 pl-3 pr-1.5",
-        layout === "attached"
-          ? "relative z-10 -mb-px rounded-t-xl border-b-0"
-          : "rounded-xl",
+        "flex min-h-8 min-w-0 items-center gap-2 py-1.5 pl-3 pr-1.5",
+        "bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))]",
+        layout === "standalone" && "rounded-xl border border-attention/30",
       )}
     >
       <span

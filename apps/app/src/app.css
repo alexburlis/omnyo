@@ -1319,50 +1319,74 @@
   }
 }
 
-[data-follow-up-composer-anchor]:has(
-  > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
+[data-composer-banner-row] {
+  display: none;
+}
+
+[data-composer-banner-row]:has(
+  > [data-omnyo-plugin-root] > :not(:empty, [hidden])
+) {
+  display: grid;
+}
+
+[data-composer-banner-band] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+[data-composer-banner-band-content] {
+  display: flow-root;
+  flex: none;
+}
+
+[data-follow-up-composer-anchor] {
+  --composer-leading-radius: 1rem;
+  border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
+    1rem 1rem;
+}
+
+[data-follow-up-composer-anchor]:is(
+  [data-composer-prompt-visible],
+  :has(
+    [data-composer-banner-attached]
+      > [data-omnyo-plugin-root]
+      > :not(:empty, [hidden])
+  )
 ) {
   position: relative;
   z-index: 20;
-  border-radius: 16px;
   background: var(--material-raised);
-  backdrop-filter: var(--material-raised-filter);
   box-shadow: var(--material-shadow-raised);
 }
 
-[data-follow-up-composer-anchor]
-  > [data-composer-banner-attached]:has(
-    > [data-omnyo-plugin-root] > :not(:empty)
-  ) {
-  border-radius: 16px 16px 0 0;
-  background: transparent;
+[data-follow-up-composer-anchor]:has(
+    [data-composer-banner-attached]
+      > [data-omnyo-plugin-root]
+      > :not(:empty, [hidden])
+  )::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  backdrop-filter: var(--material-raised-filter);
+  pointer-events: none;
+  z-index: -1;
 }
 
-[data-follow-up-composer-anchor]
-  > [data-composer-banner-attached]:has(
-    > [data-omnyo-plugin-root] > :not(:empty)
-  )
-  + [data-follow-up-composer]:not([hidden])
-  > :not([hidden])
+[data-follow-up-composer-anchor][data-composer-prompt-visible]
+  > [data-follow-up-composer]
   [data-promptbox] {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
+  border-radius: 0 0 1rem 1rem;
   background: transparent;
-  backdrop-filter: none;
   box-shadow: none;
 }
 
-[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden]):has(
-    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
-  ) {
-  border-radius: 16px;
-}
-
-[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
-  > [data-composer-banner-attached]:has(
-    > [data-omnyo-plugin-root] > :not(:empty)
-  ) {
-  border-radius: 16px;
+[data-composer-banner-band-content] > [data-needs-you-layout="attached"] {
+  border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent);
+  border-bottom: 0;
+  border-radius: var(--composer-leading-radius) var(--composer-leading-radius) 0
+    0;
 }
 
 [data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
@@ -1370,20 +1394,46 @@
   border-bottom-width: 0;
 }
 
-[data-promptbox-shell]:has([data-queue-attached])
-  [data-follow-up-composer]:not([hidden])
-  [data-promptbox],
-[data-promptbox-shell]:has([data-queue-attached])
-  [data-follow-up-composer-anchor]:has(
-    > [data-follow-up-composer]:not([hidden])
-  ),
-[data-promptbox-shell]:has([data-queue-attached])
-  [data-follow-up-composer-anchor]:has(
-    > [data-follow-up-composer]:not([hidden])
+/* Only a queue in the visible stack or tray reaches the editor edge. */
+[data-promptbox-shell]:has([data-composer-prompt-visible])
+  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
+  margin-bottom: 0;
+  transition: margin-bottom var(--motion-duration-base)
+    var(--motion-ease-smooth);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-promptbox-shell]:has([data-composer-prompt-visible])
+    > :is(
+      [data-composer-banner-stack],
+      [data-composer-status-tray][data-shown]
+    ) {
+    transition: none;
+  }
+}
+
+[data-promptbox-shell]:has([data-composer-prompt-visible])
+  > :is(
+    [data-composer-banner-stack],
+    [data-composer-status-tray][data-shown]
+  ):has([data-queue-attached]) {
+  margin-bottom: -1.25rem;
+}
+
+[data-promptbox-shell]:has(
+    > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown])
+      [data-queue-attached]
   )
-  > [data-composer-banner-attached] {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
+  [data-composer-prompt-visible] {
+  --composer-leading-radius: 0px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-follow-up-composer-anchor],
+  [data-composer-banner-band-content] > [data-needs-you-layout="attached"] {
+    transition: border-radius var(--motion-duration-base)
+      var(--motion-ease-smooth);
+  }
 }
 
 /* Files dragged over a drop target: the same tint as the split drop overlay. */
@@ -1407,12 +1457,9 @@
   }
 }
 
-[data-composer-working] > .omnyo-composer-working-frame [data-promptbox]::after,
 [data-composer-working]
   > .omnyo-composer-working-frame
-  > [data-follow-up-composer-anchor]:has(
-    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
-  )::after {
+  > [data-composer-prompt-visible]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1430,23 +1477,9 @@
 
 [data-composer-working="closed"]
   > .omnyo-composer-working-frame
-  [data-promptbox]::after,
-[data-composer-working="closed"]
-  > .omnyo-composer-working-frame
-  > [data-follow-up-composer-anchor]:has(
-    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
-  )::after {
+  > [data-composer-prompt-visible]::after {
   animation: omnyo-composer-glow-out var(--motion-duration-base)
     var(--motion-ease-in) forwards;
-}
-
-[data-composer-working]
-  > .omnyo-composer-working-frame
-  > [data-follow-up-composer-anchor]:has(
-    > [data-composer-banner-attached] > [data-omnyo-plugin-root] > :not(:empty)
-  )
-  [data-promptbox]::after {
-  content: none;
 }
 
 .omnyo-composer-working-sweep {
@@ -1500,27 +1533,13 @@
 
   [data-composer-working]
     > .omnyo-composer-working-frame
-    [data-promptbox]::after,
-  [data-composer-working]
-    > .omnyo-composer-working-frame
-    > [data-follow-up-composer-anchor]:has(
-      > [data-composer-banner-attached]
-        > [data-omnyo-plugin-root]
-        > :not(:empty)
-    )::after {
+    > [data-composer-prompt-visible]::after {
     animation: none;
   }
 
   [data-composer-working="closed"]
     > .omnyo-composer-working-frame
-    [data-promptbox]::after,
-  [data-composer-working="closed"]
-    > .omnyo-composer-working-frame
-    > [data-follow-up-composer-anchor]:has(
-      > [data-composer-banner-attached]
-        > [data-omnyo-plugin-root]
-        > :not(:empty)
-    )::after {
+    > [data-composer-prompt-visible]::after {
     opacity: 0;
   }
 

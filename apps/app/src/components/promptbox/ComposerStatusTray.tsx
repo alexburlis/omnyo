@@ -15,6 +15,10 @@ import {
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
+import {
+  observedBorderBoxBlockSize,
+  observeSharedResize,
+} from "@/lib/shared-resize-observer";
 import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 
 export function ComposerStatusTray({
@@ -77,26 +81,18 @@ export function ComposerStatusTray({
     if (content === null || typeof ResizeObserver === "undefined") return;
     let reported: boolean | null = null;
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries.find((candidate) => candidate.target === content);
-
-      if (entry === undefined) return;
-
-      const box = Array.isArray(entry.borderBoxSize)
-        ? entry.borderBoxSize[0]
-        : entry.borderBoxSize;
-
-      const hasContent = (box?.blockSize ?? entry.contentRect.height) > 0;
-
-      if (hasContent === reported) return;
-      reported = hasContent;
-      onContentChangeRef.current(hasContent);
+    const unobserve = observeSharedResize(content, {
+      read: (entry) =>
+        entry !== undefined && (observedBorderBoxBlockSize(entry) ?? 0) > 0,
+      write: (hasContent) => {
+        if (hasContent === reported) return;
+        reported = hasContent;
+        onContentChangeRef.current(hasContent);
+      },
     });
 
-    observer.observe(content);
-
     return () => {
-      observer.disconnect();
+      unobserve();
       onContentChangeRef.current(false);
     };
   }, []);
@@ -106,11 +102,12 @@ export function ComposerStatusTray({
       id={id}
       data-composer-status-tray=""
       data-open={open ? "" : undefined}
+      data-shown={shown ? "" : undefined}
       inert={open ? undefined : true}
       onAnimationEnd={handleAnimationEnd}
       className={cn(
         shown
-          ? "relative has-[[data-queue-attached]]:-mb-5"
+          ? "relative"
           : "pointer-events-none invisible absolute inset-x-0 bottom-full h-0 overflow-hidden",
         transition === "opening" &&
           "animate-in fade-in-0 slide-in-from-bottom-2 ease-sheet",
