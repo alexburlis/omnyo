@@ -17,7 +17,6 @@ import {
   admitThreadTimelineHistory,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
-  rememberThreadOpenRuntimeId,
   rememberThreadTimelineRuntimeId,
 } from "./thread-open-cache-owner";
 
@@ -279,7 +278,9 @@ export function seedThreadOpenSnapshot(
   threadId: string,
   record: SnapshotRecord,
 ): boolean {
-  const knownRuntimeId = getThreadOpenRuntimeId(queryClient);
+  const knownRuntimeId =
+    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
+    getThreadOpenRuntimeId(queryClient);
 
   if (knownRuntimeId !== undefined && knownRuntimeId !== record.runtimeId)
     return false;
@@ -294,16 +295,6 @@ export function seedThreadOpenSnapshot(
   const snapshot = parseSnapshot(record);
 
   if (snapshot === null) return false;
-  rememberThreadOpenRuntimeId(queryClient, snapshot.runtimeId);
-
-  if (
-    queryClient.getQueryData(threadOpenRuntimeIdentityQueryKey()) === undefined
-  )
-    queryClient.setQueryData(
-      threadOpenRuntimeIdentityQueryKey(),
-      snapshot.runtimeId,
-      { updatedAt: snapshot.savedAt },
-    );
 
   rememberThreadTimelineRuntimeId(queryClient, threadId, snapshot.runtimeId);
   admitThreadTimelineHistory(queryClient, threadId, snapshot.timeline);

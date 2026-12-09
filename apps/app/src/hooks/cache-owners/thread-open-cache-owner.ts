@@ -168,20 +168,19 @@ export function hasThreadOpenDisplay(
   )
     return false;
 
-  const runtimeId =
-    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
-    getThreadOpenRuntimeId(queryClient);
-
   const knownRuntimeId = getThreadOpenRuntimeId(queryClient);
 
-  if (
-    runtimeId === undefined ||
-    (knownRuntimeId !== undefined && knownRuntimeId !== runtimeId) ||
-    !isThreadTimelineForRuntimeCurrent(queryClient, threadId, runtimeId)
-  )
-    return false;
+  const runtimeId =
+    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
+    knownRuntimeId ??
+    getThreadTimelineRuntimeId(queryClient, threadId);
 
-  return timeline?.data?.runtimeId === runtimeId;
+  return (
+    runtimeId !== undefined &&
+    timeline?.data?.runtimeId === runtimeId &&
+    (knownRuntimeId === undefined || knownRuntimeId === runtimeId) &&
+    isThreadTimelineForRuntimeCurrent(queryClient, threadId, runtimeId)
+  );
 }
 
 const visitedPagesByClient = new WeakMap<
@@ -1058,23 +1057,6 @@ export function schedulePersistedThreadTimelineDisplay({
   const historySnapshot = response.timelinePage.historySnapshot;
 
   if (!historySnapshot) return;
-
-  const existingCache = readDisplayCache();
-
-  if (
-    existingCache.runtimeId === runtimeId &&
-    cacheForRuntime(runtimeId).records.some(
-      (candidate) =>
-        candidate.origin === origin &&
-        candidate.runtimeId === runtimeId &&
-        candidate.threadId === threadId &&
-        candidate.historySnapshot === historySnapshot &&
-        candidate.surfaceKey === surfaceKey &&
-        candidate.contextBoundarySeq === response.contextBoundarySeq,
-    )
-  ) {
-    return;
-  }
 
   const targetCount = queryClient
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)

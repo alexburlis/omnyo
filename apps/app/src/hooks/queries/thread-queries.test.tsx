@@ -76,6 +76,7 @@ import {
   readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
 } from "../cache-owners/thread-open-cache-owner";
+import { seedThreadOpenSnapshot } from "../cache-owners/thread-open-snapshots";
 import { removeThreadScopedQueries } from "../cache-owners/mutation-cache-effects";
 import { createRealtimeCacheEffects } from "../realtime-cache-effects";
 import {
@@ -305,6 +306,35 @@ beforeEach(() => {
 });
 
 describe("concurrent runtime and timeline reads", () => {
+  it("opens a new chat after a restart even when another chat has a recent snapshot", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const oldRuntime = "before-restart";
+    const threadId = THREAD_WITH_INCLUDES.id;
+    expect(
+      seedThreadOpenSnapshot(queryClient, threadId, {
+        schema: 2,
+        key: `${window.location.origin}\u0000${threadId}`,
+        origin: window.location.origin,
+        threadId,
+        runtimeId: oldRuntime,
+        savedAt: Date.now(),
+        bootstrap: THREAD_WITH_INCLUDES,
+        timeline: makeUnstampedThreadTimelineResponse({
+          runtimeId: oldRuntime,
+        }),
+      }),
+    ).toBe(true);
+
+    const { result } = renderHook(() => useThreadTimeline("new-thread"), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(result.current.fetchStatus).toBe("idle"));
+    expect(result.current.error).toBeNull();
+    expect(result.current.data?.runtimeId).toBe(RUNTIME_IDENTITY.runtimeId);
+    expect(sdk.server.runtimeIdentity).toHaveBeenCalledOnce();
+  });
+
   it("keeps provisional chat prefetches local while creation is pending", async () => {
     const { queryClient } = createQueryClientTestHarness();
     await prefetchThreadOpen(queryClient, "pending_local-chat");
