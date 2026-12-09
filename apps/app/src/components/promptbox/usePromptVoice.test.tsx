@@ -139,9 +139,30 @@ describe("usePromptVoice", () => {
     );
 
     const pending = transcript?.();
-    await callbacks[0]?.("spoken words");
+    const delivery = callbacks[0]?.("spoken words");
     await expect(pending).resolves.toBe("spoken words");
     sent.resolve();
+    await delivery;
+  });
+
+  it("keeps the transcript if sending fails before preparing the message", async () => {
+    const draft = createDraft("");
+
+    const submitVoiceDraft = vi.fn(async () => {
+      throw new Error("This thread is read-only.");
+    });
+
+    state = "recording";
+
+    const { result } = renderHook(() =>
+      usePromptVoice(createPromptRef(), { ...draft, submitVoiceDraft }),
+    );
+
+    act(() => result.current.send());
+    draft.setDraft({ text: "Newer text", mentions: [], attachments: [] });
+    await callbacks[0]?.("spoken words");
+
+    expect(draft.getCurrent().text).toBe("Newer text spoken words");
   });
 
   it("restores a voice message for retry when its transcription fails after sending", async () => {
@@ -249,17 +270,12 @@ describe("usePromptVoice", () => {
       await callbacks[0]?.("retried transcript");
       expect(accessor.getCurrent().text).toBe("");
 
-      if (hasFiles) {
-        expect(draft.submitDraft).not.toHaveBeenCalled();
-        expect(real.getCurrent()).toEqual({
-          text: "Later typing\n\nOriginal typed context retried transcript",
-          mentions: [],
-          attachments: [uploaded],
-        });
-      } else {
-        expect(draft.submitDraft).toHaveBeenCalledOnce();
-        expect(real.getCurrent().text).toBe("Later typing");
-      }
+      expect(draft.submitDraft).not.toHaveBeenCalled();
+      expect(real.getCurrent()).toEqual({
+        text: "Later typing\n\nOriginal typed context retried transcript",
+        mentions: [],
+        attachments: hasFiles ? [uploaded] : [],
+      });
     },
   );
   it.each([false, true])(
@@ -411,15 +427,11 @@ describe("usePromptVoice", () => {
           failed: 0,
         });
         await callbacks[0]?.("retried transcript");
-        expect(reserveSubmission).toHaveBeenCalledTimes(2);
-        expect(draft.submitDraft).toHaveBeenCalledWith(
-          { ...original, text: "Known typed context retried transcript" },
-          { experimental_data: null },
-          undefined,
-          reserveSubmission.mock.results[1]?.value,
-          undefined,
+        expect(reserveSubmission).toHaveBeenCalledOnce();
+        expect(draft.submitDraft).not.toHaveBeenCalled();
+        expect(accessor.getCurrent().text).toBe(
+          "Newer text\n\nKnown typed context retried transcript",
         );
-        expect(accessor.getCurrent().text).toBe("Newer text");
       }
     },
   );

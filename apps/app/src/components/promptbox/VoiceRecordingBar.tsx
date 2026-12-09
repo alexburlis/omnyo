@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -36,18 +35,13 @@ export function VoiceRecordingBar({
   onSend,
   onCancel,
 }: VoiceRecordingBarProps) {
-  const [pressedAction, setPressedAction] = useState<"confirm" | "send">(
-    "confirm",
-  );
+  const isRecording = state === "recording";
 
-  const isStarting = state === "starting";
-  const isTranscribing = state === "transcribing";
-  const isPending = isStarting || isTranscribing;
-
-  const isConfirming =
-    isStarting || (isTranscribing && pressedAction === "confirm");
-
-  const isSending = isTranscribing && pressedAction === "send";
+  const status = isRecording
+    ? (microphoneWarning ?? "Recording")
+    : state === "starting"
+      ? "Starting microphone…"
+      : "Transcribing…";
 
   return (
     <div
@@ -61,9 +55,9 @@ export function VoiceRecordingBar({
         size="icon"
         variant="ghost"
         aria-label={
-          isStarting
+          state === "starting"
             ? "Cancel voice input"
-            : isTranscribing
+            : state === "transcribing"
               ? "Cancel transcription"
               : "Cancel recording"
         }
@@ -72,88 +66,66 @@ export function VoiceRecordingBar({
       >
         <Icon name="X" className="size-4" />
       </Button>
-      <div className="relative flex min-w-0 flex-1 items-center">
-        <div className={cn("h-7 w-full", isPending && "animate-shine-icon")}>
-          <WaveformVisualizer stream={stream} active={!isPending} />
-        </div>
-        <span className="sr-only" aria-live="polite">
-          {isStarting
-            ? "Starting microphone"
-            : isTranscribing
-              ? "Transcribing"
-              : "Recording"}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <span
+          role="status"
+          title={microphoneWarning ?? undefined}
+          className={cn(
+            "truncate text-sm text-muted-foreground",
+            isRecording && microphoneWarning && "text-destructive-text",
+          )}
+        >
+          {status}
         </span>
+        {isRecording && !microphoneWarning ? (
+          <div className="h-7 min-w-0 flex-1" aria-hidden="true">
+            <WaveformVisualizer stream={stream} active />
+          </div>
+        ) : null}
+        {!isRecording ? (
+          <Icon
+            name="Spinner"
+            className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin"
+          />
+        ) : null}
       </div>
-      {state === "recording" && microphoneWarning ? (
-        <span role="status" className="sr-only">
-          {microphoneWarning}
-        </span>
-      ) : null}
-      <>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              size="icon"
-              variant="secondary"
-              aria-label={
-                isStarting
-                  ? "Starting voice input"
-                  : isConfirming
-                    ? "Transcribing voice input"
-                    : "Stop and add to draft"
-              }
-              disabled={isPending}
-              onClick={() => {
-                setPressedAction("confirm");
-                onConfirm();
-              }}
-              className={cn(
-                ACTION_BUTTON_CLASS,
-                isConfirming && "disabled:opacity-100",
-              )}
-            >
-              {isConfirming ? (
-                <Icon name="Spinner" className="size-4 animate-spin" />
-              ) : (
+      {isRecording ? (
+        <>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="secondary"
+                aria-label="Stop and add to draft"
+                onClick={onConfirm}
+                className={ACTION_BUTTON_CLASS}
+              >
                 <Icon
                   name="Square"
                   className="size-3.5 fill-current [&_*]:stroke-0"
                 />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top">Add to draft</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              size="icon"
-              variant="default"
-              aria-label={
-                isSending ? "Transcribing and sending" : "Send voice input"
-              }
-              disabled={isPending}
-              onClick={() => {
-                setPressedAction("send");
-                onSend();
-              }}
-              className={cn(
-                ACTION_BUTTON_CLASS,
-                isSending && "disabled:opacity-100",
-              )}
-            >
-              {isSending ? (
-                <Icon name="Spinner" className="size-4 animate-spin" />
-              ) : (
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Stop and add to draft</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="default"
+                aria-label="Send voice input"
+                onClick={onSend}
+                className={ACTION_BUTTON_CLASS}
+              >
                 <Icon name={submitIcon} className="size-4" />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top">Send</TooltipContent>
-        </Tooltip>
-      </>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Transcribe and send</TooltipContent>
+          </Tooltip>
+        </>
+      ) : null}
     </div>
   );
 }

@@ -96,7 +96,14 @@ export function prepareComposerAttachmentSubmission({
     ? addConversationInput(
         [
           ...knownInput,
-          { type: "text", text: PENDING_VOICE_TRANSCRIPT_LABEL, mentions: [] },
+          {
+            type: "text",
+            text:
+              uploads === null
+                ? PENDING_VOICE_TRANSCRIPT_LABEL
+                : "Preparing voice message and attachments…",
+            mentions: [],
+          },
         ],
         conversation,
       )
@@ -114,22 +121,28 @@ export function prepareComposerAttachmentSubmission({
     uploads === null && !pendingTranscript
       ? undefined
       : async () => {
-          let prepared = draft;
+          const [upload, transcript] = await Promise.allSettled([
+            (async () => {
+              if (uploads === null) return;
+              const result = await uploads.wait();
+              acceptDraft(
+                bindUploadedImageAnchors(acceptedDraft, result.attachments),
+              );
 
-          if (uploads !== null) {
-            const result = await uploads.wait();
-            prepared = bindUploadedImageAnchors(draft, result.attachments);
-            acceptDraft(prepared);
+              if (result.error !== null) throw new Error(result.error);
+            })(),
+            (async () => {
+              if (!pendingTranscript) return;
+              const text = await pendingTranscript();
+              acceptDraft(appendPromptText(acceptedDraft, text));
+            })(),
+          ]);
 
-            if (result.error !== null) throw new Error(result.error);
-          }
+          if (upload.status === "rejected") throw upload.reason;
 
-          if (pendingTranscript) {
-            prepared = appendPromptText(prepared, await pendingTranscript());
-            acceptDraft(prepared);
-          }
+          if (transcript.status === "rejected") throw transcript.reason;
 
-          const preparedInput = promptDraftToInput(prepared);
+          const preparedInput = promptDraftToInput(acceptedDraft);
 
           if (preparedInput.length === 0)
             throw new Error("The attachment did not finish uploading.");

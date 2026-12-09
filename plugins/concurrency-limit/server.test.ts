@@ -677,6 +677,63 @@ describe("message.dispatch", () => {
     );
   });
 
+  it.each([
+    { globalLimit: 1, hostOverrides: [] },
+    { globalLimit: null, hostOverrides: [{ hostId: "host-a", limit: 1 }] },
+  ])("admits standalone compaction at capacity (%j)", async (configuration) => {
+    const { hook } = await setup({ configuration, running: [running()] });
+
+    const compact: MessageDispatchHookContext["input"]["blocks"][number] = {
+      type: "text",
+      text: "/compact",
+      mentions: [
+        {
+          start: 0,
+          end: 8,
+          resource: {
+            kind: "command",
+            source: "command",
+            origin: "builtin",
+            trigger: "/",
+            name: "compact",
+            label: "compact",
+            argumentHint: null,
+          },
+        },
+      ],
+    };
+
+    const context = dispatchContext({ thread: { status: "idle" } });
+
+    await expect(
+      hook({
+        ...context,
+        input: { blocks: [compact], text: compact.text },
+      }),
+    ).resolves.toEqual({ action: "proceed" });
+    await expect(
+      hook({
+        ...dispatchContext(),
+        input: { blocks: [compact], text: compact.text },
+      }),
+    ).resolves.toMatchObject({ action: "wait" });
+    await expect(
+      hook({
+        ...context,
+        input: { blocks: [{ ...compact, mentions: [] }], text: compact.text },
+      }),
+    ).resolves.toMatchObject({ action: "wait" });
+    await expect(
+      hook({
+        ...context,
+        input: {
+          blocks: [{ ...compact, text: "/compact then do work" }],
+          text: "/compact then do work",
+        },
+      }),
+    ).resolves.toMatchObject({ action: "wait" });
+  });
+
   it("does not re-admit running threads or join-turn attempts", async () => {
     const { hook } = await setup({
       configuration: { globalLimit: 0, hostOverrides: [] },
