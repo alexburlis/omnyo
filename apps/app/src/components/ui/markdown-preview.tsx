@@ -1429,6 +1429,7 @@ function MarkdownRenderedImage({
           fetchPriority={
             fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
           }
+          data-enrolled-thumbnail-src={fastPreview?.src ?? imageUrl}
           data-markdown-image=""
           data-markdown-image-offset={sourceOffset}
           data-markdown-image-original-src={

@@ -11,9 +11,13 @@ export interface ThreadOpenProjection {
   projectId: string;
   savedAt: number;
   rows: TimelineRow[];
+  encounteredRows?: TimelineRow[];
+  encounteredUntil?: Record<string, number>;
 }
 
 const projections = new Map<string, ThreadOpenProjection>();
+
+const expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const listeners = new Set<() => void>();
 
@@ -33,13 +37,44 @@ export function setThreadOpenProjection(
   threadId: string,
   value: ThreadOpenProjection | null,
 ): void {
+  clearTimeout(expiryTimers.get(threadId));
+  expiryTimers.delete(threadId);
+
   if (value) {
+    if (value.encounteredUntil)
+      value = {
+        ...value,
+        encounteredRows: value.encounteredRows?.filter(
+          (row) => (value!.encounteredUntil?.[row.id] ?? 0) > Date.now(),
+        ),
+      };
     projections.set(threadId, value);
+
+    const expiries = (value.encounteredRows ?? [])
+      .map((row) => value!.encounteredUntil?.[row.id] ?? Infinity)
+      .filter(Number.isFinite);
+
+    if (expiries.length)
+      expiryTimers.set(
+        threadId,
+        setTimeout(
+          () => {
+            const latest = projections.get(threadId);
+
+            if (latest) setThreadOpenProjection(threadId, latest);
+          },
+          Math.max(1, Math.min(...expiries) - Date.now()),
+        ),
+      );
 
     while (projections.size > 200) {
       const first = projections.keys().next();
 
-      if (!first.done) projections.delete(first.value);
+      if (!first.done) {
+        projections.delete(first.value);
+        clearTimeout(expiryTimers.get(first.value));
+        expiryTimers.delete(first.value);
+      }
     }
   } else projections.delete(threadId);
 
@@ -48,6 +83,9 @@ export function setThreadOpenProjection(
 
 export function clearThreadOpenProjections(): void {
   projections.clear();
+
+  for (const timer of expiryTimers.values()) clearTimeout(timer);
+  expiryTimers.clear();
 
   for (const listener of listeners) listener();
 }
@@ -73,7 +111,7 @@ export function useThreadOpenProjection(
 export function pruneThreadOpenProjections(): void {
   for (const [id, value] of projections)
     if (value.scope !== getThreadOpenReadAuthority(id)?.key)
-      projections.delete(id);
+      setThreadOpenProjection(id, null);
 
   for (const listener of listeners) listener();
 }

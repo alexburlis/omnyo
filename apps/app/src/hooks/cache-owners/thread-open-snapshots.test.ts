@@ -2,6 +2,7 @@ import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import {
   readThreadOpenProjection,
   clearThreadOpenProjections,
+  setThreadOpenProjection,
 } from "./thread-open-projection";
 // @vitest-environment jsdom
 import { setThreadOpenReadAuthority } from "./thread-open-read-authority";
@@ -24,6 +25,9 @@ import {
 } from "./thread-open-cache-owner";
 import {
   seedThreadOpenSnapshot,
+  mergeEncounteredRows,
+  applyViewedSnapshotPatch,
+  savedEncounteredRows,
   compactThreadOpenSnapshot,
   selectThreadOpenSnapshots,
   THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES,
@@ -278,8 +282,18 @@ it("preserves all54 text projections under image pressure and prioritizes an ope
       ],
     }),
     thumbnails: [
-      { src: "a", blob },
-      { src: "b", blob },
+      {
+        src: "/api/v1/projects/project/attachments/content?path=a.png&thumbnailWidth=640&thumbnailMode=fast",
+        blob,
+        capturedAt: Date.now(),
+        expiresAt: Date.now() + 86400000,
+      },
+      {
+        src: "/api/v1/projects/project/attachments/content?path=b.png&thumbnailWidth=640&thumbnailMode=fast",
+        blob,
+        capturedAt: Date.now(),
+        expiresAt: Date.now() + 86400000,
+      },
     ],
   }));
 
@@ -297,4 +311,188 @@ it("preserves all54 text projections under image pressure and prioritizes an ope
       0,
     ),
   ).toBeLessThanOrEqual(THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES);
+});
+
+it("keeps bounded deduplicated encountered rows separate from canonical history, including updated revisits", () => {
+  const earlier = conversationRow({
+    id: "earlier",
+    threadId: "thread",
+    seq: 1,
+    text: "Earlier",
+  });
+
+  const later = conversationRow({
+    id: "later",
+    threadId: "thread",
+    seq: 2,
+    text: "Later",
+  });
+
+  const rows = mergeEncounteredRows(
+    "thread",
+    [later, earlier],
+    [
+      { ...earlier, text: "Revisited" },
+      conversationRow({ id: "foreign", threadId: "other", text: "Hidden" }),
+    ],
+  );
+
+  expect(rows.map((row) => row.id)).toEqual(["earlier", "later"]);
+  expect(rows[0]?.text).toBe("Revisited");
+
+  const large = mergeEncounteredRows(
+    "thread",
+    Array.from({ length: 20 }, (_, i) =>
+      conversationRow({
+        id: String(i),
+        threadId: "thread",
+        text: "x".repeat(4000),
+        seq: i,
+      }),
+    ),
+  );
+
+  expect(large.length).toBeLessThanOrEqual(8);
+  expect(
+    large.reduce((bytes, row) => bytes + JSON.stringify(row).length * 2, 0),
+  ).toBeLessThanOrEqual(16 * 1024);
+
+  const value = {
+    ...record(),
+    encounteredRows: rows,
+    thumbnails: [historyImage("earlier"), historyImage("later")],
+  };
+
+  const compact = compactThreadOpenSnapshot(value)!;
+  expect(compact.encounteredRows).toEqual(rows);
+  expect(
+    (compact.timeline as { rows: { id: string }[] }).rows.some(
+      (row) => row.id === "earlier",
+    ),
+  ).toBe(false);
+});
+
+function historyImage(rowId: string, capturedAt = Date.now()) {
+  return {
+    src: `/api/v1/projects/project/attachments/content?path=${rowId}.png&thumbnailWidth=640&thumbnailMode=fast`,
+    blob: new Blob([rowId], { type: "image/png" }),
+    capturedAt,
+    expiresAt: capturedAt + 86400000,
+    rowIds: [rowId],
+    viewedAt: capturedAt,
+  };
+}
+
+it("applies two concurrent viewed patches to the latest canonical body and newest bytes", () => {
+  const older = record();
+
+  const latest = {
+    ...record(),
+    savedAt: older.savedAt + 10,
+    timeline: makeThreadTimelineResponse({
+      runtimeId: "runtime",
+      rows: [
+        conversationRow({
+          id: "latest",
+          threadId: "thread",
+          text: "Newest live answer",
+        }),
+      ],
+    }),
+    thumbnails: [historyImage("first", older.savedAt + 1)],
+  };
+
+  vi.spyOn(Date, "now").mockReturnValue(older.savedAt + 100);
+
+  const first = conversationRow({
+    id: "first",
+    threadId: "thread",
+    text: "First image",
+    seq: 1,
+  });
+
+  const second = conversationRow({
+    id: "second",
+    threadId: "thread",
+    text: "Second image",
+    seq: 2,
+  });
+
+  const one = applyViewedSnapshotPatch(
+    latest,
+    older,
+    [historyImage("first", older.savedAt)],
+    [first],
+  );
+
+  const two = applyViewedSnapshotPatch(
+    one,
+    older,
+    [historyImage("second", older.savedAt)],
+    [second],
+  );
+
+  expect(two.timeline).toEqual(latest.timeline);
+  expect(two.savedAt).toBe(latest.savedAt);
+  expect(savedEncounteredRows(two).map((row) => row.id)).toEqual([
+    "first",
+    "second",
+  ]);
+  expect(
+    (two.thumbnails as ReturnType<typeof historyImage>[]).find((image) =>
+      image.src.includes("first.png"),
+    )?.capturedAt,
+  ).toBe(older.savedAt + 1);
+  vi.restoreAllMocks();
+});
+
+it("does not renew historical text through unrelated recent sync after its image expires or is evicted", () => {
+  const now = Date.now();
+
+  vi.spyOn(Date, "now").mockReturnValue(now);
+
+  const historical = conversationRow({
+    id: "old",
+    threadId: "thread",
+    text: "Old private image",
+    seq: 1,
+  });
+
+  const saved = {
+    ...record(),
+    encounteredRows: [historical],
+    thumbnails: [historyImage("old", now - 86399999)],
+  };
+
+  expect(savedEncounteredRows(saved)).toHaveLength(1);
+  vi.spyOn(Date, "now").mockReturnValue(now + 2);
+  const newer = { ...record(), savedAt: now + 2 };
+  expect(
+    savedEncounteredRows(applyViewedSnapshotPatch(saved, newer, [], [])),
+  ).toHaveLength(0);
+  expect(savedEncounteredRows({ ...saved, thumbnails: [] })).toHaveLength(0);
+  vi.restoreAllMocks();
+});
+
+it("expires encountered text without hiding the saved latest viewport", async () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  setThreadOpenProjection("thread", {
+    scope: JSON.stringify(["enrolled", "member", "runtime"]),
+    threadId: "thread",
+    projectId: "project",
+    savedAt: now,
+    rows: [
+      conversationRow({ id: "latest", threadId: "thread", text: "Latest" }),
+    ],
+    encounteredRows: [
+      conversationRow({ id: "old", threadId: "thread", text: "Historical" }),
+    ],
+    encounteredUntil: { old: now + 100 },
+  });
+  expect(readThreadOpenProjection("thread")?.encounteredRows).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(101);
+  expect(readThreadOpenProjection("thread")?.encounteredRows).toHaveLength(0);
+  expect(readThreadOpenProjection("thread")?.rows[0]?.id).toBe("latest");
+  vi.useRealTimers();
 });

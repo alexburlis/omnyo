@@ -18,6 +18,7 @@ const readerScript = String.raw`(() => {
   let generation = 0,
     closed = false,
     images = [],
+    rowTimers = [],
     database;
   const valid = () =>
     !closed &&
@@ -32,6 +33,8 @@ const readerScript = String.raw`(() => {
   function clearImages() {
     for (const url of images) URL.revokeObjectURL(url);
     images = [];
+    for (const timer of rowTimers) clearTimeout(timer);
+    rowTimers = [];
   }
   function report(kind, path) {
     if (parent !== window)
@@ -164,9 +167,13 @@ const readerScript = String.raw`(() => {
       };
     });
   }
+  function validMedia(media) {
+    const capturedAt = media?.capturedAt ?? media?.expiresAt - 86400000;
+    return media && Number.isFinite(capturedAt) && capturedAt <= Date.now() && media.expiresAt <= capturedAt + 86400000 && media.expiresAt > Date.now() && media.blob instanceof Blob && /^image\/(?:png|jpeg|webp|avif)$/i.test(media.blob.type) && media.blob.size > 0 && media.blob.size <= 524288;
+  }
   function thumb(media, box) {
     if (
-      !(media.blob instanceof Blob) ||
+      !validMedia(media) ||
       !/^image\/(?:png|jpeg|webp|avif)$/i.test(media.blob.type) ||
       media.blob.size === 0 ||
       media.blob.size > 524288 ||
@@ -236,6 +243,7 @@ const readerScript = String.raw`(() => {
     document.querySelector("[data-saved-coverage]").textContent =
       record.coverage === "first-screen" ? "Saved recent messages" : "Saved copy";
     const rows = [];
+    const rowIds = new Set();
     function append(row) {
       if (!row || row.threadId !== id) return;
       if (row.kind === "turn" && Array.isArray(row.children)) {
@@ -245,16 +253,29 @@ const readerScript = String.raw`(() => {
       if (
         row.kind === "conversation" &&
         (row.role === "assistant" || row.role === "user") &&
-        typeof row.text === "string"
-      )
+        typeof row.text === "string" && !rowIds.has(row.id)
+      ) {
+        rowIds.add(row.id);
         rows.push(row);
+      }
     }
+    const media = Array.isArray(record.thumbnails) ? record.thumbnails.slice(0, 4).filter(validMedia) : [];
+    // Separate partial history never expands the initial latest viewport.
+    const recentRows = [];
     for (const row of timeline.rows) append(row);
-    const media = Array.isArray(record.thumbnails)
-      ? record.thumbnails.slice(0, 4)
-      : [];
+    recentRows.push(...rows);
+    const encounteredRows = Array.isArray(record.encounteredRows) ? record.encounteredRows.slice(0, 8) : [];
+    if (JSON.stringify(encounteredRows).length * 2 <= 16 * 1024) for (const row of encounteredRows) if (media.some(item => item.rowIds?.includes(row.id))) append(row);
+    const extraRows = rows.filter(row => !recentRows.includes(row));
+    rows.length = 0;
+    rows.push(...extraRows.sort((a, b) => a.sourceSeqStart - b.sourceSeqStart), ...recentRows);
     function body(row) {
       const article = document.createElement("article");
+      if (extraRows.includes(row)) {
+        const associated = media.filter(item => item.rowIds?.includes(row.id) && validMedia(item));
+        if (!associated.length) return article;
+        rowTimers.push(setTimeout(() => article.remove(), Math.max(...associated.map(item => item.expiresAt)) - Date.now()));
+      }
       article.dataset.timelineRowKind = row.role;
       article.dataset.timelineRowId = row.id;
       article.dataset.messageRole = row.role;
@@ -263,7 +284,7 @@ const readerScript = String.raw`(() => {
         if (item?.rowIds?.includes(row.id)) thumb(item, article);
       return article;
     }
-    let start = Math.max(0, rows.length - 8);
+    let start = extraRows.length + Math.max(0, recentRows.length - 8);
     if (start > 0) {
       const earlier = text("button", "Earlier messages");
       earlier.onclick = () => {
@@ -445,7 +466,7 @@ export const publicNativeReadDocumentTemplate = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gF/EUo6qe01L++eY4tuo6ERl/AIj442mVom4qiVX0b8='; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ldwgyQHu3ROpHoGTewZV4u0xlwzqPg6z/R8BeLzF6ao='; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <style>${readerStyle}</style>
 </head>
 <body>

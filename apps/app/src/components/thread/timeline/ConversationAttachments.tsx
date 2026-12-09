@@ -158,6 +158,7 @@ function ConversationThumbnail({
   return (
     <img
       {...attrs}
+      data-enrolled-thumbnail-src={src}
       src={replica ?? src}
       srcSet={replica ? undefined : srcSet}
     />

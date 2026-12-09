@@ -1,3 +1,4 @@
+import { allowedThreadThumbnailUrl } from "@/lib/enrolled-thumbnail-url";
 import { z } from "zod";
 import {
   setThreadOpenProjection,
@@ -77,6 +78,7 @@ export interface SnapshotRecord {
   bootstrap: unknown;
   timeline: unknown;
   thumbnails?: unknown;
+  encounteredRows?: unknown;
 }
 
 interface ThreadOpenSnapshot {
@@ -118,6 +120,10 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
       ? { coverage: "first-screen" as const }
       : {}),
     ...(typeof value.priority === "number" ? { priority: value.priority } : {}),
+    ...(Number.isSafeInteger(value.omittedThumbnails) &&
+    Number(value.omittedThumbnails) >= 0
+      ? { omittedThumbnails: Number(value.omittedThumbnails) }
+      : {}),
     key: value.key,
     origin: value.origin,
     scope: value.scope,
@@ -127,6 +133,7 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
     bootstrap: value.bootstrap,
     timeline: value.timeline,
     thumbnails: value.thumbnails,
+    encounteredRows: value.encounteredRows,
   };
 }
 
@@ -400,6 +407,7 @@ export function compactThreadOpenSnapshot(
     bootstrap: bootstrap.data,
     timeline: { runtimeId: timeline.data.runtimeId, rows },
     thumbnails: undefined,
+    encounteredRows: savedEncounteredRows(record),
   };
 
   while (
@@ -418,10 +426,191 @@ export function compactThreadOpenSnapshot(
   return value;
 }
 
+export function mergeEncounteredRows(
+  threadId: string,
+  ...values: unknown[]
+): import("@omnyo/server-contract").TimelineConversationRow[] {
+  const rows = new Map<
+    string,
+    import("@omnyo/server-contract").TimelineConversationRow
+  >();
+
+  let bytes = 0;
+
+  for (const value of values.reverse()) {
+    if (!Array.isArray(value)) continue;
+
+    for (const candidate of [...value].reverse()) {
+      const parsed = timelineRowSchema.safeParse(candidate);
+
+      if (
+        !parsed.success ||
+        parsed.data.kind !== "conversation" ||
+        parsed.data.threadId !== threadId ||
+        rows.has(parsed.data.id)
+      )
+        continue;
+      const size = JSON.stringify(parsed.data).length * 2;
+
+      if (rows.size >= 8 || bytes + size > 16 * 1024) continue;
+      rows.set(parsed.data.id, parsed.data);
+      bytes += size;
+    }
+  }
+
+  return [...rows.values()].sort(
+    (a, b) =>
+      a.sourceSeqStart - b.sourceSeqStart ||
+      a.createdAt - b.createdAt ||
+      a.id.localeCompare(b.id),
+  );
+}
+
+function validSavedImages(
+  record: SnapshotRecord,
+): import("@/lib/enrolled-thumbnail-store").StoredThreadThumbnail[] {
+  if (
+    !Array.isArray(record.thumbnails) ||
+    !isPlainObject(record.bootstrap) ||
+    typeof record.bootstrap.projectId !== "string"
+  )
+    return [];
+  const projectId = record.bootstrap.projectId;
+
+  return record.thumbnails.filter(
+    (
+      item,
+    ): item is import("@/lib/enrolled-thumbnail-store").StoredThreadThumbnail => {
+      if (
+        !item ||
+        typeof item.src !== "string" ||
+        !(item.blob instanceof Blob) ||
+        !/^image\/(?:png|jpeg|webp|avif)$/iu.test(item.blob.type) ||
+        item.blob.size === 0 ||
+        item.blob.size > 512 * 1024 ||
+        typeof item.expiresAt !== "number" ||
+        item.expiresAt <= Date.now() ||
+        (item.rowIds !== undefined &&
+          (!Array.isArray(item.rowIds) ||
+            item.rowIds.length > 64 ||
+            !item.rowIds.every(
+              (id: unknown) =>
+                typeof id === "string" && id.length > 0 && id.length <= 512,
+            )))
+      )
+        return false;
+
+      const capturedAt =
+        item.capturedAt ?? item.expiresAt - THREAD_OPEN_SNAPSHOT_MAX_AGE_MS;
+
+      return (
+        Number.isFinite(capturedAt) &&
+        capturedAt <= Date.now() &&
+        item.expiresAt <= capturedAt + THREAD_OPEN_SNAPSHOT_MAX_AGE_MS &&
+        allowedThreadThumbnailUrl(
+          item.src,
+          record.threadId,
+          projectId,
+        )?.searchParams.has("thumbnailWidth") === true
+      );
+    },
+  );
+}
+
+export function savedEncounteredRows(
+  record: SnapshotRecord,
+): import("@omnyo/server-contract").TimelineConversationRow[] {
+  const images = validSavedImages(record);
+
+  return mergeEncounteredRows(record.threadId, record.encounteredRows).filter(
+    (row) => images.some((image) => image.rowIds?.includes(row.id)),
+  );
+}
+
+function encounteredExpiry(record: SnapshotRecord): Record<string, number> {
+  const expiry: Record<string, number> = {};
+
+  for (const image of validSavedImages(record))
+    for (const id of image.rowIds ?? [])
+      expiry[id] = Math.max(expiry[id] ?? 0, image.expiresAt);
+
+  return expiry;
+}
+
+function mergeSavedMedia(
+  previous: SnapshotRecord | undefined,
+  record: SnapshotRecord,
+): SnapshotRecord {
+  const images = new Map<
+    string,
+    import("@/lib/enrolled-thumbnail-store").StoredThreadThumbnail
+  >();
+
+  for (const item of [
+    ...(previous ? validSavedImages(previous) : []),
+    ...validSavedImages(record),
+  ]) {
+    const old = images.get(item.src);
+
+    if (old && (old.capturedAt ?? 0) > (item.capturedAt ?? 0)) continue;
+    images.set(
+      item.src,
+      old && old.capturedAt === item.capturedAt
+        ? {
+            ...item,
+            viewedAt: Math.max(old.viewedAt ?? 0, item.viewedAt ?? 0),
+            rowIds: [
+              ...new Set([...(old.rowIds ?? []), ...(item.rowIds ?? [])]),
+            ].slice(0, 64),
+          }
+        : item,
+    );
+  }
+
+  const body =
+    previous && previous.savedAt > record.savedAt ? previous : record;
+
+  const merged = {
+    ...body,
+    encounteredRows: mergeEncounteredRows(
+      record.threadId,
+      previous?.encounteredRows,
+      record.encounteredRows,
+    ),
+    omittedThumbnails: Math.max(
+      previous?.omittedThumbnails ?? 0,
+      record.omittedThumbnails ?? 0,
+      images.size - 4,
+    ),
+    thumbnails: [...images.values()]
+      .sort((a, b) => (b.viewedAt ?? 0) - (a.viewedAt ?? 0))
+      .slice(0, 4),
+  };
+
+  return { ...merged, encounteredRows: savedEncounteredRows(merged) };
+}
+
+export function applyViewedSnapshotPatch(
+  latest: SnapshotRecord | undefined,
+  fallback: SnapshotRecord,
+  thumbnails: unknown,
+  rows: unknown,
+): SnapshotRecord {
+  const body = latest ?? fallback;
+
+  return mergeSavedMedia(body, { ...body, thumbnails, encounteredRows: rows });
+}
+
 export function selectThreadOpenSnapshots(
   records: readonly SnapshotRecord[],
 ): SnapshotRecord[] {
-  const ordered = [...records]
+  const ordered = records
+    .map((record) => ({
+      ...record,
+      thumbnails:
+        record.thumbnails === undefined ? undefined : validSavedImages(record),
+      encounteredRows: savedEncounteredRows(record),
+    }))
     .sort(
       (a, b) =>
         (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
@@ -465,20 +654,39 @@ export function selectThreadOpenSnapshots(
       continue;
     }
 
-    const withImages = { ...compact, thumbnails: original.thumbnails };
-    const imageSize = measureThreadOpenSnapshotBytes(withImages);
+    const withImages: SnapshotRecord = { ...compact, thumbnails: [] };
+    let imageSize = compactSize;
 
-    if (
-      imageSize <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES &&
-      bytes - compactSize + imageSize <= THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
-    ) {
-      selected[index] = withImages;
-      bytes += imageSize - compactSize;
-    } else if (Array.isArray(original.thumbnails))
-      selected[index] = {
-        ...compact,
-        omittedThumbnails: original.thumbnails.length,
+    const images = Array.isArray(original.thumbnails)
+      ? original.thumbnails
+      : [];
+
+    for (const image of images) {
+      const candidate = {
+        ...withImages,
+        thumbnails: [...(withImages.thumbnails as unknown[]), image],
       };
+
+      const size = measureThreadOpenSnapshotBytes(candidate);
+
+      if (
+        size > THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES ||
+        bytes - compactSize + size > THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
+      )
+        continue;
+      withImages.thumbnails = candidate.thumbnails;
+      imageSize = size;
+    }
+
+    if (!(withImages.thumbnails as unknown[]).length)
+      withImages.thumbnails = undefined;
+    withImages.omittedThumbnails =
+      (original.omittedThumbnails ?? 0) +
+      images.length -
+      ((withImages.thumbnails as unknown[] | undefined)?.length ?? 0);
+    withImages.encounteredRows = savedEncounteredRows(withImages);
+    selected[index] = withImages;
+    bytes += imageSize - compactSize;
   }
 
   return selected;
@@ -528,6 +736,8 @@ export function seedThreadOpenSnapshot(
       projectId: bootstrap.data.projectId,
       savedAt: record.savedAt,
       rows: timeline.data.rows,
+      encounteredRows: savedEncounteredRows(record),
+      encounteredUntil: encounteredExpiry(record),
     });
 
     return true;
@@ -556,6 +766,15 @@ export function seedThreadOpenSnapshot(
     return false;
 
   restoreThreadThumbnails(threadId, record.thumbnails);
+  setThreadOpenProjection(threadId, {
+    scope: authority.key,
+    threadId,
+    projectId: snapshot.bootstrap.projectId,
+    savedAt: record.savedAt,
+    rows: [],
+    encounteredRows: savedEncounteredRows(record),
+    encounteredUntil: encounteredExpiry(record),
+  });
   rememberThreadTimelineRuntimeId(queryClient, threadId, snapshot.runtimeId);
   admitThreadTimelineHistory(queryClient, threadId, snapshot.timeline);
   ingestThreadDetailBootstrap({ queryClient, thread: snapshot.bootstrap });
@@ -606,8 +825,13 @@ export function measureThreadOpenSnapshotBytes(value: unknown): number {
 async function writeRecords(
   records: readonly SnapshotRecord[],
   deletedKeys: readonly string[],
+  viewed: {
+    fallback: SnapshotRecord;
+    thumbnails: unknown;
+    rows: unknown;
+  }[] = [],
 ): Promise<void> {
-  const authority = getThreadOpenReadAuthority();
+  let authority = getThreadOpenReadAuthority();
   const database = await openDatabase();
 
   if (
@@ -627,12 +851,15 @@ async function writeRecords(
 
     const existing = await requestResult(store.getAll());
 
-    if (authority.key !== getThreadOpenReadAuthority()?.key) {
+    const currentAuthority = getThreadOpenReadAuthority();
+
+    if (!currentAuthority || authority.key !== currentAuthority.key) {
       transaction.abort();
 
       return;
     }
 
+    authority = currentAuthority;
     const retained = new Map<string, SnapshotRecord>();
 
     for (const value of existing) {
@@ -642,6 +869,9 @@ async function writeRecords(
         record &&
         record.scope === authority.key &&
         authority.threadIds.has(record.threadId) &&
+        isPlainObject(record.bootstrap) &&
+        typeof record.bootstrap.projectId === "string" &&
+        authority.projectIds.has(record.bootstrap.projectId) &&
         record.runtimeId === authority.runtimeId &&
         Date.now() - record.savedAt <= THREAD_OPEN_SNAPSHOT_MAX_AGE_MS
       )
@@ -651,9 +881,39 @@ async function writeRecords(
     for (const record of records)
       if (
         record.scope === authority.key &&
-        authority.threadIds.has(record.threadId)
+        authority.threadIds.has(record.threadId) &&
+        isPlainObject(record.bootstrap) &&
+        typeof record.bootstrap.projectId === "string" &&
+        authority.projectIds.has(record.bootstrap.projectId)
       )
-        retained.set(record.key, record);
+        retained.set(
+          record.key,
+          mergeSavedMedia(retained.get(record.key), record),
+        );
+
+    for (const patch of viewed) {
+      const record = patch.fallback;
+
+      if (
+        record.scope !== authority.key ||
+        record.runtimeId !== authority.runtimeId ||
+        !authority.threadIds.has(record.threadId) ||
+        !isPlainObject(record.bootstrap) ||
+        typeof record.bootstrap.projectId !== "string" ||
+        !authority.projectIds.has(record.bootstrap.projectId)
+      )
+        continue;
+      retained.set(
+        record.key,
+        applyViewedSnapshotPatch(
+          retained.get(record.key),
+          record,
+          patch.thumbnails,
+          patch.rows,
+        ),
+      );
+    }
+
     store.clear();
     const selected = selectThreadOpenSnapshots([...retained.values()]);
 
@@ -675,6 +935,86 @@ async function writeRecords(
   } catch {
     return;
   }
+}
+
+export async function persistViewedThreadThumbnail(
+  queryClient: QueryClient,
+  threadId: string,
+  row: import("@omnyo/server-contract").TimelineRow,
+): Promise<void> {
+  const authority = getThreadOpenReadAuthority(threadId);
+  const origin = currentOrigin();
+
+  if (
+    !authority ||
+    !origin ||
+    row.threadId !== threadId ||
+    row.kind !== "conversation"
+  )
+    return;
+  const existing = await readThreadOpenSnapshot(threadId);
+
+  if (getThreadOpenReadAuthority(threadId)?.key !== authority.key) return;
+  let record = existing;
+
+  if (!record && authority.source !== "grant") {
+    const bootstrap = queryClient.getQueryData<ThreadWithIncludesResponse>(
+      threadDetailBootstrapQueryKey(threadId),
+    );
+
+    const timeline = queryClient.getQueryData<ThreadTimelineResponse>(
+      threadTimelineQueryKey(threadId),
+    );
+
+    if (
+      !bootstrap ||
+      !timeline ||
+      timeline.delta !== undefined ||
+      timeline.runtimeId !== authority.runtimeId ||
+      !authority.projectIds.has(bootstrap.projectId) ||
+      queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
+        ?.isInvalidated ||
+      queryClient.getQueryState(threadTimelineQueryKey(threadId))?.isInvalidated
+    )
+      return;
+    record = {
+      schema: SNAPSHOT_SCHEMA_VERSION,
+      key: snapshotKey(origin, threadId),
+      origin,
+      scope: authority.key,
+      runtimeId: authority.runtimeId,
+      threadId,
+      savedAt: Math.min(
+        queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))!
+          .dataUpdatedAt,
+        queryClient.getQueryState(threadTimelineQueryKey(threadId))!
+          .dataUpdatedAt,
+      ),
+      bootstrap,
+      timeline,
+    };
+  }
+
+  if (
+    !record ||
+    !isPlainObject(record.bootstrap) ||
+    typeof record.bootstrap.projectId !== "string" ||
+    !getThreadOpenReadAuthority(threadId)?.projectIds.has(
+      record.bootstrap.projectId,
+    )
+  )
+    return;
+  await writeRecords(
+    [],
+    [],
+    [
+      {
+        fallback: record,
+        thumbnails: captureThreadThumbnails(threadId),
+        rows: [row],
+      },
+    ],
+  );
 }
 
 function whenIdle(callback: () => void): void {

@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import type { TimelineRow } from "@omnyo/server-contract";
 import { useThreadOpenProjection } from "@/hooks/cache-owners/thread-open-projection";
 import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
@@ -17,6 +19,8 @@ export function GrantedThreadTimeline({
   const { isBoundedPane } = usePaneContext();
   const viewState = useTimelineScrollViewState(threadId);
   const projection = useThreadOpenProjection(threadId);
+  const [showEncountered, setShowEncountered] = useState(false);
+  useEffect(() => setShowEncountered(false), [threadId]);
 
   const {
     timelineRows: liveRows,
@@ -28,8 +32,28 @@ export function GrantedThreadTimeline({
     loadOlderTimelineRows,
   } = useThreadTimelineController({ threadId, enabled: timelineEnabled });
 
-  const timelineRows =
-    liveRows.length > 0 ? liveRows : (projection?.rows ?? []);
+  const recentRows = liveRows.length > 0 ? liveRows : (projection?.rows ?? []);
+  const known = new Set<string>();
+
+  const visit = (row: TimelineRow) => {
+    known.add(row.id);
+
+    if (row.kind === "turn") row.children?.forEach(visit);
+  };
+
+  recentRows.forEach(visit);
+
+  const encountered = (projection?.encounteredRows ?? []).filter(
+    (row) => !known.has(row.id),
+  );
+
+  const timelineRows = showEncountered
+    ? [...encountered, ...recentRows].sort(
+        (a, b) => a.sourceSeqStart - b.sourceSeqStart,
+      )
+    : recentRows;
+
+  const hasSavedEarlier = !showEncountered && encountered.length > 0;
 
   const partial = liveRows.length === 0 && projection !== null;
 
@@ -50,9 +74,19 @@ export function GrantedThreadTimeline({
         >
           <ThreadTimelineSurface
             hasPagedHistory={hasPagedHistory}
-            hasOlderTimelineRows={!partial && hasOlderTimelineRows}
+            hasOlderTimelineRows={
+              hasSavedEarlier || (!partial && hasOlderTimelineRows)
+            }
             isLoadingOlderTimelineRows={isLoadingOlderTimelineRows}
-            onLoadOlderRows={partial ? undefined : loadOlderTimelineRows}
+            onLoadOlderRows={
+              hasSavedEarlier
+                ? async () => {
+                    setShowEncountered(true);
+                  }
+                : partial
+                  ? undefined
+                  : loadOlderTimelineRows
+            }
             activeThinking={null}
             contextBoundarySeq={contextBoundarySeq}
             isThreadTimelinePending={!partial && timelineLoading}

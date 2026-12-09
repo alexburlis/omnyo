@@ -1,3 +1,4 @@
+import { allowedThreadThumbnailUrl as allowedUrl } from "./enrolled-thumbnail-url";
 import type { TimelineRow } from "@omnyo/server-contract";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -16,6 +17,7 @@ import {
   readThreadThumbnail,
   storeThreadThumbnail,
   associateThreadThumbnailRows,
+  markThreadThumbnailViewed,
 } from "./enrolled-thumbnail-store";
 
 export { retainEnrolledChatThumbnails } from "./enrolled-thumbnail-store";
@@ -34,60 +36,6 @@ const MAX_PER_THREAD = 4;
 const parser = unified().use(remarkParse);
 
 const raster = /\.(?:jpg|jpeg|png|avif|webp)$/iu;
-
-const widths = new Set(["160", "320", "640", "960", "1280"]);
-
-function allowedUrl(
-  src: string,
-  threadId: string,
-  projectId: string,
-): URL | null {
-  if (!src.startsWith("/api/v1/") || /[\\\s#]/u.test(src)) return null;
-  const url = new URL(src, window.location.origin);
-
-  if (url.origin !== window.location.origin) return null;
-
-  const projectRoute =
-    url.pathname ===
-    `/api/v1/projects/${encodeURIComponent(projectId)}/attachments/content`;
-
-  const threadRoute = url.pathname.startsWith(
-    `/api/v1/threads/${encodeURIComponent(threadId)}/host-files/`,
-  );
-
-  if (!projectRoute && !threadRoute) return null;
-  const path = projectRoute ? url.searchParams.get("path") : url.pathname;
-
-  if (!path || !raster.test(path)) return null;
-
-  if (
-    projectRoute &&
-    (path.startsWith("/") ||
-      path.includes("\\") ||
-      path.split("/").some((segment) => segment === ".." || segment === "."))
-  )
-    return null;
-
-  const permitted = projectRoute
-    ? ["path", "thumbnailWidth", "thumbnailMode"]
-    : ["thumbnailWidth", "thumbnailMode"];
-
-  for (const key of url.searchParams.keys()) {
-    if (!permitted.includes(key) || url.searchParams.getAll(key).length !== 1)
-      return null;
-  }
-
-  const width = url.searchParams.get("thumbnailWidth");
-  const mode = url.searchParams.get("thumbnailMode");
-
-  return width === null
-    ? mode === null
-      ? url
-      : null
-    : widths.has(width) && mode === "fast"
-      ? url
-      : null;
-}
 
 function markdownSource(
   raw: string,
@@ -240,6 +188,7 @@ function selectVariant(sources: FastInlineImageSources): string {
 async function synchronizeOne(
   batch: ThumbnailBatch,
   sources: PlannedThreadThumbnail,
+  viewedUrl?: string,
 ): Promise<void> {
   const current = () =>
     !batch.signal.aborted &&
@@ -250,17 +199,19 @@ async function synchronizeOne(
   if (readThreadThumbnail(batch.threadId, sources.src)) {
     associateThreadThumbnailRows(batch.threadId, sources.src, sources.rowIds);
 
+    if (viewedUrl) markThreadThumbnailViewed(batch.threadId, sources.src);
+
     return;
   }
 
-  const url = selectVariant(sources);
+  const url = viewedUrl ?? selectVariant(sources);
   const route = allowedUrl(url, batch.threadId, batch.projectId);
 
   if (!route?.searchParams.has("thumbnailWidth")) return;
 
   const response = await fetch(url, {
     signal: batch.signal,
-    cache: "no-store",
+    cache: viewedUrl ? "force-cache" : "no-store",
     redirect: "error",
     credentials: "same-origin",
   });
@@ -307,7 +258,7 @@ async function synchronizeOne(
     reader.releaseLock();
   }
 
-  if (current())
+  if (current()) {
     storeThreadThumbnail(
       batch.scope,
       batch.threadId,
@@ -316,7 +267,11 @@ async function synchronizeOne(
       undefined,
       undefined,
       sources.rowIds,
+      viewedUrl ? Date.now() : undefined,
     );
+
+    if (viewedUrl) markThreadThumbnailViewed(batch.threadId, sources.src);
+  }
 }
 
 export async function synchronizeThreadThumbnails(
@@ -340,4 +295,35 @@ export async function synchronizeThreadThumbnails(
   ) {
     console.warn("[Omnyo] A recent chat thumbnail could not be synchronized.");
   }
+}
+
+export async function synchronizeViewedThreadThumbnail(
+  args: Omit<ThumbnailBatch, "rows"> & {
+    src: string;
+    currentSrc: string;
+    rowId: string;
+  },
+): Promise<void> {
+  const source = allowedUrl(args.src, args.threadId, args.projectId);
+  const viewed = allowedUrl(args.currentSrc, args.threadId, args.projectId);
+
+  if (
+    !source?.searchParams.has("thumbnailWidth") ||
+    !viewed?.searchParams.has("thumbnailWidth")
+  )
+    return;
+  const canonical = new URL(source);
+  const variant = new URL(viewed);
+
+  for (const url of [canonical, variant]) {
+    url.searchParams.delete("thumbnailWidth");
+    url.searchParams.delete("thumbnailMode");
+  }
+
+  if (canonical.href !== variant.href) return;
+  await synchronizeOne(
+    { ...args, rows: [] },
+    { src: args.src, srcSet: "", rowIds: [args.rowId] },
+    args.currentSrc,
+  );
 }

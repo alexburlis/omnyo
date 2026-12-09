@@ -1,3 +1,5 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { observeViewedThreadThumbnails } from "@/lib/enrolled-viewed-thumbnails";
 import { observeChatReadPaint } from "@/lib/chat-read-painted";
 import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
 import type { ThreadWorkSummary } from "@omnyo/domain";
@@ -2764,7 +2766,10 @@ function TimelineRowsList({
   unreadDividerAutoScroll,
   unreadDividerPlacement,
 }: TimelineRowsListProps) {
-  const { threadId } = useTimelineRendererStaticContext();
+  const { threadId, projectId } = useTimelineRendererStaticContext();
+  const queryClient = useQueryClient();
+  const currentRows = useRef(rows);
+  currentRows.current = rows;
   const isTopLevelList = spacing === "top-level";
 
   const unreadCutoffAt =
@@ -2899,6 +2904,30 @@ function TimelineRowsList({
 
     return observeChatReadPaint(listRef.current, threadId);
   }, [isTopLevelList, threadId]);
+
+  useEffect(() => {
+    if (!isTopLevelList || !threadId || !projectId || !listRef.current) return;
+
+    return observeViewedThreadThumbnails(listRef.current, {
+      threadId,
+      projectId,
+      queryClient,
+      getRow: (id) => {
+        const pending = [...currentRows.current];
+
+        while (pending.length) {
+          const row = pending.pop()!;
+
+          if (row.id === id && row.kind === "conversation") return row;
+
+          if (row.kind === "turn" && row.children)
+            pending.push(...row.children);
+        }
+
+        return undefined;
+      },
+    });
+  }, [isTopLevelList, threadId, projectId, queryClient]);
 
   const searchLocation = useSearchMessageLocation();
 

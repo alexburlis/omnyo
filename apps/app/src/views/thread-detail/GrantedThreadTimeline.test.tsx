@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -91,11 +98,16 @@ afterEach(() => {
   resetSidebarBootstrapCacheForTest();
   state.snapshots.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it.each([false, true])(
   "paints the real saved sidebar, timeline and thumbnail with boot/configuration blocked (partial=%s), without a composer; sign-out removes them",
   async (partial) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+      2000,
+    );
     const now = Date.now();
     state.scope = JSON.stringify([window.location.origin, "server"]);
     state.grant = {
@@ -172,9 +184,20 @@ it.each([false, true])(
         ],
         maxSeq: 1,
       }),
+      encounteredRows: [
+        conversationRow({
+          id: "historical",
+          threadId: "t",
+          role: "assistant",
+          seq: 0,
+          text:
+            "Historical image body.\n\n![Historical screenshot](" + image + ")",
+        }),
+      ],
       thumbnails: [
         {
           src: image,
+          rowIds: ["m", "historical"],
           blob: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
           capturedAt: now - 1000,
           expiresAt: now + 3600000,
@@ -249,6 +272,18 @@ it.each([false, true])(
     );
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(state.mutate).not.toHaveBeenCalled();
+    expect(screen.queryByText("Historical image body.")).toBeNull();
+
+    const viewport = document.querySelector<HTMLElement>(
+      "[data-page-scroll-viewport]",
+    )!;
+
+    viewport.scrollTop = 0;
+    fireEvent.wheel(viewport, { deltaY: -100 });
+    expect(await screen.findByText("Historical image body.")).toBeTruthy();
+    expect(
+      screen.getByAltText("Historical screenshot").getAttribute("src"),
+    ).toBe("blob:saved-screenshot");
 
     if (partial)
       expect(

@@ -18,6 +18,7 @@ export interface StoredThreadThumbnail {
   expiresAt: number;
   capturedAt?: number;
   rowIds?: string[];
+  viewedAt?: number;
 }
 
 function lifetime(src: string): number {
@@ -127,6 +128,7 @@ export function storeThreadThumbnail(
   expiresAt = Date.now() + lifetime(src),
   capturedAt = Date.now(),
   rowIds?: string[],
+  viewedAt?: number,
 ): void {
   const authority = getThreadOpenReadAuthority(threadId);
 
@@ -150,10 +152,14 @@ export function storeThreadThumbnail(
   remove(key);
 
   while (thumbnails.size >= MAX_ENTRIES || total + blob.size > MAX_BYTES) {
-    const oldest = thumbnails.keys().next();
+    const oldest = [...thumbnails.entries()].sort(
+      (a, b) => (a[1].viewedAt ?? 0) - (b[1].viewedAt ?? 0),
+    )[0];
 
-    if (oldest.done) break;
-    remove(oldest.value);
+    if (!oldest) break;
+
+    if (!viewedAt && oldest[1].viewedAt) return;
+    remove(oldest[0]);
   }
 
   const timer = setTimeout(() => {
@@ -168,6 +174,7 @@ export function storeThreadThumbnail(
     expiresAt,
     capturedAt,
     rowIds,
+    viewedAt,
     bytes: blob.size,
     url: URL.createObjectURL(blob),
     timer,
@@ -183,7 +190,9 @@ export function captureThreadThumbnails(
 
   return Array.from(thumbnails.values())
     .filter((item) => item.threadId === threadId && item.expiresAt > Date.now())
-    .map(({ src, blob, capturedAt, expiresAt, rowIds }) => ({
+    .sort((a, b) => (b.viewedAt ?? 0) - (a.viewedAt ?? 0))
+    .map(({ src, blob, capturedAt, expiresAt, rowIds, viewedAt }) => ({
+      viewedAt,
       src,
       blob,
       capturedAt,
@@ -251,7 +260,14 @@ export function restoreThreadThumbnails(
       item.expiresAt,
       capturedAt,
       item.rowIds,
+      item.viewedAt,
     );
+
+    if (typeof item.viewedAt === "number" && item.viewedAt <= now) {
+      const stored = thumbnails.get(JSON.stringify([threadId, item.src]));
+
+      if (stored) stored.viewedAt = item.viewedAt;
+    }
   }
 }
 
@@ -287,4 +303,11 @@ export function associateThreadThumbnailRows(
       0,
       64,
     );
+}
+
+export function markThreadThumbnailViewed(threadId: string, src: string): void {
+  if (!scope || !canStoreThreadThumbnail(scope, threadId)) return;
+  const item = thumbnails.get(JSON.stringify([threadId, src]));
+
+  if (item) item.viewedAt = Date.now();
 }
