@@ -16,8 +16,45 @@ const revisions = new Map<string, number>();
 
 const refreshOrders = new Map<string, number>();
 
+const revocationListeners = new Map<string, Set<() => void>>();
+
+export function subscribeNativeReadGrantRevocation(
+  profileId: string,
+  listener: () => void,
+): () => void {
+  const listeners = revocationListeners.get(profileId) ?? new Set();
+
+  listeners.add(listener);
+  revocationListeners.set(profileId, listeners);
+
+  return () => {
+    listeners.delete(listener);
+
+    if (listeners.size === 0) revocationListeners.delete(profileId);
+  };
+}
+
+function notifyRevocationObserver(observer?: () => void): void {
+  try {
+    observer?.();
+  } catch {
+    console.error("Native read grant revocation observer failed");
+  }
+}
+
+function invalidateNativeReadGrant(profileId: string): number {
+  const revision = (revisions.get(profileId) ?? 0) + 1;
+
+  revisions.set(profileId, revision);
+
+  for (const listener of revocationListeners.get(profileId) ?? [])
+    notifyRevocationObserver(listener);
+
+  return revision;
+}
+
 export function clearNativeReadGrant(profileId: string): Promise<void> {
-  revisions.set(profileId, (revisions.get(profileId) ?? 0) + 1);
+  invalidateNativeReadGrant(profileId);
 
   return nativeReadGrantStore.clear(profileId);
 }
@@ -48,8 +85,10 @@ export async function nativeReadGrantRequest(
   if (!server || !server.origin.startsWith("https://")) return null;
 
   if (operation === "clear" || start.authRevoked) {
-    onRevoked?.();
-    await clearNativeReadGrant(profile.id);
+    const clearing = clearNativeReadGrant(profile.id);
+
+    notifyRevocationObserver(onRevoked);
+    await clearing;
 
     return null;
   }
@@ -112,17 +151,18 @@ export async function nativeReadGrantRequest(
     if (!canCommit()) return null;
 
     if (result.kind === "revoked") {
-      onRevoked?.();
-      await clearNativeReadGrant(profile.id);
+      const clearing = clearNativeReadGrant(profile.id);
+
+      notifyRevocationObserver(onRevoked);
+      await clearing;
 
       return null;
     }
 
     if (result.kind === "authorized") {
       if (previous && nativeReadGrantNarrowsAccess(previous, result.grant)) {
-        revision += 1;
-        revisions.set(profile.id, revision);
-        onRevoked?.();
+        revision = invalidateNativeReadGrant(profile.id);
+        notifyRevocationObserver(onRevoked);
       }
 
       await nativeReadGrantStore.write(

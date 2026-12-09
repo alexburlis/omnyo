@@ -30,7 +30,11 @@ vi.mock("@omnyo/client-core/mobile-bridge", async (original) => ({
   fetchNativeReadGrant: state.issue,
 }));
 
-import { clearNativeReadGrant, nativeReadGrantRequest } from "./read-grant";
+import {
+  clearNativeReadGrant,
+  nativeReadGrantRequest,
+  subscribeNativeReadGrantRevocation,
+} from "./read-grant";
 
 const profile = {
   id: "one",
@@ -203,3 +207,111 @@ it("does not resurrect access after native profile removal clears a pending refr
     await nativeReadGrantRequest("get", profile.serverUrl, current),
   ).toBeNull();
 });
+
+it("notifies all mounted readers synchronously when native profile access clears", async () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const stopFirst = subscribeNativeReadGrantRevocation(profile.id, first);
+  const stopSecond = subscribeNativeReadGrantRevocation(profile.id, second);
+  const clear = clearNativeReadGrant(profile.id);
+
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledOnce();
+  await clear;
+  stopFirst();
+  await clearNativeReadGrant(profile.id);
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledTimes(2);
+  stopSecond();
+});
+
+it("revokes every mounted reader before committing a reduced ACL", async () => {
+  const current = () => ({ profile, fetchImpl, authRevoked: false });
+  state.issue.mockResolvedValueOnce({ kind: "authorized", grant });
+  await nativeReadGrantRequest("refresh", profile.serverUrl, current);
+  const visible = [true, true];
+
+  const unsubscribe = visible.map((_, index) =>
+    subscribeNativeReadGrantRevocation(profile.id, () => {
+      visible[index] = false;
+    }),
+  );
+
+  try {
+    const reduced = { ...grant, threadIds: [] };
+    state.issue.mockResolvedValueOnce({ kind: "authorized", grant: reduced });
+    expect(
+      await nativeReadGrantRequest("refresh", profile.serverUrl, current),
+    ).toEqual(reduced);
+    expect(visible).toEqual([false, false]);
+    expect(
+      await nativeReadGrantRequest("get", profile.serverUrl, current),
+    ).toEqual(reduced);
+  } finally {
+    for (const stop of unsubscribe) stop();
+  }
+});
+
+it("clears durable access and notifies healthy readers when another observer throws", async () => {
+  const current = () => ({ profile, fetchImpl, authRevoked: false });
+  state.issue.mockResolvedValueOnce({ kind: "authorized", grant });
+  await nativeReadGrantRequest("refresh", profile.serverUrl, current);
+
+  const stopFailing = subscribeNativeReadGrantRevocation(profile.id, () => {
+    throw new Error("teardown");
+  });
+
+  const healthy = vi.fn();
+  const stopHealthy = subscribeNativeReadGrantRevocation(profile.id, healthy);
+  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    await clearNativeReadGrant(profile.id);
+    expect(healthy).toHaveBeenCalledOnce();
+    expect(state.entries.size).toBe(0);
+    expect(report).toHaveBeenCalledOnce();
+  } finally {
+    stopFailing();
+    stopHealthy();
+    report.mockRestore();
+  }
+});
+
+it.each(["clear", "denied", "shrink"] as const)(
+  "preserves durable %s when the request observer throws",
+  async (mode) => {
+    const current = () => ({ profile, fetchImpl, authRevoked: false });
+    state.issue.mockResolvedValueOnce({ kind: "authorized", grant });
+    await nativeReadGrantRequest("refresh", profile.serverUrl, current);
+    const healthy = vi.fn();
+    const stop = subscribeNativeReadGrantRevocation(profile.id, healthy);
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reduced = { ...grant, threadIds: [] };
+    state.issue.mockResolvedValueOnce(
+      mode === "shrink"
+        ? { kind: "authorized", grant: reduced }
+        : { kind: "revoked" },
+    );
+
+    try {
+      const result = await nativeReadGrantRequest(
+        mode === "clear" ? "clear" : "refresh",
+        profile.serverUrl,
+        current,
+        () => {
+          throw new Error("teardown");
+        },
+      );
+
+      expect(result).toEqual(mode === "shrink" ? reduced : null);
+      expect(healthy).toHaveBeenCalledOnce();
+      expect(
+        await nativeReadGrantRequest("get", profile.serverUrl, current),
+      ).toEqual(mode === "shrink" ? reduced : null);
+      expect(report).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      report.mockRestore();
+    }
+  },
+);

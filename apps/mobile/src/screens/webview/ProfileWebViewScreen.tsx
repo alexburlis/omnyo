@@ -73,6 +73,7 @@ import { Linking } from "react-native";
 import {
   nativeReadGrantRequest,
   clearNativeReadGrant,
+  subscribeNativeReadGrantRevocation,
 } from "@/lib/native/read-grant";
 import { useShellBridge } from "./useShellBridge";
 import { resolveReadReplicaScope } from "@/lib/shell/read-replica-scope";
@@ -414,6 +415,24 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
       if (message.kind === "closed") setSavedGrant(null);
     },
   });
+
+  useEffect(() => {
+    if (!profile) return;
+
+    return subscribeNativeReadGrantRevocation(profile.id, () => {
+      setSavedGrant(null);
+      setStoredReadGrantScope(null);
+
+      const event = {
+        type: "read-replica-scope-changed",
+        scope: null,
+        revoked: true,
+      } as const;
+
+      bridge.send(event);
+      savedBridge.send(event);
+    });
+  }, [profile, bridge, savedBridge]);
 
   useEffect(() => {
     if (!savedGrant) return;
