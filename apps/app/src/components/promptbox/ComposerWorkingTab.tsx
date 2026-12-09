@@ -116,11 +116,19 @@ export function ComposerWorkingProvider({
   );
 }
 
-export function ComposerWorkingDock({ children }: { children: ReactNode }) {
+export function ComposerWorkingDock({
+  children,
+  showActivity = true,
+}: {
+  children: ReactNode;
+  showActivity?: boolean;
+}) {
   const working = useContext(ComposerWorkingContext);
   const shown = working?.shown ?? null;
   const visible = working?.visible ?? false;
-  const tabOnComposer = shown !== null && !working?.queueHostClaimed;
+
+  const tabOnComposer =
+    showActivity && shown !== null && !working?.queueHostClaimed;
 
   return (
     <div

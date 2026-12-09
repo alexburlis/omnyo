@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => {
     executionControls: vi.fn(),
     isCompactViewport: false,
     isPointerCoarse: false,
+    voiceState: "idle",
     scrollToBottom: vi.fn(),
     permissionModePicker: vi.fn(),
   };
@@ -172,6 +173,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         } | null;
       };
       submission?: {
+        disabled?: boolean;
         onModifierSubmit?: () => void;
         onStop?: () => void;
         isRunning?: boolean;
@@ -235,6 +237,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           {compact?.isCompact ? <span>{compact.placeholder}</span> : null}
           <button
             type="button"
+            disabled={submission?.disabled}
             onClick={(event) => {
               if (submission?.swapSubmitActions) {
                 submission.onModifierSubmit?.();
@@ -303,7 +306,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
 
 vi.mock("@/components/promptbox/usePromptVoice", () => ({
   usePromptVoice: () => ({
-    state: "idle",
+    state: mocks.voiceState,
     isSupported: false,
     stream: null,
     start: vi.fn(),
@@ -460,6 +463,7 @@ afterEach(() => {
 beforeEach(() => {
   mocks.isCompactViewport = false;
   mocks.isPointerCoarse = false;
+  mocks.voiceState = "idle";
   resizeObserverCallback = null;
   vi.stubGlobal(
     "ResizeObserver",
@@ -599,7 +603,7 @@ describe("FollowUpPromptBox", () => {
 
     const handle = screen.getByRole("button", { name: "Show chat status" });
 
-    expect(handle.textContent).toBe("Chat status");
+    expect(handle.textContent).toBe("");
     expect(handle.closest("[data-promptbox]")).toBeNull();
     expect(handle.getAttribute("aria-controls")).toBe(tray.id);
     fireEvent.click(handle);
@@ -688,43 +692,25 @@ describe("FollowUpPromptBox", () => {
     ).toBeNull();
   });
 
-  it("tucks the phone companion into chat status while keeping it accessible", () => {
+  it("shows the existing phone companion directly beside the status disclosure", () => {
     mocks.isCompactViewport = true;
-    render(
+
+    const { container } = render(
       <FollowUpPromptBox
         {...createFollowUpPromptBoxProps({ kind: "ready" })}
         stack={null}
         inlineCompanion={
-          <div data-testid="glance-inline-bar">
+          <button data-testid="glance-inline-bar">
             Implementing header controls
-          </div>
+          </button>
         }
       />,
     );
 
     const bar = screen.getByTestId("glance-inline-bar");
-    const tray = bar.closest<HTMLElement>("[data-composer-status-tray]");
-
-    if (!tray) throw new Error("Expected status tray");
-    expect(tray.hasAttribute("inert")).toBe(true);
-    const content = tray.firstElementChild;
-
-    if (!content) throw new Error("Expected status tray content");
-    act(() => {
-      resizeObserverCallback?.(
-        [
-          {
-            target: content,
-            borderBoxSize: [{ blockSize: 40 }],
-            contentRect: { height: 40 },
-          } as unknown as ResizeObserverEntry,
-        ],
-        {} as ResizeObserver,
-      );
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Show chat status" }));
-    expect(tray.hasAttribute("inert")).toBe(false);
-    expect(tray.dataset.open).toBe("");
+    expect(bar.closest("[data-composer-status-tray]")).toBeNull();
+    expect(bar.closest("[data-composer-status-line]")).toBeTruthy();
+    expect(container.querySelector(".omnyo-working-tab")).toBeNull();
   });
 
   it.each([true, false])(
@@ -1068,6 +1054,178 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
     expect(composerShell?.hidden).toBe(false);
     expect(screen.queryByTestId("pending-interaction")).toBeNull();
+  });
+
+  it("replaces the compact composer with the action row while preserving its draft", () => {
+    mocks.isCompactViewport = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const { container, rerender } = render(<FollowUpPromptBox {...props} />);
+    const input = screen.getByLabelText<HTMLInputElement>("Follow-up prompt");
+    input.value = "Keep this draft";
+    rerender(
+      <FollowUpPromptBox
+        {...props}
+        mobileActionRow={<button>Needs you</button>}
+        composerLip={<div>Suggested reply</div>}
+        working={{
+          label: "Working",
+          detail: "Checking source",
+          thinking: false,
+          startedAt: null,
+        }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Needs you" })).toBeTruthy();
+    expect(
+      container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
+    ).toBe(true);
+    expect(screen.queryByText("Suggested reply")).toBeNull();
+    expect(container.querySelector("[data-composer-status-line]")).toBeNull();
+    expect(screen.getByLabelText("Follow-up prompt")).toBe(input);
+    rerender(<FollowUpPromptBox {...props} />);
+    expect(input.value).toBe("Keep this draft");
+    expect(
+      container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
+    ).toBe(false);
+  });
+
+  it.each(["recording", "transcribing"])(
+    "keeps the composer available during %s",
+    (state) => {
+      mocks.isCompactViewport = true;
+      mocks.voiceState = state;
+
+      const { container } = render(
+        <FollowUpPromptBox
+          {...createFollowUpPromptBoxProps({ kind: "ready" })}
+          mobileActionRow={<button>Needs you</button>}
+        />,
+      );
+
+      expect(screen.queryByRole("button", { name: "Needs you" })).toBeNull();
+      expect(
+        container.querySelector<HTMLElement>("[data-follow-up-composer]")
+          ?.hidden,
+      ).toBe(false);
+    },
+  );
+
+  it("retains queue access beside a compact action row and keeps required sends blocked", () => {
+    mocks.isCompactViewport = true;
+
+    const props = createFollowUpPromptBoxProps({
+      kind: "blocked",
+      reason: "pending-interaction",
+    });
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...props}
+        mobileActionRow={<button>Needs you</button>}
+        queuedMessageCount={2}
+        queue={<button data-testid="queued-action">Edit queued message</button>}
+        pendingInteraction={<div>Original question</div>}
+      />,
+    );
+
+    expect(screen.queryByText("Original question")).toBeNull();
+    const queuedAction = screen.getByTestId("queued-action");
+
+    const content = queuedAction.closest<HTMLElement>(
+      "[data-composer-status-tray]",
+    )?.firstElementChild;
+
+    if (!content) throw new Error("Expected tray content");
+    act(() =>
+      resizeObserverCallback?.(
+        [
+          {
+            target: content,
+            borderBoxSize: [{ blockSize: 40 }],
+            contentRect: { height: 40 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      ),
+    );
+
+    const toggle = screen.getByRole("button", {
+      name: "Show chat status, 2 queued messages",
+    });
+
+    expect(toggle.closest("[data-mobile-composer-action-row]")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(content.parentElement?.hasAttribute("inert")).toBe(false);
+    expect(
+      container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
+    ).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Submit", hidden: true })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("ignores the mobile action row on desktop", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...props}
+        mobileActionRow={<button>Needs you</button>}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Needs you" })).toBeNull();
+    expect(
+      container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
+    ).toBe(false);
+  });
+
+  it("shows live work directly on the compact status disclosure", () => {
+    mocks.isCompactViewport = true;
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "ready" })}
+        stack={<div data-testid="status-card">Plugin action</div>}
+        working={{
+          label: "Inspecting source",
+          detail: "Inspecting source and preserving the draft",
+          thinking: false,
+          startedAt: null,
+        }}
+      />,
+    );
+
+    const content = screen
+      .getByTestId("status-card")
+      .closest<HTMLElement>("[data-composer-status-tray]")?.firstElementChild;
+
+    if (!content) throw new Error("Expected status tray content");
+    act(() =>
+      resizeObserverCallback?.(
+        [
+          {
+            target: content,
+            borderBoxSize: [{ blockSize: 40 }],
+            contentRect: { height: 40 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      ),
+    );
+    const toggle = screen.getByRole("button", { name: "Show chat status" });
+    expect(
+      screen
+        .getByText("Inspecting source")
+        .closest("[data-composer-status-line]"),
+    ).toBeTruthy();
+    expect(toggle.textContent).toBe("");
+    expect(container.querySelector(".omnyo-working-tab")).toBeNull();
+    fireEvent.click(toggle);
+    expect(content.parentElement?.hasAttribute("inert")).toBe(false);
+    expect(screen.getByText("Plugin action")).toBeTruthy();
   });
 
   it("keeps Stop wired in submitMode when blocked by an active pending interaction", () => {

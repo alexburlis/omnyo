@@ -1,3 +1,4 @@
+import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
@@ -801,6 +802,16 @@ function LoadingThreadDetailView(
 }
 
 function ThreadDetailViewInternal(
+  props: ThreadRoutePathArgs & { timelineEnabled: boolean },
+) {
+  return (
+    <MobileNeedsYouProvider>
+      <ThreadDetailViewContent {...props} />
+    </MobileNeedsYouProvider>
+  );
+}
+
+function ThreadDetailViewContent(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
   const { projectId, threadId, timelineEnabled } = props;
