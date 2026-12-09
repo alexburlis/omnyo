@@ -436,7 +436,7 @@ export class ManagedPreviewManager {
 
       return run?.failure === undefined || run.failure === null
         ? status("stopped", run)
-        : status("error", run, run.failure);
+        : status("error", undefined, run.failure);
     }
 
     const pid = run.child.pid;
