@@ -93,6 +93,11 @@ vi.mock("@/app-shell", () => ({
   }),
 }));
 
+vi.mock("@/lib/native/read-grant", () => ({
+  nativeReadGrantRequest: vi.fn(async () => null),
+  nativeReadGrantStore: { clear: vi.fn(async () => {}) },
+}));
+
 vi.mock("@/lib/native", () => ({
   nativeSessionCache: { read: vi.fn(), write: vi.fn() },
 }));

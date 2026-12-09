@@ -187,25 +187,17 @@ async function teamRequestError(
 }
 
 async function fetchTeamMe(): Promise<TeamMeResponse> {
-  try {
-    const response = await fetchWithAppSurface("/api/v1/team/me");
+  const response = await fetchWithAppSurface("/api/v1/team/me");
 
-    if (response.status === 404) {
-      return DEFAULT_SOLO_TEAM_ME;
-    }
-
-    if (!response.ok) {
-      throw await teamRequestError(response, "Couldn't load your team profile");
-    }
-
-    return (await response.json()) as TeamMeResponse;
-  } catch (error) {
-    if (error instanceof TypeError) {
-      return DEFAULT_SOLO_TEAM_ME;
-    }
-
-    throw error;
+  if (response.status === 404) {
+    return DEFAULT_SOLO_TEAM_ME;
   }
+
+  if (!response.ok) {
+    throw await teamRequestError(response, "Couldn't load your team profile");
+  }
+
+  return (await response.json()) as TeamMeResponse;
 }
 
 async function requestTeamJson<T>(

@@ -77,6 +77,55 @@ afterEach(() => {
 });
 
 describe("useAutoLoadOlderRows", () => {
+  it("reveals local history before requesting an older server page", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 1200,
+      scrollTop: 400,
+    });
+
+    const localHistory = document.createElement("div");
+    localHistory.setAttribute("data-initial-history-pending", "");
+    scroll.element.append(localHistory);
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+    scroll.scrollTo(0);
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    localHistory.remove();
+    act(() =>
+      scroll.element.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 })),
+    );
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
+  it("continues filling from the server once the local initial window is fully revealed", () => {
+    const scroll = createScrollElement({
+      clientHeight: 800,
+      scrollHeight: 400,
+      scrollTop: 0,
+    });
+
+    const localHistory = document.createElement("div");
+    localHistory.setAttribute("data-initial-history-pending", "");
+    scroll.element.append(localHistory);
+    const onLoadOlderRows = vi.fn();
+    renderAutoLoad({
+      anchor: createBottomAnchor(scroll.element),
+      onLoadOlderRows,
+    });
+    expect(onLoadOlderRows).not.toHaveBeenCalled();
+    localHistory.remove();
+    act(() =>
+      scroll.element.dispatchEvent(
+        new Event("omnyo:timeline-local-history-ready"),
+      ),
+    );
+    expect(onLoadOlderRows).toHaveBeenCalledOnce();
+  });
+
   it("fills an unfilled viewport and stops once the content overflows", async () => {
     const scroll = createScrollElement({
       clientHeight: 800,

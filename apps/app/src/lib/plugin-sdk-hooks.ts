@@ -1,6 +1,5 @@
 import type { ComposerDraftSnapshot } from "@omnyo/plugin-sdk";
 import {
-  beginThreadInitialLoad,
   useThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
@@ -340,12 +339,9 @@ export function useRpc<
   const client = useMemo(
     () => ({
       call: (method: string, input?: unknown) => {
-        const finishInitialLoad =
-          initialLoad === null
-            ? beginThreadInitialLoad(input)
-            : initialLoad.blocksData
-              ? initialLoad.begin()
-              : null;
+        const finishInitialLoad = initialLoad?.blocksData
+          ? initialLoad.begin()
+          : null;
 
         const finishRefresh =
           (initialLoad === null || !initialLoad.blocksData) &&

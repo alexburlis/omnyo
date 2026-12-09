@@ -5,6 +5,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./native-read-grant": {
+      "source": "./src/native-read-grant.ts",
+      "types": "./src/native-read-grant.ts",
+      "default": "./src/native-read-grant.ts"
+    },
     ".": {
       "source": "./src/index.ts",
       "types": "./src/index.ts",

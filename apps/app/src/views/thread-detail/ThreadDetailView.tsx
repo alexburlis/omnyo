@@ -1,3 +1,7 @@
+import { useThreadOpenProjection } from "@/hooks/cache-owners/thread-open-projection";
+import { GrantedThreadTimeline } from "./GrantedThreadTimeline";
+import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
+import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
@@ -24,6 +28,7 @@ import {
 } from "@/lib/kept-thread-views";
 import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
+  AfterThreadReadPaint,
   ThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
@@ -121,8 +126,7 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { subscribeComposerFocusRequests } from "@/lib/composer-focus-requests";
 import { ThreadGitActionDialog } from "@/components/dialogs/ThreadGitActionDialog";
 import { PageShell } from "@/components/ui/page-shell.js";
-import { LauncherComposer } from "@/components/new-chat-launcher/LauncherComposer";
-import { LazyLauncherComposer } from "@/components/new-chat-launcher/LazyLauncherComposer";
+import { defineSplit } from "@/lib/define-split";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
@@ -214,9 +218,9 @@ import {
 import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
-import {
-  ThreadDetailPromptArea,
-  type ThreadDetailSentMessageEdit,
+import type {
+  ThreadDetailPromptAreaProps,
+  ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
 import {
   isThreadDisplayStatusBannerActive,
@@ -328,7 +332,18 @@ import { ThreadArchiveCommandHandler } from "./ThreadArchiveCommandHandler";
 import { ThreadCopyLinkCommandHandler } from "./ThreadCopyLinkCommandHandler";
 import { ThreadShelveCommandHandler } from "./ThreadShelveCommandHandler";
 
-LazyLauncherComposer.seed(LauncherComposer);
+const loadingComposer = (
+  <div aria-label="Loading composer" role="status" className="min-h-16" />
+);
+
+const ThreadDetailPromptArea = defineSplit<ThreadDetailPromptAreaProps>({
+  id: "thread-composer",
+  load: () =>
+    import("./ThreadDetailPromptArea").then(
+      (module) => module.ThreadDetailPromptArea,
+    ),
+  loading: () => loadingComposer,
+});
 
 const EMPTY_PARENT_THREADS: readonly ThreadListEntry[] = [];
 
@@ -779,12 +794,15 @@ function LoadingThreadDetailView(
 ) {
   const { isBoundedPane } = usePaneContext();
   const queryClient = useQueryClient();
+  const grantedReadOnly = useGrantedThreadReadOnly(props.threadId);
+  const projection = useThreadOpenProjection(props.threadId);
 
   return (
     <ThreadInitialLoad
       key={props.threadId}
       threadId={props.threadId}
       initiallyReady={
+        projection !== null ||
         hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
         (props.timelineEnabled &&
           hasPersistedThreadTimelineDisplay(props.threadId))
@@ -795,7 +813,11 @@ function LoadingThreadDetailView(
         </ThreadRouteLoadingSkeleton>
       }
     >
-      <ThreadDetailViewInternal {...props} />
+      {grantedReadOnly || projection !== null ? (
+        <GrantedThreadTimeline {...props} />
+      ) : (
+        <ThreadDetailViewInternal {...props} />
+      )}
     </ThreadInitialLoad>
   );
 }
@@ -804,6 +826,7 @@ function ThreadDetailViewInternal(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
   const { projectId, threadId, timelineEnabled } = props;
+  const grantedReadOnly = useGrantedThreadReadOnly(threadId);
 
   const {
     isFocused,
@@ -2351,7 +2374,7 @@ function ThreadDetailViewInternal(
   const isThreadTimelinePending = timelineLoading && timelineRows.length === 0;
   useThreadReadTracking({
     markThreadRead,
-    thread: timelineEnabled ? thread : undefined,
+    thread: timelineEnabled && !grantedReadOnly ? thread : undefined,
   });
 
   const {
@@ -2882,17 +2905,19 @@ function ThreadDetailViewInternal(
     thread?.id === threadId && thread.projectId === projectId;
 
   const showReadOnlyCachedTimeline =
-    !hasCachedThreadSnapshot &&
-    (!hasThreadDetailBootstrapSettled ||
-      isThreadBootstrapUnavailable ||
-      threadQueryState.status === "loading" ||
-      (threadQueryState.status === "unavailable" &&
-        !thread &&
-        timelineRows.length > 0));
+    grantedReadOnly ||
+    (!hasCachedThreadSnapshot &&
+      (!hasThreadDetailBootstrapSettled ||
+        isThreadBootstrapUnavailable ||
+        threadQueryState.status === "loading" ||
+        (threadQueryState.status === "unavailable" &&
+          !thread &&
+          timelineRows.length > 0)));
 
   if (showReadOnlyCachedTimeline) {
     return (
       <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+        <GrantedReadStatus />
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
           <p
@@ -3231,38 +3256,40 @@ function ThreadDetailViewInternal(
         };
 
   const composerFooter = (
-    <ThreadDetailPromptArea
-      activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
-      contextWindowUsage={contextWindowUsage}
-      canRestoreEnvironment={thread.canRestoreEnvironment}
-      environmentGoneStatus={threadEnvironmentGoneStatus}
-      environmentHostId={environment?.hostId}
-      projectId={projectId}
-      resolveMentionLink={resolveMentionLink}
-      composerFocusRequestNonce={composerFocusRequestNonce}
-      onReplyWithComment={handleReplyWithComment}
-      sendMessage={sendMessage}
-      sentMessageEdit={sentMessageEdit}
-      steerActiveThreadOnEnter={
-        systemConfigQuery.data?.generalSettings.steerActiveThreadOnEnter ??
-        defaultAppSettings.steerActiveThreadOnEnter
-      }
-      pendingInteractions={pendingInteractions}
-      queuedMessageCount={thread.queuedMessageCount}
-      pendingTodos={pendingTodos}
-      activePromptMode={activePromptMode}
-      providerCommands={providerCommands}
-      sessionOptions={sessionOptions}
-      modelFallback={modelFallback}
-      activeWorkflows={activeWorkflows}
-      activeBackgroundCommands={activeBackgroundCommands}
-      ownerRecovery={ownerRecovery}
-      parentThreadSection={parentThreadSection}
-      childPendingInteractions={childPendingInteractions}
-      childThreadsSection={childThreadsSection}
-      thread={thread}
-      working={composerWorking}
-    />
+    <AfterThreadReadPaint fallback={loadingComposer}>
+      <ThreadDetailPromptArea
+        activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
+        contextWindowUsage={contextWindowUsage}
+        canRestoreEnvironment={thread.canRestoreEnvironment}
+        environmentGoneStatus={threadEnvironmentGoneStatus}
+        environmentHostId={environment?.hostId}
+        projectId={projectId}
+        resolveMentionLink={resolveMentionLink}
+        composerFocusRequestNonce={composerFocusRequestNonce}
+        onReplyWithComment={handleReplyWithComment}
+        sendMessage={sendMessage}
+        sentMessageEdit={sentMessageEdit}
+        steerActiveThreadOnEnter={
+          systemConfigQuery.data?.generalSettings.steerActiveThreadOnEnter ??
+          defaultAppSettings.steerActiveThreadOnEnter
+        }
+        pendingInteractions={pendingInteractions}
+        queuedMessageCount={thread.queuedMessageCount}
+        pendingTodos={pendingTodos}
+        activePromptMode={activePromptMode}
+        providerCommands={providerCommands}
+        sessionOptions={sessionOptions}
+        modelFallback={modelFallback}
+        activeWorkflows={activeWorkflows}
+        activeBackgroundCommands={activeBackgroundCommands}
+        ownerRecovery={ownerRecovery}
+        parentThreadSection={parentThreadSection}
+        childPendingInteractions={childPendingInteractions}
+        childThreadsSection={childThreadsSection}
+        thread={thread}
+        working={composerWorking}
+      />
+    </AfterThreadReadPaint>
   );
 
   const renderSecondaryTabContent = (

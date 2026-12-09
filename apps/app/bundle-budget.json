@@ -159,6 +159,16 @@
     "sonner"
   ],
   "splitBoundaries": {
+    "src/components/promptbox/FollowUpPromptBox.tsx": [
+      "boot",
+      "AppShell",
+      "ThreadPage"
+    ],
+    "src/views/thread-detail/ThreadDetailPromptArea.tsx": [
+      "boot",
+      "AppShell",
+      "ThreadPage"
+    ],
     "src/views/SettingsView.tsx": ["boot", "ThreadPage", "NewThreadPage"],
     "src/components/plugin/PluginSettings.tsx": [
       "boot",
@@ -297,6 +307,9 @@
         "@shikijs/engine-oniguruma",
         "@shikijs/langs",
         "@shikijs/vscode-textmate",
+        "@tiptap/core",
+        "@tiptap/pm",
+        "@tiptap/react",
         "@tiptap/extension-code-block",
         "@tiptap/extension-horizontal-rule",
         "@tiptap/extension-link",

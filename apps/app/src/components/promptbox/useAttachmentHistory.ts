@@ -33,7 +33,6 @@ import {
   markPromptImageAnchorSync,
   pendingImageAnchorPath,
   promptImageAnchorContent,
-  registerPendingImageAnchorFile,
   type PromptImageAnchorRef,
   type PromptImageAnchorSyncHandlers,
 } from "./editor/prompt-image-anchor";
@@ -44,6 +43,7 @@ import {
 } from "./editor/prompt-editor-serialization";
 import { promptAttachmentKey } from "./attachment-anchor-focus";
 import {
+  registerPendingImageAnchorFile,
   uploadedAttachmentSource,
   type PendingAttachmentUpload,
 } from "./usePendingAttachmentUploads";

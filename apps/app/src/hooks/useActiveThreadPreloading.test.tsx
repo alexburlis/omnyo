@@ -1,7 +1,9 @@
+import { setThreadOpenReadAuthority } from "./cache-owners/thread-open-read-authority";
 // @vitest-environment jsdom
 
+import { useEffect, useRef } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ResolvedThreadExecutionOptions } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
@@ -37,7 +39,36 @@ import {
   touchThreadOpenCache,
 } from "./cache-owners/thread-open-cache-owner";
 import { markThreadTimelineUnseenEvents } from "./cache-owners/thread-timeline-unseen-events";
-import { useActiveThreadPreloading } from "./useActiveThreadPreloading";
+import {
+  createActiveThreadPreloader,
+  getEnrolledChatReadReceipts,
+} from "./useActiveThreadPreloading";
+
+vi.mock("@/lib/enrolled-chat-read-scope", () => ({
+  getEnrolledChatReadScope: () => "test",
+  getEnrolledChatReadScopeStatus: () => "authorized",
+  subscribeEnrolledChatReadScope: () => () => {},
+}));
+
+function useActiveThreadPreloading(
+  threads: Parameters<
+    ReturnType<typeof createActiveThreadPreloader>["update"]
+  >[0],
+) {
+  const client = useQueryClient();
+
+  const owner = useRef<ReturnType<typeof createActiveThreadPreloader> | null>(
+    null,
+  );
+
+  useEffect(() => {
+    owner.current = createActiveThreadPreloader(client);
+
+    return () => owner.current?.dispose();
+  }, [client]);
+  useEffect(() => owner.current?.update(threads), [threads]);
+}
+
 import { useThreadTimelineController } from "@/components/thread/timeline/useThreadTimelineController";
 
 const startup = vi.hoisted(() => ({
@@ -76,8 +107,8 @@ function harness() {
   return result;
 }
 
-const activeThreads = Array.from({ length: 53 }, (_, index) =>
-  makeThreadListEntry({ id: `thread-${index}`, latestAttentionAt: 53 - index }),
+const activeThreads = Array.from({ length: 20 }, (_, index) =>
+  makeThreadListEntry({ id: `thread-${index}`, latestAttentionAt: 20 - index }),
 );
 
 beforeEach(() => {
@@ -495,7 +526,7 @@ describe("active chat message preloading", () => {
         renderHook(() => useActiveThreadPreloading(threads), { wrapper });
 
         await act(async () => vi.advanceTimersByTimeAsync(1_000));
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(20);
         expect(queryClient.isFetching()).toBe(0);
         expect(
           vi
@@ -515,7 +546,7 @@ describe("active chat message preloading", () => {
           );
         }
 
-        expect(sdk.threads.get).toHaveBeenCalledTimes(53);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(20);
         expect(
           find.mock.calls.filter(
             ([filters]) =>
@@ -911,7 +942,7 @@ describe("active chat message preloading", () => {
       },
     },
   ])(
-    "does not read other chats in the background in $phone, but still loads the opened chat",
+    "retains three enrolled background chats in $phone and reuses the opened chat",
     async ({ install }) => {
       const uninstall = install();
       vi.useFakeTimers();
@@ -924,8 +955,8 @@ describe("active chat message preloading", () => {
         });
 
         await act(async () => vi.advanceTimersByTimeAsync(5_000));
-        expect(sdk.threads.timeline).not.toHaveBeenCalled();
-        expect(sdk.threads.get).not.toHaveBeenCalled();
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(3);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(3);
 
         renderHook(() => useThreadTimeline("thread-1"), { wrapper });
         await act(async () => vi.advanceTimersByTimeAsync(1_000));
@@ -933,7 +964,7 @@ describe("active chat message preloading", () => {
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.map(([args]) => args.threadId),
-        ).toEqual(["thread-1"]);
+        ).toEqual(["thread-0", "thread-1", "thread-2"]);
       } finally {
         vi.useRealTimers();
         uninstall();
@@ -953,7 +984,7 @@ describe("active chat message preloading", () => {
       );
 
       await act(async () => vi.advanceTimersByTimeAsync(1_000));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(20);
       expect(queryClient.isFetching()).toBe(0);
       view.rerender({ threads: activeThreads.slice(1) });
       act(() => {
@@ -966,7 +997,7 @@ describe("active chat message preloading", () => {
         }
       });
       await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(20);
       expect(
         queryClient.getQueryData(threadTimelineQueryKey("thread-0")),
       ).toBeUndefined();
@@ -1006,6 +1037,7 @@ describe("active chat message preloading", () => {
     const { queryClient, wrapper } = harness();
     const pending: (() => void)[] = [];
     const oldCalls: string[] = [];
+    let expectedLatestReads = 4;
     vi.mocked(sdk.threads.timeline).mockImplementation(async (args) => {
       if (args.beforeAnchorId !== undefined) {
         oldCalls.push(args.threadId);
@@ -1014,7 +1046,7 @@ describe("active chat message preloading", () => {
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.filter(([a]) => a.beforeAnchorId === undefined),
-        ).toHaveLength(4);
+        ).toHaveLength(expectedLatestReads);
 
         return new Promise((resolve) =>
           pending.push(() =>
@@ -1075,8 +1107,9 @@ describe("active chat message preloading", () => {
         .getQueryCache()
         .getAll()
         .filter((q) => q.queryKey[0] === threadTimelineQueryKey("thread-0")[0]),
-    ).toHaveLength(4);
+    ).toHaveLength(expectedLatestReads);
     preload.unmount();
+    expectedLatestReads = 8;
     renderHook(() => useActiveThreadPreloading(threads), { wrapper });
 
     for (let index = 0; index < threads.length; index += 1) {
@@ -1090,7 +1123,7 @@ describe("active chat message preloading", () => {
       vi
         .mocked(sdk.threads.timeline)
         .mock.calls.filter(([a]) => a.beforeAnchorId === undefined),
-    ).toHaveLength(4);
+    ).toHaveLength(expectedLatestReads);
   });
 
   it.each(["removed", "hidden", "runtime", "epoch"] as const)(
@@ -1225,3 +1258,173 @@ describe("active chat message preloading", () => {
     }
   });
 });
+
+it.each([true, false])(
+  "progressively reads all 54 eligible chats beyond the hot window (mobile=%s)",
+  async (mobile) => {
+    await import("@/lib/enrolled-chat-thumbnails");
+    vi.useFakeTimers();
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: mobile && query === COMPACT_VIEWPORT_QUERY,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+    }));
+
+    const threads = Array.from({ length: 54 }, (_, index) =>
+      makeThreadListEntry({
+        id: `coverage-${mobile ? "mobile" : "desktop"}-${index}`,
+        latestAttentionAt: 54 - index,
+      }),
+    );
+
+    const { queryClient, wrapper } = harness();
+    setThreadOpenReadAuthority({
+      source: "live",
+      enrollment: "test",
+      memberId: "member",
+      runtimeId: "runtime-preload",
+      projectIds: new Set(threads.map((thread) => thread.projectId)),
+      threadIds: new Set(threads.map((thread) => thread.id)),
+    });
+
+    try {
+      renderHook(() => useActiveThreadPreloading(threads), { wrapper });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(
+        new Set(
+          vi
+            .mocked(sdk.threads.timeline)
+            .mock.calls.map(([args]) => args.threadId),
+        ).size,
+      ).toBe(54);
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.some(
+            ([args]) =>
+              args.threadId === `coverage-${mobile ? "mobile" : "desktop"}-7`,
+          ),
+      ).toBe(true);
+      expect(queryClient.isFetching()).toBe(0);
+    } finally {
+      setThreadOpenReadAuthority(null);
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each([false, true])(
+  "captures a foreground rank8 chat and its image without waiting for the background queue (alreadyLoaded=%s)",
+  async (alreadyLoaded) => {
+    const {
+      retainEnrolledChatThumbnails,
+      readThreadThumbnail,
+      captureThreadThumbnails,
+    } = await import("@/lib/enrolled-thumbnail-store");
+
+    await import("@/lib/enrolled-chat-thumbnails");
+
+    const threads = Array.from({ length: 8 }, (_, index) =>
+      makeThreadListEntry({
+        id: `opened-${alreadyLoaded ? "loaded" : "fresh"}-${index}`,
+        latestAttentionAt: 8 - index,
+      }),
+    );
+
+    const selected = threads[7]!;
+    const path = `/api/v1/projects/${selected.projectId}/attachments/content?path=shot.png&thumbnailWidth=160&thumbnailMode=fast`;
+    setThreadOpenReadAuthority({
+      source: "live",
+      enrollment: "test",
+      memberId: "member",
+      runtimeId: "runtime-preload",
+      projectIds: new Set([selected.projectId]),
+      threadIds: new Set(threads.map((thread) => thread.id)),
+    });
+    retainEnrolledChatThumbnails(
+      "test",
+      new Set(threads.map((thread) => thread.id)),
+    );
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL() {
+          return "blob:opened-image";
+        }
+        static revokeObjectURL() {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(new Uint8Array([1, 2, 3]), {
+          headers: { "content-type": "image/png" },
+        }),
+    );
+    vi.mocked(sdk.threads.get).mockImplementation(async ({ threadId }) => ({
+      ...makeThreadResponse({ id: threadId, projectId: selected.projectId }),
+      environment: null,
+      host: null,
+    }));
+    vi.mocked(sdk.threads.timeline).mockImplementation(
+      async ({ threadId }) => ({
+        ...timeline(),
+        rows:
+          threadId === selected.id
+            ? [
+                conversationRow({
+                  threadId,
+                  text: "Opened first screen. ![shot](" + path + ")",
+                }),
+              ]
+            : [],
+      }),
+    );
+    const { queryClient, wrapper } = harness();
+    const preloader = createActiveThreadPreloader(queryClient);
+    disposers.push(preloader.dispose);
+
+    if (!alreadyLoaded) preloader.update(threads);
+    renderHook(
+      () => {
+        useThreadDetailBootstrap(selected.id);
+
+        return useThreadTimeline(selected.id);
+      },
+      { wrapper },
+    );
+
+    try {
+      if (alreadyLoaded) {
+        await waitFor(() =>
+          expect(
+            queryClient.getQueryState(threadTimelineQueryKey(selected.id))
+              ?.status,
+          ).toBe("success"),
+        );
+        preloader.update(threads);
+      }
+
+      await waitFor(() =>
+        expect(readThreadThumbnail(selected.id, path)).toBe(
+          "blob:opened-image",
+        ),
+      );
+      expect(captureThreadThumbnails(selected.id)[0]?.blob.size).toBe(3);
+      expect(
+        getEnrolledChatReadReceipts().some(
+          (receipt) => receipt.threadId === selected.id,
+        ),
+      ).toBe(true);
+    } finally {
+      retainEnrolledChatThumbnails(null, new Set());
+      setThreadOpenReadAuthority(null);
+      vi.unstubAllGlobals();
+    }
+  },
+);

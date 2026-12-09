@@ -1,3 +1,4 @@
+import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useQueryClient,
@@ -375,6 +376,7 @@ export function useThreadTimelineController({
   threadId,
 }: UseThreadTimelineControllerArgs): UseThreadTimelineControllerResult {
   const queryClient = useQueryClient();
+  const grantedReadOnly = useGrantedThreadReadOnly(threadId);
 
   const pending = usePendingTimelineMessages(threadId);
   const isDocumentVisible = useDocumentVisible();
@@ -1246,7 +1248,7 @@ export function useThreadTimelineController({
     pendingTodos: latestTimeline?.pendingTodos ?? null,
     timelineError,
     timelineLoading,
-    isReadOnlyDisplay: hasDisplaySnapshot,
+    isReadOnlyDisplay: hasDisplaySnapshot || grantedReadOnly,
     timelineRows: displayedTimelineRows,
     threadNotFound: confirmedNotFound,
   };

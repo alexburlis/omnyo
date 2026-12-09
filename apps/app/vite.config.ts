@@ -4,6 +4,8 @@ import { defineConfig, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { bundleStats } from "./vite-bundle-stats.js";
+import { desktopReadPreview } from "./vite-desktop-read-preview.js";
+import { enrolledOfflineShell } from "./vite-enrolled-offline-shell.js";
 import { splitPrefetch } from "./vite-split-prefetch.js";
 import { routeModulePreload } from "./vite-route-modulepreload.js";
 import { sharedUiEnvSeam } from "./vite-shared-ui-seam.js";
@@ -19,6 +21,7 @@ const appDir = dirname(fileURLToPath(import.meta.url));
 
 export const sharedViteConfig = {
   plugins: [
+    desktopReadPreview(),
     sharedUiEnvSeam(),
     cachedWorkerBundles(),
     react(),
@@ -35,6 +38,7 @@ export const sharedViteConfig = {
     ),
     splitPrefetch(),
     webReleaseIdentity(appDir),
+    enrolledOfflineShell(),
   ],
   worker: {
     rolldownOptions: {

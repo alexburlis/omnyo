@@ -29,6 +29,8 @@ function bootResponse() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  history.replaceState(null, "", "/");
+  Reflect.deleteProperty(window, "__omnyoTakeRouteRead");
   Reflect.deleteProperty(window, "__omnyoBootV1");
   Reflect.deleteProperty(window, "omnyo");
 });
@@ -61,6 +63,43 @@ describe("index.html startup read", () => {
     expect(Reflect.get(Reflect.get(window, "__omnyoBootV1"), "settled")).toBe(
       true,
     );
+  });
+
+  it("starts the selected timeline and sidebar independently and hands each read to the route only once", async () => {
+    history.replaceState(
+      null,
+      "",
+      "/projects/proj_fixture/threads/thr_fixture",
+    );
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const fetchSpy = vi.fn(async () => Response.json({ rows: [] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    new Function(bootScript())();
+
+    const timeline = new URL(
+      "/api/v1/threads/thr_fixture/timeline?segmentLimit=8&runtimeIdentity=server-v1&deltaFormat=assistant-text-append-v1&deferContent=false",
+      location.origin,
+    );
+
+    expect((await window.__omnyoTakeRouteRead?.(timeline))?.ok).toBe(true);
+    expect(window.__omnyoTakeRouteRead?.(timeline)).toBeNull();
+    expect(fetchSpy.mock.calls).toHaveLength(6);
+    expect(
+      await window.__omnyoTakeRouteRead?.(
+        new URL("/api/v1/team/me", location.origin),
+      ),
+    ).toBeInstanceOf(Response);
+    expect(
+      await window.__omnyoTakeRouteRead?.(
+        new URL("/api/v1/sidebar-bootstrap", location.origin),
+      ),
+    ).toBeInstanceOf(Response);
+    history.replaceState(null, "", "/threads/thr_other");
+    expect(
+      window.__omnyoTakeRouteRead?.(
+        new URL("/api/v1/server/runtime", location.origin),
+      ),
+    ).toBeNull();
   });
 
   it("names the phone app surface inside the native shell", () => {

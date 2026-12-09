@@ -14,6 +14,10 @@ export function NativeShellReporter() {
   const path = `${location.pathname}${location.search}`;
   const hasReportedReady = useRef(false);
 
+  useEffect(() => {
+    window.dispatchEvent(new Event("omnyo-app-route"));
+  }, [location.pathname, location.search, location.hash]);
+
   useLayoutEffect(() => {
     if (shell === null) return;
 

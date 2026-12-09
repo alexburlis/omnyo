@@ -9,6 +9,8 @@
   },
   "include": [
     "vite.config.ts",
+    "vite-desktop-read-preview.ts",
+    "src/lib/desktop-read-preview.ts",
     "vite.dev.config.ts",
     "vite-bundle-stats.ts",
     "vite-split-prefetch.ts",
@@ -19,6 +21,7 @@
     "vite-css-dependency-hash.ts",
     "vite-startup-chunks.ts",
     "vite-web-release.ts",
+    "vite-enrolled-offline-shell.ts",
     "vite-tailwind-cache.ts",
     "vite-worker-cache.ts",
     "vite-web-sourcemaps.ts"

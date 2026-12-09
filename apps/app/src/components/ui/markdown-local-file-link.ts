@@ -509,3 +509,54 @@ export function buildLocalFileAnchorHref(
     link.lineRange,
   )}`;
 }
+
+interface ResolvedMarkdownLocalFileTarget {
+  href: string;
+  link: MarkdownPreviewLocalFileLink;
+  sourceKind: "absolute" | "relative";
+}
+
+export function resolveMarkdownLocalFileTarget(
+  value: string,
+  absolute: MarkdownAbsoluteLocalFileLinkRouting,
+  relative: MarkdownRelativeLocalFileLinkRouting | undefined,
+): ResolvedMarkdownLocalFileTarget | null {
+  const absoluteLink = parseLocalFileHref({
+    absoluteLinks: absolute,
+    href: value,
+  });
+
+  if (absoluteLink !== null) {
+    return {
+      href: value,
+      link: absoluteLink,
+      sourceKind: "absolute",
+    };
+  }
+
+  if (relative === undefined) {
+    return null;
+  }
+
+  const resolvedHref = resolveRelativeLocalFileHref({
+    href: value,
+    ...relative,
+  });
+
+  if (resolvedHref === null) {
+    return null;
+  }
+
+  const relativeLink = parseLocalFileHref({
+    absoluteLinks: absolute,
+    href: resolvedHref,
+  });
+
+  return relativeLink === null
+    ? null
+    : {
+        href: resolvedHref,
+        link: relativeLink,
+        sourceKind: "relative",
+      };
+}

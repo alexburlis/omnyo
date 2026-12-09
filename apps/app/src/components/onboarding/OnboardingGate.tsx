@@ -14,6 +14,7 @@ import {
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
 import { getSettingsRoutePath } from "@/lib/route-paths";
 import {
   TEAM_CHAT_PLUGIN_ID,
@@ -60,6 +61,7 @@ function rememberOnboardingSeen(): void {
 }
 
 export function OnboardingGate({ children }: { children: ReactNode }) {
+  const grantedReadOnly = useGrantedThreadReadOnly();
   const configQuery = useSystemConfig();
   const teamMeQuery = useTeamMe();
   const pluginListQuery = usePluginList({ enabled: true });
@@ -83,7 +85,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
     );
 
   useEffect(() => {
-    if (!isMember || !memberNeedsFirstRun) return;
+    if (grantedReadOnly || !isMember || !memberNeedsFirstRun) return;
     rememberOnboardingSeen();
 
     if (!memberCompletedSentRef.current) {
@@ -107,6 +109,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
       }
     }
   }, [
+    grantedReadOnly,
     isMember,
     memberNeedsFirstRun,
     routerLocation?.location.pathname,
@@ -124,6 +127,8 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
   if (firstRunClosed && typeof completedAt === "string") {
     setFirstRunClosed(false);
   }
+
+  if (grantedReadOnly) return children;
 
   if (isMember) {
     return children;

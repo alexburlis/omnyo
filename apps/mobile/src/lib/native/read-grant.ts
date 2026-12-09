@@ -1,0 +1,141 @@
+import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto";
+import {
+  fetchNativeReadGrant,
+  nativeReadGrantNarrowsAccess,
+  type NativeReadGrant,
+  type ReadGrantOperation,
+} from "@omnyo/client-core/mobile-bridge";
+import type { ServerProfile } from "../profiles/profile";
+import { createReadGrantStore } from "../session/read-grant-store";
+import { expoSecureStorage } from "./expo-secure-storage";
+import { isShellNavigation, parseServerUrl } from "../shell/shell-url";
+
+export const nativeReadGrantStore = createReadGrantStore(expoSecureStorage);
+
+const revisions = new Map<string, number>();
+
+const refreshOrders = new Map<string, number>();
+
+type Binding = {
+  profile: ServerProfile | null;
+  fetchImpl: typeof fetch | null;
+  authRevoked: boolean;
+};
+
+export async function nativeReadGrantRequest(
+  operation: ReadGrantOperation,
+  pageUrl: string,
+  current: () => Binding,
+  onRevoked?: () => void,
+): Promise<NativeReadGrant | null> {
+  const start = current();
+  const profile = start.profile;
+
+  if (
+    !profile ||
+    profile.mode !== "connect" ||
+    !isShellNavigation(pageUrl, profile.serverUrl)
+  )
+    return null;
+  const server = parseServerUrl(profile.serverUrl);
+
+  if (!server || !server.origin.startsWith("https://")) return null;
+
+  if (operation === "clear" || start.authRevoked)
+    revisions.set(profile.id, (revisions.get(profile.id) ?? 0) + 1);
+  let revision = revisions.get(profile.id) ?? 0;
+
+  const refreshOrder =
+    (refreshOrders.get(profile.id) ?? 0) + (operation === "refresh" ? 1 : 0);
+
+  if (operation === "refresh") refreshOrders.set(profile.id, refreshOrder);
+
+  const fingerprint = await digestStringAsync(
+    CryptoDigestAlgorithm.SHA256,
+    JSON.stringify([profile.id, profile.serverUrl, profile.credential]),
+  );
+
+  const isCurrent = () => {
+    const next = current();
+
+    return (
+      next.profile?.mode === "connect" &&
+      next.profile.id === profile.id &&
+      next.profile.serverUrl === profile.serverUrl &&
+      next.profile.credential === profile.credential &&
+      !next.authRevoked &&
+      (revisions.get(profile.id) ?? 0) === revision
+    );
+  };
+
+  if (operation === "clear" || start.authRevoked) {
+    onRevoked?.();
+    await nativeReadGrantStore.clear(profile.id);
+
+    return null;
+  }
+
+  if (!isCurrent()) return null;
+
+  if (operation === "refresh" && start.fetchImpl) {
+    const previous = await nativeReadGrantStore.read(
+      profile.id,
+      fingerprint,
+      Date.now(),
+    );
+
+    const result = await fetchNativeReadGrant({
+      serverOrigin: server.origin,
+      serverIdentity: `mobile-profile:${encodeURIComponent(profile.id)}@${server.origin}${server.prefix}`,
+      fetchImpl: (input, init) => {
+        const url = new URL(
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url,
+        );
+
+        url.pathname = server.prefix + url.pathname;
+
+        return start.fetchImpl!(url.href, init);
+      },
+    });
+
+    const canCommit = () =>
+      isCurrent() && refreshOrders.get(profile.id) === refreshOrder;
+
+    if (!canCommit()) return null;
+
+    if (result.kind === "revoked") {
+      revisions.set(profile.id, revision + 1);
+      onRevoked?.();
+      await nativeReadGrantStore.clear(profile.id);
+
+      return null;
+    }
+
+    if (result.kind === "authorized") {
+      if (previous && nativeReadGrantNarrowsAccess(previous, result.grant)) {
+        revision += 1;
+        revisions.set(profile.id, revision);
+        onRevoked?.();
+      }
+
+      await nativeReadGrantStore.write(
+        profile.id,
+        fingerprint,
+        result.grant,
+        canCommit,
+      );
+    }
+  }
+
+  const grant = await nativeReadGrantStore.read(
+    profile.id,
+    fingerprint,
+    Date.now(),
+  );
+
+  return isCurrent() ? grant : null;
+}

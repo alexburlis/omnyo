@@ -1,0 +1,186 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+
+export const INITIAL_TIMELINE_ROWS = 6;
+
+export const LOCAL_TIMELINE_HISTORY_READY =
+  "omnyo:timeline-local-history-ready";
+
+/** Mount the latest real bodies first; never guess heights for unseen history. */
+export function useInitialTimelineWindow({
+  listRef,
+  count,
+  enabled,
+}: {
+  listRef: RefObject<HTMLDivElement | null>;
+  count: number;
+  enabled: boolean;
+}) {
+  const anchor = useBottomAnchoredScroll();
+
+  const [windowState, setWindowState] = useState({
+    count,
+    retained: INITIAL_TIMELINE_ROWS,
+  });
+
+  if (windowState.count !== count)
+    setWindowState({
+      count,
+      retained:
+        windowState.count === 0 || count === 0
+          ? INITIAL_TIMELINE_ROWS
+          : Math.min(
+              count,
+              windowState.retained + Math.max(0, count - windowState.count),
+            ),
+    });
+  const retained = windowState.retained;
+
+  const start =
+    enabled && anchor && !anchor.initialRestoreRowId
+      ? Math.max(0, count - retained)
+      : 0;
+
+  const latest = useRef({ anchor, count, start });
+  latest.current = { anchor, count, start };
+
+  const reveal = useCallback(
+    (all = false) => {
+      const { anchor: current, count: total, start: first } = latest.current;
+
+      if (first === 0) return;
+
+      const update = () =>
+        setWindowState((value) => ({
+          count: total,
+          retained: all
+            ? total
+            : Math.min(total, value.retained + INITIAL_TIMELINE_ROWS),
+        }));
+
+      const element = listRef.current?.querySelector<HTMLElement>(
+        "[data-timeline-row-id]",
+      );
+
+      if (element && current && !current.isAtBottom)
+        current.holdContentPosition({ edge: "top", element, update });
+      else update();
+    },
+    [listRef],
+  );
+
+  useLayoutEffect(() => {
+    const viewport = anchor?.getScrollElement();
+
+    if (!viewport || start === 0 || viewport.clientHeight === 0) return;
+
+    if (viewport.scrollHeight <= viewport.clientHeight) reveal();
+  }, [anchor, reveal, start]);
+
+  useLayoutEffect(() => {
+    if (enabled && anchor && !anchor.initialRestoreRowId && anchor.isAtBottom)
+      anchor.scrollToBottom();
+  }, [anchor, enabled, start]);
+
+  useEffect(() => {
+    if (enabled && start === 0)
+      anchor
+        ?.getScrollElement()
+        ?.dispatchEvent(new Event(LOCAL_TIMELINE_HISTORY_READY));
+  }, [anchor, enabled, start]);
+
+  useEffect(() => {
+    if (start === 0) return;
+    let cancelled = false;
+
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) timer = window.setTimeout(() => reveal(), 16);
+      });
+    });
+
+    let timer: number | undefined;
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [reveal, start]);
+
+  useEffect(() => {
+    const viewport = anchor?.getScrollElement();
+
+    if (!viewport || start === 0) return;
+
+    const wheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && viewport.scrollTop < viewport.clientHeight)
+        reveal();
+    };
+
+    const scroll = () => {
+      if (viewport.scrollTop <= 0) reveal();
+    };
+
+    const key = (event: KeyboardEvent) => {
+      if (
+        (["Home", "PageUp", "ArrowUp"].includes(event.key) &&
+          viewport.scrollTop <= viewport.clientHeight &&
+          (document.activeElement === document.body ||
+            viewport.contains(document.activeElement))) ||
+        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f")
+      )
+        reveal(true);
+    };
+
+    let touchY: number | null = null;
+
+    const touchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? null;
+    };
+
+    const touchMove = (event: TouchEvent) => {
+      const next = event.touches[0]?.clientY;
+
+      if (
+        next !== undefined &&
+        touchY !== null &&
+        next > touchY &&
+        viewport.scrollTop < viewport.clientHeight
+      )
+        reveal();
+      touchY = next ?? null;
+    };
+
+    viewport.addEventListener("touchstart", touchStart, { passive: true });
+    viewport.addEventListener("touchmove", touchMove, { passive: true });
+    viewport.addEventListener("wheel", wheel, { passive: true });
+    viewport.addEventListener("scroll", scroll, { passive: true });
+
+    const hashChange = () => {
+      if (window.location.hash) reveal(true);
+    };
+
+    window.addEventListener("hashchange", hashChange);
+    document.addEventListener("keydown", key, true);
+
+    return () => {
+      viewport.removeEventListener("touchstart", touchStart);
+      viewport.removeEventListener("touchmove", touchMove);
+      viewport.removeEventListener("wheel", wheel);
+      viewport.removeEventListener("scroll", scroll);
+      window.removeEventListener("hashchange", hashChange);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [anchor, reveal, start]);
+
+  return { start, revealAll: () => reveal(true) };
+}

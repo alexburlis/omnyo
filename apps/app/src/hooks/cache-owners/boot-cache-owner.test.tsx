@@ -655,3 +655,33 @@ describe("boot cache", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+it("invalidates an enrolled read grant immediately on explicit signed-out boot even while local snapshot IO is stalled", async () => {
+  vi.useFakeTimers();
+  const { queryClient } = harness();
+  const { page, settle } = deferredPage();
+  const denied = vi.fn();
+
+  const startup = startBootCache({
+    queryClient,
+    origin: window.location.origin,
+    page,
+    store: {
+      read: () => new Promise(() => {}),
+      write: async () => {},
+      clear: async () => {},
+    },
+    requestBoot: async () => ({ kind: "failed" }),
+    clearLastKnownCaches: () => {},
+    install: () => {},
+    onSignedOut: denied,
+  });
+
+  settle({ kind: "signed-out" });
+  await Promise.resolve();
+  expect(denied).toHaveBeenCalledOnce();
+  const cache = await startup;
+  await cache.settled;
+  cache.dispose();
+  vi.useRealTimers();
+});

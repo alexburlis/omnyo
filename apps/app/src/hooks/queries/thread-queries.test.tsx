@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setThreadOpenReadAuthority } from "../cache-owners/thread-open-read-authority";
 
 import {
   act,
@@ -305,14 +306,29 @@ beforeEach(() => {
   });
 });
 
+vi.mock("@/lib/enrolled-chat-read-scope", () => ({
+  getEnrolledChatReadScope: () => "test",
+  subscribeEnrolledChatReadScope: () => () => {},
+}));
+
+afterEach(() => setThreadOpenReadAuthority(null));
+
 describe("concurrent runtime and timeline reads", () => {
   it("opens a new chat after a restart even when another chat has a recent snapshot", async () => {
+    setThreadOpenReadAuthority({
+      enrollment: "test",
+      memberId: "member",
+      runtimeId: "before-restart",
+      projectIds: new Set([THREAD_WITH_INCLUDES.projectId]),
+      threadIds: new Set([THREAD_WITH_INCLUDES.id]),
+    });
     const { queryClient, wrapper } = createQueryClientTestHarness();
     const oldRuntime = "before-restart";
     const threadId = THREAD_WITH_INCLUDES.id;
     expect(
       seedThreadOpenSnapshot(queryClient, threadId, {
-        schema: 2,
+        schema: 3,
+        scope: JSON.stringify(["test", "member", "before-restart"]),
         key: `${window.location.origin}\u0000${threadId}`,
         origin: window.location.origin,
         threadId,
@@ -1095,6 +1111,38 @@ describe("useThreadDetailBootstrap", () => {
     expect(hasThreadTimelineUnseenEvents(queryClient, "thread-1")).toBe(true);
   });
 
+  it("cancels the background read before the next stage on authority loss", async () => {
+    const { queryClient } = createQueryClientTestHarness();
+    let complete!: (value: ThreadWithIncludesResponse) => void;
+    vi.mocked(sdk.threads.get).mockImplementationOnce(
+      () =>
+        new Promise<ThreadWithIncludesResponse>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const controller = new AbortController();
+
+    const pending = prefetchThreadOpen(
+      queryClient,
+      "thread-cancel",
+      false,
+      "background",
+      false,
+      controller.signal,
+    );
+
+    const rejected = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+
+    await waitFor(() => expect(complete).toBeDefined());
+    controller.abort();
+    complete(THREAD_WITH_INCLUDES);
+    await rejected;
+    expect(sdk.threads.timeline).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
   it("prefetches thread plugin bootstrap on foreground opens and skips it in the background", async () => {
     const { queryClient } = createQueryClientTestHarness();
 
@@ -1134,6 +1182,14 @@ describe("useThreadDetailBootstrap", () => {
   it.each([false, true])(
     "completes background timeline reads without exact cache scans and persists only inactive queries (active=%s)",
     async (active) => {
+      setThreadOpenReadAuthority({
+        enrollment: "test",
+        memberId: "member",
+        runtimeId: RUNTIME_IDENTITY.runtimeId,
+        projectIds: new Set([THREAD_WITH_INCLUDES.projectId]),
+        threadIds: new Set(["thread-1"]),
+      });
+
       const { queryClient } = createQueryClientTestHarness({
         queries: {
           queryKeyHashFn: (key) => JSON.stringify(["global", key]),

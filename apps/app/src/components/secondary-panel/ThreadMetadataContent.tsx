@@ -1,7 +1,11 @@
+import { ThreadMetadataCard } from "./ThreadMetadataCard";
+
+export { ThreadMetadataCard } from "./ThreadMetadataCard";
+
 import { ThreadInfoSections } from "@/components/plugin/ThreadInfoSections";
 import { useThreadGit } from "@/views/thread-detail/ThreadGitContext";
 import { EnvironmentProviderIcon } from "@/components/plugin/EnvironmentProviderIcon";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo } from "react";
 import {
   ChangedFilesTally,
   selectChangedFilesSection,
@@ -51,7 +55,6 @@ import { COARSE_POINTER_TEXT_SM_CLASS } from "@omnyo/shared-ui/coarse-pointer-si
 import { CopyableInlineLabel } from "@/components/ui/copy-button.js";
 import { useFittedPathMiddle } from "@/components/ui/truncate-path-middle";
 import {
-  DetailCard,
   DetailRow,
   DetailRowIconLabel,
   DETAIL_ROW_ICON_CLASS,
@@ -923,21 +926,6 @@ export function hasAnyThreadMetadata(
     showThreadChangedFiles ||
     thread.archivedAt != null ||
     hasForks,
-  );
-}
-
-interface DetailCardWrapperProps {
-  children: ReactNode;
-}
-
-export function ThreadMetadataCard({ children }: DetailCardWrapperProps) {
-  return (
-    <DetailCard
-      appearance="flat"
-      className="min-h-0 flex-1 gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3 max-md:py-1 max-md:[--detail-label-width:7.5rem]"
-    >
-      {children}
-    </DetailCard>
   );
 }
 

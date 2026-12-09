@@ -775,6 +775,7 @@ export const GeneratedConversationMessage = memo(
               </p>
             )}
             <ConversationAttachments
+              threadId={linkRouting?.previewThreadId}
               align="start"
               filePaths={attachmentItems.filePaths}
               fileDetails={attachmentItems.fileDetails}

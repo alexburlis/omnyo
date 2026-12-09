@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { useLayoutEffect, useRef } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  BottomAnchorContext,
+  type BottomAnchorContextValue,
+} from "@/components/ui/bottom-anchored-scroll-body";
+import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
+
+let frames: FrameRequestCallback[];
+
+let viewport: HTMLDivElement;
+
+let mounted: number[];
+
+let anchor: BottomAnchorContextValue;
+
+function Body({ id }: { id: number }) {
+  useLayoutEffect(() => {
+    mounted.push(id);
+  }, [id]);
+
+  return <article data-timeline-row-id={id}>Message {id}</article>;
+}
+
+function Timeline({
+  count = 40,
+  targeted = false,
+}: {
+  count?: number;
+  targeted?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  const window = useInitialTimelineWindow({
+    listRef: ref,
+    count,
+    enabled: !targeted,
+  });
+
+  return (
+    <div ref={ref}>
+      {window.start > 0 ? (
+        <button onClick={window.revealAll}>Show earlier messages</button>
+      ) : null}
+      {Array.from({ length: count - window.start }, (_, i) => (
+        <Body key={i + window.start} id={i + window.start} />
+      ))}
+    </div>
+  );
+}
+
+beforeEach(() => {
+  frames = [];
+  mounted = [];
+  viewport = document.createElement("div");
+  Object.defineProperties(viewport, {
+    clientHeight: { configurable: true, value: 500 },
+    scrollHeight: { configurable: true, value: 1200 },
+  });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  anchor = {
+    getScrollElement: () => viewport,
+    isAtBottom: true,
+    scrollToBottom() {},
+    scrollElementIntoView() {},
+    scrollElementIntoViewClampedToMaxScroll() {},
+    holdContentPosition: vi.fn(({ update }) => update()),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function draw(props = {}) {
+  return render(
+    <BottomAnchorContext value={anchor}>
+      <Timeline {...props} />
+    </BottomAnchorContext>,
+  );
+}
+
+it("mounts six real bodies before first paint and exposes all older messages by keyboard-accessible control", () => {
+  draw();
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+  act(() => {
+    frames.splice(0).forEach((frame) => frame(0));
+  });
+  expect(mounted).toHaveLength(6);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show earlier messages" }),
+  );
+  expect(screen.getByText("Message 0")).toBeTruthy();
+  expect(mounted).toHaveLength(40);
+});
+
+it("progressively prepends after first paint and preserves a reader's existing anchor", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  anchor.isAtBottom = false;
+  draw();
+  act(() => {
+    frames.splice(0).forEach((frame) => frame(0));
+  });
+  act(() => {
+    frames.splice(0).forEach((frame) => frame(16));
+  });
+  expect(mounted).toHaveLength(6);
+  act(() => vi.advanceTimersByTime(16));
+  expect(mounted).toHaveLength(12);
+  expect(anchor.holdContentPosition).toHaveBeenCalledWith(
+    expect.objectContaining({ edge: "top" }),
+  );
+});
+
+it("fills oversized viewports and leaves restored or targeted history fully mounted", () => {
+  Object.defineProperty(viewport, "scrollHeight", {
+    configurable: true,
+    value: 200,
+  });
+  const view = draw({ count: 40 });
+  expect(mounted).toHaveLength(40);
+  view.unmount();
+  mounted = [];
+  anchor.initialRestoreRowId = "0";
+  draw();
+  expect(mounted).toHaveLength(40);
+});
+
+it("reveals older local rows immediately on upward scroll and never hides rows on append", () => {
+  const view = draw();
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  expect(screen.getByText("Message 28")).toBeTruthy();
+  view.rerender(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={41} />
+    </BottomAnchorContext>,
+  );
+  expect(screen.getByText("Message 28")).toBeTruthy();
+  expect(screen.getByText("Message 40")).toBeTruthy();
+});
+
+it("mounts every body for a search target", () => {
+  draw({ targeted: true });
+  expect(mounted).toHaveLength(40);
+});
+
+it("applies the initial budget when an empty timeline receives its first page, including after clearing", () => {
+  const view = draw({ count: 0 });
+  view.rerender(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={40} />
+    </BottomAnchorContext>,
+  );
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+  view.rerender(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={0} />
+    </BottomAnchorContext>,
+  );
+  mounted = [];
+  view.rerender(
+    <BottomAnchorContext value={anchor}>
+      <Timeline count={40} />
+    </BottomAnchorContext>,
+  );
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+});
+
+it("reanchors the newest row after deferred prepends", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  anchor.scrollToBottom = vi.fn();
+  draw();
+  act(() => frames.splice(0).forEach((frame) => frame(0)));
+  act(() => frames.splice(0).forEach((frame) => frame(16)));
+  vi.mocked(anchor.scrollToBottom).mockClear();
+  act(() => vi.advanceTimersByTime(16));
+  expect(anchor.scrollToBottom).toHaveBeenCalled();
+  expect(screen.getByText("Message 39")).toBeTruthy();
+});

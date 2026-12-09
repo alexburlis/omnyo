@@ -18,6 +18,8 @@ import {
   type UiPreferenceValue,
 } from "@omnyo/domain";
 import type { UiPreferencesResponse } from "@omnyo/server-contract";
+import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { NativeShellChatsPage } from "@/components/native-shell/NativeShellChatsPage";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -165,11 +167,22 @@ function createHarness() {
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
 
+  queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     makeSidebarBootstrapResponse({
       projects: [
-        makeProjectWithThreadsResponse({ id: "proj_web", name: "Web" }),
+        makeProjectWithThreadsResponse({
+          id: "proj_web",
+          name: "Web",
+          threads: [
+            makeThreadListEntry({
+              id: "thr_core",
+              projectId: "proj_web",
+              title: "Read me now",
+            }),
+          ],
+        }),
       ],
     }),
   );
@@ -347,7 +360,20 @@ afterEach(() => {
 });
 
 describe("threadListProvider boot flash prevention (end-to-end)", () => {
-  it("never flashes bundled chat-topics in automatic mode even when chat-topics settles before b-custom-list (with startupHints and on an old server without startupHints)", async () => {
+  it("reports preference failure without assuming an automatic provider", async () => {
+    sdkMocks.listUiPreferences.mockRejectedValue(new Error("offline"));
+    const h = createHarness();
+    h.renderSidebar();
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Couldn’t load chat list preferences.",
+      ),
+    );
+    expect(screen.queryByRole("link", { name: "Read me now" })).toBeNull();
+    expect(h.mountedProviders).toEqual([]);
+  });
+
+  it("shows core navigation without flashing bundled chat-topics in automatic mode even when chat-topics settles before b-custom-list (with startupHints and on an old server without startupHints)", async () => {
     for (const withHints of [true, false]) {
       resetPluginFrontendBootStateForTest();
       resetPluginSlotStoreForTest();
@@ -370,9 +396,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
       ]);
 
       h.renderSidebar({ seedPreferences: makeUiPreferencesResponse() });
-      expect(
-        document.querySelector('[data-thread-list-placeholder="loading"]'),
-      ).not.toBeNull();
+      expect(screen.getByRole("link", { name: "Read me now" })).toBeTruthy();
       expect(h.mountedProviders).toEqual([]);
 
       let reconcileDone = Promise.resolve();
@@ -402,9 +426,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
       });
 
       expect(h.mountedProviders).toEqual([]);
-      expect(
-        document.querySelector('[data-thread-list-placeholder="loading"]'),
-      ).not.toBeNull();
+      expect(screen.getByRole("link", { name: "Read me now" })).toBeTruthy();
 
       await act(async () => {
         await h.resolveDeferred(
@@ -432,7 +454,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     }
   });
 
-  it("holds skeleton when b-custom-list is starting on pass 1 even after pass 1 finishes, then mounts b-custom-list on pass 2", async () => {
+  it("keeps core navigation when b-custom-list is starting on pass 1 even after pass 1 finishes, then mounts b-custom-list on pass 2", async () => {
     const h = createHarness();
     h.setImmediateModule("chat-topics", () =>
       threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
@@ -451,9 +473,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     });
 
     expect(h.mountedProviders).toEqual([]);
-    expect(
-      document.querySelector('[data-thread-list-placeholder="loading"]'),
-    ).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Read me now" })).toBeTruthy();
 
     h.setInventory([
       makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),

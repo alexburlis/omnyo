@@ -1,3 +1,4 @@
+import { denyEnrolledChatReadScope } from "./enrolled-chat-read-scope";
 import { resetPluginPageSession } from "./plugin-session";
 import type { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -101,6 +102,7 @@ export async function startAppBootCache(
     origin: window.location.origin,
     page: readInlinePageBoot(Reflect.get(window, PAGE_BOOT_GLOBAL)),
     store: indexedDbBootSnapshotStore,
+    onSignedOut: denyEnrolledChatReadScope,
     requestBoot,
     clearLastKnownCaches: () => {
       clearLastKnownCaches();

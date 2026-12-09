@@ -27,6 +27,8 @@ export const NATIVE_CAPABILITIES = [
   "font-scale",
   "confirm-prompt",
   "appearance",
+  "read-replica-scope",
+  "read-replica-grant",
 ] as const;
 
 export const nativeCapabilitySchema = z.enum(NATIVE_CAPABILITIES);

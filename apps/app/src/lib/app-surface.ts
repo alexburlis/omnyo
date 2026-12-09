@@ -12,10 +12,16 @@ import {
   type RequestAppSurface,
 } from "@omnyo/config/app-surface";
 import { isInsideNativeShell } from "@/lib/native-shell";
-import { serveBootRead } from "./boot-reads";
+import { abortable, serveBootRead } from "./boot-reads";
 import { reloadForGateReauth } from "./gate-reauth";
 import { isLoopbackHostname } from "./loopback-hostname";
 import { checkLocalAuthRequired } from "./local-auth-prompt";
+
+declare global {
+  interface Window {
+    __omnyoTakeRouteRead?: (url: URL) => Promise<Response> | null;
+  }
+}
 
 const APP_SURFACE_MOBILE: RequestAppSurface = "mobile";
 
@@ -92,7 +98,26 @@ export async function fetchWithAppSurface(
   )
     options.redirect = "error";
   const network = () => fetch(input, options);
-  const response = await (serveBootRead(input, init, network) ?? network());
+
+  const takeRouteRead =
+    typeof window === "undefined" ? undefined : window.__omnyoTakeRouteRead;
+
+  const routeRead =
+    takeRouteRead !== undefined &&
+    target !== null &&
+    target.origin === pageOrigin &&
+    !(input instanceof Request) &&
+    (init?.method ?? "GET") === "GET" &&
+    init?.body == null &&
+    new Headers(init?.headers).keys().next().done &&
+    (init?.credentials === undefined || init.credentials === "same-origin") &&
+    (init?.cache === undefined || init.cache === "no-store")
+      ? takeRouteRead(target)
+      : null;
+
+  const response = await (routeRead
+    ? abortable(routeRead, init?.signal ?? null)
+    : (serveBootRead(input, init, network) ?? network()));
 
   const surface = getAppSurface();
 

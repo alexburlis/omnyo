@@ -1,5 +1,10 @@
+import type {
+  NativeReadGrant,
+  ReadGrantOperation,
+} from "@omnyo/domain/native-read-grant";
 import type { OmnyoDesktopContextMenuRequest } from "./context-menu.js";
 import type { WorkflowImportReference } from "./workflow-import.js";
+import type { OmnyoDesktopReadReplicaScope } from "./read-replica.js";
 import type { OmnyoDesktopServerChoice } from "./servers.js";
 import type { StatusResponse } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
@@ -199,6 +204,11 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
   onWorkflowImport?(listener: () => void): () => void;
+  readReplicaGrant?(
+    operation: ReadGrantOperation,
+  ): Promise<NativeReadGrant | null>;
+  getReadReplicaScope?(): Promise<OmnyoDesktopReadReplicaScope | null>;
+  onReadReplicaScopeChange?(listener: (revoked?: boolean) => void): () => void;
   getServerChoices?(): Promise<OmnyoDesktopServerChoice[]>;
   onServerChoicesChange?(
     listener: (choices: OmnyoDesktopServerChoice[]) => void,

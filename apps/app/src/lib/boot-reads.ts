@@ -92,7 +92,7 @@ function abortReason(signal: AbortSignal): unknown {
   );
 }
 
-function abortable<T>(
+export function abortable<T>(
   promise: Promise<T>,
   signal: AbortSignal | null,
 ): Promise<T> {

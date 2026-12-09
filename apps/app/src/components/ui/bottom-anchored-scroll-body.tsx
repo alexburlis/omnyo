@@ -32,6 +32,7 @@ import {
 } from "./bottom-anchored-scroll-snapshot.js";
 
 export interface BottomAnchorContextValue {
+  initialRestoreRowId?: string | null;
   getScrollElement: () => HTMLElement | null;
   isAtBottom: boolean;
   scrollToBottom: () => void;
@@ -250,6 +251,11 @@ export function BottomAnchoredScrollBody({
   viewState = null,
 }: BottomAnchoredScrollBodyProps) {
   const store = useStore();
+  const savedPosition = viewState?.read();
+
+  const initialRestoreRowId =
+    savedPosition?.kind === "anchor" ? savedPosition.rowId : null;
+
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
@@ -792,7 +798,10 @@ export function BottomAnchoredScrollBody({
       return;
     }
 
-    if (movedUp && (activeIntent || (!heightChanged && !footerResized))) {
+    const unclaimedScroll =
+      expected === null && !heightChanged && !footerResized;
+
+    if (movedUp && (activeIntent || unclaimedScroll)) {
       userMomentumUntilRef.current =
         window.performance.now() + USER_SCROLL_MOMENTUM_MS;
       enterReadingMode(captureReadingAnchor(scrollArea));
@@ -1154,6 +1163,7 @@ export function BottomAnchoredScrollBody({
   const bottomAnchorContextValue = useMemo<BottomAnchorContextValue>(
     () => ({
       getScrollElement,
+      initialRestoreRowId,
       isAtBottom,
       scrollToBottom,
       scrollElementIntoView,
@@ -1162,6 +1172,7 @@ export function BottomAnchoredScrollBody({
     }),
     [
       getScrollElement,
+      initialRestoreRowId,
       isAtBottom,
       scrollToBottom,
       scrollElementIntoView,

@@ -7,38 +7,26 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
-import { isInsideNativeShell } from "@/lib/native-shell";
 import { isRecentPendingChatHandoff } from "@/lib/pending-chat-creations";
-
-const COMPACT_SUPPORTING_DATA_WAIT_MS = 100;
-
-const DESKTOP_SUPPORTING_DATA_WAIT_MS = 210;
-
-function resolveSupportingDataWaitMs(): number {
-  return isInsideNativeShell() || getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY)
-    ? COMPACT_SUPPORTING_DATA_WAIT_MS
-    : DESKTOP_SUPPORTING_DATA_WAIT_MS;
-}
 
 const HANDOFF_ENTRANCE_MS = MOTION_DURATION_MS.base + MOTION_DURATION_MS.fast;
 
-function createInitialLoad(initiallyReady = false, blocksData = true) {
+function createInitialLoad(
+  initiallyReady: boolean,
+  blocksData: boolean,
+  conversationOnly: boolean,
+) {
   const listeners = new Set<() => void>();
-  let conversation = 0;
-  let supporting = 0;
-  let supportingExpired = false;
-  let started = false;
+  let pending = 0;
   let revealed = initiallyReady;
 
   const notify = () => {
     for (const listener of listeners) listener();
   };
 
-  const blocking = () => conversation + (supportingExpired ? 0 : supporting);
+  const blocking = () => pending;
 
   return {
     blocksData,
@@ -51,14 +39,10 @@ function createInitialLoad(initiallyReady = false, blocksData = true) {
     },
     snapshot: blocking,
     isRevealed: () => revealed,
-    hasStarted: () => started,
     begin(holdsConversation = false) {
-      if (revealed) return () => {};
+      if (revealed || (conversationOnly && !holdsConversation)) return () => {};
 
-      started = true;
-
-      if (holdsConversation) conversation += 1;
-      else supporting += 1;
+      pending += 1;
       notify();
       let finished = false;
 
@@ -66,15 +50,9 @@ function createInitialLoad(initiallyReady = false, blocksData = true) {
         if (finished) return;
         finished = true;
 
-        if (holdsConversation) conversation -= 1;
-        else supporting -= 1;
+        pending -= 1;
         notify();
       };
-    },
-    expireSupportingData() {
-      if (supportingExpired) return;
-      supportingExpired = true;
-      notify();
     },
     reveal() {
       if (blocking() !== 0) return false;
@@ -89,27 +67,6 @@ function createInitialLoad(initiallyReady = false, blocksData = true) {
 const InitialLoadContext = createContext<ReturnType<
   typeof createInitialLoad
 > | null>(null);
-
-const threadLoads = new Map<
-  string,
-  Set<ReturnType<typeof createInitialLoad>>
->();
-
-export function beginThreadInitialLoad(input: unknown) {
-  if (typeof input !== "object" || input === null) return () => {};
-
-  const threadId = Reflect.get(input, "threadId");
-
-  if (typeof threadId !== "string") return () => {};
-
-  const finishes = [...(threadLoads.get(threadId) ?? [])].map((load) =>
-    load.begin(),
-  );
-
-  return () => {
-    for (const finish of finishes) finish();
-  };
-}
 
 export function useThreadInitialLoad() {
   return useContext(InitialLoadContext);
@@ -126,6 +83,29 @@ export function useThreadInitialLoadRevealed() {
     load?.subscribe ?? subscribeNothing,
     load?.isRevealed ?? alwaysRevealed,
   );
+}
+
+/** Mount expensive editing controls after the browser can present the conversation. */
+export function AfterThreadReadPaint({
+  children,
+  fallback,
+}: {
+  children: ReactNode;
+  fallback: ReactNode;
+}) {
+  const revealed = useThreadInitialLoadRevealed();
+  const [painted, setPainted] = useState(false);
+  useEffect(() => {
+    if (!revealed || painted) return;
+
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPainted(true));
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [painted, revealed]);
+
+  return painted ? children : fallback;
 }
 
 export function useThreadInitialLoadPending(
@@ -155,7 +135,10 @@ export function InitialLoadSurface({
   initiallyReady?: boolean;
   blocksData?: boolean;
 }) {
-  const [load] = useState(() => createInitialLoad(initiallyReady, blocksData));
+  const [load] = useState(() =>
+    createInitialLoad(initiallyReady, blocksData, threadId !== undefined),
+  );
+
   const pending = useSyncExternalStore(load.subscribe, load.snapshot);
   const [revealed, setRevealed] = useState(initiallyReady);
 
@@ -170,57 +153,14 @@ export function InitialLoadSurface({
     return () => clearTimeout(timer);
   }, [handoff]);
   useLayoutEffect(() => {
-    if (threadId === undefined) return;
-    let loads = threadLoads.get(threadId);
-
-    if (loads === undefined) {
-      loads = new Set();
-      threadLoads.set(threadId, loads);
-    }
-
-    loads.add(load);
-
-    return () => {
-      loads.delete(load);
-
-      if (loads.size === 0) threadLoads.delete(threadId);
-    };
-  }, [load, threadId]);
-
-  useLayoutEffect(() => {
     if (threadId === undefined || revealed) return;
 
     return beginForegroundThreadOpen(threadId);
   }, [revealed, threadId]);
 
-  useEffect(() => {
-    if (threadId === undefined) return;
-
-    const timer = setTimeout(
-      () => load.expireSupportingData(),
-      resolveSupportingDataWaitMs(),
-    );
-
-    return () => clearTimeout(timer);
-  }, [load, threadId]);
-
-  useEffect(() => {
-    if (revealed || pending !== 0) return;
-
-    if (threadId === undefined && !load.hasStarted() && load.reveal()) {
-      setRevealed(true);
-
-      return;
-    }
-
-    const firstCommit = window.setTimeout(() => {
-      if (load.reveal()) setRevealed(true);
-    }, 0);
-
-    return () => {
-      window.clearTimeout(firstCommit);
-    };
-  }, [load, pending, revealed, threadId]);
+  useLayoutEffect(() => {
+    if (!revealed && pending === 0 && load.reveal()) setRevealed(true);
+  }, [load, pending, revealed]);
 
   return (
     <InitialLoadContext.Provider value={load}>

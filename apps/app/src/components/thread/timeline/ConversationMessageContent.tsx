@@ -621,6 +621,7 @@ function UserConversationMessage({
         <p className="text-muted-foreground">Sent attachments</p>
       )}
       <ConversationAttachments
+        threadId={linkRouting?.previewThreadId}
         align="end"
         filePaths={attachmentItems.filePaths}
         fileDetails={attachmentItems.fileDetails}
@@ -796,6 +797,7 @@ function AssistantConversationMessage({
           )}
         </SelectableMessageProse>
         <ConversationAttachments
+          threadId={linkRouting?.previewThreadId}
           filePaths={attachmentItems.filePaths}
           fileDetails={attachmentItems.fileDetails}
           imageItems={attachmentItems.imageItems}

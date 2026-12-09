@@ -1463,6 +1463,7 @@ export function prefetchThreadOpen(
   refreshDetail = false,
   priority?: "background",
   refreshTimeline = false,
+  backgroundSignal?: AbortSignal,
 ): Promise<void> {
   if (!threadId || isPendingChatId(threadId)) return Promise.resolve();
 
@@ -1476,33 +1477,55 @@ export function prefetchThreadOpen(
   if (refreshDetail) detailOptions.staleTime = 0;
 
   if (priority === "background") {
+    const assertCurrent = () => {
+      if (backgroundSignal?.aborted)
+        throw new DOMException("Cancelled background read", "AbortError");
+    };
+
+    const cancel = () => {
+      for (const queryKey of [
+        threadDetailBootstrapQueryKey(threadId),
+        threadTimelineQueryKey(threadId),
+      ]) {
+        const query = queryClient
+          .getQueryCache()
+          .find({ queryKey, exact: true });
+
+        if (query && !query.isActive())
+          void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+    };
+
+    backgroundSignal?.addEventListener("abort", cancel, { once: true });
+
     return whenForegroundThreadIdle()
       .then(() => {
+        assertCurrent();
         touchThreadOpenCache(queryClient, threadId);
 
         return queryClient.prefetchQuery(detailOptions);
       })
       .then(() => {
-        prefetchThreadWorkStatus(
-          queryClient,
-          queryClient.getQueryData<ThreadWithIncludesResponse>(
-            threadDetailBootstrapQueryKey(threadId),
-          ),
-        );
+        assertCurrent();
 
         return whenForegroundThreadIdle();
       })
-      .then(() =>
-        queryClient.prefetchQuery(
+      .then(() => {
+        assertCurrent();
+
+        return queryClient.prefetchQuery(
           threadTimelineQueryOptions(
             queryClient,
             threadId,
             priority,
             refreshTimeline,
           ),
-        ),
-      )
-      .then(() => {});
+        );
+      })
+      .then(() => {
+        assertCurrent();
+      })
+      .finally(() => backgroundSignal?.removeEventListener("abort", cancel));
   }
 
   activateThreadOpenCache(queryClient, threadId);

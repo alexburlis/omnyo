@@ -13,6 +13,7 @@ import {
 } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 const compactViewport = vi.hoisted(() => ({ calls: 0 }));
@@ -85,9 +86,11 @@ function renderTwoPaneTimelines(nativeHistory = false) {
 
   const content = (
     <QueryClientProvider client={new QueryClient()}>
-      <NavigationProbe navigateRef={navigateRef} />
-      <PaneTimeline threadId="thr_a" />
-      <PaneTimeline threadId="thr_b" />
+      <TooltipProvider>
+        <NavigationProbe navigateRef={navigateRef} />
+        <PaneTimeline threadId="thr_a" />
+        <PaneTimeline threadId="thr_b" />
+      </TooltipProvider>
     </QueryClientProvider>
   );
 

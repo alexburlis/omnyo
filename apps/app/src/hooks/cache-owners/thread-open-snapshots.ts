@@ -1,3 +1,18 @@
+import { z } from "zod";
+import {
+  setThreadOpenProjection,
+  pruneThreadOpenProjections,
+} from "./thread-open-projection";
+import {
+  captureThreadThumbnails,
+  restoreThreadThumbnails,
+} from "@/lib/enrolled-thumbnail-store";
+import { getThreadOpenReadAuthority } from "./thread-open-read-authority";
+import {
+  threadWithIncludesResponseSchema,
+  timelineRowSchema,
+  threadTimelineResponseSchema,
+} from "@omnyo/server-contract";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   ThreadTimelineResponse,
@@ -16,7 +31,6 @@ import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
   admitThreadTimelineHistory,
   getThreadOpenRuntimeId,
-  getThreadTimelineRuntimeId,
   rememberThreadTimelineRuntimeId,
 } from "./thread-open-cache-owner";
 
@@ -37,17 +51,32 @@ export const THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS = 2_000;
 
 export const THREAD_OPEN_SNAPSHOT_WRITE_IDLE_TIMEOUT_MS = 5_000;
 
-const SNAPSHOT_SCHEMA_VERSION = 2;
+const SNAPSHOT_SCHEMA_VERSION = 3;
 
-interface SnapshotRecord {
+export const THREAD_OPEN_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000;
+
+export const THREAD_OPEN_SNAPSHOT_MAX_RECORDS = 20;
+
+export const THREAD_OPEN_SNAPSHOT_MAX_SAVED_THREADS = 200;
+
+export const THREAD_OPEN_PROJECTION_MAX_TEXT_BYTES = 64 * 1024;
+
+export const THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+
+export interface SnapshotRecord {
+  coverage?: "first-screen";
+  priority?: number;
+  omittedThumbnails?: number;
   schema: typeof SNAPSHOT_SCHEMA_VERSION;
   key: string;
   origin: string;
+  scope: string;
   threadId: string;
   runtimeId: string;
   savedAt: number;
   bootstrap: unknown;
   timeline: unknown;
+  thumbnails?: unknown;
 }
 
 interface ThreadOpenSnapshot {
@@ -70,6 +99,8 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
     value.key.length === 0 ||
     typeof value.origin !== "string" ||
     value.origin.length === 0 ||
+    typeof value.scope !== "string" ||
+    value.scope.length === 0 ||
     typeof value.threadId !== "string" ||
     value.threadId.length === 0 ||
     typeof value.runtimeId !== "string" ||
@@ -83,18 +114,24 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
 
   return {
     schema: SNAPSHOT_SCHEMA_VERSION,
+    ...(value.coverage === "first-screen"
+      ? { coverage: "first-screen" as const }
+      : {}),
+    ...(typeof value.priority === "number" ? { priority: value.priority } : {}),
     key: value.key,
     origin: value.origin,
+    scope: value.scope,
     threadId: value.threadId,
     runtimeId: value.runtimeId,
     savedAt: value.savedAt,
     bootstrap: value.bootstrap,
     timeline: value.timeline,
+    thumbnails: value.thumbnails,
   };
 }
 
 function snapshotKey(origin: string, threadId: string): string {
-  return `${origin}\u0000${threadId}`;
+  return `${origin}\u0000${getThreadOpenReadAuthority()?.key ?? ""}\u0000${threadId}`;
 }
 
 function currentOrigin(): string | null {
@@ -143,10 +180,39 @@ function openDatabase(): Promise<IDBDatabase | null> {
 
 let snapshotsPromise: Promise<Map<string, SnapshotRecord>> | null = null;
 
+let snapshotsScope: string | null = null;
+
+function snapshotCoverage(record: SnapshotRecord) {
+  return {
+    scope: record.scope,
+    threadId: record.threadId,
+    coverage: record.coverage ?? "full",
+    savedAt: record.savedAt,
+    thumbnailCount: Array.isArray(record.thumbnails)
+      ? record.thumbnails.length
+      : 0,
+  };
+}
+
+let savedCoverage: ReturnType<typeof snapshotCoverage>[] = [];
+
+export function getThreadOpenSavedCoverage() {
+  return savedCoverage.filter(
+    (record) =>
+      record.scope === getThreadOpenReadAuthority(record.threadId)?.key,
+  );
+}
+
 export function loadThreadOpenSnapshots(): Promise<
   Map<string, SnapshotRecord>
 > {
-  if (snapshotsPromise !== null) return snapshotsPromise;
+  const authority = getThreadOpenReadAuthority();
+
+  if (authority === null) return Promise.resolve(new Map());
+
+  if (snapshotsPromise !== null && snapshotsScope === authority.key)
+    return snapshotsPromise;
+  snapshotsScope = authority.key;
   const origin = currentOrigin();
 
   snapshotsPromise = openDatabase().then(async (database) => {
@@ -162,15 +228,33 @@ export function loadThreadOpenSnapshots(): Promise<
           .getAll(),
       );
 
+      let totalBytes = 0;
+
       for (const value of records) {
         const parsed = parseSnapshotRecord(value);
 
-        if (parsed !== null && parsed.origin === origin)
+        if (
+          parsed !== null &&
+          parsed.origin === origin &&
+          parsed.scope === authority.key &&
+          parsed.runtimeId === authority.runtimeId &&
+          authority.threadIds.has(parsed.threadId) &&
+          Date.now() - parsed.savedAt <= THREAD_OPEN_SNAPSHOT_MAX_AGE_MS &&
+          measureThreadOpenSnapshotBytes(parsed) <=
+            THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES &&
+          snapshots.size < THREAD_OPEN_SNAPSHOT_MAX_SAVED_THREADS &&
+          totalBytes + measureThreadOpenSnapshotBytes(parsed) <=
+            THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
+        ) {
+          totalBytes += measureThreadOpenSnapshotBytes(parsed);
           snapshots.set(parsed.threadId, parsed);
+        }
       }
     } catch {
       return snapshots;
     }
+
+    savedCoverage = [...snapshots.values()].map(snapshotCoverage);
 
     return snapshots;
   });
@@ -183,12 +267,18 @@ export async function readThreadOpenSnapshot(
 ): Promise<SnapshotRecord | null> {
   const origin = currentOrigin();
 
-  if (origin === null) return null;
+  const authority = getThreadOpenReadAuthority(threadId);
 
-  if (snapshotsPromise !== null) {
+  if (origin === null || authority === null) return null;
+
+  if (snapshotsPromise !== null && snapshotsScope === authority.key) {
     const snapshots = await snapshotsPromise;
 
-    return snapshots.get(threadId) ?? null;
+    const record = snapshots.get(threadId);
+
+    return record && record.scope === getThreadOpenReadAuthority(threadId)?.key
+      ? record
+      : null;
   }
 
   const database = await openDatabase();
@@ -205,72 +295,193 @@ export async function readThreadOpenSnapshot(
 
     const parsed = parseSnapshotRecord(value);
 
-    return parsed !== null && parsed.origin === origin ? parsed : null;
+    return parsed !== null &&
+      parsed.origin === origin &&
+      parsed.scope === getThreadOpenReadAuthority(threadId)?.key &&
+      parsed.runtimeId === authority.runtimeId &&
+      Date.now() - parsed.savedAt <= THREAD_OPEN_SNAPSHOT_MAX_AGE_MS &&
+      measureThreadOpenSnapshotBytes(parsed) <=
+        THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
+      ? parsed
+      : null;
   } catch {
     return null;
   }
 }
 
-function hasValidRowEnvelopes(rows: unknown[]): boolean {
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i];
-
-    if (
-      !isPlainObject(row) ||
-      typeof row.id !== "string" ||
-      typeof row.kind !== "string"
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isSnapshotBootstrap(
-  value: unknown,
-  threadId: string,
-): value is ThreadWithIncludesResponse {
-  return (
-    isPlainObject(value) &&
-    value.id === threadId &&
-    typeof value.projectId === "string" &&
-    value.archivedAt === null
-  );
-}
-
-function isSnapshotTimeline(
-  value: unknown,
-  runtimeId: string,
-): value is ThreadTimelineResponse {
-  return (
-    isPlainObject(value) &&
-    value.runtimeId === runtimeId &&
-    value.delta === undefined &&
-    typeof value.maxSeq === "number" &&
-    Number.isFinite(value.maxSeq) &&
-    Array.isArray(value.rows) &&
-    hasValidRowEnvelopes(value.rows) &&
-    isPlainObject(value.timelinePage) &&
-    (value.timelinePage.historySnapshot === undefined ||
-      typeof value.timelinePage.historySnapshot === "string")
-  );
-}
-
 function parseSnapshot(record: SnapshotRecord): ThreadOpenSnapshot | null {
+  const bootstrap = threadWithIncludesResponseSchema.safeParse(
+    record.bootstrap,
+  );
+
+  const timeline = threadTimelineResponseSchema.safeParse(record.timeline);
+
   if (
-    !isSnapshotBootstrap(record.bootstrap, record.threadId) ||
-    !isSnapshotTimeline(record.timeline, record.runtimeId)
+    !bootstrap.success ||
+    !timeline.success ||
+    bootstrap.data.id !== record.threadId ||
+    bootstrap.data.archivedAt !== null ||
+    bootstrap.data.deletedAt !== null ||
+    timeline.data.runtimeId !== record.runtimeId ||
+    timeline.data.delta !== undefined
   ) {
     return null;
   }
 
   return {
-    bootstrap: record.bootstrap,
+    bootstrap: bootstrap.data,
     runtimeId: record.runtimeId,
     savedAt: record.savedAt,
-    timeline: record.timeline,
+    timeline: timeline.data,
   };
+}
+
+const projectionBootstrapSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  title: z.string().nullable(),
+  archivedAt: z.null(),
+  deletedAt: z.null(),
+  visibility: z.literal("visible"),
+});
+
+const projectionTimelineSchema = z.object({
+  runtimeId: z.string(),
+  rows: z.array(timelineRowSchema),
+});
+
+export function compactThreadOpenSnapshot(
+  record: SnapshotRecord,
+): SnapshotRecord | null {
+  const bootstrap = projectionBootstrapSchema.safeParse(record.bootstrap);
+  const timeline = projectionTimelineSchema.safeParse(record.timeline);
+
+  if (!bootstrap.success || !timeline.success) return null;
+  const candidates = [...timeline.data.rows];
+  const rows: import("@omnyo/server-contract").TimelineRow[] = [];
+
+  while (candidates.length && rows.length < 24) {
+    const row = candidates.pop()!;
+
+    if (row.kind === "turn" && row.children) {
+      candidates.push(...row.children);
+      continue;
+    }
+
+    if (row.kind !== "conversation" || row.threadId !== record.threadId)
+      continue;
+
+    const text =
+      row.text.length > 8000 ? "…" + row.text.slice(-8000) : row.text;
+
+    const attachments = row.attachments
+      ? {
+          ...row.attachments,
+          localImagePaths: row.attachments.localImagePaths.slice(0, 4),
+          imageUrls: row.attachments.imageUrls.slice(0, 4),
+          localFilePaths: [],
+          localFileDetails: [],
+          localFiles: 0,
+        }
+      : null;
+
+    rows.unshift(
+      row.role === "assistant"
+        ? { ...row, text, attachments, turnGit: null }
+        : { ...row, text, attachments, mentions: [] },
+    );
+  }
+
+  if (!rows.length && timeline.data.rows.length > 0) return null;
+
+  const value: SnapshotRecord = {
+    ...record,
+    coverage: "first-screen",
+    bootstrap: bootstrap.data,
+    timeline: { runtimeId: timeline.data.runtimeId, rows },
+    thumbnails: undefined,
+  };
+
+  while (
+    measureThreadOpenSnapshotBytes(value) >
+      THREAD_OPEN_PROJECTION_MAX_TEXT_BYTES &&
+    rows.length > 1
+  )
+    rows.shift();
+
+  if (
+    measureThreadOpenSnapshotBytes(value) >
+    THREAD_OPEN_PROJECTION_MAX_TEXT_BYTES
+  )
+    return null;
+
+  return value;
+}
+
+export function selectThreadOpenSnapshots(
+  records: readonly SnapshotRecord[],
+): SnapshotRecord[] {
+  const ordered = [...records]
+    .sort(
+      (a, b) =>
+        (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
+        b.savedAt - a.savedAt,
+    )
+    .slice(0, THREAD_OPEN_SNAPSHOT_MAX_SAVED_THREADS);
+
+  const selected: SnapshotRecord[] = [];
+  let bytes = 0;
+
+  for (const record of ordered) {
+    const compact = compactThreadOpenSnapshot(record);
+
+    if (
+      !compact ||
+      bytes + measureThreadOpenSnapshotBytes(compact) >
+        THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
+    )
+      continue;
+    selected.push(compact);
+    bytes += measureThreadOpenSnapshotBytes(compact);
+  }
+
+  let fullCount = 0;
+
+  for (let index = 0; index < selected.length; index++) {
+    const compact = selected[index]!;
+    const original = ordered.find((record) => record.key === compact.key)!;
+    const fullSize = measureThreadOpenSnapshotBytes(original);
+    const compactSize = measureThreadOpenSnapshotBytes(compact);
+
+    if (
+      original.coverage !== "first-screen" &&
+      fullCount < THREAD_OPEN_SNAPSHOT_MAX_RECORDS &&
+      fullSize <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES &&
+      bytes - compactSize + fullSize <= THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
+    ) {
+      selected[index] = original;
+      bytes += fullSize - compactSize;
+      fullCount++;
+      continue;
+    }
+
+    const withImages = { ...compact, thumbnails: original.thumbnails };
+    const imageSize = measureThreadOpenSnapshotBytes(withImages);
+
+    if (
+      imageSize <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES &&
+      bytes - compactSize + imageSize <= THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
+    ) {
+      selected[index] = withImages;
+      bytes += imageSize - compactSize;
+    } else if (Array.isArray(original.thumbnails))
+      selected[index] = {
+        ...compact,
+        omittedThumbnails: original.thumbnails.length,
+      };
+  }
+
+  return selected;
 }
 
 export function seedThreadOpenSnapshot(
@@ -278,6 +489,50 @@ export function seedThreadOpenSnapshot(
   threadId: string,
   record: SnapshotRecord,
 ): boolean {
+  const authority = getThreadOpenReadAuthority(threadId);
+
+  if (
+    authority === null ||
+    record.scope !== authority.key ||
+    record.origin !== currentOrigin() ||
+    record.runtimeId !== authority.runtimeId ||
+    Date.now() - record.savedAt > THREAD_OPEN_SNAPSHOT_MAX_AGE_MS ||
+    record.savedAt > Date.now() + 1000 ||
+    measureThreadOpenSnapshotBytes(record) >
+      THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
+  )
+    return false;
+
+  if (record.coverage === "first-screen") {
+    if (
+      measureThreadOpenSnapshotBytes({ ...record, thumbnails: undefined }) >
+      THREAD_OPEN_PROJECTION_MAX_TEXT_BYTES
+    )
+      return false;
+    const bootstrap = projectionBootstrapSchema.safeParse(record.bootstrap);
+    const timeline = projectionTimelineSchema.safeParse(record.timeline);
+
+    if (
+      !bootstrap.success ||
+      !timeline.success ||
+      bootstrap.data.id !== threadId ||
+      !authority.projectIds.has(bootstrap.data.projectId) ||
+      timeline.data.rows.some((row) => row.threadId !== threadId) ||
+      timeline.data.runtimeId !== authority.runtimeId
+    )
+      return false;
+    restoreThreadThumbnails(threadId, record.thumbnails);
+    setThreadOpenProjection(threadId, {
+      scope: authority.key,
+      threadId,
+      projectId: bootstrap.data.projectId,
+      savedAt: record.savedAt,
+      rows: timeline.data.rows,
+    });
+
+    return true;
+  }
+
   const knownRuntimeId =
     queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
     getThreadOpenRuntimeId(queryClient);
@@ -294,8 +549,13 @@ export function seedThreadOpenSnapshot(
 
   const snapshot = parseSnapshot(record);
 
-  if (snapshot === null) return false;
+  if (
+    snapshot === null ||
+    !authority.projectIds.has(snapshot.bootstrap.projectId)
+  )
+    return false;
 
+  restoreThreadThumbnails(threadId, record.thumbnails);
   rememberThreadTimelineRuntimeId(queryClient, threadId, snapshot.runtimeId);
   admitThreadTimelineHistory(queryClient, threadId, snapshot.timeline);
   ingestThreadDetailBootstrap({ queryClient, thread: snapshot.bootstrap });
@@ -323,9 +583,21 @@ export function seedThreadOpenSnapshot(
   return true;
 }
 
-function measureBytes(value: unknown): number {
+export function measureThreadOpenSnapshotBytes(value: unknown): number {
   try {
-    return JSON.stringify(value).length * 2;
+    const thumbnails =
+      isPlainObject(value) && Array.isArray(value.thumbnails)
+        ? value.thumbnails
+        : [];
+
+    const blobBytes = thumbnails.reduce(
+      (total, item) =>
+        total +
+        (isPlainObject(item) && item.blob instanceof Blob ? item.blob.size : 0),
+      0,
+    );
+
+    return JSON.stringify(value).length * 2 + blobBytes;
   } catch {
     return Infinity;
   }
@@ -335,9 +607,15 @@ async function writeRecords(
   records: readonly SnapshotRecord[],
   deletedKeys: readonly string[],
 ): Promise<void> {
+  const authority = getThreadOpenReadAuthority();
   const database = await openDatabase();
 
-  if (database === null) return;
+  if (
+    database === null ||
+    authority === null ||
+    authority.key !== getThreadOpenReadAuthority()?.key
+  )
+    return;
 
   try {
     const transaction = database.transaction(
@@ -347,12 +625,50 @@ async function writeRecords(
 
     const store = transaction.objectStore(THREAD_OPEN_SNAPSHOT_STORE);
 
-    for (const record of records) store.put(record);
+    const existing = await requestResult(store.getAll());
+
+    if (authority.key !== getThreadOpenReadAuthority()?.key) {
+      transaction.abort();
+
+      return;
+    }
+
+    const retained = new Map<string, SnapshotRecord>();
+
+    for (const value of existing) {
+      const record = parseSnapshotRecord(value);
+
+      if (
+        record &&
+        record.scope === authority.key &&
+        authority.threadIds.has(record.threadId) &&
+        record.runtimeId === authority.runtimeId &&
+        Date.now() - record.savedAt <= THREAD_OPEN_SNAPSHOT_MAX_AGE_MS
+      )
+        retained.set(record.key, record);
+    }
+
+    for (const record of records)
+      if (
+        record.scope === authority.key &&
+        authority.threadIds.has(record.threadId)
+      )
+        retained.set(record.key, record);
+    store.clear();
+    const selected = selectThreadOpenSnapshots([...retained.values()]);
+
+    for (const record of selected) store.put(record);
+
+    snapshotsPromise = null;
 
     for (const key of deletedKeys) store.delete(key);
 
     await new Promise<void>((resolve) => {
-      transaction.oncomplete = () => resolve();
+      transaction.oncomplete = () => {
+        savedCoverage = selected.map(snapshotCoverage);
+        resolve();
+      };
+
       transaction.onerror = () => resolve();
       transaction.onabort = () => resolve();
     });
@@ -374,7 +690,9 @@ function whenIdle(callback: () => void): void {
 }
 
 export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
-  const pending = new Set<string>();
+  const pending = new Map<string, SnapshotRecord>();
+  let fullTargets: ReadonlySet<string> = new Set();
+  let pendingBytes = 0;
   const deleted = new Set<string>();
   let targets: ReadonlySet<string> = new Set();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -387,46 +705,23 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
     whenIdle(() => {
       const origin = currentOrigin();
 
-      if (disposed || origin === null) return;
-      const records: SnapshotRecord[] = [];
+      const authority = getThreadOpenReadAuthority();
 
-      for (const threadId of pending) {
-        if (!targets.has(threadId)) continue;
+      if (
+        disposed ||
+        origin === null ||
+        authority === null ||
+        authority.source === "grant"
+      )
+        return;
 
-        const bootstrap = queryClient.getQueryData<ThreadWithIncludesResponse>(
-          threadDetailBootstrapQueryKey(threadId),
-        );
-
-        const timeline = queryClient.getQueryData<ThreadTimelineResponse>(
-          threadTimelineQueryKey(threadId),
-        );
-
-        const runtimeId = timeline?.runtimeId;
-
-        if (
-          bootstrap?.id !== threadId ||
-          bootstrap.archivedAt !== null ||
-          timeline === undefined ||
-          timeline.delta !== undefined ||
-          runtimeId === undefined ||
-          getThreadTimelineRuntimeId(queryClient, threadId) !== runtimeId ||
-          measureBytes(timeline) > THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
-        )
-          continue;
-
-        records.push({
-          schema: SNAPSHOT_SCHEMA_VERSION,
-          key: snapshotKey(origin, threadId),
-          origin,
-          threadId,
-          runtimeId,
-          savedAt: Date.now(),
-          bootstrap,
-          timeline,
-        });
-      }
+      const records = [...pending.values()].filter(
+        (record) =>
+          targets.has(record.threadId) && record.scope === authority.key,
+      );
 
       pending.clear();
+      pendingBytes = 0;
 
       const deletedKeys = [...deleted].map((threadId) =>
         snapshotKey(origin, threadId),
@@ -440,7 +735,86 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   };
 
   const schedule = (threadId: string) => {
-    pending.add(threadId);
+    const authority = getThreadOpenReadAuthority(threadId);
+    const origin = currentOrigin();
+
+    const bootstrap = queryClient.getQueryData<ThreadWithIncludesResponse>(
+      threadDetailBootstrapQueryKey(threadId),
+    );
+
+    const timeline = queryClient.getQueryData<ThreadTimelineResponse>(
+      threadTimelineQueryKey(threadId),
+    );
+
+    if (
+      !authority ||
+      authority.source === "grant" ||
+      !origin ||
+      !targets.has(threadId) ||
+      !bootstrap ||
+      !timeline ||
+      timeline.delta !== undefined ||
+      timeline.runtimeId !== authority.runtimeId ||
+      !authority.projectIds.has(bootstrap.projectId) ||
+      queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
+        ?.isInvalidated ||
+      queryClient.getQueryState(threadTimelineQueryKey(threadId))?.isInvalidated
+    )
+      return;
+
+    const active =
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: threadTimelineQueryKey(threadId), exact: true })
+        ?.isActive() === true;
+
+    const record: SnapshotRecord = {
+      schema: SNAPSHOT_SCHEMA_VERSION,
+      key: snapshotKey(origin, threadId),
+      origin,
+      scope: authority.key,
+      threadId,
+      runtimeId: authority.runtimeId,
+      savedAt: Date.now(),
+      priority: active ? -1 : [...targets].indexOf(threadId),
+      bootstrap,
+      timeline,
+      thumbnails: captureThreadThumbnails(threadId),
+    };
+
+    const saved =
+      (fullTargets.has(threadId) || active) &&
+      measureThreadOpenSnapshotBytes(record) <=
+        THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
+        ? record
+        : compactThreadOpenSnapshot(record);
+
+    if (saved) {
+      const previous = pending.get(threadId);
+
+      if (previous) pendingBytes -= measureThreadOpenSnapshotBytes(previous);
+
+      const next =
+        saved.coverage === "first-screen"
+          ? { ...saved, thumbnails: record.thumbnails }
+          : saved;
+
+      pending.set(threadId, next);
+      pendingBytes += measureThreadOpenSnapshotBytes(next);
+
+      if (pendingBytes > THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES) {
+        const bounded = selectThreadOpenSnapshots([...pending.values()]);
+        pending.clear();
+        pendingBytes = 0;
+
+        for (const item of bounded) {
+          pending.set(item.threadId, item);
+          pendingBytes += measureThreadOpenSnapshotBytes(item);
+        }
+      }
+    }
+
+    setThreadOpenProjection(threadId, null);
 
     if (timer === null)
       timer = setTimeout(flush, THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
@@ -465,7 +839,10 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   });
 
   return {
-    setTargets(next: ReadonlySet<string>) {
+    schedule,
+    setTargets(next: ReadonlySet<string>, full: ReadonlySet<string> = next) {
+      fullTargets = full;
+
       for (const threadId of targets)
         if (!next.has(threadId)) deleted.add(threadId);
 
@@ -513,4 +890,45 @@ export async function seedThreadOpenSnapshots(
         seedThreadOpenSnapshot(queryClient, threadId, record);
     }
   }
+}
+
+export async function clearThreadOpenSnapshots(): Promise<void> {
+  pruneThreadOpenProjections();
+  savedCoverage = savedCoverage.filter(
+    (record) =>
+      record.scope === getThreadOpenReadAuthority(record.threadId)?.key,
+  );
+  snapshotsPromise = null;
+  snapshotsScope = null;
+  const database = await openDatabase();
+
+  if (!database) return;
+
+  const transaction = database.transaction(
+    THREAD_OPEN_SNAPSHOT_STORE,
+    "readwrite",
+  );
+
+  const store = transaction.objectStore(THREAD_OPEN_SNAPSHOT_STORE);
+  const records = await requestResult(store.getAll());
+  const authority = getThreadOpenReadAuthority();
+
+  for (const value of records) {
+    const record = parseSnapshotRecord(value);
+
+    if (
+      !record ||
+      !authority ||
+      record.scope !== authority.key ||
+      !authority.threadIds.has(record.threadId)
+    )
+      if (isPlainObject(value) && typeof value.key === "string")
+        store.delete(value.key);
+  }
+
+  await new Promise<void>((resolve) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    transaction.onabort = () => resolve();
+  });
 }

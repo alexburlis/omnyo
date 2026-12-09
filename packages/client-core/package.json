@@ -5,6 +5,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./native-read-document": {
+      "source": "./src/native-read-document.ts",
+      "types": "./src/native-read-document.ts",
+      "default": "./src/native-read-document.ts"
+    },
     ".": {
       "source": "./src/index.ts",
       "types": "./src/index.ts",

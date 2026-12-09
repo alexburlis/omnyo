@@ -10,6 +10,21 @@ import {
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as enrolledScope from "@/lib/enrolled-chat-read-scope";
+import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
+import {
+  rememberThreadOpenRuntimeId,
+  rememberThreadTimelineRuntimeId,
+} from "@/hooks/cache-owners/thread-open-cache-owner";
+import {
+  threadDetailBootstrapQueryKey,
+  threadTimelineQueryKey,
+} from "@/hooks/queries/query-keys";
+import {
+  makeThreadResponse,
+  makeThreadTimelineResponse,
+} from "@/test/fixtures/thread-responses";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import {
   installNativeShellForTest,
@@ -134,6 +149,57 @@ describe("RouteAnchor transition navigation", () => {
       isPending: false,
       pathname: "/threads/thr-new",
     });
+  });
+
+  it("navigates to a synced never-opened chat in the tap commit", () => {
+    const client = new QueryClient();
+    const threadId = "thr-synced";
+    const projectId = "project";
+    const pathname = `/projects/${projectId}/threads/${threadId}`;
+
+    const native = vi
+      .spyOn(enrolledScope, "getEnrolledChatReadScope")
+      .mockReturnValue("enrollment");
+
+    setThreadOpenReadAuthority({
+      enrollment: "enrollment",
+      memberId: "member",
+      runtimeId: "runtime",
+      projectIds: new Set([projectId]),
+      threadIds: new Set([threadId]),
+    });
+
+    try {
+      client.setQueryData(threadDetailBootstrapQueryKey(threadId), {
+        ...makeThreadResponse({ id: threadId, projectId }),
+        environment: null,
+        host: null,
+      });
+      rememberThreadOpenRuntimeId(client, "runtime");
+      rememberThreadTimelineRuntimeId(client, threadId, "runtime");
+      client.setQueryData(
+        threadTimelineQueryKey(threadId),
+        makeThreadTimelineResponse({ runtimeId: "runtime" }),
+      );
+      samples.length = 0;
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/threads/thr-old"]}>
+            <RouteNavigationProvider>
+              <NavigationSampler />
+              <RouteAnchor href={pathname}>Open synced chat</RouteAnchor>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("link", { name: "Open synced chat" }));
+      expect(samples.at(-1)).toEqual({ isPending: false, pathname });
+      expect(samples.some((sample) => sample.isPending)).toBe(false);
+    } finally {
+      native.mockRestore();
+      setThreadOpenReadAuthority(null);
+      client.clear();
+    }
   });
 
   it.each([

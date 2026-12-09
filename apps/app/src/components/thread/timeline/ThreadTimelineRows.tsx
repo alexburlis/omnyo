@@ -1,3 +1,5 @@
+import { observeChatReadPaint } from "@/lib/chat-read-painted";
+import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
@@ -2892,13 +2894,36 @@ function TimelineRowsList({
   }, [compactActivityIntents, items, scopeActive, spacing]);
 
   const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isTopLevelList || !threadId || !listRef.current) return;
+
+    return observeChatReadPaint(listRef.current, threadId);
+  }, [isTopLevelList, threadId]);
+
+  const searchLocation = useSearchMessageLocation();
+
+  const initialWindow = useInitialTimelineWindow({
+    listRef,
+    count: items.length,
+    enabled:
+      isTopLevelList &&
+      !unreadDividerAutoScroll &&
+      searchLocation.target === null &&
+      (typeof window === "undefined" || window.location.hash.length === 0) &&
+      stableSearchExpandedRowIds.size === 0,
+  });
 
   const windowEnabled =
-    hasPagedHistory === true && isTopLevelList && items.length >= 96;
+    initialWindow.start === 0 &&
+    hasPagedHistory === true &&
+    isTopLevelList &&
+    items.length >= 96;
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 
-  const listItems = items.map((item, index) => {
+  const listItems = items.slice(initialWindow.start).map((item, offset) => {
+    const index = offset + initialWindow.start;
+
     const height =
       observedHeights &&
       item.kind === "row" &&
@@ -2981,10 +3006,23 @@ function TimelineRowsList({
             "flex min-w-0 flex-col gap-0 [&_button:not(:disabled)]:cursor-pointer",
             className,
           )}
+          data-chat-read-thread={isTopLevelList ? threadId : undefined}
           data-timeline-row-list={spacing}
+          data-initial-history-pending={
+            initialWindow.start > 0 ? "" : undefined
+          }
           style={isInitialRevealPending ? { visibility: "hidden" } : undefined}
           aria-busy={isInitialRevealPending || undefined}
         >
+          {initialWindow.start > 0 ? (
+            <button
+              type="button"
+              className="mx-auto mb-3 text-xs text-muted-foreground"
+              onClick={initialWindow.revealAll}
+            >
+              Show earlier messages
+            </button>
+          ) : null}
           {isTopLevelList ? (
             <ReceiptedAnswerIdsContext.Provider
               value={stableReceiptedAnswerIds}

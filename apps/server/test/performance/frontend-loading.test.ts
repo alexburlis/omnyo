@@ -1,11 +1,12 @@
 import { it, expect } from "vitest";
 import { serve } from "@hono/node-server";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, access } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { getAppSettings, setAppSettings } from "@omnyo/db";
+import { createThread, getAppSettings, setAppSettings } from "@omnyo/db";
 import { pluginListResponseSchema } from "@omnyo/server-contract";
 import { redactCredentialText, turnScope } from "@omnyo/domain";
+import { storeAttachment } from "../../src/services/projects/attachments.js";
 import { createApp } from "../../src/server.js";
 import { ALL_USERS_AUDIENCE, OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { listBundledPluginRegistrations } from "../../src/services/plugins/builtin-registry.js";
@@ -56,12 +57,23 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
     )
       throw new Error("Request delay must be an integer from 0 to 2000ms");
 
-    const { chromium } = await import(modulePath);
+    const phase = async (name: string) => {
+      if (process.env.OMNYO_CHAT_READ_PROOF)
+        await writeFile(
+          process.env.OMNYO_CHAT_READ_PROOF + ".startup.json",
+          JSON.stringify({ phase: name, at: new Date().toISOString() }),
+        );
+    };
+
+    await phase("harness-create");
     const harness = await createTestAppHarness();
+    await phase("fixture-seed");
     setAppSettings(harness.db, {
       ...getAppSettings(harness.db),
       onboardingCompletedAt: "2026-10-16T00:00:00.000Z",
     });
+
+    const coverageFixture = process.env.OMNYO_CHAT_READ_COVERAGE === "1";
 
     const { host, session, thread, environment, project } = seedThreadFixture(
       harness,
@@ -71,6 +83,32 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
     );
 
     seedPrimaryHost(harness.deps, host.id);
+
+    const chatProof = process.env.OMNYO_CHAT_READ_PROOF
+      ? await import(
+          new URL(
+            "../../../../tests/qa/immediate-chat-read/proof.mjs",
+            import.meta.url,
+          ).href
+        )
+      : null;
+
+    const thumbnail = chatProof
+      ? await storeAttachment(
+          harness.db,
+          harness.config.dataDir,
+          project.id,
+          new File(
+            [chatProof.rasterFixture()],
+            "Synthetic landscape thumbnail.png",
+            { type: "image/png" },
+          ),
+        )
+      : null;
+
+    const thumbnailUrl = thumbnail
+      ? `/api/v1/projects/${project.id}/attachments/content?path=${encodeURIComponent(thumbnail.path)}&thumbnailWidth=160&thumbnailMode=fast`
+      : "";
 
     for (let i = 0; i < 40; i++) {
       const common = {
@@ -94,7 +132,7 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
           item: {
             type: "agentMessage",
             id: `answer-${i}`,
-            text: `Performance answer ${i}. This synthetic completed message is readable.`,
+            text: `Performance answer ${i}. This synthetic completed message is readable.${process.env.OMNYO_CHAT_READ_PROOF && i === 39 ? `\n\n![Synthetic landscape thumbnail](${thumbnailUrl})` : ""}`,
           },
         },
       });
@@ -117,11 +155,12 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       scope: turnScope("heavy-turn"),
     } as const;
 
-    const heavyText =
-      "Selection sentinel stays stable.\n\n" +
-      "A **bold** word and an [example](https://example.com) with `inline code` remain readable. ".repeat(
-        1500,
-      );
+    const heavyText = coverageFixture
+      ? "Selection sentinel stays stable."
+      : "Selection sentinel stays stable.\n\n" +
+        "A **bold** word and an [example](https://example.com) with `inline code` remain readable. ".repeat(
+          1500,
+        );
 
     seedThreadRuntimeState(harness.deps, heavyTurn);
     seedTurnStarted(harness.deps, { ...heavyTurn, turnId: "heavy-turn" });
@@ -140,6 +179,42 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       type: "item/agentMessage/delta",
       data: { itemId: "heavy-answer", delta: heavyText + "\n" },
     });
+
+    const coverageThreads = [];
+
+    if (coverageFixture) {
+      for (let index = 2; index <= 53; index++) {
+        const decoy = createThread(harness.db, harness.deps.hub, {
+          projectId: project.id,
+          environmentId: environment.id,
+          providerId: "codex",
+          title: `Coverage decoy ${String(index).padStart(2, "0")}`,
+          status: "idle",
+          visibility: "visible",
+          initialTimestamps: {
+            createdAt: Date.now() + index,
+            attentionAt: Date.now() + index,
+          },
+        });
+
+        coverageThreads.push(decoy);
+        seedEvent(harness.deps, {
+          threadId: decoy.id,
+          environmentId: environment.id,
+          providerThreadId: `coverage-decoy-${index}`,
+          scope: turnScope(`coverage-${index}`),
+          sequence: 1,
+          type: "item/completed",
+          data: {
+            item: {
+              type: "agentMessage",
+              id: `decoy-answer-${index}`,
+              text: `Synthetic coverage decoy ${index}.`,
+            },
+          },
+        });
+      }
+    }
 
     const responders = [{ host, session }, heavy].map(({ host, session }) =>
       registerHostRpcResponder(harness, {
@@ -187,12 +262,14 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       staticDir: resolve(appDist),
     });
 
+    await phase("plugins-start");
     await app.pluginService.start({
       hold: {
         sources: listBundledPluginRegistrations()
           .filter(
             (plugin) =>
-              process.env.OMNYO_PERFORMANCE_SUITE !== "1" ||
+              (process.env.OMNYO_PERFORMANCE_SUITE !== "1" &&
+                !process.env.OMNYO_CHAT_READ_PROOF) ||
               plugin.name !== "chat-topics",
           )
           .map((p) => `builtin:${p.name}`),
@@ -201,19 +278,211 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       },
     });
 
+    const composerFiles: string[] = chatProof
+      ? JSON.parse(
+          await readFile(
+            process.env.OMNYO_FRONTEND_BUNDLE_STATS ??
+              resolve(appDist, "bundle-stats.json"),
+            "utf8",
+          ),
+        )
+          .chunks.filter((chunk: { appModules: string[] }) =>
+            chunk.appModules.some((name) =>
+              name.endsWith("/FollowUpPromptBox.tsx"),
+            ),
+          )
+          .map((chunk: { fileName: string }) => "/" + chunk.fileName)
+      : [];
+
+    const phoneHolds = new Map<string, number>();
+
+    const bindHost = process.env.OMNYO_CHAT_READ_BIND_HOST ?? "127.0.0.1";
+
+    const ingress = chatProof
+      ? await import(
+          new URL(
+            "../../../../tests/qa/immediate-chat-read/ingress.mjs",
+            import.meta.url,
+          ).href
+        )
+      : null;
+
+    await phase("server-listen");
+
     const server = serve({
-      hostname: "127.0.0.1",
+      hostname: bindHost,
       port: process.env.OMNYO_PERFORMANCE_SUITE === "1" ? 0 : 41999,
       fetch: async (request, env) => {
+        if (ingress) {
+          const phoneIp = process.env.OMNYO_PHONE_IP_FILE
+            ? (
+                await readFile(process.env.OMNYO_PHONE_IP_FILE, "utf8").catch(
+                  () => "",
+                )
+              ).trim()
+            : "";
+
+          const url = new URL(request.url);
+
+          const status = ingress.fixtureIngressStatus({
+            method: request.method,
+            path: url.pathname,
+            search: url.searchParams,
+            clientIp: env.incoming.socket.remoteAddress,
+            allowedIps: [bindHost, phoneIp].filter(Boolean),
+            threadId: thread.id,
+            threadIds: [
+              thread.id,
+              heavy.thread.id,
+              ...coverageThreads.map((row) => row.id),
+            ],
+            projectId: project.id,
+            projectIds: [project.id, heavy.project.id],
+            thumbnailPath: thumbnail?.path,
+            hostIds: [host.id, heavy.host.id],
+            environmentIds: [environment.id, heavy.environment.id],
+          });
+
+          if (status !== 200) return new Response(null, { status });
+        }
+
         if (
           new URL(request.url).pathname.startsWith("/api/") &&
           requestDelayMs > 0
         )
           await new Promise((resolve) => setTimeout(resolve, requestDelayMs));
 
-        return app.app.fetch(request, env);
+        let phoneCookie: string | null = null;
+
+        if (chatProof) {
+          const url = new URL(request.url);
+          const path = url.pathname;
+          const requestedHold = url.searchParams.get("qa_phone_hold");
+
+          if (
+            ["normal", "plugin-assets", "composer", "sidebar"].includes(
+              requestedHold ?? "",
+            )
+          )
+            phoneCookie = `${requestedHold}:${Date.now()}`;
+
+          const cookie = request.headers
+            .get("cookie")
+            ?.match(/(?:^|; )qa_phone_hold=([^;]+)/)?.[1];
+
+          const mode = cookie?.split(":")[0];
+
+          const hold =
+            mode === "plugin-assets"
+              ? path.includes("/plugin-app-assets/")
+              : mode === "composer"
+                ? composerFiles.includes(path)
+                : mode === "sidebar"
+                  ? path === "/api/v1/sidebar-bootstrap" ||
+                    (path === "/api/v1/boot" &&
+                      (!url.searchParams.has("parts") ||
+                        url.searchParams
+                          .get("parts")!
+                          .split(",")
+                          .includes("sidebarBootstrap")))
+                  : false;
+
+          if (hold && cookie) {
+            const releaseAt = phoneHolds.get(cookie) ?? Date.now() + 5000;
+            phoneHolds.set(cookie, releaseAt);
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.max(0, releaseAt - Date.now())),
+            );
+          }
+
+          if (path === "/qa/phone-script.js")
+            return new Response(chatProof.phoneScript, {
+              headers: { "Content-Type": "text/javascript" },
+            });
+
+          if (path === "/qa/phone-result" && request.method === "POST") {
+            const result = (await request.json()) as Record<string, unknown>;
+
+            const timings = Object.fromEntries(
+              [
+                "textMs",
+                "thumbnailMs",
+                "composerMs",
+                "sidebarMs",
+                "completeMs",
+              ].map((key) => [
+                key,
+                typeof result[key] === "number" ? result[key] : null,
+              ]),
+            );
+
+            await writeFile(
+              process.env.OMNYO_CHAT_READ_PROOF + ".phone.json",
+              JSON.stringify(timings),
+            );
+
+            return new Response("ok");
+          }
+
+          if (path === "/api/v1/plugin-app-assets/chat-read-proof/app.js")
+            return new Response(chatProof.pluginSource, {
+              headers: { "Content-Type": "text/javascript" },
+            });
+
+          const headers = new Headers(request.headers);
+
+          if (["/api/v1/boot", "/api/v1/plugins"].includes(path))
+            headers.set("accept-encoding", "identity");
+          headers.set("x-omnyo-local-token", app.localAuthToken);
+          request = new Request(request, { headers });
+        }
+
+        const response = await app.app.fetch(request, env);
+
+        if (phoneCookie)
+          response.headers.append(
+            "Set-Cookie",
+            `qa_phone_hold=${phoneCookie}; Path=/; SameSite=Lax`,
+          );
+
+        if (chatProof && response.ok) {
+          const path = new URL(request.url).pathname;
+
+          if (path === "/api/v1/plugins" || path === "/api/v1/boot") {
+            const body = await response.json();
+
+            const registry =
+              path === "/api/v1/plugins" ? body : body.parts?.plugins?.body;
+
+            if (registry?.plugins)
+              registry.plugins.push(chatProof.pluginSummary);
+
+            return chatProof.replaceFixtureJson(response, body);
+          }
+        }
+
+        return response;
       },
     });
+
+    if (chatProof) {
+      const phoneIp = process.env.OMNYO_PHONE_IP_FILE
+        ? (await readFile(process.env.OMNYO_PHONE_IP_FILE, "utf8")).trim()
+        : "";
+
+      const peers = new Set([bindHost, phoneIp]);
+      server.prependListener("upgrade", (request, socket) => {
+        const peer = request.socket.remoteAddress?.replace(/^::ffff:/, "");
+
+        if (!peer || !peers.has(peer) || request.url !== "/ws") {
+          socket.destroy();
+
+          return;
+        }
+
+        request.headers["x-omnyo-local-token"] = app.localAuthToken;
+      });
+    }
 
     app.injectWebSocket(server);
     const applications = [app];
@@ -221,6 +490,61 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
     const stoppedApplications = new Set<ReturnType<typeof createApp>>();
 
     try {
+      if (!server.listening)
+        await new Promise<void>((resolve) => server.once("listening", resolve));
+      const address = server.address();
+
+      if (address === null || typeof address === "string")
+        throw new Error("Performance server did not expose a TCP port");
+      const origin = `http://${bindHost}:${address.port}`;
+      const threadPath = `/projects/${project.id}/threads/${thread.id}`;
+
+      if (process.env.OMNYO_CHAT_READ_PROOF)
+        await writeFile(
+          resolve(harness.config.dataDir, "local-auth-token"),
+          app.localAuthToken,
+          { mode: 0o600 },
+        );
+
+      if (process.env.OMNYO_CHAT_READ_READY_FILE)
+        await writeFile(
+          process.env.OMNYO_CHAT_READ_READY_FILE,
+          JSON.stringify({
+            origin,
+            threadPath,
+            dataDir: harness.config.dataDir,
+            appDist,
+            generation: process.pid,
+            preparedAt: new Date().toISOString(),
+            coverage: coverageFixture
+              ? { expectedTitles: 54, expectedTargetRank: 54 }
+              : null,
+          }),
+        );
+
+      if (process.env.OMNYO_CHAT_READ_EXTERNAL === "1") {
+        const stop = process.env.OMNYO_CHAT_READ_STOP_FILE;
+
+        if (!stop)
+          throw new Error("External proof needs an explicit stop file");
+        const deadline = Date.now() + 30 * 60_000;
+
+        while (
+          Date.now() < deadline &&
+          !(await access(stop).then(
+            () => true,
+            () => false,
+          ))
+        )
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+
+        return;
+      }
+
+      await phase("playwright-import");
+      const { chromium } = await import(modulePath);
+      await phase("browser-launch");
+
       const browser = await chromium.launch({
         headless: true,
         chromiumSandbox: true,
@@ -229,15 +553,46 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       });
 
       const results: unknown[] = [];
-      const threadPath = `/projects/${project.id}/threads/${thread.id}`;
       let completed = false;
 
       try {
-        const address = server.address();
+        if (process.env.OMNYO_CHAT_READ_PROOF) {
+          const proof = await import(
+            new URL(
+              "../../../../tests/qa/immediate-chat-read/proof.mjs",
+              import.meta.url,
+            ).href
+          );
 
-        if (address === null || typeof address === "string")
-          throw new Error("Performance server did not expose a TCP port");
-        const origin = `http://127.0.0.1:${address.port}`;
+          results.push(
+            await proof.runChatReadProof({
+              browser,
+              origin,
+              threadPath,
+              output: process.env.OMNYO_CHAT_READ_PROOF,
+              appDist,
+            }),
+          );
+
+          if (process.env.OMNYO_CHAT_READ_STOP_FILE) {
+            const deadline = Date.now() + 15 * 60_000;
+
+            while (Date.now() < deadline) {
+              if (
+                await access(process.env.OMNYO_CHAT_READ_STOP_FILE).then(
+                  () => true,
+                  () => false,
+                )
+              )
+                break;
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+          }
+
+          completed = true;
+
+          return;
+        }
 
         const inventoryPath = process.env.OMNYO_FRONTEND_PLUGIN_INVENTORY;
 
@@ -1218,5 +1573,8 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       await harness.cleanup();
     }
   },
-  process.env.OMNYO_PERFORMANCE_SUITE === "1" ? 2_880_000 : 150_000,
+  process.env.OMNYO_PERFORMANCE_SUITE === "1" ||
+    process.env.OMNYO_CHAT_READ_PROOF
+    ? 2_880_000
+    : 150_000,
 );

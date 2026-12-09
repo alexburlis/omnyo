@@ -38,6 +38,7 @@ import {
   reorderProject,
   updateProject,
   updateProjectSource,
+  userHasExecutionHost,
   setProjectGitRemoteUrlIfMissing,
   type ReorderProjectResult,
 } from "@omnyo/db";
@@ -60,6 +61,7 @@ import {
   assertNotMachineGate,
   getRequestPrincipal,
   isWorkspaceOwner,
+  type RequestPrincipal,
   LOCAL_OWNER_USER_ID,
 } from "../request-context.js";
 import {
@@ -343,9 +345,10 @@ function buildProjectsWithThreadsResponseFromRows(
 
 function buildSidebarBootstrapResponse(
   deps: AppDeps,
-  ownerUserId: string,
+  principal: RequestPrincipal,
   compactIcons = false,
 ) {
+  const ownerUserId = principal.userId;
   const personalProject = getPersonalProject(deps.db);
 
   if (!personalProject) {
@@ -372,6 +375,13 @@ function buildSidebarBootstrapResponse(
   }
 
   return {
+    readPrincipal: {
+      userId: principal.userId,
+      role: principal.role,
+      hasExecutionHost:
+        isWorkspaceOwner(principal) ||
+        userHasExecutionHost(deps.db, principal.userId),
+    },
     sections: listThreadSections(deps.db, ownerUserId).map(
       toPublicThreadSection,
     ),
@@ -627,7 +637,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     context.json(
       buildSidebarBootstrapResponse(
         deps,
-        getRequestPrincipal(context).userId,
+        getRequestPrincipal(context),
         context.req.header(BOOT_COMPACT_HEADER_NAME) === "1",
       ),
     ),
