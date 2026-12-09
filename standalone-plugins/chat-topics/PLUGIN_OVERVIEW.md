@@ -37,17 +37,21 @@ rename or ungroup it.
 
 Pick the Inbox in Omnyo's rail to see one card per chat: Question, Result,
 Returned, Problem, Runs and Chain, plus Waiting lists for what is on you and
-what comes back by itself. Click a card to open its chat, or use the keyboard:
+what comes back by itself. The pinned header counts what needs you, runs, is
+finished and waits; click a count to filter the list. Answer a question from its
+card, read a running chat's current step and todo progress in its row, and hover
+a row (or tap its ring on a phone) for details and actions. Click a card to open
+its chat, or use the keyboard:
 
-| Key          | Action                                                |
-| ------------ | ----------------------------------------------------- |
-| J / K, ↓ / ↑ | Move between cards                                    |
-| Enter        | Do the card's main action                             |
-| E            | Archive (asks first if work is still running)         |
-| Shift+E      | Review and archive every card that is ready to go     |
-| R / W / S    | Reply, wait, or move to the Shelf                     |
-| 1–4          | Pick from the open menu, such as Archive, Reply, Wait |
-| Z            | Undo the last move                                    |
+| Key          | Action                                                 |
+| ------------ | ------------------------------------------------------ |
+| J / K, ↓ / ↑ | Move between cards                                     |
+| Enter        | Do the card's main action                              |
+| E            | Archive (asks first if work is still running)          |
+| Shift+E      | Review and archive every card that is ready to go      |
+| R / W / S    | Reply, wait, or move to the Shelf                      |
+| 1–9          | Pick from the open menu, or answer a question's choice |
+| Z            | Undo the last move                                     |
 
 The Inbox groups cards by chat state. Needs you and Finished show the reason,
 and Waiting counts replies since you last wrote to or moved the chat. Omnyo

@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
+import { createPortal } from "react-dom";
 import { toast as sonnerToast } from "sonner";
 import {
   experimental_Icon as Icon,
@@ -26,8 +27,22 @@ import type {
 } from "@omnyo/plugin-sdk/app";
 import { ProjectItems } from "./project-items.tsx";
 import { useChatSelected } from "./chat-selection.tsx";
-import { useHint } from "./hint.tsx";
+import { AnswerCard, AnswerSent } from "./answer-card.tsx";
+import { Peek, PeekRing } from "./peek.tsx";
+import { Pulse } from "./pulse.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
+import { useGlanceCards } from "../lib/glance.ts";
+import { peekModel, peekable, runningStep } from "../lib/peek.ts";
+import {
+  pulseCells,
+  pulseFilter,
+  pulseSections,
+  type PulseCounts,
+  type PulseKey,
+} from "../lib/pulse.ts";
+import { answerModel, resolveAnswer, type AnswerModel } from "../lib/questions.ts";
+import { useQuestions } from "../lib/use-questions.ts";
+import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
@@ -300,7 +315,18 @@ interface FeedContext {
   prefetchThread: (threadId: string) => void;
   shelfDrag: ShelfDrag;
   shelfRoots: ReadonlySet<string>;
+  stepOf: (entry: InboxEntry) => string | null;
+  answerOf: (item: Item) => AnswerModel | null;
+  answerFlights: AnswerFlights;
+  answer: (item: Item, value: string | null, text: string) => void;
+  peekEnter: (item: Item, anchor: HTMLElement, pointerType: string) => void;
+  peekLeave: () => void;
+  peekShow: (item: Item, anchor: HTMLElement) => void;
 }
+
+const PEEK_OPEN_MS = 450;
+
+const PEEK_CLOSE_MS = 160;
 
 function keyOf(section: Section, threadId: string): string {
   return `${section}:${threadId}`;
@@ -507,6 +533,30 @@ function retryRowButton(
       }}
     >
       <Icon name="RotateCcw" className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
+function peekRowButton(item: Item, title: string, context: FeedContext): ReactNode {
+  if (!context.touch || item.nested || !peekable(item.entry, item.section)) return null;
+
+  return (
+    <button
+      type="button"
+      className="ctf-peek-button"
+      aria-label={`Details for ${title}`}
+      aria-haspopup="dialog"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        context.peekShow(item, event.currentTarget);
+      }}
+    >
+      <PeekRing
+        progress={item.section === "running" ? runningProgress(item.entry) : null}
+        done={item.entry.state === "finished"}
+      />
     </button>
   );
 }
@@ -757,7 +807,7 @@ function ItemLink({ item, label, summary, editing, context, children, ...trigger
       aria-current={active ? "page" : undefined}
       aria-label={selected ? `${label}, selected` : label}
       aria-description={summary ?? undefined}
-      title={summary ?? undefined}
+      title={summary === null || peekable(item.entry, item.section) ? undefined : summary}
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={(event) => openFromClick(event, (split) => context.open(item, split))}
     >
@@ -979,6 +1029,12 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const summary = inNeedSection ? needSubtitle : cardSummary(card, context.now);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
+  const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
+
+  const answerSent = card.questionIds.some((id) => context.answerFlights.get(id)?.kind === "sent");
+
+  const answerFlight =
+    answer?.kind === "quick" ? (context.answerFlights.get(answer.question.id) ?? null) : null;
 
   return (
     <ThreadMenu
@@ -1007,6 +1063,10 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
         <div
           className="ctf-row-surface"
           onClick={(event) => openRowFromClick(event, (split) => context.open(item, split))}
+          onPointerEnter={(event) =>
+            context.peekEnter(item, event.currentTarget, event.pointerType)
+          }
+          onPointerLeave={context.peekLeave}
         >
           {changedAt === undefined ? null : (
             <span key={changedAt} aria-hidden="true" className="ctf-changed-flash" />
@@ -1045,11 +1105,22 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
                 card.kind === "problem" ||
                 entry.reason.kind === "failure"
                   ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
-                  : null
+                  : peekRowButton(item, entry.title, context)
               }
             />
           </div>
-          {needSubtitle !== null ? (
+          {answerSent ? (
+            <AnswerSent />
+          ) : answer !== null ? (
+            <AnswerCard
+              key={answer.kind === "quick" ? answer.question.id : "open"}
+              model={answer}
+              flight={answerFlight}
+              keys={focused && !context.touch}
+              onAnswer={(value, text) => context.answer(item, value, text)}
+              onOpen={() => context.open(item, false)}
+            />
+          ) : needSubtitle !== null ? (
             <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
               {needSubtitle}
             </p>
@@ -1201,8 +1272,6 @@ function FeedRow({
   const rename = context.touch ? undefined : titleEdit.start;
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
   const menuItems = reportEventMenuItems(item, context);
-  const waitingFor = wait?.label ?? null;
-  const waitHint = useHint<HTMLSpanElement>(waitingFor ?? "");
 
   return (
     <ThreadMenu
@@ -1234,6 +1303,10 @@ function FeedRow({
         <div
           className="ctf-row-surface"
           onClick={(event) => openRowFromClick(event, (split) => context.open(item, split))}
+          onPointerEnter={(event) =>
+            context.peekEnter(item, event.currentTarget, event.pointerType)
+          }
+          onPointerLeave={context.peekLeave}
         >
           <div className="ctf-row-main">
             <ItemLink
@@ -1246,15 +1319,7 @@ function FeedRow({
               context={context}
             >
               <RowProject projectId={entry.projectId} mark={rowMark(dot, entry)} />
-              {titleEdit.editor ??
-                (waitingFor === null ? (
-                  <span className="ctf-title">{title}</span>
-                ) : (
-                  <span ref={waitHint.ref} {...waitHint.trigger} className="ctf-title">
-                    {title}
-                  </span>
-                ))}
-              {waitHint.hint}
+              {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
@@ -1264,7 +1329,6 @@ function FeedRow({
               )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
               {node === undefined ? null : <ContinuationMark node={node} />}
-              {progress === null ? null : <RunProgress progress={progress} />}
             </ItemLink>
             <RowMenu
               thread={thread}
@@ -1279,19 +1343,35 @@ function FeedRow({
                 entry.reason.kind === "failure" ||
                 (node !== undefined && rootAttention(node).state === "failed")
                   ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
-                  : null
+                  : peekRowButton(item, title, context)
               }
             />
           </div>
-          {detail === null && action === null ? null : (
-            <p className="ctf-row-detail" data-wait-condition={wait === null ? undefined : ""}>
+          {detail === null && action === null && progress === null ? null : (
+            <p
+              className="ctf-row-detail"
+              data-wait-condition={wait === null ? undefined : ""}
+              data-run-step={item.section === "running" ? "" : undefined}
+            >
               {wait?.icon == null || detail === null ? null : (
                 <Icon name={wait.icon} aria-hidden className="ctf-wait-icon" />
               )}
-              {detail === null ? null : <span className="ctf-row-detail-text">{detail}</span>}
+              {detail !== null ? (
+                <span className="ctf-row-detail-text">{detail}</span>
+              ) : progress !== null ? (
+                <span className="ctf-row-detail-text">
+                  {progress.done} of {progress.total} steps done
+                </span>
+              ) : null}
+              {progress === null || detail === null ? null : (
+                <span className="ctf-progress-count" aria-hidden>
+                  {progress.done}/{progress.total}
+                </span>
+              )}
               {action}
             </p>
           )}
+          {progress === null ? null : <RunProgress progress={progress} />}
           {item.family === null && item.section !== "shelf" ? (
             <InboxReason entry={entry} context={context} />
           ) : null}
@@ -1336,15 +1416,17 @@ function FeedMember({ item, context }: { item: Item; context: FeedContext }) {
               : VIEW_LABEL[item.section === "shelf" ? "resting" : item.section]
       }
       detail={
-        presented || item.section === "running" || item.section === "shelf"
+        presented || item.section === "shelf"
           ? null
-          : item.section === "waiting"
-            ? item.entry.waiting === null
-              ? null
-              : waitingCondition(item.entry.waiting)
-            : finishedNotReady(item.entry)
-              ? (item.entry.running?.label ?? null)
-              : null
+          : item.section === "running"
+            ? context.stepOf(item.entry)
+            : item.section === "waiting"
+              ? item.entry.waiting === null
+                ? null
+                : waitingCondition(item.entry.waiting)
+              : finishedNotReady(item.entry)
+                ? (item.entry.running?.label ?? null)
+                : null
       }
       action={
         waitId === null ? null : (
@@ -1370,22 +1452,16 @@ function RunProgress({ progress }: { progress: RunningProgress }) {
   return (
     <span
       className="ctf-progress"
-      data-ct-trailing=""
       role="progressbar"
       aria-label={`${progress.done} of ${progress.total} steps done`}
       aria-valuemin={0}
       aria-valuemax={progress.total}
       aria-valuenow={progress.done}
     >
-      <span className="ctf-progress-track" aria-hidden>
-        <span
-          className="ctf-progress-fill"
-          style={{ transform: `scaleX(${progress.done / progress.total})` }}
-        />
-      </span>
-      <span className="ctf-progress-count" aria-hidden>
-        {progress.done}/{progress.total}
-      </span>
+      <span
+        className="ctf-progress-fill"
+        style={{ transform: `scaleX(${progress.done / progress.total})` }}
+      />
     </span>
   );
 }
@@ -1500,6 +1576,7 @@ function SubGroup({ label, motionKey }: { label: string; motionKey: string }) {
 
 export interface InboxFeedProps {
   list: RefObject<HTMLElement | null>;
+  pulseSlot: HTMLElement | null;
   threads: readonly PluginSidebarThread[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   projectNames: ReadonlyMap<string, string>;
@@ -1519,6 +1596,7 @@ export interface InboxFeedProps {
 
 export function InboxFeed({
   list,
+  pulseSlot,
   threads,
   byId,
   projectNames,
@@ -1545,9 +1623,11 @@ export function InboxFeed({
   const runningReveal = useRunningReveal();
   const runningSection = useRef<HTMLElement>(null);
   const [arriving, setArriving] = useState<InboxSectionKey | null>(null);
-
-  const sectionOpen = (key: InboxSectionKey): boolean =>
-    key === "run" ? runningExpanded : !isSectionFolded(key);
+  const [filter, setFilter] = useState<PulseKey | null>(null);
+  const glance = useGlanceCards();
+  const questions = useQuestions(threads);
+  const [peek, dispatchPeek] = useReducer(transitionPeek, { kind: "closed" });
+  const [peekAnchor, setPeekAnchor] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     if (arriving === null) return;
@@ -1557,6 +1637,7 @@ export function InboxFeed({
   }, [arriving]);
 
   const toggleSection = (key: InboxSectionKey) => {
+    if (activeFilter !== null) return;
     const opening = !sectionOpen(key);
 
     setArriving(opening ? key : null);
@@ -1856,6 +1937,40 @@ export function InboxFeed({
     if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
   }, [nextStatusOrder, statusOrder, snapshotReady, statusOrderHydrated, pushStatusOrder]);
 
+  const counts = useMemo((): PulseCounts => {
+    const totals = { need: 0, failed: 0, finished: 0, ready: 0, run: 0, waiting: 0, shelf: 0 };
+
+    for (const item of rootItems) {
+      if (item.section === "shelf") totals.shelf += 1;
+
+      if (item.section === "waiting") totals.waiting += 1;
+
+      if (item.nested) continue;
+
+      if (item.section === "running") totals.run += 1;
+      const section = inboxSection(item.entry);
+
+      if (section === "need" || section === "failed" || section === "ready") totals[section] += 1;
+
+      if (section === "finished" && item.section !== "shelf") totals.finished += 1;
+    }
+
+    return totals;
+  }, [rootItems]);
+
+  const pulse = useMemo(() => pulseCells(counts), [counts]);
+  const activeFilter = snapshot === null ? filter : pulseFilter(filter, pulse);
+
+  if (activeFilter !== filter) setFilter(activeFilter);
+
+  const visibleSections = useMemo(
+    () => pulseSections(activeFilter, sectionOrder),
+    [activeFilter, sectionOrder],
+  );
+
+  const sectionOpen = (key: InboxSectionKey): boolean =>
+    activeFilter !== null || (key === "run" ? runningExpanded : !isSectionFolded(key));
+
   const running = useMemo(
     () =>
       runningRows(
@@ -1881,8 +1996,12 @@ export function InboxFeed({
       }
     };
 
-    for (const section of sectionOrder) {
-      if (section === "run" ? !runningExpanded : isSectionFolded(section)) continue;
+    for (const section of visibleSections) {
+      if (
+        activeFilter === null &&
+        (section === "run" ? !runningExpanded : isSectionFolded(section))
+      )
+        continue;
 
       const groups = section === "waiting" ? ["on-you", "waiting"] : [section];
 
@@ -1916,7 +2035,8 @@ export function InboxFeed({
     isSectionFolded,
     runningExpanded,
     running,
-    sectionOrder,
+    visibleSections,
+    activeFilter,
     tree,
     byId,
     expanded,
@@ -2424,7 +2544,13 @@ export function InboxFeed({
       return true;
     }
 
-    return false;
+    if (activeOverlay !== null || touch || inboxSection(current.entry) !== "need") return false;
+    const model = answerOf(current);
+
+    if (model === null || model.kind !== "quick") return false;
+    const option = model.options.find((entry) => entry.digit === digit);
+
+    return option === undefined ? false : answerItem(current, option.value, "");
   };
 
   const undoMove = (shown: ToastState): boolean => {
@@ -2567,6 +2693,12 @@ export function InboxFeed({
       return true;
     }
 
+    if (activeFilter !== null) {
+      setFilter(null);
+
+      return true;
+    }
+
     const runningShown =
       sectionOrder.includes("run") &&
       (showEmpty || rootItems.some((item) => item.section === "running"));
@@ -2643,7 +2775,105 @@ export function InboxFeed({
     [onTag],
   );
 
+  const answerOf = useCallback(
+    (item: Item): AnswerModel | null => {
+      const card = item.entry.card;
+
+      if (card === null || card.kind !== "question") return null;
+
+      return answerModel(card, openTarget(item.entry, threads), questions.questions);
+    },
+    [questions.questions, threads],
+  );
+
+  const answerItem = (item: Item, value: string | null, text: string): boolean => {
+    const model = answerOf(item);
+
+    if (model === null || model.kind !== "quick") return false;
+
+    if (questions.flights.get(model.question.id)?.kind === "sending") return true;
+    const resolution = resolveAnswer(model, value, text);
+
+    if (resolution === null) return false;
+    setNotice(null);
+    void questions.answer(model.threadId, resolution).then((sent) => {
+      if (sent) inbox.refresh();
+    });
+
+    return true;
+  };
+
+  const peekItem =
+    peek.kind === "closed" || peek.kind === "pending"
+      ? null
+      : (items.find((item) => item.key === peek.key) ?? null);
+
+  const peekTitle = (item: Item) => item.family?.thread.displayTitle ?? item.entry.title;
+
+  const peekShown =
+    peekItem === null
+      ? null
+      : peekModel(
+          peekItem.entry,
+          peekItem.section,
+          {
+            project: projectNames.get(peekItem.entry.projectId) ?? null,
+            host: byId.get(itemThreadId(peekItem))?.host?.name ?? null,
+            branch: byId.get(itemThreadId(peekItem))?.environment?.branchName ?? null,
+          },
+          glance.cards.get(peekItem.entry.threadId) ?? null,
+          now,
+        );
+
+  const peekOpen = peekItem !== null && peekAnchor !== null && peekAnchor.isConnected;
+
+  useEffect(() => {
+    if (peek.kind !== "pending" && peek.kind !== "leaving") return;
+
+    const timer = setTimeout(
+      () => dispatchPeek({ type: peek.kind === "pending" ? "OPEN_TIMER" : "CLOSE_TIMER" }),
+      peek.kind === "pending" ? PEEK_OPEN_MS : PEEK_CLOSE_MS,
+    );
+
+    return () => clearTimeout(timer);
+  }, [peek]);
+
+  useEffect(() => {
+    if (peek.kind === "closed") return;
+    const scroller = list.current;
+    const dismiss = () => dispatchPeek({ type: "DISMISS" });
+
+    scroller?.addEventListener("scroll", dismiss, { passive: true });
+
+    return () => scroller?.removeEventListener("scroll", dismiss);
+  }, [peek.kind, list]);
+
+  const stepOf = useCallback(
+    (entry: InboxEntry) => runningStep(entry, glance.cards.get(entry.threadId) ?? null),
+    [glance.cards],
+  );
+
+  const peekEnter = useCallback((item: Item, anchor: HTMLElement, pointerType: string) => {
+    if (pointerType !== "mouse" || item.nested || !peekable(item.entry, item.section)) return;
+    setPeekAnchor(anchor);
+    dispatchPeek({ type: "ROW_ENTER", key: item.key });
+  }, []);
+
+  const peekLeave = useCallback(() => dispatchPeek({ type: "ROW_LEAVE" }), []);
+
+  const peekShow = useCallback((item: Item, anchor: HTMLElement) => {
+    setPeekAnchor(anchor);
+    dispatchPeek({ type: "SHOW", key: item.key });
+  }, []);
+
   const context: FeedContext = {
+    stepOf,
+    answerOf,
+    answerFlights: questions.flights,
+    answer: (item, value, text) => void answerItem(item, value, text),
+    peekEnter,
+    peekLeave,
+    peekShow,
     usage,
     tree,
     memberItems,
@@ -2720,14 +2950,13 @@ export function InboxFeed({
 
   const above = layout?.above.size ?? 0;
   const shown = (key: InboxSectionKey, item: Item) => sectionOpen(key) && !item.nested;
-  const roots = rootItems.filter((item) => !item.nested);
-  const needCount = roots.filter((item) => inboxSection(item.entry) === "need").length;
+  const needCount = counts.need;
 
   const needItems = items.filter(
     (item) => shown("need", item) && inboxSection(item.entry) === "need",
   );
 
-  const failedCount = roots.filter((item) => inboxSection(item.entry) === "failed").length;
+  const failedCount = counts.failed;
 
   const failedItems = items.filter(
     (item) => shown("failed", item) && inboxSection(item.entry) === "failed",
@@ -2736,9 +2965,9 @@ export function InboxFeed({
   const isFinished = (item: Item) =>
     item.section !== "shelf" && inboxSection(item.entry) === "finished";
 
-  const finishedCount = roots.filter(isFinished).length;
+  const finishedCount = counts.finished;
   const finishedItems = items.filter((item) => shown("finished", item) && isFinished(item));
-  const readyCount = roots.filter((item) => inboxSection(item.entry) === "ready").length;
+  const readyCount = counts.ready;
 
   const readyItems = items.filter(
     (item) => shown("ready", item) && inboxSection(item.entry) === "ready",
@@ -2755,9 +2984,9 @@ export function InboxFeed({
   })).filter(({ rows }) => rows.length > 0);
 
   const shelf = items.filter((item) => !item.nested && item.section === "shelf");
-  const shelfCount = rootItems.filter((item) => item.section === "shelf").length;
-  const runningCount = roots.filter((item) => item.section === "running").length;
-  const waitingCount = rootItems.filter((item) => item.section === "waiting").length;
+  const shelfCount = counts.shelf;
+  const runningCount = counts.run;
+  const waitingCount = counts.waiting;
 
   const bulkReady = bulkArchive(
     cards.map((card) => card.entry),
@@ -2932,6 +3161,29 @@ export function InboxFeed({
       {composerFor === null ? null : (
         <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
       )}
+      {pulseSlot === null
+        ? null
+        : createPortal(
+            <Pulse cells={pulse} filter={activeFilter} onFilter={setFilter} />,
+            pulseSlot,
+          )}
+      <Peek
+        open={peekOpen}
+        anchor={peekAnchor}
+        title={peekItem === null ? "" : peekTitle(peekItem)}
+        projectId={peekItem?.entry.projectId ?? null}
+        model={peekShown}
+        at={peekItem === null ? null : itemActivityAt(peekItem, byId, tree)}
+        busy={peekItem !== null && pending.has(peekItem.entry.threadId)}
+        onAction={(name) => {
+          dispatchPeek({ type: "DISMISS" });
+
+          if (peekItem !== null) command(name, peekItem, true);
+        }}
+        onDismiss={() => dispatchPeek({ type: "DISMISS" })}
+        onEnter={() => dispatchPeek({ type: "CARD_ENTER" })}
+        onLeave={() => dispatchPeek({ type: "CARD_LEAVE" })}
+      />
       <ListMotion scopeKey="inbox" className="ctf" data-feed="" data-inbox="">
         <>
           {toolbar}
@@ -2941,7 +3193,7 @@ export function InboxFeed({
               <Icon name="ArrowUp" aria-hidden className="size-3" />
             </button>
           )}
-          {coworkerGroups.some((group) => group.items.length > 0) ? (
+          {activeFilter === null && coworkerGroups.some((group) => group.items.length > 0) ? (
             <section
               className="ctf-section ctf-coworkers"
               data-feed-section="coworkers"
@@ -2957,11 +3209,11 @@ export function InboxFeed({
               />
             </section>
           ) : null}
-          {sectionOrder.map((key) => (
+          {visibleSections.map((key) => (
             <Fragment key={key}>{sectionBlocks[key]}</Fragment>
           ))}
-          {coworkerGroups.some((group) => group.items.length > 0) ||
-          sectionOrder.some((key) => sectionBlocks[key] !== null) ? null : (
+          {(activeFilter === null && coworkerGroups.some((group) => group.items.length > 0)) ||
+          visibleSections.some((key) => sectionBlocks[key] !== null) ? null : (
             <div className="ctf-empty" data-inbox-empty="">
               <Icon name="CircleCheck" aria-hidden className="ctf-empty-glyph" />
               <p className="ctf-empty-title">Nothing needs you</p>

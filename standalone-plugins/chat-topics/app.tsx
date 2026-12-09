@@ -946,7 +946,8 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const getItemKey = useCallback((index: number) => items[index].key, [items]);
-  const showToolbar = scope === null;
+  const showToolbar = scope === null || view === "inbox";
+  const [pulseSlot, setPulseSlot] = useState<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
 
@@ -1141,6 +1142,7 @@ function ChatList(props: PluginThreadListProps) {
           {showToolbar ? (
             <div ref={toolbarRef} className="ct-toolbar">
               {scope === null ? <ViewToggle view={view} onChange={changeView} /> : null}
+              {view === "inbox" ? <div ref={setPulseSlot} className="ct-pulse-slot" /> : null}
             </div>
           ) : null}
           {tagState.failed ? (
@@ -1167,6 +1169,7 @@ function ChatList(props: PluginThreadListProps) {
           ) : view === "inbox" ? (
             <InboxFeed
               list={scrollRef}
+              pulseSlot={pulseSlot}
               threads={threads}
               byId={byId}
               projectNames={projectNames}
