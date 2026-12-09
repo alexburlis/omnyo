@@ -81,6 +81,7 @@ import {
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import {
   resetDecisionViewStoreForTests,
+  useDecisionViewPresentation,
   useRegisterDecisionViewHost,
 } from "@/components/thread/decision-view/decision-view-store";
 
@@ -1149,7 +1150,7 @@ describe("Decision view hosting", () => {
     expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
   });
 
-  it("leaves an approval inline even when the Decision view could host a question", () => {
+  it("keeps one minimized line in the composer when the Decision view owns a blocking approval ahead of a question", () => {
     const approval: PendingInteraction = {
       id: "interaction-approval",
       threadId: "thr_1",
@@ -1184,13 +1185,92 @@ describe("Decision view hosting", () => {
       ],
     });
 
-    expect(
-      screen.queryByRole("region", { name: "Needs your answer" }),
-    ).toBeNull();
-    expect(screen.getByText("Pending interaction")).toBeTruthy();
-    expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
-      expect.objectContaining({ providerName: "Codex" }),
+    const bar = screen.getByRole("region", { name: "Approval needed" });
+
+    expect(within(bar).getByText("git push")).toBeTruthy();
+    expect(bar.textContent).toContain("Codex is waiting");
+    expect(within(bar).getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(screen.queryByText("Pending interaction")).toBeNull();
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
+  });
+
+  it("re-expands the hosted Decision view from compact MobileNeedsYouRow and header button instead of opening legacy drawers", () => {
+    mocks.compactViewport = true;
+
+    const approval: PendingInteraction = {
+      id: "interaction-plan",
+      threadId: "thr_1",
+      turnId: "turn-1",
+      providerId: "claude-code",
+      providerThreadId: "provider-thread-1",
+      providerRequestId: "provider-request-plan",
+      status: "pending",
+      statusReason: null,
+      createdAt: 1,
+      resolvedAt: null,
+      resolution: null,
+      payload: {
+        kind: "approval",
+        subject: {
+          kind: "plan",
+          itemId: "item-plan-1",
+          plan: "# Plan",
+          planFilePath: "docs/plan.md",
+        },
+        reason: "Review the plan before editing",
+        availableDecisions: ["allow_once", "deny"],
+      },
+    };
+
+    function HostedProbe() {
+      useRegisterDecisionViewHost("thr_1", true);
+
+      const presentation = useDecisionViewPresentation("thr_1", {
+        key: "pi:interaction-plan",
+        optional: false,
+      });
+
+      return (
+        <div>
+          <span data-testid="decision-expanded">
+            {String(presentation.expanded)}
+          </span>
+          <button type="button" onClick={presentation.minimize}>
+            Minimize probe
+          </button>
+        </div>
+      );
+    }
+
+    renderWithProviders(
+      <MobileNeedsYouProvider>
+        <HostedProbe />
+        <MobileNeedsYouHeaderButton threadId="thr_1" />
+        {buildPromptAreaElement({ pendingInteractions: [approval] })}
+      </MobileNeedsYouProvider>,
+      { queryClient: testQueryClient },
     );
+
+    expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Minimize probe" }));
+    expect(screen.getByTestId("decision-expanded").textContent).toBe("false");
+    expect(screen.getByText(/Review the plan before editing/u)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
+    expect(mocks.pendingInteractionBanners).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Minimize probe" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Dismiss request and return to chat",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reopen pending request" }),
+    );
+    expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
+    expect(mocks.pendingInteractionBanners).not.toHaveBeenCalled();
   });
 });
 

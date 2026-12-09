@@ -31,6 +31,8 @@ export function DecisionAttentionDot({
 
 export function DecisionMinimizedBar({
   threadId,
+  label = "Needs your answer",
+  actionLabel = "Answer",
   prompt,
   providerName,
   askedAt,
@@ -39,6 +41,8 @@ export function DecisionMinimizedBar({
   stopPending = false,
 }: {
   threadId: string;
+  label?: string;
+  actionLabel?: string;
   prompt: string;
   providerName: string;
   askedAt: number;
@@ -48,13 +52,13 @@ export function DecisionMinimizedBar({
 }) {
   return (
     <section
-      aria-label="Needs your answer"
+      aria-label={label}
       data-decision-minibar={threadId}
       className="@container mb-2 flex min-h-8.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-border-hairline bg-surface-raised-solid py-0.5 pl-3 pr-1.5 text-xs leading-5 shadow-card"
     >
       <DecisionAttentionDot />
       <span className="min-w-0 truncate font-medium text-foreground">
-        Needs your answer
+        {label}
       </span>
       <span
         className="min-w-0 flex-1 basis-0 truncate text-muted-foreground @max-[19rem]:hidden"
@@ -82,7 +86,7 @@ export function DecisionMinimizedBar({
           className="shrink-0"
           onClick={onAnswer}
         >
-          Answer
+          {actionLabel}
         </Button>
       </div>
     </section>

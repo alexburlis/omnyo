@@ -48,11 +48,29 @@ function parseRenderablePatch(
       return null;
     }
 
-    const fileDiff = parsedPatch.files[0];
+    const rawFileDiff = parsedPatch.files[0];
 
-    if (!fileDiff) {
+    if (!rawFileDiff) {
       return null;
     }
+
+    const fileDiff =
+      typeof rawFileDiff.prevName === "string" &&
+      rawFileDiff.prevName.startsWith("a/") &&
+      rawFileDiff.name.startsWith("b/")
+        ? rawFileDiff.prevName.slice(2) === rawFileDiff.name.slice(2)
+          ? {
+              ...rawFileDiff,
+              name: rawFileDiff.name.slice(2),
+              prevName: undefined,
+              type: "change" as const,
+            }
+          : {
+              ...rawFileDiff,
+              name: rawFileDiff.name.slice(2),
+              prevName: rawFileDiff.prevName.slice(2),
+            }
+        : rawFileDiff;
 
     return {
       disableLineNumbers: patchText.disableLineNumbers,

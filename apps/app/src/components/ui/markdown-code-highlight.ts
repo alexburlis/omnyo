@@ -4,6 +4,11 @@ import { lang } from "sugar-high/lang";
 const EXTRA_LANGUAGE_ALIASES: Record<string, LanguageName> = {
   console: "shell",
   shellscript: "shell",
+  dotenv: "shell",
+  env: "shell",
+  dockerfile: "shell",
+  gitdiff: "diff",
+  udiff: "diff",
   h: "c",
   hpp: "cpp",
   hh: "cpp",

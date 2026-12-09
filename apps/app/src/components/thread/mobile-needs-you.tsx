@@ -1,8 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -23,15 +25,44 @@ const MobileNeedsYouContext = createContext<{
   setState: Dispatch<SetStateAction<MobileNeedsYouState | null>>;
   rowMounted: boolean;
   setRowMounted: Dispatch<SetStateAction<boolean>>;
+  registerReopen: (handler: (() => void) | null) => () => void;
+  invokeReopen: () => boolean;
 } | null>(null);
 
 export function MobileNeedsYouProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MobileNeedsYouState | null>(null);
   const [rowMounted, setRowMounted] = useState(false);
+  const reopenRef = useRef<(() => void) | null>(null);
+
+  const registerReopen = useCallback((handler: (() => void) | null) => {
+    reopenRef.current = handler;
+
+    return () => {
+      if (reopenRef.current === handler) {
+        reopenRef.current = null;
+      }
+    };
+  }, []);
+
+  const invokeReopen = useCallback(() => {
+    const handler = reopenRef.current;
+
+    if (!handler) return false;
+    handler();
+
+    return true;
+  }, []);
 
   const value = useMemo(
-    () => ({ state, setState, rowMounted, setRowMounted }),
-    [state, rowMounted],
+    () => ({
+      state,
+      setState,
+      rowMounted,
+      setRowMounted,
+      registerReopen,
+      invokeReopen,
+    }),
+    [invokeReopen, registerReopen, rowMounted, state],
   );
 
   return (
@@ -44,6 +75,7 @@ export function MobileNeedsYouProvider({ children }: { children: ReactNode }) {
 export function useMobileNeedsYouPresentation(
   threadId: string,
   key: string | null,
+  onReopen?: () => void,
 ) {
   const owner = useContext(MobileNeedsYouContext);
 
@@ -54,6 +86,7 @@ export function useMobileNeedsYouPresentation(
   const state = owner?.state ?? localState;
   const setState = owner?.setState ?? setLocalState;
   const requestKey = key === null ? null : `${threadId}:${key}`;
+  const registerReopen = owner?.registerReopen;
 
   useLayoutEffect(() => {
     setState((current) =>
@@ -64,6 +97,12 @@ export function useMobileNeedsYouPresentation(
           : { key: requestKey, presentation: "row" },
     );
   }, [requestKey, setState]);
+
+  useLayoutEffect(() => {
+    if (!registerReopen) return;
+
+    return registerReopen(onReopen ?? null);
+  }, [onReopen, registerReopen]);
 
   const present = (presentation: Presentation) =>
     setState((current) =>
@@ -95,7 +134,10 @@ export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
       size="xs"
       className="shrink-0 text-attention"
       aria-label="Reopen pending request"
-      onClick={() => owner?.setState({ ...state, presentation: "reply" })}
+      onClick={() => {
+        if (owner?.invokeReopen()) return;
+        owner?.setState({ ...state, presentation: "reply" });
+      }}
     >
       Needs you
     </Button>
