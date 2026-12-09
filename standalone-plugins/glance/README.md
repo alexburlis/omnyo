@@ -47,11 +47,14 @@ place and animates each move:
   failed result is red with a cross (the blocker or failure reason). Next,
   phase, freshness, Details and Archive stay out of it; Archive lives above the
   composer.
-- **In the title bar.** Otherwise a one-line pill shows the status dot and the
-  result, current reason or Toward line. The dot is blue (the composer's working
-  accent) while the chat works or waits, green when done, red when blocked or
-  failed and amber when it needs you. Clicking it opens the same summary below
-  the title bar; Escape or a click outside closes it.
+- **In the title bar.** Otherwise a compact pill shows the status dot and a
+  short status label such as Working, Waiting or Needs you; an idle chat shows
+  the dot alone. The result, current reason or Toward line is the pill's tooltip
+  and screen-reader text. The dot is blue (the composer's working accent) while
+  the chat works or waits, green when done, red when blocked or failed and amber
+  when it needs you. Only a chat that needs you tints the pill. Clicking it
+  opens the same summary below the title bar; Escape or a click outside closes
+  it.
 - **Loops.** While Pursue runs a loop on the chat, the pill adds a repeat icon
   with the time to the next check, and the side card and opened pill show a Loop
   section with the prompt, Edit and Stop loop.
