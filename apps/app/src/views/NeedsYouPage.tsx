@@ -72,7 +72,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
             }
             aria-hidden="true"
           />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_12rem]">
             <h3 className="text-sm font-medium break-words">{row.title}</h3>
             {row.description || row.code ? (
               <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
@@ -96,7 +96,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
               </ul>
             ) : null}
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="ms-auto flex flex-wrap justify-end gap-1">
             {row.actions?.slice(0, 2).map((action) => (
               <Button
                 key={action.label}
@@ -294,10 +294,7 @@ export default function NeedsYouPage() {
               ) : null}
               {visible.length === 0 && !unavailable ? (
                 loading ? (
-                  <p
-                    role="status"
-                    className="text-sm text-muted-foreground"
-                  >
+                  <p role="status" className="text-sm text-muted-foreground">
                     Loading inbox…
                   </p>
                 ) : (

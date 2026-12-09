@@ -194,6 +194,11 @@
       "types": "./src/components/ui/overlay-trigger.ts",
       "default": "./src/components/ui/overlay-trigger.ts"
     },
+    "./load-error": {
+      "source": "./src/components/ui/load-error.tsx",
+      "types": "./src/components/ui/load-error.tsx",
+      "default": "./src/components/ui/load-error.tsx"
+    },
     "./pill": {
       "source": "./src/components/ui/pill.tsx",
       "types": "./src/components/ui/pill.tsx",

@@ -100,20 +100,85 @@ function Ring({ id }: { id: Group["id"] }) {
       <span className="fv-usage-gauge">
         <svg viewBox="0 0 18 18">
           <circle className="fv-usage-track" cx="9" cy="9" r="7.5" />
-          <circle
-            className="fv-usage-arc"
-            cx="9"
-            cy="9"
-            r="7.5"
-            pathLength={100}
-            strokeDasharray="100 100"
-            strokeDashoffset={100 - left}
-          />
+          {id === "claude" ? (
+            <circle
+              className="fv-usage-arc"
+              cx="9"
+              cy="9"
+              r="7.5"
+              pathLength={100}
+              strokeDasharray="100 100"
+              strokeDashoffset={100 - left}
+            />
+          ) : null}
         </svg>
+        {id === "codex" ? (
+          <>
+            <svg className="fv-usage-arc-layer is-arc0" viewBox="0 0 18 18">
+              <circle
+                className="fv-usage-arc"
+                cx="9"
+                cy="9"
+                r="7.5"
+                pathLength={100}
+                strokeDasharray="100 100"
+                strokeDashoffset={77}
+              />
+            </svg>
+            <svg className="fv-usage-arc-layer is-arc1" viewBox="0 0 18 18">
+              <circle
+                className="fv-usage-arc is-warn"
+                cx="9"
+                cy="9"
+                r="7.5"
+                pathLength={100}
+                strokeDasharray="100 100"
+                strokeDashoffset={88}
+              />
+            </svg>
+            <svg className="fv-usage-arc-layer is-arc2" viewBox="0 0 18 18">
+              <circle
+                className="fv-usage-arc is-bad"
+                cx="9"
+                cy="9"
+                r="7.5"
+                pathLength={100}
+                strokeDasharray="100 100"
+                strokeDashoffset={98}
+              />
+            </svg>
+            <svg className="fv-usage-arc-layer is-arc3" viewBox="0 0 18 18">
+              <circle
+                className="fv-usage-arc"
+                cx="9"
+                cy="9"
+                r="7.5"
+                pathLength={100}
+                strokeDasharray="100 100"
+                strokeDashoffset={24}
+              />
+            </svg>
+          </>
+        ) : null}
         <Mark id={id} />
       </span>
       <span className="fv-usage-ring-value">
-        {id === "claude" ? left : null}
+        {id === "claude" ? (
+          left
+        ) : (
+          <span className="fv-usage-ring-stack">
+            <span className="is-r0">23</span>
+            <span className="is-r1" aria-hidden="true">
+              12
+            </span>
+            <span className="is-r2" aria-hidden="true">
+              2
+            </span>
+            <span className="is-r3" aria-hidden="true">
+              76
+            </span>
+          </span>
+        )}
         <small>%</small>
       </span>
     </span>
@@ -140,7 +205,10 @@ export function Visual() {
             invoice suite before I hand it over.
           </p>
           <p className="fv-usage-tools fv-usage-running">
-            Running pnpm test invoices
+            <span>Running pnpm test invoices</span>
+            <span className="fv-usage-shimmer-hl" aria-hidden="true">
+              Running pnpm test invoices
+            </span>
           </p>
           <div className="fv-usage-composer">
             <span>Ask for a follow-up</span>
@@ -205,14 +273,38 @@ export function Visual() {
                     </span>
                     <Meter account={account} />
                     <span className="fv-usage-value">
-                      {account.role === "draining" ? null : `${account.left}%`}
+                      {account.role === "draining" ? (
+                        <span className="fv-usage-left-stack">
+                          <span className="is-v0">23%</span>
+                          <span className="is-v1" aria-hidden="true">
+                            12%
+                          </span>
+                          <span className="is-v2" aria-hidden="true">
+                            2%
+                          </span>
+                          <span className="is-v3" aria-hidden="true">
+                            2%
+                          </span>
+                        </span>
+                      ) : (
+                        `${account.left}%`
+                      )}
                     </span>
                     <span className="fv-usage-note">
                       <svg viewBox="0 0 10 10">
                         <circle cx="5" cy="5" r="3.9" />
                         <path d="M5 2.9V5l1.4 1" />
                       </svg>
-                      {account.note}
+                      {account.role === "draining" ? (
+                        <span className="fv-usage-note-stack">
+                          <span className="is-a">{account.note}</span>
+                          <span className="is-b" aria-hidden="true">
+                            {account.note}
+                          </span>
+                        </span>
+                      ) : (
+                        account.note
+                      )}
                     </span>
                   </li>
                 ))}

@@ -1664,7 +1664,14 @@ describe("QueuedMessagesList", () => {
     );
 
     expect(divider).not.toBeNull();
-    expect(divider?.previousElementSibling).toBe(rows[0]);
+
+    const listItems = [...(divider?.parentElement?.children ?? [])].filter(
+      (element) => element.tagName === "LI",
+    );
+
+    expect(listItems.indexOf(divider as Element)).toBe(
+      listItems.indexOf(rows[0] as Element) + 1,
+    );
     expect(rows[0]?.querySelector("[data-queued-message-group-divider]")).toBe(
       null,
     );

@@ -351,127 +351,107 @@ describe("plugin SDK navigation components", () => {
     ).toMatchObject({ rows: [] });
   });
 
-  it("updates optimistic pathname and prefetches when navigating via RouteNavigationProvider", async () => {
-    const runtimeStatus = vi
-      .spyOn(sdk.server, "runtimeIdentity")
-      .mockResolvedValue({
-        runtimeId: "runtime-opt",
-      } satisfies ServerRuntimeIdentity);
+  it.each([
+    { label: "compact", isCompactViewport: true },
+    { label: "desktop", isCompactViewport: false },
+  ])(
+    "commits thread navigation immediately without transition lag and prefetches on $label viewports",
+    async ({ isCompactViewport }) => {
+      const runtimeStatus = vi
+        .spyOn(sdk.server, "runtimeIdentity")
+        .mockResolvedValue({
+          runtimeId: "runtime-opt",
+        } satisfies ServerRuntimeIdentity);
 
-    onTestFinished(() => runtimeStatus.mockRestore());
+      onTestFinished(() => runtimeStatus.mockRestore());
 
-    const thread = {
-      ...makeThreadResponse({
-        id: "thr_opt",
-        projectId: "proj_opt",
-        environmentId: null,
-        title: "Optimistic",
-        titleFallback: "Optimistic",
-        latestAttentionAt: 1,
-        createdAt: 1,
-        updatedAt: 1,
-      }),
-      environment: null,
-      host: null,
-    };
+      const thread = {
+        ...makeThreadResponse({
+          id: "thr_opt",
+          projectId: "proj_opt",
+          environmentId: null,
+          title: "Optimistic",
+          titleFallback: "Optimistic",
+          latestAttentionAt: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+        environment: null,
+        host: null,
+      };
 
-    const getThread = vi.spyOn(sdk.threads, "get").mockResolvedValue(thread);
+      const getThread = vi.spyOn(sdk.threads, "get").mockResolvedValue(thread);
 
-    const getTimeline = vi
-      .spyOn(sdk.threads, "timeline")
-      .mockResolvedValue(
-        makeThreadTimelineResponse({ runtimeId: "runtime-opt" }),
+      const getTimeline = vi
+        .spyOn(sdk.threads, "timeline")
+        .mockResolvedValue(
+          makeThreadTimelineResponse({ runtimeId: "runtime-opt" }),
+        );
+
+      onTestFinished(() => {
+        getThread.mockRestore();
+        getTimeline.mockRestore();
+      });
+
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(threadQueryKey("thr_opt"), thread);
+      const optimisticSamples: Array<string | null> = [];
+      const pendingSamples: boolean[] = [];
+
+      function Probe() {
+        const navigate =
+          pluginSdkAppImplementation.experimental_useAppNavigate();
+
+        const optimisticPathname = useOptimisticPathname();
+        const isPending = useIsRouteNavigationPending();
+        const { pathname } = useLocation();
+
+        optimisticSamples.push(optimisticPathname);
+        pendingSamples.push(isPending);
+
+        return (
+          <div>
+            <output data-testid="current-path">{pathname}</output>
+            <button type="button" onClick={() => navigate.toThread("thr_opt")}>
+              Open optimistic
+            </button>
+          </div>
+        );
+      }
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <CompactViewportOverrideProvider
+            isCompactViewport={isCompactViewport}
+          >
+            <MemoryRouter>
+              <RouteNavigationProvider>
+                <PluginSlotMount
+                  pluginId="demo"
+                  slotKind="test"
+                  slotId={`${isCompactViewport ? "compact" : "desktop"}-probe`}
+                >
+                  <Probe />
+                </PluginSlotMount>
+              </RouteNavigationProvider>
+            </MemoryRouter>
+          </CompactViewportOverrideProvider>
+        </QueryClientProvider>,
       );
 
-    onTestFinished(() => {
-      getThread.mockRestore();
-      getTimeline.mockRestore();
-    });
+      fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
 
-    const queryClient = new QueryClient();
-    queryClient.setQueryData(threadQueryKey("thr_opt"), thread);
-    const optimisticSamples: Array<string | null> = [];
-    const pendingSamples: boolean[] = [];
-
-    function Probe() {
-      const navigate = pluginSdkAppImplementation.experimental_useAppNavigate();
-      const optimisticPathname = useOptimisticPathname();
-      const isPending = useIsRouteNavigationPending();
-      const { pathname } = useLocation();
-
-      optimisticSamples.push(optimisticPathname);
-      pendingSamples.push(isPending);
-
-      return (
-        <div>
-          <output data-testid="current-path">{pathname}</output>
-          <button type="button" onClick={() => navigate.toThread("thr_opt")}>
-            Open optimistic
-          </button>
-        </div>
+      expect(pendingSamples).not.toContain(true);
+      expect(optimisticSamples.every((path) => path === null)).toBe(true);
+      expect(screen.getByTestId("current-path").textContent).toBe(
+        "/projects/proj_opt/threads/thr_opt",
       );
-    }
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <CompactViewportOverrideProvider isCompactViewport>
-          <MemoryRouter>
-            <RouteNavigationProvider>
-              <PluginSlotMount
-                pluginId="demo"
-                slotKind="test"
-                slotId="opt-probe"
-              >
-                <Probe />
-              </PluginSlotMount>
-            </RouteNavigationProvider>
-          </MemoryRouter>
-        </CompactViewportOverrideProvider>
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
-
-    expect(optimisticSamples).toContain("/projects/proj_opt/threads/thr_opt");
-    expect(pendingSamples).toContain(true);
-    expect(screen.getByTestId("current-path").textContent).toBe(
-      "/projects/proj_opt/threads/thr_opt",
-    );
-    await waitFor(() => {
-      expect(getTimeline).toHaveBeenCalledTimes(1);
-    });
-
-    cleanup();
-    optimisticSamples.length = 0;
-    pendingSamples.length = 0;
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <CompactViewportOverrideProvider isCompactViewport={false}>
-          <MemoryRouter>
-            <RouteNavigationProvider>
-              <PluginSlotMount
-                pluginId="demo"
-                slotKind="test"
-                slotId="desktop-probe"
-              >
-                <Probe />
-              </PluginSlotMount>
-            </RouteNavigationProvider>
-          </MemoryRouter>
-        </CompactViewportOverrideProvider>
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Open optimistic" }));
-
-    expect(pendingSamples).not.toContain(true);
-    expect(optimisticSamples.every((path) => path === null)).toBe(true);
-    expect(screen.getByTestId("current-path").textContent).toBe(
-      "/projects/proj_opt/threads/thr_opt",
-    );
-    queryClient.clear();
-  });
+      await waitFor(() => {
+        expect(getTimeline).toHaveBeenCalledTimes(1);
+      });
+      queryClient.clear();
+    },
+  );
 
   it("plays chat tap feedback before loading the chat and leaves programmatic opens quiet", () => {
     const shell = installNativeShellForTest();

@@ -343,7 +343,11 @@ function ToolbarCard({ threadId }: PlacementProps) {
         aria-describedby={statusId}
         title={line}
         data-glance-companion="toolbar"
-        className="inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full bg-surface-recessed pr-3 pl-2.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-expanded:bg-state-active"
+        className={`inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
+          status === "needs-you"
+            ? "bg-warning/10 text-foreground hover:bg-warning/15"
+            : "text-muted-foreground hover:bg-state-hover aria-expanded:bg-state-active"
+        }`}
         onClick={toggle}
         onKeyDown={onKeyDown}
       >
@@ -361,7 +365,11 @@ function ToolbarCard({ threadId }: PlacementProps) {
             className={`size-2 shrink-0 rounded-full ${statusDots[status]}`}
           />
         )}
-        <span className="max-w-[360px] min-w-0 truncate">{line}</span>
+        {status === "idle" ? null : (
+          <span aria-hidden="true" className="min-w-0 truncate">
+            {statusLabels[status]}
+          </span>
+        )}
         <StaleStatus stale={stale} />
         {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
         <span id={statusId} className="sr-only">

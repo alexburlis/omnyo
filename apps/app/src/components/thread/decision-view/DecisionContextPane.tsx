@@ -86,7 +86,7 @@ export function DecisionContextPane({
         className="shrink-0 text-muted-foreground"
         onClick={() => source.onOpenInChat?.(latest.id)}
       >
-        Open in chat
+        <span className="@max-[20rem]:sr-only">Open in chat</span>
         <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
       </Button>
     ) : null;
@@ -152,7 +152,7 @@ export function DecisionContextPane({
         data-decision-context=""
         className="mb-4 overflow-hidden rounded-2xl border border-(--material-line) bg-surface-raised"
       >
-        <div className="flex h-11 items-center gap-2.5 border-b border-(--material-line) pl-3.5 pr-2">
+        <div className="@container flex h-11 items-center gap-2.5 border-b border-(--material-line) pl-3.5 pr-2">
           {switcher}
           <span className="flex-1" />
           {openInChat}
@@ -305,11 +305,11 @@ function BackgroundMessages({
             type="button"
             size="sm"
             variant="ghost"
-            className="text-muted-foreground"
+            className="min-w-0 text-muted-foreground"
             onClick={() => setShownCount((count) => count + 1)}
           >
             <Icon name="ArrowUp" className="size-3.5" aria-hidden="true" />
-            Show earlier message
+            <span className="truncate">Show earlier message</span>
           </Button>
         </div>
       ) : null}
@@ -321,15 +321,15 @@ function BackgroundMessages({
           {renderMessage(row)}
         </Fragment>
       ))}
-      <p className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         {showSourceLabel || earlier.length > 0 ? (
-          <span className="font-medium">
+          <span className="min-w-0 font-medium">
             What {providerName} said before asking
           </span>
         ) : (
-          <span>Latest message</span>
+          <span className="whitespace-nowrap">Latest message</span>
         )}
-        <span className="text-subtle-foreground">
+        <span className="whitespace-nowrap text-subtle-foreground">
           · {formatShortMessageTime(latest.createdAt, new Date(now))}
         </span>
       </p>

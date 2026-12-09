@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { createStore } from "jotai";
 import {
+  Activity,
   useContext,
   useEffect,
   useMemo,
@@ -148,6 +149,7 @@ vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
+  prefetchThreadOpen: vi.fn(),
   useThread: (id: string) => {
     const entry = threadStore.get(id);
 
@@ -306,10 +308,12 @@ vi.mock("./LazyThreadDetailView", () => ({
     projectId = "proj_personal",
     threadId = "thr-a",
     timelineEnabled = true,
+    visible = true,
   }: {
     projectId: string;
     threadId: string;
     timelineEnabled?: boolean;
+    visible?: boolean;
   }) => {
     useQuery({
       queryKey: ["timeline-probe", threadId],
@@ -376,58 +380,62 @@ vi.mock("./LazyThreadDetailView", () => ({
     });
 
     return (
-      <div
-        data-testid={`pane-${threadId}`}
-        data-focused={pane?.isFocused ? "true" : "false"}
-        data-window-top-left-owner={pane?.ownsWindowTopLeft ? "true" : "false"}
-      >
+      <Activity mode={visible ? "visible" : "hidden"}>
         <div
-          data-testid={`drag-${threadId}`}
-          onPointerDown={(event) => pane?.beginPaneDrag?.(event, threadId)}
-        />
-        <div data-promptbox="">
-          <textarea
-            data-testid={`draft-${threadId}`}
-            value={draft.text}
-            onChange={(event) =>
-              draft.setTextAndMentions(event.target.value, [])
-            }
-          />
-        </div>
-        <div
-          data-testid={`scroll-${threadId}`}
-          style={{ height: 20, overflow: "auto" }}
+          data-testid={`pane-${threadId}`}
+          data-focused={pane?.isFocused ? "true" : "false"}
+          data-window-top-left-owner={
+            pane?.ownsWindowTopLeft ? "true" : "false"
+          }
         >
-          <div style={{ height: 100 }} />
+          <div
+            data-testid={`drag-${threadId}`}
+            onPointerDown={(event) => pane?.beginPaneDrag?.(event, threadId)}
+          />
+          <div data-promptbox="">
+            <textarea
+              data-testid={`draft-${threadId}`}
+              value={draft.text}
+              onChange={(event) =>
+                draft.setTextAndMentions(event.target.value, [])
+              }
+            />
+          </div>
+          <div
+            data-testid={`scroll-${threadId}`}
+            style={{ height: 20, overflow: "auto" }}
+          >
+            <div style={{ height: 100 }} />
+          </div>
+          {pane?.onRequestClose ? (
+            <button
+              type="button"
+              data-testid={`close-${threadId}`}
+              onClick={pane.onRequestClose}
+            >
+              close
+            </button>
+          ) : null}
+          {pane?.onToggleMaximize ? (
+            <button
+              type="button"
+              data-testid={`maximize-${threadId}`}
+              onClick={pane.onToggleMaximize}
+            >
+              {pane.isMaximized ? "restore" : "maximize"}
+            </button>
+          ) : null}
+          {pane?.onMoveToSide ? (
+            <button
+              type="button"
+              data-testid={`move-right-${threadId}`}
+              onClick={() => pane.onMoveToSide?.("right")}
+            >
+              move right
+            </button>
+          ) : null}
         </div>
-        {pane?.onRequestClose ? (
-          <button
-            type="button"
-            data-testid={`close-${threadId}`}
-            onClick={pane.onRequestClose}
-          >
-            close
-          </button>
-        ) : null}
-        {pane?.onToggleMaximize ? (
-          <button
-            type="button"
-            data-testid={`maximize-${threadId}`}
-            onClick={pane.onToggleMaximize}
-          >
-            {pane.isMaximized ? "restore" : "maximize"}
-          </button>
-        ) : null}
-        {pane?.onMoveToSide ? (
-          <button
-            type="button"
-            data-testid={`move-right-${threadId}`}
-            onClick={() => pane.onMoveToSide?.("right")}
-          >
-            move right
-          </button>
-        ) : null}
-      </div>
+      </Activity>
     );
   },
 }));
@@ -3486,5 +3494,67 @@ describe("SplitThreadArea", () => {
     expect(renderedPanes.at(-1)).toBe("plugin-panel");
     expect(await screen.findByTestId("plugin-browser-host")).toBeTruthy();
     expect(screen.queryByTestId("pane-thr-a")).toBeNull();
+  });
+
+  it("retains the compact thread host mounted while hidden across compose and plugin-panel routes", async () => {
+    registerDocsPanel();
+    viewportState.compact = true;
+
+    function CompactRetentionHarness() {
+      const navigate = useNavigate();
+
+      return (
+        <>
+          <RouteAwareSplitArea />
+          <LocationProbe />
+          <button type="button" onClick={() => navigate("/")}>
+            Go compose
+          </button>
+          <button type="button" onClick={() => navigate("/plugins/docs/docs")}>
+            Go docs
+          </button>
+          <button type="button" onClick={() => navigate(threadPath("thr-a"))}>
+            Open thr-a
+          </button>
+        </>
+      );
+    }
+
+    const store = createStore();
+    renderWithProviders(
+      <RouteNavigationProvider>
+        <CompactRetentionHarness />
+      </RouteNavigationProvider>,
+      {
+        queryClient,
+        router: { initialEntries: [threadPath("thr-a")] },
+        store,
+        tooltip: true,
+      },
+    );
+
+    const paneBefore = await screen.findByTestId("pane-thr-a");
+    expect(paneBefore.dataset.focused).toBe("true");
+    expect(paneBefore.style.display).not.toBe("none");
+
+    fireEvent.click(screen.getByRole("button", { name: "Go compose" }));
+    expect(await screen.findByTestId("root-compose-view")).toBeTruthy();
+    expect(paneBefore.dataset.focused).toBe("false");
+    expect(paneBefore.style.display).toBe("none");
+
+    fireEvent.click(screen.getByRole("button", { name: "Go docs" }));
+    expect(await screen.findByTestId("plugin-browser-host")).toBeTruthy();
+    expect(paneBefore.dataset.focused).toBe("false");
+    expect(paneBefore.style.display).toBe("none");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open thr-a" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("location").textContent).toBe(
+        threadPath("thr-a"),
+      );
+    });
+    expect(screen.getByTestId("pane-thr-a")).toBe(paneBefore);
+    expect(paneBefore.dataset.focused).toBe("true");
+    expect(paneBefore.style.display).not.toBe("none");
   });
 });

@@ -6,9 +6,12 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 export function PendingInteractionStopButton({
   onStop,
   stopPending = false,
+  labelClassName,
 }: {
   onStop: () => void;
   stopPending?: boolean;
+  /** Lets a narrow host hide the visible label; the button keeps its "Stop run" name. */
+  labelClassName?: string;
 }) {
   return (
     <Button
@@ -25,7 +28,9 @@ export function PendingInteractionStopButton({
         className={cn("size-3", stopPending && "animate-spin")}
         aria-hidden
       />
-      {stopPending ? "Stopping…" : "Stop"}
+      <span className={labelClassName}>
+        {stopPending ? "Stopping…" : "Stop"}
+      </span>
     </Button>
   );
 }
@@ -46,10 +51,13 @@ export function ThreadWaitingStatus({
   providerName,
   since,
   className,
+  providerClassName,
 }: {
   providerName: string;
   since: number | null;
   className?: string;
+  /** Lets a narrow host drop "<provider> is waiting ·" and keep only the age. */
+  providerClassName?: string;
 }) {
   const now = useMinuteNow();
 
@@ -61,10 +69,14 @@ export function ThreadWaitingStatus({
         className,
       )}
     >
-      <span className="min-w-0 truncate">{providerName} is waiting</span>
+      <span className={cn("min-w-0 truncate", providerClassName)}>
+        {providerName} is waiting
+      </span>
       {since === null ? null : (
         <>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true" className={providerClassName}>
+            ·
+          </span>
           <time
             className="tabular-nums"
             dateTime={new Date(since).toISOString()}

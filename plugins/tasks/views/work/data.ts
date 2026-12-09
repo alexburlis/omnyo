@@ -12,7 +12,7 @@ const WORK_CHANNELS = [
 
 export function useWorkItems(filters: WorkLedgerFilters) {
   return useTasksQuery(
-    async (rpc) => rpc.call("listWorkItems", filters),
+    async (rpc) => rpc.call("listWorkItems", filters, { pageLoad: true }),
     WORK_CHANNELS,
     [filters],
   );
@@ -22,7 +22,7 @@ export function useWorkSummary(
   filters: Pick<WorkLedgerFilters, "who" | "appProjectId">,
 ) {
   return useTasksQuery(
-    async (rpc) => rpc.call("workSummary", filters),
+    async (rpc) => rpc.call("workSummary", filters, { pageLoad: true }),
     WORK_CHANNELS,
     [filters],
   );
@@ -31,7 +31,13 @@ export function useWorkSummary(
 export function useWorkItem(taskKey: string | null) {
   return useTasksQuery(
     async (rpc) =>
-      (await rpc.call("getWorkItem", { taskKey: taskKey ?? "" })).item,
+      (
+        await rpc.call(
+          "getWorkItem",
+          { taskKey: taskKey ?? "" },
+          { pageLoad: true },
+        )
+      ).item,
     WORK_CHANNELS,
     [taskKey],
     { enabled: taskKey !== null },

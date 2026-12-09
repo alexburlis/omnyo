@@ -19,6 +19,7 @@ import {
   WINDOW_COUNT,
   createParticles,
   type ParticleFrame,
+  type Particles,
   type Vec4,
 } from "./particles";
 import {
@@ -51,7 +52,7 @@ const DESKTOP_PARTICLES = 12000;
 
 const STREAM_MARGIN = 64;
 
-const IDLE_MARGIN = 0.25;
+const IDLE_MARGIN = 0;
 
 const TEXT_STEPS = 4;
 
@@ -93,11 +94,13 @@ const STORY_VH = {
   leave: [172, 14],
 } as const;
 
-const MAC_TILT = [0.08, 1.06] as const;
+const MAC_TILT = [0.14, 1.02] as const;
 
-const MAC_EASE_MS = 460;
+const MAC_SPRING = 6.5;
 
-const MAC_LANDED = 0.9;
+const MAC_LANDED = 0.93;
+
+const MAC_DOTS = [0.42, 0.26] as const;
 
 const QUAD_RADIUS = 18;
 
@@ -174,9 +177,13 @@ export function startStory(
     element.style.setProperty(name, value);
   };
 
-  const numbers = new WeakMap<HTMLElement, Map<string, number>>();
+  const numbers = new WeakMap<Element, Map<string, number>>();
 
-  const setNumber = (element: HTMLElement, name: string, value: number) => {
+  const setNumber = (
+    element: HTMLElement | SVGElement,
+    name: string,
+    value: number,
+  ) => {
     let entries = numbers.get(element);
 
     if (!entries) {
@@ -225,17 +232,40 @@ export function startStory(
   const navShade = nav?.querySelector<HTMLElement>("[data-nav-shade]") ?? null;
   const storyPin = scenes.story?.querySelector<HTMLElement>(".story-pin");
 
+  const storyLabelA =
+    storyPin?.querySelector<HTMLElement>(".story-label--a") ?? null;
+
+  const storyLabelB =
+    storyPin?.querySelector<HTMLElement>(".story-label--b") ?? null;
+
+  const storyLinesEl =
+    storyPin?.querySelector<HTMLElement>(".story-lines") ?? null;
+
+  const storyOrbit =
+    storyPin?.querySelector<SVGSVGElement>(".story-orbit") ?? null;
+
+  const storyGathered =
+    storyPin?.querySelector<HTMLElement>(".story-gathered") ?? null;
+
   const storyTitle =
     storyPin?.querySelector<HTMLElement>(".story-title") ?? null;
 
   const productFrame = productMorph ? anchor("product-frame") : null;
-  const productPin = productFrame?.closest<HTMLElement>(".pin") ?? null;
+
+  const productPin = productFrame
+    ? (scenes.app?.querySelector<HTMLElement>(".pin") ?? null)
+    : null;
+
   const productSurface = productFrame?.firstElementChild ?? null;
   const mac = anchor("mac");
+  const siteNav = root.querySelector<HTMLElement>(":scope > .site-nav");
   const corners = mac ? [...mac.querySelectorAll<HTMLElement>(".mac-q")] : [];
   const quad: ParticleFrame["quad"] = [0, 0, 0, 0, 0, 0, 0, 0];
 
   const veil = root.querySelector<HTMLElement>("[data-veil]");
+
+  const veilRing = veil?.querySelector<HTMLElement>(".veil-ring");
+  const veilFill = veil?.querySelector<HTMLElement>(".veil-fill");
 
   const disc = (name: string) =>
     root.querySelector<HTMLElement>(`[data-disc="${name}"]`);
@@ -368,14 +398,51 @@ export function startStory(
   const clearMarks = () => {
     delete root.dataset.reveal;
 
+    if (siteNav) delete siteNav.dataset.macVisible;
+
+    if (mac) delete mac.dataset.macHidden;
+
+    flag(canvas, "empty", null);
+    flag(veil, "wiping", null);
+
     for (const element of toned) {
       if (element) delete element.dataset.tone;
     }
 
     delete root.dataset.morph;
 
+    if (mac) delete mac.dataset.macRest;
+
     for (const element of Object.values(scenes)) {
       if (element) delete element.dataset.idle;
+    }
+
+    for (const element of flows) {
+      delete element.dataset.idle;
+    }
+  };
+
+  const setStoryVars = (
+    gather: number,
+    orbit: number,
+    rise: number,
+    withVal: number,
+    leave: number,
+  ) => {
+    for (const element of [storyLabelA, winLayer, storyLinesEl]) {
+      if (element) setNumber(element, "--gather", gather);
+    }
+
+    if (storyOrbit) setNumber(storyOrbit, "--orbit", orbit);
+
+    for (const element of [storyMark, storyOrbit, storyGathered]) {
+      if (element) setNumber(element, "--rise", rise);
+    }
+
+    if (storyLabelB) setNumber(storyLabelB, "--with", withVal);
+
+    for (const element of [storyLabelB, storyOrbit, storyGathered]) {
+      if (element) setNumber(element, "--leave", leave);
     }
   };
 
@@ -400,10 +467,7 @@ export function startStory(
     for (const element of lines) flag(element, "state", "on");
 
     if (storyPin) {
-      setNumber(storyPin, "--gather", 0);
-      setNumber(storyPin, "--orbit", 1);
-      setNumber(storyPin, "--rise", 0.5);
-      setNumber(storyPin, "--leave", 0);
+      setStoryVars(0, 1, 0.5, 0, 0);
       flag(storyPin, "title", "");
       flag(storyPin, "sub", "");
     }
@@ -437,6 +501,15 @@ export function startStory(
 
   root.dataset.reveal = "on";
 
+  const bento =
+    flows.find((element) => element.classList.contains("bento")) ?? null;
+
+  const bentoHead =
+    bento?.querySelector<HTMLElement>(":scope > .band-head") ?? null;
+
+  const bentoGrid =
+    bento?.querySelector<HTMLElement>(":scope > .bento-grid") ?? null;
+
   const revealer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -444,7 +517,13 @@ export function startStory(
           continue;
         }
 
-        if (entry.target instanceof HTMLElement) entry.target.dataset.in = "";
+        if (entry.target instanceof HTMLElement) {
+          const revealTarget =
+            entry.target === bento && bentoHead ? bentoHead : entry.target;
+
+          revealTarget.dataset.in = "";
+        }
+
         revealer.unobserve(entry.target);
       }
     },
@@ -455,34 +534,136 @@ export function startStory(
     if (element.dataset.in === undefined) revealer.observe(element);
   }
 
+  const warmer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting && entry.boundingClientRect.top > 0) {
+          continue;
+        }
+
+        if (entry.target instanceof HTMLElement) {
+          if (entry.target === bento) {
+            if (bentoHead) bentoHead.dataset.warm = "";
+
+            if (bentoGrid) bentoGrid.dataset.tilesWarm = "";
+          } else {
+            entry.target.dataset.warm = "";
+          }
+
+          for (const image of entry.target.querySelectorAll<HTMLImageElement>(
+            'img[loading="lazy"]',
+          )) {
+            image.loading = "eager";
+            void image.decode?.().catch(() => {});
+          }
+        }
+
+        warmer.unobserve(entry.target);
+      }
+    },
+    { rootMargin: "2000px 0px" },
+  );
+
+  for (const element of flows) {
+    if (element.dataset.in === undefined) warmer.observe(element);
+  }
+
   let particles: ReturnType<typeof createParticles> | null = null;
-  const width = window.innerWidth;
-
-  try {
-    if (canvas)
-      particles = createParticles(
-        canvas,
-        width < 720 ? PHONE_PARTICLES : DESKTOP_PARTICLES,
-      );
-  } catch (error) {
-    console.error("Particle field failed to start", error);
-  }
-
-  if (particles && !particles.ready) {
-    particles.dispose();
-    particles = null;
-  }
-
-  const morphReady = productMorph && particles !== null && productPin !== null;
+  let particlesFailed = false;
+  let morphReady = Boolean(productMorph && canvas && productPin);
 
   if (morphReady) root.dataset.morph = "";
 
+  const ensureParticles = () => {
+    if (particles || particlesFailed || !canvas) return particles;
+
+    try {
+      particles = createParticles(
+        canvas,
+        window.innerWidth < 720 ? PHONE_PARTICLES : DESKTOP_PARTICLES,
+      );
+    } catch (error) {
+      console.error("Particle field failed to start", error);
+      particlesFailed = true;
+    }
+
+    if (particles && !particles.ready) {
+      particles.dispose();
+      particles = null;
+      particlesFailed = true;
+    }
+
+    if (particlesFailed && morphReady) {
+      morphReady = false;
+      delete root.dataset.morph;
+    }
+
+    return particles;
+  };
+
   let layoutKey = "";
-  let drawn = true;
+  let drawn = false;
   let macTilt = 0;
+  let macSpeed = 0;
   let macAt = 0;
   let macMoving = false;
   const view = { w: window.innerWidth, h: window.innerHeight };
+
+  const sizeParticles = (activeParticles: Particles) => {
+    const dpr = Math.min(
+      window.devicePixelRatio || 1,
+      view.w < 720 ? MAX_PHONE_DPR : MAX_DPR,
+    );
+
+    const key = `${view.w}x${view.h}@${dpr}`;
+
+    if (key !== layoutKey) {
+      layoutKey = key;
+      activeParticles.resize(view.w, view.h, dpr);
+
+      return true;
+    }
+
+    return false;
+  };
+
+  let particleWarmScheduled = false;
+  let particleWarmRic: number | null = null;
+  let particleWarmTimer: number | null = null;
+
+  const warmEnsure = () => {
+    const active = ensureParticles();
+
+    if (active) sizeParticles(active);
+  };
+
+  const warmParticles = () => {
+    if (particleWarmScheduled || particles || particlesFailed || !canvas) {
+      return;
+    }
+
+    particleWarmScheduled = true;
+
+    const ric = window.requestIdleCallback;
+
+    if (typeof ric === "function") {
+      particleWarmRic = ric(
+        () => {
+          particleWarmRic = null;
+          warmEnsure();
+        },
+        { timeout: 1000 },
+      );
+
+      return;
+    }
+
+    particleWarmTimer = window.setTimeout(() => {
+      particleWarmTimer = null;
+      warmEnsure();
+    }, 150);
+  };
+
   const pointerTarget = { x: -9999, y: -9999, inside: false };
   const pointer = { x: -9999, y: -9999, on: 0, tilt: 0 };
 
@@ -506,6 +687,19 @@ export function startStory(
   let navHeight = NAV_HEIGHT;
   const layoutRects = new Map<HTMLElement, DOMRect>();
   const pinHeights = new Map<HTMLElement, number>();
+
+  type PinLayout = {
+    pin: HTMLElement | null;
+    section: HTMLElement | null;
+    pinLeftRelSec: number;
+    pinHeight: number;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+
+  const pinLayouts = new Map<HTMLElement, PinLayout>();
   let layoutDirty = true;
   let scrollable = 1;
 
@@ -528,6 +722,80 @@ export function startStory(
       rect.y - window.scrollY,
       rect.width,
       rect.height,
+    );
+  };
+
+  const pinnedRectOf = (element: HTMLElement | null): DOMRect | undefined => {
+    if (!element) return undefined;
+
+    let cached = pinLayouts.get(element);
+
+    if (!cached) {
+      const pin = element.closest<HTMLElement>(".pin");
+
+      if (!pin) {
+        const rect = layoutRect(element);
+
+        cached = {
+          pin: null,
+          section: null,
+          pinLeftRelSec: 0,
+          pinHeight: 0,
+          left: rect.left + window.scrollX,
+          top: rect.top + window.scrollY,
+          width: rect.width,
+          height: rect.height,
+        };
+      } else {
+        const elRect = element.getBoundingClientRect();
+        const pinRect = pin.getBoundingClientRect();
+        const section = pin.parentElement;
+        const secRect = section?.getBoundingClientRect();
+        let height = pinHeights.get(pin);
+
+        if (height === undefined) {
+          height = pin.offsetHeight;
+          pinHeights.set(pin, height);
+        }
+
+        cached = {
+          pin,
+          section,
+          pinLeftRelSec: secRect ? pinRect.left - secRect.left : pinRect.left,
+          pinHeight: height,
+          left: elRect.left - pinRect.left,
+          top: elRect.top - pinRect.top,
+          width: elRect.width,
+          height: elRect.height,
+        };
+      }
+
+      pinLayouts.set(element, cached);
+    }
+
+    if (!cached.pin || !cached.section) {
+      return new DOMRect(
+        cached.left - window.scrollX,
+        cached.top - window.scrollY,
+        cached.width,
+        cached.height,
+      );
+    }
+
+    const secRect = layoutRect(cached.section);
+
+    const pinTop = Math.max(
+      secRect.top,
+      Math.min(0, secRect.bottom - cached.pinHeight),
+    );
+
+    const pinLeft = secRect.left + cached.pinLeftRelSec;
+
+    return new DOMRect(
+      pinLeft + cached.left,
+      pinTop + cached.top,
+      cached.width,
+      cached.height,
     );
   };
 
@@ -578,9 +846,6 @@ export function startStory(
     };
   };
 
-  const rectOf = (element: HTMLElement | null) =>
-    element?.getBoundingClientRect();
-
   const markFrom = (rect: DOMRect | undefined, rotation: number): Vec4 => {
     if (!rect) return [0, 0, 0, rotation];
 
@@ -615,7 +880,9 @@ export function startStory(
     return Boolean(track && track.top < 0 && track.bottom > height);
   };
 
-  const canvasPlace = (morphing: boolean) => {
+  const canvasPlace = (morphing: boolean, phone: boolean) => {
+    if (!phone) return { rides: false, x: 0, y: 0 };
+
     const page = layoutRect(root);
 
     return {
@@ -628,9 +895,16 @@ export function startStory(
     };
   };
 
+  let lastCanvasRides: boolean | null = null;
+
   const placeCanvas = ({ rides, x, y }: ReturnType<typeof canvasPlace>) => {
     if (!canvas) return;
-    canvas.classList.toggle("is-riding", rides);
+
+    if (rides !== lastCanvasRides) {
+      lastCanvasRides = rides;
+      canvas.classList.toggle("is-riding", rides);
+    }
+
     setVar(
       canvas,
       "transform",
@@ -638,10 +912,64 @@ export function startStory(
     );
   };
 
+  const advanceCamera = (climb: number, macVisible = true) => {
+    const tiltTarget = smooth(
+      clamp01((climb - MAC_TILT[0]) / (MAC_TILT[1] - MAC_TILT[0])),
+    );
+
+    if (!macVisible) {
+      macTilt = tiltTarget;
+      macSpeed = 0;
+      macMoving = false;
+      macAt = 0;
+
+      return;
+    }
+
+    const tiltAt = performance.now();
+
+    if (macAt === 0) {
+      macTilt = tiltTarget;
+    } else {
+      const dt = Math.min(64, tiltAt - macAt) / 1000;
+      const gap = macTilt - tiltTarget;
+      const pull = macSpeed + MAC_SPRING * gap;
+      const decay = Math.exp(-MAC_SPRING * dt);
+
+      macTilt = tiltTarget + (gap + pull * dt) * decay;
+      macSpeed = (macSpeed - MAC_SPRING * pull * dt) * decay;
+    }
+
+    macAt = tiltAt;
+    macMoving =
+      Math.abs(tiltTarget - macTilt) > 0.0015 || Math.abs(macSpeed) > 0.004;
+
+    if (!macMoving) {
+      macTilt = tiltTarget;
+      macSpeed = 0;
+    }
+
+    if (mac) {
+      setNumber(mac, "--mac", macTilt);
+      flag(mac, "macRest", macTilt < 0.005 ? "" : null);
+    }
+
+    flag(productPin, "landed", macTilt >= MAC_LANDED ? "" : null);
+  };
+
+  let pinnedRange: {
+    start: number;
+    travel: number;
+    end: number;
+    heroIdleAfter: number;
+    storyIdleBefore: number | null;
+  } | null = null;
+
   const updateDom = (vw: number, vh: number) => {
     if (layoutDirty) {
       layoutRects.clear();
       pinHeights.clear();
+      pinLayouts.clear();
       scrollable = document.documentElement.scrollHeight - vh;
       windows.forEach((element, index) => {
         const rect = windowRects[index];
@@ -656,7 +984,7 @@ export function startStory(
 
     const phone = vw <= PHONE_MAX_WIDTH;
     const morphing = morphReady;
-    const place = canvasPlace(morphing);
+    const place = canvasPlace(morphing, phone);
     const hero = measure(scenes.hero, vh);
     const story = measure(scenes.story, vh);
     const app = measure(scenes.app, vh);
@@ -666,17 +994,40 @@ export function startStory(
     const cta = measure(scenes.cta, vh);
     const footer = measure(scenes.footer, vh);
 
-    const heroRect = rectOf(heroMark);
-    const storyRect = rectOf(storyMark);
-    const ctaRect = rectOf(ctaMark);
-    const streamRect = rectOf(stream);
-    const titleRect = rectOf(storyTitle);
+    const heroRect = pinnedRectOf(heroMark);
 
-    const surfaceRect = morphing
-      ? productSurface?.getBoundingClientRect()
-      : undefined;
+    const storyActive = Boolean(
+      story.rect && story.rect.top < vh && story.rect.bottom > 0,
+    );
 
-    const layerRect = winLayer?.getBoundingClientRect();
+    const storyY = story.rect ? (-story.rect.top / vh) * 100 : -100;
+
+    const during = ([start, length]: readonly [number, number]) =>
+      ramp(storyY, start, length);
+
+    const storyRise = during(STORY_VH.rise);
+    const baseStoryRect = pinnedRectOf(storyMark);
+
+    const storyRect =
+      storyActive && baseStoryRect
+        ? new DOMRect(
+            baseStoryRect.left,
+            baseStoryRect.top + (0.5 - storyRise) * vh * STORY_MARK_RISE,
+            baseStoryRect.width,
+            baseStoryRect.height,
+          )
+        : baseStoryRect;
+
+    const ctaRect = pinnedRectOf(ctaMark);
+    const streamRect = pinnedRectOf(stream);
+    const titleRect = storyActive ? pinnedRectOf(storyTitle) : undefined;
+
+    const surfaceRect =
+      morphing && app.rect && app.rect.top < vh && app.rect.bottom > 0
+        ? productSurface?.getBoundingClientRect()
+        : undefined;
+
+    const layerRect = pinnedRectOf(winLayer);
 
     windows.forEach((_, index) => {
       const rect = windowRects[index];
@@ -687,11 +1038,6 @@ export function startStory(
       rect[1] = (layerRect?.top ?? 0) + layout[1];
     });
 
-    const storyY = story.rect ? (-story.rect.top / vh) * 100 : -100;
-
-    const during = ([start, length]: readonly [number, number]) =>
-      ramp(storyY, start, length);
-
     const s1 =
       ramp(story.e, 0.4, 0.6) * 0.3 + ramp(storyY, 0, STORY_VH.rain) * 0.7;
 
@@ -701,7 +1047,7 @@ export function startStory(
     const s5 = ramp(cta.e, 0.2, 0.7);
 
     const legs: [Kind, Kind, number][] = [
-      [KIND.markA, KIND.frame, arrive],
+      [KIND.field, KIND.frame, arrive],
       [KIND.field, KIND.windows, s1],
       [KIND.windows, KIND.markB, s2],
       [KIND.markB, KIND.stream, s4],
@@ -716,28 +1062,13 @@ export function startStory(
 
     const climb = app.rect && app.rect.top > 0 ? app.e : 1 + app.p;
 
-    const tiltTarget = smooth(
-      clamp01((climb - MAC_TILT[0]) / (MAC_TILT[1] - MAC_TILT[0])),
-    );
-
-    const tiltAt = performance.now();
-    macTilt =
-      macAt === 0
-        ? tiltTarget
-        : macTilt +
-          (tiltTarget - macTilt) *
-            (1 - Math.exp(-(tiltAt - macAt) / MAC_EASE_MS));
-    macAt = tiltAt;
-    macMoving = Math.abs(tiltTarget - macTilt) > 0.002;
-
-    if (!macMoving) macTilt = tiltTarget;
-    const tilt = macTilt;
-
-    corners.forEach((corner, index) => {
-      const rect = corner.getBoundingClientRect();
-      quad[index * 2] = rect.left;
-      quad[index * 2 + 1] = rect.top;
-    });
+    if (morphing && to === KIND.frame && t > MAC_DOTS[0] && t < 1) {
+      corners.forEach((corner, index) => {
+        const rect = corner.getBoundingClientRect();
+        quad[index * 2] = rect.left;
+        quad[index * 2 + 1] = rect.top;
+      });
+    }
 
     const heroCenter = centerOf(heroRect, vw, vh);
     const storyCenter = centerOf(storyRect, vw, vh);
@@ -875,6 +1206,16 @@ export function startStory(
     if (nav) {
       setVar(nav, "--nav-bg", navStage === null ? bgColor : bgAt(navStage));
       setVar(nav, "--nav-fg", navStage === null ? fgColor : fgAt(navStage));
+    }
+
+    const macVisible = Boolean(
+      (hero.rect && hero.rect.bottom > 0) ||
+      (app.rect && app.rect.top < vh && app.rect.bottom > 0),
+    );
+
+    if (mac) {
+      flag(siteNav, "macVisible", macVisible ? "" : null);
+      flag(mac, "macHidden", macVisible ? null : "");
     }
 
     const moving = wipeT > 0 && wipeT < 1;
@@ -1020,52 +1361,53 @@ export function startStory(
       }
     }
 
-    for (const layer of [veil, navShade]) {
-      if (!layer) continue;
+    if (veil && veilRing && veilFill) {
+      const grows = moving && !phone;
+      flag(veil, "wiping", grows ? "" : null);
 
-      if (layer === veil && phone) {
-        setVar(layer, "--vr", current && !moving && !held ? "99999px" : "0px");
-        setVar(layer, "--v-in", bgAt(toStage));
-        setVar(layer, "--v-out", bgAt(current ? fromStage : 0));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
+      const settledTone =
+        current && (!phone || (!moving && !held)) ? toStage : fromStage;
 
-      if (layer === navShade && navStage !== null) {
-        setVar(layer, "--vr", "99999px");
-        setVar(layer, "--v-in", bgAt(navStage));
-        setVar(layer, "--v-out", bgAt(navStage));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
-
-      if (
-        layer === navShade &&
-        phone &&
-        current?.disc &&
-        discRuns.has(current.disc)
-      ) {
-        setVar(layer, "--vr", moving || held ? "0px" : "99999px");
-        setVar(layer, "--v-in", bgAt(toStage));
-        setVar(layer, "--v-out", bgAt(fromStage));
-        setNumber(layer, "--v-edge", 0);
-        continue;
-      }
-
-      if (moving) {
-        setVar(layer, "--vx", `${vx.toFixed(1)}px`);
-        setVar(layer, "--vy", `${vy.toFixed(1)}px`);
-        setVar(layer, "--vr", `${vr.toFixed(1)}px`);
-      } else {
-        setVar(layer, "--vr", current ? "99999px" : "0px");
-      }
-
-      setVar(layer, "--v-in", bgAt(toStage));
-      setVar(layer, "--v-out", bgAt(current ? fromStage : 0));
-      setNumber(layer, "--v-edge", moving ? 1 : 0);
+      setVar(veil, "--v-out", bgAt(grows ? fromStage : settledTone));
+      setVar(veil, "--v-in", bgAt(toStage));
+      const center = `translate3d(${vx.toFixed(1)}px, ${vy.toFixed(1)}px, 0)`;
+      setVar(
+        veilRing,
+        "transform",
+        grows ? `${center} scale(${(vr + 2.5) / 256})` : "scale(0)",
+      );
+      setVar(
+        veilFill,
+        "transform",
+        grows ? `${center} scale(${vr / 256})` : "scale(0)",
+      );
     }
 
     if (navShade) {
+      if (navStage !== null) {
+        setVar(navShade, "--vr", "99999px");
+        setVar(navShade, "--v-in", bgAt(navStage));
+        setVar(navShade, "--v-out", bgAt(navStage));
+        setNumber(navShade, "--v-edge", 0);
+      } else if (phone && current?.disc && discRuns.has(current.disc)) {
+        setVar(navShade, "--vr", moving || held ? "0px" : "99999px");
+        setVar(navShade, "--v-in", bgAt(toStage));
+        setVar(navShade, "--v-out", bgAt(fromStage));
+        setNumber(navShade, "--v-edge", 0);
+      } else {
+        if (moving) {
+          setVar(navShade, "--vx", `${vx.toFixed(1)}px`);
+          setVar(navShade, "--vy", `${vy.toFixed(1)}px`);
+          setVar(navShade, "--vr", `${vr.toFixed(1)}px`);
+        } else {
+          setVar(navShade, "--vr", current ? "99999px" : "0px");
+        }
+
+        setVar(navShade, "--v-in", bgAt(toStage));
+        setVar(navShade, "--v-out", bgAt(current ? fromStage : 0));
+        setNumber(navShade, "--v-edge", moving ? 1 : 0);
+      }
+
       setVar(
         navShade,
         "--foot-top",
@@ -1084,24 +1426,34 @@ export function startStory(
     for (const [element, entry] of sceneProgress) {
       if (!element || !entry.rect) continue;
 
-      if (element.dataset.flow === undefined) {
+      const visible = entry.rect.top < vh && entry.rect.bottom > 0;
+
+      if (element === scenes.yours || element === scenes.cta) {
         setNumber(
           element,
           progressVar(element),
-          entry.rect.top > 0 ? entry.e - 1 : entry.p,
-        );
-
-        flag(
-          element,
-          "idle",
-          entry.rect.top > vh * (1 + IDLE_MARGIN) ||
-            entry.rect.bottom < -vh * IDLE_MARGIN
-            ? ""
-            : null,
+          visible
+            ? entry.rect.top > 0
+              ? entry.e - 1
+              : entry.p
+            : entry.rect.top >= vh
+              ? -1
+              : 1,
         );
       }
 
-      if (entry.rect.top < vh && entry.rect.bottom > 0) {
+      const idleTarget = element === bento && bentoHead ? bentoHead : element;
+
+      flag(
+        idleTarget,
+        "idle",
+        entry.rect.top >= vh * (1 + IDLE_MARGIN) ||
+          entry.rect.bottom <= -vh * IDLE_MARGIN
+          ? ""
+          : null,
+      );
+
+      if (visible) {
         setVar(element, "--bg", bgColor);
         setVar(element, "--fg", fgColor);
         setNumber(element, "--stage-mix", toneMix);
@@ -1143,11 +1495,13 @@ export function startStory(
       story.rect.top < vh &&
       story.rect.bottom > 0
     ) {
-      setNumber(storyPin, "--gather", during(STORY_VH.gather));
-      setNumber(storyPin, "--orbit", smooth(during(STORY_VH.orbit)));
-      setNumber(storyPin, "--rise", during(STORY_VH.rise));
-      setNumber(storyPin, "--with", during(STORY_VH.with));
-      setNumber(storyPin, "--leave", during(STORY_VH.leave));
+      setStoryVars(
+        during(STORY_VH.gather),
+        smooth(during(STORY_VH.orbit)),
+        storyRise,
+        during(STORY_VH.with),
+        during(STORY_VH.leave),
+      );
 
       const lit = titleRect
         ? smooth(during(STORY_VH.light)) *
@@ -1214,12 +1568,40 @@ export function startStory(
 
     if (productFrame) setNumber(productFrame, "--arrive", arrive);
 
-    if (mac) setNumber(mac, "--mac", tilt);
-
-    if (productPin) flag(productPin, "landed", tilt >= MAC_LANDED ? "" : null);
+    advanceCamera(climb, macVisible);
 
     onProductProgress?.(app.rect && app.rect.top <= 0 ? app.p : 0);
-    placeCanvas(place);
+
+    pinnedRange = null;
+
+    if (
+      !phone &&
+      !nav &&
+      !onProductProgress &&
+      scenes.app?.dataset.progress === "steps" &&
+      app.rect &&
+      hero.rect &&
+      !moving &&
+      to === KIND.frame &&
+      t === 1
+    ) {
+      const y = window.scrollY;
+      const top = y + app.rect.top;
+      const travel = Math.max(0, app.rect.height - vh);
+      const end = top + travel - IDLE_MARGIN * vh;
+
+      if (travel > 0 && y >= top && y < end) {
+        pinnedRange = {
+          start: top,
+          travel,
+          end,
+          heroIdleAfter: y + hero.rect.bottom + IDLE_MARGIN * vh,
+          storyIdleBefore: story.rect
+            ? y + story.rect.top - vh * (1 + IDLE_MARGIN)
+            : null,
+        };
+      }
+    }
 
     return {
       from,
@@ -1245,6 +1627,7 @@ export function startStory(
       storyRect,
       ctaRect,
       streamRect,
+      place,
     };
   };
 
@@ -1278,6 +1661,37 @@ export function startStory(
     const time = (now - startedAt) / 1000;
     const scrollY = window.scrollY;
     const settled = now - startedAt > INTRO_MS + SETTLE_MS;
+
+    if (scrollY > 100) warmParticles();
+
+    if (
+      pinnedRange &&
+      !layoutDirty &&
+      settled &&
+      !drawn &&
+      scrollY >= pinnedRange.start &&
+      scrollY < pinnedRange.end
+    ) {
+      const climb = 1 + (scrollY - pinnedRange.start) / pinnedRange.travel;
+      advanceCamera(climb);
+      flag(
+        scenes.hero,
+        "idle",
+        scrollY >= pinnedRange.heroIdleAfter ? "" : null,
+      );
+
+      if (pinnedRange.storyIdleBefore !== null) {
+        flag(
+          scenes.story,
+          "idle",
+          scrollY <= pinnedRange.storyIdleBefore ? "" : null,
+        );
+      }
+
+      if (macMoving) schedule();
+
+      return;
+    }
 
     still =
       scrollY === lastScroll && vw === lastWidth && vh === lastHeight
@@ -1319,25 +1733,13 @@ export function startStory(
       storyRect,
       ctaRect,
       streamRect,
+      place,
     } = state;
 
-    if (!particles || !canvas) {
+    if (!canvas) {
       if (macMoving || !settled || still < 3) schedule();
 
       return;
-    }
-
-    const dpr = Math.min(
-      window.devicePixelRatio || 1,
-      view.w < 720 ? MAX_PHONE_DPR : MAX_DPR,
-    );
-
-    const key = `${view.w}x${view.h}@${dpr}`;
-
-    if (key !== layoutKey) {
-      layoutKey = key;
-      drawn = true;
-      particles.resize(view.w, view.h, dpr);
     }
 
     const follow = 1 - 0.9 ** (dt / 16.7);
@@ -1370,18 +1772,33 @@ export function startStory(
 
     let alpha = 1;
 
-    if (to === KIND.frame) alpha = 1 - ramp(t, 0.84, 0.16);
-    else if (from === KIND.field) alpha = clamp01((t - 0.03) / 0.35);
+    if (to === KIND.frame) {
+      alpha = ramp(t, ...MAC_DOTS) * (1 - ramp(t, 0.84, 0.16));
+    } else if (from === KIND.field) alpha = clamp01((t - 0.03) / 0.35);
     else if (to === KIND.markC && t < 1) alpha = Math.max(streamFade, t);
 
     if ((t <= 0 && !seen(from)) || (t >= 1 && !seen(to))) alpha = 0;
     alpha *= 1 - ramp(footerE, 0, 0.7);
+
+    flag(canvas, "empty", alpha <= 0 ? "" : null);
 
     if (alpha <= 0 && !drawn) {
       if (macMoving || !settled || still < 3) schedule();
 
       return;
     }
+
+    const activeParticles = particles ?? (alpha > 0 ? ensureParticles() : null);
+
+    if (!activeParticles) {
+      if (macMoving || !settled || still < 3) schedule();
+
+      return;
+    }
+
+    if (alpha > 0) placeCanvas(place);
+
+    if (sizeParticles(activeParticles)) drawn = true;
 
     drawn = alpha > 0;
 
@@ -1419,7 +1836,7 @@ export function startStory(
       pointerOn: pointer.on,
     };
 
-    particles.render(particleFrame);
+    activeParticles.render(particleFrame);
 
     if (drawn || macMoving || !settled || still < 3) schedule();
   };
@@ -1475,10 +1892,15 @@ export function startStory(
   schedule();
 
   return () => {
+    if (particleWarmRic !== null) window.cancelIdleCallback?.(particleWarmRic);
+
+    if (particleWarmTimer !== null) window.clearTimeout(particleWarmTimer);
+
     stopTheme();
     cancelAnimationFrame(raf);
     particles?.dispose();
     revealer.disconnect();
+    warmer.disconnect();
     resize.disconnect();
     stopDiscs();
     clearMarks();

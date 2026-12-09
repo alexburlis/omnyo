@@ -7,6 +7,10 @@ import {
   scopePluginPortalComponents,
 } from "./plugin-portal-retention";
 import { preload } from "react-dom";
+import {
+  boundedFrontendRead,
+  identifyPluginError,
+} from "./plugin-request-error";
 import * as nativePresentation from "@omnyo/shared-ui/native-presentation-context";
 import * as nativeContextMenu from "@omnyo/shared-ui/native-context-menu";
 import * as questionFormHost from "@omnyo/shared-ui/question-form-host";
@@ -59,6 +63,8 @@ import {
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
   setPluginFrontendLoadFailed,
+  setPluginFrontendErrors,
+  setPluginFrontendActiveIds,
   setPluginFrontendReconcilePending,
   setServerPluginsStarting,
   settlePluginFrontendDiscoveryPlugin,
@@ -144,7 +150,7 @@ type PluginFrontendRecord =
       status: "loaded";
       module: Record<string, unknown>;
     }
-  | { pluginId: string; status: "failed"; error: string }
+  | { pluginId: string; status: "failed"; error: string; code?: "timeout" }
   | {
       pluginId: string;
       status: "needs-update";
@@ -154,6 +160,7 @@ type PluginFrontendRecord =
 
 interface PluginFrontendFailure {
   phase: "load" | "setup" | "mount" | "dispose";
+  code?: "timeout";
   message: string;
   scriptId: string | null;
 }
@@ -209,7 +216,10 @@ export async function loadOneBundle(
   }
 
   try {
-    const mod = await deps.importModule(bundle.jsUrl);
+    const mod = await boundedFrontendRead(
+      deps.importModule(bundle.jsUrl),
+      "Frontend bundle import",
+    );
 
     if (typeof mod !== "object" || mod === null) {
       throw new Error("bundle did not evaluate to a module namespace");
@@ -226,7 +236,14 @@ export async function loadOneBundle(
       `[plugin:${pluginId}] frontend bundle failed to load: ${message}`,
     );
 
-    return { pluginId, status: "failed", error: message };
+    return {
+      pluginId,
+      status: "failed",
+      error: message,
+      ...(error instanceof Error && Reflect.get(error, "code") === "timeout"
+        ? { code: "timeout" as const }
+        : {}),
+    };
   }
 }
 
@@ -317,8 +334,9 @@ export function installPluginRuntime(): void {
 async function fetchEnabledPluginList(queryClient: QueryClient) {
   for (;;) {
     try {
-      return await queryClient.fetchQuery(
-        pluginListQueryOptions({ enabled: true }),
+      return await boundedFrontendRead(
+        queryClient.fetchQuery(pluginListQueryOptions({ enabled: true })),
+        "Plugin inventory",
       );
     } catch (error) {
       if (!isCancelledError(error)) throw error;
@@ -1359,6 +1377,7 @@ async function reconcileOneCandidate(
       lastFailure: {
         phase: "load",
         message: record.error,
+        ...(record.code && { code: record.code }),
         scriptId: null,
       },
     });
@@ -1691,6 +1710,16 @@ const state = createPluginFrontendReconcileState();
 
 let bootPromise: Promise<void> | null = null;
 
+const browserCompatibilityErrors = new Map<
+  string,
+  { version: string; error: ReturnType<typeof identifyPluginError> }
+>();
+
+const browserFailureErrors = new WeakMap<
+  PluginFrontendFailure,
+  ReturnType<typeof identifyPluginError>
+>();
+
 let browserDiagnosticsSnapshot: ReadonlyMap<string, PluginFrontendDiagnostic> =
   new Map();
 
@@ -1698,6 +1727,58 @@ const browserDiagnosticsListeners = new Set<() => void>();
 
 function publishBrowserDiagnostics(): void {
   browserDiagnosticsSnapshot = new Map(state.diagnostics);
+  setPluginFrontendActiveIds(
+    new Set(
+      [...state.diagnostics]
+        .filter(([, diagnostic]) => diagnostic.status === "active")
+        .map(([id]) => id),
+    ),
+  );
+  setPluginFrontendErrors(
+    new Map(
+      [...state.diagnostics].flatMap(([id, diagnostic]) => {
+        if (diagnostic.status === "needs-update") {
+          let cached = browserCompatibilityErrors.get(id);
+
+          if (cached?.version !== diagnostic.sdkVersion) {
+            cached = {
+              version: diagnostic.sdkVersion,
+              error: identifyPluginError(
+                id,
+                "frontend",
+                new Error(
+                  `This plugin requires an update: its frontend uses incompatible plugin SDK ${diagnostic.sdkVersion}.`,
+                ),
+                "frontend",
+              ),
+            };
+            browserCompatibilityErrors.set(id, cached);
+          }
+
+          return [[id, cached.error] as const];
+        }
+
+        browserCompatibilityErrors.delete(id);
+
+        if (diagnostic.status !== "failed") return [];
+        let error = browserFailureErrors.get(diagnostic.lastFailure);
+
+        if (!error) {
+          error = identifyPluginError(
+            id,
+            "frontend",
+            Object.assign(new Error(diagnostic.lastFailure.message), {
+              code: diagnostic.lastFailure.code,
+            }),
+            "frontend",
+          );
+          browserFailureErrors.set(diagnostic.lastFailure, error);
+        }
+
+        return [[id, error] as const];
+      }),
+    ),
+  );
 
   for (const listener of browserDiagnosticsListeners) listener();
 }
@@ -1834,9 +1915,15 @@ export function bootPluginFrontends(): Promise<void> {
     installPluginFrontendPageLifecycle();
     requestToaster();
     await reconcilePluginFrontends(state, browserReconcileDeps);
+    publishBrowserDiagnostics();
   })().catch((error: unknown) => {
     bootPromise = null;
     setPluginFrontendLoadFailed(true);
+    setPluginFrontendErrors(
+      new Map([
+        ["*", identifyPluginError("plugins", "frontend", error, "frontend")],
+      ]),
+    );
     console.warn(
       `plugin frontend boot failed: ${error instanceof Error ? error.message : String(error)}`,
     );
@@ -1878,13 +1965,34 @@ async function runLiveReconcile(): Promise<void> {
     }
 
     await reconcilePluginFrontends(state, browserReconcileDeps);
+    publishBrowserDiagnostics();
   } catch (error) {
+    setPluginFrontendErrors(
+      new Map([
+        ["*", identifyPluginError("plugins", "frontend", error, "frontend")],
+      ]),
+    );
     console.warn(
       `plugin frontend reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   } finally {
     setPluginFrontendReconcilePending(false);
   }
+}
+
+let retryPromise: Promise<void> | null = null;
+
+export function retryPluginFrontends(): Promise<void> {
+  retryPromise ??= (async () => {
+    await bootPluginFrontends();
+
+    if (bootPromise === null) await bootPluginFrontends();
+    else await runLiveReconcile();
+  })().finally(() => {
+    retryPromise = null;
+  });
+
+  return retryPromise;
 }
 
 let liveScheduler: { schedule: () => void } | null = null;

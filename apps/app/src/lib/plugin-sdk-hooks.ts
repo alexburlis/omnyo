@@ -1,5 +1,6 @@
 import type { ComposerDraftSnapshot } from "@omnyo/plugin-sdk";
 import {
+  beginThreadInitialLoad,
   useThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
@@ -7,6 +8,10 @@ import {
   usePageBackgroundRefresh,
   usePageRefreshActivity,
 } from "@/lib/page-refresh-activity";
+import {
+  identifyPluginError,
+  PLUGIN_READ_DEADLINE_MS,
+} from "./plugin-request-error";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
   useCallback,
@@ -210,6 +215,56 @@ export async function callPluginRpc(
   pluginId: string,
   method: string,
   input?: unknown,
+  options?: { readonly pageLoad: true },
+): Promise<unknown> {
+  const controller = options?.pageLoad ? new AbortController() : undefined;
+
+  const deadline =
+    controller && setTimeout(() => controller.abort(), PLUGIN_READ_DEADLINE_MS);
+
+  try {
+    return await sendPluginRpc(
+      fetchImpl,
+      pluginId,
+      method,
+      input,
+      controller?.signal,
+    );
+  } catch (cause) {
+    if (controller?.signal.aborted) {
+      const status =
+        cause instanceof Error ? Reflect.get(cause, "status") : null;
+
+      const receivedHeaders = typeof status === "number";
+
+      const reason = receivedHeaders
+        ? "The response body did not finish within 5 seconds"
+        : "The server sent no response within 5 seconds";
+
+      throw identifyPluginError(
+        pluginId,
+        method,
+        Object.assign(new Error(reason, { cause }), {
+          code: "timeout",
+          status,
+          stage: receivedHeaders ? "response" : "transport",
+        }),
+        "transport",
+      );
+    }
+
+    throw identifyPluginError(pluginId, method, cause, "input");
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+async function sendPluginRpc(
+  fetchImpl: FetchLike,
+  pluginId: string,
+  method: string,
+  input: unknown,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const serializedInput = serializePluginRpcInput(input ?? null);
 
@@ -219,6 +274,7 @@ export async function callPluginRpc(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: serializedInput,
+      signal,
     },
   ).catch((cause) => {
     const error =
@@ -233,10 +289,9 @@ export async function callPluginRpc(
   });
 
   const body = (await response.json().catch((cause) => {
-    const error = new Error(
-      `rpc "${method}" failed (HTTP ${response.status})`,
-      { cause },
-    );
+    const error = new Error("The server returned an unreadable response", {
+      cause,
+    });
 
     Reflect.set(error, "status", response.status);
     Reflect.set(error, "stage", response.ok ? "response" : "http");
@@ -261,7 +316,9 @@ export async function callPluginRpc(
         ? String(Reflect.get(structured, "message"))
         : typeof body?.error === "string"
           ? body.error
-          : `rpc "${method}" failed (HTTP ${response.status})`;
+          : response.ok
+            ? "The response did not contain a successful RPC result"
+            : "The server rejected the request";
 
     const error = new Error(message);
 
@@ -338,10 +395,17 @@ export function useRpc<
 
   const client = useMemo(
     () => ({
-      call: (method: string, input?: unknown) => {
-        const finishInitialLoad = initialLoad?.blocksData
-          ? initialLoad.begin()
-          : null;
+      call: (
+        method: string,
+        input?: unknown,
+        options?: { readonly pageLoad: true },
+      ) => {
+        const finishInitialLoad =
+          initialLoad === null
+            ? beginThreadInitialLoad(input)
+            : initialLoad.blocksData
+              ? initialLoad.begin()
+              : null;
 
         const finishRefresh =
           (initialLoad === null || !initialLoad.blocksData) &&
@@ -356,10 +420,12 @@ export function useRpc<
 
         pendingCalls.add(finish);
 
-        return callPluginRpc(fetch, pluginId, method, input).finally(() => {
-          pendingCalls.delete(finish);
-          finish();
-        });
+        return callPluginRpc(fetch, pluginId, method, input, options).finally(
+          () => {
+            pendingCalls.delete(finish);
+            finish();
+          },
+        );
       },
     }),
     [initialLoad, pageRefreshActivity, pendingCalls, pluginId],
@@ -575,35 +641,29 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const navigateThreadRoute = useCallback(
     (routePath: string) => {
-      if (!isCompact) {
-        foregroundReleaseRef.current?.();
-        const release = beginForegroundThreadOpen(routePath);
-        foregroundReleaseRef.current = release;
-        navigateImmediately(routePath);
+      foregroundReleaseRef.current?.();
+      const release = beginForegroundThreadOpen(routePath);
+      foregroundReleaseRef.current = release;
+      navigateImmediately(routePath);
 
-        const releaseAfterPaint = () => {
-          if (foregroundReleaseRef.current === release) {
-            foregroundReleaseRef.current = null;
-          }
-
-          release();
-        };
-
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function"
-        ) {
-          window.requestAnimationFrame(releaseAfterPaint);
-        } else {
-          setTimeout(releaseAfterPaint, 0);
+      const releaseAfterPaint = () => {
+        if (foregroundReleaseRef.current === release) {
+          foregroundReleaseRef.current = null;
         }
 
-        return;
-      }
+        release();
+      };
 
-      void navigate(routePath);
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        window.requestAnimationFrame(releaseAfterPaint);
+      } else {
+        setTimeout(releaseAfterPaint, 0);
+      }
     },
-    [isCompact, navigate, navigateImmediately],
+    [navigateImmediately],
   );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(

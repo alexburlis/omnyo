@@ -2177,8 +2177,8 @@ try {
     assert.equal(await running.locator(".ctf-title").textContent(), "Active chat");
     assert.deepEqual(
       await running.locator(":scope > .ctf-row-surface > .ctf-row-detail").allTextContents(),
-      [],
-      "a running chat shows only its title, without its activity, optional question or pending results",
+      ["Running git status"],
+      "a running chat shows its current step, without its optional question or pending results",
     );
     const waiting = page.locator('[data-feed-row="callback"]');
     assert.match(

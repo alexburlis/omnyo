@@ -353,7 +353,7 @@ function SuggestionText({ text }: { text: string }) {
       className={cn(
         "-mx-1.5 rounded-md px-1.5 py-0.5 text-left outline-none",
         expandable &&
-          "cursor-pointer focus-visible:outline-2 focus-visible:outline-ring",
+          "cursor-pointer focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring",
       )}
       onMouseDown={expandable ? preventFocusSteal : undefined}
       onClick={toggle}

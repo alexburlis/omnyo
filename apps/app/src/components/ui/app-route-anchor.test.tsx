@@ -26,6 +26,7 @@ import {
   makeThreadTimelineResponse,
 } from "@/test/fixtures/thread-responses";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   installNativeShellForTest,
   removeNativeShellForTest,
@@ -200,6 +201,33 @@ describe("RouteAnchor transition navigation", () => {
       setThreadOpenReadAuthority(null);
       client.clear();
     }
+  });
+
+  it("commits thread route immediately on compact viewports without an intermediate pending frame", () => {
+    const shell = installNativeShellForTest();
+    samples.length = 0;
+    optimisticSamples.length = 0;
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <MemoryRouter initialEntries={["/threads/thr-old"]}>
+          <RouteNavigationProvider>
+            <NavigationSampler />
+            <RouteAnchor href="/threads/thr-new">open thr-new</RouteAnchor>
+          </RouteNavigationProvider>
+        </MemoryRouter>
+      </CompactViewportOverrideProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "open thr-new" }));
+
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
+    expect(samples).toEqual([
+      { isPending: false, pathname: "/threads/thr-old" },
+      { isPending: false, pathname: "/threads/thr-new" },
+    ]);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
   });
 
   it.each([

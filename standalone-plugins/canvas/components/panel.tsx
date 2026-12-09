@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { ReturnBoard } from "./project-return";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -45,7 +47,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
   const activeComposer = useComposer();
   const scope = activeComposer.scope;
   const composer = scope.kind === "thread" && scope.threadId === threadId ? activeComposer : null;
-  const { state, movedTo, refresh } = useCanvasState(threadId, composer);
+  const { state, movedTo, refresh, error } = useCanvasState(threadId, composer);
   const compact = useIsCompactViewport();
   const fullScreen = useFullScreenBoard();
 
@@ -88,7 +90,7 @@ export function CanvasPanel({ threadId }: PluginThreadPanelProps) {
   if (state === "off" && movedTo !== null)
     return <MovedNotice chat={movedTo} onRefresh={refresh} />;
 
-  return <Notice state={state} composer={composer} onRetry={refresh} />;
+  return <Notice state={state} composer={composer} onRetry={refresh} error={error} />;
 }
 
 type MovedNoticeState =
@@ -128,7 +130,7 @@ function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
   useEffect(() => {
     if (!inProject) return;
     let live = true;
-    void rpc.call("project.link", { threadId: chat }).then(
+    void rpc.call("project.link", { threadId: chat }, { pageLoad: true }).then(
       (value) => {
         if (!live) return;
 
@@ -166,11 +168,8 @@ function MovedNotice({ chat, onRefresh }: { chat: string; onRefresh(): void }) {
       <p className="cnv-muted">
         {inProject ? (section?.title ?? "Project canvas") : <ThreadTitle threadId={chat} />}
       </p>
-      {error ? <p role="alert">{error}</p> : null}
       {error ? (
-        <button type="button" className="cnv-button" onClick={onRefresh}>
-          Retry
-        </button>
+        <LoadError title="Couldn't load the project link" message={error} onRetry={onRefresh} />
       ) : null}
       <button
         type="button"
@@ -195,27 +194,25 @@ function Notice({
   state,
   composer,
   onRetry,
+  error,
 }: {
   state: Exclude<CanvasState, "on">;
   composer: PluginComposerApi | null;
   onRetry(): void;
+  error: string | null;
 }) {
   const pluginId = experimental_usePluginId();
 
-  if (state === "loading")
-    return (
-      <div className="cnv-notice" aria-busy="true">
-        <p className="cnv-muted">Loading board…</p>
-      </div>
-    );
+  if (state === "loading") return <CanvasLoadingSkeleton />;
 
   if (state === "failed")
     return (
-      <div className="cnv-notice" role="alert">
-        <p>Canvas could not load.</p>
-        <button type="button" className="cnv-button" onClick={onRetry}>
-          Retry
-        </button>
+      <div className="p-4">
+        <LoadError
+          title="Canvas could not load."
+          message={error ?? "The board could not load."}
+          onRetry={onRetry}
+        />
       </div>
     );
 
@@ -325,7 +322,7 @@ export function BoardView({
   const refreshProjectLink = useCallback(() => {
     const requestId = ++linkRequestRef.current;
 
-    void rpc.call("project.link", { threadId }).then(
+    void rpc.call("project.link", { threadId }, { pageLoad: true }).then(
       (value) => {
         if (!mountedRef.current || requestId !== linkRequestRef.current) return;
 
@@ -886,11 +883,8 @@ export function BoardView({
     <div ref={view} className="cnv-view">
       {floating ? null : toolbar}
       {error === null ? null : (
-        <div className="cnv-toolbar cnv-state" data-state="failed" role="alert">
-          {error}
-          <button type="button" className="cnv-button" onClick={refresh}>
-            Retry
-          </button>
+        <div className="p-3">
+          <LoadError title="Couldn't load the board" message={error} onRetry={refresh} />
         </div>
       )}
       {editorError || actionError ? (
@@ -984,9 +978,7 @@ export function BoardView({
           {floating ? toolbar : null}
           {board === null ? (
             error === null ? (
-              <div className="cnv-notice" aria-busy="true">
-                <p className="cnv-muted">Loading board…</p>
-              </div>
+              <CanvasLoadingSkeleton />
             ) : null
           ) : compact ? (
             <Outline

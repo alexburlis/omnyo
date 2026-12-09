@@ -107,4 +107,4 @@ function HarnessTile({ id, className }: { id: HarnessId; className?: string }) {
   );
 }
 
-export { HarnessTile, harnessStyle, type HarnessId };
+export { HarnessGlyph, HarnessTile, harnessStyle, type HarnessId };

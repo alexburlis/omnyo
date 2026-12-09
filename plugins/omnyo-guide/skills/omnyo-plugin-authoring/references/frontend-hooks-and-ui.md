@@ -25,14 +25,14 @@ Hooks:
   thread actions; see "An action in every thread menu". The client is stable,
   so it is safe in dependency lists. Test with `renderSlot({ sdk: { threads: { update: async () => ({ … }) }
 } } })` and read `inspection.sdkCalls`.
+- Render each page section as soon as its data is available. Pass `{ pageLoad: true }` to repeatable page RPCs for a five-second deadline. Show the caught error message and a section retry. Use `experimental_useErrorReporter()` for local failures outside RPC and resource reads. The returned error includes the ID of its eligible Sentry event.
 - Use `usePluginResource({ key, load, staleTime })` for page reads. Include all
   account, project, filter and permission inputs in the key. Slots with the same
   key share one pending read and keep the last result during refresh. Call
   `invalidate()` after a successful write or a relevant realtime update. Keep
   mutations in event handlers.
-- Navigation panels, plugin settings sections and fixed tabs use the host's
-  initial loading surface. SDK reads participate automatically. Report initial
-  data fetched outside the SDK with `experimental_useInitialLoadPending`.
+- Navigation panels and fixed tabs mount while styles and section reads load.
+  Use section skeletons for pending data and keep successful sections visible during retries.
 - `useRpc<typeof rpcContract>()` → `{ call(method, input?) }` — exact method,
   input, and result inference from a type-only backend contract import.
   Reach for it when the work needs your server: secrets, host files, or your

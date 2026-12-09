@@ -182,7 +182,9 @@ try {
         text: typeof row.textMs === "number" && row.textMs <= 200,
         image: typeof row.imageMs === "number" && row.imageMs <= 200,
         title: typeof row.titleMs === "number" && row.titleMs <= 200,
-        firstSidebar: typeof row.sidebarFirstVisibleMs === "number" && row.sidebarFirstVisibleMs <= 200,
+        firstSidebar:
+          typeof row.sidebarFirstVisibleMs === "number" &&
+          row.sidebarFirstVisibleMs <= 200,
         sidebar: typeof row.sidebarMs === "number" && row.sidebarMs <= 200,
       },
     })),

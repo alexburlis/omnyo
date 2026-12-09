@@ -229,7 +229,7 @@ export function RouteNavigationProvider({
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (ready) {
+      if (ready || (target?.kind === "thread" && isCompact)) {
         const release = beginForegroundThreadOpen(nextPathname);
         foregroundNavigationReleaseRef.current = release;
         updateOptimisticPathname(null);
@@ -264,6 +264,7 @@ export function RouteNavigationProvider({
       });
     },
     [
+      isCompact,
       navigateImmediately,
       queryClient,
       startNavigationTransition,

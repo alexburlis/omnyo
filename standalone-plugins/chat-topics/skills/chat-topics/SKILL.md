@@ -40,7 +40,10 @@ move it. That order belongs to the owner; agents cannot change it.
 
 The Inbox shows Omnyo's server-owned Inbox. It has cards for the owner's moves (Question,
 Result, Returned, Problem, Runs, Chain), Waiting (titled by kind: On you, Checking, Scheduled, Retrying, On another chat, When something happens; soonest first),
-Running in the footer capsule, and the Shelf collection. The server decides each
+Running in the footer capsule, and the Shelf collection. A pinned header counts Needs you, Running,
+Finished and Waiting and filters the list by state. A card with one open single-choice or text
+question is answered in the list through the native questions API, so ask decisions as native
+questions with clear options. Running rows show the chat's current step and todo progress. The server decides each
 chat's view and card; the plugin only renders them. Its sections (Needs you, Failed, Finished,
 Ready to archive, Running, Waiting, Shelf) show only while they hold chats by default; every
 section folds from its heading and the device remembers each choice, all start open except

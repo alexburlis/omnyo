@@ -5,7 +5,6 @@ import {
   PluginPortalRetentionBoundary,
 } from "./lib/plugin-portal-retention";
 import { usePluginPageSession } from "./lib/plugin-session";
-import { UsageCountNotice } from "./components/settings/UsagePrivacyControls";
 import { ExtendedAnalyticsViewTracker } from "./lib/view-telemetry";
 import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { LazyPluginsOverview } from "./components/plugin/PluginsOverviewSplit";
@@ -132,19 +131,7 @@ import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/Thre
 import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
 import { useTeamMe } from "./lib/team";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-
-function OwnerOnlyUsageCountNotice() {
-  const { data: teamMe, isLoading } = useTeamMe();
-
-  if (
-    (teamMe !== undefined && teamMe.role !== "owner") ||
-    (teamMe === undefined && isLoading)
-  ) {
-    return null;
-  }
-
-  return <UsageCountNotice />;
-}
+import { markStartupChatRendered } from "./lib/startup-settled";
 
 function OwnerOnlyGlobalHosts() {
   const { data: teamMe, isLoading } = useTeamMe();
@@ -479,6 +466,14 @@ export function AppRoutes() {
     void whenRouteContentPainted().then(() => {
       if (!active) return;
 
+      markStartupChatRendered();
+
+      if (isCompactViewport) {
+        void LazyThreadDetailView.preload();
+
+        return;
+      }
+
       cancelIdle = requestBrowserIdle(() => {
         if (!active) return;
         void LazyThreadDetailView.preload();
@@ -495,7 +490,7 @@ export function AppRoutes() {
 
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
     };
-  }, [isThreadView]);
+  }, [isCompactViewport, isThreadView]);
   useEffect(() => {
     if (!isRootComposeView) return;
 
@@ -800,7 +795,6 @@ export function App() {
                     <DesktopWindowReporter />
                     <UiPreferencesSync />
                     <ExtendedAnalyticsViewTracker />
-                    <OwnerOnlyUsageCountNotice />
                     <Routes>
                       <Route
                         path={AUTH_CALLBACK_ROUTE_PATH}

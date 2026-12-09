@@ -94,6 +94,7 @@ import {
   ContextMenuTrigger,
   isContainerContextMenuTarget,
 } from "@omnyo/shared-ui/context-menu";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
@@ -1127,7 +1128,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
               data-queued-message-actions=""
               className={cn(
                 PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                "pointer-events-none absolute top-1/2 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
+                "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
                 toggleGutter ? "right-16" : "right-2.5",
                 mobileActionsExpanded
                   ? "flex pointer-events-auto opacity-100"
@@ -1160,7 +1161,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                       <Icon name="Sent" className="size-4" aria-hidden />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent className="max-md:hidden">
+                  <TooltipContent className="pointer-events-none max-md:hidden">
                     {sendLabel}
                   </TooltipContent>
                 </Tooltip>
@@ -1188,7 +1189,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                       <Icon name="Edit" className="size-4" aria-hidden />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent className="max-md:hidden">
+                  <TooltipContent className="pointer-events-none max-md:hidden">
                     Edit
                   </TooltipContent>
                 </Tooltip>
@@ -1210,7 +1211,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     <Icon name="Trash2" className="size-4" aria-hidden />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent className="max-md:hidden">
+                <TooltipContent className="pointer-events-none max-md:hidden">
                   Delete
                 </TooltipContent>
               </Tooltip>
@@ -1222,7 +1223,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
               variant="ghost"
               className={cn(
                 PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                "pointer-events-none absolute top-1/2 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
+                "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
                 toggleGutter ? "right-16" : "right-2.5",
                 "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
                 "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
@@ -1343,7 +1344,7 @@ function SortableGroupBoundaryHandle({
         tuckedAway && "invisible",
       )}
     >
-      <div className="absolute left-1/2 top-[-0.5px] -translate-x-1/2 -translate-y-1/2">
+      <div className="absolute left-1/2 top-[-0.5px] -translate-x-1/2 -translate-y-1/2 @max-[24rem]/promptbox-shell:left-1/4">
         <div className="pointer-events-none">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -2149,17 +2150,18 @@ function QueuedMessagesSurface({
                   className={cn(
                     "flex min-h-10 w-full items-center gap-2 px-3 text-left text-xs text-muted-foreground hover:bg-state-hover",
                     CONTROL_HOVER_TRANSITION,
+                    INSET_FOCUS_RING_CLASS,
                   )}
                 >
                   <Icon name="ListEnd" className="size-4" aria-hidden />
-                  <span className="flex flex-1 items-center gap-1">
+                  <span className="flex min-w-0 flex-1 items-center gap-1">
                     <QueuedMessagesCountPill
                       arrivals={arrivals}
                       count={queuedMessages.length}
                       prefix=""
                       tone={hiddenFailure ? "failed" : "neutral"}
                     />
-                    <span>queued messages</span>
+                    <span className="truncate">queued messages</span>
                   </span>
                   {hiddenFailure ? (
                     <Icon
@@ -2225,6 +2227,7 @@ function QueuedMessagesSurface({
           className={cn(
             "h-full min-w-0 overflow-x-hidden overscroll-contain",
             isExpanded ? "overflow-y-auto" : "overflow-y-hidden",
+            INSET_FOCUS_RING_CLASS,
           )}
           tabIndex={isExpanded ? 0 : -1}
         >

@@ -649,7 +649,7 @@ function ReadOnlyContextBanner({
           />
         )}
         {showStatusAction ? (
-          <BannerActionSlot>{statusAction}</BannerActionSlot>
+          <BannerActionSlot hideInTiny={false}>{statusAction}</BannerActionSlot>
         ) : null}
       </div>
       {description === null ? null : (

@@ -190,7 +190,7 @@ function DecisionHeader({
     <div
       data-decision-header=""
       className={cn(
-        "flex h-12 shrink-0 items-center gap-3 bg-linear-to-b from-surface-attention/40 to-transparent",
+        "@container flex h-12 shrink-0 items-center gap-3 bg-linear-to-b from-surface-attention/40 to-transparent",
         narrow ? "pl-5 pr-2" : "pl-7 pr-3.5",
       )}
     >
@@ -213,6 +213,7 @@ function DecisionHeader({
         providerName={providerName}
         since={askedAt}
         className="ml-auto min-w-0 shrink"
+        providerClassName="@max-[20rem]:hidden"
       />
       {narrow ? (
         <button
@@ -308,10 +309,12 @@ function AnswerColumn({
   return (
     <div className="flex flex-col">
       {hasOptions ? (
-        <div className="mb-2.5 ml-0.5 flex justify-between text-xs font-medium text-muted-foreground">
-          <span>{question.multiSelect ? "Choose any" : "Choose one"}</span>
+        <div className="mb-2.5 ml-0.5 flex flex-wrap justify-between gap-x-3 text-xs font-medium text-muted-foreground">
+          <span className="whitespace-nowrap">
+            {question.multiSelect ? "Choose any" : "Choose one"}
+          </span>
           {question.allowFreeText ? (
-            <span className="font-normal text-subtle-foreground">
+            <span className="whitespace-nowrap font-normal text-subtle-foreground">
               {question.multiSelect || question.additiveNotes
                 ? "or add a note"
                 : "or type your own answer"}

@@ -1,3 +1,13 @@
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { Button } from "@omnyo/shared-ui/button";
+import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
+import {
+  MobileNeedsYouRow,
+  useMobileNeedsYouPresentation,
+} from "@/components/thread/mobile-needs-you";
+import { nativeQuestionSetKey } from "@/components/thread/user-questions/native-question-answering";
+import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
+import { useMobileArchiveReadinessRow } from "@/components/promptbox/banner/MobileArchiveReadinessRow";
 import { stageTimelineFollowUp } from "@/lib/send-outbox/stage-timeline-follow-up";
 import {
   outboxEntryPlacement,
@@ -347,6 +357,7 @@ export function ThreadDetailPromptArea({
   );
 
   const nativeAttention = useThreadAttention();
+  const isCompactViewport = useIsCompactViewport();
 
   const hasNativeAttention =
     nativeAttention.error !== null ||
@@ -2632,6 +2643,143 @@ export function ThreadDetailPromptArea({
     (inboxReasonData.needsYou.action.kind === "approve" ||
       inboxReasonData.needsYou.action.kind === "manual");
 
+  const mobileNativeQuestions =
+    nativeAttention.data?.questions.filter(
+      (question) => question.threadId === thread.id,
+    ) ?? [];
+
+  const firstMobileInteraction = orderedPendingInteractions[0];
+
+  const mobileNeedsYouKey =
+    !isCompactViewport ||
+    shouldHideComposer ||
+    readOnlyViewerPermission !== null
+      ? null
+      : firstMobileInteraction !== undefined
+        ? `provider:${orderedPendingInteractions.map((interaction) => interaction.id).join(",")}`
+        : mobileNativeQuestions.length > 0
+          ? `native:${nativeQuestionSetKey(mobileNativeQuestions)}`
+          : needsYouKey === null
+            ? null
+            : `${needsYouKey}:${inboxReasonData.needsYou?.text ?? ""}`;
+
+  const mobileNeedsYou = useMobileNeedsYouPresentation(
+    thread.id,
+    mobileNeedsYouKey,
+  );
+
+  const hasMobileNeedsYou = mobileNeedsYouKey !== null;
+  const firstMobilePayload = firstMobileInteraction?.payload;
+
+  const mobileNeedsYouText =
+    firstMobilePayload?.kind === "user_question"
+      ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
+      : firstMobileInteraction !== undefined
+        ? "Review the pending request"
+        : (mobileNativeQuestions[0]?.question.prompt ??
+          inboxReasonData.needsYou?.text ??
+          "Your answer is needed");
+
+  const archiveReadinessRow = useMobileArchiveReadinessRow(
+    thread,
+    isCompactViewport &&
+      !hasMobileNeedsYou &&
+      !shouldHideComposer &&
+      readOnlyViewerPermission === null &&
+      !isHandoffSelection &&
+      !hasPromptDraftInput &&
+      currentPromptDraft.attachments.length === 0,
+  );
+
+  const mobileNeedsYouRow =
+    hasMobileNeedsYou && mobileNeedsYou.presentation !== "chat" ? (
+      <MobileNeedsYouRow
+        text={mobileNeedsYouText}
+        onReply={mobileNeedsYou.reply}
+        onDismiss={mobileNeedsYou.dismiss}
+      />
+    ) : null;
+
+  const canStopMobileInteraction =
+    shouldQueueFollowUpMessage(runtimeDisplayStatus) || isStopRequested;
+
+  const mobileNativeOrProviderReply =
+    hasMobileNeedsYou &&
+    mobileNeedsYou.presentation === "reply" &&
+    (orderedPendingInteractions.length > 0 ||
+      mobileNativeQuestions.length > 0) ? (
+      <MobilePendingInteractionProvider
+        onDismiss={mobileNeedsYou.dismiss}
+        hideTrigger
+      >
+        {orderedPendingInteractions.length > 0 ? (
+          <ThreadPendingInteractionBanners
+            expandFirstOnMobile
+            interactions={orderedPendingInteractions}
+            threadId={thread.id}
+            providerName={providerName}
+            onStop={canStopMobileInteraction ? handleStopThread : undefined}
+            stopPending={isStopRequested}
+          />
+        ) : (
+          <NativeThreadAttention
+            threadId={thread.id}
+            providerName={providerName}
+            onStop={canStopMobileInteraction ? handleStopThread : undefined}
+            stopPending={isStopRequested}
+          />
+        )}
+      </MobilePendingInteractionProvider>
+    ) : null;
+
+  const mobileNeedsYouSheet =
+    hasMobileNeedsYou &&
+    orderedPendingInteractions.length === 0 &&
+    mobileNativeQuestions.length === 0 ? (
+      <ResponsiveDrawerShell
+        open={mobileNeedsYou.presentation === "reply"}
+        srLabel="Needs you"
+        contentClassName="max-h-[85dvh] overflow-y-auto rounded-t-xl p-4"
+        onOpenChange={(open) => {
+          if (!open) mobileNeedsYou.dismiss();
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium">Needs you</h2>
+          <Button variant="ghost" size="sm" onClick={mobileNeedsYou.dismiss}>
+            Close
+          </Button>
+        </div>
+        <div className="space-y-4 pt-3">
+          <ThreadInboxReason
+            key={mobileNeedsYouKey}
+            section="needs-you"
+            expandNeedsYou
+            layout="standalone"
+            threadId={thread.id}
+            parentThreadId={inboxReasonParentId}
+            dismissed={false}
+            onDismiss={mobileNeedsYou.dismiss}
+            onSendExactReply={
+              canActOnNeedsYou ? handleSendExactAskReply : undefined
+            }
+            onEditExactReply={
+              canActOnNeedsYou
+                ? (reply) => {
+                    handleEditExactAskReply(reply);
+                    mobileNeedsYou.dismiss();
+                  }
+                : undefined
+            }
+            onFocusComposer={() => {
+              mobileNeedsYou.dismiss();
+              focusBottomPluginComposer();
+            }}
+          />
+        </div>
+      </ResponsiveDrawerShell>
+    ) : null;
+
   const bottomContent =
     readOnlyViewerPermission !== null ? (
       <ContinueInOwnChatBar
@@ -2649,8 +2797,9 @@ export function ThreadDetailPromptArea({
         machineId={environmentHostId}
         attachments={bottomAttachmentsConfig}
         suppressSuggestion={hasDirectNeedsYouAction}
+        mobileActionRow={mobileNeedsYouRow ?? archiveReadinessRow}
         composerLip={
-          shouldHideComposer ? null : (
+          shouldHideComposer || hasMobileNeedsYou ? null : (
             <ThreadInboxReason
               section="needs-you"
               layout="attached"
@@ -2692,6 +2841,7 @@ export function ThreadDetailPromptArea({
             />
             {hasNativeAttention &&
             !hasRequiredNativeQuestion &&
+            !hasMobileNeedsYou &&
             !shouldHideComposer ? (
               <NativeThreadAttention
                 threadId={thread.id}
@@ -2719,7 +2869,7 @@ export function ThreadDetailPromptArea({
               />
             ) : null}
             {childPendingInteractionBanners}
-            {pinnedPendingInteractionNode}
+            {hasMobileNeedsYou ? null : pinnedPendingInteractionNode}
           </>
         }
         stack={pendingInteractionNode ? pendingInteractionStack : promptStack}
@@ -2749,7 +2899,7 @@ export function ThreadDetailPromptArea({
               ? queuedMessageCount
               : actionableQueuedMessages.length + pendingQueueFollowUps.length
         }
-        pendingInteraction={pendingInteractionNode}
+        pendingInteraction={hasMobileNeedsYou ? null : pendingInteractionNode}
         working={composerWorking}
         activePromptMode={isHandoffSelection ? null : activePromptMode}
         composer={shouldHideComposer ? null : bottomComposerConfig}
@@ -2787,6 +2937,8 @@ export function ThreadDetailPromptArea({
   return (
     <>
       {sentMessageEditorPortal}
+      {mobileNativeOrProviderReply}
+      {mobileNeedsYouSheet}
       {bottomContent}
     </>
   );

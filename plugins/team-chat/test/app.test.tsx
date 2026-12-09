@@ -165,6 +165,59 @@ describe("plugins/team-chat app", () => {
     );
   });
 
+  it.each(["bootstrap", "messages.list"])(
+    "retries a failed %s read from the Team page",
+    async (method) => {
+      const data = makeBootstrap();
+      const bootstrap = vi.fn().mockResolvedValue(data);
+
+      const messages = vi.fn().mockResolvedValue({
+        channel: data.channels[0],
+        messages: [],
+        hasMore: false,
+      });
+
+      const failed = method === "bootstrap" ? bootstrap : messages;
+      let rejectRead!: (error: Error) => void;
+
+      const pending = new Promise<never>((_resolve, reject) => {
+        rejectRead = reject;
+      });
+
+      failed.mockReturnValueOnce(pending);
+      renderSlot(
+        { component: TeamChatPanel },
+        { subPath: `c/${GENERAL_CHANNEL_ID}` },
+        {
+          rpc: {
+            bootstrap,
+            "messages.list": messages,
+            "reads.mark": () => ({}),
+            "pins.list": () => ({ messages: [] }),
+          },
+        },
+      );
+      await waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        rejectRead(new Error("The server did not respond"));
+        await pending.catch(() => {});
+      });
+
+      const retry = await screen.findByRole(
+        "button",
+        { name: "Retry" },
+        { timeout: 10_000 },
+      );
+
+      fireEvent.click(retry);
+      await waitFor(() => expect(failed).toHaveBeenCalledTimes(2), {
+        timeout: 10_000,
+      });
+      await screen.findByText("Welcome to #general");
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    },
+  );
+
   it("renders ChatSidebar with Threads unread pill, public/private channels, and online DM dot", async () => {
     const loaded = await loadPluginApp(() => import("../app.js"));
     const Sidebar = loaded.navPanels[0]!.experimental_sidebar!;

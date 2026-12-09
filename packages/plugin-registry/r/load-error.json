@@ -1,0 +1,20 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "load-error",
+  "type": "registry:ui",
+  "title": "load-error",
+  "description": "Omnyo ui \"load-error\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/button",
+    "@omnyo/icon",
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/load-error.tsx",
+      "content": "import { cn } from \"../../lib/utils\";\nimport { Button } from \"./button\";\nimport { Icon } from \"./icon\";\n\ninterface LoadErrorProps {\n  title: string;\n  message: string;\n  onRetry?: () => void;\n  retryLabel?: string;\n  retryDisabled?: boolean;\n  className?: string;\n}\n\nfunction diagnosticParts(message: string) {\n  const match = / · Error ID ([a-f0-9]{32})$/i.exec(message);\n\n  if (!match) return { reason: message, operation: null, id: null };\n\n  const detail = message.slice(0, match.index);\n  const separator = detail.indexOf(\" — \");\n\n  return {\n    reason: separator < 0 ? detail : detail.slice(separator + 3),\n    operation: separator < 0 ? null : detail.slice(0, separator),\n    id: match[1],\n  };\n}\n\nexport function LoadError({\n  title,\n  message,\n  onRetry,\n  retryLabel = \"Retry\",\n  retryDisabled,\n  className,\n}: LoadErrorProps) {\n  const { reason, operation, id } = diagnosticParts(message);\n\n  return (\n    <div\n      role=\"alert\"\n      className={cn(\n        \"pointer-events-auto grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 rounded-lg border border-border-hairline bg-surface-raised p-3 text-left text-foreground\",\n        className,\n      )}\n    >\n      <Icon\n        name=\"AlertCircle\"\n        aria-hidden\n        className=\"mt-0.5 size-4 text-warning-text\"\n      />\n      <div className=\"min-w-0 space-y-1\">\n        <p className=\"text-sm font-medium leading-5\">{title}</p>\n        <p className=\"text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]\">\n          {reason}\n        </p>\n        {id ? (\n          <div className=\"space-y-0.5 pt-1 text-caption leading-normal text-subtle-foreground\">\n            {operation ? (\n              <p className=\"[overflow-wrap:anywhere]\">{operation}</p>\n            ) : null}\n            <p>\n              Error ID{\" \"}\n              <code className=\"select-all font-mono [overflow-wrap:anywhere]\">\n                {id}\n              </code>\n            </p>\n          </div>\n        ) : null}\n        {onRetry ? (\n          <div className=\"pt-1.5\">\n            <Button\n              type=\"button\"\n              size=\"sm\"\n              variant=\"outline\"\n              disabled={retryDisabled}\n              onClick={onRetry}\n            >\n              <Icon name=\"RotateCcw\" aria-hidden />\n              {retryLabel}\n            </Button>\n          </div>\n        ) : null}\n      </div>\n    </div>\n  );\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/load-error.tsx"
+    }
+  ]
+}

@@ -830,7 +830,7 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-xl border text-left disabled:cursor-default",
+        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-xl border text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         comfortable ? "gap-x-3 py-3 pl-3.5 pr-3" : "gap-x-2.5 py-2 pl-3 pr-2.5",
@@ -850,7 +850,10 @@ function QuestionOptionCard({
         {option.recommended ? <RecommendedPill /> : null}
       </span>
       {shortcut ? (
-        <ShortcutKey label={shortcut.label} className="mt-px" />
+        <ShortcutKey
+          label={shortcut.label}
+          className="mt-px @max-[11rem]:hidden"
+        />
       ) : null}
       {option.description ? (
         <span
@@ -1123,7 +1126,7 @@ export function QuestionFormActions({
   return (
     <div
       data-question-form-actions=""
-      className="@container flex shrink-0 items-center gap-2 @max-[20rem]:[&_button]:px-4"
+      className="@container flex shrink-0 flex-wrap items-center gap-2 @max-[20rem]:[&_button]:px-4 @max-[13rem]:[&_button]:px-2.5"
     >
       <Button
         type="button"
@@ -1134,7 +1137,7 @@ export function QuestionFormActions({
       >
         {cancelLabel}
       </Button>
-      <div className="ml-auto flex min-w-0 items-center gap-2">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         {!controller.isFirst ? (
           <Button
             type="button"
@@ -1157,7 +1160,7 @@ export function QuestionFormActions({
           <span
             data-question-submit-hint=""
             aria-hidden="true"
-            className="shrink-0 text-xs text-subtle-foreground pointer-coarse:hidden"
+            className="shrink-0 text-xs text-subtle-foreground pointer-coarse:hidden @max-[16rem]:hidden"
           >
             {hint}
           </span>

@@ -942,21 +942,46 @@ describe("active chat message preloading", () => {
       },
     },
   ])(
-    "retains three enrolled background chats in $phone and reuses the opened chat",
+    "keeps six chats hot on $phone while synchronizing other eligible chats serially and reusing opened history",
     async ({ install }) => {
       const uninstall = install();
       vi.useFakeTimers();
+      let activeTimelines = 0;
+      let maxConcurrentTimelines = 0;
+
+      vi.mocked(sdk.threads.timeline).mockImplementation(async (args) => {
+        activeTimelines += 1;
+        maxConcurrentTimelines = Math.max(
+          maxConcurrentTimelines,
+          activeTimelines,
+        );
+        await Promise.resolve();
+        activeTimelines -= 1;
+
+        return {
+          ...timeline(),
+          timelinePage: {
+            ...timeline().timelinePage,
+            hasOlderRows: true,
+            olderCursor: { anchorSeq: 1, anchorId: `older-${args.threadId}` },
+          },
+        };
+      });
 
       try {
-        const { wrapper } = harness();
+        const { queryClient, wrapper } = harness();
 
-        renderHook(() => useActiveThreadPreloading(activeThreads.slice(0, 3)), {
-          wrapper,
-        });
+        renderHook(
+          () => useActiveThreadPreloading(activeThreads.slice(0, 10)),
+          {
+            wrapper,
+          },
+        );
 
         await act(async () => vi.advanceTimersByTimeAsync(5_000));
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(3);
-        expect(sdk.threads.get).toHaveBeenCalledTimes(3);
+        expect(maxConcurrentTimelines).toBe(1);
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(10);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(10);
 
         renderHook(() => useThreadTimeline("thread-1"), { wrapper });
         await act(async () => vi.advanceTimersByTimeAsync(1_000));
@@ -964,13 +989,83 @@ describe("active chat message preloading", () => {
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.map(([args]) => args.threadId),
-        ).toEqual(["thread-0", "thread-1", "thread-2"]);
+        ).toEqual(activeThreads.slice(0, 10).map((thread) => thread.id));
+        expect(
+          vi
+            .mocked(sdk.threads.timeline)
+            .mock.calls.every(
+              ([args]) =>
+                args.beforeAnchorSeq === undefined &&
+                args.beforeAnchorId === undefined,
+            ),
+        ).toBe(true);
+
+        for (const thread of activeThreads.slice(0, 6)) {
+          expect(
+            queryClient.getQueryData(threadTimelineQueryKey(thread.id)),
+          ).toBeDefined();
+        }
+
+        for (const [rank, thread] of activeThreads.slice(0, 10).entries()) {
+          const query = queryClient.getQueryCache().find({
+            queryKey: threadTimelineQueryKey(thread.id),
+            exact: true,
+          });
+
+          expect((query?.getObserversCount() ?? 0) > 0).toBe(rank < 6);
+        }
       } finally {
         vi.useRealTimers();
         uninstall();
       }
     },
   );
+
+  it("skips background preloading when navigator.connection.saveData is enabled while still loading the opened chat", async () => {
+    const navigatorWithConnection = navigator as Navigator & {
+      connection?: { saveData?: boolean };
+    };
+
+    const originalConnection = Object.getOwnPropertyDescriptor(
+      navigator,
+      "connection",
+    );
+
+    Object.defineProperty(navigatorWithConnection, "connection", {
+      configurable: true,
+      value: { saveData: true },
+    });
+
+    vi.useFakeTimers();
+
+    try {
+      const { wrapper } = harness();
+
+      renderHook(() => useActiveThreadPreloading(activeThreads.slice(0, 4)), {
+        wrapper,
+      });
+
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(sdk.threads.timeline).not.toHaveBeenCalled();
+      expect(sdk.threads.get).not.toHaveBeenCalled();
+
+      renderHook(() => useThreadTimeline("thread-1"), { wrapper });
+      await act(async () => vi.advanceTimersByTimeAsync(1_000));
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.map(([args]) => args.threadId),
+      ).toEqual(["thread-1"]);
+    } finally {
+      vi.useRealTimers();
+
+      if (originalConnection) {
+        Object.defineProperty(navigator, "connection", originalConnection);
+      } else {
+        Reflect.deleteProperty(navigator, "connection");
+      }
+    }
+  });
 
   it("stops warming removed targets and releases their retention", async () => {
     vi.useFakeTimers();

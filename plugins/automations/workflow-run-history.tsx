@@ -220,7 +220,7 @@ function RunRow({
         )}
         {run.output && (
           <details className="group text-xs">
-            <summary className="inline-flex cursor-default select-none items-center gap-1 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60">
+            <summary className="inline-flex cursor-default select-none items-center gap-1 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60">
               <Icon
                 name="ChevronRight"
                 className={cn(

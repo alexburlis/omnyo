@@ -15,7 +15,7 @@ import {
   MOTION_DURATION_MS,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
-import { PROMPT_STACK_TRACK_CLASS } from "./banner/PromptStackCard";
+import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 
 export function ComposerStatusTray({
   id,
@@ -121,8 +121,8 @@ export function ComposerStatusTray({
       <div
         ref={contentRef}
         className={cn(
-          "grid min-w-0 gap-2",
-          PROMPT_STACK_TRACK_CLASS,
+          "grid",
+          COMPOSER_BANNER_GRID_CLASS,
           shown &&
             "max-h-[min(24rem,calc(var(--omnyo-shell-height,100dvh)*0.45))] overflow-x-hidden overflow-y-auto overscroll-contain",
         )}
@@ -138,16 +138,23 @@ export function ComposerStatusTrayToggle({
   open,
   queuedMessageCount,
   onToggle,
+  summary = "Status",
+  compact = false,
 }: {
   controlsId: string;
   open: boolean;
   queuedMessageCount: number;
   onToggle: () => void;
+  summary?: ReactNode;
+  compact?: boolean;
 }) {
   const action = open ? "Hide chat status" : "Show chat status";
 
   return (
-    <div data-composer-status-tray-handle="" className="flex justify-end">
+    <div
+      data-composer-status-tray-handle=""
+      className={cn("flex min-w-0", !compact && "flex-1")}
+    >
       <button
         type="button"
         data-composer-status-tray-toggle=""
@@ -161,15 +168,15 @@ export function ComposerStatusTrayToggle({
         onMouseDown={(event) => event.preventDefault()}
         onClick={onToggle}
         className={cn(
-          "flex h-6 cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground max-md:pointer-coarse:h-7",
+          "flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+          !compact && "flex-1",
           CONTROL_PRESS_TRANSITION,
           CONTROL_PRESS_FEEDBACK,
         )}
       >
-        {queuedMessageCount === 0 ? (
-          "Chat status"
-        ) : (
-          <span>
+        <span className="min-w-0 flex-1 truncate text-left">{summary}</span>
+        {queuedMessageCount === 0 ? null : (
+          <span className="shrink-0">
             <span
               data-composer-status-tray-queued-count=""
               className="font-medium tabular-nums text-foreground"

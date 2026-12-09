@@ -14,14 +14,51 @@ interface Metric {
   tone: "live" | "speed" | null;
 }
 
-const Sub = () => <span className="fv-stats-sub" />;
+function RunCount() {
+  return (
+    <span className="fv-stats-swap fv-stats-run">
+      <span className="is-a">5</span>
+      <span className="is-b" aria-hidden="true">
+        6
+      </span>
+    </span>
+  );
+}
+
+function Sub() {
+  return (
+    <span className="fv-stats-swap fv-stats-sub">
+      <span className="is-a">2</span>
+      <span className="is-b" aria-hidden="true">
+        3
+      </span>
+    </span>
+  );
+}
+
+function TpsCount() {
+  return (
+    <span className="fv-stats-swap fv-stats-tps">
+      <span className="is-t0">142</span>
+      <span className="is-t1" aria-hidden="true">
+        168
+      </span>
+      <span className="is-t2" aria-hidden="true">
+        187
+      </span>
+      <span className="is-t3" aria-hidden="true">
+        159
+      </span>
+    </span>
+  );
+}
 
 const METRICS: readonly Metric[] = [
   {
     kicker: "Live now",
     title: "Agents running",
     scope: "global",
-    value: <span className="fv-stats-run" />,
+    value: <RunCount />,
     unit: null,
     caption: (
       <>
@@ -50,7 +87,7 @@ const METRICS: readonly Metric[] = [
     kicker: null,
     title: "Output throughput",
     scope: "All agents · 5m average",
-    value: <span className="fv-stats-tps" />,
+    value: <TpsCount />,
     unit: "tok/s",
     caption: "42.6K output tokens · 300/300s observed",
     foot: "Wall-clock throughput",
@@ -195,20 +232,22 @@ export function Visual() {
                     />
                   ))}
                 </svg>
-                <div className="fv-stats-ink">
-                  <svg
-                    className="fv-stats-area"
-                    viewBox="0 0 704 190"
-                    preserveAspectRatio="none"
-                  >
-                    <path d={`${chart.line} L672 176 L48 176 Z`} />
-                  </svg>
-                  <svg viewBox="0 0 704 190" preserveAspectRatio="none">
-                    {chart.peak ? (
-                      <path className="fv-stats-peak" d={chart.peak} />
-                    ) : null}
-                    <path className="fv-stats-line" d={chart.line} />
-                  </svg>
+                <div className="fv-stats-ink-clip">
+                  <div className="fv-stats-ink-inner">
+                    <svg
+                      className="fv-stats-area"
+                      viewBox="0 0 704 190"
+                      preserveAspectRatio="none"
+                    >
+                      <path d={`${chart.line} L672 176 L48 176 Z`} />
+                    </svg>
+                    <svg viewBox="0 0 704 190" preserveAspectRatio="none">
+                      {chart.peak ? (
+                        <path className="fv-stats-peak" d={chart.peak} />
+                      ) : null}
+                      <path className="fv-stats-line" d={chart.line} />
+                    </svg>
+                  </div>
                 </div>
                 <span
                   className="fv-stats-now"

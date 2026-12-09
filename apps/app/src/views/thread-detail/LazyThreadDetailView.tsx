@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import { defineSplit } from "@/lib/define-split";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
@@ -8,8 +8,15 @@ import { useRouteState } from "@/hooks/useRouteState";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
 
+const ThreadDetailVisibilityContext = createContext(true);
+
 function ThreadDetailViewLoading() {
+  const visible = useContext(ThreadDetailVisibilityContext);
   const { isBoundedPane } = usePaneContext();
+
+  if (!visible) {
+    return null;
+  }
 
   return (
     <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
@@ -50,7 +57,11 @@ export const LazyThreadDetailView = Object.assign(
         />
       );
 
-    return <SplitThreadDetailView {...props} />;
+    return (
+      <ThreadDetailVisibilityContext.Provider value={props.visible ?? true}>
+        <SplitThreadDetailView {...props} />
+      </ThreadDetailVisibilityContext.Provider>
+    );
   },
   { preload: SplitThreadDetailView.preload },
 );

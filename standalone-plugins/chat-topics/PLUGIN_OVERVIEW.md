@@ -27,27 +27,28 @@ Use the row menu to open a split.
 
 ## Chat groups
 
-Select chats, then right-click and choose **Group** or press Command+G to put
-them in a named folder. A folder appears once, in the section of its most
-urgent chat, and nests its chats beneath it; pinned and shelved chats stay in
-Pinned and on the Shelf. Click a folder to collapse it, or right-click it to
-rename or ungroup it.
+Select chats and choose **Group** from the row menu or press Command+G.
+The folder appears in its most urgent chat's section. Pinned and shelved
+chats stay in their sections. Click the folder to collapse it. Right-click
+to rename or ungroup it.
 
 ## Inbox
 
-Pick the Inbox in Omnyo's rail to see one card per chat: Question, Result,
-Returned, Problem, Runs and Chain, plus Waiting lists for what is on you and
-what comes back by itself. Click a card to open its chat, or use the keyboard:
+Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
+Chain. Waiting lists show what needs you and what returns on its own. Click
+a header count to filter by needs you, running, finished or waiting. Answer
+on the card. Running rows show the current step and todo progress. Hover a row
+or tap its ring for details and actions. Click a card to open its chat.
 
-| Key          | Action                                                |
-| ------------ | ----------------------------------------------------- |
-| J / K, ↓ / ↑ | Move between cards                                    |
-| Enter        | Do the card's main action                             |
-| E            | Archive (asks first if work is still running)         |
-| Shift+E      | Review and archive every card that is ready to go     |
-| R / W / S    | Reply, wait, or move to the Shelf                     |
-| 1–4          | Pick from the open menu, such as Archive, Reply, Wait |
-| Z            | Undo the last move                                    |
+| Key          | Action                                                 |
+| ------------ | ------------------------------------------------------ |
+| J / K, ↓ / ↑ | Move between cards                                     |
+| Enter        | Do the card's main action                              |
+| E            | Archive (asks first if work is still running)          |
+| Shift+E      | Review and archive every card that is ready to go      |
+| R / W / S    | Reply, wait, or move to the Shelf                      |
+| 1–9          | Pick from the open menu, or answer a question's choice |
+| Z            | Undo the last move                                     |
 
 The Inbox groups cards by chat state. Needs you and Finished show the reason,
 and Waiting counts replies since you last wrote to or moved the chat. Omnyo

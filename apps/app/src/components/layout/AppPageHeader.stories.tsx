@@ -22,19 +22,19 @@ function HeaderExample({ compact = false }: { compact?: boolean }) {
         >
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background">
             <AppPageHeader
+              dense
               center={
                 <>
                   <Icon name="Folder" className="size-4" />
-                  <div className="min-w-0">
-                    <p className="truncate text-[13.5px] font-semibold">
-                      Refine the chat header
-                    </p>
-                    {compact ? null : (
-                      <p className="text-caption text-subtle-foreground">
-                        main · Codex · Mac Pro · Created today
-                      </p>
-                    )}
-                  </div>
+                  <p className="min-w-0 truncate text-[13.5px] font-semibold">
+                    Refine the chat header
+                  </p>
+                  {compact ? null : (
+                    <span className="inline-flex h-6 shrink-0 items-center gap-1 px-1.5 text-xs text-subtle-foreground">
+                      <Icon name="GitBranch" className="size-3.5" />
+                      main
+                    </span>
+                  )}
                 </>
               }
               actions={

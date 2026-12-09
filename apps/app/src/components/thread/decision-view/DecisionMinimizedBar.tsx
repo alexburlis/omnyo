@@ -50,14 +50,14 @@ export function DecisionMinimizedBar({
     <section
       aria-label="Needs your answer"
       data-decision-minibar={threadId}
-      className="@container mb-2 flex min-h-8.5 min-w-0 items-center gap-2 rounded-xl border border-border-hairline bg-surface-raised-solid py-0.5 pl-3 pr-1.5 text-xs leading-5 shadow-card"
+      className="@container mb-2 flex min-h-8.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-border-hairline bg-surface-raised-solid py-0.5 pl-3 pr-1.5 text-xs leading-5 shadow-card"
     >
       <DecisionAttentionDot />
-      <span className="shrink-0 whitespace-nowrap font-medium text-foreground">
+      <span className="min-w-0 truncate font-medium text-foreground">
         Needs your answer
       </span>
       <span
-        className="min-w-0 flex-1 truncate text-muted-foreground @max-[19rem]:invisible"
+        className="min-w-0 flex-1 basis-0 truncate text-muted-foreground @max-[19rem]:hidden"
         title={prompt}
       >
         {prompt}
@@ -65,23 +65,26 @@ export function DecisionMinimizedBar({
       <ThreadWaitingStatus
         providerName={providerName}
         since={askedAt}
-        className="shrink-0 text-subtle-foreground max-sm:hidden"
+        className="shrink-0 text-subtle-foreground @max-[28rem]:hidden"
       />
-      {onStop !== undefined ? (
-        <PendingInteractionStopButton
-          onStop={onStop}
-          stopPending={stopPending}
-        />
-      ) : null}
-      <Button
-        type="button"
-        size="xs"
-        data-decision-minibar-answer=""
-        className="shrink-0"
-        onClick={onAnswer}
-      >
-        Answer
-      </Button>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {onStop !== undefined ? (
+          <PendingInteractionStopButton
+            onStop={onStop}
+            stopPending={stopPending}
+            labelClassName="@max-[20rem]:sr-only"
+          />
+        ) : null}
+        <Button
+          type="button"
+          size="xs"
+          data-decision-minibar-answer=""
+          className="shrink-0"
+          onClick={onAnswer}
+        >
+          Answer
+        </Button>
+      </div>
     </section>
   );
 }

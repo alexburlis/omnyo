@@ -22,7 +22,7 @@
   white-space: nowrap;
 }
 
-.lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .win--wait {
+.lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .win--wait .win-frame {
   background: color-mix(
     in oklab,
     var(--accent) 9%,
@@ -43,7 +43,9 @@
   color: var(--accent-text);
 }
 
-.lab-open-5.lab-combined-kinetic.lab-combined-a-v2 .win--wait::after {
+.lab-open-5.lab-combined-kinetic.lab-combined-a-v2
+  .win--wait
+  .win-frame::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -58,13 +60,15 @@
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2
   .story-pin[data-waiting]
-  .win:not(.win--wait) {
-  --dim: 1;
+  .win:not(.win--wait)
+  .win-frame {
+  opacity: 0.38;
 }
 
 .lab-open-5.lab-combined-kinetic.lab-combined-a-v2
   .story-pin[data-waiting]
-  .win--wait::after {
+  .win--wait
+  .win-frame::after {
   opacity: 1;
 }
 
@@ -587,4 +591,10 @@
   --fg: initial;
   --muted: initial;
   --soft: initial;
+}
+
+@keyframes am-pulse {
+  50% {
+    opacity: 0.4;
+  }
 }

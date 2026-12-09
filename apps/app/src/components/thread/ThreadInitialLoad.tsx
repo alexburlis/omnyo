@@ -68,6 +68,27 @@ const InitialLoadContext = createContext<ReturnType<
   typeof createInitialLoad
 > | null>(null);
 
+const threadLoads = new Map<
+  string,
+  Set<ReturnType<typeof createInitialLoad>>
+>();
+
+export function beginThreadInitialLoad(input: unknown) {
+  if (typeof input !== "object" || input === null) return () => {};
+
+  const threadId = Reflect.get(input, "threadId");
+
+  if (typeof threadId !== "string") return () => {};
+
+  const finishes = [...(threadLoads.get(threadId) ?? [])].map((load) =>
+    load.begin(),
+  );
+
+  return () => {
+    for (const finish of finishes) finish();
+  };
+}
+
 export function useThreadInitialLoad() {
   return useContext(InitialLoadContext);
 }
@@ -152,6 +173,19 @@ export function InitialLoadSurface({
 
     return () => clearTimeout(timer);
   }, [handoff]);
+  useLayoutEffect(() => {
+    if (threadId === undefined) return;
+    const loads = threadLoads.get(threadId) ?? new Set();
+    threadLoads.set(threadId, loads);
+    loads.add(load);
+
+    return () => {
+      loads.delete(load);
+
+      if (loads.size === 0) threadLoads.delete(threadId);
+    };
+  }, [load, threadId]);
+
   useLayoutEffect(() => {
     if (threadId === undefined || revealed) return;
 

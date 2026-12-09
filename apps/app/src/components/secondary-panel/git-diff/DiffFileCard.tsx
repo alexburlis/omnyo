@@ -433,12 +433,15 @@ function DiffFileCardNotice({
   tone = "neutral",
   title,
   description,
+  hideDescriptionWhenNarrow = false,
   action,
 }: {
   icon: IconName;
   tone?: "neutral" | "error";
   title: string;
   description?: string;
+  /** Drops an explanatory description in a narrow panel so the notice stays about one row. */
+  hideDescriptionWhenNarrow?: boolean;
   action?: ReactNode;
 }) {
   return (
@@ -447,10 +450,16 @@ function DiffFileCardNotice({
       icon={icon}
       role={tone === "error" ? "alert" : undefined}
       heading={title}
-      meta={description}
+      meta={
+        description !== undefined && hideDescriptionWhenNarrow ? (
+          <span className="@max-[28rem]:hidden">{description}</span>
+        ) : (
+          description
+        )
+      }
       actions={action}
       variant="bare"
-      className="px-3 py-1.5"
+      className="@container px-3 py-1.5"
     />
   );
 }
@@ -502,6 +511,7 @@ function DiffFileCardLoadDiffNotice({
           ? "Binary changes aren’t loaded until you ask for them."
           : "Large diffs load when you ask, to keep this panel fast."
       }
+      hideDescriptionWhenNarrow
       action={
         <Button type="button" variant="soft" size="xs" onClick={onLoadPatch}>
           Load diff

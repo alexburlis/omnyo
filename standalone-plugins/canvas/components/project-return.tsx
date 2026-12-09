@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { useEffect, useRef, useState } from "react";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import type { CanvasRpcContract } from "../contract";
@@ -109,18 +111,17 @@ export function ReturnBoard({
       <strong>
         Move {section ? `“${section.title}”` : "this board"} back to its original chat?
       </strong>
-      {error ? <p role="alert">{error}</p> : null}
+      {error && state.kind !== "loadFailed" ? <p role="alert">{error}</p> : null}
       {!project ? (
         state.kind === "loadFailed" ? (
-          <button
-            type="button"
-            className="cnv-project-quiet-button"
-            onClick={() => setRawState({ kind: "loading", projectId, attempt: state.attempt + 1 })}
-          >
-            Try again
-          </button>
+          <LoadError
+            title="Couldn't load saved views"
+            message={state.error}
+            onRetry={() => setRawState({ kind: "loading", projectId, attempt: state.attempt + 1 })}
+            retryLabel="Try again"
+          />
         ) : (
-          <p aria-busy>Loading saved views…</p>
+          <CanvasLoadingSkeleton label="saved views" variant="list" />
         )
       ) : (
         <>
