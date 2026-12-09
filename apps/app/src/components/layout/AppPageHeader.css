@@ -22,7 +22,19 @@
   }
 
   html[data-native-platform="ios"]
-    [data-app-page-header][data-scroll-under][data-scrolled]:has(
+    [data-toolbar-scrolled]
+    [data-app-page-header][data-scroll-under] {
+    border-bottom: 0.5px solid var(--border-hairline);
+    background: color-mix(in oklab, var(--canvas) 80%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
+
+  html[data-native-platform="ios"]
+    :is(
+      [data-app-page-header][data-scroll-under][data-scrolled],
+      [data-toolbar-scrolled] [data-app-page-header][data-scroll-under]
+    ):has(
       ~ [data-toolbar-scroll-edge]
         [data-sticky-user-message][data-state="open"],
       ~ *
@@ -33,12 +45,20 @@
   }
 
   @media (prefers-reduced-transparency: reduce) {
-    html[data-native-platform="ios"] [data-app-page-header][data-scroll-under] {
+    html[data-native-platform="ios"]
+      :is(
+        [data-app-page-header][data-scroll-under],
+        [data-toolbar-scrolled] [data-app-page-header][data-scroll-under]
+      ) {
+      -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }
 
     html[data-native-platform="ios"]
-      [data-app-page-header][data-scroll-under][data-scrolled] {
+      :is(
+        [data-app-page-header][data-scroll-under][data-scrolled],
+        [data-toolbar-scrolled] [data-app-page-header][data-scroll-under]
+      ) {
       background: var(--canvas);
     }
   }

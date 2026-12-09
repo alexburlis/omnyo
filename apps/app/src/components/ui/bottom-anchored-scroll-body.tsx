@@ -16,6 +16,7 @@ import {
   MOTION_DURATION_MS,
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
+import { notifyToolbarScrollEdge } from "@/components/layout/useToolbarScrollEdge";
 import { PAGE_SHELL_CONTENT_STYLE } from "./page-shell-content-style.js";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
@@ -295,6 +296,8 @@ export function BottomAnchoredScrollBody({
       syncScrollMetrics(scrollArea);
       expectedScrollTopRef.current =
         Math.abs(applied - previous) >= 0.5 ? applied : null;
+
+      if (applied !== previous) notifyToolbarScrollEdge(scrollArea);
     },
     [syncScrollMetrics],
   );
@@ -834,6 +837,7 @@ export function BottomAnchoredScrollBody({
           anchor: captureReadingAnchor(scrollArea),
         };
         syncScrollMetrics(scrollArea);
+        notifyToolbarScrollEdge(scrollArea);
       }
     },
     [captureReadingAnchor, enterReadingMode, syncScrollMetrics],
@@ -980,7 +984,20 @@ export function BottomAnchoredScrollBody({
   });
 
   useLayoutEffect(() => {
-    if (!viewState) return;
+    if (!viewState) {
+      if (modeRef.current.kind === "following-bottom") {
+        latestRef.current.scrollToBottom();
+      }
+
+      const scrollArea = scrollAreaRef.current;
+
+      if (scrollArea && scrollArea.scrollTop > 0) {
+        notifyToolbarScrollEdge(scrollArea);
+      }
+
+      return;
+    }
+
     const snapshot = viewState.read();
 
     if (snapshot?.kind === "bottom") {
@@ -994,6 +1011,14 @@ export function BottomAnchoredScrollBody({
         },
       };
       latestRef.current.applyPendingRestore();
+    } else if (modeRef.current.kind === "following-bottom") {
+      latestRef.current.scrollToBottom();
+    }
+
+    const scrollArea = scrollAreaRef.current;
+
+    if (scrollArea && scrollArea.scrollTop > 0) {
+      notifyToolbarScrollEdge(scrollArea);
     }
 
     return () => {
