@@ -301,6 +301,10 @@ saved document hands over only when that selected chat reports painted read
 content. It never replaces an already successful live page after an unrelated
 network error. Cached private records remain partitioned by member and runtime.
 
+Private device QA builds can opt into Safari inspection with
+`OMNYO_PRIVATE_IOS_QA_INSPECTABLE=1` during native generation and bundling.
+The flag is honored only by the private variant; it is off by default.
+
 ## Develop
 
 ```bash

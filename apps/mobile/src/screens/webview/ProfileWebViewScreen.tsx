@@ -98,6 +98,11 @@ interface ProfileWebViewScreenProps {
 
 export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   const { tokens, setAppearance } = useTheme();
+
+  const qaInspectable =
+    Constants.expoConfig?.extra?.omnyoMobileVariant === "private" &&
+    Constants.expoConfig.extra.omnyoQaInspectable === true;
+
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
@@ -863,7 +868,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         pullToRefreshEnabled={false}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
-        webviewDebuggingEnabled={__DEV__}
+        webviewDebuggingEnabled={__DEV__ || qaInspectable}
         injectedJavaScriptBeforeContentLoaded={injectionScript}
         onMessage={(event) => {
           canGoBack.current = event.nativeEvent.canGoBack;
@@ -940,6 +945,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
               baseUrl: profile.serverUrl,
             }}
             injectedJavaScriptBeforeContentLoaded={injectionScript}
+            webviewDebuggingEnabled={__DEV__ || qaInspectable}
             javaScriptEnabled
             domStorageEnabled
             sharedCookiesEnabled

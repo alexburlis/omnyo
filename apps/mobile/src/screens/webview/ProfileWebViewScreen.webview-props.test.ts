@@ -6,6 +6,7 @@ const capturedProps = vi.hoisted(() => {
 
   return {
     lastWebViewProps: null as Record<string, unknown> | null,
+    extra: { omnyoMobileVariant: "production", omnyoQaInspectable: false },
   };
 });
 
@@ -16,7 +17,7 @@ vi.mock("@omnyo/client-core/mobile-bridge", () => ({
 }));
 
 vi.mock("expo-constants", () => ({
-  default: { expoConfig: { version: "1.0.0" } },
+  default: { expoConfig: { version: "1.0.0", extra: capturedProps.extra } },
 }));
 
 vi.mock("expo-application", () => ({
@@ -201,4 +202,30 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
       backgroundColor: "#0f1116",
     });
   });
+});
+
+it("enables WebView inspection only for explicitly flagged private QA builds", () => {
+  const inspectable = () => {
+    const view = collectElements(ProfileWebViewScreen({ tab: null })).find(
+      (el) => el.type === "MockWebView",
+    );
+
+    if (!view) throw new Error("Expected the native WebView");
+
+    return (view.props as { webviewDebuggingEnabled?: boolean })
+      .webviewDebuggingEnabled;
+  };
+
+  (globalThis as Record<string, unknown>).__DEV__ = false;
+  capturedProps.extra.omnyoMobileVariant = "production";
+  capturedProps.extra.omnyoQaInspectable = false;
+  expect(inspectable()).toBe(false);
+  capturedProps.extra.omnyoQaInspectable = true;
+  expect(inspectable()).toBe(false);
+  capturedProps.extra.omnyoMobileVariant = "private";
+  expect(inspectable()).toBe(true);
+  capturedProps.extra.omnyoQaInspectable = false;
+  expect(inspectable()).toBe(false);
+  capturedProps.extra.omnyoMobileVariant = "production";
+  (globalThis as Record<string, unknown>).__DEV__ = true;
 });
