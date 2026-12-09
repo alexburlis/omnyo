@@ -30,7 +30,7 @@ test("ViewToggleState invalidates in-flight refresh when CHOOSE_START fires", ()
   const afterStaleRefresh = reduceViewToggle(state, {
     type: "REFRESH_SUCCESS",
     requestId: 1,
-    provider: "thread-list/thread-list",
+    provider: "chat-topics/topics",
   });
 
   assert.equal(afterStaleRefresh, state);
@@ -65,7 +65,7 @@ test("ViewToggleState invalidates in-flight refresh when CHOOSE_START fires", ()
 test("ViewToggleState restores previous provider and marks failed on CHOOSE_ERROR", () => {
   let state: ViewToggleState = {
     tag: "ready",
-    provider: "thread-list/thread-list",
+    provider: "chat-topics/topics",
     failed: false,
     requestId: 1,
   };
@@ -78,7 +78,7 @@ test("ViewToggleState restores previous provider and marks failed on CHOOSE_ERRO
   state = reduceViewToggle(state, { type: "CHOOSE_ERROR", requestId: 2 });
   assert.deepEqual(state, {
     tag: "ready",
-    provider: "thread-list/thread-list",
+    provider: "chat-topics/topics",
     failed: true,
     requestId: 2,
   });

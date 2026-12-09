@@ -142,7 +142,7 @@ describe("forkPluginPackageJson", () => {
 
   it("installs the SDK from the given source and drops workspace build tooling with its scripts", () => {
     const manifest = {
-      name: "omnyo-plugin-thread-list",
+      name: "omnyo-plugin-tasks",
       scripts: {
         test: "vitest run",
         "prepare:bundled": "omnyo-plugin-build prepare-bundled",
@@ -162,7 +162,7 @@ describe("forkPluginPackageJson", () => {
     });
 
     expect(forked.manifest).toEqual({
-      name: "omnyo-plugin-thread-list",
+      name: "omnyo-plugin-tasks",
       scripts: { test: "vitest run" },
       dependencies: { jotai: "^2.19.0" },
       devDependencies: {
@@ -221,14 +221,7 @@ describe("forkPluginPackageJson", () => {
 });
 
 describe("omnyo/forkable-plugin-imports", () => {
-  const pluginFile = join(
-    ROOT,
-    "plugins",
-    "thread-list",
-    "app",
-    "list",
-    "x.ts",
-  );
+  const pluginFile = join(ROOT, "plugins", "tasks", "app", "list", "x.ts");
 
   it("rejects Omnyo workspace packages in every module position", () => {
     const reports = lint(pluginFile, (visitors) => {

@@ -113,8 +113,16 @@ function stubPluginRpcFetch(): void {
       const method = url.split("/rpc/")[1] ?? "";
       let result: unknown = null;
 
-      if (method === "listPreferences") {
-        result = { preferences: {} };
+      if (method === "tags.list") {
+        result = { tags: [] };
+      } else if (method === "inbox.preferences.get") {
+        result = { sections: null, statusOrder: null };
+      } else if (method === "inbox.sections.set") {
+        result = { sections: JSON.parse(String(init?.body ?? "{}")) };
+      } else if (method === "inbox.statusOrder.set") {
+        result = JSON.parse(String(init?.body ?? "{}"));
+      } else if (method === "diagnostics.record") {
+        result = { stored: true };
       } else if (method === "threadNotifications.list") {
         const { threadIds } = z
           .object({ threadIds: z.array(z.string()) })
@@ -149,13 +157,16 @@ const CONFIGURED_NOTIFICATION_LEVELS = new Map(
   ]),
 );
 
-async function loadPluginAppThreadActions(pluginId: string) {
+async function loadPluginAppThreadActions(
+  pluginId: string,
+  repoDir: "plugins" | "standalone-plugins" = "plugins",
+) {
   installPluginRuntime();
 
   const module: { default?: unknown } = await import(
     /* @vite-ignore */ resolve(
       __dirname,
-      `../../../../../plugins/${pluginId}/app.tsx`,
+      `../../../../../${repoDir}/${pluginId}/app.tsx`,
     )
   );
 
@@ -181,16 +192,20 @@ async function loadPluginThreadListReplacement({
     await loadPluginAppThreadActions("push-notifications");
   }
 
-  const collected = await loadPluginAppThreadActions("thread-list");
+  const collected = await loadPluginAppThreadActions(
+    "chat-topics",
+    "standalone-plugins",
+  );
+
   const registration = collected.threadLists[0];
 
   if (registration === undefined) {
-    throw new Error("thread-list plugin registered no thread list");
+    throw new Error("chat-topics plugin registered no thread list");
   }
 
   return {
     kind: "plugin",
-    registration: { ...registration, pluginId: "thread-list", generation: 1 },
+    registration: { ...registration, pluginId: "chat-topics", generation: 1 },
   };
 }
 

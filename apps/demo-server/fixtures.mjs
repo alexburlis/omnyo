@@ -21,7 +21,7 @@ export const READ_ONLY_ERROR = {
 const CWD = "/home/demo/demo-app";
 
 const PLUGIN_DIR = new URL(
-  "./public/demo-plugins/thread-list/",
+  "./public/demo-plugins/chat-topics/",
   import.meta.url,
 );
 
@@ -270,9 +270,9 @@ const BOOT_IDENTITY = createHash("sha256")
   .update(`omnyo-boot-identity-v1\u0000${DATA_DIR}\u0000`)
   .digest("hex");
 
-const PLUGINS = { plugins: [threadListPlugin()] };
+const PLUGINS = { plugins: [chatTopicsPlugin()] };
 
-function threadListPlugin() {
+function chatTopicsPlugin() {
   const meta = JSON.parse(
     readFileSync(new URL("app.meta.json", PLUGIN_DIR), "utf8"),
   );
@@ -288,9 +288,9 @@ function threadListPlugin() {
     .slice(0, 16);
 
   return {
-    id: "thread-list",
-    source: "builtin:thread-list",
-    rootDir: "/demo/plugins/thread-list",
+    id: "chat-topics",
+    source: "builtin:chat-topics",
+    rootDir: "/demo/plugins/chat-topics",
     version: meta.pluginVersion,
     provenance: "builtin",
     isOrphanedBuiltin: false,
@@ -301,12 +301,12 @@ function threadListPlugin() {
     sourceDisplay: "Built-in demo frontend",
     updateState: {},
     enabled: true,
-    description: "Omnyo's sidebar thread list.",
-    name: "Thread list",
+    description: "Group chats into status sections and Inbox.",
+    name: "Chat Topics",
     shortName: null,
     screenshots: [],
     collections: [],
-    icon: "ListView",
+    icon: "Folder",
     iconUrl: null,
     status: "running",
     statusDetail: null,
@@ -319,13 +319,14 @@ function threadListPlugin() {
     app: {
       hasApp: true,
       bundle: {
-        jsUrl: `/demo-plugins/thread-list/app.js?h=${hash}`,
-        cssUrl: `/demo-plugins/thread-list/app.css?h=${hash}`,
+        jsUrl: `/demo-plugins/chat-topics/app.js?h=${hash}`,
+        cssUrl: `/demo-plugins/chat-topics/app.css?h=${hash}`,
         jsBytes: js.byteLength,
         hash,
         sdkMajor: meta.sdkMajor,
         sdkVersion: meta.sdkVersion,
         compatible: true,
+        startupHints: ["sidebar-items", "thread-list"],
       },
     },
     logoUrl: null,
@@ -801,11 +802,36 @@ export function api({ method, path, query, serverUrl }) {
     }
   }
 
-  if (
-    method === "POST" &&
-    path === "/api/v1/plugins/thread-list/rpc/listPreferences"
-  ) {
-    return ok({ ok: true, result: { preferences: {} } });
+  if (method === "POST") {
+    switch (path) {
+      case "/api/v1/plugins/chat-topics/rpc/tags.list":
+        return ok({ ok: true, result: { tags: [] } });
+      case "/api/v1/plugins/chat-topics/rpc/inbox.preferences.get":
+        return ok({ ok: true, result: { sections: null, statusOrder: null } });
+      case "/api/v1/plugins/chat-topics/rpc/inbox.sections.set":
+        return ok({
+          ok: true,
+          result: {
+            sections: {
+              order: [
+                "need",
+                "failed",
+                "finished",
+                "ready",
+                "run",
+                "waiting",
+                "shelf",
+              ],
+              hidden: [],
+              showEmpty: false,
+            },
+          },
+        });
+      case "/api/v1/plugins/chat-topics/rpc/inbox.statusOrder.set":
+        return ok({ ok: true, result: { statusOrder: [] } });
+      case "/api/v1/plugins/chat-topics/rpc/diagnostics.record":
+        return ok({ ok: true, result: { stored: true } });
+    }
   }
 
   if (read && PROMPT_HISTORY_PATH.test(path)) return ok([]);

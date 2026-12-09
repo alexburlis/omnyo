@@ -32,12 +32,12 @@ HOST=127.0.0.1 PORT=42177 node server.mjs --review-capabilities /absolute/privat
 
 `node test.mjs` runs the existing public read-only checks plus reviewer HTTP, websocket, isolation, expiry, input-limit and submission-retry checks. Native build 99 and the exact deployed web assets need a separate end-to-end check before review access is published.
 
-This folder has no `package.json`, so it stays outside the pnpm workspace and Turbo graph. The image builds the web app and the Thread list plugin from the commit it releases.
+This folder has no `package.json`, so it stays outside the pnpm workspace and Turbo graph. The image builds the web app and the Chat Topics plugin from the commit it releases.
 
 ## Run it locally
 
 1. Run `pnpm exec turbo run @omnyo/app#build @omnyo/plugin-build#generate @omnyo/plugin-sdk#build` from the repository root, followed by `pnpm exec tsx apps/demo-server/build-thread-list.mjs` to build the browser plugin.
-2. Copy the three `.mjs` files to a scratch folder. Copy `apps/app/dist` to `public/` there, and `app.js`, `app.css` and `app.meta.json` from `plugins/thread-list/dist` to `public/demo-plugins/thread-list/`.
+2. Copy the three `.mjs` files to a scratch folder. Copy `apps/app/dist` to `public/` there, and `app.js`, `app.css` and `app.meta.json` from `standalone-plugins/chat-topics/dist` to `public/demo-plugins/chat-topics/`.
 3. Run `node test.mjs`, or `PORT=8080 HOST=127.0.0.1 node server.mjs`.
 
 ## Release

@@ -48,7 +48,7 @@ import "./app.css";
 
 const PROVIDER_KEY = "sidebar.threadListProvider";
 
-const PROJECT_PROVIDER = "thread-list/thread-list";
+const PROJECT_PROVIDER = "chat-topics/topics";
 
 const archiveResult = z.object({
   archived: z.number().int().nonnegative(),

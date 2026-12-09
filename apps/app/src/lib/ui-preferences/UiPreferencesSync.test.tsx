@@ -197,18 +197,31 @@ describe("useEffectiveUiPreference", () => {
     );
 
     expect(observedOnFirstRender[0]).toEqual({
-      value: "thread-list/thread-list",
+      value: "chat-topics/topics",
       ready: true,
       loadState: "loaded",
     });
-    expect(result.current.value).toBe("thread-list/thread-list");
+    expect(result.current.value).toBe("chat-topics/topics");
     expect(
       readEffectiveUiPreferenceValue(
         "sidebar.threadListProvider",
         queryClient,
         store,
       ),
-    ).toBe("thread-list/thread-list");
+    ).toBe("chat-topics/topics");
+
+    response.preferences["sidebar.threadListProvider"] = {
+      revision: 3,
+      value: "thread-list/thread-list",
+    };
+    setCachedUiPreferences(queryClient, response);
+    expect(
+      readEffectiveUiPreferenceValue(
+        "sidebar.threadListProvider",
+        queryClient,
+        store,
+      ),
+    ).toBe("chat-topics/topics");
   });
 
   it("reports not ready while cold preferences are loading, then reflects optimistic writes over cached data", async () => {

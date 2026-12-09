@@ -337,7 +337,7 @@ while the plugin is enabled. If multiple plugins register one, the first in
 deterministic slot order is active by default; removing it reveals the next.
 The user can pin a specific provider under **Settings → Appearance →
 Sidebar**. The choice is per client. Omnyo ships its own list as the bundled
-`thread-list` plugin; there is no separate built-in list.
+`chat-topics` plugin (`chat-topics/topics`); there is no separate built-in list.
 
 Your component gets the scrolling list and nothing else. The New chat button,
 the navigation rail, and the footer stay host-rendered —

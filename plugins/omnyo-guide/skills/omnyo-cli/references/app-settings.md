@@ -27,10 +27,10 @@ every window and client sees the same value.
 ## Sidebar preferences
 
 The sidebar thread list defaults to `__automatic__`: the first installed thread list
-plugin other than the bundled Thread list plugin (`thread-list/thread-list`), or the
-bundled plugin when there is none. Installing a thread list plugin therefore switches
-to it. Legacy `__builtin__` selections resolve to the bundled plugin; other plugin
-selections are preserved.
+plugin other than the bundled Chat Topics plugin (`chat-topics/topics`), or the
+bundled plugin when there is none. Installing another thread list plugin therefore switches
+to it. Legacy `__builtin__` and `thread-list/thread-list` selections resolve to
+`chat-topics/topics`; other plugin selections are preserved.
 Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, or
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
@@ -41,34 +41,18 @@ hide the navigation rail's destinations (see Navigation rail below).
 - The server keeps a keyed, revisioned registry of sidebar preferences
   (`sidebar.hiddenGroups`, which hides projects in the project rail,
   `sidebar.pluginPanelOrder`, `sidebar.visiblePluginPanels`,
-  `sidebar.threadListProvider`). The thread list's own layout (organization
-  mode, sort, section orders, hidden and collapsed groups) belongs to the Thread
-  list plugin: use `omnyo thread-list prefs`. The older `sidebar.*` layout keys
-  are copied into the plugin once on its first start and no longer read.
+  `sidebar.threadListProvider`). The sidebar thread list itself is owned by
+  the bundled Chat Topics plugin (`chat-topics/topics`), which stores its
+  section order, hidden sections, and topic tags through its own RPCs.
 - The same registry stores `infoPanel.collapsedSections`, the thread Info panel
   sections collapsed from their headings (`commits`, `uncommittedChanges`,
   `childThreads`, `forks`, `threadStorage`). Read or change it with
   `omnyo settings ui get` and `omnyo settings ui set`.
-- The built-in sidebar's Filter selects Active and Archived, defaulting to Active,
-  including threads with saved messages. This selection is browser-local, not
-  a server-backed preference or SDK/CLI setting. Selected archived rows
-  retain their hierarchy placement and offer a restore action. Archived pages load only while selected;
-  plugin sidebar replacements keep ownership of their rendering.
 - The palette's Filter selects Active and Archived independently of the
   sidebar, defaulting to Active. This selection is browser-local, not configurable
   through SDK/CLI. Active includes threads with saved messages; Search threads
   retains existing title and conversation matching. Archived recents load only while selected and are
   bounded at the server.
-- The Thread list plugin's `organizationMode` defaults to Custom (`chronological`) on new installs.
-  Migrated installs with existing projects, threads, or UI preferences fall back to
-  By project (`project`). Saved server choices win over legacy browser choices,
-  which win over the installation fallback. Reset saves that fallback explicitly.
-- The plugin's `environmentGrouping` preference decides whether sibling threads sharing
-  one worktree environment collapse into a single worktree row inside their
-  section: `true` groups them and `false` keeps every thread on its own row, in
-  every organization mode. The default `auto` groups them in By project and By
-  machine and leaves them flat in Custom. Set it through Organize → Groups →
-  By environment, settings, or `omnyo thread-list prefs set environmentGrouping <value>`.
 - `omnyo settings ui list [--json]` prints every key with its value, revision,
   and description; `omnyo settings ui get <key> [--json]` prints one.
 - `omnyo settings ui set <key> <value> [--json]` takes a plain string for enum
@@ -79,12 +63,9 @@ hide the navigation rail's destinations (see Navigation rail below).
 
 ### Thread-list visibility
 
-- The bundled Thread list plugin owns its layout preferences, including hidden
-  groups. Use `omnyo thread-list prefs list [--json]` to inspect them and
-  `omnyo thread-list prefs get/set/reset <key>` to change them.
-- Its installed `thread-list` skill documents accepted keys and values. Keep
-  plugin-specific settings out of `omnyo settings ui`; those legacy values are
-  read only during one-time migration.
+- Chat Topics (`chat-topics/topics`) owns its Inbox sections and project topic
+  organization directly inside the sidebar UI. Keep plugin-specific settings out
+  of `omnyo settings ui`.
 
 ## Model picker favorites and hidden models
 

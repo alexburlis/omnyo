@@ -127,7 +127,6 @@
     "omnyo-plugin-environment-modal-sandbox": "workspace:*",
     "omnyo-plugin-provider-pi": "workspace:*",
     "omnyo-plugin-secrets": "workspace:*",
-    "omnyo-plugin-thread-list": "workspace:*",
     "cacache": "^20.0.4",
     "lightningcss": "^1.32.0",
     "mdast-util-to-hast": "^13.2.1",

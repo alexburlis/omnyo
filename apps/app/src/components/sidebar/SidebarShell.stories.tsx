@@ -9,7 +9,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "jotai";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
-import { z } from "zod";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
 import { AppShellFrame } from "@/components/layout/AppShellFrame";
@@ -67,7 +66,9 @@ installTestPluginRuntime();
 
 const [threadListApp, accountUsageApp] = await Promise.all([
   loadPluginAppDefinition(
-    import.meta.glob<unknown>("../../../../../plugins/thread-list/app.tsx"),
+    import.meta.glob<unknown>(
+      "../../../../../standalone-plugins/chat-topics/app.tsx",
+    ),
   ),
   loadPluginAppDefinition(
     import.meta.glob<unknown>("../../../../../plugins/account-usage/app.tsx"),
@@ -79,11 +80,6 @@ export default { title: "sidebar/Shell" };
 const PROJECT_ICON_CACHE_KEY_PREFIX = "omnyo.sidebar.project-icon:v2:";
 
 const SETTINGS_ROUTE_PATH = getSettingsRoutePath();
-
-const threadListPreferenceSchema = z.object({
-  key: z.string(),
-  value: z.unknown(),
-});
 
 function StoryPluginPage() {
   return (
@@ -122,7 +118,7 @@ function shellPluginRegistrations(): ReadonlyMap<
 
   return new Map([
     [
-      "thread-list",
+      "chat-topics",
       makePluginRegistrationSet({ threadLists: threadList.threadLists }),
     ],
     [
@@ -151,19 +147,13 @@ function registerShellPlugins(): () => void {
 }
 
 function installShellPluginRpc(): () => void {
-  const threadListPreferences = new Map<string, unknown>();
-
   return installStoryPluginRpc({
-    "thread-list": {
-      listPreferences: () => ({
-        preferences: Object.fromEntries(threadListPreferences),
-      }),
-      setPreference: (input) => {
-        const { key, value } = threadListPreferenceSchema.parse(input);
-        threadListPreferences.set(key, value);
-
-        return { key, value };
-      },
+    "chat-topics": {
+      "tags.list": () => ({ tags: [] }),
+      "inbox.preferences.get": () => ({ sections: null, statusOrder: null }),
+      "inbox.sections.set": (input) => ({ sections: input }),
+      "inbox.statusOrder.set": (input) => input,
+      "diagnostics.record": () => ({ stored: true }),
     },
     "omnyo--account-usage": {
       snapshot: () => shellStoryUsageSnapshot(Date.now()),

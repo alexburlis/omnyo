@@ -1271,7 +1271,6 @@ async function reconcileOneCandidate(
 
   const isPriority =
     pluginId === deps.routePluginId() ||
-    pluginId === "chat-topics" ||
     pluginId === BUNDLED_THREAD_LIST_PLUGIN_ID ||
     (deps.threadBootstrapPluginIds?.() ?? []).includes(pluginId) ||
     candidate.bundle.startupHints?.includes("sidebar-items") === true;

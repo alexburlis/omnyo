@@ -35,8 +35,8 @@ export interface NativeShellChatSummary {
 }
 
 /**
- * Counts chats the way the thread-list plugin's Needs You and Running
- * segments do, so the Chats header never disagrees with the list below it:
+ * Counts chats the way the Chat Topics sidebar's Needs You and Running
+ * sections do, so the Chats header never disagrees with the list below it:
  * every listed chat (visible, neither shelved nor archived, sub-chats
  * included) counts once, under its primary work label. A chat that needs you
  * and also has background work counts as needing you only. The sidebar rail's

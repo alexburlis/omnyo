@@ -2311,30 +2311,6 @@
         ".vitest-report/**"
       ]
     },
-    "omnyo-plugin-thread-list#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ]
-    },
-    "omnyo-plugin-thread-list#test": {
-      "dependsOn": [
-        "//#ensure-native-modules",
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
-      ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
-    },
     "omnyo-plugin-tidy#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

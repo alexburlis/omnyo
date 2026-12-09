@@ -15,6 +15,15 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { toast } from "sonner";
+import {
+  moveSiblingItem,
+  parseProjectItemDragPayload,
+  PROJECT_SIDEBAR_ITEM_DRAG_TYPE,
+  readProjectItemCollapsed,
+  reorderSiblingBeforeTarget,
+  writeProjectItemCollapsed,
+} from "../lib/project-item-actions.ts";
 import { useInlineTextEdit } from "./title-edit.tsx";
 import { RowAge } from "./row-rail.tsx";
 
@@ -162,24 +171,41 @@ function partitionCoworkerChildren(item: ExperimentalProjectSidebarItem) {
   return { activeChildren, finishedChildren: mergedFinished };
 }
 
+function runSidebarMutation(action: () => void | Promise<void>) {
+  void Promise.resolve()
+    .then(action)
+    .catch(() => {
+      toast.error("Could not move sidebar item.");
+    });
+}
+
 function ItemRow({
   item,
+  owner,
   depth,
   parentIsCoworker = false,
   groupKey,
   projectName: _projectName,
+  siblings,
+  onReorder,
   activeThreadId,
   onNavigate,
 }: {
   item: ExperimentalProjectSidebarItem;
+  owner: string;
   depth: number;
   parentIsCoworker?: boolean;
   groupKey?: string;
   projectName?: string;
+  siblings: readonly ExperimentalProjectSidebarItem[];
+  onReorder?: (ids: readonly string[]) => void | Promise<void>;
   activeThreadId: string | null;
   onNavigate(): void;
 }) {
-  const [collapsed, setCollapsed] = useState(() => item.experimental_defaultCollapsed === true);
+  const [collapsed, setCollapsed] = useState(() =>
+    readProjectItemCollapsed(owner, item.id, item.experimental_defaultCollapsed === true),
+  );
+
   const [showFinished, setShowFinished] = useState(false);
   const coworker = isCoworkerItem(item, groupKey, depth);
   const partitioned = coworker ? partitionCoworkerChildren(item) : null;
@@ -196,6 +222,13 @@ function ItemRow({
     if (revealsSelected) setCollapsed(false);
   }, [revealsSelected]);
 
+  const setCollapsedPersisted = (next: boolean) => {
+    writeProjectItemCollapsed(owner, item.id, next);
+    setCollapsed(next);
+  };
+
+  const canReorder = !coworker && onReorder !== undefined;
+  const siblingIds = siblings.map((sibling) => sibling.id);
   const expanded = coworker ? true : !collapsed;
   const unread = item.unread === true && (!expanded || !children.some(showsUnread));
   const menuItems = item.menuItems ?? [];
@@ -225,7 +258,7 @@ function ItemRow({
         className="ct-kids"
         aria-label={`${collapsed ? "Expand" : "Collapse"} ${item.label}`}
         aria-expanded={!collapsed}
-        onClick={() => setCollapsed(!collapsed)}
+        onClick={() => setCollapsedPersisted(!collapsed)}
       >
         <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden className="size-3" />
       </button>
@@ -271,6 +304,49 @@ function ItemRow({
       data-row-state={rowState}
       data-depth={depth}
       style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}
+      draggable={!coworker && (canReorder || item.threadId !== undefined)}
+      onDragStart={(event) => {
+        if (coworker) return;
+        event.stopPropagation();
+        event.dataTransfer.setData(
+          PROJECT_SIDEBAR_ITEM_DRAG_TYPE,
+          JSON.stringify({ owner, id: item.id }),
+        );
+      }}
+      onDragOver={(event) => {
+        if (
+          !coworker &&
+          (item.onDrop || canReorder) &&
+          event.dataTransfer.types.includes(PROJECT_SIDEBAR_ITEM_DRAG_TYPE)
+        ) {
+          event.preventDefault();
+        }
+      }}
+      onDrop={(event) => {
+        if (coworker || !event.dataTransfer.types.includes(PROJECT_SIDEBAR_ITEM_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.stopPropagation();
+
+        const draggedId = parseProjectItemDragPayload(
+          event.dataTransfer.getData(PROJECT_SIDEBAR_ITEM_DRAG_TYPE),
+          owner,
+          item.id,
+        );
+
+        if (draggedId === null) return;
+
+        const nextOrder =
+          onReorder !== undefined
+            ? reorderSiblingBeforeTarget(siblingIds, draggedId, item.id)
+            : null;
+
+        if (nextOrder !== null && onReorder) {
+          runSidebarMutation(() => onReorder(nextOrder));
+        } else if (item.onDrop) {
+          const onDrop = item.onDrop;
+          runSidebarMutation(() => onDrop(draggedId));
+        }
+      }}
     >
       {toggle}
       {nameEdit.editor ?? (
@@ -293,13 +369,21 @@ function ItemRow({
               !event.altKey
             ) {
               event.preventDefault();
-              setCollapsed(!collapsed);
+              setCollapsedPersisted(!collapsed);
 
               return;
             }
 
             onNavigate();
           }}
+          onDoubleClick={
+            item.onRename
+              ? (event) => {
+                  event.preventDefault();
+                  nameEdit.start();
+                }
+              : undefined
+          }
         >
           {coworker ? (
             <span className="ct-coworker-avatar" aria-hidden>
@@ -369,7 +453,7 @@ function ItemRow({
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={`${item.label} actions`} size="compact">
           {!coworker && children.length > 0 ? (
-            <ContextMenuItem onSelect={() => setCollapsed(!collapsed)}>
+            <ContextMenuItem onSelect={() => setCollapsedPersisted(!collapsed)}>
               <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} aria-hidden />
               {collapsed ? "Expand" : "Collapse"}
             </ContextMenuItem>
@@ -393,6 +477,26 @@ function ItemRow({
               Rename
             </ContextMenuItem>
           ) : null}
+          {canReorder
+            ? ([-1, 1] as const).map((direction) => {
+                const reordered = moveSiblingItem(siblingIds, item.id, direction);
+
+                return (
+                  <ContextMenuItem
+                    key={direction}
+                    disabled={reordered === null}
+                    onSelect={() => {
+                      if (reordered !== null && onReorder) {
+                        runSidebarMutation(() => onReorder(reordered));
+                      }
+                    }}
+                  >
+                    <Icon name={direction < 0 ? "ArrowUp" : "ArrowDown"} aria-hidden />
+                    {direction < 0 ? "Move up" : "Move down"}
+                  </ContextMenuItem>
+                );
+              })
+            : null}
           {menuItems.length > 0 ? <ContextMenuSeparator /> : null}
           {menuItems.map((entry) => (
             <ContextMenuItem
@@ -412,9 +516,12 @@ function ItemRow({
             <ItemRow
               key={child.id}
               item={child}
+              owner={owner}
               depth={depth + 1}
               parentIsCoworker={coworker}
               groupKey={groupKey}
+              siblings={children}
+              onReorder={item.onReorder}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}
             />
@@ -437,9 +544,12 @@ function ItemRow({
                     <ItemRow
                       key={child.id}
                       item={child}
+                      owner={owner}
                       depth={depth + 1}
                       parentIsCoworker={coworker}
                       groupKey={groupKey}
+                      siblings={finishedChildren}
+                      onReorder={item.onReorder}
                       activeThreadId={activeThreadId}
                       onNavigate={onNavigate}
                     />
@@ -538,9 +648,11 @@ export function ProjectItems({
             <ItemRow
               key={item.id}
               item={item}
+              owner={group.key ?? group.projectId}
               depth={0}
               groupKey={group.key}
               projectName={projectNames?.get(group.projectId)}
+              siblings={group.items}
               activeThreadId={activeThreadId}
               onNavigate={onNavigate}
             />

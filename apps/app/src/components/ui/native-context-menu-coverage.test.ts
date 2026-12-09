@@ -68,12 +68,6 @@ const provedRoots = {
   "plugins/tasks/views/list/property-menus.tsx": 1,
   "plugins/tasks/views/work/list.tsx": 1,
   "plugins/tasks/views/work/slip.tsx": 1,
-  "plugins/thread-list/app/list/ChatGroupRow.tsx": 1,
-  "plugins/thread-list/app/list/ProjectActionsMenu.tsx": 1,
-  "plugins/thread-list/app/list/ProjectRow.tsx": 1,
-  "plugins/thread-list/app/list/ProjectSidebarItems.tsx": 1,
-  "plugins/thread-list/app/list/SidebarSectionRow.tsx": 1,
-  "plugins/thread-list/app/list/SidebarVisibilityControls.tsx": 1,
 };
 
 function collectsNativeMenu(attributes: ts.JsxAttributes): boolean {

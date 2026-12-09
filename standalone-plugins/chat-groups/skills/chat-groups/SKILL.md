@@ -27,7 +27,7 @@ To select a view from the CLI:
 
 ```sh
 omnyo settings ui set sidebar.threadListProvider chat-groups/groups
-omnyo settings ui set sidebar.threadListProvider thread-list/thread-list
+omnyo settings ui set sidebar.threadListProvider chat-topics/topics
 ```
 
-The plugin preserves the Thread list plugin's grouping and layout preferences. Installation preserves the selected sidebar provider. Before disabling or removing Chat Groups, select `thread-list/thread-list`; leaving `chat-groups/groups` selected after removal leaves the sidebar empty.
+The plugin preserves Chat Topics' layout preferences. Installation preserves the selected sidebar provider. Before disabling or removing Chat Groups, select `chat-topics/topics`; leaving `chat-groups/groups` selected after removal leaves the sidebar empty.

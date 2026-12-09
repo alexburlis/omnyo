@@ -272,17 +272,17 @@ describe("reconcilePluginFrontends load scheduling", () => {
     expect(state.records.get("settings-only")?.status).toBe("loaded");
   });
 
-  it("prioritizes automatic thread-list winner, prefix blockers, and sidebar-items over bundled thread-list", () => {
+  it("prioritizes automatic thread-list winner, prefix blockers, and sidebar-items over bundled chat-topics", () => {
     const ordered = orderPluginFrontendCandidates(
       [
         candidate("tasks", 1_160_000),
-        candidate("thread-list", 352_000, undefined, ["thread-list"]),
-        candidate("state-machines", 470_000, undefined, ["sidebar-items"]),
-        candidate("ask-user-question", 70_000),
         candidate("chat-topics", 284_000, undefined, [
           "sidebar-items",
           "thread-list",
         ]),
+        candidate("state-machines", 470_000, undefined, ["sidebar-items"]),
+        candidate("ask-user-question", 70_000),
+        candidate("b-custom-list", 352_000, undefined, ["thread-list"]),
         candidate("canvas", 360_000, undefined, ["sidebar-items"]),
         candidate("route-owner", 900_000),
       ],
@@ -293,16 +293,16 @@ describe("reconcilePluginFrontends load scheduling", () => {
 
     expect(ordered.map((c) => c.pluginId)).toEqual([
       "route-owner",
-      "chat-topics",
+      "b-custom-list",
       "ask-user-question",
       "canvas",
       "state-machines",
-      "thread-list",
+      "chat-topics",
       "tasks",
     ]);
   });
 
-  it("does not promote bundled thread-list in lane 2 while hinted primary is in flight, and promotes fallback on primary failure", async () => {
+  it("does not promote bundled chat-topics in lane 2 while hinted primary is in flight, and promotes fallback on primary failure", async () => {
     const started: string[] = [];
 
     const resolvers = new Map<
@@ -326,8 +326,8 @@ describe("reconcilePluginFrontends load scheduling", () => {
 
     const deps = makeDeps(
       [
-        candidate("thread-list", 10, undefined, ["thread-list"]),
-        candidate("chat-topics", 500, undefined, ["thread-list"]),
+        candidate("chat-topics", 10, undefined, ["thread-list"]),
+        candidate("b-custom-list", 500, undefined, ["thread-list"]),
         candidate("alpha", 900),
         candidate("state-machines", 800, undefined, ["sidebar-items"]),
         candidate("zebra", 5),
@@ -345,29 +345,29 @@ describe("reconcilePluginFrontends load scheduling", () => {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
 
     expect(started).toEqual([
-      "/api/v1/plugins/chat-topics/assets/app.js?h=h",
+      "/api/v1/plugins/b-custom-list/assets/app.js?h=h",
       "/api/v1/plugins/alpha/assets/app.js?h=h",
       "/api/v1/plugins/state-machines/assets/app.js?h=h",
     ]);
     expect(preloadStylesheet).toHaveBeenCalledWith(
-      "/api/v1/plugins/chat-topics/assets/app.css?h=h",
+      "/api/v1/plugins/b-custom-list/assets/app.css?h=h",
     );
     expect(preloadStylesheet).not.toHaveBeenCalledWith(
-      "/api/v1/plugins/thread-list/assets/app.css?h=h",
+      "/api/v1/plugins/chat-topics/assets/app.css?h=h",
     );
 
     resolvers
-      .get("/api/v1/plugins/chat-topics/assets/app.js?h=h")!
+      .get("/api/v1/plugins/b-custom-list/assets/app.js?h=h")!
       .reject(new Error("boom"));
 
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
 
-    expect(started[3]).toBe("/api/v1/plugins/thread-list/assets/app.js?h=h");
+    expect(started[3]).toBe("/api/v1/plugins/chat-topics/assets/app.js?h=h");
 
     for (const url of [
       "/api/v1/plugins/alpha/assets/app.js?h=h",
       "/api/v1/plugins/state-machines/assets/app.js?h=h",
-      "/api/v1/plugins/thread-list/assets/app.js?h=h",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=h",
       "/api/v1/plugins/zebra/assets/app.js?h=h",
     ]) {
       resolvers.get(url)?.resolve();
@@ -382,20 +382,20 @@ describe("reconcilePluginFrontends load scheduling", () => {
     const ordered = orderPluginFrontendCandidates(
       [
         candidate("alpha", 10),
-        candidate("thread-list", 20, undefined, ["thread-list"]),
+        candidate("chat-topics", 20, undefined, ["thread-list"]),
         candidate("state-machines", 800, undefined, ["sidebar-items"]),
-        candidate("chat-topics", 500, undefined, ["thread-list"]),
+        candidate("b-custom-list", 500, undefined, ["thread-list"]),
       ],
       null,
       [],
-      { threadListProviderPreference: "chat-topics/topics" },
+      { threadListProviderPreference: "b-custom-list/inbox" },
     );
 
     expect(ordered.map((c) => c.pluginId)).toEqual([
-      "chat-topics",
+      "b-custom-list",
       "state-machines",
       "alpha",
-      "thread-list",
+      "chat-topics",
     ]);
   });
 
@@ -405,7 +405,7 @@ describe("reconcilePluginFrontends load scheduling", () => {
 
     const deps = makeDeps(
       [
-        candidate("chat-topics", 100, ["settings"], ["thread-list"]),
+        candidate("b-custom-list", 100, ["settings"], ["thread-list"]),
         candidate("pinned-custom", 200, ["settings"]),
         candidate("settings-only", 20, ["settings"]),
       ],
@@ -423,7 +423,7 @@ describe("reconcilePluginFrontends load scheduling", () => {
 
     expect(loadedUrls).toEqual([
       "/api/v1/plugins/pinned-custom/assets/app.js?h=h",
-      "/api/v1/plugins/chat-topics/assets/app.js?h=h",
+      "/api/v1/plugins/b-custom-list/assets/app.js?h=h",
     ]);
   });
 

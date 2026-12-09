@@ -190,8 +190,8 @@
     "icon": "Palette"
   },
   {
-    "id": "thread-list",
-    "name": "Thread List",
-    "icon": "ListView"
+    "id": "chat-topics",
+    "name": "Chat Topics",
+    "icon": "Folder"
   }
 ]

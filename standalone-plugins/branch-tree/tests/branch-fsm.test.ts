@@ -151,7 +151,7 @@ describe("SM-028 BranchStore", () => {
 
         return {
           preferences: {
-            "sidebar.threadListProvider": { value: "thread-list/thread-list", revision: 7 },
+            "sidebar.threadListProvider": { value: "chat-topics/topics", revision: 7 },
           },
         };
       },
@@ -260,7 +260,7 @@ describe("SM-028 BranchStore", () => {
       navigateToThread: () => {},
       listUiPreferences: async () => ({
         preferences: {
-          "sidebar.threadListProvider": { value: "thread-list/thread-list", revision: 2 },
+          "sidebar.threadListProvider": { value: "chat-topics/topics", revision: 2 },
         },
       }),
       setUiPreference: async () => {

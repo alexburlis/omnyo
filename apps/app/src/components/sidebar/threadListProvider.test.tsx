@@ -347,7 +347,7 @@ afterEach(() => {
 });
 
 describe("threadListProvider boot flash prevention (end-to-end)", () => {
-  it("never flashes bundled thread-list in automatic mode even when thread-list settles before chat-topics (with startupHints and on an old server without startupHints)", async () => {
+  it("never flashes bundled chat-topics in automatic mode even when chat-topics settles before b-custom-list (with startupHints and on an old server without startupHints)", async () => {
     for (const withHints of [true, false]) {
       resetPluginFrontendBootStateForTest();
       resetPluginSlotStoreForTest();
@@ -357,14 +357,14 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
       const h = createHarness();
       h.setInventory([
         makeCandidate(
-          "thread-list",
-          352_000,
-          withHints ? ["thread-list"] : undefined,
-        ),
-        makeCandidate(
           "chat-topics",
           284_000,
           withHints ? ["sidebar-items", "thread-list"] : undefined,
+        ),
+        makeCandidate(
+          "b-custom-list",
+          352_000,
+          withHints ? ["thread-list"] : undefined,
         ),
         makeCandidate("tasks", 1_160_000),
       ]);
@@ -382,14 +382,14 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
         await flushMicrotasks();
       });
 
-      if (h.hasDeferred("thread-list")) {
+      if (h.hasDeferred("chat-topics")) {
         await act(async () => {
           await h.resolveDeferred(
-            "thread-list",
+            "chat-topics",
             threadListModule(
-              "thread-list",
-              "thread-list",
-              "Bundled Thread List",
+              "chat-topics",
+              "topics",
+              "Chat Topics",
               h.recordMount,
             ),
           );
@@ -408,18 +408,18 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
 
       await act(async () => {
         await h.resolveDeferred(
-          "chat-topics",
+          "b-custom-list",
           threadListModule(
-            "chat-topics",
-            "topics",
-            "Chat Topics",
+            "b-custom-list",
+            "inbox",
+            "Custom List",
             h.recordMount,
           ),
         );
       });
 
-      expect(h.mountedProviders).toEqual(["chat-topics/topics"]);
-      expect(screen.getByTestId("mounted-chat-topics/topics")).toBeTruthy();
+      expect(h.mountedProviders).toEqual(["b-custom-list/inbox"]);
+      expect(screen.getByTestId("mounted-b-custom-list/inbox")).toBeTruthy();
 
       await act(async () => {
         await h.resolveDeferred("tasks", emptyModule());
@@ -427,24 +427,19 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
         markPluginFrontendsSettled();
       });
 
-      expect(h.mountedProviders).toEqual(["chat-topics/topics"]);
+      expect(h.mountedProviders).toEqual(["b-custom-list/inbox"]);
       cleanup();
     }
   });
 
-  it("holds skeleton when chat-topics is starting on pass 1 even after pass 1 finishes, then mounts chat-topics on pass 2", async () => {
+  it("holds skeleton when b-custom-list is starting on pass 1 even after pass 1 finishes, then mounts b-custom-list on pass 2", async () => {
     const h = createHarness();
-    h.setImmediateModule("thread-list", () =>
-      threadListModule(
-        "thread-list",
-        "thread-list",
-        "Bundled Thread List",
-        h.recordMount,
-      ),
+    h.setImmediateModule("chat-topics", () =>
+      threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
     );
     h.setInventory([
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
-      { pluginId: "chat-topics", starting: true },
+      makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
+      { pluginId: "b-custom-list", starting: true },
     ]);
 
     h.renderSidebar({ seedPreferences: makeUiPreferencesResponse() });
@@ -461,8 +456,8 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     ).not.toBeNull();
 
     h.setInventory([
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
       makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
+      makeCandidate("b-custom-list", 352_000, ["thread-list"]),
     ]);
 
     let pass2 = Promise.resolve();
@@ -475,31 +470,31 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
 
     await act(async () => {
       await h.resolveDeferred(
-        "chat-topics",
-        threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
+        "b-custom-list",
+        threadListModule(
+          "b-custom-list",
+          "inbox",
+          "Custom List",
+          h.recordMount,
+        ),
       );
       await pass2;
     });
 
-    expect(h.mountedProviders).toEqual(["chat-topics/topics"]);
+    expect(h.mountedProviders).toEqual(["b-custom-list/inbox"]);
   });
 
   it("keeps an already-mounted sidebar across a later server restart transition", async () => {
     const h = createHarness();
+    h.setImmediateModule("b-custom-list", () =>
+      threadListModule("b-custom-list", "inbox", "Custom List", h.recordMount),
+    );
     h.setImmediateModule("chat-topics", () =>
       threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
     );
-    h.setImmediateModule("thread-list", () =>
-      threadListModule(
-        "thread-list",
-        "thread-list",
-        "Bundled Thread List",
-        h.recordMount,
-      ),
-    );
     h.setInventory([
-      makeCandidate("chat-topics", 284_000, ["thread-list"]),
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
+      makeCandidate("b-custom-list", 352_000, ["thread-list"]),
+      makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
     ]);
 
     h.renderSidebar({ seedPreferences: makeUiPreferencesResponse() });
@@ -510,15 +505,15 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
       markPluginFrontendsSettled();
     });
 
-    expect(screen.getByTestId("mounted-chat-topics/topics")).toBeTruthy();
+    expect(screen.getByTestId("mounted-b-custom-list/inbox")).toBeTruthy();
 
-    h.setInventory([{ pluginId: "chat-topics", starting: true }]);
+    h.setInventory([{ pluginId: "b-custom-list", starting: true }]);
 
     await act(async () => {
       await reconcilePluginFrontends(h.reconcileState, h.deps);
     });
 
-    expect(screen.getByTestId("mounted-chat-topics/topics")).toBeTruthy();
+    expect(screen.getByTestId("mounted-b-custom-list/inbox")).toBeTruthy();
     expect(
       document.querySelector('[data-thread-list-placeholder="loading"]'),
     ).toBeNull();
@@ -562,11 +557,11 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     expect(h.mountedProviders).toEqual(["alpha/list"]);
   });
 
-  it("falls back cleanly to bundled thread-list if the non-bundled provider fails to load", async () => {
+  it("falls back cleanly to bundled chat-topics if the non-bundled provider fails to load", async () => {
     const h = createHarness();
     h.setInventory([
-      makeCandidate("chat-topics", 284_000, ["thread-list"]),
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
+      makeCandidate("b-custom-list", 352_000, ["thread-list"]),
+      makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
     ]);
 
     h.renderSidebar({ seedPreferences: makeUiPreferencesResponse() });
@@ -579,25 +574,20 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     });
 
     await act(async () => {
-      await h.rejectDeferred("chat-topics", new Error("network failure"));
+      await h.rejectDeferred("b-custom-list", new Error("network failure"));
       await flushMicrotasks();
     });
 
     await act(async () => {
       await h.resolveDeferred(
-        "thread-list",
-        threadListModule(
-          "thread-list",
-          "thread-list",
-          "Bundled Thread List",
-          h.recordMount,
-        ),
+        "chat-topics",
+        threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
       );
       await reconcileDone;
       markPluginFrontendsSettled();
     });
 
-    expect(h.mountedProviders).toEqual(["thread-list/thread-list"]);
+    expect(h.mountedProviders).toEqual(["chat-topics/topics"]);
   });
 
   it("holds bundled list while cold preferences load, then mounts explicit pin immediately and shows Retry when pinned plugin fails", async () => {
@@ -610,17 +600,12 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     );
 
     const h = createHarness();
-    h.setImmediateModule("thread-list", () =>
-      threadListModule(
-        "thread-list",
-        "thread-list",
-        "Bundled Thread List",
-        h.recordMount,
-      ),
+    h.setImmediateModule("chat-topics", () =>
+      threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
     );
     h.setInventory([
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
-      makeCandidate("chat-topics", 284_000, ["thread-list"]),
+      makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
+      makeCandidate("b-custom-list", 352_000, ["thread-list"]),
     ]);
 
     h.renderSidebar();
@@ -643,7 +628,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
         makeUiPreferencesResponse({
           "sidebar.threadListProvider": {
             revision: 1,
-            value: "chat-topics/topics",
+            value: "b-custom-list/inbox",
           },
         }),
       );
@@ -653,7 +638,7 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
     expect(h.mountedProviders).toEqual([]);
 
     await act(async () => {
-      await h.rejectDeferred("chat-topics", new Error("missing bundle"));
+      await h.rejectDeferred("b-custom-list", new Error("missing bundle"));
       await reconcileDone;
       markPluginFrontendsSettled();
     });
@@ -674,8 +659,8 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
   it("prevents flashing on the native mobile Chats page too", async () => {
     const h = createHarness();
     h.setInventory([
-      makeCandidate("thread-list", 352_000, ["thread-list"]),
-      makeCandidate("chat-topics", 284_000, ["thread-list"]),
+      makeCandidate("chat-topics", 284_000, ["sidebar-items", "thread-list"]),
+      makeCandidate("b-custom-list", 352_000, ["thread-list"]),
     ]);
 
     h.renderSidebar({
@@ -694,23 +679,23 @@ describe("threadListProvider boot flash prevention (end-to-end)", () => {
 
     await act(async () => {
       await h.resolveDeferred(
-        "chat-topics",
-        threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
-      );
-      await h.resolveDeferred(
-        "thread-list",
+        "b-custom-list",
         threadListModule(
-          "thread-list",
-          "thread-list",
-          "Bundled Thread List",
+          "b-custom-list",
+          "inbox",
+          "Custom List",
           h.recordMount,
         ),
+      );
+      await h.resolveDeferred(
+        "chat-topics",
+        threadListModule("chat-topics", "topics", "Chat Topics", h.recordMount),
       );
       await reconcileDone;
       markPluginFrontendsSettled();
     });
 
-    expect(h.mountedProviders).toEqual(["chat-topics/topics"]);
-    expect(screen.getByTestId("mounted-chat-topics/topics")).toBeTruthy();
+    expect(h.mountedProviders).toEqual(["b-custom-list/inbox"]);
+    expect(screen.getByTestId("mounted-b-custom-list/inbox")).toBeTruthy();
   });
 });

@@ -671,7 +671,7 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
       const { preferences } = await sdk.system.uiPreferences.list();
       await sdk.system.uiPreferences.set({
         key: "sidebar.threadListProvider",
-        value: "thread-list/thread-list",
+        value: "chat-topics/topics",
         expectedRevision: preferences["sidebar.threadListProvider"].revision,
       });
     } catch {

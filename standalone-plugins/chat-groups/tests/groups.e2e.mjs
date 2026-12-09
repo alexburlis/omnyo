@@ -45,10 +45,10 @@ await withChromiumPage(
         .waitFor();
       await page.screenshot({ path: `${evidence}/live-desktop.png` });
       await toggle.getByRole("button", { name: "Show project view" }).click();
-      await page.locator('[data-sidebar="content"] [data-omnyo-plugin="thread-list"]').waitFor();
+      await page.locator('[data-sidebar="content"] [data-omnyo-plugin="chat-topics"]').waitFor();
       assert.equal(await page.locator('[data-chat-groups="list"]').count(), 0);
       await page.reload();
-      await page.locator('[data-sidebar="content"] [data-omnyo-plugin="thread-list"]').waitFor();
+      await page.locator('[data-sidebar="content"] [data-omnyo-plugin="chat-topics"]').waitFor();
       await openToggle();
       await page
         .getByRole("group", { name: "Chat view" })

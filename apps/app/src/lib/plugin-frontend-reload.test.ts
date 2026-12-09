@@ -703,9 +703,9 @@ describe("reconcilePluginFrontends", () => {
     expect(state.records.get("hello")?.status).toBe("loaded");
   });
 
-  it("recovers a transient thread-list import failure without another reconcile or page reload", async () => {
+  it("recovers a transient chat-topics import failure without another reconcile or page reload", async () => {
     const state = createPluginFrontendReconcileState();
-    const deps = makeDeps([candidate("thread-list", "v1")]);
+    const deps = makeDeps([candidate("chat-topics", "v1")]);
     deps.setRegistrations.mockImplementation(setPluginSlotRegistrations);
     deps.importModule
       .mockRejectedValueOnce(
@@ -714,8 +714,8 @@ describe("reconcilePluginFrontends", () => {
       .mockResolvedValue(
         contentScriptModule((app) => {
           app.slots.experimental_threadList({
-            id: "thread-list",
-            title: "Threads",
+            id: "topics",
+            title: "Topics",
             component: () => null,
           });
         }),
@@ -724,22 +724,22 @@ describe("reconcilePluginFrontends", () => {
     await reconcilePluginFrontends(state, deps);
 
     expect(getPluginSlotSnapshot().threadLists).toHaveLength(1);
-    expect(state.diagnostics.get("thread-list")?.status).toBe("active");
+    expect(state.diagnostics.get("chat-topics")?.status).toBe("active");
     expect(deps.importModule).toHaveBeenCalledTimes(2);
     expect(deps.importModule).toHaveBeenLastCalledWith(
-      "/api/v1/plugins/thread-list/assets/app.js?h=v1&omnyo_retry=1",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=v1&omnyo_retry=1",
     );
   });
 
   it("bounds import recovery and uses new URLs on a later explicit retry", async () => {
     const state = createPluginFrontendReconcileState();
-    const deps = makeDeps([candidate("thread-list", "v1")]);
+    const deps = makeDeps([candidate("chat-topics", "v1")]);
     deps.importModule.mockRejectedValue(new TypeError("Load failed"));
 
     await reconcilePluginFrontends(state, deps);
 
     expect(deps.importModule).toHaveBeenCalledTimes(2);
-    expect(state.diagnostics.get("thread-list")).toMatchObject({
+    expect(state.diagnostics.get("chat-topics")).toMatchObject({
       status: "failed",
       lastFailure: { phase: "load", message: "Load failed" },
     });
@@ -747,10 +747,10 @@ describe("reconcilePluginFrontends", () => {
     await reconcilePluginFrontends(state, deps);
 
     expect(deps.importModule.mock.calls.map(([url]) => url)).toEqual([
-      "/api/v1/plugins/thread-list/assets/app.js?h=v1",
-      "/api/v1/plugins/thread-list/assets/app.js?h=v1&omnyo_retry=1",
-      "/api/v1/plugins/thread-list/assets/app.js?h=v1&omnyo_retry=2",
-      "/api/v1/plugins/thread-list/assets/app.js?h=v1&omnyo_retry=3",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=v1",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=v1&omnyo_retry=1",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=v1&omnyo_retry=2",
+      "/api/v1/plugins/chat-topics/assets/app.js?h=v1&omnyo_retry=3",
     ]);
   });
 

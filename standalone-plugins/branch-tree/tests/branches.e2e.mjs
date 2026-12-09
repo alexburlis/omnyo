@@ -222,7 +222,7 @@ await withChromiumPage(
         await route.fulfill({ json: detail(branch) });
       });
       const branchButton = page.getByRole("button", { name: "Branch this chat", exact: true });
-      preference.setProvider("thread-list/thread-list");
+      preference.setProvider("chat-topics/topics");
 
       const viewChange = page.waitForRequest(
         (request) =>

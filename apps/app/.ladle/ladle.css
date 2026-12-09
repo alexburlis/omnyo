@@ -11,8 +11,8 @@
 @source "../../../plugins/secrets";
 @source "../../../plugins/account-usage";
 @source "../../../plugins/provider-codex";
-@source "../../../plugins/thread-list";
 @source "../../../plugins/tasks";
+@source "../../../standalone-plugins/chat-topics";
 @source "../../../plugins/provider-acp-next";
 @source "../../../plugins/provider-pi";
 @source "../../../plugins/keep-awake";

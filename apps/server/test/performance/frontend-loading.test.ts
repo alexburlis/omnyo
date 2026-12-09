@@ -193,7 +193,7 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
           .filter(
             (plugin) =>
               process.env.OMNYO_PERFORMANCE_SUITE !== "1" ||
-              plugin.name !== "thread-list",
+              plugin.name !== "chat-topics",
           )
           .map((p) => `builtin:${p.name}`),
         detail: "Provider fixture already registered",

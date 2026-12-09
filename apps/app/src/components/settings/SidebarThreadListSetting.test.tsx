@@ -19,14 +19,14 @@ afterEach(async () => {
 });
 
 describe("SidebarThreadListSetting", () => {
-  it("defaults to Automatic, which prefers an installed plugin over the bundled Thread list", async () => {
+  it("defaults to Automatic, which prefers an installed plugin over the bundled Chat Topics list", async () => {
     setPluginSlotRegistrations(
-      "thread-list",
+      "chat-topics",
       makePluginRegistrationSet({
         threadLists: [
           {
-            id: "thread-list",
-            title: "Thread list",
+            id: "topics",
+            title: "Topics",
             component: () => null,
           },
         ],
@@ -69,11 +69,11 @@ describe("SidebarThreadListSetting", () => {
       .map((item) => item.textContent ?? "");
 
     expect(options[1]).toContain("InboxFrom the zen plugin.");
-    expect(options[2]).toContain("Thread list (built-in)Omnyo default.");
+    expect(options[2]).toContain("Topics (built-in)Omnyo default.");
     fireEvent.click(
-      screen.getByRole("menuitem", { name: /^Thread list \(built-in\)/u }),
+      screen.getByRole("menuitem", { name: /^Topics \(built-in\)/u }),
     );
 
-    expect(store.get(threadListProviderAtom)).toBe("thread-list/thread-list");
+    expect(store.get(threadListProviderAtom)).toBe("chat-topics/topics");
   });
 });

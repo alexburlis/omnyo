@@ -1607,19 +1607,17 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 | `modelPicker.hiddenModels`           | Object of provider id to hidden model id lists                                                                   |
 | `modelPicker.footerFavorites`        | Show favorites as the composer's model switcher, `true` (default) or `false`                                     |
 
-The sidebar thread list's layout (organization mode, grouping, sort, section
-order, hidden groups, and collapsed groups) belongs to the Thread list plugin.
-The rows marked legacy are copied into the plugin once, on its first start,
-and are not read afterward. Change the layout with `omnyo thread-list prefs`,
-for example `omnyo thread-list prefs set organizationMode machine`. The
-thread list's hidden groups are the plugin's `hiddenGroups` preference;
-`sidebar.hiddenGroups` only hides projects in the project rail.
+The sidebar thread list belongs to the bundled Chat Topics plugin
+(`chat-topics/topics`), which stores its Inbox section layout and topic tags
+through its own RPCs. `sidebar.hiddenGroups` only hides projects in the project
+rail; legacy `sidebar.*` layout keys remain accepted in the schema for
+backward compatibility.
 
 The sidebar thread list defaults to `__automatic__`: the first installed thread list
-plugin other than the bundled Thread list plugin (`thread-list/thread-list`), or the
-bundled plugin when there is none. Installing a thread list plugin therefore switches
-to it. Legacy `__builtin__` selections resolve to the bundled plugin; other plugin
-selections are preserved.
+plugin other than the bundled Chat Topics plugin (`chat-topics/topics`), or the
+bundled plugin when there is none. Installing another thread list plugin therefore switches
+to it. Legacy `__builtin__` and `thread-list/thread-list` selections resolve to
+`chat-topics/topics`; other plugin selections are preserved.
 Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, or
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
@@ -1641,23 +1639,9 @@ background, and the sidebar and page sit in a card below it. On narrow windows
 and phones the rail sits inside the drawer: Home, Plugins, Skills, and Settings
 swap the list beside it and leave the drawer open, and a plugin page closes it.
 
-New installations default to Custom (`chronological`) for the Thread list plugin's `organizationMode`.
-Migrated installations with existing projects, threads, or UI preferences fall back
-to By project (`project`). Explicit server choices take precedence over legacy
-browser choices, which take precedence over this installation fallback. Reset
-saves the installation fallback as an explicit choice.
-
-The built-in sidebar defaults to Active, including threads with saved messages.
-Filter selects Active and Archived and remembers the selection in this browser,
-not in the server-backed preferences or SDK/CLI. There is no separate
-Drafts section or filter; saved messages remain in their owning thread. The
-selected archived threads retain their section, project, machine, and pin placement.
-Choose Filter in a sidebar header's combined actions menu to change the selection.
-The combined menu offers Organize, Sort by, and Filter.
-Organize retains its Sections choices and Groups → By environment toggle.
-Desktop archived rows have a persistent Unarchive icon
-that restores the thread without navigating away.
-Archived loads pages only while selected.
+The bundled Chat Topics sidebar organizes Inbox cards by status (`Needs you`,
+`Failed`, `Finished`, `Ready to archive`, `Running`, `Waiting`, `Shelf`) and
+groups project threads by topic/status with active/archived toggles and search.
 Plugin sidebar replacements own their rendering.
 
 The palette's Filter independently selects Active and Archived before
@@ -1669,16 +1653,6 @@ Archived loads a bounded list in most-recently-archived order only while selecte
 Search uses the existing
 ranked Active/Archived response and displays the selected groups, with six initial
 rows in one group or three each when both are nonempty, plus Show more.
-
-The Thread list plugin's `environmentGrouping` preference decides whether two or more sibling threads
-that share one worktree environment collapse into a single worktree row inside
-their section. `true` groups them and `false` keeps every thread on its own row,
-in every organization mode. The default, `auto`, groups them in **By project**
-and **By machine** and leaves them flat in **Custom**, which is how each mode
-behaved before the preference existed. Set this preference through Organize →
-Groups → By environment, settings, or
-`omnyo thread-list prefs set environmentGrouping true`; an explicit
-`true` or `false` applies to every mode.
 
 Read and write them with:
 
@@ -1722,57 +1696,6 @@ organization. Hiding a group preserves its threads, saved order, and collapse
 state; pinned threads stay in Pinned. Hidden work remains reachable through More,
 search, and direct links. More shows activity without automatically restoring
 hidden groups.
-
-The Thread list plugin's `hiddenGroups` preference defaults to `[]` and accepts `threads`,
-`project:<projectId>`, `section:<sectionId>`, and `machine:<hostId>` keys
-(`machine:no-machine` for the unassigned machine group). Each organization uses
-only its matching keys; `threads` applies to every organization. Pinned cannot
-be hidden. Duplicate keys are deduplicated; unavailable IDs are retained
-without creating sidebar rows, and new groups default to visible.
-
-```sh
-omnyo thread-list prefs get hiddenGroups
-omnyo thread-list prefs set hiddenGroups '["threads","project:proj_example","section:sec_example"]'
-omnyo thread-list prefs reset hiddenGroups
-```
-
-`set` replaces the complete list across organizations, so include any existing
-keys you want to keep hidden. `reset` restores the default empty list and shows
-every group. The plugin's `setPreference` and `resetPreference` RPCs expose the
-same operations to its app client.
-
-### Thread row actions
-
-**Customize row actions**, in a thread row's actions menu, picks
-the quick-action buttons a thread row shows on hover, left of its actions menu.
-It turns that row's quick actions into three editable slots in place, with the
-rest of the list still visible; click a slot to pick an action for it, or Hide
-to empty a filled slot. Picking an action that is already in another slot swaps
-the two. Drag a filled slot onto another to reorder them. Hiding every slot
-leaves only the actions menu. Done, Escape, or a click elsewhere finishes;
-each change saves immediately.
-Archived rows keep their unarchive button regardless of this setting.
-
-The Thread list plugin's `rowActions` preference stores up to three thread
-action keys in display order and defaults to `["omnyo--core/archive"]`. Omnyo's
-keys are `omnyo--core/split`, `omnyo--core/newThreadInEnvironment`,
-`omnyo--core/copyLink`, `omnyo--core/read`, `omnyo--core/pin`,
-`omnyo--core/shelve`, `omnyo--core/rename`, `omnyo--core/archive`, and `omnyo--core/delete`; the thread
-list's own Move to section is `thread-list/move`, and other plugins add `<pluginId>/<actionId>`.
-Bare legacy ids (`pin`, `archive`, `move`, …) and `core/<id>` keys are accepted
-and migrate to their current keys. Any other owner's key is kept verbatim and
-stays unresolved until a plugin registers it. Duplicates are deduplicated. A key
-whose action is hidden for a row (`omnyo--core/split` for the thread in view,
-`thread-list/move` for a thread that cannot move) or whose plugin is not
-installed is skipped on that row. `omnyo--core/split` reads Focus split for a
-thread open in another split pane. `thread-list/move` opens a menu of sections.
-
-```sh
-omnyo thread-list prefs get rowActions
-omnyo thread-list prefs set rowActions '["omnyo--core/pin","omnyo--core/copyLink","omnyo--core/archive"]'
-omnyo thread-list prefs set rowActions '[]'
-omnyo thread-list prefs reset rowActions
-```
 
 ### Sidebar footer
 
@@ -2860,31 +2783,6 @@ extra screenshots, and structural view context directly to Sentry. Core
 `omnyo bug report` and SDK `system.experimental_reportBug` also remain available
 and send a deliberate text-only bug report through `POST /api/v1/system/bug-reports`
 when `crashReportsEnabled` and `OMNYO_SENTRY_DSN` are set.
-
-### Thread list provider icons, read status grouping, and lifecycle filter
-
-The Thread list plugin's `showProviderIcons` preference defaults to `true`.
-Organize → Rows → Provider icons or
-`omnyo thread-list prefs set showProviderIcons false` hides the agent provider
-icon before each thread title. Unknown provider ids have no icon.
-
-The `showEmptyProjects` preference defaults to `true`. Organized by project,
-Filter → Empty projects or
-`omnyo thread-list prefs set showEmptyProjects false` hides project groups with
-no visible threads. Hidden threads and threads shown under Pinned do not count.
-
-The `groupByReadStatus` preference defaults to `false`. Organize → Groups →
-By read status or `omnyo thread-list prefs set groupByReadStatus true` lists
-threads that show an unread dot above the rest, keeping the selected sort within
-each group. Parent threads start collapsed while it is on, without changing the
-saved collapsed state. The open thread keeps its place until another thread is
-opened, and pinned threads keep their manual order. It is exclusive with By
-environment: while it is on, worktree threads are not grouped.
-
-The Thread list plugin's `threadLifecycles` preference selects `["active"]`
-(the default), `["archived"]`, or `["active","archived"]`. Set it with
-`omnyo thread-list prefs set threadLifecycles '["archived"]'` or the header's
-Filter menu. It syncs to every window and rejects empty or duplicate values.
 
 ## Desktop browser cookie discovery
 

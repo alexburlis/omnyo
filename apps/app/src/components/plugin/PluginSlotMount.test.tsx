@@ -45,64 +45,33 @@ describe("PluginSlotMount", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the preferences controller alive through a sidebar sync failure and recovers through the typed owner RPC and Reload", async () => {
+  it("keeps sibling slots alive through a sidebar crash and recovers through shared state and Reload", async () => {
     const { useState } = await import("react");
-    const { useAtomValue, getDefaultStore } = await import("jotai");
-    const { toast, Toaster } = await import("sonner");
-
-    const { renderSlot, installTestPluginRuntime } =
-      await import("@omnyo/plugin-sdk/testing/app");
-
-    installTestPluginRuntime();
-    const { createFakePluginHost } = await import("@omnyo/plugin-sdk/testing");
-
-    const { default: threadListPlugin } =
-      await import("../../../../../plugins/thread-list/server.js");
-
-    const { PreferencesSync, PreferencesSyncController } =
-      await import("../../../../../plugins/thread-list/app/preferences/PreferencesSync.js");
-
-    const { moveThreadAction } =
-      await import("../../../../../plugins/thread-list/app/rows/moveThreadAction.js");
-
-    const owner =
-      await import("../../../../../plugins/thread-list/app/preferences/preferences-sync.js");
+    const { atom, useAtomValue, getDefaultStore } = await import("jotai");
+    const { fireEvent } = await import("@testing-library/react");
+    const { renderSlot } = await import("@omnyo/plugin-sdk/testing/app");
 
     const { ThreadListPlaceholder } =
       await import("../sidebar/ThreadListPlaceholder");
 
-    const { fireEvent, waitFor } = await import("@testing-library/react");
+    const readyAtom = atom(false);
 
-    const { api, harness } = createFakePluginHost({
-      pluginId: "thread-list",
-      sdk: {
-        system: { uiPreferences: { list: async () => ({ preferences: {} }) } },
-      },
-    });
+    function OverlayController() {
+      return null;
+    }
 
-    await api.storage.kv.set("preference:organizationMode", "chronological");
-    await threadListPlugin(api);
-    const currentKey = "omnyo.thread-list.preferences.v1";
+    function Collector() {
+      const ready = useAtomValue(readyAtom);
 
-    const original = JSON.stringify({
-      organizationMode: "chronological",
-      futureField: { opaque: "kept" },
-    });
+      return <div>{`collector ${ready ? "ready" : "closed"}`}</div>;
+    }
 
-    window.localStorage.setItem(currentKey, original);
-    owner.setPreferencesMirrorStorageForTest(window.localStorage);
-    let failInitialList = true;
+    function SidebarContent() {
+      if (!useAtomValue(readyAtom)) {
+        throw new Error("Sidebar preferences could not be loaded.");
+      }
 
-    function MoveCollector() {
-      const useData = moveThreadAction.useData;
-
-      if (useData === undefined) throw new Error("Move collector is missing");
-      const data = useData({ threadIds: [] });
-      const ready = useAtomValue(owner.preferencesReadyAtom());
-
-      return (
-        <div>{`collector ${ready ? "ready" : "closed"}; choices ${data === null ? "none" : data.length}`}</div>
-      );
+      return <div>primary mounted</div>;
     }
 
     function Fixture() {
@@ -110,41 +79,39 @@ describe("PluginSlotMount", () => {
 
       return (
         <>
-          <Toaster />
           <PluginSlotMount
-            pluginId="thread-list"
+            pluginId="chat-topics"
             slotKind="appOverlay"
-            slotId="preferences-sync-v1"
+            slotId="preferences-sync"
           >
-            <PreferencesSyncController />
+            <OverlayController />
           </PluginSlotMount>
           <PluginSlotMount
-            pluginId="thread-list"
+            pluginId="chat-topics"
             slotKind="threadAction"
-            slotId="move"
+            slotId="collector"
           >
-            <MoveCollector />
+            <Collector />
           </PluginSlotMount>
           <PluginSlotMount
             key={attempt}
-            pluginId="thread-list"
+            pluginId="chat-topics"
             slotKind="threadList"
-            slotId="thread-list"
+            slotId="topics"
             crashFallback={
               <ThreadListPlaceholder
                 state={{
                   kind: "crashed",
-                  pluginTitle: "Thread list",
+                  pluginTitle: "Chat Topics",
                   onReload: () => {
-                    resetCrashedPluginSlots("thread-list");
+                    resetCrashedPluginSlots("chat-topics");
                     setAttempt((value) => value + 1);
                   },
                 }}
               />
             }
           >
-            <PreferencesSync />
-            <div>primary mounted</div>
+            <SidebarContent />
           </PluginSlotMount>
         </>
       );
@@ -153,76 +120,27 @@ describe("PluginSlotMount", () => {
     const view = renderSlot(
       { component: Fixture },
       {},
-      {
-        pluginId: "thread-list",
-        rpc: {
-          listPreferences: () => {
-            if (failInitialList) {
-              failInitialList = false;
-
-              return Promise.reject(
-                new Error("Sidebar preferences could not be loaded."),
-              );
-            }
-
-            return harness.behavior.callRpc("listPreferences", null);
-          },
-          setPreference: (input: unknown) =>
-            harness.behavior.callRpc("setPreference", input),
-        },
-      },
+      { pluginId: "chat-topics" },
     );
 
     try {
-      await screen.findByText("Thread list stopped working.");
-      expect(screen.getByText("collector closed; choices none")).toBeDefined();
-      expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(false);
-      expect(screen.queryByText("plugin thread-list crashed")).toBeNull();
-      await screen.findByText("Sidebar preferences need attention");
-      expect(
-        view.rpcCalls.filter(({ method }) => method === "listPreferences"),
-      ).toHaveLength(1);
-      expect(
-        view.rpcCalls.filter(({ method }) => method === "setPreference"),
-      ).toEqual([]);
-      expect(window.localStorage.getItem(currentKey)).toBe(original);
+      await screen.findByText("Chat Topics stopped working.");
+      expect(screen.getByText("collector closed")).toBeDefined();
+      expect(getDefaultStore().get(readyAtom)).toBe(false);
+      expect(screen.queryByText("plugin chat-topics crashed")).toBeNull();
 
-      const resolved = await harness.behavior.callRpc("setPreference", {
-        key: "organizationMode",
-        value: "project",
+      act(() => {
+        getDefaultStore().set(readyAtom, true);
       });
 
-      expect(resolved).toEqual({ key: "organizationMode", value: "project" });
-      const signal = harness.realtimeSignals.at(-1);
+      expect(screen.getByText("collector ready")).toBeDefined();
 
-      if (signal === undefined)
-        throw new Error("Current owner did not publish its committed field");
-      await view.emitRealtime(signal.channel, signal.payload);
-      expect(
-        JSON.parse(window.localStorage.getItem(currentKey) ?? "null"),
-      ).toMatchObject({
-        organizationMode: "project",
-        futureField: { opaque: "kept" },
-      });
-      expect(
-        view.rpcCalls.filter(({ method }) => method === "setPreference"),
-      ).toEqual([]);
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
       await screen.findByText("primary mounted");
-      await waitFor(() =>
-        expect(getDefaultStore().get(owner.preferencesReadyAtom())).toBe(true),
-      );
-      expect(screen.getByText("collector ready; choices none")).toBeDefined();
-      expect(screen.queryByText("Thread list stopped working.")).toBeNull();
-      expect(await api.storage.kv.get("preference:organizationMode")).toBe(
-        "project",
-      );
+      expect(screen.getByText("collector ready")).toBeDefined();
+      expect(screen.queryByText("Chat Topics stopped working.")).toBeNull();
     } finally {
       view.unmount();
-      owner.resetPreferencesSyncForTest();
-      owner.setPreferencesMirrorStorageForTest(undefined);
-      window.localStorage.removeItem(currentKey);
-      toast.dismiss("thread-list:preferences-sync");
     }
   });
 

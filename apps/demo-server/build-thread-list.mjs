@@ -3,7 +3,7 @@ import { buildPluginApp } from "../../packages/plugin-build/src/build-plugin-app
 import { resolvePluginBuildToolchain } from "../../packages/plugin-build/src/toolchain.ts";
 
 const plugin = fileURLToPath(
-  new URL("../../plugins/thread-list/", import.meta.url),
+  new URL("../../standalone-plugins/chat-topics/", import.meta.url),
 );
 
 const cache = fileURLToPath(

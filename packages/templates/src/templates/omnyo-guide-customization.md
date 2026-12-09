@@ -117,21 +117,10 @@ uses an automatic per-host limit of one thread per available processor. Use
 `omnyo concurrency-limit global [unlimited|<limit>]` and `omnyo
 concurrency-limit host <host-id> [auto|<limit>]`; 0 pauses new work.
 
-The sidebar thread list is owned by the Thread list builtin plugin. Its
-layout preferences (active/archived filter, organization mode, sort, section order, hidden and
-collapsed groups) live in the plugin and sync to every window:
-`omnyo thread-list prefs list [--json]`, `prefs get <key>`,
-`prefs set <key> <value>`, and `prefs reset <key>`. `set` takes JSON; a bare
-word is a string. On first load the plugin copies non-default `sidebar.*`
-values from `omnyo settings ui` once. `showProviderIcons` defaults to `true`;
-Organize → Rows → Provider icons toggles the icon before each title, and
-`omnyo thread-list prefs set showProviderIcons false` turns it off from the CLI.
-`groupByReadStatus` defaults to `false`; Organize → Groups → By read status or
-`omnyo thread-list prefs set groupByReadStatus true` lists unread threads above
-read ones, keeping the selected sort within each group.
-The `threadLifecycles` preference defaults
-to `["active"]`; `omnyo thread-list prefs set threadLifecycles '["archived"]'`
-shows archived threads, and `'["active","archived"]'` shows both.
+The sidebar thread list is owned by the bundled Chat Topics plugin
+(`chat-topics/topics`), which organizes chats into status sections per project
+and in the Inbox alongside type-of-work tags, and syncs its layout preferences
+through the plugin's own state.
 
 A vertical rail of destinations sits on the left edge of the sidebar on every
 screen size. Home is at the top and returns to the last thread; the visible
@@ -497,10 +486,8 @@ Server-backed sidebar preferences
 Sidebar layout lives on the server in a keyed, revisioned registry so every
 window, device, and the CLI share it: organization mode, chronological sort,
 section orders, collapsed rows and sections, navigation entry order and
-visibility, hidden thread-list groups, and the navigation and thread-list
-provider pickers. The same registry stores which thread Info panel sections
-are collapsed (`infoPanel.collapsedSections`). The sidebar waits for them alongside the project list, and
-an upgrade uploads the old browser-stored layout once.
+visibility, and the navigation and thread-list provider pickers. The same registry stores which thread Info panel sections
+are collapsed (`infoPanel.collapsedSections`). The sidebar waits for them alongside the project list.
 
   omnyo settings ui list [--json]
   omnyo settings ui get <key> [--json]
@@ -508,10 +495,10 @@ an upgrade uploads the old browser-stored layout once.
   omnyo settings ui reset <key> [--json]
 
 The sidebar thread list defaults to `__automatic__`: the first installed thread list
-plugin other than the bundled Thread list plugin (`thread-list/thread-list`), or the
-bundled plugin when there is none. Installing a thread list plugin therefore switches
-to it. Legacy `__builtin__` selections resolve to the bundled plugin; other plugin
-selections are preserved.
+plugin other than the bundled Chat Topics plugin (`chat-topics/topics`), or the
+bundled plugin when there is none. Installing another thread list plugin therefore switches
+to it. Legacy `__builtin__` and `thread-list/thread-list` selections resolve to
+the bundled `chat-topics/topics` plugin; other plugin selections are preserved.
 Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, or
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
@@ -522,59 +509,15 @@ lists, objects, numbers, and `null`; it reads the current revision, writes with
 it, and retries once on a conflict. `reset` writes the default. The SDK offers
 `sdk.system.uiPreferences.list()`, `.set()`, and `.reset()`.
 
-New installations default to Custom (`chronological`) for the Thread list plugin's `organizationMode`.
-Migrated installations with existing projects, threads, or UI preferences fall back
-to By project (`project`). Explicit server choices take precedence over legacy
-browser choices, which take precedence over this installation fallback. Reset
-saves the installation fallback as an explicit choice.
-
-The built-in sidebar's Filter selects Active and Archived, defaulting to Active.
-The selection is browser-local, not a server-backed preference or SDK/CLI setting.
-Active includes threads with saved messages; there is no separate
-Drafts section or filter. Archived threads use their preserved placement and a
-restore action. Archived pages load only while selected.
-Plugin sidebar replacements own their filters.
+The bundled Chat Topics sidebar includes active/archived filtering, status
+grouping, project topics, and section preferences managed directly within the
+plugin. Plugin sidebar replacements own their filters and layout.
 
 The palette's Filter uses Active and Archived independently of the
 sidebar, defaulting to Active. Its selection is browser-local, not configurable
 through SDK/CLI. Active includes threads with saved messages; Search threads retains
 the existing title and conversation search behavior. Archived fetches bounded recent rows only when
 selected.
-
-Every thread-list header's actions menu offers New project, New section,
-Organize, Sort by, and Filter. Organize selects By project,
-By machine, or Custom and retains Groups → By environment.
-The Thread list plugin's `environmentGrouping` preference
-decides whether sibling threads sharing one worktree collapse into a single row.
-It defaults to `auto`, which groups them
-everywhere except Custom: `omnyo thread-list prefs set environmentGrouping
-false` keeps every thread on its own row, and `true` groups them in every mode.
-Sort by selects a field, and selecting it again reverses its arrow/direction.
-The plugin's `sortDirection` preference accepts `ascending`, `descending`, or `default`.
-The default preserves each field's original order (newest first for dates,
-A–Z for titles). For example: `omnyo thread-list prefs set sortDirection ascending`.
-
-Thread-list visibility
-
-Threads, a project, custom section, or machine's menu offers Hide from list;
-its menu inside More offers Add to list. Customize list manages visibility and
-order for the current organization. Hiding preserves the group's threads, order,
-and collapse state. Pinned threads remain in Pinned; More carries hidden activity.
-
-The Thread list plugin's `hiddenGroups` preference defaults to `[]`. Its keys
-are `threads`, `project:<projectId>`, `section:<sectionId>`, and
-`machine:<hostId>` (`machine:no-machine` for the unassigned group). Each
-organization uses its own keys, while `threads` applies to every organization.
-Pinned cannot be hidden. Duplicate keys are deduplicated, and unavailable IDs
-remain saved without producing rows. New groups default visible.
-
-  omnyo thread-list prefs get hiddenGroups
-  omnyo thread-list prefs set hiddenGroups '["threads","project:proj_example","section:sec_example"]'
-  omnyo thread-list prefs reset hiddenGroups
-
-`set` replaces the entire list across organizations; include existing keys you
-want to keep hidden. `reset` shows all groups. The plugin's `setPreference` and
-`resetPreference` RPCs expose the same operations to its app client.
 
 Sidebar footer actions
 

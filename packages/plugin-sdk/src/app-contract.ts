@@ -2326,8 +2326,8 @@ export interface PluginSidebarThreadSplit {
  * Replace the sidebar's thread list with a plugin component.
  *
  * Unlike every other slot, this one is EXCLUSIVE: two lists cannot share one
- * scroll area. Omnyo ships its own list as the bundled Thread list plugin
- * (`thread-list/thread-list`). Registering activates the replacement while the
+ * scroll area. Omnyo ships its own list as the bundled Chat Topics plugin
+ * (`chat-topics/topics`). Registering activates the replacement while the
  * plugin is enabled: by default the first registered list other than the
  * bundled one, in deterministic slot order, is active, falling back to the
  * bundled list; removing it reveals the next. The user can pin a specific
