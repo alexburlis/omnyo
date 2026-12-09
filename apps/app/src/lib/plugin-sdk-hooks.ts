@@ -579,35 +579,29 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
   const navigateThreadRoute = useCallback(
     (routePath: string) => {
-      if (!isCompact) {
-        foregroundReleaseRef.current?.();
-        const release = beginForegroundThreadOpen(routePath);
-        foregroundReleaseRef.current = release;
-        navigateImmediately(routePath);
+      foregroundReleaseRef.current?.();
+      const release = beginForegroundThreadOpen(routePath);
+      foregroundReleaseRef.current = release;
+      navigateImmediately(routePath);
 
-        const releaseAfterPaint = () => {
-          if (foregroundReleaseRef.current === release) {
-            foregroundReleaseRef.current = null;
-          }
-
-          release();
-        };
-
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function"
-        ) {
-          window.requestAnimationFrame(releaseAfterPaint);
-        } else {
-          setTimeout(releaseAfterPaint, 0);
+      const releaseAfterPaint = () => {
+        if (foregroundReleaseRef.current === release) {
+          foregroundReleaseRef.current = null;
         }
 
-        return;
-      }
+        release();
+      };
 
-      void navigate(routePath);
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        window.requestAnimationFrame(releaseAfterPaint);
+      } else {
+        setTimeout(releaseAfterPaint, 0);
+      }
     },
-    [isCompact, navigate, navigateImmediately],
+    [navigateImmediately],
   );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(

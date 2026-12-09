@@ -7,7 +7,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2663,5 +2663,143 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
         Reflect.deleteProperty(HTMLElement.prototype, "animate");
       }
     }
+  });
+
+  it("starts the close spring WAAPI animation only after batched route content commits to SidebarInset", () => {
+    vi.useFakeTimers();
+
+    const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+
+    const insetTextsDuringCloseAnimate: Array<string | null> = [];
+
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement) {
+        const inset = document.querySelector('[data-sidebar="inset"]');
+        insetTextsDuringCloseAnimate.push(inset?.textContent ?? null);
+
+        return {
+          cancel: vi.fn(),
+          playState: "running",
+        } as unknown as Animation;
+      },
+    });
+
+    function RouteCloseHarness() {
+      const [view, setView] = useState("Old view");
+      const { closeMobileSidebar } = useSidebar();
+
+      return (
+        <>
+          <Sidebar>
+            <button
+              type="button"
+              onClick={() => {
+                setView("New chat");
+                closeMobileSidebar();
+              }}
+            >
+              Open chat
+            </button>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+            <span data-testid="inset-view">{view}</span>
+          </SidebarInset>
+        </>
+      );
+    }
+
+    try {
+      render(
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SidebarProvider>
+            <RouteCloseHarness />
+          </SidebarProvider>
+        </CompactViewportOverrideProvider>,
+      );
+
+      settleMobileRealization();
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("open");
+
+      insetTextsDuringCloseAnimate.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+
+      expect(screen.getByTestId("inset-view").textContent).toBe("New chat");
+      expect(insetTextsDuringCloseAnimate.length).toBeGreaterThan(0);
+      expect(
+        insetTextsDuringCloseAnimate.every(
+          (text) => text !== null && text.includes("New chat"),
+        ),
+      ).toBe(true);
+
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("closed");
+    } finally {
+      if (originalAnimateDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "animate",
+          originalAnimateDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      }
+    }
+  });
+
+  it("allows closeMobileSidebar to interrupt an active open spring while the settle timer is still running", () => {
+    vi.useFakeTimers();
+
+    function CloseableHarness() {
+      const { closeMobileSidebar } = useSidebar();
+
+      return (
+        <>
+          <Sidebar>
+            <button type="button" onClick={closeMobileSidebar}>
+              Close drawer
+            </button>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+            Main content
+          </SidebarInset>
+        </>
+      );
+    }
+
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <CloseableHarness />
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    settleMobileRealization();
+
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(panel.dataset.state).toBe("open");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(getDrawerPanelTranslate()).toBe(DRAWER_CLOSED_TRANSLATE);
+    settleMobileToggle();
+    expect(panel.dataset.state).toBe("closed");
+    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(panel.style.translate).toBe("");
   });
 });

@@ -59,7 +59,7 @@ const BACKGROUND_CONCURRENCY = 2;
 
 const MOBILE_BACKGROUND_CONCURRENCY = 1;
 
-const MOBILE_BACKGROUND_PRELOAD_LIMIT = 3;
+const MOBILE_BACKGROUND_PRELOAD_LIMIT = 6;
 
 const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 12;
 
@@ -82,11 +82,7 @@ function isSaveDataEnabled(): boolean {
 }
 
 export function shouldPreloadOtherChats(): boolean {
-  return (
-    !isInsideNativeShell() &&
-    !getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY) &&
-    !isSaveDataEnabled()
-  );
+  return !isSaveDataEnabled();
 }
 
 function isForegroundThreadFetching(queryClient: QueryClient): boolean {
