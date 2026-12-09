@@ -117,7 +117,9 @@ function BriefFrame({
       className="relative min-h-0 min-w-0 overflow-y-auto"
     >
       <div className="mx-auto max-w-[840px] px-5 pb-8 pt-3.5">
-        <div className="@container mb-2.5 flex flex-wrap items-center gap-2">{header}</div>
+        <div className="@container mb-2.5 flex flex-wrap items-center gap-2">
+          {header}
+        </div>
         {children}
       </div>
     </section>
@@ -420,8 +422,13 @@ export function ApprovalContextPane({
     }
 
     case "file_change": {
-      const detailLines =
-        formatPendingInteractionSubjectDetailLines(interaction);
+      const detailLines = formatPendingInteractionSubjectDetailLines(
+        interaction,
+      ).filter(
+        (line) =>
+          !line.startsWith("Write root: ") &&
+          !(fileChanges.length > 0 && line.startsWith("Item: ")),
+      );
 
       eyebrow = (
         <>

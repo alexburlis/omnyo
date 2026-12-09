@@ -331,7 +331,7 @@ function DecisionHeader({
     <header
       data-decision-header=""
       className={cn(
-        "flex shrink-0 select-none flex-col border-b border-border-hairline bg-linear-to-b from-surface-attention/45 to-background",
+        "flex shrink-0 select-none flex-col border-b border-border-hairline bg-linear-to-b from-surface-attention/45 to-background px-4",
         isCompactViewport &&
           "pt-[var(--omnyo-safe-area-top,env(safe-area-inset-top))]",
         usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
@@ -339,7 +339,7 @@ function DecisionHeader({
     >
       <div
         className={cn(
-          "@container flex h-10 items-center gap-2.5 px-4",
+          "@container flex h-10 items-center gap-2.5",
           windowTopLeftReserveClassName,
           isCompactViewport &&
             ownsWindowTopLeft &&
@@ -416,7 +416,9 @@ function DecisionHeader({
           providerName={providerName}
           since={askedAt}
           className="ml-auto min-w-0 shrink"
-          providerClassName="@max-[20rem]:hidden"
+          providerClassName={
+            triage ? "@max-[30rem]:hidden" : "@max-[20rem]:hidden"
+          }
         />
         <span
           aria-hidden="true"
@@ -829,8 +831,17 @@ function ApprovalOrPlanDecisionScreen({
     </div>
   );
 
+  const isCompactViewport = useIsCompactViewport();
+
   const footer = (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-t border-border-hairline px-4">
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-2 border-t border-border-hairline px-4",
+        isCompactViewport
+          ? "min-h-11 py-1.5 pb-[max(0.375rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
+          : "h-11",
+      )}
+    >
       {denyDecision !== null && effectiveSelected !== "deny" ? (
         <Button
           type="button"
@@ -1067,8 +1078,17 @@ function ProseAskDecisionScreen({
     </div>
   );
 
+  const isCompactViewport = useIsCompactViewport();
+
   const footer = (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-t border-border-hairline px-4">
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-2 border-t border-border-hairline px-4",
+        isCompactViewport
+          ? "min-h-11 py-1.5 pb-[max(0.375rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
+          : "h-11",
+      )}
+    >
       <Button
         type="button"
         size="default"
@@ -1192,6 +1212,8 @@ export function DecisionBody({
   status?: ReactNode;
   embedded?: boolean;
 }) {
+  const isCompactViewport = useIsCompactViewport();
+
   const actions = (
     <QuestionFormActions
       controller={controller}
@@ -1288,7 +1310,11 @@ export function DecisionBody({
       <div
         className={cn(
           "shrink-0 border-t border-border-hairline bg-background",
-          embedded ? "sticky bottom-0 py-2" : "px-4 py-2",
+          embedded
+            ? "sticky bottom-0 py-2"
+            : isCompactViewport
+              ? "px-4 pt-2 pb-[max(0.5rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
+              : "px-4 py-2",
         )}
       >
         {actions}

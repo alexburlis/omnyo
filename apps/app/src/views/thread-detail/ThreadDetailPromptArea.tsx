@@ -2697,22 +2697,32 @@ export function ThreadDetailPromptArea({
             ? null
             : `${needsYouKey}:${inboxReasonData.needsYou?.text ?? ""}`;
 
+  const openMobileDecision =
+    hostedDecisionKey !== null
+      ? expandDecision
+      : canOpenProseAskDecision
+        ? handleOpenProseAskDecision
+        : null;
+
   const mobileNeedsYou = useMobileNeedsYouPresentation(
     thread.id,
     mobileNeedsYouKey,
+    openMobileDecision ?? undefined,
   );
 
   const hasMobileNeedsYou = mobileNeedsYouKey !== null;
   const firstMobilePayload = firstMobileInteraction?.payload;
 
   const mobileNeedsYouText =
-    firstMobilePayload?.kind === "user_question"
-      ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
-      : firstMobileInteraction !== undefined
-        ? "Review the pending request"
-        : (mobileNativeQuestions[0]?.question.prompt ??
-          inboxReasonData.needsYou?.text ??
-          "Your answer is needed");
+    hostedDecisionKey !== null && hostedDecisionPrompt.trim().length > 0
+      ? hostedDecisionPrompt
+      : firstMobilePayload?.kind === "user_question"
+        ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
+        : firstMobileInteraction !== undefined
+          ? "Review the pending request"
+          : (mobileNativeQuestions[0]?.question.prompt ??
+            inboxReasonData.needsYou?.text ??
+            "Your answer is needed");
 
   const archiveReadinessRow = useMobileArchiveReadinessRow(
     thread,
@@ -2729,7 +2739,7 @@ export function ThreadDetailPromptArea({
     hasMobileNeedsYou && mobileNeedsYou.presentation !== "chat" ? (
       <MobileNeedsYouRow
         text={mobileNeedsYouText}
-        onReply={mobileNeedsYou.reply}
+        onReply={openMobileDecision ?? mobileNeedsYou.reply}
         onDismiss={mobileNeedsYou.dismiss}
       />
     ) : null;
@@ -2738,6 +2748,7 @@ export function ThreadDetailPromptArea({
     shouldQueueFollowUpMessage(runtimeDisplayStatus) || isStopRequested;
 
   const mobileNativeOrProviderReply =
+    openMobileDecision === null &&
     hasMobileNeedsYou &&
     mobileNeedsYou.presentation === "reply" &&
     (orderedPendingInteractions.length > 0 ||
@@ -2767,6 +2778,7 @@ export function ThreadDetailPromptArea({
     ) : null;
 
   const mobileNeedsYouSheet =
+    openMobileDecision === null &&
     hasMobileNeedsYou &&
     orderedPendingInteractions.length === 0 &&
     mobileNativeQuestions.length === 0 ? (
