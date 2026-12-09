@@ -255,6 +255,12 @@ describe("composer suggestion", () => {
       publish(ready());
       await screen.findByText("Update the README, then push.");
 
+      if (compactViewport) {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Show suggested reply" }),
+        );
+      }
+
       fireEvent.click(screen.getByRole("button", { name: "Send suggestion" }));
 
       expect(submitDraft).toHaveBeenCalledTimes(1);
@@ -629,12 +635,17 @@ describe("composer suggestion card on compact viewports", () => {
   const LONG =
     "Looks good.\n\nBefore pushing:\n- check the iPad layout\n- run the composer tests again";
 
-  it("shows the full suggestion in a card above the editor and leaves the editor placeholder alone", async () => {
+  it("previews the phone suggestion above the editor and reveals the full card on request", async () => {
     renderComposer("", { compactViewport: true });
     publish(ready(LONG));
 
-    await waitFor(() =>
-      expect(card().textContent).toContain("Suggested reply"),
+    await waitFor(() => card());
+    expect(card().textContent).toContain(LONG);
+    expect(
+      screen.queryByRole("button", { name: "Send suggestion" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show suggested reply" }),
     );
     expect(
       card().querySelector("[data-composer-suggestion-text]")?.textContent,
@@ -647,13 +658,16 @@ describe("composer suggestion card on compact viewports", () => {
     ).toBeTruthy();
   });
 
-  it("sends the suggestion with one tap on Send, even after the editor was pressed", async () => {
+  it("sends the revealed suggestion after the editor was pressed", async () => {
     const { submitDraft, onSubmit } = renderComposer("", {
       compactViewport: true,
     });
 
     publish(ready());
     await waitFor(() => card());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show suggested reply" }),
+    );
 
     fireEvent.pointerDown(editorElement());
     act(() => editorElement().focus());
@@ -675,6 +689,9 @@ describe("composer suggestion card on compact viewports", () => {
     const suggestion = ready();
     publish(suggestion);
     await waitFor(() => card());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show suggested reply" }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Edit suggestion" }));
 
@@ -695,6 +712,9 @@ describe("composer suggestion card on compact viewports", () => {
     const suggestion = { ...ready(), onRegenerate };
     publish(suggestion);
     await waitFor(() => card());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show suggested reply" }),
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: "Suggest another reply" }),
@@ -705,7 +725,7 @@ describe("composer suggestion card on compact viewports", () => {
     expect(suggestion.onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps Send visible but disabled with the reason while submitting is blocked", async () => {
+  it("keeps revealed Send disabled with the reason while submitting is blocked", async () => {
     const { submitDraft } = renderComposer("", {
       compactViewport: true,
       submission: { disabled: true, disabledReason: "The host is offline." },
@@ -713,6 +733,9 @@ describe("composer suggestion card on compact viewports", () => {
 
     publish(ready());
     await waitFor(() => card());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show suggested reply" }),
+    );
 
     const send = screen.getByRole("button", { name: "Send suggestion" });
     expect(send.hasAttribute("disabled")).toBe(true);
@@ -735,6 +758,9 @@ describe("composer suggestion card on compact viewports", () => {
       renderComposer("", { compactViewport: true });
       publish(ready());
       await waitFor(() => card());
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show suggested reply" }),
+      );
 
       const row = document.querySelector("[data-promptbox-action-row]");
       expect(row).not.toBeNull();

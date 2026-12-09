@@ -90,13 +90,12 @@ import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
-import type { ThreadContextWindowIndicator } from "@/components/thread/timeline";
+import { ThreadContextWindowIndicator } from "@/components/thread/timeline";
 import { formatCompactTokenCount } from "@/components/thread/timeline/thread-context-window-usage";
 import type { PromptBoxChatMenu } from "@/components/promptbox/PromptBoxActionsMenu";
 import {
   AutoCompactionChip,
   CompactBeforeSendChip,
-  CompactBeforeSendNotice,
   type AutoCompactionOffer,
   type CompactBeforeSendOffer,
 } from "@/components/promptbox/CompactBeforeSendChip";
@@ -308,6 +307,7 @@ function FollowUpPromptBoxWithComposer({
   queuedMessageCount,
   activePromptMode = null,
   composer,
+  contextWindowUsage,
   compactBeforeSend = null,
   autoCompaction = null,
   execution,
@@ -891,14 +891,6 @@ function FollowUpPromptBoxWithComposer({
     showTerminal,
   ]);
 
-  const compactFirstNotice =
-    isCompactViewport && compactBeforeSend?.compactFirst ? (
-      <CompactBeforeSendNotice
-        tokens={compactBeforeSend.tokens}
-        onCompactFirstChange={compactBeforeSend.onCompactFirstChange}
-      />
-    ) : null;
-
   const composerMinHeight = isCompactViewport
     ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
     : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
@@ -1056,6 +1048,9 @@ function FollowUpPromptBoxWithComposer({
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
                 ) : null}
+                {contextWindowUsage ? (
+                  <ThreadContextWindowIndicator usage={contextWindowUsage} />
+                ) : null}
                 {composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">
                     <ComposerTerminalToggleButton
@@ -1136,7 +1131,6 @@ function FollowUpPromptBoxWithComposer({
           stack={stack}
           inlineCompanion={inlineCompanion}
           queue={queue}
-          compactFirstNotice={compactFirstNotice}
           statusTray={
             usesStatusTray
               ? {
@@ -1171,7 +1165,6 @@ interface DefaultFollowUpComposerProps {
   stack: ReactNode | null;
   inlineCompanion: ReactNode;
   queue: ReactNode | null;
-  compactFirstNotice: ReactNode | null;
   statusTray: {
     id: string;
     open: boolean;
@@ -1198,7 +1191,6 @@ function DefaultFollowUpComposer({
   stack,
   inlineCompanion,
   queue,
-  compactFirstNotice,
   statusTray,
 }: DefaultFollowUpComposerProps) {
   const showsPluginBanners =
@@ -1263,7 +1255,6 @@ function DefaultFollowUpComposer({
               <>
                 <ComposerBannerStack className="empty:hidden">
                   {attention}
-                  {compactFirstNotice}
                   {pendingInteraction}
                 </ComposerBannerStack>
                 {statusTray.hasContent ? (
@@ -1281,10 +1272,13 @@ function DefaultFollowUpComposer({
                   onContentChange={statusTray.onContentChange}
                 >
                   {statusContent}
+                  {pendingInteraction === null ? inlineCompanion : null}
                 </ComposerStatusTray>
               </>
             )}
-            {pendingInteraction === null ? inlineCompanion : null}
+            {statusTray === null && pendingInteraction === null
+              ? inlineCompanion
+              : null}
             <ComposerWorkingDock>
               {composerLip}
               <div data-follow-up-composer-anchor="">

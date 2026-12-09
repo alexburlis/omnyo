@@ -296,7 +296,7 @@ export function StickyUserMessage({
       ref={anchorRef}
       data-sticky-user-message=""
       data-state={current ? "open" : "closed"}
-      className="pointer-events-none sticky top-0 z-20 h-0 [overflow-anchor:none]"
+      className="pointer-events-none sticky top-0 z-20 h-0 max-md:hidden [overflow-anchor:none]"
     >
       {shown ? (
         <div

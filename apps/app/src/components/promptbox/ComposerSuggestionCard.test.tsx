@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
 
 const TEXT =
@@ -53,4 +54,32 @@ it("shows a short suggestion as plain text without an expand control", () => {
 
   expect(suggestionText().textContent).toBe(TEXT);
   expect(screen.queryByRole("button", { expanded: false })).toBeNull();
+});
+
+it("shows a phone preview and reveals the existing send and edit actions on demand", () => {
+  const onSend = vi.fn();
+  const onEdit = vi.fn();
+  const onDismiss = vi.fn();
+  render(
+    <CompactViewportOverrideProvider isCompactViewport>
+      <TooltipProvider>
+        <ComposerSuggestionCard
+          suggestion={{ status: "ready", text: TEXT, onDismiss }}
+          animate={false}
+          send={{ blockedReason: null, onSend }}
+          onEdit={onEdit}
+        />
+      </TooltipProvider>
+    </CompactViewportOverrideProvider>,
+  );
+  expect(screen.queryByRole("button", { name: "Send suggestion" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show suggested reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send suggestion" }));
+  expect(onSend).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Edit suggestion" }));
+  expect(onEdit).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Hide suggested reply" }));
+  expect(screen.queryByRole("button", { name: "Send suggestion" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
+  expect(onDismiss).toHaveBeenCalledOnce();
 });
