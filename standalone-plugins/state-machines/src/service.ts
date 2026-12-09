@@ -1875,6 +1875,15 @@ export class StateMachineService {
       };
     });
   }
+  private attentionHistory(instanceId: string, limit = -1): AttentionItem[] {
+    // Older entry transitions recorded the resolution time only in the indexed column.
+    return rows(
+      attentionSchema,
+      this.query(
+        "SELECT json_set(document,'$.resolvedAt',resolved_at) AS document FROM sm_attention WHERE instance_id=? ORDER BY rowid DESC LIMIT ?",
+      ).all(instanceId, limit),
+    ).reverse();
+  }
   /** Load complete unbounded thread invocations, open attention, and skipped failures for sidebar projection. */
   listInstanceSidebarHistory(instanceId: string, actor?: Actor) {
     this.ownedInstance(instanceId, actor);
@@ -1887,12 +1896,7 @@ export class StateMachineService {
       ).all(instanceId),
     );
 
-    const allAttention = rows(
-      attentionSchema,
-      this.query("SELECT document FROM sm_attention WHERE instance_id=? ORDER BY rowid").all(
-        instanceId,
-      ),
-    );
+    const allAttention = this.attentionHistory(instanceId);
 
     return {
       threadInvocations,
@@ -1942,10 +1946,7 @@ export class StateMachineService {
 
     const instance = this.instance(instanceId);
 
-    const allAttention = rows(
-      attentionSchema,
-      this.query("SELECT document FROM sm_attention WHERE instance_id=?").all(instanceId),
-    );
+    const allAttention = this.attentionHistory(instanceId);
 
     return this.skippedInvocationsFrom(
       this.listInstanceThreadInvocations(instanceId, actor),
@@ -2047,12 +2048,7 @@ export class StateMachineService {
       ).all(input.instanceId),
     ).reverse();
 
-    const attentionItems = rows(
-      attentionSchema,
-      this.query(
-        "SELECT document FROM sm_attention WHERE instance_id=? ORDER BY rowid DESC LIMIT 200",
-      ).all(input.instanceId),
-    ).reverse();
+    const attentionItems = this.attentionHistory(input.instanceId, 200);
 
     return { invocations, inboxEvents, attentionItems };
   }
@@ -2699,8 +2695,8 @@ export class StateMachineService {
         entry.entryId,
       );
       this.query(
-        "UPDATE sm_attention SET resolved_at=? WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL",
-      ).run(this.clock(), instance.instanceId, instance.entryId);
+        "UPDATE sm_attention SET resolved_at=?,document=json_set(document,'$.resolvedAt',?) WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL",
+      ).run(entry.exitedAt, entry.exitedAt, instance.instanceId, instance.entryId);
       instance.context = context;
       instance.revision++;
       microsteps++;

@@ -686,6 +686,50 @@ describe("public RPC boundary", () => {
     });
   });
 
+  test.each(["current", "legacy"])(
+    "clears recovered uncertainty in %s sidebar and cycle history",
+    async (format) => {
+      const f = fixture();
+      const { instance } = await publish(f);
+      signal(f.service, instance.instanceId);
+      await f.service.tick();
+      const step = f.adapter.starts[0]!;
+      const cycle = { instanceId: instance.instanceId, cycleKey: step.entryId };
+      f.adapter.settle(step, { status: "uncertain", confirmedLive: false });
+      f.advance();
+      await f.service.tick();
+      expect(await f.handlers.sm_cycle_inspect(cycle, ownerRpcContext)).toMatchObject({
+        ok: true,
+        value: { rowState: "needs-input", pendingAttention: [{ kind: "uncertain" }] },
+      });
+
+      f.adapter.settle(step);
+      f.advance(30_000);
+      await f.service.tick();
+
+      if (format === "legacy") {
+        f.database
+          .prepare(
+            "UPDATE sm_attention SET document=json_set(document,'$.resolvedAt',NULL) WHERE entry_id=? AND resolved_at IS NOT NULL",
+          )
+          .run(step.entryId);
+      }
+
+      expect(f.service.listAttention({ instanceId: instance.instanceId })).toEqual([]);
+      expect(
+        await f.handlers.sm_sidebar_list({ projectId: "project" }, ownerRpcContext),
+      ).toMatchObject({
+        ok: true,
+        value: [{ instances: [{ cycles: [{ key: step.entryId, attentionKind: null }] }] }],
+      });
+      expect(await f.handlers.sm_cycle_inspect(cycle, ownerRpcContext)).toMatchObject({
+        ok: true,
+        value: { rowState: "done", pendingAttention: [] },
+      });
+      expect(f.adapter.starts).toHaveLength(1);
+    },
+  );
+
   test("projects Option C checkoff/blocked counts and retains sm_cycle_inspect context after cleanup", async () => {
     const f = fixture();
     const { createSentryAutoSolveDraft } = await import("../templates/index.js");
