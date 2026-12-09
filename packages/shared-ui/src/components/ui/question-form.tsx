@@ -1029,7 +1029,7 @@ export function QuestionFormActions({
   return (
     <div
       data-question-form-actions=""
-      className="flex shrink-0 items-center gap-2"
+      className="@container flex shrink-0 items-center gap-2 @max-[20rem]:[&_button]:px-4"
     >
       <Button
         type="button"
@@ -1063,7 +1063,7 @@ export function QuestionFormActions({
           <span
             data-question-submit-hint=""
             aria-hidden="true"
-            className="shrink-0 text-xs text-subtle-foreground"
+            className="shrink-0 text-xs text-subtle-foreground pointer-coarse:hidden"
           >
             {hint}
           </span>

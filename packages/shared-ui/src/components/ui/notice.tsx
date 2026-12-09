@@ -36,8 +36,6 @@ const NOTICE_DEFAULT_ICON: Record<StatusTone, IconName> = {
   neutral: "Info",
 };
 
-export const NOTICE_ROW_HEIGHT = 32;
-
 export type NoticeProps = Omit<
   ComponentPropsWithoutRef<"section">,
   "children"
@@ -52,7 +50,7 @@ export type NoticeProps = Omit<
   footer?: ReactNode;
 };
 
-/** One-row status banner: tone icon, bold heading and message on one line, actions on the right; wraps only when the text needs it. `bare` drops the frame for a notice inside a surface that already has chrome. */
+/** One-row status banner: tone icon, bold heading and message on one line, actions on the right. Actions float after the text, so they share its last line when it has room and drop to their own right-aligned row only when it does not. On touch, action buttons draw at 28 px with a 36 px hit area so they stay centered on the text line. `bare` drops the frame for a notice inside a surface that already has chrome. */
 export function Notice({
   tone = "neutral",
   variant = "framed",
@@ -79,41 +77,50 @@ export function Notice({
       )}
       {...props}
     >
-      <div className="flex min-w-[min(100%,14rem)] flex-1 items-start gap-2">
-        {iconName === null ? null : (
-          <Icon
-            name={iconName}
-            className={cn(
-              "mt-[3px] size-3.5 shrink-0",
-              NOTICE_ACCENT_CLASS[tone],
-            )}
-            aria-hidden="true"
-          />
-        )}
-        <div className="min-w-0 flex-1">
-          {heading === undefined || heading === null ? null : (
-            <>
-              <span
-                className={cn("mr-0.5 font-medium", NOTICE_TITLE_CLASS[tone])}
-              >
-                {heading}
-              </span>{" "}
-            </>
+      {iconName === null ? null : (
+        <Icon
+          name={iconName}
+          className={cn(
+            "mt-[3px] size-3.5 shrink-0",
+            NOTICE_ACCENT_CLASS[tone],
           )}
-          {children}
-          {meta === undefined || meta === null ? null : (
-            <>
-              {" "}
-              <span className="ml-0.5 text-muted-foreground">{meta}</span>
-            </>
-          )}
-        </div>
-      </div>
-      {actions === undefined || actions === null ? null : (
-        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
-          {actions}
-        </div>
+          aria-hidden="true"
+        />
       )}
+      <div
+        className={cn(
+          "flow-root min-w-0 flex-1",
+          actions !== undefined && actions !== null && "pointer-coarse:pb-1",
+        )}
+      >
+        {heading === undefined || heading === null ? null : (
+          <>
+            <span
+              className={cn("mr-0.5 font-medium", NOTICE_TITLE_CLASS[tone])}
+            >
+              {heading}
+            </span>{" "}
+          </>
+        )}
+        {children}
+        {meta === undefined || meta === null ? null : (
+          <>
+            {" "}
+            <span className="ml-0.5 text-muted-foreground">{meta}</span>
+          </>
+        )}
+        {actions === undefined || actions === null ? null : (
+          <div
+            data-notice-actions=""
+            className={cn(
+              "float-right ml-1.5 flex max-w-full flex-wrap items-center justify-end gap-1",
+              "pointer-coarse:-mt-0.5 pointer-coarse:-mb-1.5 [&_:is(button,a)]:pointer-coarse:h-7 [&_:is(button,a)]:pointer-coarse:px-2.5 [&_:is(button,a)]:relative [&_:is(button,a)]:pointer-coarse:before:absolute [&_:is(button,a)]:pointer-coarse:before:inset-x-0 [&_:is(button,a)]:pointer-coarse:before:-inset-y-1",
+            )}
+          >
+            {actions}
+          </div>
+        )}
+      </div>
       {footer === undefined || footer === null ? null : (
         <div className="basis-full">{footer}</div>
       )}
