@@ -688,7 +688,7 @@ describe("FollowUpPromptBox", () => {
     ).toBeNull();
   });
 
-  it("renders inlineCompanion directly above the phone composer without gating it behind Show chat status", () => {
+  it("tucks the phone companion into chat status while keeping it accessible", () => {
     mocks.isCompactViewport = true;
     render(
       <FollowUpPromptBox
@@ -703,15 +703,33 @@ describe("FollowUpPromptBox", () => {
     );
 
     const bar = screen.getByTestId("glance-inline-bar");
-    expect(bar.closest("[data-composer-status-tray]")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Show chat status" }),
-    ).toBeNull();
+    const tray = bar.closest<HTMLElement>("[data-composer-status-tray]");
+
+    if (!tray) throw new Error("Expected status tray");
+    expect(tray.hasAttribute("inert")).toBe(true);
+    const content = tray.firstElementChild;
+
+    if (!content) throw new Error("Expected status tray content");
+    act(() => {
+      resizeObserverCallback?.(
+        [
+          {
+            target: content,
+            borderBoxSize: [{ blockSize: 40 }],
+            contentRect: { height: 40 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show chat status" }));
+    expect(tray.hasAttribute("inert")).toBe(false);
+    expect(tray.dataset.open).toBe("");
   });
 
   it.each([true, false])(
-    "words a forced compaction above the phone composer only while a send would compact (compactFirst: %s)",
-    (compactFirst) => {
+    "keeps the phone compaction choice in the chat menu without a duplicate notice (compactFirst: %s)",
+    async (compactFirst) => {
       mocks.isCompactViewport = true;
       const onCompactFirstChange = vi.fn();
       const props = createFollowUpPromptBoxProps({ kind: "ready" });
@@ -731,23 +749,18 @@ describe("FollowUpPromptBox", () => {
 
       expect(screen.queryByRole("button", { name: /tokens/ })).toBeNull();
 
-      const notice = screen.queryByRole("region", {
-        name: "Compact before sending",
-      });
-
-      if (!compactFirst) {
-        expect(notice).toBeNull();
-
-        return;
-      }
-
-      if (notice === null) throw new Error("Expected a compaction notice");
-      expect(notice.textContent).toContain("Next send compacts 120k tokens");
-      expect(notice.closest("[data-promptbox]")).toBeNull();
+      expect(
+        screen.queryByRole("region", {
+          name: "Compact before sending",
+        }),
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Prompt actions" }));
       fireEvent.click(
-        within(notice).getByRole("button", { name: "Keep history" }),
+        await screen.findByRole("switch", { name: /Compact before sending/ }),
       );
-      expect(onCompactFirstChange).toHaveBeenCalledExactlyOnceWith(false);
+      expect(onCompactFirstChange).toHaveBeenCalledExactlyOnceWith(
+        !compactFirst,
+      );
     },
   );
 
@@ -1473,7 +1486,7 @@ describe("FollowUpPromptBox", () => {
     );
   });
 
-  it("keeps compaction and approvals accessible without a context ring", () => {
+  it("shows desktop context usage alongside compaction and approvals", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
     render(
       <FollowUpPromptBox
@@ -1499,10 +1512,11 @@ describe("FollowUpPromptBox", () => {
 
     expect(accessoryOrder).toEqual([
       expect.stringMatching(/^Compact .+ tokens before sending$/),
+      "Context window",
       "Permission mode",
     ]);
 
-    expect(screen.queryByRole("button", { name: "Context window" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Context window" })).toBeTruthy();
     expect(screen.queryByText("Compact 120k")).toBeNull();
 
     for (const name of ["Permission mode"]) {
