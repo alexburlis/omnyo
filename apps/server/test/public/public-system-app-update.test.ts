@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SystemAppUpdateStatus } from "@omnyo/server-contract";
 import { readJson } from "../helpers/json.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -90,6 +90,124 @@ describe("/api/v1/system/app-update", () => {
         expect(response.status).toBe(403);
       }
     }));
+
+  it("lets a signed-in owner phone force or cancel during a drain and binds that login to the paired device", async () => {
+    const draining: SystemAppUpdateStatus = {
+      support: { kind: "supported", mode: "private" },
+      activity: {
+        phase: "draining",
+        startedAt: "2026-10-01T00:00:00Z",
+        stopsRunningChatsAt: "2026-10-01T01:00:00Z",
+        targetVersion: "1.0.2",
+      },
+      current: { commit: null, version: "1.0.1" },
+      available: {
+        channel: "private",
+        version: "1.0.2",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+      },
+      blocked: null,
+      idleWaitReason: null,
+      lastResult: null,
+      installsWhenIdle: true,
+      newTurnsPausedForUpdate: true,
+      runningThreadCount: 1,
+    };
+
+    const apply = vi.fn(async () => draining);
+
+    const cancel = vi.fn(async () => ({
+      ...draining,
+      activity: { phase: "idle" as const },
+      newTurnsPausedForUpdate: false,
+    }));
+
+    await withTestHarness(
+      {
+        appUpdateService: {
+          getStatus: async () => draining,
+          apply,
+          cancel,
+          acknowledgeResult: async () => draining,
+          dispose: () => undefined,
+          getCurrentCommit: () => null,
+        },
+      },
+      async (harness) => {
+        const phone = {
+          ...MACHINE_HEADERS,
+          "x-omnyo-gate-user-id": "relay-owner",
+          "x-omnyo-gate-machine-id": "phone",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+        };
+
+        const owner = {
+          "x-omnyo-gate-user-role": "owner",
+          "x-omnyo-gate-user-id": "relay-owner",
+          "x-omnyo-gate-auth": "session",
+          "x-omnyo-gate-caller-surface": "app",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+        };
+
+        const post = (
+          path: string,
+          headers: Record<string, string>,
+          body?: object,
+        ) =>
+          harness.app.request(API + path, {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+
+        const start = await post("/mobile-login/start", phone);
+        expect(start.status).toBe(200);
+        const { code } = (await start.json()) as { code: string };
+        const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+        expect(start.headers.get("set-cookie")).toMatch(/HttpOnly/i);
+        const signedPhone = { ...phone, cookie };
+        const force = { confirmInterruptingThreads: true };
+        expect((await post("/apply", signedPhone, force)).status).toBe(403);
+
+        for (const headers of [
+          phone,
+          { ...owner, "x-omnyo-gate-user-id": "another-owner" },
+          { ...owner, "x-omnyo-gate-user-role": "member" },
+          { ...owner, "x-omnyo-gate-caller-surface": "cli" },
+        ]) {
+          expect(
+            (await post("/mobile-login/confirm", headers, { code })).status,
+          ).toBe(403);
+        }
+
+        expect(
+          (await post("/mobile-login/confirm", owner, { code })).status,
+        ).toBe(200);
+        expect(
+          (await post("/mobile-login/confirm", owner, { code })).status,
+        ).toBe(403);
+
+        for (const headers of [
+          phone,
+          { ...signedPhone, "x-omnyo-gate-machine-id": "worker" },
+          { ...signedPhone, "x-omnyo-gate-user-id": "another-owner" },
+          { ...signedPhone, "x-omnyo-gate-user-role": "member" },
+        ]) {
+          expect((await post("/apply", headers, force)).status).toBe(403);
+        }
+
+        expect((await post("/apply", signedPhone, force)).status).toBe(200);
+        expect(apply).toHaveBeenCalledExactlyOnceWith(force);
+        const cancelled = await post("/cancel", signedPhone);
+        expect(await readJson(cancelled)).toMatchObject({
+          newTurnsPausedForUpdate: false,
+        });
+        expect(cancel).toHaveBeenCalledOnce();
+      },
+    );
+  });
 
   it("does not let machine credentials force launcher checks", async () => {
     const forced: boolean[] = [];

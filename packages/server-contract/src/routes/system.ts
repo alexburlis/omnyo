@@ -66,6 +66,7 @@ import {
 import {
   systemAppUpdateAcknowledgeRequestSchema,
   systemAppUpdateApplyRequestSchema,
+  mobileUpdateLoginCodeSchema,
   systemAppUpdateQuerySchema,
   systemCliSkillsStatusQuerySchema,
   systemEnvironmentProvidersQuerySchema,
@@ -321,6 +322,19 @@ export const systemRoutes = {
     "/system/web-update/rollback",
     jsonRequest(webUpdateRollbackSchema),
     jsonResponse<WebUpdateStatus>(),
+  ),
+  mobileUpdateLogin: getRoute(
+    "/system/app-update/mobile-login",
+    jsonResponse<{ signedIn: boolean }>(),
+  ),
+  startMobileUpdateLogin: postRoute(
+    "/system/app-update/mobile-login/start",
+    jsonResponse<{ code: string }>(),
+  ),
+  confirmMobileUpdateLogin: postRoute(
+    "/system/app-update/mobile-login/confirm",
+    jsonRequest(mobileUpdateLoginCodeSchema),
+    jsonResponse<{ ok: true }>(),
   ),
   appUpdate: getRoute(
     "/system/app-update",

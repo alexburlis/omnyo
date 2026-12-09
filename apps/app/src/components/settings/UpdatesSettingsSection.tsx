@@ -20,6 +20,7 @@ import {
   UPDATE_STATE_PRESENTATION,
   type UpdateState,
 } from "@omnyo/domain/update-state";
+import { MobileUpdateLogin } from "./MobileUpdateLogin";
 import { Button, type ButtonProps } from "@omnyo/shared-ui/button";
 import { Collapsible, CollapsibleContent } from "@omnyo/shared-ui/collapsible";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
@@ -802,6 +803,37 @@ function InAppUpdateRow({
       (activity.step === "Waiting for idle" ||
         activity.step === "Draining for restart"));
 
+  const cancelButton =
+    onCancel === null ? null : (
+      <RowStateControl
+        state={status.blocked === null ? "in-progress" : "failed"}
+        actionIcon="X"
+        actionTooltip="Cancel the update"
+        actionLabel="Cancel the update"
+        loading={cancelPending}
+        onClick={onCancel}
+      />
+    );
+
+  if (
+    isPrivate &&
+    status.blocked !== null &&
+    status.newTurnsPausedForUpdate &&
+    (status.blocked.code === "app_update_recovery_required" || waitingForIdle)
+  ) {
+    return row(
+      name,
+      cancelButton,
+      <RowStateCaption state="failed">Update blocked</RowStateCaption>,
+      <span>
+        {status.blocked.message}{" "}
+        {status.blocked.code ? (
+          <code className="font-mono">{status.blocked.code}</code>
+        ) : null}
+      </span>,
+    );
+  }
+
   const updateNowButton =
     available === null || status.blocked !== null || onApply === null ? null : (
       <RowStateControl
@@ -893,16 +925,7 @@ function InAppUpdateRow({
       <>
         {drainButton}
         {updateNowButton}
-        {onCancel === null ? null : (
-          <RowStateControl
-            state="in-progress"
-            actionIcon="X"
-            actionTooltip="Cancel the update"
-            actionLabel="Cancel the update"
-            loading={cancelPending}
-            onClick={onCancel}
-          />
-        )}
+        {cancelButton}
       </>,
       <RowStateCaption state="in-progress">
         {isDraining
@@ -2134,6 +2157,7 @@ export function UpdatesSettingsSection() {
     (appUpdate?.support.kind === "supported" &&
       (appUpdate.available !== null ||
         appUpdate.activity.phase !== "idle" ||
+        appUpdate.newTurnsPausedForUpdate ||
         pendingAppUpdateResult(appUpdate) !== null));
 
   const relevantFleetMachines = inventory.machines.filter(
@@ -2305,7 +2329,9 @@ export function UpdatesSettingsSection() {
   return (
     <div className="space-y-6">
       <OmnyoUpdatesCard headerAction={checkForUpdatesButton}>
-        {serverRunsSeparately ? serverAppRow : appRow}
+        <MobileUpdateLogin needsUpdateAccess={appUpdateVisible}>
+          {serverRunsSeparately ? serverAppRow : appRow}
+        </MobileUpdateLogin>
         {serverRunsSeparately ? desktopClientRow : null}
       </OmnyoUpdatesCard>
 

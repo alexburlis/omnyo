@@ -34,6 +34,7 @@ import { SidebarMenuItem } from "@/components/ui/sidebar.js";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useUpdateInventory } from "@/hooks/useUpdateInventory";
 import { useMachineAttention } from "@/hooks/useMachineAttention";
+import { nativeShellServerSummary } from "@/lib/native-shell";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -270,6 +271,11 @@ export function SidebarUpdatesBadge({
   const openUpdatesSettings = () => {
     onNavigate?.();
     void navigate(updatesRoutePath);
+  };
+
+  const openServerUpdate = () => {
+    if (nativeShellServerSummary()?.mode === "connect") openUpdatesSettings();
+    else setConfirmingUpdateNow(true);
   };
 
   if (compact) {
@@ -516,7 +522,7 @@ export function SidebarUpdatesBadge({
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        onClick={() => setConfirmingUpdateNow(true)}
+                        onClick={openServerUpdate}
                         aria-label={updateNowLabel}
                         data-testid="sidebar-updates-badge-omnyo"
                         className={CHIP_CLASS}
@@ -677,7 +683,7 @@ export function SidebarUpdatesBadge({
           Update details
         </ContextMenuItem>
         {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
-          <ContextMenuItem onSelect={() => setConfirmingUpdateNow(true)}>
+          <ContextMenuItem onSelect={openServerUpdate}>
             <Icon name="Download" aria-hidden />
             {failure === null ? "Update Server" : "Retry Server"}
           </ContextMenuItem>
