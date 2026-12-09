@@ -20,7 +20,7 @@ const REACH_AFTER = 0.45;
 
 const ARROW_PX = 40;
 
-const GEOMETRY_MS = 250;
+const GEOMETRY_MS = 2000;
 
 const GRACE_MS = 160;
 
@@ -342,6 +342,8 @@ export function startBeatStepper({
   let raf = 0;
   let animating = false;
   let expected = 0;
+  let cancelNativeScroll: (() => void) | null = null;
+  let pinnedTimer = 0;
   let pending = 0;
   let gesture: Gesture = "released";
   let gestureSum = 0;
@@ -442,7 +444,11 @@ export function startBeatStepper({
   const overlayScrollbars = () => window.innerWidth === root.clientWidth;
 
   const finish = () => {
+    cancelNativeScroll?.();
+    cancelNativeScroll = null;
     cancelAnimationFrame(raf);
+    window.clearTimeout(pinnedTimer);
+    pinnedTimer = 0;
     raf = 0;
     animating = false;
     release();
@@ -455,11 +461,14 @@ export function startBeatStepper({
 
     if (to === undefined) return;
     finish();
-    announce(target);
     const from = window.scrollY;
     const distance = to - from;
 
-    if (Math.abs(distance) < 1) return;
+    if (Math.abs(distance) < 1) {
+      announce(target);
+
+      return;
+    }
 
     const duration =
       pace === "touch"
@@ -478,6 +487,60 @@ export function startBeatStepper({
     entering = !insideTrack(from, stops);
     expected = from;
 
+    const complete = () => {
+      finish();
+      const queued = pending;
+      pending = 0;
+
+      if (!queued) return;
+      const move = plan(window.scrollY, queued, geometry());
+
+      if (move.kind === "step" || move.kind === "enter") {
+        go(move.beat, pace === "touch" ? "touch" : "scroll");
+      }
+    };
+
+    // INVARIANT: the landed Mac stays pinned across stops while the caption, rail and desktop animate independently.
+    if (
+      !entering &&
+      pace !== "touch" &&
+      !coarse.matches &&
+      pin.hasAttribute("data-landed")
+    ) {
+      expected = to;
+      window.scrollTo({ top: to, behavior: "instant" });
+      announce(target);
+      pinnedTimer = window.setTimeout(complete, duration);
+
+      return;
+    }
+
+    announce(target);
+
+    if (entering && pace !== "touch" && "onscrollend" in document) {
+      const ended = () => {
+        if (Math.abs(window.scrollY - to) > 1) {
+          pending = 0;
+        }
+
+        document.removeEventListener("scrollend", ended);
+        cancelNativeScroll = null;
+        complete();
+
+        if (!animating) sync();
+      };
+
+      cancelNativeScroll = () => {
+        document.removeEventListener("scrollend", ended);
+        window.scrollTo({ top: window.scrollY, behavior: "instant" });
+      };
+
+      document.addEventListener("scrollend", ended);
+      window.scrollTo({ top: to, behavior: "smooth" });
+
+      return;
+    }
+
     const frame = (now: number) => {
       if (
         frozen === null &&
@@ -494,7 +557,6 @@ export function startBeatStepper({
       const t = Math.min(1, Math.max(0, (now - startedAt) / duration));
       expected = from + distance * curve(t);
       window.scrollTo({ top: expected, behavior: "instant" });
-      expected = window.scrollY;
 
       if (t < 1) {
         raf = requestAnimationFrame(frame);
@@ -502,16 +564,7 @@ export function startBeatStepper({
         return;
       }
 
-      finish();
-      const queued = pending;
-      pending = 0;
-
-      if (!queued) return;
-      const move = plan(window.scrollY, queued, geometry());
-
-      if (move.kind === "step" || move.kind === "enter") {
-        go(move.beat, pace === "touch" ? "touch" : "scroll");
-      }
+      complete();
     };
 
     raf = requestAnimationFrame(frame);
@@ -802,6 +855,11 @@ export function startBeatStepper({
   };
 
   const handleScroll = () => {
+    if (pinnedTimer && Math.abs(window.scrollY - expected) > TOLERANCE) {
+      pending = 0;
+      finish();
+    }
+
     if (animating || steer()) return;
     sync();
   };

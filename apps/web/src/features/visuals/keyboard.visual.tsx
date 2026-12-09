@@ -45,8 +45,11 @@ function Title({ name, match }: { name: string; match: readonly number[] }) {
         return order === -1 ? (
           character
         ) : (
-          <b key={index} className={`is-q${order}`}>
+          <b key={index}>
             {character}
+            <strong className={`fv-keys-hi is-q${order}`} aria-hidden="true">
+              {character}
+            </strong>
           </b>
         );
       })}
@@ -100,23 +103,34 @@ export function Visual() {
       <div className="fv-keys-scrim" />
       <section className="fv-keys-palette">
         <div className="fv-keys-input">
-          {QUERY.map((letter, index) => (
-            <span key={letter} className={`fv-keys-letter is-q${index}`}>
-              {letter}
-            </span>
-          ))}
-          <span className="fv-keys-caret" />
+          <span className="fv-keys-typed">
+            {QUERY.map((letter, index) => (
+              <span key={letter} className={`fv-keys-letter is-q${index}`}>
+                {letter}
+              </span>
+            ))}
+            <span className="fv-keys-caret" />
+          </span>
           <span className="fv-keys-placeholder">Search commands…</span>
         </div>
-        <div className="fv-keys-list">
-          <p className="fv-keys-label">Threads</p>
-          {SETTLED.map((command, index) => (
-            <Command key={command.name} command={command} on={index === 0} />
-          ))}
-          <div className="fv-keys-rest">
-            {DROPPED.map((command) => (
-              <Command key={command.name} command={command} on={false} />
-            ))}
+        <div className="fv-keys-body">
+          <div className="fv-keys-list">
+            <div className="fv-keys-inner">
+              <p className="fv-keys-label">Threads</p>
+              {SETTLED.map((command, index) => (
+                <Command
+                  key={command.name}
+                  command={command}
+                  on={index === 0}
+                />
+              ))}
+              <div className="fv-keys-rest">
+                {DROPPED.map((command) => (
+                  <Command key={command.name} command={command} on={false} />
+                ))}
+              </div>
+            </div>
+            <span className="fv-keys-more" aria-hidden="true" />
           </div>
         </div>
       </section>

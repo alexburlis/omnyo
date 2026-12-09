@@ -45,7 +45,12 @@ export function Visual() {
             <p className="is-a">
               Ran pnpm test date-parser <em>2 failed</em> · 6.1s
             </p>
-            <p className="is-run">Running pnpm test date-parser</p>
+            <p className="is-run">
+              <span>Running pnpm test date-parser</span>
+              <span className="fv-waits-run-hl" aria-hidden="true">
+                Running pnpm test date-parser
+              </span>
+            </p>
             <p className="is-b">
               Ran pnpm test date-parser <em>1 failed</em> · 5.4s
             </p>

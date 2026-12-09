@@ -32,6 +32,27 @@
   );
 }
 
+/* Avoid sampling the moving scene through the header on every display refresh. */
+@media (min-width: 821px) {
+  .lab-launch > .site-nav[data-mac-visible]::before {
+    --sn-glass: var(--paper);
+    --sn-glass-strong: var(--paper);
+
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition: none;
+  }
+
+  .lab-launch .veil {
+    transform: translateZ(0);
+  }
+}
+
+.lab-launch .particles[data-empty],
+.lab-launch .veil:not([data-wiping]) > i {
+  visibility: hidden;
+}
+
 .lab-launch .veil::after {
   content: "";
   position: absolute;
@@ -109,17 +130,28 @@
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 55%, transparent);
+  position: relative;
+}
+
+.lab-launch .hero-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  will-change: transform, opacity;
   animation: hero-live 2.4s ease-out infinite;
 }
 
 @keyframes hero-live {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 55%, transparent);
+  from {
+    transform: scale(1);
+    opacity: 0.55;
   }
   70%,
-  100% {
-    box-shadow: 0 0 0 7px color-mix(in oklab, var(--accent) 0%, transparent);
+  to {
+    transform: scale(3);
+    opacity: 0;
   }
 }
 
@@ -164,8 +196,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lab-launch .hero-live {
+  .lab-launch .hero-live::after {
     animation: none;
+    opacity: 0;
   }
 
   .lab-launch .hero-count::before {
@@ -189,52 +222,93 @@
 .lab-combined-a-v2.lab-launch .walk-section[data-tone="stage"] {
   opacity: 1;
 }
-.lab-launch .walkthrough {
+.lab-launch {
   --mac-w: min(
     calc(100vw - 2 * var(--pad)),
-    calc((100svh - 316px) * 1.52),
-    1160px
+    calc((100svh - 292px) * 1.277),
+    1560px
   );
+}
+.lab-launch .walkthrough {
   --stage-mix: inherit;
 
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   justify-items: center;
   align-items: center;
-  row-gap: clamp(12px, 2svh, 24px);
-  padding: 78px var(--pad) 22px;
+  row-gap: clamp(8px, 1.4svh, 18px);
+  padding: 72px var(--pad) 16px;
 }
 
 .lab-launch .walk-copy {
   position: relative;
   z-index: 3;
-  width: min(100%, calc(var(--mac-w) * 1.06));
+  width: min(100%, max(calc(var(--mac-w) * 1.3), 920px));
 }
 .lab-launch .walk-copy .kinetic-word {
   grid-template-columns: minmax(0, 1fr) minmax(0, 36ch);
 }
 .lab-launch .walk-copy .kinetic-word h3 {
-  font-size: clamp(28px, min(2.9vw, 4.6svh), 46px);
+  font-size: clamp(26px, min(2.5vw, 4svh), 40px);
   white-space: normal;
   text-wrap: balance;
 }
 .lab-launch .walk-copy .kinetic-problem {
-  margin-bottom: 10px;
-  font-size: clamp(15px, 1.2vw, 18px);
+  margin-bottom: 6px;
+  font-size: clamp(14px, 1.1vw, 17px);
 }
 .lab-launch .walk-copy .kinetic-word-detail {
   font-size: 15px;
 }
 
-/* The component's own full-width rule would otherwise win, so the class pair sizes the Mac to the stage. */
-.lab-launch .walk-mac {
-  --mac-drop: -88%;
-  --mac-perspective: 1900px;
-
+/* The Mac itself is not in this grid: it sits in .mac-layer, pinned across the hero and this section, and
+   mac-stage.ts lays it over this slot. */
+.lab-launch .walk-mac-slot {
   position: relative;
-  z-index: 2;
   width: var(--mac-w);
-  align-self: end;
+  aspect-ratio: 336 / 263;
+  align-self: center;
+}
+.lab-launch .mac-track {
+  position: relative;
+}
+.lab-launch .mac-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.lab-launch .mac-pinned {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+}
+.lab-launch .walk-mac {
+  position: absolute;
+  top: var(--slot-y, 0);
+  left: var(--slot-x, 0);
+  width: var(--slot-w, 0);
+}
+/* Where the Mac waits in the hero: angled toward the copy with room beneath the front lip for its contact shadow. */
+.lab-open-5.lab-launch .hero {
+  z-index: 3;
+}
+.lab-launch .hero-stage {
+  align-self: stretch;
+}
+.lab-open-5.lab-launch .hero-mark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+}
+.lab-launch .hero-spot {
+  position: absolute;
+  top: 48%;
+  left: 45%;
+  width: min(101%, 80svh);
+  translate: -50% -50%;
+  aspect-ratio: 336 / 263;
 }
 .lab-open-5.lab-combined-kinetic.lab-launch .walk-rail {
   position: relative;
@@ -248,6 +322,18 @@
 .lab-open-5.lab-combined-kinetic.lab-launch .walk-rail::after {
   width: 75%;
 }
+.lab-open-5.lab-combined-kinetic.lab-launch .walk-rail::after {
+  transform: scaleX(0);
+}
+.lab-open-5.lab-combined-kinetic.lab-launch .walk-rail[data-step="1"]::after {
+  transform: scaleX(0.333333);
+}
+.lab-open-5.lab-combined-kinetic.lab-launch .walk-rail[data-step="2"]::after {
+  transform: scaleX(0.666667);
+}
+.lab-open-5.lab-combined-kinetic.lab-launch .walk-rail[data-step="3"]::after {
+  transform: scaleX(1);
+}
 /* Captions and the rail wait until the Mac has turned to face the visitor. */
 .lab-launch:not(.is-reduced) :is(.walk-copy, .walk-rail) {
   opacity: 0;
@@ -257,11 +343,231 @@
     transform 0.8s var(--ease);
 }
 .lab-launch:not(.is-reduced)
+  .walk-section:not([data-idle])
+  .walkthrough:not([data-landed])
+  :is(.walk-copy, .walk-rail) {
+  will-change: opacity, transform;
+}
+.lab-launch:not(.is-reduced)
   .walkthrough[data-landed]
   :is(.walk-copy, .walk-rail) {
   opacity: 1;
   transform: none;
 }
+.walk-copy .kinetic-problem-ink {
+  display: none;
+}
+
+/* Crossfade the painted ink and extend the strike on the compositor during a desktop snap. */
+@media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-word {
+    visibility: visible;
+    pointer-events: none;
+    transition: none;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-word.is-current {
+    pointer-events: auto;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-copy
+    :is(h3 > span, .kinetic-word-detail, .kinetic-problem) {
+    will-change: transform, opacity;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-copy
+    .kinetic-problem-strike::before {
+    will-change: transform;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-copy
+    .kinetic-problem-ink,
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-rail
+    .kinetic-rail-time,
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-rail
+    .kinetic-rail-label::after {
+    will-change: opacity;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-rail::after {
+    will-change: transform;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-rail
+    .kinetic-rail-dot::before,
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-section:not([data-idle])
+    .walkthrough[data-landed]
+    .walk-rail
+    .kinetic-rail-dot::after {
+    will-change: opacity, transform;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-problem {
+    color: var(--muted);
+    transition:
+      opacity 0.3s,
+      transform 0.7s var(--ease);
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-word.is-current
+    .kinetic-problem {
+    transition-delay: 0s, 0s;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-rail
+    .is-current {
+    color: inherit;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-copy
+    .kinetic-problem-strike {
+    position: relative;
+    display: inline-block;
+    background: none;
+    transition: none;
+  }
+
+  .lab-launch .walk-copy .kinetic-problem-strike::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: calc(56% - 1.12px);
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.65s var(--ease);
+  }
+
+  .lab-launch .walk-copy .is-current .kinetic-problem-strike::before {
+    transform: scaleX(1);
+    transition-delay: 0.45s;
+  }
+
+  .lab-launch .walk-copy .kinetic-problem-ink {
+    position: absolute;
+    inset: 0;
+    display: block;
+    color: var(--fg);
+    transition: opacity 0.5s;
+  }
+
+  .lab-launch .walk-copy .is-current .kinetic-problem-ink {
+    opacity: 0;
+    transition-delay: 0.6s;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-rail
+    li
+    .kinetic-rail-dot {
+    position: relative;
+    border-color: color-mix(in oklab, var(--fg) 40%, transparent);
+    background: var(--bg);
+    box-shadow: none;
+    transition: none;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::before,
+  .lab-launch .walk-rail .kinetic-rail-dot::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    opacity: 0;
+    transition:
+      opacity 0.3s,
+      transform 0.3s;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::before {
+    inset: -5px;
+    background: color-mix(in oklab, var(--accent) 26%, transparent);
+    transform: scale(0.53);
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-dot::after {
+    background: var(--accent);
+  }
+
+  .lab-launch .walk-rail .is-current .kinetic-rail-dot::before {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .lab-launch .walk-rail :is(.is-current, .is-past) .kinetic-rail-dot::after {
+    opacity: 1;
+  }
+
+  .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+    .walk-rail
+    .kinetic-rail-label {
+    position: relative;
+    color: var(--muted);
+    transition: none;
+  }
+
+  .lab-launch .walk-rail .kinetic-rail-label::after {
+    content: attr(data-label) / "";
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--fg);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+
+  .lab-launch .walk-rail .is-current .kinetic-rail-label::after {
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .lab-launch .walk-rail button:hover .kinetic-rail-label::after {
+      opacity: 1;
+    }
+
+    .lab-open-5.lab-combined-kinetic.lab-launch:not(.is-reduced)
+      .walk-rail
+      button:hover
+      .kinetic-rail-dot {
+      border-color: var(--accent);
+    }
+  }
+}
+
 /* A warm key light above the Mac, a floor glow under it and a faint dot grid keep the dark stage from reading as flat black. */
 .walk-sky,
 .walk-sky > * {
@@ -348,376 +654,20 @@
   inherits: false;
   initial-value: 0;
 }
-/* A menu bar fills the strip beside the notch, so the camera hides nothing and the app reads as running on a real Mac. */
-.walk-display {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  background: #000;
-}
-.walk-menubar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 2.5cqw;
-  padding: 0 1.4cqw;
-  background: rgb(24 24 26);
-  color: rgb(255 255 255 / 0.88);
-  font:
-    500 1.1cqw/1 -apple-system,
-    BlinkMacSystemFont,
-    var(--sans);
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-html:not(.dark) .walk-menubar {
-  background: rgb(236 236 238);
-  color: rgb(0 0 0 / 0.84);
-}
-.walk-menubar-side {
-  display: flex;
-  align-items: center;
-  gap: 1.5cqw;
-}
-.walk-menubar b {
-  font-weight: 700;
-}
-.walk-menubar svg {
-  width: auto;
-  height: 1.05cqw;
-}
-.walk-menubar .walk-menubar-apple {
-  height: 1.3cqw;
-  translate: 0 -0.08cqw;
-}
-.walk-menubar-battery {
-  position: relative;
-  width: 2cqw;
-  height: 0.95cqw;
-  padding: 0.12cqw;
-  border: 0.08cqw solid color-mix(in oklab, currentColor 55%, transparent);
-  border-radius: 0.26cqw;
-  background: linear-gradient(90deg, currentColor 0 74%, transparent 0)
-    content-box;
-}
-.walk-menubar-battery::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: -0.26cqw;
-  width: 0.14cqw;
-  height: 0.36cqw;
-  border-radius: 0 0.1cqw 0.1cqw 0;
-  background: color-mix(in oklab, currentColor 55%, transparent);
-  translate: 0 -50%;
-}
-.walk-window {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  container-type: size;
-  contain: layout;
-}
 /* Layout containment keeps each walkthrough step change from relaying out the whole page. */
 .lab-launch:not(.is-reduced) .walkthrough {
   contain: size layout;
 }
-/* The window opens from the corner where the logo's dot lands, behind the outline the dots trace (particles.ts). */
-.lab-launch[data-morph] .walk-window {
-  --open: clamp(0, (var(--arrive, 0) - 0.6) / 0.3, 1.4);
-
-  clip-path: circle(calc(var(--open) * 150%) at calc(100% - 4px) 4px);
-}
 .lab-launch.is-reduced .walk-section {
   height: auto;
 }
-/* The list clips like a scrolled list so the import action stays in view. */
-.am-import {
-  --am-import-gap: clamp(8px, 3cqh, 24px);
-
-  display: flex;
-  flex-direction: column;
-  width: min(94%, 560px);
-  max-height: calc(100% - 2 * var(--am-import-gap));
-  margin: var(--am-import-gap) auto;
-}
-.am-import-head,
-.am-import-foot {
-  flex: none;
-}
-.am-import-list {
-  min-height: 0;
-}
-.walkthrough .am-thread > * {
-  flex-shrink: 0;
-}
-.am-import-head,
-.am-import-row,
-.am-import-foot,
-.am-ask-head,
-.am-ask-foot,
-.am-board-head,
-.am-col-head,
-.am-msg {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.am-import-head,
-.am-import-foot {
-  padding: 10px 4px;
-}
-.am-import-title,
-.am-import-text,
-.am-opt-text,
-.am-msg-body {
-  display: grid;
-  gap: 2px;
-}
-.am-import-title b {
-  font-size: 18px;
-}
-.am-import-title span,
-.am-import-text span:last-child,
-.am-import-foot,
-.am-channel-head span,
-.am-ask-why {
-  color: var(--am-dim);
-  font-size: 12px;
-}
-.am-import-count,
-.am-ask-count,
-.am-took,
-.am-board-head .am-primary {
-  margin-left: auto;
-  color: var(--am-dim);
-}
-.am-import-list,
-.am-ask,
-.am-term {
-  border: 1px solid var(--am-hair);
-  border-radius: 9px;
-  overflow: hidden;
-}
-.am-import-row {
-  padding: 7px 12px;
-  background: var(--am-canvas);
-}
-.am-import-row + .am-import-row {
-  border-top: 1px solid var(--am-seam);
-}
-.am-box,
-.am-primary {
-  flex: none;
-  background: var(--am-text);
-  color: var(--am-canvas);
-  border-radius: 5px;
-  padding: 4px 8px;
-  font-weight: 600;
-}
-.am-box {
-  height: 14px;
-  width: 14px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-}
-.am-box::before {
-  content: "✓";
-  font-size: 11px;
-}
-.am-box .am-i,
-.am-import-icon {
-  display: none;
-}
-.am-ask {
-  background: var(--am-canvas);
-}
-.am-ask-body,
-.am-ask-head,
-.am-term-cmd,
-.am-term-out {
-  padding: 9px 12px;
-}
-.am-ask-head,
-.am-term-cmd,
-.am-import-row--all {
-  background: var(--am-chrome);
-}
-.am-ask-q {
-  font-weight: 650;
-}
-.am-opt {
-  margin-top: 6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-  border-radius: 5px;
-}
-.am-opt.is-picked {
-  background: var(--am-select);
-}
-.am-radio {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1px solid var(--am-dim);
-}
-.is-picked .am-radio {
-  border: 4px solid var(--am-text);
-}
-.am-opt em,
-.am-opt-text span,
-.am-opt kbd {
-  font-size: 11px;
-  color: var(--am-dim);
-}
-.am-opt kbd {
-  margin-left: auto;
-}
-.am-ask-foot {
-  justify-content: flex-end;
-}
-.am-term {
-  font: 12px/1.4 var(--mono);
-  background: var(--am-canvas);
-}
-.am-term-label,
-.am-task-id {
-  font-size: 10px;
-  color: var(--am-dim);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.am-pass,
-.am-exit {
-  color: var(--am-ok-text);
-}
-.am-board {
-  height: 100%;
-  display: grid;
-  grid-template-rows: auto 1fr;
-  background: var(--am-side);
-}
-.am-board-main,
-.am-channel {
-  padding: 12px;
-}
-.am-board-head {
-  padding-bottom: 10px;
-}
-.am-seg {
-  color: var(--am-dim);
-  word-spacing: 7px;
-}
-.am-cols {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 7px;
-}
-.am-col-head {
-  font-weight: 600;
-  font-size: 11px;
-}
-.am-task {
-  display: grid;
-  gap: 4px;
-  padding: 8px;
-  margin-top: 6px !important;
-  background: var(--am-canvas);
-  border: 1px solid var(--am-hair);
-  border-radius: 6px;
-  font-size: 12px;
-}
-.am-task.is-selected {
-  border-color: var(--am-attn);
-}
-.am-chat-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--am-soft);
-  font-size: 10px;
-}
-.am-channel {
-  border-top: 1px solid var(--am-hair);
-  background: var(--am-canvas);
-}
-.am-channel-head {
-  display: flex;
-  justify-content: space-between;
-}
-.am-msg {
-  margin-top: 8px !important;
-  align-items: flex-start;
-}
-.am-msg-body {
-  display: block;
-  font-size: 12px;
-}
-.am-msg-body > b {
-  margin-right: 6px;
-}
-.am-msg-text {
-  display: block;
-}
-.am-face {
-  border-radius: 50%;
-  background: var(--am-select);
-  padding: 2px 6px;
-}
-.am-channel-composer {
-  color: var(--am-dim);
-  margin-top: 12px !important;
-}
-.am-board-head .am-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--am-canvas);
-}
-.am-seg {
-  display: inline-flex;
-  gap: 6px;
-}
-@container (min-width:600px) {
-  .am-board {
-    grid-template-columns: minmax(0, 1fr) minmax(145px, 27%);
-    grid-template-rows: 1fr;
-  }
-  .am-channel {
-    border-top: 0;
-    border-left: 1px solid var(--am-hair);
-  }
-  .am-channel-head {
-    display: grid;
-    gap: 3px;
-  }
-  .am-channel-composer {
-    border: 1px solid var(--am-hair);
-    border-radius: 6px;
-    padding: 6px;
-  }
-}
-@container (max-width:599px) {
-  .am-board {
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-  .am-msg:has(+ .am-msg),
-  .am-channel-composer {
-    display: none;
-  }
-}
-@container (max-width:1050px) {
-  .am-cols {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .am-col:first-child,
-  .am-col:last-child {
-    display: none;
-  }
+/* Without the scroll story the Mac is not pinned: it lies over its slot and scrolls with the page. */
+.lab-launch.is-reduced .mac-pinned {
+  position: absolute;
+  top: var(--walk-top, 100svh);
+  right: 0;
+  left: 0;
+  height: 0;
 }
 @media (max-width: 820px) {
   .lab-launch .walkthrough {
@@ -726,8 +676,11 @@ html:not(.dark) .walk-menubar {
     grid-template-rows: auto minmax(0, 1fr) auto;
     padding: 70px max(16px, 4vw) 18px;
   }
-  .lab-launch .walk-mac {
-    align-self: center;
+  .lab-launch .mac-pinned {
+    margin-top: var(--walk-top, 100svh);
+  }
+  .lab-launch.is-reduced .mac-pinned {
+    margin-top: 0;
   }
   .lab-launch .walk-copy .kinetic-word {
     grid-template-columns: minmax(0, 1fr);
@@ -737,12 +690,6 @@ html:not(.dark) .walk-menubar {
   }
   .lab-open-5.lab-combined-kinetic.lab-launch .walk-rail .kinetic-rail-label {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .walkthrough .am * {
-    animation: none !important;
-    transition: none !important;
   }
 }
 
@@ -797,8 +744,8 @@ html:not(.dark) .walk-menubar {
     transform 0.9s var(--ease) calc(0.35s + var(--i, 0) * 0.09s);
 }
 
-.lab-combined-a-v2[data-reveal] [data-in] .promise-grid li::before,
-.lab-combined-a-v2[data-reveal] [data-in] .promise-grid li > * {
+.lab-combined-a-v2[data-reveal] .promises[data-in] > .promise-grid > li::before,
+.lab-combined-a-v2[data-reveal] .promises[data-in] > .promise-grid > li > * {
   opacity: 1;
   transform: none;
 }
@@ -929,6 +876,7 @@ html:not(.dark) .walk-menubar {
   border: 1px solid color-mix(in oklab, var(--fg) 11%, transparent);
   border-radius: 22px;
   background-color: color-mix(in oklab, var(--fg) 2.5%, transparent);
+  contain: layout style paint;
 }
 
 .lab-combined-a-v2 .chapter-visual img {
@@ -939,6 +887,10 @@ html:not(.dark) .walk-menubar {
   box-shadow:
     0 0 0 1px rgb(12 12 13 / 0.08),
     0 18px 50px -28px rgb(12 12 13 / 0.4);
+}
+
+.lab-combined-a-v2 .chapter-visual--art {
+  --tile-bg: color-mix(in oklab, var(--fg) 2.5%, var(--bg));
 }
 
 .lab-combined-a-v2 .chapter-visual--art .tile-visual {

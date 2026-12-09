@@ -67,53 +67,55 @@ export function Terminal({
       className={`win win-${index} ${entry.wait ? "win--wait" : ""}`}
       data-win
     >
-      <div className="win-bar">
-        <span className="win-lights" />
-        <span className="win-title">{entry.title}</span>
-      </div>
-      <div className="win-body">
-        {command === null ? null : (
-          <p
-            className="win-line win-cmd"
-            style={
-              {
-                "--chars": command.length,
-                "--type": `${typeMs}ms`,
-              } as CSSProperties
-            }
-          >
-            <span className="win-prompt">{first.slice(0, 1)}</span>{" "}
-            <span className="win-type">{command}</span>
-          </p>
-        )}
-        {output.map((line, lineIndex) => (
-          <p
-            className={`win-line ${line.startsWith("✓") ? "win-ok" : ""}`}
-            key={`${index}-${lineIndex}`}
-            style={delay(printAt(lineIndex))}
-          >
-            {line}
-            {command === null && !entry.wait && lineIndex === last ? (
-              <span className="win-cursor win-cursor--inline" />
-            ) : null}
-          </p>
-        ))}
-        {entry.wait ? (
-          <p
-            className="win-line win-wait"
-            style={delay(printAt(output.length))}
-          >
-            {entry.wait}
-          </p>
-        ) : command === null ? null : (
-          <p
-            className="win-line win-next"
-            style={delay(printAt(output.length))}
-          >
-            <span className="win-prompt">{first.slice(0, 1)}</span>{" "}
-            <span className="win-cursor" />
-          </p>
-        )}
+      <div className="win-frame">
+        <div className="win-bar">
+          <span className="win-lights" />
+          <span className="win-title">{entry.title}</span>
+        </div>
+        <div className="win-body">
+          {command === null ? null : (
+            <p
+              className="win-line win-cmd"
+              style={
+                {
+                  "--chars": command.length,
+                  "--type": `${typeMs}ms`,
+                } as CSSProperties
+              }
+            >
+              <span className="win-prompt">{first.slice(0, 1)}</span>{" "}
+              <span className="win-type">{command}</span>
+            </p>
+          )}
+          {output.map((line, lineIndex) => (
+            <p
+              className={`win-line ${line.startsWith("✓") ? "win-ok" : ""}`}
+              key={`${index}-${lineIndex}`}
+              style={delay(printAt(lineIndex))}
+            >
+              {line}
+              {command === null && !entry.wait && lineIndex === last ? (
+                <span className="win-cursor win-cursor--inline" />
+              ) : null}
+            </p>
+          ))}
+          {entry.wait ? (
+            <p
+              className="win-line win-wait"
+              style={delay(printAt(output.length))}
+            >
+              {entry.wait}
+            </p>
+          ) : command === null ? null : (
+            <p
+              className="win-line win-next"
+              style={delay(printAt(output.length))}
+            >
+              <span className="win-prompt">{first.slice(0, 1)}</span>{" "}
+              <span className="win-cursor" />
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -177,7 +179,12 @@ export function KineticShell({
       ref={rootRef}
       className={`lab-open-5 ${className} ${reduced ? "is-reduced" : ""}`}
     >
-      {reduced ? null : <div className="veil" data-veil aria-hidden="true" />}
+      {reduced ? null : (
+        <div className="veil" data-veil aria-hidden="true">
+          <i className="veil-ring" />
+          <i className="veil-fill" />
+        </div>
+      )}
       {reduced ? null : (
         <canvas className="particles" data-particles aria-hidden="true" />
       )}

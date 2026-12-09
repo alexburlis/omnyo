@@ -1,4 +1,3 @@
-import "../../components/app-mock/app-mock.css";
 import "./home-styles.css";
 
 import { memo } from "react";
