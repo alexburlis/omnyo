@@ -880,7 +880,9 @@ export function startStory(
     return Boolean(track && track.top < 0 && track.bottom > height);
   };
 
-  const canvasPlace = (morphing: boolean) => {
+  const canvasPlace = (morphing: boolean, phone: boolean) => {
+    if (!phone) return { rides: false, x: 0, y: 0 };
+
     const page = layoutRect(root);
 
     return {
@@ -982,7 +984,7 @@ export function startStory(
 
     const phone = vw <= PHONE_MAX_WIDTH;
     const morphing = morphReady;
-    const place = canvasPlace(morphing);
+    const place = canvasPlace(morphing, phone);
     const hero = measure(scenes.hero, vh);
     const story = measure(scenes.story, vh);
     const app = measure(scenes.app, vh);

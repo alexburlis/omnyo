@@ -413,10 +413,29 @@ export function SiteNav({
 
   useEffect(() => {
     let last = scrollY;
-    let lastHidden: boolean | null = null;
-    let lastScrolled: boolean | null = null;
+    let appliedHidden: boolean | null = null;
+    let appliedScrolled: boolean | null = null;
+    let pendingHidden: boolean | null = null;
+    let pendingScrolled: boolean | null = null;
+    let frame = 0;
 
-    const update = () => {
+    const flush = () => {
+      const node = header.current;
+
+      if (!node) return;
+
+      if (pendingHidden !== null && pendingHidden !== appliedHidden) {
+        appliedHidden = pendingHidden;
+        node.toggleAttribute("data-hidden", pendingHidden);
+      }
+
+      if (pendingScrolled !== null && pendingScrolled !== appliedScrolled) {
+        appliedScrolled = pendingScrolled;
+        node.toggleAttribute("data-scrolled", pendingScrolled);
+      }
+    };
+
+    const read = (immediate = false) => {
       const node = header.current;
 
       if (!node) return;
@@ -424,43 +443,45 @@ export function SiteNav({
       const y = scrollY;
 
       if (Math.abs(y - last) > NAV_SCROLL_SLOP || y <= NAV_SCROLL_SLOP) {
-        const hide =
+        pendingHidden =
           y > NAV_HIDE_AFTER &&
           y > last &&
-          node.querySelector("details[open]") === null;
-
-        if (hide !== lastHidden) {
-          lastHidden = hide;
-          node.toggleAttribute("data-hidden", hide);
-        }
+          (pendingHidden === true ||
+            node.querySelector("details[open]") === null);
 
         last = y;
       }
 
-      const scrolled = y > NAV_SCROLL_SLOP;
+      pendingScrolled = y > NAV_SCROLL_SLOP;
 
-      if (scrolled !== lastScrolled) {
-        lastScrolled = scrolled;
-        node.toggleAttribute("data-scrolled", scrolled);
+      if (
+        pendingHidden === appliedHidden &&
+        pendingScrolled === appliedScrolled
+      ) {
+        return;
       }
-    };
 
-    let frame = 0;
+      if (immediate) {
+        flush();
 
-    const scheduleUpdate = () => {
+        return;
+      }
+
       if (frame) return;
 
       frame = requestAnimationFrame(() => {
         frame = 0;
-        update();
+        flush();
       });
     };
 
-    update();
-    addEventListener("scroll", scheduleUpdate, { passive: true });
+    const onScroll = () => read(false);
+
+    read(true);
+    addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
-      removeEventListener("scroll", scheduleUpdate);
+      removeEventListener("scroll", onScroll);
 
       if (frame) cancelAnimationFrame(frame);
     };

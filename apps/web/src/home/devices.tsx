@@ -514,13 +514,20 @@ const HARDWARE: Record<MachineId, () => ReactNode> = {
   box: Box,
 };
 
+const CLUSTER_SCROLL_SETTLE_MS = 120;
+
 function useCluster() {
   const ref = useRef<HTMLElement>(null);
+  const lastScrollAtRef = useRef(0);
   const [server, setServer] = useState(0);
   const [phase, setPhase] = useState<Phase>("move");
   const [playing, setPlaying] = useState(false);
   const [manual, setManual] = useState(false);
   const [reduced, setReduced] = useState(false);
+
+  const isScrollSettled = (now = performance.now()) =>
+    lastScrollAtRef.current === 0 ||
+    now - lastScrollAtRef.current >= CLUSTER_SCROLL_SETTLE_MS;
 
   useEffect(() => {
     const stage = ref.current;
@@ -530,18 +537,65 @@ function useCluster() {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const syncMotion = () => setReduced(motion.matches);
 
+    const onScroll = () => {
+      lastScrollAtRef.current = performance.now();
+    };
+
     syncMotion();
     motion.addEventListener("change", syncMotion);
+    window.addEventListener("scroll", onScroll, { passive: true });
     stage.classList.add("is-armed");
+
+    let pendingPlaying: boolean | null = null;
+    let playRaf = 0;
+
+    const applyPlaying = (wanted: boolean) => {
+      stage.classList.toggle("is-playing", wanted);
+      setPlaying(wanted);
+
+      if (!wanted) setManual(false);
+    };
+
+    const flushPlaying = (now: number) => {
+      playRaf = 0;
+
+      if (pendingPlaying === null) return;
+
+      if (!isScrollSettled(now)) {
+        playRaf = requestAnimationFrame(flushPlaying);
+
+        return;
+      }
+
+      const wanted = pendingPlaying;
+      pendingPlaying = null;
+      applyPlaying(wanted);
+    };
 
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry) return;
-        stage.classList.toggle("is-playing", entry.isIntersecting);
-        setPlaying(entry.isIntersecting);
 
-        if (entry.isIntersecting) stage.classList.add("is-in");
-        else setManual(false);
+        const wanted = entry.isIntersecting;
+
+        if (wanted) stage.classList.add("is-in");
+
+        if (!isScrollSettled()) {
+          pendingPlaying = wanted;
+
+          if (playRaf === 0) playRaf = requestAnimationFrame(flushPlaying);
+
+          return;
+        }
+
+        pendingPlaying = null;
+
+        if (playRaf !== 0) {
+          cancelAnimationFrame(playRaf);
+          playRaf = 0;
+        }
+
+        applyPlaying(wanted);
       },
       { rootMargin: "0px 0px -18% 0px" },
     );
@@ -549,6 +603,8 @@ function useCluster() {
     observer.observe(stage);
 
     return () => {
+      if (playRaf !== 0) cancelAnimationFrame(playRaf);
+      window.removeEventListener("scroll", onScroll);
       observer.disconnect();
       motion.removeEventListener("change", syncMotion);
     };
@@ -579,13 +635,37 @@ function useCluster() {
     };
 
     const [nextServer, nextPhase, wait] = next();
+    let settleRaf = 0;
+
+    const advanceWhenSettled = (now: number) => {
+      settleRaf = 0;
+
+      if (!isScrollSettled(now)) {
+        settleRaf = requestAnimationFrame(advanceWhenSettled);
+
+        return;
+      }
+
+      setServer(nextServer);
+      setPhase(nextPhase);
+    };
 
     const timer = window.setTimeout(() => {
+      if (!isScrollSettled()) {
+        settleRaf = requestAnimationFrame(advanceWhenSettled);
+
+        return;
+      }
+
       setServer(nextServer);
       setPhase(nextPhase);
     }, wait);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+
+      if (settleRaf !== 0) cancelAnimationFrame(settleRaf);
+    };
   }, [playing, reduced, phase, server, manual]);
 
   const choose = (index: number) => {

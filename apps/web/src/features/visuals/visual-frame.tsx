@@ -6,14 +6,32 @@ export interface VisualModule {
   Demo?: ComponentType;
 }
 
+const SCROLL_SETTLE_MS = 120;
+
 let liveObserver: IntersectionObserver | null = null;
 
 const pendingLive = new Map<HTMLElement, boolean>();
 
 let liveRaf = 0;
 
-function drainLive() {
+let lastScrollAt = 0;
+
+let scrollListening = false;
+
+function noteScroll() {
+  lastScrollAt = performance.now();
+}
+
+function drainLive(now: number) {
   liveRaf = 0;
+
+  if (pendingLive.size === 0) return;
+
+  if (lastScrollAt > 0 && now - lastScrollAt < SCROLL_SETTLE_MS) {
+    scheduleLive();
+
+    return;
+  }
 
   for (const [element, wantLive] of pendingLive) {
     pendingLive.delete(element);
@@ -40,6 +58,11 @@ function scheduleLive() {
 }
 
 function observeLive(element: HTMLElement) {
+  if (!scrollListening) {
+    scrollListening = true;
+    window.addEventListener("scroll", noteScroll, { passive: true });
+  }
+
   liveObserver ??= new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {

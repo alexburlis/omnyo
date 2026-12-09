@@ -2053,6 +2053,35 @@
   contain: layout style;
 }
 
+.desk-screen:not(.is-compact) {
+  overflow: visible;
+}
+
+.desk-screen:not(.is-compact) .dk-panel--import {
+  overflow: visible;
+}
+
+.desk-screen:not(.is-compact) .dk-panel--import .dk-side {
+  border-radius: 10px 0 0 10px;
+}
+
+.desk-screen:not(.is-compact) .dk-list {
+  overflow: visible;
+}
+
+.desk-screen:not(.is-compact) .dk-list-row--head {
+  border-radius: 8px 8px 0 0;
+}
+
+@media (min-width: 821px) and (prefers-reduced-motion: no-preference) {
+  .mac:not([data-mac-hidden])
+    .dk-panel--import.is-active
+    :is(.dk-imported, .dk-press, .dk-swap-a, .dk-swap-b, .dk-toast),
+  .mac:not([data-mac-hidden]) .dk-panel--import.is-active .dk-press::after {
+    will-change: transform, opacity;
+  }
+}
+
 @keyframes dk-fade {
   from {
     opacity: 0;

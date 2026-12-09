@@ -119,7 +119,7 @@ html:not(.dark) .mac {
 .mac-panel {
   position: absolute;
   z-index: 1;
-  overflow: clip;
+  overflow: visible;
   background: #030304;
 }
 
@@ -130,6 +130,7 @@ html:not(.dark) .mac {
   z-index: 100;
   border-radius: var(--panel-radius);
   box-shadow: 0 0 0 18px #030304;
+  clip-path: inset(0);
   pointer-events: none;
 }
 
