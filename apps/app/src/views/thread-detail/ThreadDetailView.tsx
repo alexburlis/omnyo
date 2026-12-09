@@ -230,6 +230,7 @@ import {
   type DecisionTimelineContextValue,
 } from "@/components/thread/decision-view/DecisionTimelineContext";
 import { ThreadDecisionViewLayer } from "@/components/thread/decision-view/ThreadDecisionViewLayer";
+import { useThreadInboxReasonData } from "@/components/thread/ThreadInboxReason";
 import { useSharingRealtimeSignals } from "@/lib/sharing";
 import {
   useThreadSecondaryPanelDrawerVisibility,
@@ -2832,6 +2833,46 @@ function ThreadDetailViewContent(
     [openLiveFilePreview, thread?.environmentId],
   );
 
+  const inboxReasonParentId =
+    thread?.parentThreadId ?? thread?.lifecycleOwnerThreadId ?? null;
+
+  const inboxReasonData = useThreadInboxReasonData(
+    threadId,
+    inboxReasonParentId,
+  );
+
+  const [dismissedProseKey, setDismissedProseKey] = useState<string | null>(
+    null,
+  );
+
+  const decisionProseAsk = useMemo(() => {
+    const needsYou = inboxReasonData.needsYou;
+
+    if (needsYou === null || needsYou.action.kind === "open-chat") {
+      return null;
+    }
+
+    const dismissKey = `${threadId}:${needsYou.latch}`;
+
+    if (dismissedProseKey === dismissKey) {
+      return null;
+    }
+
+    return {
+      needsYou,
+      askedAt: Math.max(
+        inboxReasonData.entry?.card?.since ?? 0,
+        inboxReasonData.entry?.sortAt ?? 0,
+      ),
+      onDismiss: () => setDismissedProseKey(dismissKey),
+    };
+  }, [
+    dismissedProseKey,
+    inboxReasonData.entry,
+    inboxReasonData.needsYou,
+    threadId,
+  ]);
+
   const decisionTimeline = useMemo<DecisionTimelineContextValue>(
     () => ({
       timelineRows,
@@ -3438,10 +3479,12 @@ function ThreadDetailViewContent(
               takeover={
                 <ThreadDecisionViewLayer
                   threadId={thread.id}
+                  threadTitle={threadTitle}
                   providerName={
                     threadProviderInfo?.displayName ?? thread.providerId
                   }
                   pendingInteractions={pendingInteractions}
+                  proseAsk={decisionProseAsk}
                   enabled={
                     threadEnvironmentGoneStatus === null &&
                     thread.archivedAt === null

@@ -14,7 +14,7 @@ const MAX_FREE_TEXT_LENGTH = 4096;
 export const MAX_OPTION_PREVIEW_LENGTH = 4096;
 
 /** Matches the domain limit for `question.context` in `@omnyo/domain` thread attention. */
-export const MAX_QUESTION_CONTEXT_LENGTH = 4096;
+export const MAX_QUESTION_CONTEXT_LENGTH = 32_768;
 
 const nonBlank = (value: string) => value.trim().length > 0;
 
@@ -105,7 +105,7 @@ const toolQuestionSchema = z.strictObject({
     .max(MAX_QUESTION_CONTEXT_LENGTH)
     .optional()
     .describe(
-      "What the owner must see to answer, shown beside the options: a short Markdown summary, a table, a Markdown image or an HTML fragment starting with a tag. Make it self-contained and never refer to earlier messages. Omit it when the question and option descriptions already say everything.",
+      "Exhaustive, self-contained decision brief shown beside the options: all facts, trade-offs, recommendation, tables, fenced code blocks (with language tags), unified diff blocks, Markdown images, or HTML fragments needed to decide without reading the chat. Never refer to earlier messages and do not duplicate this brief in a chat message before asking.",
     ),
   options: z
     .array(toolOptionSchema)

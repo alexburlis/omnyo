@@ -29,6 +29,10 @@ import {
 } from "@/lib/notifications/notification-store";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import {
+  buildNeedsYouTriagePath,
+  selectNeedsYouTriageQueue,
+} from "@/components/thread/decision-view/needs-you-triage";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 import {
@@ -52,6 +56,8 @@ interface NeedsYouState {
   enabled: boolean;
   pageOpen: boolean;
   openPage(): void;
+  startTriage: (() => void) | null;
+  triageCount: number;
   refresh(): void;
   archive(row: NeedsYouRow): void;
   counts: ReturnType<typeof countNeedsYou>;
@@ -66,6 +72,8 @@ const NeedsYouContext = createContext<NeedsYouState>({
   enabled: false,
   pageOpen: false,
   openPage: () => {},
+  startTriage: null,
+  triageCount: 0,
   refresh: () => {},
   archive: () => {},
   counts: countNeedsYou([]),
@@ -126,7 +134,12 @@ function toInboxRow(
 
   const open = () => {
     void navigate(
-      getThreadRoutePath({ projectId: entry.projectId, threadId: target }),
+      entry.state === "needs-you"
+        ? buildNeedsYouTriagePath({
+            projectId: entry.projectId,
+            threadId: target,
+          })
+        : getThreadRoutePath({ projectId: entry.projectId, threadId: target }),
     );
   };
 
@@ -363,6 +376,28 @@ export function NeedsYouHost({
 
   const rows = allRows.filter((row) => !hidden.has(row.key));
 
+  const triageQueue = useMemo(
+    () =>
+      selectNeedsYouTriageQueue(
+        inboxNeedsYouEntries(inbox.snapshot).filter(
+          (entry) => !hidden.has(`agents/${entry.threadId}/${entry.latch}`),
+        ),
+      ),
+    [hidden, inbox.snapshot],
+  );
+
+  const firstTriageTarget = triageQueue[0] ?? null;
+
+  const startTriage = useMemo(
+    () =>
+      firstTriageTarget === null
+        ? null
+        : () => {
+            void navigate(buildNeedsYouTriagePath(firstTriageTarget));
+          },
+    [firstTriageTarget, navigate],
+  );
+
   useEffect(() => {
     setHidden((current) => {
       if (current.size === 0) return current;
@@ -428,6 +463,8 @@ export function NeedsYouHost({
         enabled,
         pageOpen: pathname === NEEDS_YOU_ROUTE_PATH,
         openPage,
+        startTriage,
+        triageCount: triageQueue.length,
       }}
     >
       {enabled

@@ -1149,7 +1149,7 @@ describe("Decision view hosting", () => {
     expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
   });
 
-  it("leaves an approval inline even when the Decision view could host a question", () => {
+  it("keeps one minimized line in the composer when the Decision view owns a blocking approval ahead of a question", () => {
     const approval: PendingInteraction = {
       id: "interaction-approval",
       threadId: "thr_1",
@@ -1184,13 +1184,13 @@ describe("Decision view hosting", () => {
       ],
     });
 
-    expect(
-      screen.queryByRole("region", { name: "Needs your answer" }),
-    ).toBeNull();
-    expect(screen.getByText("Pending interaction")).toBeTruthy();
-    expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
-      expect.objectContaining({ providerName: "Codex" }),
-    );
+    const bar = screen.getByRole("region", { name: "Approval needed" });
+
+    expect(within(bar).getByText("git push")).toBeTruthy();
+    expect(bar.textContent).toContain("Codex is waiting");
+    expect(within(bar).getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(screen.queryByText("Pending interaction")).toBeNull();
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("true");
   });
 });
 

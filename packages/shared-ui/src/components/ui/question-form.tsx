@@ -90,7 +90,7 @@ const NOTE_HEIGHTS: Readonly<
   Record<QuestionFormSize, { rest: number; grown: number; max: number }>
 > = {
   compact: { rest: 36, grown: 72, max: 158 },
-  comfortable: { rest: 42, grown: 92, max: 220 },
+  comfortable: { rest: 38, grown: 76, max: 180 },
 };
 
 const NOTE_PLACEHOLDER = "Add a note or your own answer…";
@@ -543,22 +543,19 @@ function OptionMark({
     <span
       aria-hidden="true"
       className={cn(
-        "mt-0.5 flex shrink-0 items-center justify-center border-[1.5px]",
-        comfortable ? "size-[18px]" : "size-4",
+        "mt-0.5 flex size-4 shrink-0 items-center justify-center border-[1.5px]",
         multiSelect ? "rounded-sm" : "rounded-full",
         checked ? "border-primary text-primary" : "border-input",
       )}
     >
       {checked ? (
         multiSelect ? (
-          <Icon name="Check" className={comfortable ? "size-3" : "size-2.5"} />
-        ) : (
-          <span
-            className={cn(
-              "rounded-full bg-primary",
-              comfortable ? "size-2" : "size-1.5",
-            )}
+          <Icon
+            name="Check"
+            className={comfortable ? "size-2.5" : "size-2.5"}
           />
+        ) : (
+          <span className="size-1.5 rounded-full bg-primary" />
         )
       ) : null}
     </span>
@@ -735,7 +732,7 @@ export function QuestionPromptText({
       className={cn(
         "font-semibold text-foreground [overflow-wrap:anywhere]",
         size === "comfortable"
-          ? "text-[22px] leading-[30px] tracking-[-0.012em] text-pretty"
+          ? "text-[17px] leading-[23px] tracking-[-0.012em] text-pretty"
           : "text-[15px] leading-[22px]",
       )}
     >
@@ -830,10 +827,12 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-xl border text-left disabled:cursor-default",
+        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[2px] rounded-xl border text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
-        comfortable ? "gap-x-3 py-3 pl-3.5 pr-3" : "gap-x-2.5 py-2 pl-3 pr-2.5",
+        comfortable
+          ? "gap-x-2.5 py-2 pl-3 pr-2.5"
+          : "gap-x-2.5 py-2 pl-3 pr-2.5",
         checked
           ? "border-surface-selected-border bg-surface-selected shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]"
           : "border-(--material-line) bg-surface-raised enabled:hover:bg-surface-recessed",
@@ -842,8 +841,8 @@ function QuestionOptionCard({
       <OptionMark checked={checked} multiSelect={multiSelect} size={size} />
       <span
         className={cn(
-          "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-medium text-foreground [overflow-wrap:anywhere]",
-          comfortable ? "text-base leading-[22px]" : "text-sm leading-5",
+          "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-foreground [overflow-wrap:anywhere]",
+          comfortable ? "text-sm leading-5" : "text-sm leading-5",
         )}
       >
         <span className="min-w-0">{option.label}</span>
@@ -860,7 +859,7 @@ function QuestionOptionCard({
           id={descriptionId}
           className={cn(
             "col-start-2 text-muted-foreground",
-            comfortable ? "text-sm leading-[19px]" : "text-xs leading-[17px]",
+            comfortable ? "text-xs leading-[17px]" : "text-xs leading-[17px]",
           )}
         >
           {option.description}
@@ -893,10 +892,7 @@ export function QuestionOptionCards({
       role={question.multiSelect ? "group" : "radiogroup"}
       aria-label={question.prompt}
       onKeyDown={(event) => handleRadioArrows(event, controller)}
-      className={cn(
-        "flex flex-col",
-        size === "comfortable" ? "gap-2" : "gap-1.5",
-      )}
+      className="flex flex-col gap-1.5"
     >
       {question.options.map((option, index) => {
         const checked = state.selected.includes(option.value);
@@ -983,108 +979,128 @@ function QuestionNoteInput({
     ? undefined
     : shortcuts.get(String(question.options.length));
 
-  return (
-    <div
-      data-question-note=""
-      className={cn(
-        "relative",
-        comfortable
-          ? "[&_[data-voice-input-idle]>textarea]:pb-2.5"
-          : "[&_[data-voice-input-idle]>textarea]:pb-[7px]",
-      )}
-    >
-      <VoiceInputTextarea
-        ref={registerField}
-        aria-label={`${question.shortLabel} answer`}
-        aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-        value={value}
-        rows={1}
-        autoComplete="off"
-        disabled={controller.disabled}
-        placeholder={
-          answerField
-            ? ANSWER_PLACEHOLDER
-            : question.multiSelect || question.additiveNotes
-              ? NOTE_PLACEHOLDER
-              : OWN_ANSWER_PLACEHOLDER
-        }
-        onPaste={(event) => {
-          const images = Array.from(event.clipboardData.files).filter((file) =>
-            file.type.startsWith("image/"),
-          );
+  const hasImageAttach = controller.attachNoteImages !== undefined;
 
-          if (!controller.attachNoteImages || images.length === 0) return;
-          event.preventDefault();
-          void attachImages(images);
-        }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onValueChange={controller.setNote}
-        onVoiceInputActiveChange={controller.setVoiceBusy}
-        onKeyDown={(event) => {
-          if (
-            event.nativeEvent.isComposing ||
-            event.key !== "Enter" ||
-            (!event.metaKey && !event.ctrlKey)
-          )
-            return;
-          event.preventDefault();
-          controller.advance();
-        }}
+  return (
+    <div data-question-note="">
+      <div
         className={cn(
-          "block w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
-          FIELD_FOCUS_RING_CLASS,
-          CONTROL_HOVER_TRANSITION,
+          "group/note relative",
           comfortable
-            ? "py-2.5 pl-3.5 pr-[70px] text-sm"
-            : "py-[7px] pl-3 pr-[60px] text-sm",
-          COARSE_POINTER_TEXT_BASE_CLASS,
+            ? "[&_[data-voice-input-idle]>textarea]:pb-2"
+            : "[&_[data-voice-input-idle]>textarea]:pb-[7px]",
         )}
-        style={{
-          minHeight: `${heights.rest}px`,
-          maxHeight: `${heights.max}px`,
-        }}
-      />
-      {controller.attachNoteImages ? (
-        <>
-          <input
-            ref={picker}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            aria-label="Choose note images"
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              void attachImages(files);
-            }}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={controller.disabled || controller.voiceBusy}
-            onClick={() => picker.current?.click()}
-          >
-            <Icon name="Paperclip" className="size-3.5" />{" "}
-            {controller.savingImage ? "Adding image…" : "Add image"}
-          </Button>
-          {imageError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {imageError}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-      {shortcut && !focused && value === "" ? (
-        <ShortcutKey
-          label={shortcut.label}
+      >
+        <VoiceInputTextarea
+          ref={registerField}
+          aria-label={`${question.shortLabel} answer`}
+          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+          value={value}
+          rows={1}
+          autoComplete="off"
+          disabled={controller.disabled}
+          placeholder={
+            answerField
+              ? ANSWER_PLACEHOLDER
+              : question.multiSelect || question.additiveNotes
+                ? NOTE_PLACEHOLDER
+                : OWN_ANSWER_PLACEHOLDER
+          }
+          onPaste={(event) => {
+            const images = Array.from(event.clipboardData.files).filter(
+              (file) => file.type.startsWith("image/"),
+            );
+
+            if (!controller.attachNoteImages || images.length === 0) return;
+            event.preventDefault();
+            void attachImages(images);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onValueChange={controller.setNote}
+          onVoiceInputActiveChange={controller.setVoiceBusy}
+          onKeyDown={(event) => {
+            if (
+              event.nativeEvent.isComposing ||
+              event.key !== "Enter" ||
+              (!event.metaKey && !event.ctrlKey)
+            )
+              return;
+            event.preventDefault();
+            controller.advance();
+          }}
           className={cn(
-            "pointer-events-none absolute",
-            comfortable ? "right-11 top-[11px]" : "right-10 top-2",
+            "block w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
+            FIELD_FOCUS_RING_CLASS,
+            CONTROL_HOVER_TRANSITION,
+            comfortable
+              ? hasImageAttach
+                ? "py-2 pl-3 pr-[88px] text-sm"
+                : "py-2 pl-3 pr-[64px] text-sm"
+              : hasImageAttach
+                ? "py-[7px] pl-3 pr-[84px] text-sm"
+                : "py-[7px] pl-3 pr-[60px] text-sm",
+            COARSE_POINTER_TEXT_BASE_CLASS,
           )}
+          style={{
+            minHeight: `${heights.rest}px`,
+            maxHeight: `${heights.max}px`,
+          }}
         />
+        {hasImageAttach ? (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              aria-label="Choose note images"
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void attachImages(files);
+              }}
+            />
+            {!controller.voiceBusy ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={controller.disabled || controller.voiceBusy}
+                onClick={() => picker.current?.click()}
+                className="absolute bottom-1.5 right-1.5 text-muted-foreground hover:text-foreground group-has-[[data-voice-input-idle]]/note:right-9"
+              >
+                <Icon
+                  name={controller.savingImage ? "Spinner" : "Paperclip"}
+                  className={cn(
+                    "size-3.5",
+                    controller.savingImage && "animate-spin",
+                  )}
+                />
+                <span className="sr-only">
+                  {controller.savingImage ? "Adding image…" : "Add image"}
+                </span>
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+        {shortcut && !focused && value === "" ? (
+          <ShortcutKey
+            label={shortcut.label}
+            className={cn(
+              "pointer-events-none absolute top-[9px]",
+              hasImageAttach
+                ? "right-9 group-has-[[data-voice-input-idle]]/note:right-[68px]"
+                : "right-2.5 group-has-[[data-voice-input-idle]]/note:right-10",
+            )}
+          />
+        ) : null}
+      </div>
+      {hasImageAttach && imageError ? (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          {imageError}
+        </p>
       ) : null}
     </div>
   );
@@ -1108,7 +1124,7 @@ export function QuestionNoteField({
 
 export function QuestionFormActions({
   controller,
-  size,
+  size: _size,
   cancelLabel,
   status,
 }: {
@@ -1119,7 +1135,7 @@ export function QuestionFormActions({
   status?: ReactNode;
 }) {
   const { submitHint } = useQuestionFormHost();
-  const buttonSize = size === "comfortable" ? "lg" : "default";
+  const buttonSize = "default";
   const hint = controller.isLast ? submitHint : submitHint ? "↩" : null;
   const busy = controller.disabled || controller.voiceBusy;
 
