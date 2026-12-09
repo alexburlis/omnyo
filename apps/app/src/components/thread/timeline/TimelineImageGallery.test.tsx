@@ -458,3 +458,43 @@ it("opens the exact original src while showing the inline thumbnail as placehold
   fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
   expect(lightboxImage().getAttribute("src")).toBe(original);
 });
+
+it("navigates across consecutive grouped screenshots in order", () => {
+  const { container } = renderTimeline(
+    <ThreadTimelineRows
+      threadId="thread-1"
+      threadRuntimeDisplayStatus="idle"
+      workspaceRootPath={undefined}
+      timelineRows={[
+        conversationRow({
+          id: "shots",
+          text: [
+            "### Live iPhone Screenshots",
+            "![Picker top](https://example.com/1.png)",
+            "![Picker scrolled](https://example.com/2.png)",
+            "![Plan Preview](https://example.com/3.png)",
+            "![Exercise Guide](https://example.com/4.png)",
+          ].join("\n"),
+          sourceSeqStart: 1,
+        }),
+      ]}
+    />,
+  );
+
+  const group = container.querySelector("[data-markdown-image-group]");
+  expect(group?.getAttribute("data-markdown-image-count")).toBe("4");
+
+  fireEvent.click(screen.getByRole("img", { name: "Picker top" }));
+  expect(screen.getByRole("status").textContent).toBe("1 / 4");
+  expect(lightboxImage().getAttribute("alt")).toBe("Picker top");
+
+  for (const [index, alt] of [
+    [2, "Picker scrolled"],
+    [3, "Plan Preview"],
+    [4, "Exercise Guide"],
+  ] as const) {
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(screen.getByRole("status").textContent).toBe(`${index} / 4`);
+    expect(lightboxImage().getAttribute("alt")).toBe(alt);
+  }
+});

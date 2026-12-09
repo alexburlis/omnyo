@@ -1,0 +1,43 @@
+[data-markdown-image-group] {
+  --md-img-cols: 2;
+  --md-img-gap: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--md-img-gap);
+}
+
+[data-markdown-image-group] > * {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: min(
+    100%,
+    max(
+      8rem,
+      calc(
+        (100% - (var(--md-img-cols) - 1) * var(--md-img-gap) - 1px) /
+          var(--md-img-cols)
+      )
+    )
+  );
+}
+
+[data-markdown-image-group] > :is(a, picture) {
+  display: block;
+}
+
+[data-markdown-image-group] > a {
+  text-decoration: none;
+}
+
+@media (min-width: 640px) {
+  [data-markdown-image-group]:not([data-markdown-image-count="2"]) {
+    --md-img-cols: 3;
+  }
+
+  [data-markdown-image-group]:not([data-markdown-image-count="2"]):not(
+      [data-markdown-image-count="3"]
+    ) {
+    --md-img-cols: 4;
+  }
+}

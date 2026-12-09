@@ -71,6 +71,7 @@ import {
 } from "./markdown-code-block.js";
 import { highlightMarkdownCode } from "./markdown-code-highlight.js";
 import "./markdown-code-highlight.css";
+import "./markdown-image-group.css";
 import { normalizeLocalFileMarkdownLinks } from "./markdown-local-file-link-normalize.js";
 import {
   buildLocalFileAnchorHref,
@@ -133,6 +134,7 @@ import {
   hasSettledFirstMarkdownBlock,
   MARKDOWN_BLOCK_CONTROLS_CLASS,
   MARKDOWN_BLOCK_SURFACE_CLASS,
+  rehypeMarkdownImageGroups,
   rehypeMarkdownLeadParagraph,
   rehypeMarkdownNumericColumns,
 } from "./markdown-typeset.js";
@@ -252,6 +254,12 @@ interface MarkdownCodeRendererProps extends MarkdownCodeProps {
 
 type MarkdownHeadingProps = ComponentPropsWithoutRef<"h1"> & ExtraProps;
 
+type MarkdownDivProps = ComponentPropsWithoutRef<"div"> &
+  ExtraProps & {
+    "data-markdown-image-count"?: string;
+    "data-markdown-image-group"?: string;
+  };
+
 type MarkdownHrProps = ComponentPropsWithoutRef<"hr"> & ExtraProps;
 
 type MarkdownImageProps = ComponentPropsWithoutRef<"img"> &
@@ -309,11 +317,14 @@ export const MarkdownTablesContainedContext = createContext(false);
 
 const MarkdownLeadParagraphContext = createContext(false);
 
+const MarkdownImageGroupContext = createContext(false);
+
 const MARKDOWN_SOURCE_COLOR_SCHEME_MEDIA_PATTERN =
   /^\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/iu;
 
 const MARKDOWN_PLAIN_REHYPE_PLUGINS: MarkdownRehypePlugins = [
   rehypeMarkdownNumericColumns,
+  rehypeMarkdownImageGroups,
 ];
 
 const MARKDOWN_LEADING_REHYPE_PLUGINS: MarkdownRehypePlugins = [
@@ -951,7 +962,9 @@ function MarkdownCodeBlock({
     <ContextMenu>
       <ContextMenuTrigger
         asChild
-        shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "button")
+        }
       >
         <div className={MARKDOWN_BLOCK_SURFACE_CLASS}>
           <div className="flex items-center justify-between pl-4 pr-2 pt-2.5">
@@ -1370,6 +1383,7 @@ function MarkdownRenderedImage({
   setExpandedImage,
   src,
 }: MarkdownImageRendererArgs) {
+  const inImageGroup = useContext(MarkdownImageGroupContext);
   const openGallery = useContext(InlineImageGalleryContext);
   const imagePriority = useContext(TimelineImagePriorityContext);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -1442,11 +1456,10 @@ function MarkdownRenderedImage({
           sizes={fastPreview?.sizes ?? sizes}
           alt={typeof alt === "string" ? alt : "Image"}
           className={cn(
-            "my-2 max-h-[max(384px,50vh)] max-w-full cursor-zoom-in object-contain",
-            !(
-              Number(imageAttributes.width) > 0 &&
-              Number(imageAttributes.height) > 0
-            ) && "aspect-video w-full",
+            "block h-auto max-w-full cursor-zoom-in object-contain",
+            inImageGroup
+              ? "max-h-[min(28rem,50vh)]"
+              : "my-2 max-h-[max(384px,50vh)]",
           )}
           loading={loading ?? imagePriority}
           decoding="async"
@@ -1936,10 +1949,61 @@ function MarkdownSource({
   );
 }
 
+function MarkdownImageGroup({
+  children,
+  imageCount,
+}: {
+  children: ReactNode;
+  imageCount: number;
+}) {
+  const { imagePolicy } = useMarkdownMediaConfig();
+
+  if (imagePolicy === "alt-text") {
+    return (
+      <p className="mb-2 flex flex-wrap gap-x-2 gap-y-1 text-foreground last:mb-0">
+        {children}
+      </p>
+    );
+  }
+
+  return (
+    <div
+      data-markdown-image-group=""
+      data-markdown-image-count={String(imageCount)}
+      className="my-2 last:mb-0"
+    >
+      <MarkdownImageGroupContext.Provider value>
+        {children}
+      </MarkdownImageGroupContext.Provider>
+    </div>
+  );
+}
+
+function MarkdownDiv({
+  children,
+  node: _node,
+  "data-markdown-image-group": imageGroup,
+  "data-markdown-image-count": imageCount,
+  ...divProps
+}: MarkdownDivProps) {
+  if (imageGroup !== undefined) {
+    const parsedCount = Number(imageCount);
+
+    return (
+      <MarkdownImageGroup imageCount={parsedCount >= 2 ? parsedCount : 2}>
+        {children}
+      </MarkdownImageGroup>
+    );
+  }
+
+  return <div {...divProps}>{children}</div>;
+}
+
 const BASE_MARKDOWN_COMPONENTS: Components = {
   a: MarkdownLink,
   blockquote: MarkdownBlockquote,
   code: MarkdownCodeRenderer,
+  div: MarkdownDiv,
   h1: MarkdownH1,
   h2: MarkdownH2,
   h3: MarkdownH3,
@@ -2779,10 +2843,14 @@ function MarkdownPreviewComponent({
     const prevSource = imageSources[prevIndex];
     const nextSource = imageSources[nextIndex];
     prefetchImageUrl(
-      prevSource === undefined ? undefined : buildFastLightboxImageUrl(prevSource),
+      prevSource === undefined
+        ? undefined
+        : buildFastLightboxImageUrl(prevSource),
     );
     prefetchImageUrl(
-      nextSource === undefined ? undefined : buildFastLightboxImageUrl(nextSource),
+      nextSource === undefined
+        ? undefined
+        : buildFastLightboxImageUrl(nextSource),
     );
   }, [expandedImageIndex, imageSources]);
 

@@ -23,6 +23,10 @@ export const MARKDOWN_NUMERIC_CELL_PROPERTY = "dataMarkdownNumeric";
 
 export const MARKDOWN_LEAD_PARAGRAPH_PROPERTY = "dataMarkdownLead";
 
+export const MARKDOWN_IMAGE_GROUP_PROPERTY = "dataMarkdownImageGroup";
+
+export const MARKDOWN_IMAGE_COUNT_PROPERTY = "dataMarkdownImageCount";
+
 const MARKDOWN_NUMERIC_CELL_PATTERN =
   /^[+\-−±]?[$€£¥]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:%|[kKMB]|ms|s|x|×))?$/u;
 
@@ -173,4 +177,155 @@ const MARKDOWN_SETTLED_FIRST_BLOCK_PATTERN = /\n[ \t]*\n\s*\S/u;
 
 export function hasSettledFirstMarkdownBlock(body: string): boolean {
   return MARKDOWN_SETTLED_FIRST_BLOCK_PATTERN.test(body);
+}
+
+const MARKDOWN_IMAGE_GROUP_SKIP_TAGS = new Set([
+  "p",
+  "pre",
+  "code",
+  "img",
+  "picture",
+  "a",
+]);
+
+function isWhitespaceHastText(node: HastContent): boolean {
+  return node.type === "text" && node.value.trim() === "";
+}
+
+function isImageLeafElement(node: HastContent): boolean {
+  return (
+    isHastElement(node) &&
+    (node.tagName === "img" || node.tagName === "picture")
+  );
+}
+
+function isImageItemElement(node: HastContent): node is HastElement {
+  if (isImageLeafElement(node)) {
+    return true;
+  }
+
+  if (!isHastElement(node) || node.tagName !== "a") {
+    return false;
+  }
+
+  let imageCount = 0;
+
+  for (const child of node.children) {
+    if (isWhitespaceHastText(child)) {
+      continue;
+    }
+
+    if (!isImageLeafElement(child)) {
+      return false;
+    }
+
+    imageCount += 1;
+  }
+
+  return imageCount === 1;
+}
+
+function extractParagraphImageItems(node: HastContent): HastElement[] | null {
+  if (!isHastElement(node) || node.tagName !== "p") {
+    return null;
+  }
+
+  const items: HastElement[] = [];
+
+  for (const child of node.children) {
+    if (isWhitespaceHastText(child)) {
+      continue;
+    }
+
+    if (isHastElement(child) && child.tagName === "br") {
+      continue;
+    }
+
+    if (!isImageItemElement(child)) {
+      return null;
+    }
+
+    items.push(child);
+  }
+
+  return items.length > 0 ? items : null;
+}
+
+function extractGroupableImageItems(node: HastContent): HastElement[] | null {
+  return (
+    extractParagraphImageItems(node) ??
+    (isImageItemElement(node) ? [node] : null)
+  );
+}
+
+function groupImageParagraphs(parent: HastParent): void {
+  for (const child of parent.children) {
+    if (
+      isHastElement(child) &&
+      !MARKDOWN_IMAGE_GROUP_SKIP_TAGS.has(child.tagName)
+    ) {
+      groupImageParagraphs(child);
+    }
+  }
+
+  const nextChildren: HastContent[] = [];
+  let changed = false;
+
+  for (let index = 0; index < parent.children.length; index += 1) {
+    const child = parent.children[index]!;
+    const firstItems = extractGroupableImageItems(child);
+
+    if (firstItems === null) {
+      nextChildren.push(child);
+      continue;
+    }
+
+    const items: HastElement[] = [...firstItems];
+    let lastParagraphIndex = index;
+
+    for (let cursor = index + 1; cursor < parent.children.length; cursor += 1) {
+      const next = parent.children[cursor]!;
+
+      if (isWhitespaceHastText(next)) {
+        continue;
+      }
+
+      const nextItems = extractGroupableImageItems(next);
+
+      if (nextItems === null) {
+        break;
+      }
+
+      items.push(...nextItems);
+      lastParagraphIndex = cursor;
+    }
+
+    if (items.length >= 2) {
+      const group: HastElement = {
+        type: "element",
+        tagName: "div",
+        properties: {
+          [MARKDOWN_IMAGE_GROUP_PROPERTY]: "",
+          [MARKDOWN_IMAGE_COUNT_PROPERTY]: String(items.length),
+        },
+        children: items,
+      };
+
+      nextChildren.push(group);
+      changed = true;
+      index = lastParagraphIndex;
+    } else {
+      nextChildren.push(child);
+    }
+  }
+
+  if (changed) {
+    parent.children = nextChildren;
+  }
+}
+
+export function rehypeMarkdownImageGroups() {
+  return (tree: HastParent): void => {
+    groupImageParagraphs(tree);
+  };
 }

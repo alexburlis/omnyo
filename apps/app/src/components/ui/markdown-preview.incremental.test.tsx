@@ -301,6 +301,10 @@ const CURATED_DOCUMENTS: ReadonlyArray<readonly [string, string]> = [
     "frontmatter and late references",
     "---\ntitle: Plan\nowner: me\n---\n\nUse [the docs] and a note[^1].\n\nMiddle.\n\n[the docs]: https://example.com\n\n[^1]: The note.\n\nAfter.",
   ],
+  [
+    "consecutive and standalone images",
+    "Intro.\n\n![One](https://example.com/1.png)\n![Two](https://example.com/2.png)\n\n![Three](https://example.com/3.png)\n\n![Four](https://example.com/4.png)\n\nMixed ![inline](https://example.com/5.png) text.\n\nTail.",
+  ],
 ];
 
 beforeAll(async () => {
