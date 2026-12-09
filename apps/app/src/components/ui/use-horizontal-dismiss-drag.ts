@@ -33,6 +33,7 @@ type Options = {
   direction: "left" | "right";
   dismissTiming: "immediate" | "settled";
   enabled: boolean;
+  intentPx?: number;
   getWidth: () => number;
   /** Overrides the distance-scaled settle, e.g. for a fixed-length spring. */
   getSettleMs?: () => number;
@@ -108,6 +109,7 @@ export function useHorizontalDismissDrag(options: Options) {
     startSession,
   } = useHorizontalSwipeGesture({
     direction: options.direction,
+    intentPx: options.intentPx,
     suppressClick: options.suppressClick,
     computeProgress: (deltaX, width, directionSign) =>
       Math.min(1, Math.max(0, 1 - (deltaX * directionSign) / width)),

@@ -838,6 +838,7 @@ describe("mobile sidebar glass overlay stacking", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     expect(panel.style.translate).toBe("0px");
+    expect(panel.style.scale).toBe("1");
     expect(panel.style.opacity).toBe("1");
     expect(panel.style.transition).toContain(
       `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
@@ -867,6 +868,7 @@ describe("mobile sidebar glass overlay stacking", () => {
 
     expect(inset.dataset.sidebarShelf).toBe("open");
     expect(inset.style.scale).toBe("");
+    expect(panel.style.scale).toBe("");
     expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
       "",
     );
@@ -877,9 +879,10 @@ describe("mobile sidebar glass overlay stacking", () => {
     fireEvent.click(backdrop);
 
     expect(panel.style.translate).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
+    expect(panel.style.scale).toBe("0.975");
     expect(panel.style.opacity).toBe("0");
     expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
-      "-175vw",
+      "-152vw",
     );
     expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("0");
     expect(inset.style.scale).toBe("1");
@@ -892,6 +895,7 @@ describe("mobile sidebar glass overlay stacking", () => {
 
     expect(panel.dataset.state).toBe("closed");
     expect(panel.style.translate).toBe("");
+    expect(panel.style.scale).toBe("");
     expect(panel.style.opacity).toBe("");
     expect(panel.style.transition).toBe("");
     expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe("");
@@ -1369,46 +1373,76 @@ describe("mobile sidebar swipe-open touch listener scoping", () => {
     return spy.mock.calls.filter(([type]) => type === "touchmove");
   }
 
-  it("registers a passive touchmove for touches that start deep in the content", () => {
+  it.each([40, 120])(
+    "claims non-passive horizontal swipes anywhere across the viewport (startX=%s)",
+    (startX) => {
+      vi.useFakeTimers();
+      renderSelectableSwipeHarness();
+      const prose = screen.getByText("Selectable message prose");
+      const addSpy = vi.spyOn(window, "addEventListener");
+
+      fireTouch(prose, "touchstart", createTouch(startX, 160));
+
+      const registrations = touchMoveRegistrations(addSpy);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0]?.[2]).toEqual({ passive: false });
+
+      const move = new Event("touchmove", { bubbles: true, cancelable: true });
+      Object.defineProperties(move, {
+        touches: { value: createTouchList(createTouch(startX + 140, 164)) },
+        changedTouches: {
+          value: createTouchList(createTouch(startX + 140, 164)),
+        },
+      });
+      fireEvent(window, move);
+      expect(move.defaultPrevented).toBe(true);
+      expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+      expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+
+      fireTouchEnd(window, createTouch(startX + 140, 164));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("open");
+    },
+  );
+
+  it("never calls preventDefault and detaches cleanly on vertical scrolling", () => {
     renderSelectableSwipeHarness();
     const prose = screen.getByText("Selectable message prose");
-    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
 
     fireTouch(prose, "touchstart", createTouch(120, 160));
 
-    const registrations = touchMoveRegistrations(addSpy);
-    expect(registrations).toHaveLength(1);
-    expect(registrations[0]?.[2]).toEqual({ passive: true });
-
-    const move = new Event("touchmove", { bubbles: true, cancelable: true });
-    Object.defineProperties(move, {
-      touches: { value: createTouchList(createTouch(260, 164)) },
-      changedTouches: { value: createTouchList(createTouch(260, 164)) },
+    const verticalMove = new Event("touchmove", {
+      bubbles: true,
+      cancelable: true,
     });
-    fireEvent(window, move);
-    expect(getMobilePanel()?.dataset.state).toBe("open");
-    expect(move.defaultPrevented).toBe(false);
-  });
 
-  it("keeps the non-passive touchmove for edge-zone touches so the swipe can claim the gesture", () => {
-    renderSelectableSwipeHarness();
-    const prose = screen.getByText("Selectable message prose");
-    const addSpy = vi.spyOn(window, "addEventListener");
-
-    fireTouch(prose, "touchstart", createTouch(40, 160));
-
-    const registrations = touchMoveRegistrations(addSpy);
-    expect(registrations).toHaveLength(1);
-    expect(registrations[0]?.[2]).toEqual({ passive: false });
-
-    const move = new Event("touchmove", { bubbles: true, cancelable: true });
-    Object.defineProperties(move, {
-      touches: { value: createTouchList(createTouch(180, 164)) },
-      changedTouches: { value: createTouchList(createTouch(180, 164)) },
+    Object.defineProperties(verticalMove, {
+      touches: { value: createTouchList(createTouch(122, 220)) },
+      changedTouches: { value: createTouchList(createTouch(122, 220)) },
     });
-    fireEvent(window, move);
-    expect(getMobilePanel()?.dataset.state).toBe("open");
-    expect(move.defaultPrevented).toBe(true);
+    fireEvent(window, verticalMove);
+
+    expect(verticalMove.defaultPrevented).toBe(false);
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(
+      removeSpy.mock.calls.some(([type]) => type === "touchmove"),
+    ).toBe(true);
+
+    const lateHorizontalMove = new Event("touchmove", {
+      bubbles: true,
+      cancelable: true,
+    });
+
+    Object.defineProperties(lateHorizontalMove, {
+      touches: { value: createTouchList(createTouch(280, 220)) },
+      changedTouches: { value: createTouchList(createTouch(280, 220)) },
+    });
+    fireEvent(window, lateHorizontalMove);
+    expect(lateHorizontalMove.defaultPrevented).toBe(false);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
   });
 });
 
@@ -1634,8 +1668,11 @@ describe("mobile sidebar interrupted swipe sessions", () => {
       firePointer(prose, "pointerdown", 120, 160, identifier);
       fireTouch(prose, "touchstart", createTouch(120, 160, identifier));
       fireTouch(window, "touchmove", createTouch(260, 164, identifier));
-      expect(getMobilePanel()?.dataset.state).toBe("open");
+      expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+      expect(getDrawerPanelTranslate()).not.toBe("");
+      expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
       fireTouchEnd(window, createTouch(260, 164, identifier));
+      expect(getMobilePanel()?.dataset.state).toBe("open");
     },
   );
 
@@ -1676,6 +1713,10 @@ describe("mobile sidebar interrupted swipe sessions", () => {
     expect(getMobilePanel()?.dataset.state).toBe("closed");
     fireTouch(prose, "touchstart", createTouch(120, 160, 3));
     fireTouch(window, "touchmove", createTouch(260, 164, 3));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    fireTouchEnd(window, createTouch(260, 164, 3));
     expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 
@@ -1685,6 +1726,10 @@ describe("mobile sidebar interrupted swipe sessions", () => {
     firePointer(prose, "pointerdown", 120, 160);
     firePointer(prose, "pointerdown", 320, 600, 2, false);
     firePointer(window, "pointermove", 260, 164);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    firePointer(window, "pointerup", 260, 164);
     expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 });
@@ -1696,6 +1741,10 @@ describe("mobile sidebar text-selection arbitration", () => {
 
     fireTouch(prose, "touchstart", createTouch(120, 160));
     fireTouch(window, "touchmove", createTouch(260, 164));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    fireTouchEnd(window, createTouch(260, 164));
 
     expect(getMobilePanel()?.dataset.state).toBe("open");
     expect(getMobilePanel()?.textContent).toContain("Sidebar content");
@@ -1789,10 +1838,15 @@ describe("mobile sidebar text-selection arbitration", () => {
 
     fireTouch(prose, "touchstart", createTouch(40, 160));
     fireTouch(window, "touchmove", createTouch(60, 160));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
     hasSelection = true;
     fireEvent(document, new Event("selectionchange"));
 
     expect(getMobilePanel()?.dataset.state).toBe("closed");
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(getDrawerPanelTranslate()).toBe("");
     expect(inset.style.translate).toBe("");
 
     hasSelection = false;
@@ -1936,5 +1990,223 @@ describe("drawer and row swipe ownership", () => {
     firePointer(window, "pointerup", 40, 164);
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("open");
+  });
+});
+
+describe("mobile sidebar swipe performance and responsiveness", () => {
+  it("triggers zero React re-renders during swipe drag and zero total on a cancelled peek swipe", () => {
+    vi.useFakeTimers();
+    const mobileOpenRenders: boolean[] = [];
+
+    const MobileOpenReader = memo(function MobileOpenReader() {
+      const { openMobile } = useSidebar();
+      mobileOpenRenders.push(openMobile);
+
+      return <output data-testid="mobile-open-probe">{String(openMobile)}</output>;
+    });
+
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <Sidebar>Sidebar content</Sidebar>
+          <SidebarInset>
+            <MobileOpenReader />
+            <div data-sidebar-swipe-selectable>Selectable message prose</div>
+          </SidebarInset>
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const afterBoot = mobileOpenRenders.length;
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(80, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(90, 160));
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+
+    vi.advanceTimersByTime(150);
+    fireTouchEnd(window, createTouch(90, 160));
+    settleMobileToggle();
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160, 2));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(120, 160, 2));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(200, 160, 2));
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+
+    fireTouchEnd(window, createTouch(200, 160, 2));
+    expect(mobileOpenRenders).toHaveLength(afterBoot + 1);
+    expect(getMobilePanel()?.dataset.state).toBe("open");
+    settleMobileToggle();
+    expect(mobileOpenRenders).toHaveLength(afterBoot + 1);
+  });
+
+  it("responds immediately past the 6px intent threshold with zero dead-zone lag", () => {
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(120, 160));
+    fireTouch(window, "touchmove", createTouch(128, 160));
+
+    expect(panel.getAttribute("data-vaul-animate")).toBe("false");
+    expect(Number.parseFloat(panel.style.translate)).toBeGreaterThan(
+      -SIDEBAR_MOBILE_PANEL_SLIDE_PX,
+    );
+    expect(Number.parseFloat(panel.style.opacity)).toBeGreaterThan(0);
+    expect(Number.parseFloat(panel.style.scale)).toBeGreaterThan(0.975);
+  });
+
+  it("quantizes focus-pull blur, clears to none by 45% drag, and skips redundant filter writes", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const panel = getMobilePanel();
+    const content = panel?.querySelector('[data-sidebar="sidebar"]');
+    const prose = screen.getByText("Selectable message prose");
+
+    if (!(content instanceof HTMLElement)) {
+      throw new Error("Expected sidebar content");
+    }
+
+    const filterWrites: string[] = [];
+    const rawStyle = content.style;
+
+    const styleProxy = new Proxy(rawStyle, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set(target, prop, value) {
+        if (prop === "filter") {
+          filterWrites.push(String(value));
+        }
+
+        return Reflect.set(target, prop, value, target);
+      },
+    });
+
+    Object.defineProperty(content, "style", {
+      configurable: true,
+      get: () => styleProxy,
+    });
+
+    try {
+      fireTouch(prose, "touchstart", createTouch(40, 160));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(60, 160));
+
+      expect(content.style.filter).toMatch(/^blur\((?:[0-4](?:\.5)?|5)px\)$/);
+      expect(filterWrites).toHaveLength(1);
+
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(220, 160));
+      expect(content.style.filter).toBe("none");
+      expect(filterWrites).toHaveLength(2);
+
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(260, 160));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(300, 160));
+      expect(content.style.filter).toBe("none");
+      expect(filterWrites).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(content, "style");
+    }
+  });
+
+  it("coalesces burst drag moves with leading-edge rAF scheduling", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    fireTouch(window, "touchmove", createTouch(80, 160));
+
+    const afterLeadingTranslate = panel.style.translate;
+    expect(afterLeadingTranslate).not.toBe("");
+    expect(afterLeadingTranslate).not.toBe(DRAWER_CLOSED_TRANSLATE);
+
+    fireTouch(window, "touchmove", createTouch(120, 160));
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    expect(panel.style.translate).toBe(afterLeadingTranslate);
+
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+
+    expect(Number.parseFloat(panel.style.translate)).toBeGreaterThan(
+      Number.parseFloat(afterLeadingTranslate),
+    );
+  });
+
+  it("performs zero cleanup DOM writes or getAnimations calls on aborted taps and vertical scrolls", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    const getAnimationsSpy = vi.fn(() => []);
+    panel.getAnimations = getAnimationsSpy;
+    const removeAttrSpy = vi.spyOn(panel, "removeAttribute");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    fireTouchEnd(window, createTouch(40, 160));
+
+    fireTouch(prose, "touchstart", createTouch(120, 160, 2));
+    fireTouch(window, "touchmove", createTouch(122, 220, 2));
+    fireTouchEnd(window, createTouch(122, 220, 2));
+
+    expect(getAnimationsSpy).not.toHaveBeenCalled();
+    expect(
+      removeAttrSpy.mock.calls.some(([attr]) => attr === "data-vaul-animate"),
+    ).toBe(false);
+  });
+
+  it("uses the 220ms spring settle while leaving tap-open immediately interactive", () => {
+    vi.useFakeTimers();
+    renderCompactSidebarHarness();
+    settleMobileRealization();
+
+    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(220);
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+
+    const panel = getMobilePanel();
+    const content = panel?.querySelector('[data-sidebar="sidebar"]');
+
+    if (panel === null || !(content instanceof HTMLElement)) {
+      throw new Error("Expected mobile sidebar panel and content");
+    }
+
+    expect(panel.dataset.state).toBe("open");
+    expect(panel.hasAttribute("inert")).toBe(false);
+    expect(panel.style.scale).toBe("1");
+    expect(panel.style.transition).toContain("220ms linear(");
+    expect(content.style.filter).toBe("blur(0px)");
+
+    settleMobileToggle();
+    expect(panel.style.scale).toBe("");
+    expect(content.style.filter).toBe("");
   });
 });
