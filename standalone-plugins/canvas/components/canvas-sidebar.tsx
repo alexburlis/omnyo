@@ -6,14 +6,15 @@ import {
   experimental_useSidebarThreads,
   type ExperimentalPluginNavPanelSidebarProps,
 } from "@omnyo/plugin-sdk/app";
-import { Button } from "@omnyo/shared-ui/button";
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { LOCAL_OWNER, type AccessListEntry } from "../access-contract";
-import { useCanvasList, useCanvasViewer, useWorkspaceName } from "./access-data";
+import { useCanvasList, useCanvasViewerState, useWorkspaceName } from "./access-data";
 import { describeAudience, teamPhrase } from "./share-model";
 import { projectPath, readProjectRoute } from "./project-route";
 
-export type CanvasViewer = NonNullable<ReturnType<typeof useCanvasViewer>>;
+export type CanvasViewer = NonNullable<ReturnType<typeof useCanvasViewerState>["value"]>;
 
 export interface CanvasGroups {
   mine: AccessListEntry[];
@@ -68,7 +69,8 @@ export function groupCanvases({
 }
 
 export function useCanvasGroups() {
-  const viewer = useCanvasViewer();
+  const viewerState = useCanvasViewerState();
+  const viewer = viewerState.value;
   const { entries, error, reload } = useCanvasList();
   const teamName = useWorkspaceName();
 
@@ -99,8 +101,11 @@ export function useCanvasGroups() {
     viewer,
     groups,
     teamName,
-    error,
-    reload,
+    error: viewerState.error ?? error,
+    reload: () => {
+      if (viewerState.error) viewerState.reload();
+      reload();
+    },
     loading: viewer === null || entries === null,
     open,
   };
@@ -138,91 +143,86 @@ export function CanvasSidebarView({
       className={density === "page" ? "mx-auto w-full max-w-3xl space-y-6 p-6" : "space-y-5 p-3"}
     >
       {error ? (
-        <div role="alert" className="space-y-2">
-          <p className="text-sm">Couldn't load canvases.</p>
-          <p className="text-xs text-destructive-text">{error}</p>
-          <Button size="sm" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
+        <LoadError
+          title="Couldn't load canvases."
+          message={error}
+          onRetry={onRetry}
+          retryLabel="Try again"
+        />
       ) : loading ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading canvases…
-        </p>
+        <CanvasLoadingSkeleton label="canvases" variant="list" />
       ) : empty ? (
         <p className="text-sm text-muted-foreground">Nothing is shared with you yet.</p>
       ) : null}
-      {!error && !loading
-        ? headings.map((group) =>
-            groups[group.key].length ? (
-              <section key={group.key} aria-label={group.label}>
-                <h2 className="mb-1 flex items-center gap-2 px-2 text-xs font-semibold text-muted-foreground">
-                  <Icon name={group.icon} className="size-3.5" aria-hidden />
-                  <span>{group.label}</span>
-                  <span className="ml-auto tabular-nums">{groups[group.key].length}</span>
-                </h2>
-                <div className="space-y-1">
-                  {groups[group.key].map((entry) => {
-                    const label =
-                      group.key === "mine"
-                        ? describeAudience(entry, teamName).label
-                        : group.key === "team"
-                          ? entry.level === "edit" || entry.level === "owner"
-                            ? "Can edit"
-                            : "Can view"
-                          : `${entry.peopleCount} people`;
+      {headings.map((group) =>
+        groups[group.key].length ? (
+          <section key={group.key} aria-label={group.label}>
+            <h2 className="mb-1 flex items-center gap-2 px-2 text-xs font-semibold text-muted-foreground">
+              <Icon name={group.icon} className="size-3.5" aria-hidden />
+              <span>{group.label}</span>
+              <span className="ml-auto tabular-nums">{groups[group.key].length}</span>
+            </h2>
+            <div className="space-y-1">
+              {groups[group.key].map((entry) => {
+                const label =
+                  group.key === "mine"
+                    ? describeAudience(entry, teamName).label
+                    : group.key === "team"
+                      ? entry.level === "edit" || entry.level === "owner"
+                        ? "Can edit"
+                        : "Can view"
+                      : `${entry.peopleCount} people`;
 
-                    return (
-                      <ResourceContextMenu
-                        key={entry.projectId}
-                        label={entry.projectName ?? entry.projectId}
-                        items={[
-                          {
-                            label: "Open canvas",
-                            icon: "ArrowUpRight",
-                            onSelect: () => onOpen(entry.projectId),
-                          },
-                          {
-                            label: "Copy canvas name",
-                            icon: "Copy",
-                            onSelect: () =>
-                              void experimental_copyToClipboard({
-                                text: entry.projectName ?? entry.projectId,
-                              }),
-                          },
-                        ]}
-                      >
-                        <button
-                          type="button"
-                          aria-current={activeProjectId === entry.projectId ? "page" : undefined}
-                          className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
-                          onClick={() => onOpen(entry.projectId)}
-                        >
-                          <Icon
-                            name="GridView"
-                            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium">
-                              {entry.projectName ?? entry.projectId}
-                            </span>
-                            {group.key === "shared" ? (
-                              <span className="block truncate text-xs text-muted-foreground">
-                                from {entry.ownerName ?? entry.ownerUserId}
-                              </span>
-                            ) : null}
-                            <span className="block text-xs text-muted-foreground">{label}</span>
+                return (
+                  <ResourceContextMenu
+                    key={entry.projectId}
+                    label={entry.projectName ?? entry.projectId}
+                    items={[
+                      {
+                        label: "Open canvas",
+                        icon: "ArrowUpRight",
+                        onSelect: () => onOpen(entry.projectId),
+                      },
+                      {
+                        label: "Copy canvas name",
+                        icon: "Copy",
+                        onSelect: () =>
+                          void experimental_copyToClipboard({
+                            text: entry.projectName ?? entry.projectId,
+                          }),
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      aria-current={activeProjectId === entry.projectId ? "page" : undefined}
+                      className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
+                      onClick={() => onOpen(entry.projectId)}
+                    >
+                      <Icon
+                        name="GridView"
+                        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">
+                          {entry.projectName ?? entry.projectId}
+                        </span>
+                        {group.key === "shared" ? (
+                          <span className="block truncate text-xs text-muted-foreground">
+                            from {entry.ownerName ?? entry.ownerUserId}
                           </span>
-                        </button>
-                      </ResourceContextMenu>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null,
-          )
-        : null}
+                        ) : null}
+                        <span className="block text-xs text-muted-foreground">{label}</span>
+                      </span>
+                    </button>
+                  </ResourceContextMenu>
+                );
+              })}
+            </div>
+          </section>
+        ) : null,
+      )}
     </div>
   );
 }

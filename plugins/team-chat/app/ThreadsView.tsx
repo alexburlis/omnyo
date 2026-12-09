@@ -1,4 +1,6 @@
-import { memo, useEffect, useState } from "react";
+import { ThreadCardsSkeleton } from "./load-state";
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { memo, useEffect } from "react";
 import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
@@ -35,27 +37,9 @@ export const ThreadsView = memo(function ThreadsView({
   const store = getChatStore(rpc);
   const myThreads = useMyThreads(rpc);
   const threads = myThreads.threads;
-  const [showSkeleton, setShowSkeleton] = useState(false);
-
   useEffect(() => {
     void store.loadMyThreads(rpc);
   }, [rpc, store]);
-
-  useEffect(() => {
-    if (!myThreads.loading || threads.length > 0) {
-      setShowSkeleton(false);
-
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setShowSkeleton(true);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [myThreads.loading, threads.length]);
 
   useEffect(
     () =>
@@ -79,14 +63,16 @@ export const ThreadsView = memo(function ThreadsView({
           </p>
         </div>
 
+        {myThreads.error ? (
+          <LoadError
+            title="Threads unavailable"
+            message={myThreads.error}
+            onRetry={() => void store.loadMyThreads(rpc, { force: true })}
+          />
+        ) : null}
         {myThreads.loading && threads.length === 0 ? (
-          showSkeleton ? (
-            <div className="space-y-3">
-              <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
-              <div className="h-24 animate-pulse rounded-xl bg-surface-recessed" />
-            </div>
-          ) : null
-        ) : threads.length === 0 ? (
+          <ThreadCardsSkeleton />
+        ) : threads.length === 0 && !myThreads.error ? (
           <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             No active threads yet. Reply to any message to start a thread.
           </p>

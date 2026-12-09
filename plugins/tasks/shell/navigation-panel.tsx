@@ -7,6 +7,7 @@ import { MILESTONE_COPY } from "../views/work/copy";
 import { useNowTick } from "../views/activity/time";
 import {
   experimental_useScope,
+  experimental_useErrorReporter,
   type PluginNavPanelProps,
 } from "@omnyo/plugin-sdk/app";
 import {
@@ -99,6 +100,7 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
   const session = useWorkSession();
   const navigation = useTasksNavigation();
   const rpc = useTasksRpc();
+  const reportError = experimental_useErrorReporter();
   const now = useNowTick();
   const refreshSummary = summary.refresh;
 
@@ -117,10 +119,19 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
         refreshSummary();
       },
       load: async (projectId, milestoneId) => {
-        const { milestones } = await rpc.call("listMilestones", { projectId });
+        const { milestones } = await rpc.call(
+          "listMilestones",
+          { projectId },
+          { pageLoad: true },
+        );
+
         const milestone = milestones.find((entry) => entry.id === milestoneId);
 
-        if (!milestone) throw new Error(MILESTONE_COPY.missing);
+        if (!milestone)
+          throw reportError(
+            "listMilestones",
+            new Error(MILESTONE_COPY.missing),
+          );
 
         return {
           name: milestone.name,
@@ -129,7 +140,7 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
         };
       },
     }),
-    [rpc, refreshSummary],
+    [rpc, refreshSummary, reportError],
   );
 
   return (
@@ -137,7 +148,9 @@ function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
       route={route}
       summary={summary.data}
       session={session.data}
-      isLoading={summary.isLoading}
+      isLoading={summary.data === undefined && summary.error === null}
+      summaryRead={summary}
+      sessionRead={session}
       onNavigate={navigation.go}
       milestoneActions={milestoneActions}
       now={now}

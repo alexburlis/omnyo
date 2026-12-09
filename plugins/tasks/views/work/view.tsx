@@ -4,6 +4,8 @@ import {
   experimental_useViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
+import { LoadError } from "@/components/ui/load-error";
+import { WorkInspectorSkeleton } from "./loading";
 import { useNowTick } from "../activity/time";
 import { NewTaskDialog } from "../manage/new-task-dialog";
 import { useWorkSession } from "../../shell/data";
@@ -282,66 +284,102 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const connect = () =>
     setDeployProjectId(route.projectId ?? noSources[0]?.projectId ?? null);
 
-  const inspector = (close: () => void) =>
-    detail.error || viewer.error ? (
-      <p className="p-4 text-sm" role="alert">
-        {detail.error ?? viewer.error}
-      </p>
-    ) : itemDetail && session ? (
-      <WorkDetail
-        key={itemDetail.key}
-        detail={itemDetail}
-        session={session}
-        now={now}
-        onClose={close}
-        onOpenTaskPage={() =>
-          navigation.go({ kind: "task", taskKey: itemDetail.key })
-        }
-        onOpenChat={(threadId) => navigate.toThread(threadId)}
-        onOwnerChange={(userId) =>
-          changeItem(async () => {
-            successfulTaskMutation(
-              await actions.setOwner(itemDetail.id, userId),
-            );
-          })
-        }
-        milestones={milestones.filter(
-          (milestone) => milestone.projectId === itemDetail.projectId,
-        )}
-        onMilestoneChange={(milestoneId) =>
-          changeItem(async () => {
-            successfulTaskMutation(
-              await actions.setMilestone(itemDetail.id, milestoneId),
-            );
-            summary.refresh();
-          })
-        }
-        onFollowEvidence={() =>
-          changeItem(() => actions.followEvidence(itemDetail.id))
-        }
-        onReviewPr={(url) => navigate.openUrl(url)}
-        onLinkPullRequest={(url) =>
-          changeItem(() => actions.linkPullRequest(itemDetail.id, url))
-        }
-        onUnlinkPullRequest={(repo, number) =>
-          changeItem(() =>
-            actions.unlinkPullRequest(itemDetail.id, repo, number),
-          )
-        }
-        onRefresh={() => changeItem(() => actions.refresh(itemDetail.id))}
-        onApproveRepository={(repo) =>
-          changeItem(() => actions.approveWorkRepository(repo))
-        }
+  const sectionState = (
+    label: string,
+    query: {
+      data: unknown;
+      error: string | null;
+      refresh: () => void;
+    },
+  ) =>
+    query.error ? (
+      <LoadError
+        title={`Couldn't load ${label.toLowerCase()}`}
+        message={query.error}
+        onRetry={query.refresh}
+        retryLabel={WORK_COPY.tryAgain}
+        className="m-3"
       />
-    ) : (
-      <p className="p-4 text-xs text-muted-foreground" role="status">
-        {WORK_COPY.loadingItem}
-      </p>
-    );
+    ) : query.data === undefined ? (
+      <div
+        role="status"
+        className={label === "Item" ? undefined : "sr-only"}
+        aria-label={`Loading ${label.toLowerCase()}`}
+      >
+        {label === "Item" ? <WorkInspectorSkeleton /> : null}
+      </div>
+    ) : null;
+
+  const inspector = (close: () => void) => (
+    <>
+      {sectionState("Item", detail)}
+      {itemDetail && session ? (
+        <WorkDetail
+          key={itemDetail.key}
+          detail={itemDetail}
+          session={session}
+          now={now}
+          onClose={close}
+          onOpenTaskPage={() =>
+            navigation.go({ kind: "task", taskKey: itemDetail.key })
+          }
+          onOpenChat={(threadId) => navigate.toThread(threadId)}
+          onOwnerChange={(userId) =>
+            changeItem(async () => {
+              successfulTaskMutation(
+                await actions.setOwner(itemDetail.id, userId),
+              );
+            })
+          }
+          milestones={milestones.filter(
+            (milestone) => milestone.projectId === itemDetail.projectId,
+          )}
+          onMilestoneChange={(milestoneId) =>
+            changeItem(async () => {
+              successfulTaskMutation(
+                await actions.setMilestone(itemDetail.id, milestoneId),
+              );
+              summary.refresh();
+            })
+          }
+          onFollowEvidence={() =>
+            changeItem(() => actions.followEvidence(itemDetail.id))
+          }
+          onReviewPr={(url) => navigate.openUrl(url)}
+          onLinkPullRequest={(url) =>
+            changeItem(() => actions.linkPullRequest(itemDetail.id, url))
+          }
+          onUnlinkPullRequest={(repo, number) =>
+            changeItem(() =>
+              actions.unlinkPullRequest(itemDetail.id, repo, number),
+            )
+          }
+          onRefresh={() => changeItem(() => actions.refresh(itemDetail.id))}
+          onApproveRepository={(repo) =>
+            changeItem(() => actions.approveWorkRepository(repo))
+          }
+        />
+      ) : itemDetail ? (
+        <div role="status" aria-label="Loading item controls">
+          <WorkInspectorSkeleton title={itemDetail.title} />
+        </div>
+      ) : itemDetail === null && !detail.error ? (
+        <p className="p-4 text-xs text-muted-foreground">
+          This item is no longer available.
+        </p>
+      ) : null}
+    </>
+  );
 
   return (
     <ProviderNamesContext.Provider value={providerNames}>
       <WorkPage
+        sectionNotices={
+          <>
+            {sectionState("Session", viewer)}
+            {sectionState("Summary", summary)}
+          </>
+        }
         route={route}
         onRouteChange={changeRoute}
         session={session}

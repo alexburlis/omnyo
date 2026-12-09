@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -21,6 +22,7 @@ import { ChatSidebar } from "../app/ChatSidebar.js";
 import { avatarTintStyle } from "../app/depth.js";
 import { MessageComposer } from "../app/MessageComposer.js";
 import { SearchModal } from "../app/SearchModal.js";
+import { SlackImportView } from "../app/SlackImportView.js";
 import { ThreadsView } from "../app/ThreadsView.js";
 
 function makeChannel(
@@ -164,6 +166,201 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     cleanup();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("shows message skeletons immediately and conversation context before messages settle", async () => {
+    let resolveMessages!: (value: unknown) => void;
+
+    const pendingMessages = new Promise((resolve) => {
+      resolveMessages = resolve;
+    });
+
+    const data = makeBootstrap();
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: `c/${GENERAL_CHANNEL_ID}` },
+      {
+        rpc: {
+          bootstrap: () => data,
+          "messages.list": () => pendingMessages,
+          "reads.mark": () => ({}),
+        },
+      },
+    );
+    expect(
+      screen.getByRole("status", { name: "Loading messages" }),
+    ).toBeTruthy();
+    await screen.findByPlaceholderText("Message #general");
+    expect(
+      screen.getByRole("status", { name: "Loading messages" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Welcome to #general")).toBeNull();
+    resolveMessages({
+      channel: data.channels[0],
+      messages: [makeMessage("progressive", GENERAL_CHANNEL_ID, 1)],
+      hasMore: false,
+    });
+    await screen.findByText("Message progressive");
+  });
+
+  it("shows threads independently while bootstrap is pending and preserves them when it fails", async () => {
+    let rejectBootstrap!: (error: Error) => void;
+
+    const bootstrap = new Promise((_, reject) => {
+      rejectBootstrap = reject;
+    });
+
+    const threads = vi.fn(() => ({
+      threads: [
+        {
+          rootMessage: makeMessage("independent", GENERAL_CHANNEL_ID, 1),
+          replies: [],
+          channelId: GENERAL_CHANNEL_ID,
+          channelName: "general",
+          channelKind: "public",
+          unreadCount: 0,
+        },
+      ],
+      totalThreadUnreadCount: 0,
+    }));
+
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: "threads" },
+      {
+        rpc: { bootstrap: () => bootstrap, "threads.listMine": threads },
+      },
+    );
+    await screen.findByText("Message independent");
+    expect(threads).toHaveBeenCalledTimes(1);
+    rejectBootstrap(new Error("Bootstrap denied. Request ID: team-bootstrap"));
+    await screen.findByText("Bootstrap denied. Request ID: team-bootstrap");
+    expect(screen.getByText("Message independent")).toBeTruthy();
+  });
+
+  it("keeps messages and the composer draft when pins fail and retries only pins", async () => {
+    const data = makeBootstrap();
+
+    const messages = vi.fn(() => ({
+      channel: data.channels[0],
+      messages: [makeMessage("ready", GENERAL_CHANNEL_ID, 1)],
+      hasMore: false,
+    }));
+
+    const pins = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Pins denied. Request ID: team-pins"))
+      .mockResolvedValue({ messages: [] });
+
+    renderSlot(
+      { component: TeamChatPanel },
+      { subPath: `c/${GENERAL_CHANNEL_ID}` },
+      {
+        rpc: {
+          bootstrap: () => data,
+          "messages.list": messages,
+          "pins.list": pins,
+          "reads.mark": () => ({}),
+        },
+      },
+    );
+    await screen.findByText("Message ready");
+    const composer = screen.getByPlaceholderText("Message #general");
+    fireEvent.change(composer, { target: { value: "Keep this draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pinned messages" }));
+    await screen.findByText("Pins denied. Request ID: team-pins");
+    expect(screen.getByText("Message ready")).toBeTruthy();
+    expect((composer as HTMLTextAreaElement).value).toBe("Keep this draft");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("No pinned messages in this conversation yet.");
+    expect(pins).toHaveBeenCalledTimes(2);
+    expect(messages).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows export controls while independent importer metadata is pending", async () => {
+    renderSlot(
+      { component: SlackImportView },
+      { initialTab: "export" },
+      {
+        rpc: {
+          bootstrap: () => makeBootstrap(),
+          "slackImport.getState": () => new Promise(() => {}),
+        },
+      },
+    );
+    await screen.findByRole("button", { name: "Generate Slack Export ZIP" });
+    expect(
+      screen.queryByRole("status", { name: "Loading Slack importer" }),
+    ).toBeNull();
+  });
+
+  it("shows the search failure and retries instead of reporting no matches", async () => {
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error("Search unavailable. Request ID: team-search"),
+      )
+      .mockResolvedValue({ results: [] });
+
+    renderSlot(
+      { component: SearchModal },
+      {
+        open: true,
+        onOpenChange: vi.fn(),
+        profilesById: new Map(),
+        onSelectResult: vi.fn(),
+      },
+      {
+        rpc: { "search.messages": search },
+      },
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Search channels and direct messages…"),
+      {
+        target: { value: "missing" },
+      },
+    );
+    await screen.findByText("Search unavailable. Request ID: team-search");
+    expect(screen.queryByText("No matching messages found.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("No matching messages found.");
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts a hanging roster read after five seconds without hiding export controls", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn((_url, options) => {
+      signal = options?.signal ?? undefined;
+
+      return new Promise<Response>(() => {});
+    });
+    await act(async () => {
+      renderSlot(
+        { component: SlackImportView },
+        { initialTab: "export" },
+        {
+          rpc: {
+            bootstrap: () => makeBootstrap(),
+            "slackImport.getState": () => new Promise(() => {}),
+          },
+        },
+      );
+    });
+    expect(
+      screen.getByRole("button", { name: "Generate Slack Export ZIP" }),
+    ).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Loading teammates took longer than 5 seconds.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Generate Slack Export ZIP" }),
+    ).toBeTruthy();
   });
 
   it("filters conversations client-side across channels, Other channels, Archived, and DM handles with 0 RPC calls", async () => {

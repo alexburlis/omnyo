@@ -56,7 +56,7 @@ export function useCanvasMode(threadId: string | null) {
 
   const read = useCallback(async () => {
     if (threadId === null) return null;
-    const value = await rpc.call("mode.get", { threadId });
+    const value = await rpc.call("mode.get", { threadId }, { pageLoad: true });
     const previous = modes.read(threadId).value;
 
     return previous !== null &&
@@ -90,7 +90,7 @@ export function useCanvasMode(threadId: string | null) {
   }, [entry.value, threadId]);
   useThreadSignal(threadId, refresh);
 
-  return { mode: entry.value, failed: entry.error !== null, refresh, accept };
+  return { mode: entry.value, failed: entry.error !== null, error: entry.error, refresh, accept };
 }
 
 export type CanvasState = "loading" | "failed" | "off" | "pending" | "on";
@@ -107,12 +107,13 @@ function stateOf(mode: CanvasMode | null, failed: boolean, pending: boolean): Ca
 
 export function useCanvasState(threadId: string | null, composer: PluginComposerApi | null) {
   const pluginId = experimental_usePluginId();
-  const { mode, failed, refresh, accept } = useCanvasMode(threadId);
+  const { mode, failed, error, refresh, accept } = useCanvasMode(threadId);
 
   const pending = composer !== null && hasModeMention(composer.draft.mentions, pluginId);
 
   return {
     state: stateOf(mode, failed, pending),
+    error,
     unseen: mode?.unseen === true,
     movedTo: mode?.movedTo ?? null,
     refresh,
@@ -129,7 +130,7 @@ export function useBoard(threadId: string) {
   );
 
   const read = useCallback(async () => {
-    const { board } = await rpc.call("board.get", { threadId });
+    const { board } = await rpc.call("board.get", { threadId }, { pageLoad: true });
     const previous = boards.read(threadId).value;
 
     return board !== null &&

@@ -179,6 +179,57 @@ describe("PluginSlotMount", () => {
     expect(screen.queryByText("plugin broken crashed")).toBeNull();
   });
 
+  it.each(["navPanel", "navPanelSidebar", "navPanelFixedTab"])(
+    "keeps %s visible through stalled styles and retries only the stylesheet",
+    (slotKind) => {
+      vi.useFakeTimers();
+      applyPluginCss("demo", "/demo.css?h=slow");
+      render(
+        <PluginSlotMount pluginId="demo" slotKind={slotKind} slotId="board">
+          <Healthy />
+        </PluginSlotMount>,
+      );
+      expect(screen.getByText("healthy slot")).toBeDefined();
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /stylesheet.*5 seconds.*Error ID [a-f0-9]{32}/u,
+      );
+      expect(screen.getByText("healthy slot")).toBeDefined();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Retry demo styles" }),
+      );
+      act(() => {
+        document.head
+          .querySelector('link[data-omnyo-plugin-css="demo"]')
+          ?.dispatchEvent(new Event("load"));
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("healthy slot")).toBeDefined();
+    },
+  );
+
+  it("explains a panel render crash with an ID and remounts on retry", () => {
+    let broken = true;
+
+    function Panel() {
+      if (broken) throw new Error("Cannot render the board");
+
+      return <Healthy />;
+    }
+
+    render(
+      <PluginSlotMount pluginId="demo" slotKind="navPanel" slotId="board">
+        <Panel />
+      </PluginSlotMount>,
+    );
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Cannot render the board.*Error ID [a-f0-9]{32}/u,
+    );
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry panel" }));
+    expect(screen.getByText("healthy slot")).toBeDefined();
+  });
+
   it("holds slot children behind the pending fallback until the plugin stylesheet loads", () => {
     applyPluginCss("demo", "/demo.css?h=v1");
     render(
@@ -294,6 +345,7 @@ describe("PluginSlotMount", () => {
       </PluginSlotMount>,
     );
 
+    const initialReason = screen.getByRole("alert").textContent;
     first.unmount();
 
     const childRender = vi.fn(() => <div>should not render</div>);
@@ -307,7 +359,7 @@ describe("PluginSlotMount", () => {
         <Child />
       </PluginSlotMount>,
     );
-    expect(screen.getByText("plugin broken crashed")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toBe(initialReason);
     expect(childRender).not.toHaveBeenCalled();
   });
 

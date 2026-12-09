@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { z } from "zod";
 import { forwardRef, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
@@ -508,12 +510,22 @@ export function AudienceButton({
           level,
           audienceButton: (
             <PopoverAnchor asChild>
-              <AudienceButtonView
-                {...description}
-                compact={compact}
-                disabled={!access || pending}
-                onClick={() => setOpen((current) => !current)}
-              />
+              {!access && !loadError ? (
+                <span role="status" aria-label="Loading canvas audience">
+                  <span className="sr-only">Loading canvas audience…</span>
+                  <Skeleton
+                    aria-hidden="true"
+                    className={compact ? "h-7 w-7 rounded-full" : "h-7 w-28 rounded-full"}
+                  />
+                </span>
+              ) : (
+                <AudienceButtonView
+                  {...description}
+                  compact={compact}
+                  disabled={!access || pending}
+                  onClick={() => setOpen((current) => !current)}
+                />
+              )}
             </PopoverAnchor>
           ),
           shareButton:
@@ -542,9 +554,7 @@ export function AudienceButton({
         ) : null}
       </Popover>
       {loadError ? (
-        <span role="alert" className="text-xs text-destructive-text">
-          {loadError}
-        </span>
+        <LoadError title="Couldn't load canvas access" message={loadError} onRetry={reload} />
       ) : null}
       {proposal ? (
         <ShareConfirmSheetView

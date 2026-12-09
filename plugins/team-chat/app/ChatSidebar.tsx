@@ -1,3 +1,5 @@
+import { ConversationRowsSkeleton } from "./load-state";
+import { LoadError } from "@omnyo/shared-ui/load-error";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
   experimental_copyToClipboard,
@@ -74,6 +76,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
   const bootstrapState = useTeamChatBootstrap();
   const teamMeState = useTeamMeResource();
   const bootstrap = bootstrapState.data;
+  const loadingConversations = !bootstrap && bootstrapState.error == null;
   const teamMe = teamMeState.data;
   const route = parseTeamChatSubPath(subPath);
 
@@ -801,6 +804,17 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       data-testid="team-chat-sidebar"
       className="flex flex-col gap-3 px-2 py-1 text-sm"
     >
+      {bootstrapState.error != null ? (
+        <LoadError
+          title="Conversations unavailable"
+          message={
+            bootstrapState.error instanceof Error
+              ? bootstrapState.error.message
+              : "Could not load conversations"
+          }
+          onRetry={bootstrapState.invalidate}
+        />
+      ) : null}
       {sidebarError ? (
         <div
           role="alert"
@@ -1040,6 +1054,9 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         </ResourceContextMenu>
         {channelsExpanded ? (
           <div className="space-y-0.5">
+            {loadingConversations ? (
+              <ConversationRowsSkeleton kind="channels" />
+            ) : null}
             {channelRows.map((channel) => {
               if (channel === "other") {
                 const expanded = isFiltering || otherChannelsOpen;
@@ -1249,7 +1266,9 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         </ResourceContextMenu>
         {dmsExpanded ? (
           <div className="space-y-0.5">
-            {visibleDmChannels.length === 0 ? (
+            {loadingConversations ? (
+              <ConversationRowsSkeleton kind="dm" />
+            ) : visibleDmChannels.length === 0 ? (
               !isFiltering ? (
                 <button
                   type="button"
@@ -1304,7 +1323,8 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         ) : null}
       </section>
 
-      {isFiltering &&
+      {!loadingConversations &&
+      isFiltering &&
       starredChannels.length === 0 &&
       channelRows.length === 0 &&
       visibleArchivedChannels.length === 0 &&

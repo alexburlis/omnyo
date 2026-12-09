@@ -11,7 +11,6 @@ import {
 } from "react";
 import { experimental_matchesShortcutKey as matchesShortcutKey } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { usePointerCoarse } from "@/components/ui/hooks/use-pointer-coarse";
 import { cn } from "@/lib/utils";
 import type {
@@ -603,13 +602,11 @@ export function WorkBoard({
 
     if (loading)
       return (
-        <DelayedLoading>
-          <div className={cn("flex flex-col", gap)}>
-            {[0, 1, 2].map((index) => (
-              <WorkSlipSkeleton key={index} density={density} />
-            ))}
-          </div>
-        </DelayedLoading>
+        <div className={cn("flex flex-col", gap)}>
+          {[0, 1, 2].map((index) => (
+            <WorkSlipSkeleton key={index} density={density} />
+          ))}
+        </div>
       );
 
     return (

@@ -11,6 +11,9 @@ import * as voiceDiagnostics from "./voice-diagnostics";
 import { PluginAppOverlays } from "@/components/plugin/PluginAppOverlays";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import type { PluginRequestError } from "@omnyo/plugin-sdk";
+import { identifyPluginError } from "./plugin-request-error";
+import { callPluginRpc } from "./plugin-sdk-hooks";
 import { defineSplit } from "./define-split";
 import {
   markPluginFrontendsSettled,
@@ -322,6 +325,72 @@ describe("web error scrubbing", () => {
 });
 
 describe("applyWebErrorReporting", () => {
+  it("matches each visible RPC error ID to one redacted event through both reporting boundaries", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+
+    const fail = (plugin: string, method: string) =>
+      callPluginRpc(
+        async () => ({
+          ok: false,
+          status: 503,
+          json: async () => ({
+            ok: false,
+            error: { code: "handler_error", message: "private handler detail" },
+          }),
+        }),
+        plugin,
+        method,
+        { title: "private input" },
+      ).then(
+        () => {
+          throw new Error("expected failure");
+        },
+        (cause: PluginRequestError) => cause,
+      );
+
+    const first = await fail("canvas", "board.get");
+    expect(first.message).toContain(first.errorId);
+    expect(first.message).toContain("private handler detail");
+    expect(identifyPluginError("canvas", "resource", first, "resource")).toBe(
+      first,
+    );
+    const second = await fail("private plugin", "private operation");
+    expect(second.errorId).not.toBe(first.errorId);
+    await getClient()?.flush(1_000);
+    const events = sentEvents(envelopes);
+    expect(events).toHaveLength(2);
+    const accepted = events.map((event) => scrubWebErrorEvent(event, TARGET));
+    expect(accepted[0]).toMatchObject({
+      event_id: first.errorId,
+      contexts: {
+        pluginRequest: {
+          plugin: "canvas",
+          method: "board.get",
+          code: "handler_error",
+        },
+        diagnostic: {
+          operation: "plugin",
+          stage: "receive",
+          failureClass: "upstream-unavailable",
+          status: 503,
+        },
+      },
+    });
+    expect(accepted[1]).toMatchObject({
+      event_id: second.errorId,
+      contexts: { pluginRequest: { plugin: "other", method: "rpc" } },
+    });
+    expect(JSON.stringify(envelopes)).not.toContain("private handler detail");
+    expect(JSON.stringify(envelopes)).not.toContain("private input");
+    expect(JSON.stringify(envelopes)).not.toContain("private operation");
+    expect(JSON.stringify(envelopes)).not.toContain("private plugin");
+    applyWebErrorReporting(null);
+    const local = await fail("canvas", "board.get");
+    expect(local.message).toContain(local.errorId);
+    expect(sentEvents(envelopes)).toHaveLength(2);
+  });
+
   it("sends only to the same-origin relay and cancels pending delivery on withdrawal", async () => {
     const fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       if (init?.signal?.aborted) throw new Error("aborted");

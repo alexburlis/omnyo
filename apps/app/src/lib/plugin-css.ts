@@ -1,3 +1,7 @@
+import {
+  identifyPluginError,
+  PLUGIN_READ_DEADLINE_MS,
+} from "./plugin-request-error";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
@@ -16,7 +20,7 @@ interface PluginCssRecord {
   consumers: number;
   cleanupEpoch: number;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
-  failed: boolean;
+  failure: Error | null;
   loadedUrl: string | null;
   pendingStylesheet: HTMLLinkElement | null;
   preload: HTMLLinkElement | null;
@@ -56,7 +60,7 @@ function recordFor(pluginId: string): PluginCssRecord {
     consumers: 0,
     cleanupEpoch: 0,
     cleanupTimer: null,
-    failed: false,
+    failure: null,
     loadedUrl: null,
     pendingStylesheet: null,
     preload: null,
@@ -73,7 +77,15 @@ function linkUrl(link: HTMLLinkElement | null): string | null {
   return link?.getAttribute("href") ?? null;
 }
 
+const deadlines = new WeakMap<HTMLLinkElement, ReturnType<typeof setTimeout>>();
+
+function clearLinkDeadline(link: HTMLLinkElement) {
+  clearTimeout(deadlines.get(link));
+  deadlines.delete(link);
+}
+
 function removeLink(link: HTMLLinkElement | null): void {
+  if (link) clearLinkDeadline(link);
   link?.remove();
 }
 
@@ -135,7 +147,7 @@ function activateStylesheet(
   retry = true,
   media: "all" | "not all" = "all",
 ): void {
-  if (record.failed) return;
+  if (record.failure) return;
 
   if (record.pendingStylesheet && linkUrl(record.pendingStylesheet) === url) {
     if (media === "all" && record.pendingStylesheet.media === "not all") {
@@ -173,7 +185,9 @@ function activateStylesheet(
   link.setAttribute(CSS_MARKER, pluginId);
   record.pendingStylesheet = link;
 
-  const finish = (loaded: boolean) => {
+  const finish = (loaded: boolean, expired = false) => {
+    clearLinkDeadline(link);
+
     if (record.pendingStylesheet !== link) return;
 
     if (record.url !== url) {
@@ -190,13 +204,25 @@ function activateStylesheet(
       link.remove();
       warnLoadFailure(pluginId, url);
 
-      if (retry && record.consumers > 0) {
+      if (!expired && retry && record.consumers > 0) {
         activateStylesheet(pluginId, record, url, false, media);
 
         return;
       }
 
-      record.failed = true;
+      record.failure = identifyPluginError(
+        pluginId,
+        "stylesheet",
+        expired
+          ? Object.assign(
+              new Error(
+                "The stylesheet did not finish loading within 5 seconds",
+              ),
+              { code: "timeout" },
+            )
+          : new Error("The browser could not load the plugin stylesheet"),
+        "stylesheet",
+      );
       settle(url);
 
       return;
@@ -224,6 +250,10 @@ function activateStylesheet(
     settle(url);
   };
 
+  deadlines.set(
+    link,
+    setTimeout(() => finish(false, true), PLUGIN_READ_DEADLINE_MS),
+  );
   link.onload = () => finish(true);
   link.onerror = () => finish(false);
 
@@ -281,7 +311,7 @@ export function applyPluginCss(pluginId: string, url: string | null): void {
   if (url === null) {
     cancelDeferredDeactivate(record);
     record.url = null;
-    record.failed = false;
+    record.failure = null;
     record.loadedUrl = null;
     removeLink(record.preload);
     record.preload = null;
@@ -302,7 +332,7 @@ export function applyPluginCss(pluginId: string, url: string | null): void {
 
   cancelDeferredDeactivate(record);
   record.url = url;
-  record.failed = false;
+  record.failure = null;
   record.loadedUrl = linkUrl(record.stylesheet) === url ? url : null;
   removeLink(record.preload);
   record.preload = null;
@@ -410,9 +440,13 @@ function pluginCssStatus(
 
   if (record?.url == null) return "ready";
 
-  if (record.failed) return "failed";
+  if (record.failure) return "failed";
 
   return record.stylesheet === null ? "loading" : "ready";
+}
+
+export function getPluginCssFailure(pluginId: string): Error | null {
+  return recordsByPluginId.get(pluginId)?.failure ?? null;
 }
 
 export function isPluginCssLoading(pluginId: string | null): boolean {
@@ -424,7 +458,7 @@ export function warmPluginCss(pluginId: string): void {
 
   if (
     record?.url == null ||
-    record.failed ||
+    record.failure ||
     record.consumers > 0 ||
     record.stylesheet !== null ||
     linkUrl(record.pendingStylesheet) === record.url
@@ -438,10 +472,10 @@ export function warmPluginCss(pluginId: string): void {
 export function retryPluginCss(pluginId: string): void {
   const record = recordsByPluginId.get(pluginId);
 
-  if (record?.url == null || !record.failed) return;
+  if (record?.url == null || !record.failure) return;
   removeLink(record.stylesheet);
   record.stylesheet = null;
-  record.failed = false;
+  record.failure = null;
   activateStylesheet(pluginId, record, record.url);
   notify();
 }

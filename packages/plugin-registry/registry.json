@@ -41,6 +41,7 @@
     "input",
     "input-otp",
     "label",
+    "load-error",
     "mcp-elicitation-form",
     "menubar",
     "meta-chip",
