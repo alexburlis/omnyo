@@ -174,7 +174,6 @@ export const WORK_COPY = {
   undo: "Undo",
   backToWork: "Back to Work",
   loadingWork: "Loading work",
-  loadingItem: "Loading Work item…",
   emptyScopeTitle: "Nothing in flight",
   emptyScopeBody:
     "Work shows up here when a chat starts, a branch appears or a pull request opens.",

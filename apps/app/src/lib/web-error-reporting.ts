@@ -19,6 +19,7 @@ import {
   makeSameOriginErrorTransport,
   abortPendingWebErrorReports,
 } from "./web-error-transport";
+import { setPluginErrorReporter } from "./plugin-request-error";
 import { setVoiceDiagnosticsEnabled } from "./voice-diagnostics";
 import {
   readSplitFailureDiagnostic,
@@ -41,7 +42,10 @@ import {
 } from "@sentry/react";
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
-import { readAppOverlayCrashContext } from "@/components/plugin/PluginSlotMount";
+import {
+  isPluginPageBoundary,
+  readAppOverlayCrashContext,
+} from "@/components/plugin/PluginSlotMount";
 
 export interface WebErrorReportingTarget {
   dsn: string;
@@ -353,7 +357,9 @@ export function createWebErrorReportingOptions(
     (event, hint) => {
       const diagnostic =
         readSplitFailureDiagnostic(hint?.originalException) ??
-        classifyWebRuntimeDiagnostic(hint?.originalException);
+        (event.contexts?.diagnostic === undefined
+          ? classifyWebRuntimeDiagnostic(hint?.originalException)
+          : undefined);
 
       return scrubWebErrorEvent(
         diagnostic === undefined
@@ -408,6 +414,7 @@ export function createWebErrorReportingOptions(
 function stopWebErrorReporting(): void {
   const current = active;
   active = null;
+  setPluginErrorReporter(undefined);
 
   abortPendingWebErrorReports();
   setSplitDownloadDiagnosticsEnabled(false);
@@ -468,6 +475,21 @@ export function applyWebErrorReporting(
   setSplitDownloadDiagnosticsEnabled(true);
   getCurrentScope().setClient(client);
   client.init();
+  setPluginErrorReporter((error, diagnostic) => {
+    client.captureException(error, {
+      event_id: error.errorId,
+      captureContext: {
+        contexts: {
+          diagnostic: { ...diagnostic },
+          pluginRequest: {
+            plugin: error.pluginId,
+            method: error.operation,
+            code: error.code,
+          },
+        },
+      },
+    });
+  });
 }
 
 export function startShelfMoveTiming() {
@@ -674,7 +696,7 @@ export function createRootErrorHandler<
   const capture = reactErrorHandler();
 
   return (error, errorInfo) => {
-    if (active !== null) {
+    if (active !== null && !isPluginPageBoundary(errorInfo.errorBoundary)) {
       const overlay = readAppOverlayCrashContext(errorInfo.errorBoundary);
 
       if (overlay === undefined) capture(error, errorInfo);

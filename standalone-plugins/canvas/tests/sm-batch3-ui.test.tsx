@@ -504,7 +504,7 @@ describe("SM-016 ReturnBoard scoped by projectId + re-entry lock", () => {
       <ReturnBoard projectId="proj_b" sectionId="sec_1" onClose={() => {}} onReturned={() => {}} />,
     );
     expect(screen.queryByText(/Alpha/)).toBeNull();
-    expect(screen.getByText("Loading saved views…")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Loading saved views" })).toBeTruthy();
 
     await act(async () => returnCall.resolve(projectA));
     await act(async () => projectB.resolve({ ...projectA, projectId: "proj_b" }));

@@ -15,6 +15,11 @@
       "types": "./src/site-usage.ts",
       "default": "./src/site-usage.ts"
     },
+    "./site-usage-client": {
+      "source": "./src/site-usage-client.ts",
+      "types": "./src/site-usage-client.ts",
+      "default": "./src/site-usage-client.ts"
+    },
     "./explore-catalog": {
       "source": "./src/explore-catalog.ts",
       "types": "./src/explore-catalog.ts",

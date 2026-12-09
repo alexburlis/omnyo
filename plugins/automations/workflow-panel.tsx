@@ -494,7 +494,7 @@ export function WorkflowIntake({ shareId }: { shareId?: string }) {
                 />
                 <details className="group" open={text ? true : undefined}>
                   <summary
-                    className={`${summaryRow} h-6 w-fit rounded-md px-2 -ml-2 text-xs text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60 pointer-coarse:h-9`}
+                    className={`${summaryRow} h-6 w-fit rounded-md px-2 -ml-2 text-xs text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60 pointer-coarse:h-9`}
                   >
                     <Icon name="Code" className="size-3.5" aria-hidden />
                     Paste JSON instead
@@ -1105,7 +1105,7 @@ export function WorkflowCopies({
               <li key={item.importId}>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-state-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-state-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60"
                   onClick={() =>
                     navigate.toPluginPanel("automations", {
                       subPath: `copies/${item.projectId}/${item.importId}`,
@@ -1473,7 +1473,7 @@ export function WorkflowCopies({
                 )}
                 <details className="group">
                   <summary
-                    className={`${summaryRow} w-fit rounded-md text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60`}
+                    className={`${summaryRow} w-fit rounded-md text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/60`}
                   >
                     <Icon name="ChevronRight" className={chevron} aria-hidden />
                     Technical details
@@ -1977,7 +1977,7 @@ export function WorkflowGraphs() {
             return (
               <li key={graph.machineId}>
                 <UrlLink
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-state-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-state-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60"
                   href={`${machinesPath}/m/${encodeURIComponent(graph.machineId)}`}
                 >
                   <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-state-hover text-muted-foreground">

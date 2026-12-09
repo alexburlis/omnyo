@@ -21,6 +21,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { preload } from "react-dom";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import {
   ContextMenu,
@@ -1273,13 +1274,13 @@ function MarkdownBlockquote({ children }: MarkdownBlockquoteProps) {
 }
 
 function MarkdownTable({ children }: MarkdownTableProps) {
-  const breakoutRef = useMarkdownTableContentWidthVariable();
   const contained = useContext(MarkdownTablesContainedContext);
+  const breakoutRef = useMarkdownTableContentWidthVariable(contained);
 
   return (
     <div
       ref={breakoutRef}
-      className="my-2 flex justify-center"
+      className="my-2 flex min-w-0 justify-center"
       style={
         contained
           ? undefined
@@ -1289,7 +1290,6 @@ function MarkdownTable({ children }: MarkdownTableProps) {
             }
       }
     >
-      {}
       <div
         role="region"
         aria-label="Table (scroll horizontally for more columns)"
@@ -1297,10 +1297,12 @@ function MarkdownTable({ children }: MarkdownTableProps) {
         className={cn(
           "w-max max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "rounded-2xl border border-border-hairline",
-          contained && "max-h-[min(32rem,65dvh)] overflow-y-auto",
+          contained && "w-full",
         )}
         style={{
-          minWidth: `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
+          minWidth: contained
+            ? "100%"
+            : `min(var(${MARKDOWN_CONTENT_WIDTH_VARIABLE}, 100%), 100%)`,
         }}
       >
         <table
@@ -1319,15 +1321,7 @@ function MarkdownTable({ children }: MarkdownTableProps) {
 }
 
 function MarkdownTableHead({ children }: MarkdownTableHeadProps) {
-  const contained = useContext(MarkdownTablesContainedContext);
-
-  return (
-    <thead
-      className={cn("bg-surface-recessed", contained && "sticky top-0 z-10")}
-    >
-      {children}
-    </thead>
-  );
+  return <thead className="bg-surface-recessed">{children}</thead>;
 }
 
 function MarkdownTableHeader({
@@ -1339,10 +1333,10 @@ function MarkdownTableHeader({
   return (
     <th
       className={cn(
-        "whitespace-nowrap border-b px-3 py-2 text-left align-top font-medium",
+        "border-b px-3 py-2 text-left align-top font-medium",
         contained
-          ? "border-border-seam text-xs font-semibold text-foreground"
-          : "border-border",
+          ? "min-w-24 whitespace-normal border-border-seam text-xs font-semibold text-foreground [overflow-wrap:anywhere]"
+          : "whitespace-nowrap border-border",
         contained &&
           numeric !== undefined &&
           "min-w-20 text-right tabular-nums",
@@ -1364,7 +1358,7 @@ function MarkdownTableCell({
       className={cn(
         "max-w-[28rem] border-b px-3 py-2 align-top",
         contained
-          ? "min-w-[8rem] border-border-seam [overflow-wrap:anywhere]"
+          ? "min-w-24 border-border-seam [overflow-wrap:anywhere]"
           : "border-border",
         contained &&
           numeric !== undefined &&
@@ -1395,6 +1389,20 @@ function MarkdownRenderedImage({
 
   const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
     imageAttributes;
+
+  const eagerPreview =
+    fastPreview !== null && (loading ?? imagePriority) === "eager";
+
+  if (eagerPreview) {
+    preload(fastPreview.src, {
+      as: "image",
+      imageSrcSet: fastPreview.srcSet,
+      imageSizes: fastPreview.sizes,
+      fetchPriority: fetchPriority ?? "high",
+      crossOrigin: restAttributes.crossOrigin,
+      referrerPolicy: restAttributes.referrerPolicy,
+    });
+  }
 
   const altText = typeof alt === "string" && alt.length > 0 ? alt : "Image";
 
@@ -1462,7 +1470,7 @@ function MarkdownRenderedImage({
               : "my-2 max-h-[max(384px,50vh)]",
           )}
           loading={loading ?? imagePriority}
-          decoding="async"
+          decoding={eagerPreview ? "sync" : "async"}
           fetchPriority={
             fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
           }
@@ -2181,10 +2189,11 @@ function observeMarkdownTableGeometry(
   };
 }
 
-function useMarkdownTableContentWidthVariable() {
+function useMarkdownTableContentWidthVariable(contained: boolean) {
   const breakoutRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
+    if (contained) return;
     const breakout = breakoutRef.current;
     const content = breakout?.closest<HTMLElement>("[data-markdown-preview]");
 
@@ -2209,7 +2218,7 @@ function useMarkdownTableContentWidthVariable() {
     }
 
     return observeMarkdownTableGeometry(registration);
-  }, []);
+  }, [contained]);
 
   return breakoutRef;
 }

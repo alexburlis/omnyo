@@ -1,3 +1,4 @@
+import { LiveDurationText } from "@/components/thread/timeline/LiveDurationText";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
@@ -90,13 +91,12 @@ import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
-import type { ThreadContextWindowIndicator } from "@/components/thread/timeline";
+import { ThreadContextWindowIndicator } from "@/components/thread/timeline";
 import { formatCompactTokenCount } from "@/components/thread/timeline/thread-context-window-usage";
 import type { PromptBoxChatMenu } from "@/components/promptbox/PromptBoxActionsMenu";
 import {
   AutoCompactionChip,
   CompactBeforeSendChip,
-  CompactBeforeSendNotice,
   type AutoCompactionOffer,
   type CompactBeforeSendOffer,
 } from "@/components/promptbox/CompactBeforeSendChip";
@@ -227,6 +227,7 @@ export interface FollowUpPromptBoxProps {
   isPrimaryComposer?: boolean;
   showScrollToBottomButton?: boolean;
   pendingInteraction?: ReactNode;
+  mobileActionRow?: ReactNode;
   working?: ComposerWorkingState | null;
 }
 
@@ -308,6 +309,7 @@ function FollowUpPromptBoxWithComposer({
   queuedMessageCount,
   activePromptMode = null,
   composer,
+  contextWindowUsage,
   compactBeforeSend = null,
   autoCompaction = null,
   execution,
@@ -333,6 +335,7 @@ function FollowUpPromptBoxWithComposer({
   isPrimaryComposer = true,
   showScrollToBottomButton = true,
   pendingInteraction = null,
+  mobileActionRow = null,
   working = null,
 }: FollowUpPromptBoxWithComposerProps) {
   const submitMode = composer.submitMode;
@@ -486,7 +489,21 @@ function FollowUpPromptBoxWithComposer({
     [composer.compactPromptPlaceholder, isComposerCompact, isCompactViewport],
   );
 
-  const usesStatusTray = isCompactViewport && !hasPendingInteraction;
+  const showsMobileActionRow =
+    isCompactViewport &&
+    mobileActionRow !== null &&
+    mobileActionRow !== undefined &&
+    !isTerminalShown &&
+    voice.state === "idle" &&
+    !composer.isFollowUpSubmitting;
+
+  const visiblePendingInteraction = showsMobileActionRow
+    ? null
+    : pendingInteraction;
+
+  const usesStatusTray =
+    isCompactViewport && (!hasPendingInteraction || showsMobileActionRow);
+
   const statusTrayId = useId();
   const [statusTrayHasContent, setStatusTrayHasContent] = useState(false);
 
@@ -891,14 +908,6 @@ function FollowUpPromptBoxWithComposer({
     showTerminal,
   ]);
 
-  const compactFirstNotice =
-    isCompactViewport && compactBeforeSend?.compactFirst ? (
-      <CompactBeforeSendNotice
-        tokens={compactBeforeSend.tokens}
-        onCompactFirstChange={compactBeforeSend.onCompactFirstChange}
-      />
-    ) : null;
-
   const composerMinHeight = isCompactViewport
     ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
     : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
@@ -909,7 +918,7 @@ function FollowUpPromptBoxWithComposer({
       className="relative z-20"
       data-follow-up-composer=""
       data-follow-up-composer-expanded={isComposerCompact ? undefined : ""}
-      hidden={hasPendingInteraction}
+      hidden={hasPendingInteraction || showsMobileActionRow}
       onFocusCapture={handleComposerFocus}
     >
       <div
@@ -1056,6 +1065,9 @@ function FollowUpPromptBoxWithComposer({
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
                 ) : null}
+                {contextWindowUsage ? (
+                  <ThreadContextWindowIndicator usage={contextWindowUsage} />
+                ) : null}
                 {composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">
                     <ComposerTerminalToggleButton
@@ -1121,7 +1133,9 @@ function FollowUpPromptBoxWithComposer({
           active={composer.threadRuntimeDisplayStatus === "active"}
           composerElement={composerElement}
           composerLip={
-            hasPendingInteraction || isTerminalShown ? null : composerLip
+            hasPendingInteraction || showsMobileActionRow || isTerminalShown
+              ? null
+              : composerLip
           }
           hasPluginComposerScope={
             composerScope !== null && !suppressPluginComposerCustomizations
@@ -1129,14 +1143,14 @@ function FollowUpPromptBoxWithComposer({
           isPrimaryComposer={isPrimaryComposer}
           onSectionPointerDown={handleSectionPointerDown}
           sectionRef={composerSectionRef}
-          pendingInteraction={pendingInteraction}
+          pendingInteraction={visiblePendingInteraction}
+          mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
           working={working}
           showScrollToBottomButton={showScrollToBottomButton}
           attention={attention}
           stack={stack}
           inlineCompanion={inlineCompanion}
           queue={queue}
-          compactFirstNotice={compactFirstNotice}
           statusTray={
             usesStatusTray
               ? {
@@ -1165,13 +1179,13 @@ interface DefaultFollowUpComposerProps {
   onSectionPointerDown: (event: ReactPointerEvent) => void;
   sectionRef: RefObject<HTMLDivElement | null>;
   pendingInteraction?: ReactNode;
+  mobileActionRow: ReactNode;
   working: ComposerWorkingState | null;
   showScrollToBottomButton: boolean;
   attention: ReactNode | null;
   stack: ReactNode | null;
   inlineCompanion: ReactNode;
   queue: ReactNode | null;
-  compactFirstNotice: ReactNode | null;
   statusTray: {
     id: string;
     open: boolean;
@@ -1192,13 +1206,13 @@ function DefaultFollowUpComposer({
   onSectionPointerDown,
   sectionRef,
   pendingInteraction = null,
+  mobileActionRow,
   working,
   showScrollToBottomButton,
   attention,
   stack,
   inlineCompanion,
   queue,
-  compactFirstNotice,
   statusTray,
 }: DefaultFollowUpComposerProps) {
   const showsPluginBanners =
@@ -1263,16 +1277,45 @@ function DefaultFollowUpComposer({
               <>
                 <ComposerBannerStack className="empty:hidden">
                   {attention}
-                  {compactFirstNotice}
                   {pendingInteraction}
                 </ComposerBannerStack>
-                {statusTray.hasContent ? (
-                  <ComposerStatusTrayToggle
-                    controlsId={statusTray.id}
-                    open={statusTray.open}
-                    queuedMessageCount={statusTray.queuedMessageCount}
-                    onToggle={statusTray.onToggle}
-                  />
+                {mobileActionRow === null ? (
+                  <div
+                    data-composer-status-line=""
+                    className="group/status flex min-w-0 items-center gap-1 empty:hidden"
+                  >
+                    <div className="min-w-0 flex-1 empty:hidden has-[>[data-thread-companion-inline]:empty]:hidden">
+                      {inlineCompanion}
+                    </div>
+                    {working === null ? null : (
+                      <span
+                        role="status"
+                        title={working.detail}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground group-has-[[data-thread-companion-inline]:not(:empty)]/status:hidden"
+                      >
+                        <span className="min-w-0 truncate">
+                          {working.label}
+                        </span>
+                        {working.startedAt === null ? null : (
+                          <span className="shrink-0 tabular-nums">
+                            <LiveDurationText startedAt={working.startedAt} />
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {statusTray.hasContent ? (
+                      <ComposerStatusTrayToggle
+                        controlsId={statusTray.id}
+                        open={statusTray.open}
+                        queuedMessageCount={statusTray.queuedMessageCount}
+                        onToggle={statusTray.onToggle}
+                        compact
+                        summary={
+                          <Icon name="List" className="size-3.5" aria-hidden />
+                        }
+                      />
+                    ) : null}
+                  </div>
                 ) : null}
                 <ComposerStatusTray
                   id={statusTray.id}
@@ -1280,17 +1323,50 @@ function DefaultFollowUpComposer({
                   resetKey={statusTray.resetKey}
                   onContentChange={statusTray.onContentChange}
                 >
+                  {working === null ? null : (
+                    <p
+                      role="status"
+                      className="px-2 text-xs text-muted-foreground"
+                    >
+                      {working.detail}
+                    </p>
+                  )}
                   {statusContent}
+                  {mobileActionRow === null ? null : inlineCompanion}
                 </ComposerStatusTray>
               </>
             )}
-            {pendingInteraction === null ? inlineCompanion : null}
-            <ComposerWorkingDock>
+            {statusTray === null && pendingInteraction === null
+              ? inlineCompanion
+              : null}
+            <ComposerWorkingDock
+              showActivity={statusTray === null && mobileActionRow === null}
+            >
               {composerLip}
               <div data-follow-up-composer-anchor="">
                 {showsPluginBanners ? (
                   <ComposerBannersSlot placement="adjacent" />
                 ) : null}
+                {mobileActionRow === null ? null : (
+                  <div
+                    data-mobile-composer-action-row=""
+                    className="flex min-w-0 items-center gap-1"
+                  >
+                    <div className="min-w-0 flex-1">{mobileActionRow}</div>
+                    {statusTray?.hasContent ? (
+                      <ComposerStatusTrayToggle
+                        controlsId={statusTray.id}
+                        open={statusTray.open}
+                        queuedMessageCount={statusTray.queuedMessageCount}
+                        onToggle={statusTray.onToggle}
+                        compact
+                        summary={
+                          <Icon name="List" className="size-3.5" aria-hidden />
+                        }
+                      />
+                    ) : null}
+                  </div>
+                )}
                 {composerElement}
               </div>
             </ComposerWorkingDock>

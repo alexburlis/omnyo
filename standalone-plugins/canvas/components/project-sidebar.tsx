@@ -48,7 +48,7 @@ function useItems({
     experimental_lifecycles: ["active", "shelved"],
   });
 
-  const { entry, refresh } = useProjectSidebarData(owner ? projects : []);
+  const { entry, refresh, retryProject } = useProjectSidebarData(owner ? projects : []);
 
   if (!owner) return [];
 
@@ -354,7 +354,7 @@ function useItems({
       ? nested((project ? listedViews(project, folded.id) : []).map(viewItem))
       : nested([...rootViews.map(viewItem), ...sections, ...freeChats.map(chatItem)]);
 
-    const error = data?.error ?? entry.error;
+    const error = data?.error ?? data?.unseenError ?? entry.error;
 
     const item: ExperimentalProjectSidebarItem = {
       id: `canvas:${projectId}`,
@@ -373,7 +373,7 @@ function useItems({
 
     if (error) {
       item.status = { icon: "CircleAlert", label: error };
-      item.menuItems = [{ id: "retry", label: "Retry Canvas", run: refresh }];
+      item.menuItems = [{ id: "retry", label: "Retry Canvas", run: () => retryProject(projectId) }];
     }
 
     return { projectId, items: [item] };

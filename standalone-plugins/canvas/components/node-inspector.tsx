@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
@@ -311,20 +313,21 @@ export function NodeInspector({
     return (
       <div className="cnv-editor-form">
         {state.kind === "loadFailed" ? (
-          <ErrorBanner error={state.error} />
+          <LoadError
+            title="Couldn't load module"
+            message={state.error}
+            onRetry={() => void retryInitialLoad()}
+            retryLabel="Review latest"
+            retryDisabled={disabled}
+          />
         ) : (
-          <p className="cnv-muted" aria-busy="true">
-            Loading module…
-          </p>
+          <>
+            <CanvasLoadingSkeleton label="module" variant="form" />
+            <button type="button" className="cnv-button" disabled>
+              Review latest
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className="cnv-button"
-          disabled={disabled || state.kind === "loading"}
-          onClick={() => void retryInitialLoad()}
-        >
-          Review latest
-        </button>
       </div>
     );
 

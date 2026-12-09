@@ -143,6 +143,7 @@ function NativeQuestionFlow({
           <PendingInteractionStopButton
             onStop={onStop}
             stopPending={stopPending}
+            labelClassName="@max-[16rem]:sr-only"
           />
         ) : undefined
       }

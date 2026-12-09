@@ -233,18 +233,22 @@ describe("buildThreadHeaderMenuItems", () => {
     ).toBe(false);
   });
 
-  it("includes Share chat only on compact viewports when requestShare is supplied", async () => {
+  it("includes Share chat at every width when requestShare is supplied", async () => {
     const requestShare = vi.fn();
-    const compactItems = build({ isCompactViewport: true, requestShare });
-    const shareItem = compactItems.find((item) => item.key === "thread/share");
 
-    expect(shareItem?.action.label).toBe("Share chat…");
-    await shareItem?.action.run({ requestRename: vi.fn() });
-    expect(requestShare).toHaveBeenCalledOnce();
+    for (const isCompactViewport of [true, false]) {
+      const items = build({ isCompactViewport, requestShare });
+      const shareItem = items.find((item) => item.key === "thread/share");
 
-    const desktopItems = build({ isCompactViewport: false, requestShare });
+      expect(shareItem?.action.label).toBe("Share chat…");
+      await shareItem?.action.run({ requestRename: vi.fn() });
+    }
+
+    expect(requestShare).toHaveBeenCalledTimes(2);
     expect(
-      desktopItems.some((item) => item.key === "thread/share"),
+      build({ isCompactViewport: false }).some(
+        (item) => item.key === "thread/share",
+      ),
     ).toBe(false);
   });
 });

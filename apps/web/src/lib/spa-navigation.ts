@@ -323,7 +323,9 @@ export function installSpaNavigation(router: AnyRouter): () => void {
   let disposed = false;
 
   const scheduleIdleWarm = () => {
-    if (disposed || shouldSkipIdleWarm()) return;
+    if (disposed || shouldSkipIdleWarm() || window.location.pathname === "/") {
+      return;
+    }
 
     const targets: string[] = [];
     const seenTargets = new Set<string>();

@@ -56,7 +56,7 @@ export function useCanvasMode(threadId: string | null) {
 
   const read = useCallback(async () => {
     if (threadId === null) return null;
-    const value = await rpc.call("mode.get", { threadId });
+    const value = await rpc.call("mode.get", { threadId }, { pageLoad: true });
     const previous = modes.read(threadId).value;
 
     return previous !== null &&
@@ -90,29 +90,30 @@ export function useCanvasMode(threadId: string | null) {
   }, [entry.value, threadId]);
   useThreadSignal(threadId, refresh);
 
-  return { mode: entry.value, failed: entry.error !== null, refresh, accept };
+  return { mode: entry.value, error: entry.error, refresh, accept };
 }
 
 export type CanvasState = "loading" | "failed" | "off" | "pending" | "on";
 
-function stateOf(mode: CanvasMode | null, failed: boolean, pending: boolean): CanvasState {
+function stateOf(mode: CanvasMode | null, error: string | null, pending: boolean): CanvasState {
   if (mode?.canvas === true) return "on";
 
   if (pending) return "pending";
 
   if (mode !== null) return "off";
 
-  return failed ? "failed" : "loading";
+  return error !== null ? "failed" : "loading";
 }
 
 export function useCanvasState(threadId: string | null, composer: PluginComposerApi | null) {
   const pluginId = experimental_usePluginId();
-  const { mode, failed, refresh, accept } = useCanvasMode(threadId);
+  const { mode, error, refresh, accept } = useCanvasMode(threadId);
 
   const pending = composer !== null && hasModeMention(composer.draft.mentions, pluginId);
 
   return {
-    state: stateOf(mode, failed, pending),
+    state: stateOf(mode, error, pending),
+    error,
     unseen: mode?.unseen === true,
     movedTo: mode?.movedTo ?? null,
     refresh,
@@ -129,7 +130,7 @@ export function useBoard(threadId: string) {
   );
 
   const read = useCallback(async () => {
-    const { board } = await rpc.call("board.get", { threadId });
+    const { board } = await rpc.call("board.get", { threadId }, { pageLoad: true });
     const previous = boards.read(threadId).value;
 
     return board !== null &&

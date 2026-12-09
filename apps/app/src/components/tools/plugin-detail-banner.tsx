@@ -36,28 +36,24 @@ export function PluginBannerBar({
         separator && "border-b",
       )}
     >
-      <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-1 px-4 py-1.5 md:px-5 @md:flex-row @md:items-center @md:gap-2">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <Icon
-            name={icon}
-            className={cn("mt-[3px] size-3.5 shrink-0", TONE_ICON[tone])}
-            aria-hidden
-          />
-          <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
-            <span className="font-medium text-foreground">{title}</span>
-            {detail === null || detail === undefined ? null : (
-              <>
-                {": "}
-                {detail}
-              </>
-            )}
-          </p>
-        </div>
-        {action ? (
-          <span className="flex shrink-0 items-center ps-3 @md:ps-0">
-            {action}
-          </span>
-        ) : null}
+      <div className="mx-auto flex w-full min-w-0 max-w-5xl items-start gap-2 px-4 py-1.5 @md:px-5">
+        <Icon
+          name={icon}
+          className={cn("mt-[3px] size-3.5 shrink-0", TONE_ICON[tone])}
+          aria-hidden
+        />
+        <p className="flow-root min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+          <span className="font-medium text-foreground">{title}</span>
+          {detail === null || detail === undefined ? null : (
+            <>
+              {": "}
+              {detail}
+            </>
+          )}
+          {action ? (
+            <span className="float-right ml-3 flex items-center">{action}</span>
+          ) : null}
+        </p>
       </div>
     </div>
   );

@@ -103,6 +103,34 @@ function DecisionQueue({ ids }: { ids: string[] }) {
   );
 }
 
+it("opens the existing drawer with its inline trigger hidden and reports dismissal", async () => {
+  const onDismiss = vi.fn();
+  render(
+    <TestHost>
+      <MobilePendingInteractionProvider hideTrigger onDismiss={onDismiss}>
+        <PendingInteractionShell
+          label="Needs your answer"
+          expandedByDefault
+          testId="mobile-row-request"
+        >
+          {() => <input aria-label="Answer" />}
+        </PendingInteractionShell>
+      </MobilePendingInteractionProvider>
+    </TestHost>,
+  );
+
+  const dialog = await screen.findByRole("dialog", {
+    name: "Needs your answer",
+  });
+
+  expect(
+    await within(dialog).findByRole("textbox", { name: "Answer" }),
+  ).toBeTruthy();
+  expect(screen.getByTestId("mobile-row-request").hidden).toBe(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Minimize" }));
+  expect(onDismiss).toHaveBeenCalledOnce();
+});
+
 it("opens one mobile decision, leaves existing decisions minimized, and opens a new arrival", async () => {
   const view = render(
     <TestHost>

@@ -2149,10 +2149,19 @@
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction] {
+  contain: layout style;
   background-color: transparent;
   border-right: none;
   box-shadow: none;
   overflow: visible;
+}
+
+[data-sidebar="panel"][data-vaul-drawer-direction] [data-sidebar="sidebar"] {
+  contain: layout style paint;
+}
+
+[data-sidebar="inset"][data-sidebar-shelf] {
+  contain: style;
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction]

@@ -6,6 +6,7 @@ export type * from "./app-contract.js";
 export type * from "./json-value.js";
 
 export type {
+  PluginRequestError,
   PluginRpcCallArgs,
   PluginRpcContract,
   PluginRpcError,
@@ -214,6 +215,10 @@ export const experimental_usePageBreadcrumbs = runtimeFunction(
 );
 
 export const useRpc = runtimeFunction("useRpc");
+
+export const experimental_useErrorReporter = runtimeFunction(
+  "experimental_useErrorReporter",
+);
 
 export const usePluginResource = runtimeFunction("usePluginResource");
 

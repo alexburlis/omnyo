@@ -620,21 +620,18 @@
 @keyframes fv-voice-word {
   0%,
   50% {
-    filter: blur(3px);
     opacity: 0;
     transform: translateY(0.4em);
   }
 
   55%,
   70% {
-    filter: none;
     opacity: 1;
     transform: none;
   }
 
   73.75%,
   100% {
-    filter: none;
     opacity: 0;
     transform: translateY(-0.7em);
   }

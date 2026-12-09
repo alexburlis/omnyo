@@ -18,6 +18,7 @@ import type {
   TeamMembersResponse,
 } from "@omnyo/server-contract";
 import { createDeferredPromise } from "@omnyo/test-helpers";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SharePopover } from "./SharePopover";
 
@@ -129,7 +130,35 @@ function makeRoster(): TeamMembersResponse {
   };
 }
 
-function renderSharePopover(threadId = "thr_1") {
+function SharePopoverHarness({
+  initialOpen,
+  threadId,
+  trigger,
+}: {
+  initialOpen: boolean;
+  threadId: string;
+  trigger: "when-shared" | "hidden";
+}) {
+  const [open, setOpen] = useState(initialOpen);
+
+  return (
+    <SharePopover
+      threadId={threadId}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={trigger}
+    />
+  );
+}
+
+function visibilityChip() {
+  return document.querySelector("[data-thread-visibility-chip]");
+}
+
+function renderSharePopover({
+  open = false,
+  trigger = "when-shared",
+}: { open?: boolean; trigger?: "when-shared" | "hidden" } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -142,7 +171,11 @@ function renderSharePopover(threadId = "thr_1") {
     ...render(
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          <SharePopover threadId={threadId} threadTitle="API design" />
+          <SharePopoverHarness
+            initialOpen={open}
+            threadId="thr_1"
+            trigger={trigger}
+          />
         </TooltipProvider>
       </QueryClientProvider>,
     ),
@@ -220,20 +253,10 @@ describe("SharePopover", () => {
     const deferredPut = createDeferredPromise<Response>();
     mocks.visibilityPut.mockReturnValueOnce(deferredPut.promise);
 
-    renderSharePopover();
-
-    const trigger = await screen.findByRole("button", {
-      name: /Private chat visibility/i,
-    });
-
-    expect(trigger.textContent?.trim()).toBe("");
-    expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
-      "private",
-    );
-
-    fireEvent.click(trigger);
+    renderSharePopover({ open: true });
 
     await screen.findByText("Everyone in Acme");
+    expect(visibilityChip()).toBeNull();
     expect(mocks.auditGet).not.toHaveBeenCalled();
 
     const workspaceRadio = screen.getByRole("radio", {
@@ -243,18 +266,13 @@ describe("SharePopover", () => {
     fireEvent.click(workspaceRadio);
 
     await waitFor(() => {
-      expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
-        "shared",
-      );
-      expect(trigger.textContent?.trim()).toBe("");
+      expect(visibilityChip()?.textContent?.trim()).toBe("");
     });
 
     deferredPut.resolve(jsonResponse({ error: "forbidden" }, 403));
 
     await waitFor(() => {
-      expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
-        "private",
-      );
+      expect(visibilityChip()).toBeNull();
       expect(screen.getByRole("alert").textContent).toContain(
         "don't have permission",
       );
@@ -295,10 +313,7 @@ describe("SharePopover", () => {
       .mockResolvedValueOnce(jsonResponse({ grants: [] }))
       .mockReturnValueOnce(reconcileGrants.promise);
 
-    renderSharePopover();
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Private chat visibility/i }),
-    );
+    renderSharePopover({ open: true });
     fireEvent.click(
       await screen.findByRole("radio", { name: /Everyone in Acme/i }),
     );
@@ -333,9 +348,6 @@ describe("SharePopover", () => {
         name: /Shared chat visibility/i,
       });
 
-      expect(updatedTrigger.getAttribute("data-thread-visibility-state")).toBe(
-        "shared",
-      );
       expect(updatedTrigger.textContent?.trim()).toBe("");
     });
   });
@@ -365,11 +377,8 @@ describe("SharePopover", () => {
     mocks.grantsPost.mockResolvedValueOnce(jsonResponse({ grant: bobGrant }));
     mocks.grantDelete.mockResolvedValueOnce(jsonResponse({ ok: true }));
 
-    renderSharePopover();
+    renderSharePopover({ open: true });
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Private chat visibility/i }),
-    );
     fireEvent.click(
       await screen.findByRole("radio", { name: /Specific people/i }),
     );
@@ -432,41 +441,22 @@ describe("SharePopover", () => {
     expect(mocks.auditGet).not.toHaveBeenCalled();
   });
 
-  it("supports controlled open with hideTrigger for compact menu handoff", async () => {
+  it("opens from the menu without a trigger, even for a shared chat", async () => {
     mocks.visibilityGet.mockResolvedValue(
       jsonResponse({
-        visibility: "private",
+        visibility: "workspace",
         canManage: true,
         effectivePermission: "edit",
       } satisfies ResourceVisibilityResponse),
     );
 
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-        mutations: { retry: false },
-      },
-    });
+    renderSharePopover({ open: true, trigger: "hidden" });
 
-    const onOpenChange = vi.fn();
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <SharePopover
-            threadId="thr_1"
-            threadTitle="API design"
-            open={true}
-            onOpenChange={onOpenChange}
-            hideTrigger
-          />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    expect(
-      screen.queryByRole("button", { name: /Private chat visibility/i }),
-    ).toBeNull();
     expect(await screen.findByText("Share chat")).toBeTruthy();
+    await screen.findByRole("radio", {
+      name: /Everyone in Acme/i,
+      checked: true,
+    });
+    expect(visibilityChip()).toBeNull();
   });
 });

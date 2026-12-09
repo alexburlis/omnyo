@@ -974,7 +974,7 @@ export class ChatStore {
     }));
 
     const joinPromise = (
-      rpc.call("channels.join", { channelId }) as Promise<{
+      rpc.call("channels.join", { channelId }, { pageLoad: true }) as Promise<{
         channel: ChannelSummary;
       }>
     )
@@ -1124,10 +1124,14 @@ export class ChatStore {
           await this.ensureJoined(rpc, channelId);
         }
 
-        const res = (await rpc.call("messages.list", {
-          channelId,
-          limit: 50,
-        })) as {
+        const res = (await rpc.call(
+          "messages.list",
+          {
+            channelId,
+            limit: 50,
+          },
+          { pageLoad: true },
+        )) as {
           channel: ChannelSummary;
           messages: MessageSummary[];
           hasMore: boolean;
@@ -1155,19 +1159,12 @@ export class ChatStore {
           this.markChannelRead(rpc, channelId, res.channel.latestSeq);
         }
       } catch (err) {
-        if (!options?.silent && !this.ensureChannelEntry(channelId).loaded) {
           this.setChannelState(channelId, (prev) => ({
             ...prev,
             loading: false,
             error:
               err instanceof Error ? err.message : "Could not load messages",
           }));
-        } else {
-          this.setChannelState(channelId, (prev) => ({
-            ...prev,
-            loading: false,
-          }));
-        }
       } finally {
         this.inFlightChannelLoads.delete(channelId);
 
@@ -1330,11 +1327,15 @@ export class ChatStore {
     }));
 
     try {
-      const res = (await rpc.call("messages.list", {
-        channelId,
-        beforeSeq: oldestSeq,
-        limit: 50,
-      })) as {
+      const res = (await rpc.call(
+        "messages.list",
+        {
+          channelId,
+          beforeSeq: oldestSeq,
+          limit: 50,
+        },
+        { pageLoad: true },
+      )) as {
         channel: ChannelSummary;
         messages: MessageSummary[];
         hasMore: boolean;
@@ -1986,7 +1987,7 @@ export class ChatStore {
     }
 
     const promise = (
-      rpc.call("pins.list", { channelId }) as Promise<{
+      rpc.call("pins.list", { channelId }, { pageLoad: true }) as Promise<{
         messages: MessageSummary[];
       }>
     )
@@ -2118,9 +2119,13 @@ export class ChatStore {
 
     const loadPromise = (async () => {
       try {
-        const res = (await rpc.call("messages.getThread", {
-          rootMessageId,
-        })) as {
+        const res = (await rpc.call(
+          "messages.getThread",
+          {
+            rootMessageId,
+          },
+          { pageLoad: true },
+        )) as {
           rootMessage: MessageSummary;
           replies: MessageSummary[];
           channelId: string;
@@ -2412,7 +2417,11 @@ export class ChatStore {
 
     const promise = (async () => {
       try {
-        const res = (await rpc.call("threads.listMine", { limit: 40 })) as {
+        const res = (await rpc.call(
+          "threads.listMine",
+          { limit: 40 },
+          { pageLoad: true },
+        )) as {
           threads: ThreadEntry[];
           totalThreadUnreadCount: number;
         };

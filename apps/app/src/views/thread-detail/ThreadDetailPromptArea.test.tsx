@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
+import { threadQuestionSchema } from "@omnyo/domain";
+import {
+  MobileNeedsYouProvider,
+  MobileNeedsYouHeaderButton,
+} from "@/components/thread/mobile-needs-you";
 import type { QueryClient } from "@tanstack/react-query";
 import { systemAppUpdateQueryKey } from "@/hooks/queries/query-keys";
 import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
@@ -80,6 +85,7 @@ import {
 } from "@/components/thread/decision-view/decision-view-store";
 
 const mocks = vi.hoisted(() => ({
+  compactViewport: false,
   pendingInteractionBanners: vi.fn(),
   cancelThreadPlanMutate: vi.fn(),
   createQueuedMessageMutateAsync: vi.fn(),
@@ -130,6 +136,16 @@ const mocks = vi.hoisted(() => ({
   useThreadQueuedMessages: vi.fn(),
 }));
 
+vi.mock(
+  "@omnyo/shared-ui/hooks/use-compact-viewport",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@omnyo/shared-ui/hooks/use-compact-viewport")
+    >()),
+    useIsCompactViewport: () => mocks.compactViewport,
+  }),
+);
+
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>();
 
@@ -163,6 +179,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       execution,
       executionReadOnly,
       pendingInteraction,
+      mobileActionRow,
       permission,
       permissionReadOnly,
       pluginComposerHost,
@@ -229,6 +246,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       };
       executionReadOnly?: boolean;
       pendingInteraction?: ReactNode;
+      mobileActionRow?: ReactNode;
       permission: { value?: string };
       permissionReadOnly?: boolean;
       pluginComposerHost?: PluginComposerHost | null;
@@ -243,6 +261,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       }[];
     }) => (
       <div data-testid="follow-up-prompt-box">
+        {mobileActionRow}
         <div data-testid="prompt-stack">
           {pluginComposerHost ? (
             <ComposerBannersSlot
@@ -976,6 +995,7 @@ function renderPromptArea(options: RenderPromptAreaOptions = {}) {
 beforeAll(() => LazyQueuedMessagesList.preload());
 
 beforeEach(() => {
+  mocks.compactViewport = false;
   testQueryClient = createQueryClientTestHarness().queryClient;
   mocks.defaultExecutionOptions = null;
   mocks.executionInputSources = {};
@@ -1043,6 +1063,78 @@ function renderHostedPromptArea(options: RenderPromptAreaOptions = {}) {
     { queryClient: testQueryClient },
   );
 }
+
+describe("mobile Needs you", () => {
+  it("keeps provider sends blocked after dismissal and reopens the existing action", () => {
+    mocks.compactViewport = true;
+    renderWithProviders(
+      <MobileNeedsYouProvider>
+        <MobileNeedsYouHeaderButton threadId="thr_1" />
+        {buildPromptAreaElement({
+          pendingInteractions: [makePendingInteraction()],
+        })}
+      </MobileNeedsYouProvider>,
+      { queryClient: testQueryClient },
+    );
+
+    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.queryByText("Pending interaction")).toBeNull();
+    expect(screen.getByTestId("submit-mode").textContent).toContain("blocked");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Dismiss request and return to chat",
+      }),
+    );
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+    expect(screen.getByTestId("submit-mode").textContent).toContain("blocked");
+    expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reopen pending request" }),
+    );
+    expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expandFirstOnMobile: true }),
+    );
+  });
+
+  it.each(["required", "optional"] as const)(
+    "preserves %s native question send semantics after dismissal",
+    async (mode) => {
+      mocks.compactViewport = true;
+      testQueryClient.setQueryData(threadAttentionQueryKey, {
+        questions: [
+          threadQuestionSchema.parse({
+            id: "q_mobile",
+            threadId: "thr_1",
+            revision: 1,
+            question: { prompt: "Choose a destination", mode },
+            state: "open",
+            answer: null,
+            queuedMessageId: null,
+            createdAt: 1,
+            updatedAt: 1,
+          }),
+        ],
+        callbacks: [],
+      });
+      renderPromptArea();
+      fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+      const drawer = await screen.findByRole("dialog", {
+        name: "Needs your answer",
+      });
+
+      expect(
+        await within(drawer).findByText("Choose a destination"),
+      ).toBeTruthy();
+      fireEvent.click(within(drawer).getByRole("button", { name: "Minimize" }));
+      expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+      expect(
+        screen.getByTestId("submit-mode").textContent?.startsWith("blocked"),
+      ).toBe(mode === "required");
+      expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("Decision view hosting", () => {
   it("keeps one minimized line in the composer when the Decision view owns a blocking question", () => {

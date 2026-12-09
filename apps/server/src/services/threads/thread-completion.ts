@@ -1,5 +1,11 @@
 import { sql } from "drizzle-orm";
-import { events, pluginKv, threads, type DbConnection } from "@omnyo/db";
+import {
+  events,
+  getPluginSettingsValues,
+  pluginKv,
+  threads,
+  type DbConnection,
+} from "@omnyo/db";
 import { z } from "zod";
 
 const reportText = z.string().trim().min(1).max(400);
@@ -76,33 +82,69 @@ export function readWorkContinuations(
   );
 }
 
-function parseOutcomeReceipt(value: string): OutcomeReceipt | null {
+export const composerPredictionsId = "omnyo--composer-predictions";
+
+const predictionReceiptSchema = z.object({
+  provider: z.enum(["codex", "same-chat"]).default("codex"),
+  sourceSeq: z.number().int().positive(),
+  state: z.object({
+    threadId: z.string(),
+    basis: z.string(),
+    status: z.literal("ready"),
+    sameChat: z.literal(true).optional(),
+    archiveReadiness: z.object({ ready: z.literal(true) }),
+  }),
+});
+
+interface BoundEvidence {
+  report?: OutcomeReceipt["report"];
+  prediction?: { provider: "codex" | "same-chat"; basis: string };
+}
+
+function parseRecord(value: string): unknown {
   try {
-    return outcomeReceiptSchema.safeParse(JSON.parse(value)).data ?? null;
+    return JSON.parse(value);
   } catch {
     return null;
   }
 }
 
-export function readBoundCompletionReports(
+export function readBoundCompletionEvidence(
   db: DbConnection,
   inputs: readonly CompletionContext[],
-): Map<string, OutcomeReceipt["report"]> {
-  if (inputs.length === 0) return new Map();
+) {
+  const evidence = new Map<string, BoundEvidence>();
+
+  if (inputs.length === 0) return { evidence, mode: null };
+  const settings = getPluginSettingsValues(db, composerPredictionsId);
+
+  const mode =
+    settings.enabled !== undefined && settings.enabled !== "true"
+      ? null
+      : settings.provider === '"codex"'
+        ? ("codex" as const)
+        : settings.provider === undefined || settings.provider === '"same-chat"'
+          ? ("same-chat" as const)
+          : null;
 
   const rows = db.all<{
     threadId: string;
     requestSeq: number;
     completionSeq: number;
     turnId: string;
+    isReport: number;
     value: string;
   }>(sql`
     SELECT outcome.thread_id AS threadId,
       json_extract(requested.value, '$.requestSeq') AS requestSeq,
-      outcome.sequence AS completionSeq, outcome.turn_id AS turnId, receipt.value
+      outcome.sequence AS completionSeq, outcome.turn_id AS turnId, receipt.value,
+      (receipt.key = 'completion-report:v1:' || outcome.thread_id) AS isReport
     FROM json_each(${JSON.stringify(inputs)}) AS requested
-    JOIN ${pluginKv} AS receipt ON receipt.plugin_id = 'omnyo--composer-predictions'
-      AND receipt.key = 'completion-report:v1:' || json_extract(requested.value, '$.threadId')
+    JOIN ${pluginKv} AS receipt ON receipt.plugin_id = ${composerPredictionsId}
+      AND receipt.key IN (
+        'completion-report:v1:' || json_extract(requested.value, '$.threadId'),
+        'prediction:v1:' || json_extract(requested.value, '$.threadId')
+      )
     JOIN ${events} AS outcome ON outcome.thread_id = json_extract(requested.value, '$.threadId')
       AND outcome.sequence = json_extract(requested.value, '$.completionSeq')
       AND outcome.type = 'turn/completed'
@@ -113,19 +155,37 @@ export function readBoundCompletionReports(
       AND json_extract(outcome.data, '$.parentToolCallId') IS NULL
   `);
 
-  const reports = new Map<string, OutcomeReceipt["report"]>();
-
   for (const row of rows) {
-    const receipt = parseOutcomeReceipt(row.value);
+    if (row.requestSeq >= row.completionSeq) continue;
+    const entry = evidence.get(row.threadId) ?? {};
+    const record = parseRecord(row.value);
 
-    if (
-      receipt !== null &&
-      receipt.turnId === row.turnId &&
-      receipt.requestSeq === row.requestSeq &&
-      row.requestSeq < row.completionSeq
-    )
-      reports.set(row.threadId, receipt.report);
+    if (row.isReport) {
+      const receipt = outcomeReceiptSchema.safeParse(record).data;
+
+      if (
+        receipt &&
+        receipt.turnId === row.turnId &&
+        receipt.requestSeq === row.requestSeq
+      )
+        entry.report = receipt.report;
+    } else {
+      const prediction = predictionReceiptSchema.safeParse(record).data;
+
+      if (
+        prediction?.sourceSeq === row.completionSeq &&
+        prediction.state.threadId === row.threadId &&
+        (prediction.state.sameChat === true) ===
+          (prediction.provider === "same-chat")
+      )
+        entry.prediction = {
+          provider: prediction.provider,
+          basis: prediction.state.basis,
+        };
+    }
+
+    evidence.set(row.threadId, entry);
   }
 
-  return reports;
+  return { evidence, mode };
 }

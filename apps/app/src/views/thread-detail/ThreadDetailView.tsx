@@ -1,3 +1,4 @@
+import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
@@ -411,6 +412,7 @@ interface ThreadDetailViewPageProps {
 interface ThreadDetailViewPaneProps extends ThreadRoutePathArgs {
   surface: "pane";
   timelineEnabled: boolean;
+  visible?: boolean;
 }
 
 type ThreadDetailViewProps =
@@ -643,7 +645,8 @@ function KeptThreadDetailViews({
   projectId,
   threadId,
   timelineEnabled,
-}: ThreadRoutePathArgs & { timelineEnabled: boolean }) {
+  visible = true,
+}: ThreadRoutePathArgs & { timelineEnabled: boolean; visible?: boolean }) {
   const { paneId, isFocused } = usePaneContext();
 
   const current = useMemo(
@@ -654,18 +657,20 @@ function KeptThreadDetailViews({
   const kept = useKeptThreadViews(paneId, current);
   const views = useStableThreadViewOrder(kept);
 
-  useThreadViewIntent(threadId, isFocused);
+  useThreadViewIntent(threadId, isFocused && visible);
   useEffect(() => {
-    showThreadView(paneId, current);
-  }, [current, paneId]);
+    if (visible) showThreadView(paneId, current);
+  }, [current, paneId, visible]);
   useEffect(() => {
-    if (isFocused) focusThreadViewScope(paneId);
-  }, [isFocused, paneId]);
+    if (isFocused && visible) focusThreadViewScope(paneId);
+  }, [isFocused, paneId, visible]);
   useEffect(() => () => releaseThreadViewScope(paneId), [paneId]);
 
   return views.map((view) => (
     <KeptThreadLifecycleScope key={view.threadId}>
-      <Activity mode={view.threadId === threadId ? "visible" : "hidden"}>
+      <Activity
+        mode={visible && view.threadId === threadId ? "visible" : "hidden"}
+      >
         <KeptThreadDetailView
           projectId={view.projectId}
           threadId={view.threadId}
@@ -767,6 +772,7 @@ export function ThreadDetailView(props: ThreadDetailViewProps) {
         projectId={props.projectId}
         threadId={props.threadId}
         timelineEnabled={props.timelineEnabled}
+        visible={props.visible ?? true}
       />
     );
   }
@@ -801,6 +807,16 @@ function LoadingThreadDetailView(
 }
 
 function ThreadDetailViewInternal(
+  props: ThreadRoutePathArgs & { timelineEnabled: boolean },
+) {
+  return (
+    <MobileNeedsYouProvider>
+      <ThreadDetailViewContent {...props} />
+    </MobileNeedsYouProvider>
+  );
+}
+
+function ThreadDetailViewContent(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
   const { projectId, threadId, timelineEnabled } = props;

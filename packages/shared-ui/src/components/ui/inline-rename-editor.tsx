@@ -117,7 +117,7 @@ export function InlineRenameEditor({
         autoCapitalize="sentences"
         autoCorrect="off"
         className={cn(
-          "-mx-1 min-w-0 flex-1 appearance-none rounded-sm border-0 bg-background px-1 py-0 [font:inherit] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_22%,transparent)] outline-none focus-visible:outline-2 focus-visible:outline-ring/60 dark:bg-popover",
+          "-mx-1 min-w-0 flex-1 appearance-none rounded-sm border-0 bg-background px-1 py-0 [font:inherit] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_22%,transparent)] outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring/60 dark:bg-popover",
           fitContent && "field-sizing-content",
           isPending && "animate-shine motion-reduce:opacity-60",
         )}

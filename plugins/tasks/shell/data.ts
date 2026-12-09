@@ -306,6 +306,7 @@ export function useTasksQuery<T>(
   const previousGenerationRef = useRef(generation);
   const depsKey = JSON.stringify(deps);
   const dataDepsKeyRef = useRef(depsKey);
+  const dataRpcRef = useRef(rpc);
 
   const refresh = useCallback(() => {
     if (!enabled) return Promise.resolve();
@@ -326,6 +327,7 @@ export function useTasksQuery<T>(
       }
 
       dataDepsKeyRef.current = depsKey;
+      dataRpcRef.current = rpc;
       dataRef.current = partial;
       setState({ data: partial, error: null, isLoading: true });
     };
@@ -351,12 +353,18 @@ export function useTasksQuery<T>(
 
           if (seq !== seqRef.current) return;
           dataDepsKeyRef.current = depsKey;
+          dataRpcRef.current = rpc;
           dataRef.current = data;
           setState({ data, error: null, isLoading: false });
         },
         (error: unknown) => {
           if (seq !== seqRef.current) return;
-          const keepsData = dataDepsKeyRef.current === depsKey;
+
+          const keepsData =
+            dataDepsKeyRef.current === depsKey && dataRpcRef.current === rpc;
+
+          dataDepsKeyRef.current = depsKey;
+          dataRpcRef.current = rpc;
 
           if (!keepsData) dataRef.current = undefined;
           setState((current) => ({
@@ -387,6 +395,7 @@ export function useTasksQuery<T>(
 
         if (next === current.data) return current;
         dataDepsKeyRef.current = depsKey;
+        dataRpcRef.current = rpc;
         dataRef.current = next;
 
         if (snapshotRef.current !== undefined && next !== undefined) {
@@ -403,7 +412,7 @@ export function useTasksQuery<T>(
         };
       });
     },
-    [depsKey],
+    [depsKey, rpc],
   );
 
   const beginMutation = useCallback(() => {
@@ -541,7 +550,11 @@ export function useTasksQuery<T>(
   useSignalBatches(enabled ? channels : [], options.relevantTaskIds, onSignals);
 
   return {
-    ...(enabled ? state : { data: undefined, error: null, isLoading: false }),
+    ...(enabled
+      ? dataDepsKeyRef.current === depsKey && dataRpcRef.current === rpc
+        ? state
+        : { data: undefined, error: null, isLoading: true }
+      : { data: undefined, error: null, isLoading: false }),
     refresh,
     mutate,
     beginMutation,
@@ -571,7 +584,8 @@ const projectsSnapshot = {
 
 export function useProjects() {
   return useTasksQuery(
-    async (rpc) => (await rpc.call("listProjects", {})).projects,
+    async (rpc) =>
+      (await rpc.call("listProjects", {}, { pageLoad: true })).projects,
     ["projects:changed"],
     [],
     { snapshot: projectsSnapshot },
@@ -588,7 +602,10 @@ export function usePresets(options: { enabled?: boolean } = {}) {
 }
 
 export function useWorkSession() {
-  return useTasksQuery(async (rpc) => rpc.call("workSession"), []);
+  return useTasksQuery(
+    async (rpc) => rpc.call("workSession", undefined, { pageLoad: true }),
+    [],
+  );
 }
 
 const sidebarSummarySnapshot = {

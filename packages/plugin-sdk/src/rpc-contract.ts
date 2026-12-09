@@ -16,6 +16,25 @@ export type PluginRpcErrorCode =
   | "non_json_result"
   | "unknown_method";
 
+/** Browser failure reference shared with the eligible crash report. */
+export interface PluginRequestError extends Error {
+  readonly errorId: string;
+  readonly pluginId: string;
+  readonly operation: string;
+  readonly stage:
+    | "input"
+    | "transport"
+    | "http"
+    | "response"
+    | "resource"
+    | "stylesheet"
+    | "render"
+    | "frontend";
+  readonly status: number | null;
+  readonly code?: string;
+  readonly issues?: PluginRpcValidationIssue[];
+}
+
 /** Structured RPC failure returned as `{ ok: false, error }`. */
 export interface PluginRpcError {
   code: PluginRpcErrorCode;
@@ -160,8 +179,14 @@ type PluginRpcCallInput<Method extends PluginRpcMethodContract> =
 
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [input?: PluginRpcCallInput<Method>]
-    : [input: PluginRpcCallInput<Method>];
+    ? [
+        input?: PluginRpcCallInput<Method>,
+        options?: { readonly pageLoad: true },
+      ]
+    : [
+        input: PluginRpcCallInput<Method>,
+        options?: { readonly pageLoad: true },
+      ];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

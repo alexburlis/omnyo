@@ -166,6 +166,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "load-error",
+      "type": "registry:ui"
+    },
+    {
       "name": "long-press-guards",
       "type": "registry:ui"
     },

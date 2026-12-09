@@ -96,6 +96,8 @@ uniform vec4 uWin[${WINDOW_COUNT}];
 uniform vec4 uStream;
 uniform vec2 uQuad[4];
 uniform float uQuadR;
+uniform vec4 uQLen;
+uniform vec2 uQMeta;
 uniform vec4 uChrome;
 uniform vec3 uColIn;
 uniform vec3 uColOut;
@@ -112,12 +114,6 @@ const float PI = 3.14159265;
 
 float streamGlow = 1.0;
 float streamHeat = 0.0;
-float qLen0 = 0.0;
-float qLen1 = 0.0;
-float qLen2 = 0.0;
-float qLen3 = 0.0;
-float qTotal = 1.0;
-float qBadge = 0.0;
 
 float ease(float x) {
   float t = clamp(x, 0.0, 1.0);
@@ -223,19 +219,6 @@ vec4 sidePoint(float s, vec2 a, vec2 p, vec2 q, vec2 b) {
   return bendAt(q, d, dirTo(q, b), cq, 0.5 * clamp(s / max(lq, 0.0001), 0.0, 1.0));
 }
 
-void measureQuad() {
-  vec2 tl = uQuad[0];
-  vec2 tr = uQuad[1];
-  vec2 br = uQuad[2];
-  vec2 bl = uQuad[3];
-  qLen0 = sideLength(br, tr, tl, bl);
-  qLen1 = sideLength(tr, tl, bl, br);
-  qLen2 = sideLength(tl, bl, br, tr);
-  qLen3 = sideLength(bl, br, tr, tl);
-  qTotal = max(qLen0 + qLen1 + qLen2 + qLen3, 0.001);
-  qBadge = 0.5 * qLen3 / qTotal;
-}
-
 vec2 frameTarget(float settle) {
   vec2 tl = uQuad[0];
   vec2 tr = uQuad[1];
@@ -247,12 +230,12 @@ vec2 frameTarget(float settle) {
     vec2 spot = vec2(aMark.x - ${float(DOT_X)}, ${float(DOT_Y)} - aMark.y) * ${float(BADGE_SCALE)};
     return toScene(corner.xy + outward * 2.83 + spot);
   }
-  float s = fract(aShape.y - qBadge) * qTotal;
+  float s = fract(aShape.y - uQMeta.y) * uQMeta.x;
   vec4 edge;
-  if (s < qLen0) edge = sidePoint(s, br, tr, tl, bl);
-  else if (s < qLen0 + qLen1) edge = sidePoint(s - qLen0, tr, tl, bl, br);
-  else if (s < qLen0 + qLen1 + qLen2) edge = sidePoint(s - qLen0 - qLen1, tl, bl, br, tr);
-  else edge = sidePoint(s - qLen0 - qLen1 - qLen2, bl, br, tr, tl);
+  if (s < uQLen.x) edge = sidePoint(s, br, tr, tl, bl);
+  else if (s < uQLen.x + uQLen.y) edge = sidePoint(s - uQLen.x, tr, tl, bl, br);
+  else if (s < uQLen.x + uQLen.y + uQLen.z) edge = sidePoint(s - uQLen.x - uQLen.y, tl, bl, br, tr);
+  else edge = sidePoint(s - uQLen.x - uQLen.y - uQLen.z, bl, br, tr, tl);
   vec2 outward = vec2(-edge.w, edge.z);
   return toScene(edge.xy + outward * (3.0 + aShape.z * mix(14.0, 1.0, settle)));
 }
@@ -310,13 +293,12 @@ void main() {
   float leg = clamp(uT, 0.0, 1.0);
   bool same = from == to;
   bool outline = isKind(to, 3.0) && (isKind(from, 0.0) || isKind(from, 2.0));
-  if (isKind(from, 3.0) || isKind(to, 3.0)) measureQuad();
 
   float fp;
   float swirlScale = same ? 0.0 : 1.0;
   vec2 pos;
   if (outline) {
-    float f = fract(aShape.y - qBadge);
+    float f = fract(aShape.y - uQMeta.y);
     float away = min(f, 1.0 - f);
     fp = aShape.x > 0.5
       ? ease((leg - 0.06 - aSeed.y * 0.04) / 0.42)
@@ -384,13 +366,29 @@ void main() {
 `;
 
 function sampleMark(count: number, accentShare: number) {
+  const SIZE = 128;
+  const SCALE = SIZE / 64;
   const canvas = document.createElement("canvas");
-  canvas.width = 4;
-  canvas.height = 4;
+  canvas.width = SIZE;
+  canvas.height = SIZE;
   const ctx = canvas.getContext("2d");
 
   if (!ctx) throw new Error("2D canvas is unavailable");
   const ring = new Path2D(MARK_PATH);
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  ctx.fillStyle = "#fff";
+  ctx.fill(ring);
+  const mask = ctx.getImageData(0, 0, SIZE, SIZE).data;
+
+  const inside = (x: number, y: number) => {
+    const ix = Math.floor(x * SCALE);
+    const iy = Math.floor(y * SCALE);
+
+    if (ix < 0 || ix >= SIZE || iy < 0 || iy >= SIZE) return false;
+
+    return (mask[(iy * SIZE + ix) * 4 + 3] ?? 0) > 96;
+  };
+
   const dot = { x: 49.5, y: 14.5, r: 6.5 };
   const marks = new Float32Array(count * 3);
   const accents = new Uint8Array(count);
@@ -417,7 +415,7 @@ function sampleMark(count: number, accentShare: number) {
   for (let i = accentCount; i < count; i++) {
     const edge = Math.random() < 0.3;
 
-    for (;;) {
+    for (let tries = 0; ; tries++) {
       let x: number;
       let y: number;
 
@@ -436,7 +434,7 @@ function sampleMark(count: number, accentShare: number) {
         y = 7 + Math.random() * 50;
       }
 
-      if (ctx.isPointInPath(ring, x, y)) {
+      if (inside(x, y) || (tries > 32 && ctx.isPointInPath(ring, x, y))) {
         store(i, x, y);
         break;
       }
@@ -510,6 +508,8 @@ const UNIFORMS = [
   "uStream",
   "uQuad",
   "uQuadR",
+  "uQLen",
+  "uQMeta",
   "uChrome",
   "uColIn",
   "uColOut",
@@ -623,6 +623,96 @@ export function createParticles(
   ) as Record<UniformName, WebGLUniformLocation | null>;
 
   const windows = new Float32Array(WINDOW_COUNT * 4);
+  const qLen = new Float32Array(4);
+  const qMeta = new Float32Array([1, 0]);
+  const lastQuad = new Float32Array(8);
+  let lastQuadR = NaN;
+
+  const measureQuad = (
+    q: readonly [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+    ],
+    radius: number,
+  ) => {
+    const dir = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+    ): [number, number] => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+
+      return len > 0.0001 ? [dx / len, dy / len] : [1, 0];
+    };
+
+    const cut = (
+      px: number,
+      py: number,
+      cx: number,
+      cy: number,
+      nx: number,
+      ny: number,
+    ) =>
+      Math.max(
+        0,
+        Math.min(
+          radius,
+          0.5 *
+            Math.min(
+              Math.hypot(cx - px, cy - py),
+              Math.hypot(nx - cx, ny - cy),
+            ),
+        ),
+      );
+
+    const bendLen = (
+      c: number,
+      dIn: [number, number],
+      dOut: [number, number],
+    ) => (2 * c * Math.hypot(dIn[0] + dOut[0], dIn[1] + dOut[1]) + 2 * c) / 3;
+
+    const side = (iA: number, iP: number, iQ: number, iB: number) => {
+      const ax = q[iA * 2] ?? 0;
+      const ay = q[iA * 2 + 1] ?? 0;
+      const px = q[iP * 2] ?? 0;
+      const py = q[iP * 2 + 1] ?? 0;
+      const qx = q[iQ * 2] ?? 0;
+      const qy = q[iQ * 2 + 1] ?? 0;
+      const bx = q[iB * 2] ?? 0;
+      const by = q[iB * 2 + 1] ?? 0;
+      const d = dir(px, py, qx, qy);
+      const cp = cut(ax, ay, px, py, qx, qy);
+      const cq = cut(px, py, qx, qy, bx, by);
+
+      return (
+        0.5 * bendLen(cp, dir(ax, ay, px, py), d) +
+        Math.max(Math.hypot(qx - px, qy - py) - cp - cq, 0) +
+        0.5 * bendLen(cq, d, dir(qx, qy, bx, by))
+      );
+    };
+
+    const l0 = side(2, 1, 0, 3);
+    const l1 = side(1, 0, 3, 2);
+    const l2 = side(0, 3, 2, 1);
+    const l3 = side(3, 2, 1, 0);
+    const total = Math.max(l0 + l1 + l2 + l3, 0.001);
+
+    qLen[0] = l0;
+    qLen[1] = l1;
+    qLen[2] = l2;
+    qLen[3] = l3;
+    qMeta[0] = total;
+    qMeta[1] = (0.5 * l3) / total;
+  };
 
   gl.disable(gl.DEPTH_TEST);
   gl.enable(gl.BLEND);
@@ -668,8 +758,20 @@ export function createParticles(
       .forEach((rect, index) => windows.set(rect, index * 4));
     gl.uniform4fv(at.uWin, windows);
     gl.uniform4fv(at.uStream, frame.stream);
+
+    if (
+      frame.quadRadius !== lastQuadR ||
+      frame.quad.some((value, index) => value !== lastQuad[index])
+    ) {
+      lastQuadR = frame.quadRadius;
+      lastQuad.set(frame.quad);
+      measureQuad(frame.quad, frame.quadRadius);
+    }
+
     gl.uniform2fv(at.uQuad, frame.quad);
     gl.uniform1f(at.uQuadR, frame.quadRadius);
+    gl.uniform4fv(at.uQLen, qLen);
+    gl.uniform2fv(at.uQMeta, qMeta);
     gl.uniform2fv(at.uPointer, frame.pointer);
     gl.uniform1f(at.uPointerOn, frame.pointerOn);
     gl.drawArrays(gl.POINTS, 0, count);

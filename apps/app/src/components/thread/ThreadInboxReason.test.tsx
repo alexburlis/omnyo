@@ -564,7 +564,7 @@ describe("ThreadInboxReason", () => {
     expect(mocks.ancestors).not.toHaveBeenCalled();
   });
 
-  it("sends only the exact ask reply on Approve and keeps the lip open on failure", async () => {
+  it("keeps exact Approve and Edit actions with the full ask expanded and preserves failures", async () => {
     let rejectFirst: (error: Error) => void = () => {};
 
     let attempt = 0;
@@ -593,13 +593,23 @@ describe("ThreadInboxReason", () => {
       null,
       {
         section: "needs-you",
-        layout: "attached",
+        layout: "standalone",
+        expandNeedsYou: true,
         onSendExactReply,
         onEditExactReply: vi.fn(),
       },
     );
 
     const approve = screen.getByRole("button", { name: "Approve" });
+
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", {
+          name: "Approve deleting the verified base-model download and old Claude telemetry.",
+        })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
     fireEvent.click(approve);
     fireEvent.click(approve);
 

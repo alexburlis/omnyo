@@ -1,3 +1,4 @@
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import {
   createContext,
   createElement,
@@ -22,13 +23,14 @@ const accessSignal = z.object({ projectId: z.string() });
 
 const workspace = z.object({ workspaceName: z.string().nullable().optional() });
 
-function useCanvasResource<Value>(load: () => Promise<Value>) {
+function useCanvasResource<Value>(load: () => Promise<Value>, retainOnFailure = false) {
   const [version, setVersion] = useState(0);
 
   const [result, setResult] = useState<{
     load: () => Promise<Value>;
     value: Value | null;
     error: string | null;
+    version: number;
   } | null>(null);
 
   const reload = useCallback(() => setVersion((value) => value + 1), []);
@@ -37,33 +39,52 @@ function useCanvasResource<Value>(load: () => Promise<Value>) {
     let active = true;
     void load().then(
       (value) => {
-        if (active) setResult({ load, value, error: null });
+        if (active) setResult({ load, value, error: null, version });
       },
       (error) => {
-        if (active) setResult({ load, value: null, error: experimental_errorMessage(error) });
+        if (active)
+          setResult((current) => ({
+            load,
+            version,
+            value: retainOnFailure && current?.load === load ? current.value : null,
+            error: experimental_errorMessage(error),
+          }));
       },
     );
 
     return () => {
       active = false;
     };
-  }, [load, version]);
+  }, [load, version, retainOnFailure]);
 
-  const current = result?.load === load ? result : null;
+  const current =
+    result?.load === load && (retainOnFailure || result.version === version) ? result : null;
 
-  return { value: current?.value ?? null, error: current?.error ?? null, reload };
+  return { value: current?.value ?? null, error: current?.error ?? null, reload, epoch: version };
 }
 
-export function useCanvasViewer() {
+export function useCanvasViewerState() {
   const rpc = useRpc<CanvasRpcContract>();
   const load = useCallback(() => readCachedCanvasViewer(rpc), [rpc]);
 
-  return useCanvasResource(load).value;
+  const state = useCanvasResource(load);
+  useRealtime(accessRealtimeChannel, state.reload);
+
+  return state;
+}
+
+export function useCanvasViewer() {
+  return useCanvasViewerState().value;
 }
 
 export function useCanvasAccess(projectId: string) {
   const rpc = useRpc<CanvasRpcContract>();
-  const load = useCallback(() => rpc.call("access.get", { projectId }), [rpc, projectId]);
+
+  const load = useCallback(
+    () => rpc.call("access.get", { projectId }, { pageLoad: true }),
+    [rpc, projectId],
+  );
+
   const { value, error, reload } = useCanvasResource(load);
 
   useRealtime(accessRealtimeChannel, (payload) => {
@@ -77,8 +98,8 @@ export function useCanvasAccess(projectId: string) {
 
 export function useCanvasList() {
   const rpc = useRpc<CanvasRpcContract>();
-  const load = useCallback(() => rpc.call("access.list", {}), [rpc]);
-  const { value, error, reload } = useCanvasResource(load);
+  const load = useCallback(() => rpc.call("access.list", {}, { pageLoad: true }), [rpc]);
+  const { value, error, reload } = useCanvasResource(load, true);
   useRealtime(accessRealtimeChannel, reload);
 
   return { entries: value, error, reload };
@@ -98,11 +119,7 @@ export function CanvasAccessProvider({
   const access = value.access;
 
   if (access === null && value.error === null) {
-    return createElement(
-      "div",
-      { className: "cnv-notice", "aria-busy": true },
-      "Loading project canvas…",
-    );
+    return createElement(CanvasLoadingSkeleton, { label: "project canvas" });
   }
 
   const key = JSON.stringify([

@@ -48,7 +48,8 @@ import {
 } from "./turn-failed.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
-  readBoundCompletionReports,
+  composerPredictionsId,
+  readBoundCompletionEvidence,
   readWorkContinuations,
 } from "./thread-completion.js";
 import {
@@ -757,7 +758,7 @@ export function buildThreadWorkSummaries(
     },
   );
 
-  const completionReports = readBoundCompletionReports(db, archiveCandidates);
+  const completion = readBoundCompletionEvidence(db, archiveCandidates);
 
   const continuations = readWorkContinuations(
     db,
@@ -1107,22 +1108,16 @@ export function buildThreadWorkSummaries(
       (a, b) => b.version - a.version || a.pluginId.localeCompare(b.pluginId),
     );
 
-    evidence.assessment =
-      assessments.find((candidate) => candidate.value.basis === evidence.basis)
-        ?.value ??
-      assessments[0]?.value ??
-      null;
+    const selected =
+      assessments.find(
+        (candidate) => candidate.value.basis === evidence.basis,
+      ) ?? assessments[0];
 
-    if (
-      evidence.assessment !== null &&
-      assessments.some(
-        (candidate) =>
-          candidate.value === evidence.assessment &&
-          available.get(candidate.pluginId) === false,
-      )
-    )
+    evidence.assessment = selected?.value ?? null;
+
+    if (selected && available.get(selected.pluginId) === false)
       evidence.assessment = {
-        ...evidence.assessment,
+        ...selected.value,
         availability: "disabled",
         reason: "Completion assessments are disabled.",
         archiveReady: null,
@@ -1134,24 +1129,47 @@ export function buildThreadWorkSummaries(
       assessment.availability === "available" &&
       assessment.archiveReady
     ) {
-      const report =
+      const bound =
         assessment.sourceSeq === conversation?.lastCompleted
-          ? completionReports.get(source.id)
+          ? completion.evidence.get(source.id)
           : undefined;
 
+      const report = bound?.report;
+      const official = selected?.pluginId === composerPredictionsId;
+      const mode = official ? completion.mode : "same-chat";
       const continued = continuations.has(source.id);
+
+      const fixed =
+        official &&
+        mode === "codex" &&
+        bound?.prediction?.provider === "codex" &&
+        bound.prediction.basis === evidence.basis;
+
+      const completeReport =
+        mode === "same-chat" &&
+        report?.status === "complete" &&
+        !(official && bound?.prediction?.provider === "codex")
+          ? report
+          : undefined;
+
+      const ready =
+        !continued &&
+        report?.status !== "open" &&
+        (fixed || completeReport !== undefined);
 
       evidence.assessment = {
         ...assessment,
-        archiveReady: !continued && report?.status === "complete",
+        archiveReady: ready,
         reason: continued
           ? "Work continued in another chat."
-          : report?.status === "complete"
-            ? report.evidence
-            : (report?.blocker ??
-              "No current completion report verifies the requested outcome."),
-        recap:
-          !continued && report?.status === "complete" ? report.outcome : null,
+          : report?.status === "open"
+            ? report.blocker
+            : ready
+              ? (completeReport?.evidence ?? assessment.reason)
+              : mode === "codex"
+                ? "No current Fixed Codex prediction verifies the requested outcome."
+                : "No current completion report verifies the requested outcome.",
+        recap: ready ? (completeReport?.outcome ?? assessment.recap) : null,
       };
     }
 

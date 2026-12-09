@@ -161,6 +161,13 @@ The Inbox renders the server's snapshot from `sdk.experimental_inbox`. The
 server decides each chat's view, card, primary and order; the list shows them as
 given and never works them out itself.
 
+A header stays pinned above the list. Its bar shows how your chats split between
+Needs you, Running, Finished and Waiting, and the four counts under it filter the
+list: click a count to show only that state, click it again or press Esc to show
+everything. Needs you includes Failed, and Finished includes Ready to archive. A
+filter opens its sections while it is on, hides Coworkers, and clears itself when
+its state empties.
+
 The list has seven sections, each with a heading and count, by default in this order:
 Needs you, Failed, Finished, Ready to archive, Running, Waiting and Shelf. A section with
 no chats stays out of the list. Every section heading folds and unfolds its
@@ -193,9 +200,13 @@ footer capsule expands Running in place; Esc collapses it.
   the chat needs you or is running, and a hollow attention ring when it is
   blocked. A long title fades out at its trailing edge instead of ending in an
   ellipsis. A chat that needs your answer is
-  highlighted. Opening it shows the question in the chat that asked it, often a
-  sub-chat, and you answer it there. Hovering a card shows its kind (Question,
-  Result, Returned, Problem, Runs or Chain) and every outstanding cause. Clicking
+  highlighted. A card with one open single-choice or text question shows the
+  question, its choices and a reply field, and you answer it in the list; the
+  recommended choice is marked, and typed text goes with the choice as a note
+  when the question allows notes. A chat with several open questions or a
+  multi-select question shows a button that opens the chat that asked, often a
+  sub-chat, and you answer there. Hovering a Needs you card shows its kind and
+  every outstanding cause; other rows show the hover card described below. Clicking
   a card never adds a second line: its primary, Wait and Reply sit at the top of
   the row's ⋯ menu, beside Archive and Shelve. Right-click shows the usual chat
   menu. A card whose chat is still running shows the running corner dot unless
@@ -217,10 +228,16 @@ footer capsule expands Running in place; Esc collapses it.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.
-- **Running.** Each row shows only the chat's title, with no second line for the
-  agent's latest note, the command it is running, an optional question or pending
-  results. When the chat keeps a todo list, a bar and a done/total count follow
-  the title.
+- **Running.** A second line shows the chat's current step: its Glance summary
+  while that is fresh, otherwise the server's running label. When the chat keeps
+  a todo list, a done/total count ends that line and a thin bar under the row
+  shows progress.
+- **Hover card.** Rest the mouse on a Failed, Finished, Ready to archive, Running or
+  Waiting row to see its state, project, machine and branch, what it is doing,
+  waiting for or delivered, todo progress, and the row's actions: Open, Reply,
+  Archive, Shelve and It happened where they apply. On a touch screen, tap the
+  ring at the end of the row to open the same card as a sheet. The ring fills
+  with todo progress and shows a check when the chat is finished.
 - **Shelf.** Shelved chats that no other section shows, in sidebar Shelf order.
   Drag a Shelf row in the sidebar or Inbox to move it. The project mark
   carries the same corner marks as a card for their current view. The section
@@ -232,7 +249,7 @@ With the list focused:
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | J / K, ↓ / ↑ | Move between rows and show the chat                                                                                                            |
 | Enter        | The card's primary. Reply only focuses the composer; Your call and a failed chat open a chooser; a question opens the chat that asked it       |
-| 1–9          | Pick a chooser item                                                                                                                            |
+| 1–9          | Pick a chooser item. On a focused question card with choices, answer with that choice                                                          |
 | R            | Open the chat and focus its composer                                                                                                           |
 | E            | Archive. With running work or an open question, 1 Stop and archive confirms. Not on Runs                                                       |
 | W            | Tomorrow 09:00, Monday 09:00, Pick a date, On you (When I report it). A Returned card keeps its wait armed instead. Not on Question or Problem |

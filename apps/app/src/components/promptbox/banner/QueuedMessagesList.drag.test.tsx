@@ -3,6 +3,7 @@
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { makeThreadQueuedMessage } from "@omnyo/test-helpers/domain-fixtures";
 import { QueuedMessagesList } from "./QueuedMessagesList";
 
@@ -36,22 +37,24 @@ describe("QueuedMessagesList group-handle drag", () => {
     ];
 
     const { container, getByLabelText } = render(
-      <QueuedMessagesList
-        attachedToComposer={true}
-        queuedMessages={queuedMessages}
-        sendAction="send-now"
-        sendDisabled={false}
-        actionDisabled={false}
-        processingMessageId={null}
-        processingAction={null}
-        onSend={noop}
-        onReorder={noop}
-        onSetGroupBoundary={onSetGroupBoundary}
-        onEdit={noop}
-        onDelete={noop}
-        expanded
-        onExpandedChange={noop}
-      />,
+      <TooltipProvider>
+        <QueuedMessagesList
+          attachedToComposer={true}
+          queuedMessages={queuedMessages}
+          sendAction="send-now"
+          sendDisabled={false}
+          actionDisabled={false}
+          processingMessageId={null}
+          processingAction={null}
+          onSend={noop}
+          onReorder={noop}
+          onSetGroupBoundary={onSetGroupBoundary}
+          onEdit={noop}
+          onDelete={noop}
+          expanded
+          onExpandedChange={noop}
+        />
+      </TooltipProvider>,
     );
 
     const rows = container.querySelectorAll<HTMLElement>(

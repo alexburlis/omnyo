@@ -212,3 +212,111 @@ export function transitionHint(state: HintState, event: HintEvent): HintState {
       return assertNever(event);
   }
 }
+
+export type PeekState =
+  | { kind: "closed" }
+  | { kind: "pending"; key: string }
+  | { kind: "open"; key: string }
+  | { kind: "leaving"; key: string };
+
+export type PeekEvent =
+  | { type: "ROW_ENTER"; key: string }
+  | { type: "ROW_LEAVE" }
+  | { type: "CARD_ENTER" }
+  | { type: "CARD_LEAVE" }
+  | { type: "OPEN_TIMER" }
+  | { type: "CLOSE_TIMER" }
+  | { type: "SHOW"; key: string }
+  | { type: "DISMISS" };
+
+export function transitionPeek(state: PeekState, event: PeekEvent): PeekState {
+  switch (event.type) {
+    case "ROW_ENTER":
+      if (state.kind === "closed") return { kind: "pending", key: event.key };
+
+      if (state.kind === "pending")
+        return state.key === event.key ? state : { kind: "pending", key: event.key };
+
+      return state.kind === "open" && state.key === event.key
+        ? state
+        : { kind: "open", key: event.key };
+    case "ROW_LEAVE":
+      if (state.kind === "pending") return { kind: "closed" };
+
+      return state.kind === "open" ? { kind: "leaving", key: state.key } : state;
+    case "CARD_ENTER":
+      return state.kind === "leaving" ? { kind: "open", key: state.key } : state;
+    case "CARD_LEAVE":
+      return state.kind === "open" ? { kind: "leaving", key: state.key } : state;
+    case "OPEN_TIMER":
+      return state.kind === "pending" ? { kind: "open", key: state.key } : state;
+    case "CLOSE_TIMER":
+      return state.kind === "leaving" ? { kind: "closed" } : state;
+    case "SHOW":
+      return state.kind === "open" && state.key === event.key
+        ? state
+        : { kind: "open", key: event.key };
+    case "DISMISS":
+      return state.kind === "closed" ? state : { kind: "closed" };
+    default:
+      return assertNever(event);
+  }
+}
+
+export type AnswerFlight =
+  | { kind: "sending" }
+  | { kind: "sent" }
+  | { kind: "failed"; message: string };
+
+export type AnswerFlights = ReadonlyMap<string, AnswerFlight>;
+
+export type AnswerEvent =
+  | { type: "SEND"; id: string }
+  | { type: "SENT"; id: string }
+  | { type: "FAILED"; id: string; message: string }
+  | { type: "REOPENED"; ids: readonly string[] };
+
+export function transitionAnswers(state: AnswerFlights, event: AnswerEvent): AnswerFlights {
+  switch (event.type) {
+    case "SEND": {
+      if (state.get(event.id)?.kind === "sending") return state;
+      const next = new Map(state);
+
+      next.set(event.id, { kind: "sending" });
+
+      return next;
+    }
+
+    case "SENT": {
+      if (state.get(event.id)?.kind !== "sending") return state;
+      const next = new Map(state);
+
+      next.set(event.id, { kind: "sent" });
+
+      return next;
+    }
+
+    case "FAILED": {
+      if (state.get(event.id)?.kind !== "sending") return state;
+      const next = new Map(state);
+
+      next.set(event.id, { kind: "failed", message: event.message });
+
+      return next;
+    }
+
+    case "REOPENED": {
+      const reopened = event.ids.filter((id) => state.get(id)?.kind === "sent");
+
+      if (reopened.length === 0) return state;
+      const next = new Map(state);
+
+      for (const id of reopened) next.delete(id);
+
+      return next;
+    }
+
+    default:
+      return assertNever(event);
+  }
+}

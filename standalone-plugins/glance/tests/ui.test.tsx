@@ -2259,18 +2259,20 @@ describe("Glance user journeys", () => {
     }
   });
 
-  it("puts a one-line pill in the title bar and opens the same card below it", async () => {
+  it("puts a status pill in the title bar and opens the same card below it", async () => {
     const { rpc } = fixtures();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const slot = renderPlacement("toolbar", rpc);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Chat card" }).textContent).toContain(
+      expect(screen.getByRole("button", { name: "Chat card" }).title).toBe(
         "Ready to review the preview",
       ),
     );
 
     const pill = screen.getByRole("button", { name: "Chat card" });
+    expect(pill.querySelector("[aria-hidden=true].truncate")?.textContent).toBe("Needs you");
+    expect(pill.className).toContain("bg-warning/10");
     expect(pill.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.getByText("Needs you. Ready to review the preview.", { exact: false }),
@@ -2306,7 +2308,7 @@ describe("Glance user journeys", () => {
     expect(pill.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("marks a server-update wait with a progress bar in the recessed title-bar capsule", async () => {
+  it("marks a server-update wait with a progress bar in the quiet title-bar pill", async () => {
     const { data, rpc } = fixtures();
     data.view = null;
     data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
@@ -2326,13 +2328,11 @@ describe("Glance user journeys", () => {
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("Finishing the Omnyo update");
 
-    for (const className of [
-      "rounded-full",
-      "bg-surface-recessed",
-      "text-xs",
-      "text-muted-foreground",
-    ])
+    for (const className of ["rounded-full", "text-xs", "text-muted-foreground"])
       expect(pill.className).toContain(className);
+
+    expect(pill.className).not.toContain("bg-warning");
+    expect(pill.title).toBe("Finishing the Omnyo update");
 
     expect(pill.querySelector("[data-glance-update-progress]")).not.toBeNull();
     expect(pill.querySelector("[data-glance-update-progress] span")?.className).toContain(
@@ -2340,7 +2340,7 @@ describe("Glance user journeys", () => {
     );
   });
 
-  it("keeps other statuses in the capsule without a progress bar", async () => {
+  it("shows other statuses as a short label without a progress bar", async () => {
     const { data, rpc } = fixtures();
     data.view = null;
     data.diff = { ...data.diff, revision: null, changes: [], newReplies: 0 };
@@ -2359,7 +2359,8 @@ describe("Glance user journeys", () => {
 
     const pill = await screen.findByRole("button", { name: "Chat card" });
     expect(pill.textContent).toContain("The release job is still running.");
-    expect(pill.className).toContain("bg-surface-recessed");
+    expect(pill.querySelector("[aria-hidden=true].truncate")?.textContent).toBe("Waiting");
+    expect(pill.className).not.toContain("bg-warning");
     expect(pill.querySelector("[data-glance-update-progress]")).toBeNull();
   });
 

@@ -289,7 +289,7 @@ it("keeps a failed cache entry retryable for subsequent non-forced loads while s
   const unsubscribe = cache.subscribe("retry-after-fail", () => {});
 
   cache.load("retry-after-fail", read);
-  await waitFor(() => expect(cache.read("retry-after-fail").error).toBe("Refresh failed"));
+  await waitFor(() => expect(cache.read("retry-after-fail").error).toBe("flaky"));
 
   cache.load("retry-after-fail", read);
   await waitFor(() => expect(cache.read("retry-after-fail")).toEqual({ value: 42, error: null }));

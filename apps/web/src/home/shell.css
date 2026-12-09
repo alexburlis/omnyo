@@ -20,7 +20,7 @@
 
 @property --w {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 
@@ -36,7 +36,31 @@
   initial-value: 0;
 }
 
-@property --dim {
+@property --gather {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --orbit {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --rise {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0.5;
+}
+
+@property --with {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --leave {
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
@@ -51,8 +75,8 @@ body:has(.lab-open-5) {
   --ink: rgb(12 12 13);
   --tone-base-bg: 242 241 236;
   --tone-base-fg: 12 12 13;
-  --tone-stage-bg: 12 12 13;
-  --tone-stage-fg: 242 241 236;
+  --tone-stage-bg: 250 250 248;
+  --tone-stage-fg: 12 12 13;
   --base-bg: rgb(var(--tone-base-bg));
   --base-fg: rgb(var(--tone-base-fg));
   --stage-bg: rgb(var(--tone-stage-bg));
@@ -129,22 +153,78 @@ body:has(.lab-open-5) {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: radial-gradient(
-    circle at var(--vx, 50%) var(--vy, 50%),
-    var(--v-in, var(--base-bg)) var(--vr, 0px),
-    var(--accent) var(--vr, 0px),
-    var(--accent) calc(var(--vr, 0px) + var(--v-edge, 0) * 2px),
-    var(--v-out, var(--base-bg))
-      calc(var(--vr, 0px) + var(--v-edge, 0) * 2.75px)
-  );
+  overflow: hidden;
+  background: var(--v-out, var(--base-bg));
+}
+
+.lab-open-5 .veil > i {
+  position: absolute;
+  left: -256px;
+  top: -256px;
+  width: 512px;
+  height: 512px;
+  border-radius: 50%;
+  transform: scale(0);
+  will-change: transform;
+}
+
+.lab-open-5 .veil-ring {
+  background: var(--accent);
+}
+.lab-open-5 .veil-fill {
+  background: var(--v-in);
 }
 
 .lab-open-5
   [data-scene][data-idle]
-  :is(.hero-orbit, .win-cursor, .am-spin, .am-working, .am-dot),
-.lab-open-5 [data-scene][data-idle] .hero-scroll-line::after,
+  :is(.win-cursor, .am-spin, .am-working, .am-dot, .dk-spin, .dk-bounce),
+.lab-open-5 [data-scene][data-idle] :is(.hero-scroll-line, .hero-live)::after,
 .lab-open-5 [data-scene][data-idle] .win-wait::before {
-  animation-play-state: paused !important;
+  animation: none !important;
+}
+
+.lab-open-5 [data-scene="story"][data-idle] .story-pin {
+  visibility: hidden;
+}
+
+.lab-launch .mac[data-mac-hidden] .dk-run {
+  visibility: hidden;
+}
+
+.lab-launch
+  .mac[data-mac-hidden]
+  :is(
+    .dk-panel,
+    .dk-scan,
+    .dk-list,
+    .dk-in,
+    .dk-pop,
+    .dk-swap-a,
+    .dk-swap-b,
+    .dk-fold,
+    .dk-shift-run,
+    .dk-shift-tail,
+    .dk-unfold,
+    .dk-shift-check,
+    .dk-press,
+    .dk-spin,
+    .dk-ask,
+    .dk-line,
+    .dk-card--drag,
+    .dk-card--bump,
+    .dk-typing,
+    .dk-typing-dots i,
+    .dk-cursor,
+    .dk-cursor i,
+    .dk-scroll
+  ),
+.lab-launch .mac[data-mac-hidden] .dk-press::after,
+.lab-launch .mac[data-mac-hidden] .dk-tool--run::before,
+.lab-launch .mac[data-mac-hidden] .dk-opt.is-picked::before,
+.lab-launch .mac[data-mac-hidden] .dk-opt.is-picked .dk-radio::before,
+.lab-launch .mac[data-mac-hidden] .dk-opt.is-picked .dk-radio::after,
+.lab-launch .mac[data-mac-hidden] .dk-card--drag::before {
+  animation: none !important;
 }
 
 .lab-open-5 .static-mark {
@@ -381,72 +461,6 @@ body:has(.lab-open-5) {
   aspect-ratio: 1;
 }
 
-.lab-open-5 .hero-orbit {
-  position: absolute;
-  inset: -9%;
-  width: 118%;
-  height: 118%;
-  fill: none;
-  stroke: color-mix(in oklab, var(--fg) 14%, transparent);
-  stroke-width: 0.12;
-  animation: lab-open-5-spin 60s linear infinite;
-}
-
-.lab-open-5 .hero-orbit circle:first-child {
-  stroke-dasharray: 0.4 1.2;
-}
-
-.lab-open-5 .hero-orbit-faint {
-  stroke: color-mix(in oklab, var(--fg) 7%, transparent);
-}
-
-.lab-open-5 .tag {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--bg) 94%, transparent);
-  border: 1px solid var(--soft);
-  font-family: var(--mono);
-  font-size: 11px;
-  white-space: nowrap;
-  color: var(--fg);
-  opacity: 0;
-  animation: lab-open-5-tag 0.9s var(--ease) forwards;
-}
-
-.lab-open-5 .tag::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--fg);
-}
-
-.lab-open-5 .tag--a {
-  top: 6%;
-  left: -12%;
-  animation-delay: 2.1s;
-}
-
-.lab-open-5 .tag--b {
-  bottom: 14%;
-  left: -18%;
-  animation-delay: 2.35s;
-}
-
-.lab-open-5 .tag--c {
-  bottom: 2%;
-  right: -4%;
-  animation-delay: 2.6s;
-}
-
-.lab-open-5 .tag--c::before {
-  background: var(--accent);
-}
-
 .lab-open-5 .hero-scroll {
   position: absolute;
   left: var(--pad);
@@ -478,7 +492,7 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .hero-in {
-  animation: lab-open-5-rise 1.25s var(--ease) both;
+  animation: lab-open-5-rise 1.25s var(--ease) backwards;
   animation-delay: calc(0.25s + var(--i, 0) * 0.09s);
 }
 
@@ -506,30 +520,13 @@ body:has(.lab-open-5) {
   }
 }
 
-@keyframes lab-open-5-tag {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes lab-open-5-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @keyframes lab-open-5-scrollcue {
   0% {
-    transform: translateX(-100%);
+    transform: translate3d(-64px, 0, 0);
   }
   60%,
   100% {
-    transform: translateX(100%);
+    transform: translate3d(64px, 0, 0);
   }
 }
 
@@ -561,22 +558,30 @@ body:has(.lab-open-5) {
 .lab-open-5 .win-layer {
   position: absolute;
   inset: 0;
+  opacity: calc(1 - var(--gather, 0));
 }
 
 .lab-open-5 .win {
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--fg) 5%, var(--bg));
-  box-shadow: 0 18px 40px -20px rgb(0 0 0 / 0.55);
-  opacity: calc(var(--w, 0) * (1 - var(--gather, 0)) * (1 - 0.62 * var(--dim)));
-  transition: --dim 0.8s var(--ease);
+  opacity: var(--w, 0);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
   color: color-mix(in oklab, var(--fg) 60%, transparent);
+}
+
+.lab-open-5 .win-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--fg) 5%, var(--bg));
+  box-shadow: 0 18px 40px -20px rgb(0 0 0 / 0.55);
+  contain: layout style paint;
+  transition: opacity 0.8s var(--ease);
 }
 
 .lab-open-5 .win-bar {
@@ -637,7 +642,7 @@ body:has(.lab-open-5) {
 
 .lab-open-5 .win-type {
   display: inline-block;
-  max-width: calc(var(--chars) * 1ch);
+  width: calc(var(--chars) * 1ch);
   overflow: hidden;
   vertical-align: bottom;
   white-space: nowrap;
@@ -662,20 +667,20 @@ body:has(.lab-open-5) {
   margin-left: 1ch;
 }
 
-.lab-open-5 .win-cursor {
+.lab-open-5 .win.is-live .win-cursor {
   animation: lab-open-5-blink 1.1s steps(1) infinite;
 }
 
 .lab-open-5 .win:not(.is-live) .win-line {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .lab-open-5 .win.is-live .win-type {
-  animation: lab-open-5-type var(--type) steps(var(--chars), end) both;
+  animation: lab-open-5-type var(--type) steps(var(--chars), end) backwards;
 }
 
 .lab-open-5 .win.is-live .win-cmd::after {
-  animation: lab-open-5-caret var(--type) steps(1, end) backwards;
+  animation: lab-open-5-caret var(--type) steps(var(--chars), end) backwards;
 }
 
 .lab-open-5 .win.is-live .win-line:not(.win-cmd) {
@@ -684,21 +689,28 @@ body:has(.lab-open-5) {
 
 @keyframes lab-open-5-type {
   from {
-    max-width: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
   }
 }
 
 @keyframes lab-open-5-caret {
-  from,
+  from {
+    opacity: 1;
+    transform: translate3d(calc(var(--chars) * -1ch), 0, 0);
+  }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes lab-open-5-print {
   from,
   to {
-    visibility: hidden;
+    opacity: 0;
   }
 }
 
@@ -779,9 +791,7 @@ body:has(.lab-open-5) {
   padding: 0.06em 0 0.16em;
   opacity: 0;
   color: var(--fg);
-  transition:
-    opacity 0.45s var(--ease),
-    color 0.9s var(--ease);
+  transition: opacity 0.6s var(--ease);
 }
 
 .lab-open-5 .story-line > span {
@@ -806,7 +816,7 @@ body:has(.lab-open-5) {
 }
 
 .lab-open-5 .story-line[data-state="past"] {
-  color: color-mix(in oklab, var(--fg) 40%, var(--bg));
+  opacity: 0.4;
 }
 
 .lab-open-5 .story-line:last-child {
@@ -836,6 +846,18 @@ body:has(.lab-open-5) {
   opacity: calc(1 - var(--leave, 0));
   transform: translate3d(0, calc((0.5 - var(--rise, 0.5)) * 7vh), 0);
   filter: blur(calc(var(--leave, 0) * 10px));
+}
+
+.lab-open-5 .story:not([data-idle]) :is(.story-lines, .story-gathered) {
+  will-change: transform, opacity;
+}
+
+.lab-open-5 .story:not([data-idle]) .story-line {
+  will-change: opacity;
+}
+
+.lab-open-5 .story:not([data-idle]) .win-layer {
+  will-change: opacity;
 }
 
 .lab-open-5 .story-title {
@@ -988,7 +1010,7 @@ body:has(.lab-open-5) {
 
 .lab-open-5 .foot-cols a {
   font-size: 14.5px;
-  color: rgb(242 241 236 / 0.72);
+  color: color-mix(in oklab, var(--stage-fg) 72%, transparent);
   text-decoration: none;
 }
 
@@ -1002,7 +1024,7 @@ body:has(.lab-open-5) {
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgb(242 241 236 / 0.55);
+  color: color-mix(in oklab, var(--stage-fg) 55%, transparent);
 }
 
 .lab-open-5 .foot-word {
@@ -1016,7 +1038,7 @@ body:has(.lab-open-5) {
   color: transparent;
   background: radial-gradient(
       circle,
-      rgb(242 241 236 / 0.62) 1px,
+      color-mix(in oklab, var(--stage-fg) 62%, transparent) 1px,
       transparent 1.6px
     )
     0 0 / 6px 6px;
@@ -1030,10 +1052,10 @@ body:has(.lab-open-5) {
   justify-content: space-between;
   gap: 16px;
   padding-top: 20px;
-  border-top: 1px solid rgb(242 241 236 / 0.12);
+  border-top: 1px solid color-mix(in oklab, var(--stage-fg) 12%, transparent);
   font-family: var(--mono);
   font-size: 12px;
-  color: rgb(242 241 236 / 0.55);
+  color: color-mix(in oklab, var(--stage-fg) 55%, transparent);
 }
 
 .lab-open-5 .foot-bottom a {
@@ -1084,10 +1106,6 @@ body:has(.lab-open-5) {
     width: min(58vw, 30vh);
   }
 
-  .lab-open-5 .tag {
-    display: none;
-  }
-
   .lab-open-5 .hero-scroll {
     display: none;
   }
@@ -1100,7 +1118,7 @@ body:has(.lab-open-5) {
     font-size: 10px;
   }
 
-  .lab-open-5 .win {
+  .lab-open-5 .win-frame {
     border-radius: 8px;
   }
 
@@ -1258,22 +1276,17 @@ body:has(.lab-open-5) {
     animation: none !important;
     transition: none !important;
   }
-
-  .lab-open-5 .tag {
-    opacity: 1;
-  }
 }
 
-.lab-open-5.is-reduced .win {
+.lab-open-5.is-reduced .win-frame {
   border: 1px solid color-mix(in oklab, var(--fg) 22%, transparent);
   background: #fbfaf7;
 }
 
-.dark .lab-open-5.is-reduced .win {
+.dark .lab-open-5.is-reduced .win-frame {
   background: color-mix(in oklab, var(--fg) 5%, var(--bg));
 }
 
-.lab-open-5 .hero-orbit,
 .lab-open-5 .hero-scroll-line::after {
   will-change: transform;
 }
