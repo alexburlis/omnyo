@@ -573,12 +573,16 @@ function useCluster() {
     };
 
     const observer = new IntersectionObserver(
-      ([entry]) => {
+      (entries) => {
+        const entry = entries.at(-1);
+
         if (!entry) return;
 
         const wanted = entry.isIntersecting;
 
+        // INVARIANT: Pause synchronously on exit before off-screen content-visibility: auto locks subtree styles.
         if (wanted) stage.classList.add("is-in");
+        else stage.classList.remove("is-playing");
 
         if (!isScrollSettled()) {
           pendingPlaying = wanted;
