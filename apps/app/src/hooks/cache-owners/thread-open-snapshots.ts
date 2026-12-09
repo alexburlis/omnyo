@@ -8,7 +8,11 @@ import {
   captureThreadThumbnails,
   restoreThreadThumbnails,
 } from "@/lib/enrolled-thumbnail-store";
-import { getThreadOpenReadAuthority } from "./thread-open-read-authority";
+import {
+  captureThreadOpenReadCleanup,
+  getThreadOpenReadAuthority,
+  type ThreadOpenReadAuthority,
+} from "./thread-open-read-authority";
 import {
   threadWithIncludesResponseSchema,
   timelineRowSchema,
@@ -824,7 +828,6 @@ export function measureThreadOpenSnapshotBytes(value: unknown): number {
 
 async function writeRecords(
   records: readonly SnapshotRecord[],
-  deletedKeys: readonly string[],
   viewed: {
     fallback: SnapshotRecord;
     thumbnails: unknown;
@@ -916,7 +919,6 @@ async function writeRecords(
       );
     }
 
-    for (const key of deletedKeys) retained.delete(key);
     const selected = selectThreadOpenSnapshots([...retained.values()]);
 
     for (const record of selected) {
@@ -1017,7 +1019,6 @@ export async function persistViewedThreadThumbnail(
     return;
   await writeRecords(
     [],
-    [],
     [
       {
         fallback: record,
@@ -1044,7 +1045,6 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   const pending = new Map<string, SnapshotRecord>();
   let fullTargets: ReadonlySet<string> = new Set();
   let pendingBytes = 0;
-  const deleted = new Set<string>();
   let targets: ReadonlySet<string> = new Set();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -1074,14 +1074,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       pending.clear();
       pendingBytes = 0;
 
-      const deletedKeys = [...deleted].map((threadId) =>
-        snapshotKey(origin, threadId),
-      );
-
-      deleted.clear();
-
-      if (records.length > 0 || deletedKeys.length > 0)
-        void writeRecords(records, deletedKeys);
+      if (records.length > 0) void writeRecords(records);
     });
   };
 
@@ -1192,18 +1185,12 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   return {
     schedule,
     setTargets(next: ReadonlySet<string>, full: ReadonlySet<string> = next) {
-      fullTargets = full;
-
-      for (const threadId of targets)
-        if (!next.has(threadId)) deleted.add(threadId);
-
-      targets = next;
-
-      if (deleted.size > 0 && timer === null)
-        timer = setTimeout(flush, THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+      fullTargets = new Set(full);
+      targets = new Set(next);
     },
     dispose() {
       disposed = true;
+
       unsubscribe();
 
       if (timer !== null) clearTimeout(timer);
@@ -1244,6 +1231,7 @@ export async function seedThreadOpenSnapshots(
 }
 
 export async function clearThreadOpenSnapshots(): Promise<void> {
+  const cleanup = captureThreadOpenReadCleanup();
   pruneThreadOpenProjections();
   savedCoverage = savedCoverage.filter(
     (record) =>
@@ -1262,19 +1250,39 @@ export async function clearThreadOpenSnapshots(): Promise<void> {
 
   const store = transaction.objectStore(THREAD_OPEN_SNAPSHOT_STORE);
   const records = await requestResult(store.getAll());
-  const authority = getThreadOpenReadAuthority();
+  const current = getThreadOpenReadAuthority();
+
+  const permits = (
+    record: SnapshotRecord | null,
+    authority: ThreadOpenReadAuthority,
+  ) =>
+    record !== null &&
+    record.scope === authority.key &&
+    record.origin === currentOrigin() &&
+    record.runtimeId === authority.runtimeId &&
+    authority.threadIds.has(record.threadId) &&
+    isPlainObject(record.bootstrap) &&
+    typeof record.bootstrap.projectId === "string" &&
+    authority.projectIds.has(record.bootstrap.projectId);
 
   for (const value of records) {
+    if (!isPlainObject(value) || typeof value.key !== "string") continue;
     const record = parseSnapshotRecord(value);
 
-    if (
-      !record ||
-      !authority ||
-      record.scope !== authority.key ||
-      !authority.threadIds.has(record.threadId)
-    )
-      if (isPlainObject(value) && typeof value.key === "string")
+    if (cleanup.kind === "purge") {
+      const replacement = current?.key !== cleanup.scope ? current : null;
+
+      if (!replacement || !permits(record, replacement))
         store.delete(value.key);
+      continue;
+    }
+
+    const authority = current ?? cleanup.authority;
+
+    // INVARIANT: A suspended scope only prunes its own records; absence is never revocation.
+    if (!current && value.scope !== authority.key) continue;
+
+    if (!permits(record, authority)) store.delete(value.key);
   }
 
   await new Promise<void>((resolve) => {

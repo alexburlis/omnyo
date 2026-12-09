@@ -15,22 +15,35 @@ export interface ThreadOpenReadAuthority {
 
 let current: ThreadOpenReadAuthority | null = null;
 
+let lastScope: string | null = null;
+
 const listeners = new Set<() => void>();
 
 export function setThreadOpenReadAuthority(
   value: Omit<ThreadOpenReadAuthority, "key"> | null,
 ): void {
+  const previous = current;
   current =
     value === null
       ? null
       : {
           ...value,
+          projectIds:
+            value.projectIds === previous?.projectIds
+              ? previous.projectIds
+              : new Set(value.projectIds),
+          threadIds:
+            value.threadIds === previous?.threadIds
+              ? previous.threadIds
+              : new Set(value.threadIds),
           key: JSON.stringify([
             value.enrollment,
             value.memberId,
             value.runtimeId,
           ]),
         };
+
+  if (current) lastScope = current.key;
 
   for (const listener of listeners) listener();
 }
@@ -79,4 +92,14 @@ export function useGrantedReadTimestamp(): number | null {
     },
     () => null,
   );
+}
+
+export function captureThreadOpenReadCleanup():
+  | { kind: "prune"; authority: ThreadOpenReadAuthority }
+  | { kind: "purge"; scope: string | null } {
+  const authority = getThreadOpenReadAuthority();
+
+  return authority
+    ? { kind: "prune", authority }
+    : { kind: "purge", scope: lastScope };
 }
