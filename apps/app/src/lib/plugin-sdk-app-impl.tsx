@@ -1,4 +1,4 @@
-import { usePluginResource } from "./plugin-resource";
+import { usePluginErrorReporter, usePluginResource } from "./plugin-resource";
 import {
   parseMcpElicitation,
   validateMcpFormContent,
@@ -103,6 +103,7 @@ function useProjectScope() {
 }
 
 export const pluginSdkAppImplementation = {
+  experimental_useErrorReporter: usePluginErrorReporter,
   usePluginResource,
   experimental_useProjectSidebarItems: useProjectSidebarItems,
   experimental_useInitialLoadPending: useThreadInitialLoadPending,

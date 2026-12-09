@@ -263,3 +263,74 @@ describe("Work sidebar milestones", () => {
     expect(screen.getByRole("button", { name: /^Beta, / })).toBeDefined();
   });
 });
+
+describe("Work rail reads", () => {
+  it("keeps links and loaded projects usable while reporting independent read errors", () => {
+    const retrySummary = vi.fn();
+    const retrySession = vi.fn();
+    const navigate = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkSidebar
+          route={DEFAULT_WORK_ROUTE}
+          summary={WORK_SUMMARY}
+          session={WORK_SESSION}
+          isLoading={false}
+          onNavigate={navigate}
+          summaryRead={{
+            error: "Summary failed [summary-123]",
+            isLoading: false,
+            refresh: retrySummary,
+          }}
+          sessionRead={{
+            error: "Account failed [account-123]",
+            isLoading: false,
+            refresh: retrySession,
+          }}
+        />
+      </TooltipProvider>,
+    );
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    const [summaryAlert, sessionAlert] = alerts;
+
+    if (!summaryAlert || !sessionAlert) throw new Error("Missing rail error");
+    fireEvent.click(
+      within(summaryAlert).getByRole("button", { name: "Try again" }),
+    );
+    fireEvent.click(
+      within(sessionAlert).getByRole("button", { name: "Try again" }),
+    );
+    expect(retrySummary).toHaveBeenCalledOnce();
+    expect(retrySession).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: /^All items/ }));
+    expect(navigate).toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: new RegExp(`ATL · ${ATLAS?.name}`) }),
+    ).toBeDefined();
+  });
+
+  it("shows immediate scoped placeholders and keeps view links available", () => {
+    const navigate = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkSidebar
+          route={DEFAULT_WORK_ROUTE}
+          summary={undefined}
+          session={undefined}
+          isLoading
+          onNavigate={navigate}
+          sessionRead={{ error: null, isLoading: true, refresh: vi.fn() }}
+        />
+      </TooltipProvider>,
+    );
+    expect(
+      screen.getByRole("status", { name: "Loading Work account" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("status", { name: "Loading Work projects" }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "All items" }));
+    expect(navigate).toHaveBeenCalled();
+  });
+});

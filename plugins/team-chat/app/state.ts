@@ -112,14 +112,42 @@ export function triggerOpenTeamChat(): void {
 }
 
 async function loadTeamMe(): Promise<TeamMeSummary | null> {
-  try {
-    const res = await fetch("/api/v1/team/me");
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-    if (!res.ok) return null;
+  const read = async () => {
+    const res = await fetch("/api/v1/team/me", { signal: controller.signal });
+
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => null)) as {
+        error?: { message?: string };
+        message?: string;
+      } | null;
+
+      throw new Error(
+        payload?.error?.message ??
+          payload?.message ??
+          `Team identity failed (${res.status})`,
+      );
+    }
 
     return (await res.json()) as TeamMeSummary;
-  } catch {
-    return null;
+  };
+
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error("Loading Team identity took longer than 5 seconds."),
+          );
+          controller.abort();
+        }, 5_000);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -152,7 +180,12 @@ export function useTeamChatBootstrap() {
     key: ["team-chat", "bootstrap"],
     load: async () => {
       const initialChannelId = getLastVisitedChannelId();
-      const data = await rpc.call("bootstrap", { initialChannelId });
+
+      const data = await rpc.call(
+        "bootstrap",
+        { initialChannelId },
+        { pageLoad: true },
+      );
 
       store.syncFromResource(data, false, null, () => invalidateRef.current());
 

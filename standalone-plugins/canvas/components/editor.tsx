@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   bentoColumns,
@@ -424,6 +426,7 @@ function Changes({
   actions: EditorActions;
 }) {
   const [selection, setSelection] = useState<HistorySelection>({ kind: "auto" });
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [detailState, setDetailState] = useState<HistoryDetailState>({ kind: "idle" });
   const [restoreState, setRestoreState] = useState<RestoreState>({ kind: "idle", error: null });
   const restoringLock = useRef(false);
@@ -477,7 +480,7 @@ function Changes({
     return () => {
       live = false;
     };
-  }, [active, activeAt, actions.readHistory]);
+  }, [active, activeAt, actions.readHistory, detailAttempt]);
 
   async function restore(id: string, action: "undo" | "redo") {
     if (restoringLock.current) return;
@@ -505,34 +508,31 @@ function Changes({
   return (
     <div>
       {visibleError ? (
-        <p
-          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
-          role="alert"
-        >
-          {visibleError}
-        </p>
+        <LoadError
+          title={
+            restoreState.kind === "idle" && restoreState.error
+              ? "Change could not be restored"
+              : "Couldn't load change"
+          }
+          message={visibleError}
+          onRetry={
+            restoreState.kind === "idle" && restoreState.error
+              ? undefined
+              : () => setDetailAttempt((attempt) => attempt + 1)
+          }
+        />
       ) : null}
       {historyError ? (
-        <div
-          className="m-0 text-destructive-text text-xs leading-normal [overflow-wrap:anywhere]"
-          role="alert"
-        >
-          <p>{historyError}</p>
-          <button
-            type="button"
-            className="cnv-button"
-            disabled={processing}
-            onClick={() => void actions.refreshHistory()}
-          >
-            Retry
-          </button>
-        </div>
+        <LoadError
+          title="Couldn't load changes"
+          message={historyError}
+          onRetry={() => void actions.refreshHistory()}
+          retryDisabled={processing}
+        />
       ) : null}
       {history === null ? (
         historyError ? null : (
-          <p className="m-0 px-4 py-5 text-muted-foreground text-[13px]" aria-busy="true">
-            Loading changes…
-          </p>
+          <CanvasLoadingSkeleton label="changes" variant="list" />
         )
       ) : entries.length === 0 ? (
         <p className="m-0 px-4 py-5 text-muted-foreground text-[13px]">No saved changes yet.</p>
@@ -585,7 +585,7 @@ function Changes({
                 <>
                   <div className="grid gap-3 mt-3 text-xs">
                     {detailState.kind === "loading" && detailState.changeId === entry.id ? (
-                      <p aria-busy="true">Loading change…</p>
+                      <CanvasLoadingSkeleton label="change" variant="change" />
                     ) : null}
                     {detailState.kind === "ready" && detailState.entry.id === entry.id
                       ? detailState.entry.fields.map((field) => (

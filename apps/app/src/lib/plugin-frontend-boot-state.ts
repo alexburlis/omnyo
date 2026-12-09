@@ -1,4 +1,35 @@
 import { useSyncExternalStore } from "react";
+import type { PluginRequestError } from "@omnyo/plugin-sdk";
+
+let activeFrontendIds: ReadonlySet<string> = new Set();
+
+export function setPluginFrontendActiveIds(ids: ReadonlySet<string>): void {
+  if (setsEqual(activeFrontendIds, ids)) return;
+  activeFrontendIds = new Set(ids);
+  notify();
+}
+
+export function usePluginFrontendActive(pluginId: string): boolean {
+  return useSyncExternalStore(subscribe, () => activeFrontendIds.has(pluginId));
+}
+
+let frontendErrors: ReadonlyMap<string, PluginRequestError> = new Map();
+
+export function setPluginFrontendErrors(
+  errors: ReadonlyMap<string, PluginRequestError>,
+): void {
+  frontendErrors = errors;
+  notify();
+}
+
+export function usePluginFrontendError(
+  pluginId: string,
+): PluginRequestError | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => frontendErrors.get(pluginId) ?? frontendErrors.get("*") ?? null,
+  );
+}
 
 type PluginFrontendBootPhase = "idle" | "booting" | "complete";
 
@@ -313,6 +344,8 @@ export function usePluginFrontendLoadFailed(): boolean {
 }
 
 export function resetPluginFrontendBootStateForTest(): void {
+  frontendErrors = new Map();
+  activeFrontendIds = new Set();
   phase = "idle";
   settleFloorReached = false;
   serverPluginsStarting = false;

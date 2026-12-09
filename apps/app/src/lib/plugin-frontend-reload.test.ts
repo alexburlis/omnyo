@@ -22,6 +22,7 @@ import {
 import { definePluginApp } from "./plugin-app-definition";
 import {
   applyPluginCss,
+  loadOneBundle,
   createPluginFrontendReconcileScheduler,
   createPluginFrontendReconcileState,
   disposePluginFrontends,
@@ -368,7 +369,7 @@ describe("reconcilePluginFrontends", () => {
     resetPluginSlotStoreForTest();
   });
 
-  it("mounts a cold deep-link panel behind the loading surface until its CSS is ready", async () => {
+  it("renders a cold deep-link panel immediately while its CSS loads", async () => {
     const state = createPluginFrontendReconcileState();
     const preparedDuringRender = vi.fn();
     const deps = makeDeps([candidate("hello", "cold")]);
@@ -433,8 +434,8 @@ describe("reconcilePluginFrontends", () => {
 
     const body = surface?.firstElementChild;
     expect(body?.textContent).toContain("cold panel body:notes/today.md");
-    expect(body && getComputedStyle(body).visibility).toBe("hidden");
-    expect(surface?.getAttribute("aria-busy")).toBe("true");
+    expect(body && getComputedStyle(body).visibility).toBe("visible");
+    expect(surface?.getAttribute("aria-busy")).toBe("false");
     act(() => {
       document.head
         .querySelector('link[data-omnyo-plugin-css="hello"]')
@@ -1571,7 +1572,7 @@ describe("applyPluginCss", () => {
     expect(links("hello")).toHaveLength(1);
 
     release();
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
     applyPluginCss("hello", null);
     expect(links("hello")).toHaveLength(0);
     expect(preloads("hello")).toHaveLength(0);
@@ -1691,5 +1692,35 @@ describe("createPluginFrontendReconcileScheduler", () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("bounded frontend imports", () => {
+  it("settles a held import and allows the next import to succeed", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const held = loadOneBundle(candidate("timeout-panel", "v1"), {
+        importModule: () => new Promise(() => {}),
+        warn: vi.fn(),
+      });
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      const failed = await held;
+      expect(failed).toMatchObject({
+        status: "failed",
+        code: "timeout",
+        error: expect.stringContaining("timed out"),
+      });
+
+      const recovered = await loadOneBundle(candidate("timeout-panel", "v1"), {
+        importModule: async () => pluginModule("Recovered"),
+        warn: vi.fn(),
+      });
+
+      expect(recovered.status).toBe("loaded");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

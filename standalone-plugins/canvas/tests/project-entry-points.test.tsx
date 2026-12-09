@@ -786,7 +786,7 @@ it("offers Retry Canvas actions in the thread menu after failure and recovers on
   );
 
   const retry = await view.findByRole("button", { name: "Retry Canvas actions" });
-  expect(view.getByText("Canvas actions could not load. Retry.")).toBeTruthy();
+  expect(view.getByText("Temporary failure")).toBeTruthy();
 
   fireEvent.click(retry);
   expect(await view.findByRole("button", { name: "Open in project canvas" })).toBeTruthy();

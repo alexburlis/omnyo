@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -170,7 +171,7 @@ function RailCell({
 
   const tooltipLines = [
     ...summary.signals.map((signal) => signal.label),
-    ...(isLive ? [deploySourcesLabel(live.deploySourceCount)] : []),
+    ...(isLive && !loading ? [deploySourcesLabel(live.deploySourceCount)] : []),
   ];
 
   const descriptionText = tooltipLines.join(", ");
@@ -204,7 +205,9 @@ function RailCell({
               >
                 {WORK_STAGE_NAMES[lane.stage]}
               </span>
-              {loading ? null : (
+              {loading ? (
+                <Skeleton aria-hidden="true" className="h-3 w-5" />
+              ) : (
                 <span className={SECTION_COUNT_CLASS} aria-hidden="true">
                   {summary.count}
                 </span>
@@ -429,7 +432,9 @@ export function WorkStageTabs({
               <span className="font-semibold">
                 {WORK_STAGE_NAMES[lane.stage]}
               </span>
-              {loading ? null : (
+              {loading ? (
+                <Skeleton aria-hidden="true" className="h-3 w-5" />
+              ) : (
                 <span className={SECTION_COUNT_CLASS}>{summary.count}</span>
               )}
               {dot && !loading ? (

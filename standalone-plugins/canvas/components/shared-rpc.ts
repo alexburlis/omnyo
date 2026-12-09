@@ -41,7 +41,7 @@ function readFromCache<Value>(
 
 export function readCachedWorkspace(rpc: Rpc, threadId: string): Promise<NodeWorkspace> {
   return readFromCache(workspaceCaches, rpc, threadId, () =>
-    rpc.call("workspace.get", { threadId }),
+    rpc.call("workspace.get", { threadId }, { pageLoad: true }),
   );
 }
 
@@ -50,7 +50,7 @@ export function readCachedProjectInfo(
   projectId: string,
 ): Promise<{ name: string | null }> {
   return readFromCache(projectInfoCaches, rpc, projectId, () =>
-    rpc.call("project.info", { projectId }),
+    rpc.call("project.info", { projectId }, { pageLoad: true }),
   );
 }
 
@@ -59,7 +59,7 @@ export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
 
   if (existing) return existing;
 
-  const viewer = rpc.call("access.viewer", {}).finally(() => {
+  const viewer = rpc.call("access.viewer", {}, { pageLoad: true }).finally(() => {
     viewerCache.delete(rpc);
   });
 

@@ -289,10 +289,20 @@ export function WorkSlipSkeleton({ density }: { density: WorkDensity }) {
             <Skeleton className="h-3 w-3/4" />
           </div>
           <div className="mt-1 flex h-4 items-center">
-            <Skeleton className="h-2.5 w-1/2" />
+            <Skeleton className="h-2.5 w-14" />
+            <Skeleton className="ml-2 h-2.5 w-16" />
+            <span className="flex-1" />
+            <Skeleton className="size-4 rounded-full" />
           </div>
         </div>
       </div>
+      {!compact ? (
+        <div className="mt-2 flex items-center gap-2">
+          <Skeleton className="h-2.5 w-3/5" />
+          <span className="flex-1" />
+          <Skeleton className="h-2.5 w-8" />
+        </div>
+      ) : null}
     </div>
   );
 }

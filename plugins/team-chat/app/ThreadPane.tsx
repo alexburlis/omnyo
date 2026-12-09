@@ -1,3 +1,5 @@
+import { MessageRowsSkeleton } from "./load-state";
+import { LoadError } from "@omnyo/shared-ui/load-error";
 import type { TeamChatRole } from "../contract-shared";
 import {
   memo,
@@ -81,7 +83,7 @@ export const ThreadPane = memo(function ThreadPane({
   const store = getChatStore(rpc);
   const threadState = useThreadData(rpc, rootMessageId);
   const [threadError, setThreadError] = useState<string | null>(null);
-  const [showThreadSkeleton, setShowThreadSkeleton] = useState(false);
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const prevReplyCountRef = useRef(0);
   const countedRootRef = useRef(rootMessageId);
@@ -142,32 +144,6 @@ export const ThreadPane = memo(function ThreadPane({
     setThreadError(null);
     void store.loadThread(rpc, rootMessageId);
   }, [rootMessageId, rpc, store]);
-
-  useEffect(() => {
-    const waiting =
-      threadState.loading &&
-      (!threadState.rootMessage ||
-        (threadState.replies.length === 0 && !threadState.loaded));
-
-    if (!waiting) {
-      setShowThreadSkeleton(false);
-
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setShowThreadSkeleton(true);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    threadState.loaded,
-    threadState.loading,
-    threadState.replies.length,
-    threadState.rootMessage,
-  ]);
 
   useEffect(
     () =>
@@ -300,8 +276,6 @@ export const ThreadPane = memo(function ThreadPane({
       ? "Direct message"
       : `#${threadState.channelName}`;
 
-  const displayError = threadError ?? threadState.error;
-
   const inner = (
     <div
       data-testid="team-chat-thread-pane"
@@ -335,12 +309,12 @@ export const ThreadPane = memo(function ThreadPane({
           );
         }}
       >
-        {displayError ? (
+        {threadError ? (
           <div
             role="alert"
             className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
           >
-            <span>{displayError}</span>
+            <span>{threadError}</span>
             <button
               type="button"
               aria-label="Dismiss thread error"
@@ -350,14 +324,18 @@ export const ThreadPane = memo(function ThreadPane({
               <Icon name="X" className="size-3" />
             </button>
           </div>
+        ) : threadState.error ? (
+          <LoadError
+            title="Thread unavailable"
+            message={threadState.error}
+            onRetry={() =>
+              void store.loadThread(rpc, rootMessageId, { force: true })
+            }
+            className="mb-2"
+          />
         ) : null}
         {threadState.loading && !rootMessage ? (
-          showThreadSkeleton ? (
-            <div className="space-y-3 py-2">
-              <div className="h-14 animate-pulse rounded-lg bg-surface-recessed" />
-              <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
-            </div>
-          ) : null
+          <MessageRowsSkeleton label="Loading thread" className="py-2" />
         ) : rootMessage ? (
           <>
             <div className="rounded-xl bg-surface-recessed/70 p-1.5">
@@ -389,11 +367,8 @@ export const ThreadPane = memo(function ThreadPane({
                 </span>
                 <div className="h-px flex-1 bg-border-hairline" />
               </div>
-            ) : threadState.loading && showThreadSkeleton ? (
-              <div className="mt-3 space-y-2">
-                <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
-                <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
-              </div>
+            ) : threadState.loading ? (
+              <MessageRowsSkeleton label="Loading replies" className="mt-3" />
             ) : threadState.loaded ? (
               <p className="py-4 text-center text-xs text-muted-foreground">
                 No replies yet. Add the first reply below.
@@ -424,11 +399,11 @@ export const ThreadPane = memo(function ThreadPane({
               ))}
             </div>
           </>
-        ) : (
+        ) : !threadState.error ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
             Thread not found.
           </p>
-        )}
+        ) : null}
       </div>
 
       {rootMessage && rootMessage.deletedAt === null && channelId ? (

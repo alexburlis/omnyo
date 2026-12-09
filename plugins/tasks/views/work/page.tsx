@@ -12,10 +12,10 @@ import {
   type ExperimentalViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadError } from "@/components/ui/load-error";
+import { WorkListSkeleton } from "./loading";
 import { cn } from "@/lib/utils";
 import type {
   WorkItem,
@@ -156,31 +156,19 @@ function usePaneMode(override: PaneMode | undefined) {
   return { ref, mode: override ?? mode };
 }
 
-function Notice({
-  children,
-  tone = "neutral",
-  action,
-}: {
-  children: ReactNode;
-  tone?: "neutral" | "error";
-  action?: ReactNode;
-}) {
+function Notice({ children }: { children: ReactNode }) {
   return (
     <div
-      role={tone === "error" ? "alert" : "status"}
-      className={cn(
-        "flex min-h-8 shrink-0 items-center gap-2 border-b border-border-hairline px-4 py-1 text-xs",
-        tone === "error" ? "text-destructive-text" : "text-muted-foreground",
-      )}
+      role="status"
+      className="flex min-h-8 shrink-0 items-center gap-2 border-b border-border-hairline px-4 py-1 text-xs text-muted-foreground"
       data-work-notice=""
     >
       <Icon
-        name={tone === "error" ? "AlertCircle" : "AlertTriangle"}
+        name="AlertTriangle"
         aria-hidden="true"
         className="size-3.5 shrink-0"
       />
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {action}
     </div>
   );
 }
@@ -214,6 +202,7 @@ export interface WorkPageProps {
   /** The history entry's saved position; the app passes the host slot, stories leave it out. */
   viewState?: WorkViewState;
   initialSearch?: string;
+  sectionNotices?: ReactNode;
   /** Stories pin a mode; the app measures the pane. */
   modeOverride?: PaneMode;
 }
@@ -231,6 +220,7 @@ export function WorkPage({
   renderInspector,
   viewState,
   initialSearch = "",
+  sectionNotices,
   modeOverride,
 }: WorkPageProps) {
   const idBase = useId().replace(/:/g, "");
@@ -662,6 +652,7 @@ export function WorkPage({
 
   const notices = (
     <>
+      {sectionNotices}
       {github && github.status !== "ready" ? (
         <Notice>
           {WORK_COPY.githubUnavailable} {githubReason(github)}
@@ -669,22 +660,13 @@ export function WorkPage({
       ) : null}
       {data?.truncated ? <Notice>{WORK_COPY.truncated}</Notice> : null}
       {ledger.error !== null && data !== undefined ? (
-        <Notice
-          tone="error"
-          action={
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={ledger.refresh}
-              className={WORK_OUTLINE_SOLID_CLASS}
-            >
-              {WORK_COPY.tryAgain}
-            </Button>
-          }
-        >
-          {WORK_COPY.refreshError} {ledger.error}
-        </Notice>
+        <LoadError
+          title={WORK_COPY.refreshError}
+          message={ledger.error}
+          onRetry={ledger.refresh}
+          retryLabel={WORK_COPY.tryAgain}
+          className="m-3"
+        />
       ) : null}
     </>
   );
@@ -693,25 +675,13 @@ export function WorkPage({
 
   if (ledger.error !== null && data === undefined) {
     empty = (
-      <div role="alert">
-        <EmptyStateBlock
-          tone="error"
-          icon="AlertCircle"
-          title={WORK_COPY.loadErrorTitle}
-          description={ledger.error}
-          actions={
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={ledger.refresh}
-              className={WORK_OUTLINE_SOLID_CLASS}
-            >
-              {WORK_COPY.tryAgain}
-            </Button>
-          }
-        />
-      </div>
+      <LoadError
+        title={WORK_COPY.loadErrorTitle}
+        message={ledger.error}
+        onRetry={ledger.refresh}
+        retryLabel={WORK_COPY.tryAgain}
+        className="m-4 w-full max-w-md"
+      />
     );
   } else if (!loading && totalCount === 0) {
     empty =
@@ -802,13 +772,8 @@ export function WorkPage({
           <span role="status" className="sr-only">
             {WORK_COPY.loadingWork}
           </span>
-          <DelayedLoading>
-            <div className="flex flex-col gap-3">
-              {[0, 1, 2].map((index) => (
-                <Skeleton key={index} className="h-4 w-2/3" />
-              ))}
-            </div>
-          </DelayedLoading>
+
+          <WorkListSkeleton />
         </div>
       ) : (
         <WorkList

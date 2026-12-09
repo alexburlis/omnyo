@@ -1,3 +1,5 @@
+import { LoadError } from "@omnyo/shared-ui/load-error";
+import { CanvasLoadingSkeleton } from "./loading-skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   experimental_Icon as Icon,
@@ -431,19 +433,22 @@ function ItemSharePopoverBody({
       </div>
 
       {error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 text-xs text-destructive-text"
-        >
-          <span className="min-w-0 break-words">{error}</span>
-          {loadState === "error" ? (
-            <Button type="button" size="xs" variant="soft" onClick={() => void loadAccess()}>
-              Retry
-            </Button>
-          ) : null}
-        </div>
+        loadState === "error" ? (
+          <LoadError
+            title="Couldn't load item access"
+            message={error}
+            onRetry={() => void loadAccess()}
+          />
+        ) : (
+          <p role="alert" className="text-xs text-destructive-text">
+            {error}
+          </p>
+        )
       ) : null}
 
+      {loadState === "loading" && itemId === null && members.length === 0 ? (
+        <CanvasLoadingSkeleton label="item access" variant="form" />
+      ) : null}
       {itemId !== null && availableTeammates.length > 0 ? (
         <div className="flex items-center gap-2">
           <Select value={effectiveSelectedUserId} disabled={busy} onValueChange={setSelectedUserId}>
@@ -784,8 +789,8 @@ export function StandaloneItemView({
 
   if (status === "loading" || item === null) {
     return (
-      <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-        Loading shared item…
+      <div className="mx-auto w-full max-w-2xl p-6">
+        <CanvasLoadingSkeleton label="shared item" variant="card" />
       </div>
     );
   }
@@ -1137,19 +1142,17 @@ export function StandaloneItemsPanel({ initialItemId }: { initialItemId?: string
       </div>
 
       {error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 text-xs text-destructive-text"
-        >
-          <span>{error}</span>
-          <Button type="button" size="xs" variant="soft" onClick={() => void loadList()}>
-            Retry
-          </Button>
-        </div>
+        <LoadError
+          title="Couldn't load shared items"
+          message={error}
+          onRetry={() => void loadList()}
+        />
       ) : null}
 
       {items === null ? (
-        <p className="text-sm text-muted-foreground">Loading shared items…</p>
+        error ? null : (
+          <CanvasLoadingSkeleton label="shared items" variant="list" />
+        )
       ) : items.length === 0 ? (
         <p className="text-sm text-muted-foreground">No items have been shared with you.</p>
       ) : (

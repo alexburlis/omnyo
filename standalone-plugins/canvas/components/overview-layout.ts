@@ -5,7 +5,9 @@ import { layoutBoard, type BoardLayout, type Rect } from "../lib/layout";
 import { OPEN_CHAT_CARD_WIDTH, unionRects } from "./project-geometry";
 import { activeRegion, projectOverviewId } from "./project-home";
 
-export type OverviewBoard = { kind: "ready"; board: Board } | { kind: "error" };
+export type OverviewBoard =
+  | { kind: "ready"; board: Board; error?: string }
+  | { kind: "error"; error?: string };
 
 export type OverviewGeometry = { board: Board; layout: BoardLayout };
 

@@ -1,3 +1,5 @@
+import { MessageRowsSkeleton, PinnedMessagesSkeleton } from "./app/load-state";
+import { LoadError } from "@omnyo/shared-ui/load-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   definePluginApp,
@@ -158,8 +160,6 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     string | null
   >(null);
 
-  const [showLoadSkeleton, setShowLoadSkeleton] = useState(false);
-
   const highlightMessageId = routeHighlightMessageId ?? localHighlightMessageId;
 
   const [channelDetailsError, setChannelDetailsError] = useState<string | null>(
@@ -239,27 +239,6 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
     void store.loadChannel(rpc, activeChannelId);
     store.prefetchIdleChannels(rpc, activeChannelId);
   }, [activeChannelId, hasBootstrap, route.kind, rpc, store]);
-
-  useEffect(() => {
-    const shouldDelay =
-      route.kind === "channel" &&
-      channelState.loading &&
-      channelState.messages.length === 0;
-
-    if (!shouldDelay) {
-      setShowLoadSkeleton(false);
-
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setShowLoadSkeleton(true);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [channelState.loading, channelState.messages.length, route.kind]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -708,6 +687,18 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
           </div>
         ) : null}
 
+        {bootstrapState.error != null ? (
+          <LoadError
+            title="Team unavailable"
+            message={
+              bootstrapState.error instanceof Error
+                ? bootstrapState.error.message
+                : "Couldn’t load Team."
+            }
+            onRetry={bootstrapState.invalidate}
+            className="m-4"
+          />
+        ) : null}
         {route.kind === "threads" ? (
           <ThreadsView
             profilesById={profilesById}
@@ -802,17 +793,22 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               </div>
             ) : null}
 
-            {channelState.loading && channelState.messages.length === 0 ? (
-              showLoadSkeleton ? (
-                <div className="flex flex-1 flex-col gap-3 px-4 py-4">
-                  <div className="h-12 animate-pulse rounded-lg bg-surface-recessed" />
-                  <div className="h-16 animate-pulse rounded-lg bg-surface-recessed" />
-                  <div className="h-10 animate-pulse rounded-lg bg-surface-recessed" />
-                </div>
-              ) : (
-                <div className="flex-1" />
-              )
-            ) : (
+            {channelState.error ? (
+              <LoadError
+                title="Messages unavailable"
+                message={channelState.error}
+                onRetry={() =>
+                  void store.loadChannel(rpc, activeChannelId, { force: true })
+                  }
+                className="m-4"
+              />
+            ) : null}
+            {(!hasBootstrap || channelState.loading) &&
+            channelState.messages.length === 0 &&
+            !channelState.error &&
+            bootstrapState.error == null ? (
+              <MessageRowsSkeleton className="flex-1 px-4 py-4" />
+            ) : channelState.loaded || channelState.messages.length > 0 ? (
               <ChannelTimeline
                 messages={channelState.messages}
                 profilesById={profilesById}
@@ -852,6 +848,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 onDeleteMessage={handleDeleteMessage}
                 onCopyLink={handleCopyLink}
               />
+            ) : (
+              <div className="flex-1" />
             )}
 
             <div className={`shrink-0 p-3 pt-1 ${COMPOSER_DOCK_FADE_CLASS}`}>
@@ -1324,7 +1322,8 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                                   }
                                 : ch,
                             ),
-                          }));
+                            }),
+                          );
 
                           void rpc
                             .call("bookmarks.delete", { bookmarkId })
@@ -1648,11 +1647,18 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
               </DialogTitle>
             </DialogHeader>
             <div className="max-h-96 space-y-2 overflow-y-auto">
+              {pinsState.error ? (
+                <LoadError
+                  title="Pinned messages unavailable"
+                  message={pinsState.error}
+                  onRetry={() =>
+                      void store.loadPins(rpc, activeChannelId, { force: true })
+                    }
+                />
+              ) : null}
               {pinsState.loading && pinnedMessages.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">
-                  Loading pinned messages…
-                </p>
-              ) : pinnedMessages.length === 0 ? (
+                <PinnedMessagesSkeleton />
+              ) : pinnedMessages.length === 0 && !pinsState.error ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">
                   No pinned messages in this conversation yet.
                 </p>

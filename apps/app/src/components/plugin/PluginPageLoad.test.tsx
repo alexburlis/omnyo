@@ -128,7 +128,7 @@ describe("PluginPageLoad", () => {
             <SidebarProvider>
               <PageRefreshActivityProvider>
                 <AppPageHeader center={<h1>Demo</h1>} />
-                <PluginPageLoad pluginId="demo">
+                <PluginPageLoad>
                   <PluginSlotMount
                     pluginId="demo"
                     slotKind="navPanel"
@@ -221,7 +221,7 @@ describe("PluginPageLoad", () => {
     expect(screen.queryByTestId("page-updating-badge")).toBeNull();
   });
 
-  it("holds reveal while cold CSS loads, but reveals on frame 1 when CSS is already warm", () => {
+  it("reveals registered panels on the first render with cold or warm styles", () => {
     setPluginSlotRegistrations(
       "styled",
       makePluginRegistrationSet({
@@ -243,7 +243,7 @@ describe("PluginPageLoad", () => {
     const { rerender } = render(
       <MemoryRouter>
         <QueryClientWrapper>
-          <PluginPageLoad pluginId="styled">
+          <PluginPageLoad>
             <PluginSlotMount
               pluginId="styled"
               slotKind="navPanel"
@@ -257,7 +257,10 @@ describe("PluginPageLoad", () => {
     );
 
     const surface = document.querySelector("[aria-busy]")!;
-    expect(surface.getAttribute("aria-busy")).toBe("true");
+    expect(surface.getAttribute("aria-busy")).toBe("false");
+    expect(
+      screen.getByText("Styled body").closest('[style*="hidden"]'),
+    ).toBeNull();
 
     mockParsedStylesheet();
     act(() => {
@@ -268,7 +271,7 @@ describe("PluginPageLoad", () => {
     rerender(
       <MemoryRouter>
         <QueryClientWrapper>
-          <PluginPageLoad key="warm" pluginId="styled">
+          <PluginPageLoad key="warm">
             <PluginSlotMount
               pluginId="styled"
               slotKind="navPanel"
@@ -312,7 +315,7 @@ describe("PluginPageLoad", () => {
     render(
       <MemoryRouter>
         <QueryClientWrapper>
-          <PluginPageLoad pluginId="warm-only">
+          <PluginPageLoad>
             <PluginSlotMount
               pluginId="warm-only"
               slotKind="navPanel"

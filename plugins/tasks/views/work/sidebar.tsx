@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { LoadError } from "@/components/ui/load-error";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -251,11 +253,19 @@ function MilestoneRow({
   );
 }
 
+interface SidebarRead {
+  error: string | null;
+  isLoading: boolean;
+  refresh: () => void;
+}
+
 interface WorkSidebarProps {
   route: WorkRoute;
   summary: WorkSummary | undefined;
   session: WorkSession | undefined;
   isLoading: boolean;
+  summaryRead?: SidebarRead;
+  sessionRead?: SidebarRead;
   onNavigate: TasksNavigation["go"];
   /** Owners' milestone writes; without them the sidebar offers no milestone actions. */
   milestoneActions?: WorkSidebarMilestoneActions;
@@ -267,6 +277,8 @@ export function WorkSidebar({
   summary,
   session,
   isLoading,
+  summaryRead,
+  sessionRead,
   onNavigate,
   milestoneActions,
   now = Date.now(),
@@ -354,6 +366,28 @@ export function WorkSidebar({
       data-work-sidebar=""
       aria-busy={isLoading}
     >
+      {[
+        { label: "Work summary", read: summaryRead },
+        { label: "Work account", read: sessionRead },
+      ].map(({ label, read }) =>
+        read?.error ? (
+          <LoadError
+            key={label}
+            title={`${label} unavailable`}
+            message={read.error}
+            onRetry={read.refresh}
+            retryLabel={WORK_COPY.tryAgain}
+            className="mx-1"
+          />
+        ) : null,
+      )}
+      {session === undefined && sessionRead?.isLoading && !sessionRead.error ? (
+        <div
+          role="status"
+          aria-label="Loading Work account"
+          className="sr-only"
+        />
+      ) : null}
       <div className="space-y-3 px-0.5">
         <div className="px-2 text-sm font-semibold">{WORK_COPY.title}</div>
         <SegmentedControl
@@ -403,7 +437,14 @@ export function WorkSidebar({
                   className="size-3.5 shrink-0 text-muted-foreground"
                 />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
-                {value === undefined ? null : attention ? (
+                {value === undefined ? (
+                  isLoading ? (
+                    <Skeleton
+                      aria-label={`Loading ${label} count`}
+                      className="h-3 w-5"
+                    />
+                  ) : null
+                ) : attention ? (
                   <StatusBadge tone="warning" className="tabular-nums">
                     {value}
                   </StatusBadge>
@@ -427,6 +468,26 @@ export function WorkSidebar({
         <div className={cn(SECTION_TITLE_CLASS, "px-2 pb-1")}>
           {WORK_COPY.projects}
         </div>
+        {summary === undefined && isLoading ? (
+          <div
+            role="status"
+            aria-label="Loading Work projects"
+            className="space-y-1 px-2"
+          >
+            {[0, 1, 2].map((row) => (
+              <div
+                key={row}
+                aria-hidden="true"
+                className="flex h-8 items-center gap-2"
+              >
+                <Skeleton className="size-3 rounded-sm" />
+                <Skeleton className={row === 1 ? "h-3 w-24" : "h-3 w-28"} />
+                <span className="flex-1" />
+                <Skeleton className="h-3 w-4" />
+              </div>
+            ))}
+          </div>
+        ) : null}
         <ul>
           {summary?.projects.map((project) => {
             const open = isExpanded(project.projectId);

@@ -2724,6 +2724,10 @@ written and cannot enable reporting. An empty `OMNYO_SENTRY_DSN` still disables
 remote reporting regardless of the setting.
 
 The web app keeps reporting off until it receives the server's saved choice.
+A failed plugin page request shows the operation, the reason and a unique error ID.
+With crash reporting active, the same ID identifies the Sentry event. The report
+includes the failure stage, category, HTTP status when known and reviewed
+built-in operation names. Request data and the server's raw message stay local.
 Voice diagnostics go to the same-origin coordinator's logs and work without
 a Sentry recipient. They include the recording reference, attempt, failure
 stage, and capture metadata. They exclude audio, transcript, and prompt content.
