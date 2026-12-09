@@ -40,6 +40,10 @@ const LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS = 1_500;
 
 const LAUNCH_AGENT_REPAIR_MAX_POLLS = 15;
 
+const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 2_000;
+
+const SETTINGS_RECOVERY_MAX_POLLS = 60;
+
 const EMPTY_MACOS_PERMISSIONS_LIST: readonly (
   | HostMacosPermissionsResponse
   | null
@@ -76,6 +80,9 @@ export type MacosLaunchAgentRepairPhase =
 export interface UseMacosPermissionsActionsArgs {
   hostId: string | null;
   isThisMachine: boolean;
+  fullDiskAccessStatus?:
+    | HostMacosPermissionsResponse["fullDiskAccess"]["status"]
+    | null;
   attributionStatus?:
     | HostMacosPermissionsResponse["launchAgentAttribution"]["status"]
     | null;
@@ -199,6 +206,7 @@ export function useHostsMacosPermissions(
 export function useMacosPermissionsActions({
   hostId,
   isThisMachine,
+  fullDiskAccessStatus = null,
   attributionStatus = null,
   pendingWhenIdle = false,
   onRecheck,
@@ -215,6 +223,12 @@ export function useMacosPermissionsActions({
   const [actionError, setActionError] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const settingsPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
+
+  const settingsPollPermissionRef = useRef<MacosPermissionKind | null>(null);
+
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
       clearInterval(pollTimerRef.current);
@@ -222,7 +236,21 @@ export function useMacosPermissionsActions({
     }
   }, []);
 
-  useEffect(() => stopPolling, [stopPolling]);
+  const stopSettingsPolling = useCallback(() => {
+    if (settingsPollTimerRef.current !== null) {
+      clearInterval(settingsPollTimerRef.current);
+      settingsPollTimerRef.current = null;
+    }
+
+    settingsPollPermissionRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPolling();
+      stopSettingsPolling();
+    };
+  }, [stopPolling, stopSettingsPolling]);
 
   useEffect(() => {
     if (attributionStatus === "appBundle") {
@@ -231,6 +259,16 @@ export function useMacosPermissionsActions({
       setActionError(null);
     }
   }, [attributionStatus, stopPolling]);
+
+  useEffect(() => {
+    if (
+      fullDiskAccessStatus === "granted" &&
+      settingsPollPermissionRef.current === "fullDiskAccess"
+    ) {
+      stopSettingsPolling();
+      desktopBrowser?.dismissMacosPermissionHelper?.();
+    }
+  }, [desktopBrowser, fullDiskAccessStatus, stopSettingsPolling]);
 
   const effectiveRepairPhase: MacosLaunchAgentRepairPhase =
     attributionStatus === "appBundle"
@@ -275,6 +313,25 @@ export function useMacosPermissionsActions({
     [api, desktopBrowser, hostId, isThisMachine],
   );
 
+  const startSettingsRecoveryPoll = useCallback(
+    (permission: MacosPermissionKind): void => {
+      stopSettingsPolling();
+      settingsPollPermissionRef.current = permission;
+
+      let attempts = 0;
+
+      settingsPollTimerRef.current = setInterval(() => {
+        attempts += 1;
+        refreshHostPermissions();
+
+        if (attempts >= SETTINGS_RECOVERY_MAX_POLLS) {
+          stopSettingsPolling();
+        }
+      }, SETTINGS_RECOVERY_POLL_INTERVAL_MS);
+    },
+    [refreshHostPermissions, stopSettingsPolling],
+  );
+
   const openPrivacySettings = useCallback(
     (permission: MacosPermissionKind): void => {
       if (!canOpenSettingsForPermission(permission)) {
@@ -285,6 +342,7 @@ export function useMacosPermissionsActions({
 
       if (desktopBrowser?.openMacosPrivacySettings !== undefined) {
         desktopBrowser.openMacosPrivacySettings(permission);
+        startSettingsRecoveryPoll(permission);
 
         return;
       }
@@ -294,6 +352,7 @@ export function useMacosPermissionsActions({
         desktopBrowser?.openFullDiskAccessSettings !== undefined
       ) {
         desktopBrowser.openFullDiskAccessSettings();
+        startSettingsRecoveryPoll(permission);
 
         return;
       }
@@ -302,9 +361,11 @@ export function useMacosPermissionsActions({
         hostId !== null &&
         typeof api?.openMacosPrivacySettings === "function"
       ) {
+        startSettingsRecoveryPoll(permission);
         void api
           .openMacosPrivacySettings({ hostId, permission })
           .catch((error) => {
+            stopSettingsPolling();
             setActionError(
               error instanceof Error
                 ? error.message
@@ -313,7 +374,14 @@ export function useMacosPermissionsActions({
           });
       }
     },
-    [api, canOpenSettingsForPermission, desktopBrowser, hostId],
+    [
+      api,
+      canOpenSettingsForPermission,
+      desktopBrowser,
+      hostId,
+      startSettingsRecoveryPoll,
+      stopSettingsPolling,
+    ],
   );
 
   const canRepairLaunchAgent =

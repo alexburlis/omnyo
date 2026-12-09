@@ -339,4 +339,62 @@ describe("MacosPermissionsSection", () => {
 
     expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
   });
+
+  it("polls onRecheck after Open System Settings and stops once granted", () => {
+    vi.useFakeTimers();
+
+    try {
+      const openMacosPrivacySettings = vi.fn();
+      const dismissMacosPermissionHelper = vi.fn();
+      const onRecheck = vi.fn();
+
+      window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+        ...createNoopDesktopBrowserApi(),
+        openMacosPrivacySettings,
+        dismissMacosPermissionHelper,
+      });
+
+      const { rerender } = render(
+        <MacosPermissionsSection
+          hostId="host_mac"
+          hostName="Mac Pro"
+          isThisMachine
+          permissions={makePermissions({
+            overall: "needsAttention",
+            fullDiskAccess: { status: "denied" },
+          })}
+          onRecheck={onRecheck}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open System Settings" }),
+      );
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+
+      vi.advanceTimersByTime(2_000);
+      expect(onRecheck).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <MacosPermissionsSection
+          hostId="host_mac"
+          hostName="Mac Pro"
+          isThisMachine
+          permissions={makePermissions({
+            overall: "ready",
+            fullDiskAccess: { status: "granted" },
+          })}
+          onRecheck={onRecheck}
+        />,
+      );
+
+      expect(dismissMacosPermissionHelper).toHaveBeenCalled();
+
+      onRecheck.mockClear();
+      vi.advanceTimersByTime(6_000);
+      expect(onRecheck).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

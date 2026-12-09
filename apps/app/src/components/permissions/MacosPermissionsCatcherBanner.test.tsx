@@ -219,4 +219,104 @@ describe("MacosPermissionsCatcherBannerView", () => {
       }),
     );
   });
+
+  it("shows idle-queue state when both FDA is denied and LaunchAgent repair is queued", async () => {
+    const repairMacosLaunchAgent = vi.fn().mockResolvedValue({
+      status: "scheduled_when_idle",
+      activeThreadCount: 2,
+      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+      label: "app.omnyo.coordinator",
+      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+    });
+
+    const basePermissions = makePermissions({
+      fullDiskAccess: { status: "denied" },
+      launchAgentAttribution: {
+        status: "standaloneNode",
+        plistPath:
+          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+        label: "app.omnyo.coordinator",
+        currentProgram: "/opt/homebrew/bin/node",
+        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+        appBundleInstalled: true,
+        plistUpdatedPendingRestart: false,
+        canRepairInApp: true,
+      },
+      launchAgentRepair: {
+        pendingWhenIdle: false,
+        activeThreadCount: 2,
+      },
+    });
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <MacosPermissionsCatcherBannerView
+          alert={{
+            kind: "static",
+            host: macHost,
+            permissions: basePermissions,
+            staticKey: "k1",
+          }}
+          isThisMachine
+          onRecheck={vi.fn()}
+          onDismissStatic={vi.fn()}
+          hostsApi={{ repairMacosLaunchAgent }}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Fix background service" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          /Background service switch is queued for idle \(2 active chats\)/u,
+        ),
+      ).toBeTruthy(),
+    );
+
+    const restartingClient: MacosPermissionsActionClient = {
+      repairMacosLaunchAgent: vi.fn().mockResolvedValue({
+        status: "restarting",
+        activeThreadCount: 0,
+        plistPath:
+          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+        label: "app.omnyo.coordinator",
+        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      }),
+    };
+
+    rerender(
+      <MemoryRouter>
+        <MacosPermissionsCatcherBannerView
+          alert={{
+            kind: "static",
+            host: macHost,
+            permissions: {
+              ...basePermissions,
+              launchAgentRepair: {
+                pendingWhenIdle: false,
+                activeThreadCount: 0,
+              },
+            },
+            staticKey: "k2",
+          }}
+          isThisMachine
+          onRecheck={vi.fn()}
+          onDismissStatic={vi.fn()}
+          hostsApi={restartingClient}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Reloading background service under Omnyo\.app/u),
+      ).toBeTruthy(),
+    );
+  });
 });

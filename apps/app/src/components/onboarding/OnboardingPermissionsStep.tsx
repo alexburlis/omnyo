@@ -109,6 +109,7 @@ export function OnboardingPermissionsStep({
   } = useMacosPermissionsActions({
     hostId,
     isThisMachine: true,
+    fullDiskAccessStatus: permissions?.fullDiskAccess.status ?? null,
     attributionStatus: attribution?.status ?? null,
     pendingWhenIdle: permissions?.launchAgentRepair.pendingWhenIdle ?? false,
     onRecheck,

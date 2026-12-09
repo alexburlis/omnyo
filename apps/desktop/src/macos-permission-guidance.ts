@@ -588,6 +588,13 @@ export function createMacosPermissionGuidanceController({
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     guidanceWindow = win;
 
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (event, url) => {
+      if (!url.startsWith("data:text/html")) {
+        event.preventDefault();
+      }
+    });
+
     const webContentsId = win.webContents.id;
 
     const handleStartDrag = (event: IpcMainEvent) => {
@@ -641,11 +648,19 @@ export function createMacosPermissionGuidanceController({
     );
     ipcMain.on(OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL, handleDismiss);
 
-    win.once("ready-to-show", () => {
-      if (!win.isDestroyed()) {
-        win.showInactive();
+    let shown = false;
+
+    const showOnce = () => {
+      if (shown || win.isDestroyed()) {
+        return;
       }
-    });
+
+      shown = true;
+      win.showInactive();
+    };
+
+    win.once("ready-to-show", showOnce);
+    win.webContents.once("did-finish-load", showOnce);
 
     win.on("closed", () => {
       removeListeners();

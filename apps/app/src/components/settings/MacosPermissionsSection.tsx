@@ -147,6 +147,7 @@ export function MacosPermissionsSection({
   } = useMacosPermissionsActions({
     hostId,
     isThisMachine,
+    fullDiskAccessStatus: fdaStatus,
     attributionStatus: attribution.status,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,

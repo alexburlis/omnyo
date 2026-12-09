@@ -5,6 +5,14 @@ import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
 } from "./macos-permission-guidance-ipc.js";
 
+window.addEventListener("dragover", (event) => {
+  event.preventDefault();
+});
+
+window.addEventListener("drop", (event) => {
+  event.preventDefault();
+});
+
 window.addEventListener("DOMContentLoaded", () => {
   const dragTile = document.querySelector<HTMLElement>("[data-drag-app-tile]");
 
