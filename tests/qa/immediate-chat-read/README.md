@@ -179,3 +179,47 @@ sidebar catalog activity. The native runner validates all 54 unique titles,
 the exact target title and rank, and the target's nonempty scoped saved content
 and image before navigating. The fixture ready receipt records this expectation;
 it does not change an already-running fixture.
+
+`--live-binding=/absolute/private/binding.json` selects an already registered local
+coordinator. This owner-only temporary input contains `origin`, `dataDir`, `threadId`, `mediaPath` and
+`mediaRowIds`; it must never be committed or retained with public proof. The runner
+verifies the production registered-local-owner path, uses the production custom
+read-grant issuer and preload, and denies mutations. It opens only the selected
+chat plus a visible home/settings link for the same-document revisit. It records
+visible text/title hashes and length, decoded image dimensions and pixel/source
+byte hashes; it saves no conversation text, identifiers or images. The temporary
+input and renderer profile must be removed after the run. This is an instrumented
+native candidate, separate from the installed desktop app. Live optional holds
+are limited to public plugin or composer assets.
+
+For a matched existing-coordinator web baseline, add `--live-installed-web` with
+that same private binding. HTML/assets are read from the existing coordinator;
+the candidate run uses the frozen local dist. Both use the same instrumented
+Electron and production preload. The receipt identifies the source, hashes the
+served HTML and checks baseline HTML stability afterward. This is distinct from
+an observed installed application window or historical user-reported duration.
+
+`--live-synced-only` warms the selected chat and requires an exact-target scoped
+snapshot with nonempty text and a thumbnail blob before opening a new document.
+Normal private candidate runs perform this same additional check after revisit.
+The receipt identifies shell control and snapshot coverage. Native handler
+measurements record call counts and elapsed binding, encrypted-store and issuer
+work; these are main-process handler times, not renderer IPC round-trip times.
+
+Private media is selected from authentic timeline rows by the production thumbnail
+planner and passed through the temporary binding as `mediaPath` and `mediaRowIds`.
+The observer accepts only that media identity, records encoded and decoded hashes,
+and separates current text paint from an explicit scroll to an older image.
+The selected thread's tab persistence remains in memory. The two documented
+chat-topics read RPCs and file metadata lists scoped to the selected host/workspace
+may pass through; other mutations and host I/O remain blocked and counted by
+public endpoint template. Diagnostic runs are never accepted timing samples.
+
+`--live-saved-image-offline` is the targeted viewed-image regression. It opens the
+bound chat, scrolls to the bound historical media, verifies its actual encoded
+variant, then requires that same row and blob digest in the real snapshot store.
+Only then does it disable networking for its own Electron session and reopen a
+new document. A missing blob fails before offline measurement; it is never
+replaced with a test-provided image. Blocked private request paths are hashed.
+A matched synced pair can retain a common visible row identifier only in the
+owner-only temporary input; proof contains its row/text hashes and elapsed time.

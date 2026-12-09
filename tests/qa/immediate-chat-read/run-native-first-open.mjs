@@ -85,7 +85,13 @@ try {
           flag === "--profile-only" ||
           flag === "--tap-only" ||
           flag === "--trust-only" ||
+          flag === "--live-installed-web" ||
+          flag === "--live-synced-only" ||
+          flag === "--live-saved-image-offline" ||
+          flag === "--live-preflight" ||
+          flag === "--live-network-only" ||
           flag.startsWith("--fixture=") ||
+          flag.startsWith("--live-binding=") ||
           flag.startsWith("--condition="),
       ),
     ],
@@ -156,20 +162,40 @@ try {
   const functionalPass =
     finalReceipt?.complete === true &&
     !finalReceipt.error &&
-    measured.length > 0 &&
+    (mode === "--trust-only"
+      ? finalReceipt.localOwnershipVerified === true
+      : measured.length > 0) &&
     measured.every(
       (row) =>
-        typeof row.textMs === "number" &&
-        typeof row.titleMs === "number" &&
+        (row.imageOnly || typeof row.textMs === "number") &&
+        (row.imageOnly || typeof row.titleMs === "number") &&
         (!row.imageExpected ||
           (typeof row.imageMs === "number" &&
-            (row.kind.startsWith("unsynced") || row.blobImage === true))),
+            (row.kind.startsWith("unsynced") ||
+              row.kind.startsWith("private-") ||
+              row.blobImage === true))) &&
+        (!row.kind.startsWith("private-") ||
+          ((!row.imageExpected || row.intendedMediaVerified === true) &&
+            finalReceipt.cases.some(
+              (digest) =>
+                digest.kind === row.kind + "-digests" &&
+                (row.imageOnly ||
+                  typeof digest.visibleTextDigest === "string") &&
+                (!row.imageExpected ||
+                  (typeof digest.decodedPixelDigest === "string" &&
+                    typeof digest.sourceByteDigest === "string" &&
+                    digest.sourceByteCount > 0)),
+            ))),
     ) &&
     (!flags.some((flag) => flag.startsWith("--condition=")) ||
       finalReceipt.gates?.length > 0 ||
       finalReceipt.offlineControl?.requestFailed === true);
 
+  const diagnosticOnly =
+    flags.includes("--live-network-only") || flags.includes("--live-preflight");
+
   const assessment = {
+    acceptedTiming: !diagnosticOnly,
     indexSha256: finalReceipt?.indexSha256,
     functionalPass,
     rows: measured.map((row) => ({
@@ -195,11 +221,12 @@ try {
     JSON.stringify(assessment, null, 2) + "\n",
   );
 
-  if (!functionalPass) process.exitCode = 1;
+  if (!functionalPass && !diagnosticOnly) process.exitCode = 1;
   await writeFile(
     join(output, "process.json"),
     JSON.stringify({
       exitCode,
+      desktopPreloadVersion: desktopVersion,
       receiptCompleted,
       timedOut,
       budgetSeconds: budgetMs / 1000,
