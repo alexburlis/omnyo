@@ -16,6 +16,12 @@ const revisions = new Map<string, number>();
 
 const refreshOrders = new Map<string, number>();
 
+export function clearNativeReadGrant(profileId: string): Promise<void> {
+  revisions.set(profileId, (revisions.get(profileId) ?? 0) + 1);
+
+  return nativeReadGrantStore.clear(profileId);
+}
+
 type Binding = {
   profile: ServerProfile | null;
   fetchImpl: typeof fetch | null;
@@ -41,8 +47,13 @@ export async function nativeReadGrantRequest(
 
   if (!server || !server.origin.startsWith("https://")) return null;
 
-  if (operation === "clear" || start.authRevoked)
-    revisions.set(profile.id, (revisions.get(profile.id) ?? 0) + 1);
+  if (operation === "clear" || start.authRevoked) {
+    onRevoked?.();
+    await clearNativeReadGrant(profile.id);
+
+    return null;
+  }
+
   let revision = revisions.get(profile.id) ?? 0;
 
   const refreshOrder =
@@ -67,13 +78,6 @@ export async function nativeReadGrantRequest(
       (revisions.get(profile.id) ?? 0) === revision
     );
   };
-
-  if (operation === "clear" || start.authRevoked) {
-    onRevoked?.();
-    await nativeReadGrantStore.clear(profile.id);
-
-    return null;
-  }
 
   if (!isCurrent()) return null;
 
@@ -108,9 +112,8 @@ export async function nativeReadGrantRequest(
     if (!canCommit()) return null;
 
     if (result.kind === "revoked") {
-      revisions.set(profile.id, revision + 1);
       onRevoked?.();
-      await nativeReadGrantStore.clear(profile.id);
+      await clearNativeReadGrant(profile.id);
 
       return null;
     }

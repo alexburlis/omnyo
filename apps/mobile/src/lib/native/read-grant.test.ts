@@ -30,7 +30,7 @@ vi.mock("@omnyo/client-core/mobile-bridge", async (original) => ({
   fetchNativeReadGrant: state.issue,
 }));
 
-import { nativeReadGrantRequest } from "./read-grant";
+import { clearNativeReadGrant, nativeReadGrantRequest } from "./read-grant";
 
 const profile = {
   id: "one",
@@ -183,4 +183,23 @@ it("returns earned offline access while an independent refresh stalls", async ()
   await vi.waitFor(() => expect(state.issue).toHaveBeenCalledTimes(2));
   done({ kind: "unavailable" });
   expect(await refresh).toEqual(grant);
+});
+
+it("does not resurrect access after native profile removal clears a pending refresh", async () => {
+  let done: (value: unknown) => void = () => {};
+
+  state.issue.mockReturnValueOnce(
+    new Promise((resolve) => {
+      done = resolve;
+    }),
+  );
+  const current = () => ({ profile, fetchImpl, authRevoked: false });
+  const pending = nativeReadGrantRequest("refresh", profile.serverUrl, current);
+  await vi.waitFor(() => expect(state.issue).toHaveBeenCalled());
+  await clearNativeReadGrant(profile.id);
+  done({ kind: "authorized", grant });
+  expect(await pending).toBeNull();
+  expect(
+    await nativeReadGrantRequest("get", profile.serverUrl, current),
+  ).toBeNull();
 });

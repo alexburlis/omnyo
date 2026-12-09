@@ -72,7 +72,7 @@ import { Button, EmptyStatePanel, Spinner, Text, toast } from "@/ui";
 import { Linking } from "react-native";
 import {
   nativeReadGrantRequest,
-  nativeReadGrantStore,
+  clearNativeReadGrant,
 } from "@/lib/native/read-grant";
 import { useShellBridge } from "./useShellBridge";
 import { resolveReadReplicaScope } from "@/lib/shell/read-replica-scope";
@@ -441,7 +441,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
           });
 
     if (session.status === "auth-required" && profile)
-      void nativeReadGrantStore.clear(profile.id);
+      void clearNativeReadGrant(profile.id);
     savedBridge.send({
       type: "read-replica-scope-changed",
       scope,

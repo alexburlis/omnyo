@@ -145,13 +145,15 @@ outside the immutable dist. The LAN proxy can bind the verified local interface
 through `OMNYO_CHAT_READ_PROXY_BIND_HOST`; the backend stays loopback-only and the
 proxy still requires the exact paired phone address file.
 
-`--cold-only` runs synced and empty separate-document cases. A cold document is a
+`--cold-only` runs synced and empty separate-document cases. `--empty-only`
+runs only the empty control after native ownership verification. A cold document is a
 new renderer document; it does not mean cold OS caches or a restarted machine.
 `--tap-only` and `--navigation-only` bound same-document work. The observer records
 whether content came from the canonical app or the saved-read iframe, verifies
 clipping and occlusion in both coordinate spaces, and records the later live
 handoff separately. Image mount, decoded pixels and visible pixels are separate
-milestones. First-paint observers stop after the required surfaces appear.
+milestones. The first visible authorized sidebar title is also recorded separately
+from the selected title and the selected sidebar link. First-paint observers stop after the required surfaces appear.
 
 `--condition=foreground-delay` holds selected-chat reads after synchronization.
 `--condition=api-offline` prevents API access while allowing app assets;
