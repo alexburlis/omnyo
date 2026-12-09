@@ -8,6 +8,7 @@
     "types": ["node"]
   },
   "include": [
+    "src/types/omnyo-desktop.d.ts",
     "vite.config.ts",
     "vite-desktop-read-preview.ts",
     "src/lib/desktop-read-preview.ts",

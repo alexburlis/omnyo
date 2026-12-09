@@ -14,7 +14,7 @@ import {
   timelineRowSchema,
   threadTimelineResponseSchema,
 } from "@omnyo/server-contract";
-import type { QueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
 import type {
   ThreadTimelineResponse,
   ThreadWithIncludesResponse,
@@ -860,9 +860,11 @@ async function writeRecords(
     }
 
     authority = currentAuthority;
+    const persisted = new Map<IDBValidKey, unknown>();
     const retained = new Map<string, SnapshotRecord>();
 
     for (const value of existing) {
+      persisted.set(value.key, value);
       const record = parseSnapshotRecord(value);
 
       if (
@@ -914,14 +916,23 @@ async function writeRecords(
       );
     }
 
-    store.clear();
+    for (const key of deletedKeys) retained.delete(key);
     const selected = selectThreadOpenSnapshots([...retained.values()]);
 
-    for (const record of selected) store.put(record);
+    for (const record of selected) {
+      const previous = persisted.get(record.key);
+
+      if (
+        previous === undefined ||
+        replaceEqualDeep(previous, record) !== previous
+      )
+        store.put(record);
+      persisted.delete(record.key);
+    }
+
+    for (const key of persisted.keys()) store.delete(key);
 
     snapshotsPromise = null;
-
-    for (const key of deletedKeys) store.delete(key);
 
     await new Promise<void>((resolve) => {
       transaction.oncomplete = () => {

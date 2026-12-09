@@ -36,6 +36,8 @@ const stops: (() => void)[] = [];
 
 const disk = new Map<string, any>();
 
+const writes: string[] = [];
+
 // INVARIANT: Use the real snapshot transaction and serialization path with a deterministic IDB transport.
 const request = (result: unknown) => {
   const value: any = { result };
@@ -50,9 +52,16 @@ const database = {
       objectStore: () => ({
         get: (key: string) => request(disk.get(key)),
         getAll: () => request([...disk.values()]),
-        clear: () => disk.clear(),
-        delete: (key: string) => disk.delete(key),
+        clear: () => {
+          writes.push("clear");
+          disk.clear();
+        },
+        delete: (key: string) => {
+          writes.push(`delete:${key}`);
+          disk.delete(key);
+        },
         put: (value: any) => {
+          writes.push(`put:${value.key}`);
           disk.set(value.key, { ...value });
           setTimeout(() => tx.oncomplete?.(), 0);
         },
@@ -67,18 +76,19 @@ const database = {
 const src =
   "/api/v1/projects/p/attachments/content?path=old.png&thumbnailWidth=640&thumbnailMode=fast";
 
-function authorize(memberId = "m", projects = ["p"]) {
+function authorize(memberId = "m", projects = ["p"], threadIds = ["t"]) {
   setThreadOpenReadAuthority({
     enrollment: "A",
     memberId,
     runtimeId: "r",
     projectIds: new Set(projects),
-    threadIds: new Set(["t"]),
+    threadIds: new Set(threadIds),
   });
 }
 
 beforeEach(() => {
   disk.clear();
+  writes.length = 0;
   authorize();
   retainEnrolledChatThumbnails("A", new Set(["t"]));
   history.replaceState(null, "", "/projects/p/threads/t");
@@ -219,6 +229,63 @@ it("saves exact visible historical bytes outside the latest8, reuses them offlin
     record.thumbnails[0].capturedAt,
   );
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("updates one of 54 saved chats without rewriting its neighbors and deletes revoked records", async () => {
+  const { selectThreadOpenSnapshots } =
+    await import("@/hooks/cache-owners/thread-open-snapshots");
+
+  const ids = ["t", ...Array.from({ length: 53 }, (_, i) => `saved-${i}`)];
+  authorize("m", ["p"], ids);
+  const scope = JSON.stringify(["A", "m", "r"]);
+  const origin = location.origin;
+  const savedAt = Date.now();
+  const key = (id: string) => `${origin}\u0000${scope}\u0000${id}`;
+
+  const saved = selectThreadOpenSnapshots(
+    [...ids, "revoked"].map((id, priority) => ({
+      key: key(id),
+      schema: 3 as const,
+      scope,
+      origin,
+      savedAt,
+      priority,
+      runtimeId: "r",
+      threadId: id,
+      bootstrap: makeThreadResponse({ id, projectId: "p" }),
+      timeline: makeThreadTimelineResponse({
+        runtimeId: "r",
+        rows: [
+          conversationRow({
+            id: `row-${id}`,
+            threadId: id,
+            seq: 1,
+            text: "Saved text",
+          }),
+        ],
+      }),
+      thumbnails: undefined,
+      encounteredRows: [],
+    })),
+  );
+
+  for (const item of saved) disk.set(item.key, item);
+  expect(disk.size).toBe(55);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response()),
+  );
+  fixture();
+  await vi.waitFor(
+    () => expect(disk.get(key("t"))?.thumbnails?.[0]?.blob.size).toBe(3),
+    { timeout: 5000 },
+  );
+  expect(disk.size).toBe(54);
+  expect(disk.has(key("revoked"))).toBe(false);
+  expect(writes.filter((op) => op.startsWith("put:"))).toHaveLength(1);
+  expect(writes.sort()).toEqual(
+    [`delete:${key("revoked")}`, `put:${key("t")}`].sort(),
+  );
 });
 
 it.each(["ordinary", "offscreen", "foreign", "wrong-variant"])(
