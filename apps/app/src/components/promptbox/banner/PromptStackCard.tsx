@@ -22,8 +22,6 @@ export const PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS = "w-6 px-0";
 
 const BASE_CHROME = CONTEXT_CARD_CLASS;
 
-export const PROMPT_STACK_TRACK_CLASS = "grid-cols-[minmax(0,1fr)]";
-
 export interface PromptStackCardProps {
   children: ReactNode;
   ariaLabel?: string;
