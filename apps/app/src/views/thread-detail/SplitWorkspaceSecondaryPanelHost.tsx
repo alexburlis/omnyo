@@ -344,7 +344,7 @@ export function SplitWorkspaceSecondaryPanelHost({
                     data-testid="split-workspace-empty-panel-state"
                     className="flex h-full min-h-0 flex-col overflow-hidden bg-background p-4 pt-12"
                   >
-                    <EmptyStatePanel className="flex-1 rounded-lg">
+                    <EmptyStatePanel className="flex-1">
                       This pane has no right panel.
                     </EmptyStatePanel>
                   </div>

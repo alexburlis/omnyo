@@ -6,7 +6,7 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
 export const NESTED_TIMELINE_GROUP_LINE_CLASS_NAME =
-  "relative my-1 pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']";
+  "relative my-1 pl-3 pr-0 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']";
 
 export type TimelineRailPosition = "first" | "middle" | "last";
 
@@ -18,7 +18,7 @@ const RAIL_LINE_CLASS_NAME =
   "relative before:pointer-events-none before:absolute before:w-px before:bg-timeline-rail before:content-['']";
 
 const RAIL_X_CLASS_NAME: Record<TimelineRailInset, string> = {
-  inset: "before:left-[17.5px]",
+  inset: "before:left-[9.5px]",
   flush: "before:left-[9.5px]",
 };
 
@@ -26,7 +26,7 @@ export const TIMELINE_LEDGER_BODY_INSET_CLASS_NAME: Record<
   TimelineRailInset,
   string
 > = {
-  inset: "pl-10 pr-2",
+  inset: "pl-8 pr-0",
   flush: "pl-8 pr-0",
 };
 

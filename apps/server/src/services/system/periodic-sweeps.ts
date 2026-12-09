@@ -70,6 +70,7 @@ import {
   type QueueWaitPluginDirectory,
 } from "../threads/queued-message-dispatch.js";
 import { releaseOrphanedQueuedMessageDispatchClaims } from "../threads/queued-messages.js";
+import { recoverServerStartupThreads } from "../threads/auto-recovery.js";
 import { runEventLoopWork, runEventLoopWorkSync } from "./event-loop-work.js";
 import { purgeCompactedThreadHistories } from "../threads/history-compaction.js";
 import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
@@ -868,6 +869,9 @@ export async function runStartupRecoverySweep(
   );
   void runStartupRecoveryStep(deps, "machine-provider-lifecycle", () =>
     sweepMachineLifecycles(deps),
+  );
+  await runStartupRecoveryStep(deps, "thread-auto-recovery", () =>
+    recoverServerStartupThreads(deps),
   );
 }
 

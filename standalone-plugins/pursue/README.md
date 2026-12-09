@@ -132,6 +132,15 @@ omnyo plugin config pursue set judgeModel <model-id>     # blank = project defau
 - **Judge history is retained.** Judges remain hidden after their result is
   consumed. A coordinator restart resumes the same bound judge instead of
   creating another one or deleting its history.
+- **Consumed judges release their workspace.** Goals records the observed
+  verdict's environment and turn before applying or discarding it. Once that
+  verdict is no longer pending, Omnyo releases the judge's workspace while
+  retaining its transcript. Pending verdicts keep their workspace. A durable
+  record retries interrupted cleanup after restart or when a busy judge goes
+  idle; a changed environment or newer turn stays held. Judges without proven
+  turn information, including unobserved cancelled judges, remain untouched.
+  If Omnyo identifies a verdict as coming from an unverified turn, the goal
+  stops as inconclusive without applying that verdict.
 - **A met goal deletes itself.** Nothing is sent when the judge says MET — a
   closing message would start the very turn the goal exists to stop — and the
   goal leaves plugin state, so the header pill, `omnyo pursue status` and

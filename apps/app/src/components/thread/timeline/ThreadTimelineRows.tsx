@@ -30,6 +30,10 @@ import {
   isFoldedTurnRow,
   isUpdatePauseRow,
 } from "./timeline-turn-activity";
+import {
+  groupUnattendedTurns,
+  splitTurnGroupRows,
+} from "./timeline-turn-groups";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -175,11 +179,6 @@ import {
   timelineRowRenderSignature,
   timelineRowsSignature,
 } from "@omnyo/client-core";
-import {
-  TOP_LEVEL_TIMELINE_ROW_INTRINSIC_SIZE_CLASS_NAME,
-  timelineRowContainmentStyle,
-  useArmTopLevelTimelineRowContainment,
-} from "./timeline-row-containment.js";
 import {
   isTimelineLedgerRow,
   timelineRailClassName,
@@ -425,6 +424,8 @@ const StreamingAssistantMessageIdContext = createContext<string | null>(null);
 const ActiveAssistantTurnIdContext = createContext<string | null>(null);
 
 const EMPTY_ROW_ID_SET: ReadonlySet<string> = new Set<string>();
+
+const EMPTY_VIEW_ROWS: readonly ThreadTimelineViewRow[] = [];
 
 const ReceiptedAnswerIdsContext =
   createContext<ReadonlySet<string>>(EMPTY_ROW_ID_SET);
@@ -1198,7 +1199,7 @@ function TimelineSystemDetailBlock({
       size="base"
       streaming={streaming}
       contentKey={detail}
-      className="overflow-hidden rounded-lg border border-border bg-card"
+      className="overflow-hidden rounded-2xl border border-border bg-card"
     >
       <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-5 text-muted-foreground">
         {detail}
@@ -1309,6 +1310,15 @@ function TimelineExpandableBodyContent({
     }
 
     case "turn": {
+      if (row.turnGroup !== undefined) {
+        return (
+          <TurnGroupBody
+            row={row}
+            compactActivityIntents={compactActivityIntents}
+          />
+        );
+      }
+
       const body = (
         <TurnRowBody
           scopeActive={scopeActive && row.status === "pending"}
@@ -1359,6 +1369,29 @@ function TimelineExpandableBodyContent({
         ) : null;
       }
 
+      if (row.systemKind === "error") {
+        if (!row.detail && !row.errorCode) return null;
+
+        return (
+          <div className="space-y-1.5">
+            {row.errorCode ? (
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>Error code</span>
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+                  {row.errorCode}
+                </code>
+              </div>
+            ) : null}
+            {row.detail ? (
+              <TimelineSystemDetailBlock
+                detail={row.detail}
+                streaming={row.status === "pending"}
+              />
+            ) : null}
+          </div>
+        );
+      }
+
       return row.detail ? (
         <TimelineSystemDetailBlock
           detail={row.detail}
@@ -1401,6 +1434,54 @@ function WorkRowBodyWithPluginRenderer({
   }
 
   return original();
+}
+
+function TurnGroupBody({
+  compactActivityIntents,
+  row,
+}: {
+  compactActivityIntents: boolean;
+  row: TimelineViewTurnRow;
+}) {
+  const rows = row.children ?? EMPTY_VIEW_ROWS;
+  const sections = useMemo(() => splitTurnGroupRows(rows), [rows]);
+  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(rows);
+  const [showQuick, setShowQuick] = useState(false);
+
+  const searchTargetsQuickRow = [...sections.quickRowIds].some((id) =>
+    searchExpandedRowIds.has(id),
+  );
+
+  const hasNotableRows = sections.notableRows.length > 0;
+  const showsAllRows = showQuick || searchTargetsQuickRow || !hasNotableRows;
+
+  return (
+    <div className="flex flex-col pt-0.5" data-turn-group-details="">
+      <TimelineRowsList
+        rows={showsAllRows ? rows : sections.notableRows}
+        scopeActive={false}
+        showAssistantMessageActions={false}
+        compactActivityIntents={compactActivityIntents}
+        spacing="nested"
+        unreadDividerAutoScroll={false}
+        unreadDividerPlacement={null}
+      />
+      {hasNotableRows && sections.quickTurnCount > 0 ? (
+        <button
+          type="button"
+          className="flex min-h-7 items-center self-start text-xs text-subtle-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-11"
+          aria-expanded={showsAllRows}
+          onClick={() => setShowQuick((shown) => !shown)}
+        >
+          {showsAllRows
+            ? "Hide quick steps"
+            : sections.quickTurnCount === 1
+              ? "Show 1 quick step"
+              : `Show ${sections.quickTurnCount} quick steps`}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 function TurnRowBody({
@@ -2150,6 +2231,13 @@ function TimelineRowView({
             }
           />
           <TitleView title={titleState.title} onTitleAction={onTitleAction} />
+          {row.kind === "system" &&
+          row.systemKind === "error" &&
+          row.errorCode ? (
+            <code className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+              {row.errorCode}
+            </code>
+          ) : null}
         </span>
       </TimelineStaticRowHeader>
     );
@@ -2591,20 +2679,16 @@ function TimelineRowItemWrapper({
   row: ThreadTimelineViewRow;
   spacing: TimelineRowsListSpacing;
 }) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const isTopLevel = spacing === "top-level";
   const stepSpacingSteps = stepRailSpacingSteps(rail.step);
-  useArmTopLevelTimelineRowContainment(wrapperRef, isTopLevel);
 
   return (
     <div
-      ref={wrapperRef}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind === "conversation" ? row.role : row.kind}
       data-timeline-rail={rail.position ?? undefined}
       data-timeline-step={rail.step?.role}
       className={cn(
-        isTopLevel && TOP_LEVEL_TIMELINE_ROW_INTRINSIC_SIZE_CLASS_NAME,
         spacing === "nested" &&
           !isFirst &&
           !rail.joinsPrevious &&
@@ -2615,7 +2699,6 @@ function TimelineRowItemWrapper({
         entering?.kind === "live" && LIVE_ROW_ENTRANCE_CLASS_NAME,
       )}
       style={{
-        ...(isTopLevel ? timelineRowContainmentStyle(row) : undefined),
         ...(stepSpacingSteps !== undefined
           ? stepSpacingSteps === 0
             ? undefined
@@ -2680,7 +2763,25 @@ function TimelineRowsList({
   unreadDividerPlacement,
 }: TimelineRowsListProps) {
   const { threadId } = useTimelineRendererStaticContext();
-  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(rows);
+  const isTopLevelList = spacing === "top-level";
+
+  const unreadCutoffAt =
+    unreadDividerPlacement?.kind === "after-cutoff"
+      ? unreadDividerPlacement.cutoffAt
+      : null;
+
+  const displayRows = useMemo(
+    () =>
+      isTopLevelList
+        ? groupUnattendedTurns(
+            foldWarningsIntoFinishedTurns(rows),
+            unreadCutoffAt,
+          )
+        : rows,
+    [isTopLevelList, rows, unreadCutoffAt],
+  );
+
+  const searchExpandedRowIds = useTimelineSearchExpansionRowIds(displayRows);
   const stableSearchExpandedRowIds = useStableReadonlySet(searchExpandedRowIds);
 
   const isInitialRevealPending = useScrollToSearchedMessage(rows, threadId, {
@@ -2693,13 +2794,6 @@ function TimelineRowsList({
   const activeLatestBundleId = useMemo(
     () => findActiveLatestBundleId(rows),
     [rows],
-  );
-
-  const isTopLevelList = spacing === "top-level";
-
-  const displayRows = useMemo(
-    () => (isTopLevelList ? foldWarningsIntoFinishedTurns(rows) : rows),
-    [isTopLevelList, rows],
   );
 
   const receiptedAnswerIds = useMemo(
@@ -2804,23 +2898,12 @@ function TimelineRowsList({
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 
-  const firstObservedIndex = observedHeights
-    ? items.findIndex(
-        (item) => item.kind === "row" && observedHeights.has(item.row.id),
-      )
-    : -1;
-
   const listItems = items.map((item, index) => {
     const height =
       observedHeights &&
       item.kind === "row" &&
       !stableSearchExpandedRowIds.has(item.row.id)
-        ? historyRowSpacerHeight(
-            item.row,
-            index,
-            firstObservedIndex,
-            observedHeights,
-          )
+        ? historyRowSpacerHeight(item.row.id, index, observedHeights)
         : null;
 
     return item.kind === "unread-divider" ? (
@@ -2846,7 +2929,7 @@ function TimelineRowsList({
       >
         {height !== null ? (
           <div aria-hidden="true" data-history-spacer="" style={{ height }} />
-        ) : isTopLevelList && index >= items.length - 3 ? (
+        ) : isTopLevelList && index >= items.length - 6 ? (
           <TimelineImagePriorityContext.Provider value="eager">
             <MemoizedTimelineRowView
               activeLatestBundleId={activeLatestBundleId}

@@ -17,6 +17,7 @@ import {
   threadsQueryKey,
 } from "../queries/query-keys";
 import { patchCachedQueryData } from "./cache-effect-utils";
+import { createRandomUuid } from "@/lib/random-uuid";
 import {
   invalidateProjectDeleteQueries,
   invalidateProjectListQueries,
@@ -230,7 +231,7 @@ interface RollbackProjectSourceRemoveTransactionArgs {
 }
 
 export function createOptimisticProjectId(): string {
-  return `${OPTIMISTIC_PROJECT_ID_PREFIX}${crypto.randomUUID()}`;
+  return `${OPTIMISTIC_PROJECT_ID_PREFIX}${createRandomUuid()}`;
 }
 
 export function isOptimisticProjectId(projectId: string): boolean {
@@ -646,7 +647,7 @@ export function beginProjectCreateTransaction({
   const now = Date.now();
 
   const optimisticSource: LocalPathProjectSource = {
-    id: `${OPTIMISTIC_SOURCE_ID_PREFIX}${crypto.randomUUID()}`,
+    id: `${OPTIMISTIC_SOURCE_ID_PREFIX}${createRandomUuid()}`,
     projectId: optimisticProjectId,
     type: "local_path",
     hostId: request.source.hostId,
@@ -1302,7 +1303,7 @@ export function beginProjectSourceAddLocalTransaction({
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const now = Date.now();
-  const optimisticSourceId = `${OPTIMISTIC_SOURCE_ID_PREFIX}${crypto.randomUUID()}`;
+  const optimisticSourceId = `${OPTIMISTIC_SOURCE_ID_PREFIX}${createRandomUuid()}`;
 
   const optimisticSource: LocalPathProjectSource = {
     id: optimisticSourceId,

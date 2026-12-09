@@ -4,6 +4,7 @@ import { SidebarFooterCustomizeHeader } from "./SidebarFooterCustomizeHeader";
 import { useSidebarFooterPreferences } from "./sidebarFooterPreferences";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
+import { whenForegroundThreadIdle } from "@/lib/foreground-thread-priority";
 import type { SidebarFooterCustomizeProps } from "./SidebarFooterCustomize";
 
 function FooterCustomizePlaceholder({
@@ -68,13 +69,15 @@ function scheduleFooterCustomizePreload(): void {
 
   footerCustomizePreloadScheduled = true;
 
-  void whenCriticalLoadsSettled().then(() => {
-    footerCustomizePreloadScheduled = false;
+  void whenCriticalLoadsSettled()
+    .then(() => whenForegroundThreadIdle())
+    .then(() => {
+      footerCustomizePreloadScheduled = false;
 
-    if (!LazySidebarFooterCustomize.isLoaded()) {
-      void LazySidebarFooterCustomize.preload();
-    }
-  });
+      if (!LazySidebarFooterCustomize.isLoaded()) {
+        void LazySidebarFooterCustomize.preload();
+      }
+    });
 }
 
 scheduleFooterCustomizePreload();

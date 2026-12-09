@@ -79,7 +79,7 @@ export function Conversation() {
               <ProviderRequirementBanner
                 title="Provider update required"
                 description="Update this provider before starting another turn. The existing conversation remains available."
-                action={<Button size="sm">Update provider</Button>}
+                action={<Button size="xs">Update provider</Button>}
               />
               {Array.from({ length: 5 }, (_, index) => (
                 <div

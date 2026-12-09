@@ -1,5 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { experimental_Icon as Icon, Markdown, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_Icon as Icon,
+  Markdown,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { promptLibraryRpcContract } from "./prompt-contract";
 import {
   initialPromptAction,
@@ -105,18 +111,20 @@ export function PromptHistoryBrowser({
   const actionBusy = actionState.kind !== "idle";
   const actionError = actionState.kind === "idle" ? actionState.error : "";
 
-  async function toggleStar() {
-    if (!row || actionState.kind !== "idle" || actionInFlight.current) return;
+  type PromptRow = (typeof rows)[number];
+
+  async function toggleStar(target: PromptRow | undefined = row) {
+    if (!target || actionState.kind !== "idle" || actionInFlight.current) return;
     actionInFlight.current = true;
-    dispatchAction({ type: "start_star", rowKey: `${row.kind}:${row.id}` });
+    dispatchAction({ type: "start_star", rowKey: `${target.kind}:${target.id}` });
 
     try {
-      const id = row.kind === "starred" ? row.id : row.starredId;
+      const id = target.kind === "starred" ? target.id : target.starredId;
 
       if (id) await rpc.call("unstar", { id });
       else
         await rpc.call("star", {
-          prompt: { text: row.prompt.text, mentions: row.prompt.mentions },
+          prompt: { text: target.prompt.text, mentions: target.prompt.mentions },
         });
 
       if (!mounted.current) return;
@@ -134,17 +142,17 @@ export function PromptHistoryBrowser({
     }
   }
 
-  async function usePrompt() {
-    if (!row || actionState.kind !== "idle" || actionInFlight.current) return;
+  async function usePrompt(target: PromptRow | undefined = row) {
+    if (!target || actionState.kind !== "idle" || actionInFlight.current) return;
     actionInFlight.current = true;
-    dispatchAction({ type: "start_use", rowKey: `${row.kind}:${row.id}` });
+    dispatchAction({ type: "start_use", rowKey: `${target.kind}:${target.id}` });
 
     try {
-      if (row.kind === "starred") await rpc.call("markUsed", { id: row.id });
+      if (target.kind === "starred") await rpc.call("markUsed", { id: target.id });
 
       if (!mounted.current) return;
       dispatchAction({ type: "settled" });
-      addDraft(row.prompt.text);
+      addDraft(target.prompt.text);
     } catch (reason) {
       if (mounted.current) {
         dispatchAction({
@@ -194,39 +202,81 @@ export function PromptHistoryBrowser({
       )}
       <div className="sd-prompt-columns">
         <div className="sd-items" aria-label="Prompts">
-          {rows.map((item) => (
-            <button
-              className="sd-item"
-              type="button"
-              key={`${item.kind}:${item.id}`}
-              aria-current={item === row ? "true" : undefined}
-              onClick={() => {
-                setSelected(`${item.kind}:${item.id}`);
-                dispatchAction({ type: "clear_error" });
-              }}
-            >
-              <Icon
-                name={
-                  item.kind === "starred"
-                    ? "Star"
-                    : item.kind === "saved"
-                      ? "MessageSquare"
-                      : "Clock"
-                }
-                aria-hidden="true"
-              />
-              <span>
-                <strong>{item.kind === "saved" ? item.title : item.snippet.text}</strong>
-                <small>
-                  {item.kind === "starred"
-                    ? "Starred"
-                    : item.kind === "saved"
-                      ? "Saved prompt"
-                      : (item.projectName ?? "Previous prompt")}
-                </small>
-              </span>
-            </button>
-          ))}
+          {rows.map((item) => {
+            const itemStarred = item.kind === "starred" || item.starredId != null;
+
+            return (
+              <ResourceContextMenu
+                key={`${item.kind}:${item.id}`}
+                label={item.kind === "saved" ? item.title : "Prompt actions"}
+                items={[
+                  {
+                    label: "Use in chat",
+                    icon: "MessageSquarePlus",
+                    disabled: actionBusy,
+                    onSelect: () => {
+                      setSelected(`${item.kind}:${item.id}`);
+                      void usePrompt(item);
+                    },
+                  },
+                  {
+                    label: itemStarred ? "Unstar" : "Star",
+                    icon: "Star",
+                    disabled: actionBusy,
+                    onSelect: () => {
+                      setSelected(`${item.kind}:${item.id}`);
+                      void toggleStar(item);
+                    },
+                  },
+                  {
+                    label: "Preview",
+                    icon: "Check",
+                    onSelect: () => {
+                      setSelected(`${item.kind}:${item.id}`);
+                      dispatchAction({ type: "clear_error" });
+                    },
+                  },
+                  { kind: "separator" },
+                  {
+                    label: "Copy prompt",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: item.prompt.text }),
+                  },
+                ]}
+              >
+                <button
+                  className="sd-item"
+                  type="button"
+                  aria-current={item === row ? "true" : undefined}
+                  onClick={() => {
+                    setSelected(`${item.kind}:${item.id}`);
+                    dispatchAction({ type: "clear_error" });
+                  }}
+                >
+                  <Icon
+                    name={
+                      item.kind === "starred"
+                        ? "Star"
+                        : item.kind === "saved"
+                          ? "MessageSquare"
+                          : "Clock"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <strong>{item.kind === "saved" ? item.title : item.snippet.text}</strong>
+                    <small>
+                      {item.kind === "starred"
+                        ? "Starred"
+                        : item.kind === "saved"
+                          ? "Saved prompt"
+                          : (item.projectName ?? "Previous prompt")}
+                    </small>
+                  </span>
+                </button>
+              </ResourceContextMenu>
+            );
+          })}
           {searchState.kind === "loaded" && rows.length === 0 && (
             <p className="sd-muted">No matching prompts.</p>
           )}

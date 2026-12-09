@@ -1,6 +1,6 @@
 {
   "name": "omnyo-plugin-state-machines",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "author": {
     "name": "Omnyo",
@@ -52,7 +52,7 @@
   },
   "engines": {
     "omnyo": ">=0.46.24",
-    "omnyoPluginSdk": ">=0.6.52"
+    "omnyoPluginSdk": ">=0.6.63"
   },
   "omnyo": {
     "name": "State Machines",

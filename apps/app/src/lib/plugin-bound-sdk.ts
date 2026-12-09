@@ -17,6 +17,17 @@ import {
   rollbackEnvironmentNameUpdateTransaction,
 } from "@/hooks/cache-owners/environment-workspace-cache-owner";
 import {
+  beginContinueThreadTransaction,
+  beginContinueThreadsTransaction,
+  collectCachedFailedThreadIds,
+  invalidateAllThreadContinuations,
+  invalidateThreadContinuation,
+  rollbackContinueThreadTransaction,
+  rollbackContinueThreadsTransaction,
+  settleContinueThreadTransaction,
+  settleContinueThreadsTransaction,
+} from "@/hooks/cache-owners/thread-continuation-cache-owner";
+import {
   predictInboxSnapshot,
   readPredictedInboxSnapshot,
 } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
@@ -25,7 +36,6 @@ import {
   inboxActThreadIds,
   predictInboxAct,
   restoreInboxRows,
-  startInboxTurn,
   withInboxEntry,
   type InboxPredict,
   type InboxRows,
@@ -532,18 +542,55 @@ export async function runThreadRetry<Result>({
   send: () => Promise<Result>;
   threadId: string;
 }): Promise<Result> {
-  const prediction = predictInboxSnapshot(queryClient, (snapshot) =>
-    startInboxTurn(snapshot, threadId, { clearsFailure: true }),
-  );
+  const transaction = beginContinueThreadTransaction(queryClient, threadId);
 
   try {
     const result = await send();
-    prediction.settle();
+
+    if (
+      typeof result === "object" &&
+      result !== null &&
+      "outcome" in result &&
+      (result.outcome === "sent" ||
+        result.outcome === "queued" ||
+        result.outcome === "pending" ||
+        result.outcome === "blocked")
+    ) {
+      settleContinueThreadTransaction(queryClient, transaction, result.outcome);
+    } else if (transaction) {
+      transaction.inboxPrediction.settle();
+    }
 
     return result;
   } catch (error) {
-    prediction.discard();
+    rollbackContinueThreadTransaction(queryClient, transaction);
     throw error;
+  } finally {
+    await invalidateThreadContinuation(queryClient, threadId);
+  }
+}
+
+async function runThreadContinueAll({
+  queryClient,
+  send,
+}: {
+  queryClient: QueryClient;
+  send: () => ReturnType<OmnyoSdkAreas["threads"]["experimental_continueAll"]>;
+}) {
+  const ids = collectCachedFailedThreadIds(queryClient);
+  const transaction = beginContinueThreadsTransaction(queryClient, ids);
+
+  try {
+    const result = await send();
+
+    settleContinueThreadsTransaction(queryClient, transaction, result.results);
+
+    return result;
+  } catch (error) {
+    rollbackContinueThreadsTransaction(queryClient, transaction);
+    throw error;
+  } finally {
+    await invalidateAllThreadContinuations(queryClient, ids);
   }
 }
 
@@ -762,6 +809,19 @@ export function bindSdkToPlugin(
           queryClient,
           send: () => sdk.threads.retry(args),
           threadId: args.threadId,
+        });
+      },
+      experimental_continue(args) {
+        return runThreadRetry({
+          queryClient,
+          send: () => sdk.threads.experimental_continue(args),
+          threadId: args.threadId,
+        });
+      },
+      experimental_continueAll() {
+        return runThreadContinueAll({
+          queryClient,
+          send: () => sdk.threads.experimental_continueAll(),
         });
       },
       markRead(args) {

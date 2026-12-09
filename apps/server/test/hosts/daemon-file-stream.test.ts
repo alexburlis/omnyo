@@ -223,12 +223,12 @@ describe("daemon file streaming", () => {
     expect(response.headers.get("content-length")).toBe(
       String(large.sizeBytes),
     );
-    expect(read).toHaveBeenCalledTimes(16);
+    expect(read).toHaveBeenCalledTimes(8);
 
     const stream = response.body!.getReader();
     expect((await stream.read()).value?.[0]).toBe(1);
     expect((await stream.read()).value?.[0]).toBe(2);
-    expect(read).toHaveBeenCalledTimes(17);
+    expect(read).toHaveBeenCalledTimes(9);
     await stream.cancel();
     expect(read.mock.calls.every((args) => args[3].aborted)).toBe(true);
   });
@@ -321,6 +321,6 @@ describe("daemon file streaming", () => {
     await stream.read();
     abort.abort();
     await expect(stream.read()).rejects.toThrow();
-    expect(read).toHaveBeenCalledTimes(16);
+    expect(read).toHaveBeenCalledTimes(8);
   });
 });

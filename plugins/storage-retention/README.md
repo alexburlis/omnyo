@@ -48,7 +48,17 @@ Use `omnyo storage housekeeping status`, `preview --machine HOST_ID`, or
 completed stages and holds. `--max-items` and `--max-bytes` bound tracked
 temporary/plugin entries and cold-file cleanup. Registered native utilities
 retain their approved policy limits. `--budget-seconds` sets a soft admission
-window up to 900 seconds; a request returns while the host owns its child.
+window of up to 900 seconds. The host continues working after the request returns.
+
+Temp recovery, the registered local policy (when present), and plugin-cache
+cleanup each receive a share of the item, byte, and time budgets. Later stages
+can use capacity earlier stages leave unused. When a receipt leaves a count
+unknown, housekeeping charges the stage's full allowance for that count.
+Indivisible units rotate between runs on each host. Preview and apply maintain
+separate turns. With a local policy registered, temp recovery and cache
+admission each reserve up to 60 seconds so longer native jobs can still start.
+Native utilities keep their own policy limits. Managed scratch reconciles after
+cache admission under its own policy and deadline.
 
 An optional local Mac policy can reuse the existing safe-mac-cleanup helpers.
 It is not configured on a fresh installation. First run

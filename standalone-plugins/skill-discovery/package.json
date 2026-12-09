@@ -1,6 +1,6 @@
 {
   "name": "omnyo-plugin-skill-discovery",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "private": true,
   "author": {
     "name": "Omnyo",
@@ -29,6 +29,7 @@
     "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "@radix-ui/react-checkbox": "^1.3.7",
     "@radix-ui/react-slot": "^1.3.0",
     "tar-stream": "3.1.7",

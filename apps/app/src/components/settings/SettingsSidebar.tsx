@@ -1,4 +1,5 @@
 import { SettingsAccountHeader } from "./SettingsAccountHeader";
+import { VersionOverview } from "./VersionOverview";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { type MouseEvent as ReactMouseEvent } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -22,6 +23,7 @@ import {
 
 interface SettingsSidebarProps {
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
 }
 
@@ -37,6 +39,7 @@ interface SettingsSidebarContentProps extends SettingsSidebarProps {
 
 export function SettingsSidebarContent({
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
   navigation,
   testIdPrefix = "settings",
@@ -68,9 +71,11 @@ export function SettingsSidebarContent({
     <SectionSidebar
       isResizing={isResizing}
       onResizeMouseDown={onResizeMouseDown}
+      onResetSidebarWidth={onResetSidebarWidth}
       testIdPrefix={testIdPrefix}
     >
       {!isCompactViewport && !showsPhone ? <SettingsAccountHeader /> : null}
+      <VersionOverview className="mx-1 mt-1" />
       {showsPhone ? (
         <>
           <div className="mt-1">
@@ -138,6 +143,7 @@ export function SettingsSidebarContent({
 
 export function SettingsSidebar({
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
 }: SettingsSidebarProps) {
   const navigation = useSettingsNavState();
@@ -147,6 +153,7 @@ export function SettingsSidebar({
       isResizing={isResizing}
       navigation={navigation}
       onResizeMouseDown={onResizeMouseDown}
+      onResetSidebarWidth={onResetSidebarWidth}
     />
   );
 }

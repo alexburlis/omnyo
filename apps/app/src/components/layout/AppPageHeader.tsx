@@ -121,7 +121,7 @@ export function AppPageHeader({
         isCompactViewport && !scrollUnder && HEADER_SEAM_CLASS,
         !isCompactViewport && "bg-background",
         isCompactViewport && !scrollUnder && APP_PAGE_HEADER_SURFACE_CLASS,
-        scrollUnder && "z-20",
+        scrollUnder && "z-30",
         scrollUnder &&
           toolbarScrolled &&
           "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
@@ -153,6 +153,9 @@ export function AppPageHeader({
           isCompactViewport && "pointer-events-none",
           usesDesktopChrome && MACOS_CHROME_CONTROL_AXIS_CLASS,
           windowTopLeftReserveClassName,
+          isCompactViewport &&
+            ownsWindowTopLeft &&
+            "[html[data-native-tab-leading=pair]_&]:pl-[88px]",
         )}
       >
         {center ? (

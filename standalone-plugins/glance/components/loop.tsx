@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { experimental_Icon as Icon, useSdk } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_Icon as Icon,
+  useSdk,
+} from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { FIELD_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 
 const loopSchema = z.object({
   prompt: z.string(),
@@ -233,88 +239,117 @@ export function LoopSection({ source }: { source: LoopSource }) {
   const error = editor.kind === "viewing" || editor.kind === "editing" ? editor.error : null;
 
   return (
-    <section
-      aria-label="Loop"
-      className="mt-3 rounded-xl border border-border bg-surface-recessed p-3"
+    <ResourceContextMenu
+      label="Loop actions"
+      disabled={editing}
+      items={[
+        {
+          label: "Edit prompt",
+          icon: "Edit",
+          disabled: busy,
+          onSelect: () => setEditor({ kind: "editing", draft: loop.prompt, error: null }),
+        },
+        {
+          label: "Copy prompt",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: loop.prompt }),
+        },
+        { kind: "separator" },
+        {
+          label: "Stop loop",
+          tone: "destructive",
+          disabled: busy,
+          onSelect: stopLoop,
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
     >
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span
-          aria-hidden="true"
-          className="grid size-7 shrink-0 place-items-center rounded-full bg-timeline-accent/10 text-timeline-accent"
-        >
-          <Icon name="Repeat" className="size-3.5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium leading-5">Loop</p>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {`Wakes this chat with the prompt below ${intervalLabel(loop.intervalMs)}, and less often while nothing changes.`}
-          </p>
-          <p className="text-xs leading-5 text-muted-foreground tabular-nums">{`${next} · ${checks}`}</p>
+      <section
+        aria-label="Loop"
+        className="mt-3 rounded-xl border border-border bg-surface-recessed p-3"
+      >
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span
+            aria-hidden="true"
+            className="grid size-7 shrink-0 place-items-center rounded-full bg-timeline-accent/10 text-timeline-accent"
+          >
+            <Icon name="Repeat" className="size-3.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium leading-5">Loop</p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {`Wakes this chat with the prompt below ${intervalLabel(loop.intervalMs)}, and less often while nothing changes.`}
+            </p>
+            <p className="text-xs leading-5 text-muted-foreground tabular-nums">{`${next} · ${checks}`}</p>
+          </div>
         </div>
-      </div>
-      {editing ? (
-        <textarea
-          aria-label="Loop prompt"
-          value={editor.draft}
-          disabled={busy}
-          rows={4}
-          onChange={(event) => {
-            if (editor.kind === "editing")
-              setEditor({ kind: "editing", draft: event.target.value, error: editor.error });
-          }}
-          className={`mt-2.5 w-full resize-y rounded-md border border-border bg-surface-raised px-2.5 py-1.5 text-xs leading-5 ${FIELD_FOCUS_RING_CLASS}`}
-        />
-      ) : (
-        <p
-          className="mt-2.5 line-clamp-3 break-words border-l-2 border-border pl-2.5 text-xs leading-5 text-foreground"
-          title={loop.prompt}
-        >
-          {loop.prompt}
-        </p>
-      )}
-      <div className="mt-2.5 flex justify-end gap-1.5">
         {editing ? (
-          <>
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={busy}
-              onClick={() => setEditor({ kind: "viewing", error: null })}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="default"
-              size="xs"
-              disabled={busy || trimmed === "" || trimmed === loop.prompt}
-              onClick={() => saveEdit(trimmed, editor.draft)}
-            >
-              Save
-            </Button>
-          </>
+          <textarea
+            aria-label="Loop prompt"
+            value={editor.draft}
+            disabled={busy}
+            rows={4}
+            onChange={(event) => {
+              if (editor.kind === "editing")
+                setEditor({ kind: "editing", draft: event.target.value, error: editor.error });
+            }}
+            className={`mt-2.5 w-full resize-y rounded-md border border-border bg-surface-raised px-2.5 py-1.5 text-xs leading-5 ${FIELD_FOCUS_RING_CLASS}`}
+          />
         ) : (
-          <>
-            <Button variant="ghost" size="xs" disabled={busy} onClick={stopLoop}>
-              Stop loop
-            </Button>
-            <Button
-              variant="soft"
-              size="xs"
-              disabled={busy}
-              onClick={() => setEditor({ kind: "editing", draft: loop.prompt, error: null })}
-            >
-              <Icon name="Edit" className="size-3.5" aria-hidden="true" />
-              Edit
-            </Button>
-          </>
+          <p
+            className="mt-2.5 line-clamp-3 break-words border-l-2 border-border pl-2.5 text-xs leading-5 text-foreground"
+            title={loop.prompt}
+          >
+            {loop.prompt}
+          </p>
         )}
-      </div>
-      {error === null ? null : (
-        <p role="alert" className="mt-1.5 flex items-center gap-1.5 text-xs text-destructive-text">
-          <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
-          {error}
-        </p>
-      )}
-    </section>
+        <div className="mt-2.5 flex justify-end gap-1.5">
+          {editing ? (
+            <>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={busy}
+                onClick={() => setEditor({ kind: "viewing", error: null })}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="default"
+                size="xs"
+                disabled={busy || trimmed === "" || trimmed === loop.prompt}
+                onClick={() => saveEdit(trimmed, editor.draft)}
+              >
+                Save
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" size="xs" disabled={busy} onClick={stopLoop}>
+                Stop loop
+              </Button>
+              <Button
+                variant="soft"
+                size="xs"
+                disabled={busy}
+                onClick={() => setEditor({ kind: "editing", draft: loop.prompt, error: null })}
+              >
+                <Icon name="Edit" className="size-3.5" aria-hidden="true" />
+                Edit
+              </Button>
+            </>
+          )}
+        </div>
+        {error === null ? null : (
+          <p
+            role="alert"
+            className="mt-1.5 flex items-center gap-1.5 text-xs text-destructive-text"
+          >
+            <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
+            {error}
+          </p>
+        )}
+      </section>
+    </ResourceContextMenu>
   );
 }

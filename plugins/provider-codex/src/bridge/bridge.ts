@@ -17,6 +17,7 @@ import {
   experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
   experimental_canonicalEnvKey,
   experimental_createBridgeRuntime,
+  experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
   experimental_createStandardBridgeCommandSchema,
   experimental_filterBridgeChildEnvOverrides as filterBridgeChildEnvOverrides,
   BRIDGE_INBOUND_REQUEST_METHODS,
@@ -29,6 +30,7 @@ import {
   type InitializeResult,
   withoutBridgeRuntimeEnv,
   type DecodedInteractiveRequest,
+  type McpUrlElicitationCoordinator,
   type PreparedProviderCommandDispatch,
   type ProviderRuntimeEvent,
   type ProviderRecoveryHint,
@@ -54,6 +56,11 @@ import {
   type CodexModelCatalog,
 } from "../models.js";
 import { resolveCodexMcpElicitationAppIcon } from "../mcp-elicitation-host.js";
+import {
+  parseCodexMcpElicitation,
+  type CodexNativeMcpElicitationResponse,
+} from "../mcp-elicitation.js";
+import { CODEX_MCP_ELICITATION_KIND } from "../mcp-elicitation-permission.js";
 import { macOsPermissionPresentation } from "../presentation.js";
 import {
   codexTurnSchema,
@@ -516,6 +523,17 @@ interface CodexBridgeSession {
       | undefined;
   } | null;
   stalledTurnIds: Set<string>;
+  urlElicitations: McpUrlElicitationCoordinator<CodexNativeMcpElicitationResponse>;
+  urlElicitationTurnEpoch: number;
+}
+
+function urlElicitationScopeKey(
+  session: CodexBridgeSession,
+  turnId: string | null,
+): string {
+  return turnId !== null
+    ? `turn:${turnId}`
+    : `epoch:${session.urlElicitationTurnEpoch}`;
 }
 
 function createSubAgentUnloader(
@@ -674,6 +692,7 @@ function releaseSession(session: CodexBridgeSession): Promise<void> {
 
   session.closing = true;
   clearReconnectWatchdog(session);
+  session.urlElicitations.clearAll();
 
   if (sessionsByOmnyoThreadId.get(session.appThreadId) === session) {
     sessionsByOmnyoThreadId.delete(session.appThreadId);
@@ -928,6 +947,7 @@ function sendThreadDeltas(
       if (delta.providerTurnId !== undefined) {
         session.openCodexTurnIds.delete(delta.providerTurnId);
         session.codexThreadIdsByTurnId.delete(delta.providerTurnId);
+        session.urlElicitations.clearScope(`turn:${delta.providerTurnId}`);
         settleResponseOpenedTurn(session, delta.providerTurnId);
         const waiters = session.turnSettledWaiters.get(delta.providerTurnId);
 
@@ -938,6 +958,13 @@ function sendThreadDeltas(
             resolve();
           }
         }
+      }
+
+      if (session.openCodexTurnIds.size === 0) {
+        session.urlElicitations.clearScope(
+          `epoch:${session.urlElicitationTurnEpoch}`,
+        );
+        session.urlElicitationTurnEpoch += 1;
       }
     }
 
@@ -1254,6 +1281,65 @@ function handleChildRequest(
     return;
   }
 
+  if (decoded.payload.kind === CODEX_MCP_ELICITATION_KIND) {
+    const elicitation = parseCodexMcpElicitation(decoded.payload.data);
+
+    if (elicitation.kind === "url") {
+      const request = decoded;
+      const scopeKey = urlElicitationScopeKey(session, request.turnId);
+
+      void session.urlElicitations
+        .dispatch({
+          scopeKey,
+          serverName: elicitation.serverName,
+          url: elicitation.url,
+          buildDecline: () => ({
+            action: "decline",
+            content: null,
+            _meta: null,
+          }),
+          classifyResponse: (response) => response.action,
+          requestPrompt: async () => {
+            const enrichedRequest =
+              await resolveCodexMcpElicitationAppIcon(request);
+
+            if (currentSession(appThreadId, serial) !== session) {
+              throw new Error("codex session is no longer current");
+            }
+
+            const [runtimeResult] = await Promise.allSettled([
+              sendRuntimeRequest(
+                BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+                {
+                  providerThreadId:
+                    session.codexThreadId ?? enrichedRequest.providerThreadId,
+                  threadId: session.appThreadId,
+                  turnId: enrichedRequest.turnId,
+                  payload: enrichedRequest.payload,
+                },
+              ),
+            ]);
+
+            return buildCodexInteractiveResult(
+              enrichedRequest.payload,
+              runtimeResult,
+            ) as CodexNativeMcpElicitationResponse;
+          },
+        })
+        .then((result) => {
+          responder.result(result);
+        })
+        .catch((error: unknown) => {
+          responder.error(
+            BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+
+      return;
+    }
+  }
+
   void resolveCodexMcpElicitationAppIcon(decoded)
     .then(async (request) => {
       if (currentSession(appThreadId, serial) !== session) {
@@ -1314,6 +1400,7 @@ function handleChildExit(
   }
 
   clearReconnectWatchdog(session);
+  session.urlElicitations.clearAll();
   session.connection = null;
 
   const openTurnIds = [...session.openCodexTurnIds];
@@ -1894,6 +1981,8 @@ async function constructThreadSession(
     subAgentUnloader: createSubAgentUnloader(() => session),
     reconnectWatchdog: null,
     stalledTurnIds: new Set(),
+    urlElicitations: createMcpUrlElicitationCoordinator(),
+    urlElicitationTurnEpoch: 0,
   };
 
   sessionsByOmnyoThreadId.set(args.threadId, session);
@@ -2271,6 +2360,8 @@ function registerResumableSession(session: CodexBridgeSession): void {
     subAgentUnloader: createSubAgentUnloader(() => replacement),
     reconnectWatchdog: null,
     stalledTurnIds: new Set(),
+    urlElicitations: createMcpUrlElicitationCoordinator(),
+    urlElicitationTurnEpoch: 0,
   };
 
   sessionsByOmnyoThreadId.set(session.appThreadId, replacement);

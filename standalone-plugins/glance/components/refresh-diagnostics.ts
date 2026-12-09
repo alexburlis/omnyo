@@ -1,4 +1,5 @@
 import { refreshDiagnosticSchema, type RefreshDiagnostic } from "../contract";
+import { createRandomUuid } from "../lib/random-uuid";
 
 const errorMetadataSchema = refreshDiagnosticSchema
   .pick({
@@ -37,7 +38,7 @@ export function captureRefreshFailure(error: unknown, startedAt: number) {
   const visibility = refreshDiagnosticSchema.shape.visibility.safeParse(document.visibilityState);
 
   const diagnostic: RefreshDiagnostic = {
-    id: crypto.randomUUID(),
+    id: createRandomUuid(),
     occurredAt: Date.now(),
     elapsedMs: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - startedAt))),
     ...metadata,

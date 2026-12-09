@@ -57,17 +57,23 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
       ),
     ),
   );
-  post(routes.restart, async (context, payload) =>
-    context.json(
+  post(routes.restart, async (context, payload) => {
+    const actingThreadId =
+      getVerifiedCallerThreadId(context)?.trim() ||
+      payload.threadId?.trim() ||
+      null;
+
+    return context.json(
       await restartPreview(
         deps,
         context.req.param("previewId"),
         payload.requestId,
-        getVerifiedCallerThreadId(context)?.trim() || null,
+        actingThreadId,
         getRequestPrincipal(context).userId,
+        { force: payload.force === true },
       ),
-    ),
-  );
+    );
+  });
   del(routes.remove, async (context) =>
     context.json(
       await removePreview(

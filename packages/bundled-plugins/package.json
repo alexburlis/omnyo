@@ -45,7 +45,6 @@
     "omnyo-plugin-tasks": "workspace:*",
     "omnyo-plugin-team-chat": "workspace:*",
     "omnyo-plugin-theme-preview": "workspace:*",
-    "omnyo-plugin-thread-list": "workspace:*",
     "omnyo-plugin-workflows": "workspace:*",
     "omnyo-plugin-omnyo--storage-retention": "workspace:*",
     "omnyo-plugin-omnyo--composer-predictions": "workspace:*",

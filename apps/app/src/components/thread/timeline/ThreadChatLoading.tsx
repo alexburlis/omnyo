@@ -31,7 +31,7 @@ export function ThreadChatLoadingBody({
         variant === "timeline"
           ? "px-2 pb-3 pt-3"
           : variant === "full"
-            ? cn("mx-auto w-full px-4 pb-3 pt-4", chatWidthClassName)
+            ? cn("mx-auto w-full px-4 max-md:px-3 pb-3 pt-4", chatWidthClassName)
             : "px-2 pb-3 pt-4",
       )}
     >

@@ -15,8 +15,16 @@ import {
   COARSE_POINTER_ICON_SIZE_CLASS,
   COARSE_POINTER_TEXT_SM_CLASS,
 } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
@@ -340,7 +348,7 @@ function FileResultRow({
   const secondaryDirectory = directory || null;
   const iconName = resolveRightPanelFileIconName(suggestion.path);
 
-  return (
+  const row = (
     <button
       type="button"
       id={id}
@@ -375,6 +383,41 @@ function FileResultRow({
         ) : null}
       </div>
     </button>
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${suggestion.name} options`)}
+      >
+        <ContextMenuItem onSelect={handleSelect}>
+          <Icon name="File" aria-hidden="true" />
+          Open file
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(suggestion.path, {
+              successMessage: "Copied path",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy path
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(suggestion.name, {
+              successMessage: "Copied filename",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy filename
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -423,30 +466,53 @@ function RecentResultRow({
   });
 
   return (
-    <LauncherTile
-      id={id}
-      isActive={isActive}
-      onActivate={onActivate}
-      onSelect={handleSelect}
-      title={item.path}
-    >
-      <span className={LAUNCHER_ROW_ICON_CLASS}>
-        <Icon
-          name={iconName}
-          className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
-          aria-hidden
-        />
-      </span>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="truncate text-foreground">{name}</span>
-        {directory ? (
-          <TruncateStart className="text-muted-foreground [flex-shrink:9999]">
-            {directory}
-          </TruncateStart>
-        ) : null}
-      </span>
-      <LauncherRowTrailing idle={relativeTime} isActive={isActive} />
-    </LauncherTile>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <LauncherTile
+          id={id}
+          isActive={isActive}
+          onActivate={onActivate}
+          onSelect={handleSelect}
+          title={item.path}
+        >
+          <span className={LAUNCHER_ROW_ICON_CLASS}>
+            <Icon
+              name={iconName}
+              className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
+              aria-hidden
+            />
+          </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="truncate text-foreground">{name}</span>
+            {directory ? (
+              <TruncateStart className="text-muted-foreground [flex-shrink:9999]">
+                {directory}
+              </TruncateStart>
+            ) : null}
+          </span>
+          <LauncherRowTrailing idle={relativeTime} isActive={isActive} />
+        </LauncherTile>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${name} options`)}
+      >
+        <ContextMenuItem onSelect={handleSelect}>
+          <Icon name="File" aria-hidden="true" />
+          Open file
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(item.path, {
+              successMessage: "Copied path",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy path
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -739,7 +805,7 @@ export function NewTabFileSearch({
           aria-activedescendant={hasListbox ? activeEntryId : undefined}
           placeholder={isUnavailable ? "No searchable source" : searchLabel}
           className={cn(
-            "h-8 pl-8 pr-8 focus-visible:ring-0 max-md:pointer-coarse:h-10",
+            "h-8 pl-8 pr-8 pointer-coarse:pl-8 pointer-coarse:pr-8 focus-visible:ring-0 max-md:pointer-coarse:h-10",
             COARSE_POINTER_TEXT_SM_CLASS,
           )}
         />

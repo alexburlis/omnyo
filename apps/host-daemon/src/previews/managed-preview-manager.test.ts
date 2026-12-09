@@ -2,7 +2,10 @@ import { createServer } from "node:http";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ManagedPreviewLaunch } from "@omnyo/host-daemon-contract";
+import type {
+  ManagedPreviewLaunch,
+  ManagedPreviewStatus,
+} from "@omnyo/host-daemon-contract";
 import { ManagedPreviewManager } from "./managed-preview-manager.js";
 import * as listeners from "./listeners.js";
 
@@ -72,7 +75,9 @@ server.listen(${port}, '127.0.0.1');
   };
 }
 
-function manager() {
+function manager(
+  onStatusChanged?: (previewId: string, status: ManagedPreviewStatus) => void,
+) {
   const active: string[] = [];
   const retained = new Set<string>();
 
@@ -88,6 +93,7 @@ function manager() {
     markInactive: (_environmentId, id) => {
       retained.delete(id);
     },
+    ...(onStatusChanged ? { onStatusChanged } : {}),
   });
 
   managers.push(instance);
@@ -366,5 +372,159 @@ server.listen(${preview.port}, '127.0.0.1');
     expect(result.state).toBe("error");
     expect(result.detail).toContain("17");
     expect(instance.activityCount()).toBe(0);
+  });
+
+  it("stops and restarts an online owned preview when force is true while remaining idempotent by default", async () => {
+    const preview = fixture(await freePort());
+    const { instance } = manager();
+
+    const first = await instance.ensure(preview, []);
+    expect(first.state).toBe("online");
+
+    const idempotent = await instance.ensure(preview, []);
+    expect(idempotent.state).toBe("online");
+    expect(idempotent.runId).toBe(first.runId);
+
+    const restarted = await instance.ensure(preview, [], { force: true });
+    expect(restarted.state).toBe("online");
+    expect(restarted.runId).not.toBeNull();
+    expect(restarted.runId).not.toBe(first.runId);
+  });
+
+  it("does not stop a foreign listener when force restart is requested", async () => {
+    const port = await freePort();
+
+    const foreign = createServer((_request, response) =>
+      response.end("foreign-listener"),
+    );
+
+    servers.push(foreign);
+    await new Promise<void>((resolveListening) =>
+      foreign.listen(port, "127.0.0.1", resolveListening),
+    );
+
+    const preview = fixture(port);
+    const { instance } = manager();
+
+    const result = await instance.ensure(preview, [], { force: true });
+    expect(result.state).toBe("conflict");
+    expect(await (await fetch(`http://127.0.0.1:${port}/check`)).text()).toBe(
+      "foreign-listener",
+    );
+  });
+
+  it("emits onStatusChanged only for unexpected child exits, not force restarts or shutdown", async () => {
+    const events: Array<{ previewId: string; status: ManagedPreviewStatus }> =
+      [];
+
+    const preview = fixture(await freePort());
+
+    const { instance } = manager((previewId, nextStatus) => {
+      events.push({ previewId, status: nextStatus });
+    });
+
+    const first = await instance.ensure(preview, []);
+    expect(first.state).toBe("online");
+
+    const restarted = await instance.ensure(preview, [], { force: true });
+    expect(restarted.state).toBe("online");
+    expect(restarted.runId).not.toBe(first.runId);
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+    expect(events).toEqual([]);
+
+    await fetch(`http://127.0.0.1:${preview.port}/__stop`).catch(
+      () => undefined,
+    );
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0]).toMatchObject({
+      previewId: preview.id,
+      status: { state: "stopped" },
+    });
+
+    const shutdownEvents: Array<{
+      previewId: string;
+      status: ManagedPreviewStatus;
+    }> = [];
+
+    const preview2 = fixture(await freePort());
+
+    const second = manager((previewId, nextStatus) => {
+      shutdownEvents.push({ previewId, status: nextStatus });
+    });
+
+    expect((await second.instance.ensure(preview2, [])).state).toBe("online");
+    await second.instance.shutdown();
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+    expect(shutdownEvents).toEqual([]);
+  });
+
+  it("reports starting rather than error during a forced restart even after 30s uptime and non-zero SIGTERM exit", async () => {
+    const port = await freePort();
+    const baseNow = Date.now();
+
+    const source = `
+const { createServer } = require('node:http');
+const server = createServer((_req, res) => {
+  res.statusCode = 200;
+  res.end('ok');
+});
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(143));
+  server.closeAllConnections();
+});
+setTimeout(() => server.listen(${port}, '127.0.0.1'), 120);
+`;
+
+    const preview: ManagedPreviewLaunch = {
+      id: `prv_restart_race_${port}`,
+      projectId: "proj_fixture",
+      environmentId: "env_fixture",
+      cwd: realpathSync(tmpdir()),
+      argv: [process.execPath, "-e", source],
+      protocol: "http:",
+      hostname: "127.0.0.1",
+      port,
+      readinessPath: "/",
+    };
+
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => baseNow);
+    const { instance } = manager();
+
+    try {
+      const first = await instance.ensure(preview, []);
+      expect(first.state).toBe("online");
+
+      nowSpy.mockImplementation(() => baseNow + 35_000);
+
+      const observedStates: Array<ManagedPreviewStatus["state"]> = [];
+
+      const inFlightStatus = instance
+        .status(preview)
+        .then((result) => observedStates.push(result.state));
+
+      const restartPromise = instance.ensure(preview, [], { force: true });
+
+      for (let sample = 0; sample < 8; sample += 1) {
+        const sampled = await instance.status(preview);
+        observedStates.push(sampled.state);
+
+        if (sampled.state === "online") break;
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 30));
+      }
+
+      const [restarted] = await Promise.all([restartPromise, inFlightStatus]);
+      expect(restarted.state).toBe("online");
+      expect(restarted.runId).not.toBe(first.runId);
+      expect(observedStates).not.toContain("error");
+      expect(observedStates).not.toContain("stopped");
+
+      for (const state of observedStates) {
+        expect(["starting", "online"]).toContain(state);
+      }
+
+      expect((await instance.status(preview)).state).toBe("online");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

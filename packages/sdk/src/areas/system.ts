@@ -295,6 +295,9 @@ export interface SystemArea {
   webUpdateApply(input: WebUpdateApply): Promise<WebUpdateStatus>;
   webUpdateAbort(input: WebUpdateAbort): Promise<{ ok: true }>;
   webUpdateRollback(input: WebUpdateRollback): Promise<WebUpdateStatus>;
+  mobileUpdateLogin(): Promise<{ signedIn: boolean }>;
+  startMobileUpdateLogin(): Promise<{ code: string }>;
+  confirmMobileUpdateLogin(input: { code: string }): Promise<{ ok: true }>;
   appUpdate(args?: SystemAppUpdateArgs): Promise<SystemAppUpdateStatusResult>;
   applyAppUpdate(
     args: SystemApplyAppUpdateArgs,
@@ -617,6 +620,23 @@ export function createSystemArea(args: CreateSdkAreaArgs): SystemArea {
     async webUpdateRollback(input) {
       return transport.readJson(
         transport.api.v1.system["web-update"].rollback.$post({ json: input }),
+      );
+    },
+    async mobileUpdateLogin() {
+      return transport.readJson(
+        transport.api.v1.system["app-update"]["mobile-login"].$get(),
+      );
+    },
+    async startMobileUpdateLogin() {
+      return transport.readJson(
+        transport.api.v1.system["app-update"]["mobile-login"].start.$post(),
+      );
+    },
+    async confirmMobileUpdateLogin(input) {
+      return transport.readJson(
+        transport.api.v1.system["app-update"]["mobile-login"].confirm.$post({
+          json: input,
+        }),
       );
     },
     async appUpdate(input) {

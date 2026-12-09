@@ -25,9 +25,11 @@ export {
 
 export {
   ResourceActionButton,
+  ResourceContextMenu,
   ResourceListPanel,
   ResourceListState,
   ResourceOverflowMenu,
+  ResourceOverflowMenuItems,
   type ResourceOverflowMenuItem,
   ResourceRow,
   ResourceRowDetailChevron,

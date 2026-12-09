@@ -1,7 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   Popover,
   PopoverAnchor,
@@ -91,6 +101,7 @@ function NotificationRow({
 }: NotificationRowProps) {
   const rowRef = useRef<HTMLLIElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const actionButtonsRef = useRef(new Map<string, HTMLButtonElement | null>());
 
   useEffect(() => {
     if (!focused) {
@@ -100,16 +111,37 @@ function NotificationRow({
     rowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [focused]);
 
+  const dismissItem = () => {
+    if (notification.persistent && notification.toastId !== null)
+      appToast.dismiss(notification.toastId);
+    dismissNotification(notification.id);
+  };
+
+  const titleLabel =
+    typeof notification.title === "string"
+      ? notification.title
+      : "Notification";
+
+  const copyFallbackText =
+    typeof notification.description === "string"
+      ? `${titleLabel}\n${notification.description}`
+      : titleLabel;
+
   return (
-    <li
-      ref={rowRef}
-      data-testid="notification-row"
-      data-focused={focused}
-      className={cn(
-        "group/notification relative flex items-start gap-3 px-3.5 py-3",
-        focused && "bg-state-hover",
-      )}
-    >
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      >
+        <li
+          ref={rowRef}
+          data-testid="notification-row"
+          data-focused={focused}
+          className={cn(
+            "group/notification relative flex items-start gap-3 px-3.5 py-3",
+            focused && "bg-state-hover",
+          )}
+        >
       <div
         className={cn(
           "flex size-7 shrink-0 items-center justify-center rounded-full",
@@ -151,6 +183,9 @@ function NotificationRow({
             {notification.actions.map((action) => (
               <Button
                 key={action.kind}
+                ref={(node) => {
+                  actionButtonsRef.current.set(action.kind, node);
+                }}
                 type="button"
                 size="xs"
                 variant="soft"
@@ -182,16 +217,52 @@ function NotificationRow({
           type="button"
           aria-label="Dismiss notification"
           className={ROW_ACTION_CLASS}
-          onClick={() => {
-            if (notification.persistent && notification.toastId !== null)
-              appToast.dismiss(notification.toastId);
-            dismissNotification(notification.id);
-          }}
+          onClick={dismissItem}
         >
           <Icon name="X" className="size-3.5" />
         </button>
       </div>
     </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={truncateMenuLabel(titleLabel)}>
+        {notification.actions.map((action) => (
+          <ContextMenuItem
+            key={action.kind}
+            onSelect={() => {
+              actionButtonsRef.current.get(action.kind)?.click();
+            }}
+          >
+            <Icon name="ArrowUpRight" aria-hidden />
+            {action.label}
+          </ContextMenuItem>
+        ))}
+        {notification.actions.length > 0 ? <ContextMenuSeparator /> : null}
+        <ContextMenuItem
+          onSelect={() => {
+            const text = bodyRef.current?.textContent || copyFallbackText;
+
+            void copyToClipboardWithToast(text, {
+              successMessage: "Copied notification",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy notification
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={dismissItem}>
+          <Icon name="X" aria-hidden />
+          Dismiss
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          variant="destructive"
+          onSelect={() => clearNotifications()}
+        >
+          <Icon name="Trash2" aria-hidden />
+          Clear all notifications
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

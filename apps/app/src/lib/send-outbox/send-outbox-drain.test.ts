@@ -604,4 +604,56 @@ describe("send outbox drain", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps retrying at the 30s capped delay beyond 6 consecutive failures until online", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const store = createMemoryStore();
+      const server = createFakeServer();
+      let attempts = 0;
+
+      const transport: SendOutboxTransport = {
+        readStoreId: () => server.readStoreId(),
+        upload: (args) => server.upload(args),
+        submit: async (request) => {
+          attempts += 1;
+
+          if (attempts <= 7) {
+            throw new RetryableFailure("still offline");
+          }
+
+          return server.submit(request);
+        },
+      };
+
+      const delivered: string[] = [];
+      await store.stage(message("thr-offline", "after extended outage"));
+
+      const drainer = createSendOutboxDrainer({
+        classify,
+        onDelivered: (item) => delivered.push(item.receipt.submissionId),
+        store,
+        transport,
+        withDrainLock: async (work) => await work(),
+      });
+
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toBe(1);
+
+      for (const delayMs of [
+        1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000,
+      ]) {
+        await vi.advanceTimersByTimeAsync(delayMs);
+      }
+
+      drainer.dispose();
+      expect(attempts).toBe(8);
+      expect(delivered).toHaveLength(1);
+      expect(store.entries).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

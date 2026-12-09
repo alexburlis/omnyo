@@ -114,7 +114,7 @@ export function McpElicitationStatus({
     <>
       {submission.state.status === "failed" ? (
         <p
-          className="flex items-start gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs leading-5 text-destructive-text"
+          className="flex items-start gap-2 rounded-xl border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs leading-5 text-destructive-text"
           role="alert"
         >
           <Icon
@@ -254,7 +254,10 @@ export function McpElicitationForm({
         return;
       }
 
+      submission.reset();
       setUrlOpened(true);
+
+      return;
     }
 
     respond({ action: "accept" });
@@ -375,10 +378,22 @@ export function McpElicitationForm({
                   disabled={busy}
                   onClick={openRequestedUrl}
                 >
-                  {urlOpened
-                    ? "Retry response"
-                    : `Open ${new URL(elicitation.url).host}`}
-                  <Icon name="ArrowUpRight" className="size-3" aria-hidden />
+                  {urlOpened ? (
+                    submission.state.status === "failed" ? (
+                      "Retry response"
+                    ) : (
+                      "Continue"
+                    )
+                  ) : (
+                    <>
+                      {`Open ${new URL(elicitation.url).host}`}
+                      <Icon
+                        name="ArrowUpRight"
+                        className="size-3"
+                        aria-hidden
+                      />
+                    </>
+                  )}
                 </Button>
               ) : null}
             </div>

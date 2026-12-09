@@ -1,6 +1,6 @@
 {
   "name": "omnyo-app",
-  "version": "1.0.281",
+  "version": "1.0.313",
   "private": true,
   "description": "Private Omnyo app launcher",
   "keywords": [
@@ -59,7 +59,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:host": "node scripts/build-host.mjs",
-    "clean": "rimraf dist app host-daemon server tsconfig.tsbuildinfo",
+    "build:types": "node scripts/build-public-sdk-dts.mjs --out bundled-types/index.d.ts",
+    "clean": "rimraf dist app host-daemon server bundled-types tsconfig.tsbuildinfo",
     "prepack": "node dist/prune-omnyo-chunks.mjs",
     "smoke:boot": "node scripts/smoke-boot.mjs",
     "smoke:tarball": "node scripts/smoke-tarball.mjs",

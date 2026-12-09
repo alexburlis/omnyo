@@ -583,4 +583,66 @@ describe("shared chat work projection", () => {
     expect(threadWorkSummarySchema.safeParse(result).success).toBe(true);
     expect(result.activity).toHaveLength(100);
   });
+
+  it("attributes unrecovered failures to You and deduplicates notices", () => {
+    const failed = projectThreadWork(
+      evidence({
+        failures: [
+          {
+            code: "run-failed",
+            text: "Hardware key required.",
+            sourceId: "thr_1",
+          },
+        ],
+      }),
+    );
+
+    expect(failed.primary.label).toBe("failed");
+    expect(failed.nextActors).toEqual([
+      { kind: "user", id: null, label: "You" },
+    ]);
+    expect("notices" in failed).toBe(false);
+
+    const withNotices = projectThreadWork(
+      evidence({
+        waits: [
+          {
+            id: "watch",
+            reason: "Watch Sentry",
+            actor: { kind: "external", id: "ins_1", label: "Auto-Solve" },
+          },
+        ],
+        notices: [
+          {
+            id: "n1",
+            severity: "warning",
+            code: "step-skipped",
+            title: "OMNYO-N · Replicate bug skipped",
+            text: "Hardware key required.",
+            sourceId: "thr_child",
+            next: "Re-auth Codex.",
+            action: {
+              pluginId: "state-machines",
+              kind: "dismiss-skipped",
+              refId: "ins_1:inv_1",
+            },
+          },
+          {
+            id: "n1",
+            severity: "warning",
+            code: "step-skipped",
+            title: "Duplicate",
+            text: "Duplicate",
+            sourceId: "thr_child",
+          },
+        ],
+      }),
+    );
+
+    expect(threadWorkSummarySchema.safeParse(withNotices).success).toBe(true);
+    expect(withNotices.notices).toHaveLength(1);
+    expect(withNotices.notices?.[0]?.title).toBe(
+      "OMNYO-N · Replicate bug skipped",
+    );
+  });
 });

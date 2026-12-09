@@ -29,6 +29,7 @@ import {
   parseTopRow,
   READ_TAGS_PERL,
   withMemory,
+  withAcpUsageOwners,
   type CommandRow,
   type ExecutableRow,
   type LineageRow,
@@ -149,7 +150,7 @@ async function readFootprints(
 
 async function scan(
   context: ExperimentalHostRpcContext,
-  includeFootprints = true,
+  mode: "cleanup" | "usage" = "cleanup",
   signal = requestSignal(context),
 ): Promise<ScanResult> {
   if (process.platform !== "darwin")
@@ -183,13 +184,28 @@ async function scan(
   ]);
 
   const tags = new Map<number, ProcessTags>();
+  const proxyThreads = new Map<number, string>();
   const unverifiedPids = new Set<number>();
 
   await readLines(
     PERL,
-    ["-e", READ_TAGS_PERL, ...lineage.map((row) => String(row.pid))],
+    [
+      "-e",
+      READ_TAGS_PERL,
+      "--",
+      ...(mode === "usage" ? ["--usage"] : []),
+      ...lineage.map((row) => String(row.pid)),
+    ],
     signal,
     (line) => {
+      const proxy = /^!acp\t(\d+)\t([A-Za-z0-9_-]{1,128})$/.exec(line);
+
+      if (proxy?.[2]) {
+        proxyThreads.set(Number(proxy[1]), proxy[2]);
+
+        return;
+      }
+
       const failedPid = parseTagFailureRow(line);
 
       if (failedPid !== null) unverifiedPids.add(failedPid);
@@ -199,17 +215,23 @@ async function scan(
     },
   );
 
-  const classified = classifyProcesses(joinProcessRows(lineage, tags, executables, commands), {
-    dataDir,
-    selfPid: process.pid,
-    unverifiedPids,
-  });
+  const rows = joinProcessRows(lineage, tags, executables, commands);
+
+  const classified = classifyProcesses(
+    mode === "usage" ? withAcpUsageOwners(rows, proxyThreads, dataDir, unverifiedPids) : rows,
+    {
+      dataDir,
+      selfPid: process.pid,
+      unverifiedPids,
+    },
+  );
 
   const workloadPids = classified.flatMap((row) => (row.role === "workload" ? [row.pid] : []));
 
-  const { footprints, memoryFailure } = includeFootprints
-    ? await readFootprints(workloadPids, signal)
-    : { footprints: new Map<number, number>(), memoryFailure: null };
+  const { footprints, memoryFailure } =
+    mode === "cleanup"
+      ? await readFootprints(workloadPids, signal)
+      : { footprints: new Map<number, number>(), memoryFailure: null };
 
   return {
     supported: true,
@@ -254,7 +276,7 @@ async function collectUsage(context: ExperimentalHostRpcContext): Promise<HostUs
 
   const processes = (async () => {
     try {
-      const initial = await scan(context, false, signal);
+      const initial = await scan(context, "usage", signal);
 
       if (!initial.supported) {
         await delay(250, undefined, { signal });

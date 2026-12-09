@@ -337,9 +337,10 @@ async function claudeAuthStatus(
   }
 }
 
-function claudeAccountDetails(auth: ClaudeAuthStatus) {
-  const subscription = auth.subscriptionType;
-
+function claudeAccountDetails(
+  auth: ClaudeAuthStatus,
+  subscription = auth.subscriptionType,
+) {
   return {
     accountEmail: auth.email ?? null,
     planLabel: subscription
@@ -413,6 +414,7 @@ async function readSubscriptionUsage(
   );
 
   const session = query({
+    // oxlint-disable-next-line require-yield -- Keep the session open for usage without sending a prompt.
     prompt: (async function* () {
       if (!controller.signal.aborted)
         await new Promise<void>((resolve) =>
@@ -452,33 +454,37 @@ async function readSubscriptionUsage(
         .catch(() => null),
     ]);
 
-    if (report === null) return null;
-
-    const limits = report.rate_limits;
-
-    if (
-      account.email?.toLowerCase() !== email.toLowerCase() ||
-      !report.rate_limits_available ||
-      limits === null
-    )
+    if (report === null || account.email?.toLowerCase() !== email.toLowerCase())
       return null;
 
-    return [
-      {
-        label: "5H",
-        usedPercent: limits.five_hour?.utilization,
-        resetsAt: limits.five_hour?.resets_at ?? null,
-      },
-      {
-        label: "7D",
-        usedPercent: limits.seven_day?.utilization,
-        resetsAt: limits.seven_day?.resets_at ?? null,
-      },
-    ].flatMap((window) => {
-      const parsed = providerUsageWindowSchema.safeParse(window);
+    const limits = report.rate_limits_available ? report.rate_limits : null;
 
-      return parsed.success ? [parsed.data] : [];
-    });
+    const windows =
+      limits == null
+        ? []
+        : [
+            {
+              label: "5H",
+              usedPercent: limits.five_hour?.utilization,
+              resetsAt: limits.five_hour?.resets_at ?? null,
+            },
+            {
+              label: "7D",
+              usedPercent: limits.seven_day?.utilization,
+              resetsAt: limits.seven_day?.resets_at ?? null,
+            },
+          ].flatMap((window) => {
+            const parsed = providerUsageWindowSchema.safeParse(window);
+
+            return parsed.success ? [parsed.data] : [];
+          });
+
+    return {
+      subscription: claudeAuthStatusSchema.shape.subscriptionType.parse(
+        report.subscription_type,
+      ),
+      windows,
+    };
   } finally {
     clearTimeout(timeout);
     controller.abort();
@@ -524,24 +530,33 @@ export async function getClaudeProviderUsage(
     return { supported: true, usage: { status: "expired" } };
 
   if (env !== undefined) {
-    const windows =
+    const reading =
       auth.email == null
         ? null
         : await readSubscriptionUsage(command, env, auth.email).catch(
             () => null,
           );
 
+    const subscription = reading?.subscription ?? auth.subscriptionType;
+    const free = subscription?.toLowerCase() === "free";
+    const windows = free ? [] : (reading?.windows ?? []);
+
     return {
       supported: true,
       profileScoped: true,
       usage:
-        windows === null
+        !free && windows.length === 0
           ? {
               status: "error",
-              message: "Claude Code could not read the subscription limits.",
-              ...claudeAccountDetails(auth),
+              message:
+                "Claude Code did not report usage limits. Check your plan in Claude.",
+              ...claudeAccountDetails(auth, null),
             }
-          : { status: "ok", windows, ...claudeAccountDetails(auth) },
+          : {
+              status: "ok",
+              windows,
+              ...claudeAccountDetails(auth, free ? "free" : subscription),
+            },
     };
   }
 

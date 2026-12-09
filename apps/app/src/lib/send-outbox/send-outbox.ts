@@ -64,6 +64,46 @@ const newChatWaiters = new Map<string, NewChatWaiter>();
 
 let outboxQueryClient: QueryClient | null = null;
 
+let wakeListenersAttached = false;
+
+function ensureOutboxWakeListeners(): void {
+  if (wakeListenersAttached) {
+    return;
+  }
+
+  wakeListenersAttached = true;
+
+  const wakeOnRecovery = () => {
+    void wakeSendOutboxAfterReconnect();
+  };
+
+  wsManager.onConnected(wakeOnRecovery);
+  wsManager.onResumed(wakeOnRecovery);
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", wakeOnRecovery);
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        wakeOnRecovery();
+      }
+    });
+  }
+}
+
+async function wakeSendOutboxAfterReconnect(): Promise<void> {
+  if ((await resolveStoreId()) === null) {
+    return;
+  }
+
+  const { drainer, store } = ensureRuntime();
+
+  await refreshSnapshot(store);
+  drainer.wake();
+}
+
 const threadMessagePredictions = new Map<
   string,
   {
@@ -245,8 +285,7 @@ function ensureRuntime(): SendOutboxRuntime {
     void refreshSnapshot(store);
     drainer.wake();
   });
-  wsManager.onConnected(() => drainer.wake());
-  wsManager.onResumed(() => drainer.wake());
+  ensureOutboxWakeListeners();
   runtime = { drainer, store };
 
   return runtime;
@@ -282,6 +321,7 @@ export async function isSendOutboxAvailable(): Promise<boolean> {
 
 export async function startSendOutbox(queryClient: QueryClient): Promise<void> {
   outboxQueryClient = queryClient;
+  ensureOutboxWakeListeners();
 
   if ((await resolveStoreId()) === null) {
     return;

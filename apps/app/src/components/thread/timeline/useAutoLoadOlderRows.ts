@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
 import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
 
 const LOAD_OLDER_ROWS_DISTANCE_PX = 1_200;
@@ -27,6 +28,7 @@ export function useAutoLoadOlderRows({
   onLoadOlderRows,
 }: UseAutoLoadOlderRowsArgs): AutoLoadOlderRows {
   const bottomAnchor = useBottomAnchoredScroll();
+  const isInitialLoadRevealed = useThreadInitialLoadRevealed();
   const getScrollElement = bottomAnchor?.getScrollElement;
   const [autoLoadFailed, setAutoLoadFailed] = useState(false);
   const [settledLoads, setSettledLoads] = useState(0);
@@ -61,7 +63,12 @@ export function useAutoLoadOlderRows({
   useEffect(() => {
     const scrollElement = getScrollElement?.();
 
-    if (!isAutoLoadEnabled || isLoadingOlderTimelineRows || !scrollElement) {
+    if (
+      !isInitialLoadRevealed ||
+      !isAutoLoadEnabled ||
+      isLoadingOlderTimelineRows ||
+      !scrollElement
+    ) {
       return;
     }
 
@@ -95,6 +102,7 @@ export function useAutoLoadOlderRows({
   }, [
     getScrollElement,
     isAutoLoadEnabled,
+    isInitialLoadRevealed,
     isLoadingOlderTimelineRows,
     settledLoads,
     startLoad,

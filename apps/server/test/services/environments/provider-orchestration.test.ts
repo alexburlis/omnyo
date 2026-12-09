@@ -33,6 +33,7 @@ import { handleUpdateEnvironmentDirectoryToolCall } from "../../../src/services/
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import {
+  archiveThread,
   listEvents,
   claimEnvironmentPath,
   createEnvironment,
@@ -43,6 +44,7 @@ import {
   getThread,
   getProject,
   reserveEnvironment,
+  recordPluginThreadWorkspaceRelease,
   updatePreparingEnvironment,
   threads,
   updateThread,
@@ -75,6 +77,7 @@ import {
   seedHostSession,
   seedProjectWithSource,
   seedThread,
+  seedThreadRuntimeState,
   seedTurnStarted,
 } from "../../helpers/seed.js";
 import {
@@ -1773,6 +1776,54 @@ describe("core environment orchestration", () => {
         .toBe("removed");
       expect(getEnvironment(harness.db, environmentId)?.status).toBe(
         "destroyed",
+      );
+    }));
+
+  it("retires a consumed judge's workspace only after its worker also releases it", async () =>
+    withTestHarness(async (harness) => {
+      const remove = vi.fn(async () => ({ status: "removed" as const }));
+      const fixture = setup(harness, { policy: { retireGraceMs: 0 }, remove });
+      fixture.ask();
+      await fixture.settled();
+      const environmentId = fixture.attach();
+      harness.db
+        .update(threads)
+        .set({ environmentId, status: "idle" })
+        .where(eq(threads.id, fixture.thread.id))
+        .run();
+
+      const judge = seedThread(harness.deps, {
+        projectId: fixture.thread.projectId,
+        environmentId,
+        originPluginId: "pursue",
+        visibility: "hidden",
+      });
+
+      seedThreadRuntimeState(harness.deps, {
+        threadId: judge.id,
+        providerThreadId: "judge-provider-thread",
+        environmentId,
+      });
+      expect(
+        harness.db.transaction((tx) =>
+          recordPluginThreadWorkspaceRelease(tx, {
+            pluginId: "pursue",
+            threadId: judge.id,
+            environmentId,
+            turnRequestSequence: 2,
+          }),
+        ),
+      ).toBe("released");
+      await sweepProviderLifecycles(harness.deps);
+      expect(remove).not.toHaveBeenCalled();
+      archiveThread(harness.db, harness.hub, fixture.thread.id);
+      await sweepProviderLifecycles(harness.deps);
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(getEnvironment(harness.db, environmentId)?.teardownStatus).toBe(
+        "removed",
+      );
+      expect(getThread(harness.db, judge.id)?.environmentId).toBe(
+        environmentId,
       );
     }));
 

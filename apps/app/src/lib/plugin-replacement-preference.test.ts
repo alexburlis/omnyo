@@ -3,6 +3,7 @@ import type { PluginThreadListSlot } from "@/lib/plugin-slots";
 import {
   AUTOMATIC_REPLACEMENT_PROVIDER,
   BUILT_IN_REPLACEMENT_PROVIDER,
+  normalizeThreadListPreference,
   replacementProviderKey,
   resolvePreferredReplacement,
 } from "./plugin-replacement-preference";
@@ -62,28 +63,30 @@ describe("resolvePreferredReplacement", () => {
   });
 
   it("prefers an installed replacement over the bundled provider regardless of plugin order", () => {
-    const bundled = slot("thread-list", "thread-list");
+    const bundled = slot("chat-topics", "topics");
     const community = slot("zen", "list");
     expect(
       resolve(
         [bundled, community],
         AUTOMATIC_REPLACEMENT_PROVIDER,
-        "thread-list/thread-list",
+        "chat-topics/topics",
       ),
     ).toBe(community);
     expect(
-      resolve(
-        [bundled],
-        AUTOMATIC_REPLACEMENT_PROVIDER,
-        "thread-list/thread-list",
-      ),
+      resolve([bundled], AUTOMATIC_REPLACEMENT_PROVIDER, "chat-topics/topics"),
     ).toBe(bundled);
     expect(
-      resolve(
-        [bundled, community],
-        "thread-list/thread-list",
-        "thread-list/thread-list",
-      ),
+      resolve([bundled, community], "chat-topics/topics", "chat-topics/topics"),
     ).toBe(bundled);
+  });
+
+  it("normalizes legacy __builtin__ and thread-list/thread-list selections to chat-topics/topics", () => {
+    expect(normalizeThreadListPreference(BUILT_IN_REPLACEMENT_PROVIDER)).toBe(
+      "chat-topics/topics",
+    );
+    expect(normalizeThreadListPreference("thread-list/thread-list")).toBe(
+      "chat-topics/topics",
+    );
+    expect(normalizeThreadListPreference("zen/list")).toBe("zen/list");
   });
 });

@@ -250,4 +250,48 @@ describe("quiet parent chats", () => {
       expect(parentSystemRequests(harness, id)).toEqual([]);
     });
   });
+
+  it("populates failed child activity summary from provider/error detail on a quiet parent", async () => {
+    await withTestHarness(async (harness) => {
+      const { parent, child } = seedParentAndChild(harness, true);
+
+      seedStoredEvent(harness.deps, {
+        threadId: child.id,
+        providerThreadId: "child-provider-thread",
+        sequence: 1,
+        type: "provider/error",
+        scope: turnScope("turn-err"),
+        data: {
+          message: "Provider error",
+          detail: "Hardware key authentication required for Daybreak Blue.",
+          willRetry: false,
+        },
+      });
+
+      vi.useFakeTimers();
+      await queueChildThreadTurnNotificationBestEffort(harness.deps, {
+        childThread: child,
+        parentThreadId: parent.id,
+        turnStatus: "failed",
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(childActivities(harness, parent.id)).toEqual([
+        expect.objectContaining({
+          operationId: `child-activity:${child.id}`,
+          status: "failed",
+          activity: {
+            activityKind: "child",
+            ref: { threadId: child.id },
+            snapshot: {
+              title: "OMNYO-V: investigate",
+              state: "failed",
+              summary:
+                "Hardware key authentication required for Daybreak Blue.",
+            },
+          },
+        }),
+      ]);
+    });
+  });
 });

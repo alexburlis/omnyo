@@ -8,33 +8,27 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
-  experimental_Icon as Icon,
   experimental_usePluginId,
   type ExperimentalThreadCompanionPlacement,
   type ExperimentalThreadCompanionProps,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
-import { NotReadyButton, ArchiveButton, CardAlert, GlanceCard, LastLoaded } from "./card";
 import {
-  useChatCard,
-  useMarkSeen,
-  type CardSource,
-  type ChatCard,
-  type LoadedCard,
-} from "./chat-card";
+  ArchiveButton,
+  CardAlert,
+  GlanceCard,
+  GlanceView,
+  LastLoaded,
+  NotReadyButton,
+} from "./card";
+import { useChatCard, useMarkSeen, type ChatCard } from "./chat-card";
+import { resolveGlanceDisplay } from "./glance-model";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
-import { archiveOverview, cleanOverviewText } from "./overview";
+import { archiveOverview } from "./overview";
 import type { PresentationStatus } from "./presentation";
-import {
-  readyLabel,
-  Row,
-  StatusChip,
-  StaleStatus,
-  statusDots,
-  statusLabels,
-  toneClasses,
-} from "./shared";
+import { readyLabel, StaleStatus, statusDots, statusLabels } from "./shared";
 
 export const companionIcon = "glance/card";
 
@@ -58,137 +52,6 @@ export function CompanionIcon({ className }: { className?: string }) {
 
 type VisibleCard = Exclude<ChatCard, { kind: "hidden" }>;
 
-interface ResultLine {
-  text: string;
-  success: boolean;
-}
-
-interface ChatSummary {
-  status: PresentationStatus;
-  reason: string | null;
-  about: string | null;
-  started: string | null;
-  toward: string | null;
-  result: ResultLine | null;
-  updating: boolean;
-  stale: boolean;
-}
-
-interface SummaryText {
-  headline: string;
-  summary: string | null;
-  blocker: string | null;
-}
-
-function resultLine(status: PresentationStatus, text: SummaryText): ResultLine | null {
-  switch (status) {
-    case "done":
-      return { text: text.summary ?? text.headline, success: true };
-    case "blocked":
-      return { text: text.blocker ?? text.headline, success: false };
-    case "failed":
-      return { text: text.headline, success: false };
-    default:
-      return null;
-  }
-}
-
-const quietStatuses: ReadonlySet<PresentationStatus> = new Set(["finished", "open", "idle"]);
-
-function summaryStatus(card: LoadedCard): PresentationStatus {
-  const reported = card.view.card.status;
-
-  if (
-    card.view.staleSince === null &&
-    quietStatuses.has(card.presentation.status) &&
-    (reported === "done" || reported === "blocked")
-  )
-    return reported;
-
-  return card.presentation.status;
-}
-
-interface SummaryFlags {
-  reason: string;
-  updating: boolean;
-  stale: boolean;
-}
-
-function summarize(
-  status: PresentationStatus,
-  thread: PluginSidebarThread | undefined,
-  started: string | null,
-  text: SummaryText,
-  { reason, ...flags }: SummaryFlags,
-): ChatSummary {
-  const about = thread?.displayTitle ?? null;
-  const result = resultLine(status, text);
-  const shown = result?.text ?? text.headline;
-  const cleanedReason = cleanOverviewText(reason) ?? "";
-
-  return {
-    status,
-    reason:
-      status === "working" || cleanedReason === "" || cleanedReason === shown
-        ? null
-        : cleanedReason,
-    about: about === started ? null : about,
-    started,
-    toward: result === null ? text.headline : null,
-    result,
-    ...flags,
-  };
-}
-
-function loadedSummary(card: LoadedCard): ChatSummary {
-  const saved = card.view.card;
-  const fresh = card.view.staleSince === null;
-  const status = summaryStatus(card);
-
-  return summarize(
-    status,
-    card.thread,
-    saved.goal ?? null,
-    {
-      headline: fresh && status !== "failed" ? saved.headline : card.presentation.headline,
-      summary: fresh ? (saved.sidebarSummary ?? null) : null,
-      blocker: fresh ? (saved.blocker ?? card.presentation.blocker) : card.presentation.blocker,
-    },
-    { reason: card.presentation.headline, updating: card.updating, stale: card.stale },
-  );
-}
-
-function chatSummary(card: Exclude<VisibleCard, { kind: "failed" }>): ChatSummary {
-  if (card.kind === "card") return loadedSummary(card);
-
-  return summarize(
-    card.presentation.status,
-    card.thread,
-    null,
-    { headline: card.presentation.headline, summary: null, blocker: null },
-    { reason: card.presentation.headline, updating: card.updating, stale: card.stale },
-  );
-}
-
-interface PillText {
-  status: PresentationStatus;
-  line: string;
-}
-
-function pillText(summary: ChatSummary | null): PillText {
-  if (summary === null) return { status: "failed", line: "Glance card unavailable" };
-
-  return {
-    status: summary.status,
-    line:
-      summary.result?.text ??
-      summary.reason ??
-      summary.toward ??
-      summary.about ??
-      statusLabels[summary.status],
-  };
-}
-
 export function ArchiveRow({
   thread,
   className = "mt-3",
@@ -201,143 +64,120 @@ export function ArchiveRow({
   reason?: string;
 }) {
   const overview = archiveOverview({ summary, reason });
+  const hasOverview = Boolean(overview.summary || overview.reason);
 
   return (
-    <div
+    <Notice
+      tone="success"
       role="group"
       aria-label={readyLabel}
-      className={`${className} grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-xl bg-surface-recessed py-3 pr-2.5 pl-3.5`}
+      className={className}
+      heading={hasOverview ? null : readyLabel}
+      actions={
+        <>
+          <NotReadyButton thread={thread} quiet />
+          <ArchiveButton thread={thread} quiet />
+        </>
+      }
     >
-      <span className="grid h-5 place-items-center text-success-foreground" aria-hidden="true">
-        <Icon name="CircleCheck" className="size-[15px]" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-sm leading-5 font-semibold text-foreground">{readyLabel}</p>
-        {overview.summary ? (
-          <p
-            className="mt-px line-clamp-2 whitespace-normal break-words text-sm leading-5 text-foreground"
-            title={overview.summary}
-          >
-            {overview.summary}
-          </p>
-        ) : null}
-        {overview.reason ? (
-          <p
-            className="mt-px line-clamp-2 whitespace-normal break-words text-xs leading-4 text-muted-foreground"
-            title={overview.reason}
-          >
-            {overview.reason}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <NotReadyButton thread={thread} quiet />
-        <ArchiveButton thread={thread} quiet />
-      </div>
-    </div>
-  );
-}
-
-function SummaryHeader({ summary, source }: { summary: ChatSummary; source: CardSource | null }) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <StatusChip status={summary.status} />
-      <StaleStatus stale={summary.stale} />
-      {source === null ? null : <LastLoaded current={source.current} loading={source.loading} />}
-      {summary.reason === null ? null : (
-        <p
-          className="line-clamp-2 w-full min-w-0 break-words text-xs text-muted-foreground"
-          title={summary.reason}
+      {hasOverview ? (
+        <span
+          className="line-clamp-2"
+          title={[overview.summary, overview.reason].filter(Boolean).join(" · ")}
         >
-          {summary.reason}
-        </p>
-      )}
-    </div>
+          {overview.summary}
+          {overview.summary && overview.reason ? (
+            <span className="text-muted-foreground" aria-hidden="true">
+              {" · "}
+            </span>
+          ) : null}
+          {overview.reason ? (
+            <span className="text-muted-foreground">{overview.reason}</span>
+          ) : null}
+        </span>
+      ) : null}
+    </Notice>
   );
 }
 
-function ResultValue({ result }: { result: ResultLine }) {
-  return (
-    <span
-      className={`flex min-w-0 items-baseline gap-1.5 font-medium ${toneClasses[result.success ? "positive" : "negative"]}`}
-    >
-      <Icon
-        name={result.success ? "CircleCheck" : "CircleX"}
-        className="size-3.5 shrink-0 translate-y-0.5"
-        aria-hidden="true"
-      />
-      <span className="min-w-0">{result.text}</span>
-    </span>
-  );
-}
-
-function SummaryContent({ summary, source }: { summary: ChatSummary; source: CardSource | null }) {
-  return (
-    <>
-      <SummaryHeader summary={summary} source={source} />
-      <dl className="mt-3 grid grid-cols-[3.75rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1.5 text-sm">
-        {summary.about === null ? null : (
-          <Row label="About">
-            <span className="text-muted-foreground">{summary.about}</span>
-          </Row>
-        )}
-        {summary.started === null ? null : (
-          <Row label="Started">
-            <span className="text-muted-foreground">{summary.started}</span>
-          </Row>
-        )}
-        {summary.toward === null ? null : (
-          <Row label="Toward">
-            <span className="font-medium">{summary.toward}</span>
-          </Row>
-        )}
-        {summary.result === null ? null : (
-          <Row label="Result">
-            <ResultValue result={summary.result} />
-          </Row>
-        )}
-      </dl>
-    </>
-  );
-}
-
-interface CompanionContentProps {
+interface CompanionSurfaceProps {
+  threadId: string;
+  variant: "aside" | "popover";
   card: VisibleCard;
-  source: CardSource;
   seenError: boolean;
   loop: LoopSource;
+  current: boolean;
+  loading: boolean;
+  error: string | null;
+  diff: ReturnType<typeof useChatCard>["source"]["diff"];
+  refresh: () => void;
 }
 
-function CompanionContent({ loop, ...props }: CompanionContentProps) {
+function CompanionSurface({
+  threadId,
+  variant,
+  card,
+  seenError,
+  loop,
+  current,
+  loading,
+  error,
+  diff,
+  refresh,
+}: CompanionSurfaceProps) {
+  if (card.kind === "failed") {
+    return (
+      <div className="p-3.5">
+        <CardAlert error={card.error} seenError={false} refresh={refresh} className="" />
+        <LoopSection source={loop} />
+      </div>
+    );
+  }
+
+  const view = card.kind === "card" ? card.view : null;
+  const presentation = card.presentation;
+  const work = card.work;
+  const thread = card.thread;
+  const readiness = card.kind === "card" ? card.readiness : card.ready ? "ready" : "absent";
+
+  const display = resolveGlanceDisplay({
+    status: presentation.status,
+    phase: view?.card.phase ?? null,
+    headline: presentation.headline,
+    sidebarSummary: view?.card.sidebarSummary ?? null,
+    goal: view?.card.goal ?? null,
+    blocker: presentation.blocker,
+    next: presentation.next,
+    workReason: work?.primary.reason.text ?? null,
+    threadTitle: thread?.displayTitle ?? null,
+    readyToArchive: false,
+  });
+
   return (
     <>
-      <CardContent {...props} />
-      <LoopSection source={loop} />
+      <LastLoaded current={current} loading={loading} />
+      <GlanceView
+        threadId={threadId}
+        variant={variant}
+        display={display}
+        presentation={presentation}
+        goal={view?.card.goal ?? thread?.displayTitle ?? null}
+        work={work}
+        readiness={readiness}
+        archive={null}
+        showArchiveAction={false}
+        card={view?.card ?? null}
+        proofs={view?.proofs ?? []}
+        diff={diff}
+        stale={card.stale}
+        error={error}
+        seenError={seenError}
+        refresh={refresh}
+        loopIterations={loop.loop?.iterations ?? null}
+        extraFooter={<LoopSection source={loop} />}
+      />
     </>
   );
-}
-
-function CardContent({ card, source, seenError }: Omit<CompanionContentProps, "loop">) {
-  switch (card.kind) {
-    case "card":
-      return (
-        <>
-          <SummaryContent summary={loadedSummary(card)} source={source} />
-          <CardAlert
-            error={source.error}
-            seenError={seenError}
-            refresh={source.refresh}
-            className="mt-2"
-          />
-        </>
-      );
-    case "work":
-      return <SummaryContent summary={chatSummary(card)} source={null} />;
-    case "failed":
-      return (
-        <CardAlert error={card.error} seenError={false} refresh={source.refresh} className="" />
-      );
-  }
 }
 
 interface PlacementProps {
@@ -355,9 +195,20 @@ function AsideCard({ threadId }: PlacementProps) {
     <section
       aria-label="Chat card"
       data-glance-companion="aside"
-      className="max-h-[calc(100dvh-9rem)] min-h-0 w-full overflow-y-auto overscroll-contain rounded-2xl bg-(--material-raised) p-4 text-sm shadow-(--material-shadow-raised)"
+      className="flex max-h-[calc(100dvh-9rem)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-(--material-raised) text-sm shadow-(--material-shadow-raised) backdrop-blur-xl"
     >
-      <CompanionContent card={card} source={source} seenError={seenError} loop={loop} />
+      <CompanionSurface
+        threadId={threadId}
+        variant="aside"
+        card={card}
+        seenError={seenError}
+        loop={loop}
+        current={source.current}
+        loading={source.loading}
+        error={source.error}
+        diff={source.diff}
+        refresh={source.refresh}
+      />
     </section>
   );
 }
@@ -368,7 +219,7 @@ interface PanelPosition {
   maxHeight: number;
 }
 
-const panelWidth = 320;
+const panelWidth = 384;
 
 function panelPosition(pill: DOMRect): PanelPosition {
   const width = Math.min(panelWidth, window.innerWidth - 24);
@@ -381,6 +232,31 @@ function panelPosition(pill: DOMRect): PanelPosition {
     ),
     top,
     maxHeight: Math.max(120, window.innerHeight - top - 12),
+  };
+}
+
+interface PillSummary {
+  status: PresentationStatus;
+  line: string;
+  updating: boolean;
+  stale: boolean;
+}
+
+function pillSummary(card: VisibleCard): PillSummary {
+  if (card.kind === "failed") {
+    return {
+      status: "failed",
+      line: "Glance card unavailable",
+      updating: false,
+      stale: false,
+    };
+  }
+
+  return {
+    status: card.presentation.status,
+    line: card.line,
+    updating: card.updating,
+    stale: card.stale,
   };
 }
 
@@ -406,7 +282,8 @@ function ToolbarCard({ threadId }: PlacementProps) {
       if (
         target instanceof Node &&
         !pillRef.current?.contains(target) &&
-        !panelRef.current?.contains(target)
+        !panelRef.current?.contains(target) &&
+        !(target instanceof Element && target.closest("[data-omnyo-portaled-overlay]") !== null)
       )
         setPanel(null);
     };
@@ -427,9 +304,7 @@ function ToolbarCard({ threadId }: PlacementProps) {
 
   if (card.kind === "hidden") return null;
 
-  const summary = card.kind === "failed" ? null : chatSummary(card);
-  const { status, line } = pillText(summary);
-  const updating = summary?.updating ?? false;
+  const { status, line, updating, stale } = pillSummary(card);
 
   const toggle = () => {
     const pill = pillRef.current?.getBoundingClientRect();
@@ -487,7 +362,7 @@ function ToolbarCard({ threadId }: PlacementProps) {
           />
         )}
         <span className="max-w-[360px] min-w-0 truncate">{line}</span>
-        <StaleStatus stale={summary?.stale ?? false} />
+        <StaleStatus stale={stale} />
         {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
         <span id={statusId} className="sr-only">
           {`${statusLabels[status]}. ${line}.${loop.loop === null ? "" : " Loop running."}`}
@@ -507,11 +382,22 @@ function ToolbarCard({ threadId }: PlacementProps) {
               data-omnyo-plugin={pluginId}
               data-glance-companion="popover"
               style={{ left: panel.left, top: panel.top, maxHeight: panel.maxHeight }}
-              className="fixed z-50 w-80 max-w-[calc(100vw-24px)] origin-top overflow-y-auto overscroll-contain rounded-2xl bg-(--material-raised) p-4 backdrop-blur-xl text-sm text-foreground shadow-(--material-shadow-float) outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95"
+              className="fixed z-50 flex w-96 max-w-[calc(100vw-24px)] origin-top-right flex-col overflow-hidden rounded-xl border border-border-hairline bg-(--material-raised) p-0 backdrop-blur-xl text-sm text-foreground shadow-(--material-shadow-float) outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95"
               onKeyDown={onKeyDown}
               onBlur={onBlur}
             >
-              <CompanionContent card={card} source={source} seenError={seenError} loop={loop} />
+              <CompanionSurface
+                threadId={threadId}
+                variant="popover"
+                card={card}
+                seenError={seenError}
+                loop={loop}
+                current={source.current}
+                loading={source.loading}
+                error={source.error}
+                diff={source.diff}
+                refresh={source.refresh}
+              />
             </div>,
             document.body,
           )}

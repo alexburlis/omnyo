@@ -194,6 +194,69 @@ export function computeBundleStats(
 
 export function bundleStats(): Plugin {
   let appDir = "";
+  let pendingStats: BundleStats | null = null;
+
+  const collectFromBundle = (
+    bundle: Record<
+      string,
+      | {
+          type: "chunk";
+          fileName: string;
+          isEntry: boolean;
+          facadeModuleId: string | null;
+          imports: readonly string[];
+          moduleIds?: readonly string[];
+          code: string;
+        }
+      | {
+          type: "asset";
+          fileName: string;
+          source: string | Uint8Array;
+        }
+    >,
+    warn: (message: string) => void,
+  ): BundleStats | null => {
+    const chunks: BundleStatsChunkInput[] = [];
+
+    for (const output of Object.values(bundle)) {
+      if (output.type !== "chunk") continue;
+      chunks.push({
+        fileName: output.fileName,
+        isEntry: output.isEntry,
+        facadeModuleId: output.facadeModuleId,
+        imports: output.imports,
+        moduleIds: output.moduleIds ?? [],
+        code: output.code,
+      });
+    }
+
+    const html = bundle["index.html"];
+
+    const entryFileNames =
+      html?.type === "asset" && typeof html.source === "string"
+        ? [...html.source.matchAll(/<script\b([^>]*)>/g)]
+            .filter(([, attrs]) => /\btype=["']module["']/.test(attrs ?? ""))
+            .flatMap(([, attrs]) => {
+              const src = attrs?.match(/\bsrc=["']([^"']+)["']/)?.[1];
+
+              if (src === undefined) return [];
+
+              const pathname = new URL(src, "https://omnyo.invalid/").pathname;
+
+              return chunks
+                .filter((chunk) => pathname.endsWith(`/${chunk.fileName}`))
+                .map((chunk) => chunk.fileName);
+            })
+        : undefined;
+
+    return computeBundleStats(
+      chunks,
+      MEASURED_ROUTE_CLOSURES,
+      warn,
+      appDir,
+      entryFileNames,
+    );
+  };
 
   return {
     name: "omnyo:bundle-stats",
@@ -201,48 +264,23 @@ export function bundleStats(): Plugin {
     configResolved(config) {
       appDir = config.root;
     },
+    buildStart() {
+      pendingStats = null;
+    },
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        pendingStats = collectFromBundle(bundle, (message) =>
+          this.warn(message),
+        );
+      },
+    },
     async writeBundle(_options, bundle) {
-      const chunks: BundleStatsChunkInput[] = [];
+      const stats =
+        pendingStats ??
+        collectFromBundle(bundle, (message) => this.warn(message));
 
-      for (const output of Object.values(bundle)) {
-        if (output.type !== "chunk") continue;
-        chunks.push({
-          fileName: output.fileName,
-          isEntry: output.isEntry,
-          facadeModuleId: output.facadeModuleId,
-          imports: output.imports,
-          moduleIds: output.moduleIds ?? [],
-          code: output.code,
-        });
-      }
-
-      const html = bundle["index.html"];
-
-      const entryFileNames =
-        html?.type === "asset" && typeof html.source === "string"
-          ? [...html.source.matchAll(/<script\b([^>]*)>/g)]
-              .filter(([, attrs]) => /\btype=["']module["']/.test(attrs ?? ""))
-              .flatMap(([, attrs]) => {
-                const src = attrs?.match(/\bsrc=["']([^"']+)["']/)?.[1];
-
-                if (src === undefined) return [];
-
-                const pathname = new URL(src, "https://omnyo.invalid/")
-                  .pathname;
-
-                return chunks
-                  .filter((chunk) => pathname.endsWith(`/${chunk.fileName}`))
-                  .map((chunk) => chunk.fileName);
-              })
-          : undefined;
-
-      const stats = computeBundleStats(
-        chunks,
-        MEASURED_ROUTE_CLOSURES,
-        (message) => this.warn(message),
-        appDir,
-        entryFileNames,
-      );
+      pendingStats = null;
 
       if (stats === null) return;
       const target = resolve(appDir, "bundle-stats.json");

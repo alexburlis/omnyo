@@ -712,6 +712,28 @@ export const threads = sqliteTable(
   ],
 );
 
+export const pluginThreadWorkspaceReleases = sqliteTable(
+  "plugin_thread_workspace_releases",
+  {
+    threadId: text("thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    pluginId: text("plugin_id").notNull(),
+    turnRequestSequence: integer("turn_request_sequence").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    releasedAt: integer("released_at").notNull(),
+  },
+  (table) => [
+    check(
+      "plugin_thread_workspace_releases_sequence_check",
+      sql`${table.turnRequestSequence} >= 0`,
+    ),
+  ],
+);
+
 export const threadPluginMetadata = sqliteTable(
   "thread_plugin_metadata",
   {
@@ -1503,6 +1525,7 @@ export const threadFailures = sqliteTable(
     waitId: text("wait_id"),
     state: text("state").$type<InboxFailureState>().notNull(),
     reason: text("reason").notNull(),
+    errorCode: text("error_code"),
     decisionDeadline: integer("decision_deadline"),
     retryQueuedMessageId: text("retry_queued_message_id"),
     receiptId: text("receipt_id"),

@@ -2,7 +2,9 @@ import remend from "remend";
 import { closeUnterminatedMarkdownCodeSpan } from "@omnyo/client-core";
 import {
   closesAnyIndentMarkdownFence,
+  isMarkdownImageLikeLine,
   isMarkdownListLikeLine,
+  MARKDOWN_IMAGE_LINE_START_PATTERN,
   MARKDOWN_INDENTED_CONTINUATION_PATTERN,
   MARKDOWN_LIST_MARKER_PATTERN,
   parseAnyIndentMarkdownFenceStart,
@@ -104,6 +106,14 @@ export function splitStreamingMarkdown(
         lastNonBlankLine !== null &&
         isMarkdownListLikeLine(lastNonBlankLine) &&
         MARKDOWN_LIST_MARKER_PATTERN.test(nextLine)
+      ) {
+        continue;
+      }
+
+      if (
+        lastNonBlankLine !== null &&
+        isMarkdownImageLikeLine(lastNonBlankLine) &&
+        MARKDOWN_IMAGE_LINE_START_PATTERN.test(nextLine)
       ) {
         continue;
       }

@@ -1,8 +1,8 @@
 export const label =
-  "Settings → Keyboard in Omnyo: the Threads shortcuts list New thread, Search threads, Archive thread, Shelve thread and Next thread. You click Archive thread's Unassigned shortcut, it shows Press keys, and the new shortcut ⌥⌘A appears with a reset button.";
+  "Settings → Keyboard in Omnyo: the Threads shortcuts list New chat, Search threads, Archive thread, Shelve thread and Next thread. You click Archive thread's Unassigned shortcut, it shows Press keys, and the new shortcut ⌥⌘A appears with a reset button.";
 
 const ROWS = [
-  { name: "New thread", keys: ["⇧", "⌘", "O"] },
+  { name: "New chat", keys: ["⇧", "⌘", "O"] },
   { name: "Search threads", keys: ["⌘", "K"] },
   { name: "Archive thread", keys: [] },
   { name: "Shelve thread", keys: ["⇧", "⌘", "F"] },

@@ -51,17 +51,15 @@ export function ThreadPromptModeCard({
           : null
       }
     >
-      <div className="px-3 pb-2.5 pt-2">
-        <p className="text-2xs font-medium text-subtle-foreground">
+      <p
+        className="whitespace-pre-wrap px-3 py-1.5 text-xs leading-5 text-foreground"
+        title={promptText}
+      >
+        <span className="mr-1.5 font-medium text-subtle-foreground">
           Planning for
-        </p>
-        <p
-          className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed text-foreground"
-          title={promptText}
-        >
-          {hasPrompt ? promptText : "No request text."}
-        </p>
-      </div>
+        </span>
+        {hasPrompt ? promptText : "No request text."}
+      </p>
     </CollapsibleActiveStackCard>
   );
 }

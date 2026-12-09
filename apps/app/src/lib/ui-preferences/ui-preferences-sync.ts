@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { SetStateAction, WritableAtom } from "jotai";
 import { getDefaultStore } from "jotai";
 import {
+  getUiPreferenceDefault,
   parseUiPreferenceValue,
   type UiPreferenceEntry,
   type UiPreferenceKey,
@@ -57,6 +58,8 @@ let context: UiPreferencesSyncContext | null = null;
 
 let syncFailureNotified = false;
 
+const syncStateListeners = new Set<() => void>();
+
 function getSyncState<Key extends UiPreferenceKey>(
   key: Key,
 ): PreferenceSyncState<Key> {
@@ -67,11 +70,27 @@ function setSyncState<Key extends UiPreferenceKey>(
   key: Key,
   state: PreferenceSyncState<Key>,
 ): void {
+  const previousKind = syncStates.get(key)?.kind ?? "idle";
+
   if (state.kind === "idle") {
     syncStates.delete(key);
   } else {
     syncStates.set(key, state as PreferenceSyncState<UiPreferenceKey>);
   }
+
+  if (previousKind !== state.kind) {
+    for (const listener of syncStateListeners) listener();
+  }
+}
+
+export function subscribeUiPreferenceSyncState(
+  listener: () => void,
+): () => void {
+  syncStateListeners.add(listener);
+
+  return () => {
+    syncStateListeners.delete(listener);
+  };
 }
 
 function areUiPreferenceValuesEqual(left: unknown, right: unknown): boolean {
@@ -138,6 +157,46 @@ export function startUiPreferencesSync(
 
 export function hasPendingUiPreferenceWrite(key: UiPreferenceKey): boolean {
   return getSyncState(key).kind === "writing";
+}
+
+export function resolveEffectiveUiPreferenceValue<Key extends UiPreferenceKey>(
+  key: Key,
+  args: {
+    atomValue: UiPreferenceValue<Key>;
+    queryData: UiPreferencesResponse | undefined;
+    hasPendingWrite: boolean;
+  },
+): UiPreferenceValue<Key> {
+  if (args.hasPendingWrite) {
+    return importUiPreferenceValueV1(key, args.atomValue);
+  }
+
+  const entry = args.queryData?.preferences[key];
+
+  if (entry !== undefined) {
+    return importUiPreferenceValueV1(key, entry.value);
+  }
+
+  return importUiPreferenceValueV1(key, args.atomValue);
+}
+
+export function readEffectiveUiPreferenceValue<Key extends UiPreferenceKey>(
+  key: Key,
+  queryClient: QueryClient,
+  store: JotaiStore,
+): UiPreferenceValue<Key> {
+  const registered = registry.get(key) as RegisteredPreference<Key> | undefined;
+
+  const atomValue =
+    registered === undefined
+      ? getUiPreferenceDefault(key)
+      : store.get(registered.valueAtom);
+
+  return resolveEffectiveUiPreferenceValue(key, {
+    atomValue,
+    queryData: getCachedUiPreferences(queryClient),
+    hasPendingWrite: hasPendingUiPreferenceWrite(key),
+  });
 }
 
 export function reconcileUiPreferences(response: UiPreferencesResponse): void {
@@ -349,6 +408,7 @@ export async function waitForUiPreferenceWrites(): Promise<void> {
 
 export function resetUiPreferencesSyncForTest(): void {
   syncStates.clear();
+  syncStateListeners.clear();
   context = null;
   syncFailureNotified = false;
 }

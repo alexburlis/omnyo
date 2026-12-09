@@ -239,7 +239,9 @@ export async function transcribeVoiceInput(
   file: File,
   prompt?: string,
   signal?: AbortSignal,
-  diagnostic?: VoiceTranscriptionContext,
+  diagnostic?: VoiceTranscriptionContext & {
+    willRetryProviderFailure?: boolean;
+  },
 ): Promise<SystemVoiceTranscriptionResponse> {
   const trimmedPrompt = prompt?.trim();
 
@@ -253,6 +255,9 @@ export async function transcribeVoiceInput(
         ? {
             recordingId: diagnostic.recordingId,
             attempt: String(diagnostic.attempt),
+            ...(diagnostic.willRetryProviderFailure
+              ? { willRetryProviderFailure: "true" }
+              : {}),
           }
         : {}),
     },

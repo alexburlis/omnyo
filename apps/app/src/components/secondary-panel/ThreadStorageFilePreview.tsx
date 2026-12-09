@@ -9,8 +9,7 @@ import { OmnyoSourceCodeSplit } from "@/components/code/SourceCodeHost";
 import { hashSourceContents } from "@/components/code/source-code-budget";
 import { useRequestPierreWorkerPool } from "@/lib/pierre-worker-pool-gate";
 import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
-import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
-import { extractErrorMessage } from "@omnyo/domain/core-ui";
+import { asHttpError, formatErrorForDisplay } from "@/lib/http-error";
 import type {
   FilePreview,
   FilePreviewLineRange,
@@ -87,11 +86,11 @@ function getTextPreviewKind(
 }
 
 function resolveFilePreviewErrorMessage(error: Error): string | null {
-  const httpError = asHttpError(error);
-
-  return httpError === null
-    ? extractErrorMessage(error.message)
-    : getHttpErrorMessage(httpError);
+  return formatErrorForDisplay(
+    error,
+    "Couldn’t load file preview",
+    "file_preview_failed",
+  );
 }
 
 interface ResolveSecondaryPanelFilePreviewStateArgs {

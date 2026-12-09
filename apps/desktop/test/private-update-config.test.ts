@@ -330,40 +330,53 @@ describe("private numeric release and artifact contract", () => {
     { ...release, files: [{ ...release.files[0], sha512: "not-a-digest" }] },
     { ...release, files: [{ ...release.files[0], size: 0 }] },
     { ...release, files: [{ ...release.files[0], size: 3 * 1024 ** 3 }] },
-  ])("refuses an invalid private release before a ZIP request", (input) => {
-    expect(() => parsePrivateReleaseInfo(input, baseUrl, "0.46.1")).toThrow(
-      "Private update release is invalid",
-    );
-  });
+  ])(
+    "refuses an invalid private release with a safe gate before a ZIP request",
+    (input) => {
+      expect(() => parsePrivateReleaseInfo(input, baseUrl, "0.46.1")).toThrow(
+        /Private update release is invalid \([a-zA-Z-]+\)/,
+      );
+    },
+  );
 });
 
-it("imports only the finite legacy feed identity and collapses equal dual namespaces", () => {
+it("requires canonical omnyoPrivate metadata and rejects missing or legacy-only manifests", () => {
   const { omnyoPrivate, ...common } = release;
   const legacy = { ...common, bbPrivate: omnyoPrivate };
   const expected = parsePrivateReleaseInfo(release, baseUrl, "0.46.1");
   expect(expected?.omnyoPrivate).toEqual(omnyoPrivate);
-  expect(expected).not.toHaveProperty("bbPrivate");
-  expect(parsePrivateReleaseInfo(legacy, baseUrl, "0.46.1")).toEqual(expected);
-  expect(
-    parsePrivateReleaseInfo(
-      { ...release, bbPrivate: omnyoPrivate },
-      baseUrl,
-      "0.46.1",
-    ),
-  ).toEqual(expected);
-  expect(() =>
-    parsePrivateReleaseInfo(
-      { ...release, bbPrivate: { ...omnyoPrivate, protocolVersion: 999 } },
-      baseUrl,
-      "0.46.1",
-    ),
-  ).toThrow("Private update release is invalid");
-  expect(() =>
-    parsePrivateReleaseInfo({ ...release, bbPrivate: null }, baseUrl, "0.46.1"),
-  ).toThrow("Private update release is invalid");
-  expect(() => parsePrivateReleaseInfo(common, baseUrl, "0.46.1")).toThrow(
-    "Private update release is invalid",
+  expect(() => parsePrivateReleaseInfo(legacy, baseUrl, "0.46.1")).toThrow(
+    "Private update release is invalid (schema)",
   );
+  expect(() => parsePrivateReleaseInfo(common, baseUrl, "0.46.1")).toThrow(
+    "Private update release is invalid (schema)",
+  );
+  expect(() =>
+    parsePrivateReleaseInfo(
+      {
+        ...release,
+        omnyoPrivate: { ...omnyoPrivate, appId: "dev.omnyo.official" },
+      },
+      baseUrl,
+      "0.46.1",
+    ),
+  ).toThrow("Private update release is invalid (appId)");
+});
+
+it("includes safe configuration gate without echoing payload secrets", () => {
+  try {
+    parsePrivateUpdateConfig({
+      ...configured,
+      url: "https://attacker.example/private-updates/latest/macos/?token=synthetic",
+    });
+    expect.unreachable();
+  } catch (error) {
+    expect(String(error)).toContain(
+      "Private update configuration is invalid (url)",
+    );
+    expect(String(error)).not.toContain("synthetic");
+    expect(String(error)).not.toContain("attacker.example");
+  }
 });
 
 it("publishes the Windows feed under the canonical omnyoPrivate key only", () => {

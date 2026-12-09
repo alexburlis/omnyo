@@ -19,7 +19,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { matchPath, useLocation, useNavigate } from "react-router-dom";
+import {
+  matchPath,
+  useLocation,
+  useNavigate,
+  type NavigateOptions,
+} from "react-router-dom";
 import type {
   ExperimentalThreadBootstrapData,
   experimental_AppContext,
@@ -93,7 +98,7 @@ import {
 } from "@/lib/route-paths";
 import { getPluginSlotSnapshot } from "@/lib/plugin-slots";
 import {
-  getWorkflowGraphPath,
+  getStateMachinesPanelPath,
   hasWorkflowsPanel,
   isStateMachinesPanel,
 } from "@/lib/workflow-panel-routes";
@@ -115,6 +120,8 @@ import {
   useThreadPluginBootstrap,
 } from "@/hooks/queries/thread-queries";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
+import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
+import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
 import { normalizeExperimentalFileOpenOptions } from "@/lib/live-file-navigation";
 import {
   getPluginFixedTabOwnerId,
@@ -521,7 +528,38 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
   const pluginId = usePluginId();
   const location = useLocation();
   const openThreadPanelHandler = usePluginThreadPanelOpenHandler();
-  const navigate = useNavigate();
+  const fallbackNavigate = useNavigate();
+  const routeNavigation = useOptionalRouteNavigation();
+
+  const navigate = useCallback(
+    (path: string, options?: NavigateOptions) => {
+      if (routeNavigation !== null) {
+        routeNavigation.navigate(path, options);
+
+        return;
+      }
+
+      void fallbackNavigate(path, options);
+    },
+    [fallbackNavigate, routeNavigation],
+  );
+
+  const navigateImmediately = useCallback(
+    (
+      path: string,
+      options?: { replace?: boolean; state?: NavigateOptions["state"] },
+    ) => {
+      if (routeNavigation !== null) {
+        routeNavigation.navigateImmediately(path, options);
+
+        return;
+      }
+
+      void fallbackNavigate(path, options);
+    },
+    [fallbackNavigate, routeNavigation],
+  );
+
   const appNavigation = useAppNavigationHost();
   const store = useStore();
   const queryClient = useQueryClient();
@@ -529,6 +567,48 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
   const setRootComposeProjectId = useSetRootComposeProjectId();
 
   const playChatOpenHaptic = useChatOpenHaptic();
+  const foregroundReleaseRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      foregroundReleaseRef.current?.();
+      foregroundReleaseRef.current = null;
+    },
+    [],
+  );
+
+  const navigateThreadRoute = useCallback(
+    (routePath: string) => {
+      if (!isCompact) {
+        foregroundReleaseRef.current?.();
+        const release = beginForegroundThreadOpen(routePath);
+        foregroundReleaseRef.current = release;
+        navigateImmediately(routePath);
+
+        const releaseAfterPaint = () => {
+          if (foregroundReleaseRef.current === release) {
+            foregroundReleaseRef.current = null;
+          }
+
+          release();
+        };
+
+        if (
+          typeof window !== "undefined" &&
+          typeof window.requestAnimationFrame === "function"
+        ) {
+          window.requestAnimationFrame(releaseAfterPaint);
+        } else {
+          setTimeout(releaseAfterPaint, 0);
+        }
+
+        return;
+      }
+
+      void navigate(routePath);
+    },
+    [isCompact, navigate, navigateImmediately],
+  );
 
   const toThread = useCallback<experimental_AppNavigate["toThread"]>(
     (threadId, options) => {
@@ -539,6 +619,8 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       ) {
         playChatOpenHaptic(threadId);
       }
+
+      void prefetchThreadOpen(queryClient, threadId);
 
       const open = (projectId: string) => {
         store.set(getThreadConversationCollapsedAtom(threadId), false);
@@ -555,7 +637,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
           return;
         }
 
-        void navigate(getThreadRoutePath({ projectId, threadId }));
+        navigateThreadRoute(getThreadRoutePath({ projectId, threadId }));
       };
 
       const cached = lookupCachedThread(queryClient, threadId);
@@ -569,9 +651,16 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       void sdk.threads
         .get({ threadId })
         .then((thread) => open(thread.projectId))
-        .catch(() => navigate(`/threads/${threadId}`));
+        .catch(() => navigateThreadRoute(`/threads/${threadId}`));
     },
-    [isCompact, navigate, playChatOpenHaptic, queryClient, store],
+    [
+      isCompact,
+      navigate,
+      navigateThreadRoute,
+      playChatOpenHaptic,
+      queryClient,
+      store,
+    ],
   );
 
   const experimental_prefetchThreadOpen = useCallback<
@@ -592,7 +681,7 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
       const route =
         isStateMachinesPanel(panel) &&
         hasWorkflowsPanel(getPluginSlotSnapshot().navPanels)
-          ? getWorkflowGraphPath(options?.subPath)
+          ? getStateMachinesPanelPath(options?.subPath)
           : getPluginPanelRoutePath({ ...panel, subPath: options?.subPath });
 
       void navigate(route, options?.replace ? { replace: true } : undefined);

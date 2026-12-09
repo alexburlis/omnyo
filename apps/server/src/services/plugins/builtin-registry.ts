@@ -186,11 +186,6 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       defaultEnabled: true,
     },
     {
-      name: "thread-list",
-      pluginId: "thread-list",
-      defaultEnabled: true,
-    },
-    {
       name: "prompt-library",
       pluginId: "omnyo--prompt-library",
       defaultEnabled: true,

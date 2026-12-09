@@ -108,6 +108,8 @@ export interface InvocationModel {
   maxAttempts: number;
   retainedBytes: number;
   homeThreadId: string | null;
+  failureReason?: string | null;
+  dismissedAt?: number | null;
   phase: InvocationPhase;
 }
 
@@ -165,6 +167,7 @@ export type InvocationEvent =
       candidate: InvocationResult | null;
       receivedAt: number | null;
       dueAt: number;
+      failureReason?: string | null;
       clearUnknownAcknowledged?: boolean;
     }
   | {
@@ -173,6 +176,7 @@ export type InvocationEvent =
       attempt: number;
       nextRetryAt: number;
     }
+  | { kind: "dismiss"; at: number }
   | { kind: "retire" };
 
 export function isInvocationOwned(phase: InvocationPhase): boolean {
@@ -213,6 +217,8 @@ export function decodeInvocation(record: Invocation): InvocationModel {
     maxAttempts: record.maxAttempts,
     retainedBytes: record.retainedBytes,
     homeThreadId: record.homeThreadId,
+    failureReason: record.failureReason ?? null,
+    dismissedAt: record.dismissedAt ?? null,
   };
 
   let phase: InvocationPhase;
@@ -350,6 +356,8 @@ export function encodeInvocation(model: InvocationModel): Invocation {
     maxAttempts: model.maxAttempts,
     retainedBytes: model.retainedBytes,
     homeThreadId: model.homeThreadId,
+    failureReason: model.failureReason ?? null,
+    dismissedAt: model.dismissedAt ?? null,
     owned: isInvocationOwned(model.phase),
   };
 
@@ -621,6 +629,7 @@ export function transitionInvocation(
         case "observe-running":
         case "observe-quiescent":
         case "schedule-retry":
+        case "dismiss":
         case "retire":
           return invalidTransition(phase, event);
         default:
@@ -872,6 +881,8 @@ export function transitionInvocation(
           return {
             ...model,
             retainedBytes: event.retainedBytes,
+            failureReason: event.failureReason ?? null,
+            dismissedAt: null,
             phase: {
               kind: "terminal",
               status: event.status,
@@ -896,6 +907,7 @@ export function transitionInvocation(
         case "exhaust-budget":
         case "fail-before-dispatch":
         case "schedule-retry":
+        case "dismiss":
         case "retire":
           return invalidTransition(phase, event);
         default:
@@ -909,12 +921,16 @@ export function transitionInvocation(
             ...model,
             attemptId: event.attemptId,
             attempt: event.attempt,
+            failureReason: null,
+            dismissedAt: null,
             phase: {
               kind: "retry-wait",
               nextRetryAt: event.nextRetryAt,
               dueAt: event.nextRetryAt,
             },
           };
+        case "dismiss":
+          return { ...model, dismissedAt: event.at };
         case "retire":
           return { ...model, phase: { ...phase, retired: true } };
         case "defer-admission":

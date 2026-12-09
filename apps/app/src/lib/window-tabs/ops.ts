@@ -1,4 +1,5 @@
 import type { WindowTab, WindowTabDirection, WindowTabsState } from "./types";
+import { createRandomUuid } from "../random-uuid";
 
 export const MAX_WINDOW_TABS = 12;
 
@@ -9,7 +10,7 @@ interface OpenTabOptions {
 }
 
 function createWindowTabId(): string {
-  return `window-tab-${crypto.randomUUID()}`;
+  return `window-tab-${createRandomUuid()}`;
 }
 
 function activeTabIndex(state: WindowTabsState): number {
@@ -63,6 +64,36 @@ export function closeOtherTabs(
   if (kept === undefined || state.tabs.length === 1) return state;
 
   return { tabs: [kept], activeTabId: kept.id };
+}
+
+export function closeTabsToRight(
+  state: WindowTabsState,
+  id: string,
+): WindowTabsState {
+  const index = state.tabs.findIndex((tab) => tab.id === id);
+
+  if (index === -1 || index >= state.tabs.length - 1) return state;
+
+  const tabs = state.tabs.slice(0, index + 1);
+  const activeStillPresent = tabs.some((tab) => tab.id === state.activeTabId);
+
+  return { tabs, activeTabId: activeStillPresent ? state.activeTabId : id };
+}
+
+export function duplicateTab(
+  state: WindowTabsState,
+  id: string,
+): WindowTabsState {
+  const index = state.tabs.findIndex((tab) => tab.id === id);
+  const source = index === -1 ? undefined : state.tabs[index];
+
+  if (source === undefined || state.tabs.length >= MAX_WINDOW_TABS) return state;
+
+  const duplicated = { ...source, id: createWindowTabId() };
+  const tabs = state.tabs.slice();
+  tabs.splice(index + 1, 0, duplicated);
+
+  return { tabs, activeTabId: duplicated.id };
 }
 
 export function activateTab(

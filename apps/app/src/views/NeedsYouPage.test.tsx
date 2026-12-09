@@ -250,4 +250,196 @@ describe("Needs you", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.queryByText("A previous error")).toBeNull();
   });
+
+  it("sorts items within each section newest-to-oldest", async () => {
+    inbox.snapshot = {
+      revision: "rev_order",
+      generatedAt: Date.now(),
+      inbox: [
+        {
+          ...entry("thr_old", "Older inbox question", "needs-you"),
+          sortAt: 100,
+        },
+        {
+          ...entry("thr_new", "Newer inbox question", "needs-you"),
+          sortAt: 300,
+        },
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 2,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    const pluginItems: readonly ExperimentalNeedsYouItem[] = [
+      {
+        id: "plug_mid",
+        space: "tools",
+        kind: "waiting",
+        title: "Middle plugin item",
+        since: 200,
+        open: vi.fn(),
+        dismiss: async () => () => {},
+      },
+      {
+        id: "plug_newest",
+        space: "tools",
+        kind: "waiting",
+        title: "Newest plugin item",
+        since: 400,
+        open: vi.fn(),
+        dismiss: async () => () => {},
+      },
+    ];
+
+    setPluginSlotRegistrations(
+      "workdesk",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "actions", useItems: () => pluginItems }],
+      }),
+    );
+
+    renderPage();
+
+    const section = await screen.findByRole("region", {
+      name: "Agents waiting",
+    });
+
+    const titles = within(section)
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+
+    expect(titles).toEqual([
+      "Newest plugin item",
+      "Newer inbox question",
+      "Middle plugin item",
+      "Older inbox question",
+    ]);
+  });
+
+  it("retries all failed items from the Failed section header", async () => {
+    const continueAll = vi
+      .spyOn(sdk.threads, "experimental_continueAll")
+      .mockResolvedValue({
+        results: [
+          {
+            threadId: "thr_problem",
+            outcome: "sent",
+            queuedMessageId: null,
+            message: null,
+          },
+        ],
+      });
+
+    renderPage();
+
+    const failedSection = await screen.findByRole("region", { name: "Failed" });
+    fireEvent.click(
+      within(failedSection).getByRole("button", { name: "Retry all" }),
+    );
+    await waitFor(() => expect(continueAll).toHaveBeenCalledOnce());
+  });
+
+  it("displays failure errorCode badge and deduplicates identical Failed causes", async () => {
+    inbox.snapshot = {
+      revision: "rev_failed",
+      generatedAt: Date.now(),
+      inbox: [
+        {
+          ...entry("thr_coded_fail", "Failing task", "failed"),
+          reason: {
+            threadId: "thr_coded_fail",
+            kind: "failure",
+            text: "Failed: Upstream request timed out [provider_timeout]",
+          },
+          card: {
+            kind: "problem",
+            causes: [
+              {
+                receiptId: "rcpt_dup_1",
+                cause: "problem",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Failed: Upstream request timed out",
+                at: 100,
+              },
+              {
+                receiptId: "rcpt_dup_2",
+                cause: "problem",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Upstream request timed out [provider_timeout]",
+                at: 100,
+              },
+              {
+                receiptId: "rcpt_unique",
+                cause: "result",
+                threadId: "thr_coded_fail",
+                fromTitle: null,
+                summary: "Retry limit reached",
+                at: 100,
+              },
+            ],
+            primary: {
+              kind: "resume",
+              targetThreadId: "thr_coded_fail",
+              targetTitle: null,
+            },
+            actions: ["archive", "reply"],
+            questionIds: [],
+            questionMode: null,
+            questionFrom: null,
+            snoozedQuestionUntil: null,
+            stillOnYou: null,
+            notAssessed: null,
+            failure: {
+              threadId: "thr_coded_fail",
+              reason: "Upstream request timed out",
+              errorCode: "provider_timeout",
+              queuedCount: 0,
+              scheduledCount: 0,
+            },
+            since: 100,
+          },
+        },
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 1,
+        inbox: 1,
+        questions: 0,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderPage();
+
+    const failedSection = await screen.findByRole("region", { name: "Failed" });
+    expect(within(failedSection).getByText("Failing task")).toBeTruthy();
+    expect(
+      within(failedSection).getByText("Upstream request timed out"),
+    ).toBeTruthy();
+    expect(within(failedSection).getByText("provider_timeout").tagName).toBe(
+      "CODE",
+    );
+    expect(
+      within(failedSection).queryByText("Failed: Upstream request timed out"),
+    ).toBeNull();
+    expect(within(failedSection).getByText("Retry limit reached")).toBeTruthy();
+  });
 });

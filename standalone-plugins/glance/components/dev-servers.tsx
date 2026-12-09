@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_usePluginId,
   experimental_useThreadBootstrapData,
   type ExperimentalThreadBootstrapData,
   UrlLink,
   useComposer,
-  useComposers,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -21,10 +21,10 @@ import {
   type GlanceRpcContract,
 } from "../contract";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
-import { StatusDot, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
+import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-
-export const devServersPopupId = "dev-servers";
+import { createRandomUuid } from "../lib/random-uuid";
 
 type ServerState = DevServerRow["status"]["state"];
 
@@ -40,7 +40,7 @@ const statusLabels: Record<ServerState, string> = {
 
 const statusTones: Record<ServerState, StatusTone> = {
   online: "active",
-  stopped: "neutral",
+  stopped: "error",
   starting: "pending",
   conflict: "warning",
   error: "error",
@@ -107,62 +107,249 @@ function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): Ser
 
   if (label.hostname === "127.0.0.1") label.hostname = "localhost";
 
-  const loopback = label.hostname === "localhost" || label.hostname === "[::1]";
-
   return {
     state,
     endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
-    short: loopback && label.port !== "" ? label.port : label.host,
+    short: label.host,
     detail: fresh ? row.status.detail : null,
     guidance: serverGuidance(state, row.status.detail, fresh),
   };
 }
 
 const chipClass =
-  "inline-flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "inline-flex h-7 min-w-0 max-w-60 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const splitChipButtonClass =
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const splitChipMiddleClass =
+  "inline-flex h-7 shrink-0 items-center justify-center px-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const splitChipEndClass =
+  "inline-flex h-7 shrink-0 items-center justify-center rounded-r-md pl-1 pr-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+const popoverActionRowClass =
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
+
+function ServerStatusText({ view }: { view: ServerView }) {
+  return view.state === "error" ? (
+    <span title={view.detail ?? undefined}>An error occurred</span>
+  ) : (
+    <span>{statusLabels[view.state]}</span>
+  );
+}
+
+function ServerMetaRow({
+  row,
+  view,
+  history,
+}: {
+  row: DevServerRow;
+  view: ServerView;
+  history: string | null;
+}) {
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
+      {view.state === "stopped" ? null : (
+        <>
+          <ServerStatusText view={view} />
+          <span>·</span>
+        </>
+      )}
+      <span>{row.preview.hostName}</span>
+      {history === null ? null : (
+        <>
+          <span>·</span>
+          <span>{history}</span>
+        </>
+      )}
+    </div>
+  );
+}
 
 function ServerChip({
   row,
   view,
-  showDetails,
+  recent,
+  serverError,
+  onRestart,
+  onRefresh,
 }: {
   row: DevServerRow;
   view: ServerView;
-  showDetails: () => void;
+  recent: boolean;
+  serverError: string | null;
+  onRestart: () => void;
+  onRefresh: () => void;
 }) {
-  const { state, endpoint, short } = view;
-  const title = `${endpoint} · ${statusLabels[state]} on ${row.preview.hostName}`;
+  const [open, setOpen] = useState(false);
+  const { state, endpoint, short, guidance } = view;
 
-  if (state === "online")
-    return (
-      <UrlLink
-        href={new URL(row.preview.remoteUrl, window.location.href).href}
-        className={chipClass}
-        aria-label={`Open ${endpoint}`}
-        title={title}
-      >
-        <StatusDot tone={statusTones[state]} />
-        <span className="min-w-0 truncate tabular-nums">{short}</span>
-        <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
-      </UrlLink>
-    );
+  const canRestart =
+    (state === "online" || state === "stopped" || state === "error") && serverError === null;
 
-  return (
+  const hasInlineRestart = canRestart;
+
+  const title =
+    state === "stopped"
+      ? `${endpoint} on ${row.preview.hostName}`
+      : `${endpoint} · ${statusLabels[state]} on ${row.preview.hostName}`;
+
+  const history = serverHistory(row, recent);
+  const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
+  const note = guidance.error ?? guidance.hint;
+
+  const triggerClass = state === "online" || hasInlineRestart ? splitChipButtonClass : chipClass;
+
+  const trigger = (
     <button
       type="button"
-      className={chipClass}
-      aria-label={`${endpoint}, ${statusLabels[state]}. Show dev servers`}
+      className={triggerClass}
+      aria-busy={state === "starting" ? "true" : undefined}
+      aria-label={`${endpoint}, ${statusLabels[state]}. Server details`}
       title={title}
-      onClick={showDetails}
     >
-      <StatusDot tone={statusTones[state]} />
+      {state === "starting" ? (
+        <Icon
+          name="Spinner"
+          className="size-3.5 shrink-0 motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+      ) : (
+        <StatusDot tone={statusTones[state]} />
+      )}
       <span className="min-w-0 truncate tabular-nums">{short}</span>
-      <span className={state === "unknown" ? "sr-only" : "shrink-0"}>{statusLabels[state]}</span>
+      {state === "online" || state === "stopped" ? null : (
+        <span className="shrink-0">{statusLabels[state]}</span>
+      )}
     </button>
+  );
+
+  return (
+    <div className="inline-flex h-7 min-w-0 max-w-60 items-center">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+        <PopoverContent
+          align="end"
+          side="top"
+          sideOffset={6}
+          mobileTitle={endpoint}
+          aria-label={`Dev server ${endpoint}`}
+          className="w-60 max-w-[calc(100vw-2rem)] p-1.5"
+        >
+          <div className="px-2 py-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <StatusDot tone={statusTones[state]} />
+              <span className="min-w-0 truncate tabular-nums" title={row.preview.url}>
+                {endpoint}
+              </span>
+            </div>
+            <ServerMetaRow row={row} view={view} history={history} />
+            {note !== null ? (
+              <p
+                className={`mt-1 text-[11px] ${
+                  guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
+                }`}
+              >
+                {note}
+              </p>
+            ) : null}
+            {serverError !== null ? (
+              <p className="mt-1 text-[11px] text-destructive-text" role="status">
+                {serverError}
+              </p>
+            ) : null}
+          </div>
+          <div className="my-1 border-t border-border" />
+          <div className="flex flex-col gap-0.5">
+            {state === "online" ? (
+              <UrlLink
+                href={remoteHref}
+                className={popoverActionRowClass}
+                aria-label={`Open ${endpoint}`}
+                onClick={() => setOpen(false)}
+              >
+                <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>Open</span>
+              </UrlLink>
+            ) : null}
+            {canRestart || state === "starting" ? (
+              <button
+                type="button"
+                className={popoverActionRowClass}
+                disabled={!canRestart}
+                aria-busy={state === "starting"}
+                aria-label={`Restart ${endpoint}`}
+                onClick={() => {
+                  setOpen(false);
+                  onRestart();
+                }}
+              >
+                {state === "starting" ? (
+                  <Icon
+                    name="Spinner"
+                    className="size-3.5 shrink-0 motion-safe:animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Icon name="RotateCcw" className="size-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{state === "starting" ? "Starting…" : "Restart"}</span>
+              </button>
+            ) : null}
+            {state === "unknown" || serverError !== null ? (
+              <button
+                type="button"
+                className={popoverActionRowClass}
+                onClick={() => {
+                  onRefresh();
+                  setOpen(false);
+                }}
+              >
+                <Icon name="RotateCcw" className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{serverError !== null ? "Retry" : "Refresh"}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={popoverActionRowClass}
+              onClick={() => {
+                void experimental_copyToClipboard({ text: row.preview.url });
+                setOpen(false);
+              }}
+            >
+              <Icon name="Copy" className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Copy URL</span>
+            </button>
+          </div>
+        </PopoverContent>
+      </Popover>
+      {state === "online" ? (
+        <UrlLink
+          href={remoteHref}
+          className={splitChipMiddleClass}
+          aria-label={`Open ${endpoint}`}
+          title={`Open ${endpoint}`}
+        >
+          <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
+        </UrlLink>
+      ) : null}
+      {hasInlineRestart ? (
+        <button
+          type="button"
+          className={splitChipEndClass}
+          aria-label={`Restart ${endpoint}`}
+          title={`Restart ${endpoint}`}
+          onClick={onRestart}
+        >
+          <Icon name="RotateCcw" className="size-3.5 shrink-0" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
-function ServerRow({
+function ServerListRow({
   row,
   view,
   recent,
@@ -174,53 +361,74 @@ function ServerRow({
   restart: () => void;
 }) {
   const { state, endpoint, guidance } = view;
-  const canRestart = state === "stopped" || state === "error";
+  const canRestart = state === "online" || state === "stopped" || state === "error";
   const history = serverHistory(row, recent);
-
-  const actions =
-    state === "online" ? (
-      <UrlLink
-        href={new URL(row.preview.remoteUrl, window.location.href).href}
-        className={buttonVariants({ variant: "soft", size: "xs" })}
-        aria-label={`Open ${endpoint}`}
-      >
-        Open
-        <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
-      </UrlLink>
-    ) : canRestart || state === "starting" ? (
-      <Button
-        variant="soft"
-        size="xs"
-        disabled={!canRestart}
-        aria-busy={state === "starting"}
-        aria-label={`Restart ${endpoint}`}
-        onClick={restart}
-      >
-        {state === "starting" ? (
-          <Icon name="Spinner" className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
-        ) : (
-          <Icon name="RotateCcw" className="size-3.5" aria-hidden="true" />
-        )}
-        {state === "starting" ? "Starting…" : "Restart"}
-      </Button>
-    ) : undefined;
+  const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
+  const note = guidance.error ?? guidance.hint;
 
   return (
-    <StatusRow
-      tone={statusTones[state]}
-      title={<span title={row.preview.url}>{endpoint}</span>}
-      status={
-        state === "error" ? (
-          <span title={view.detail ?? undefined}>An error occurred</span>
-        ) : (
-          statusLabels[state]
-        )
-      }
-      meta={[row.preview.hostName, history]}
-      error={guidance.error ?? undefined}
-      detail={guidance.hint ?? undefined}
-      actions={actions}
-    />
+    <li className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-state-hover">
+      <div className="mt-1 shrink-0">
+        <StatusDot tone={statusTones[state]} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-medium text-foreground" title={row.preview.url}>
+          {endpoint}
+        </div>
+        <ServerMetaRow row={row} view={view} history={history} />
+        {note !== null ? (
+          <p
+            className={`mt-0.5 text-[11px] ${
+              guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
+            }`}
+          >
+            {note}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {state === "online" ? (
+          <UrlLink
+            href={remoteHref}
+            className={buttonVariants({ variant: "soft", size: "xs" })}
+            aria-label={`Open ${endpoint}`}
+          >
+            Open
+            <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
+          </UrlLink>
+        ) : null}
+        {canRestart || state === "starting" ? (
+          <Button
+            variant="soft"
+            size="xs"
+            disabled={!canRestart}
+            aria-busy={state === "starting"}
+            aria-label={`Restart ${endpoint}`}
+            onClick={restart}
+          >
+            {state === "starting" ? (
+              <Icon
+                name="Spinner"
+                className="size-3.5 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Icon name="RotateCcw" className="size-3.5" aria-hidden="true" />
+            )}
+            {state === "starting" ? "Starting…" : "Restart"}
+          </Button>
+        ) : null}
+        <button
+          type="button"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          aria-label={`Copy URL for ${endpoint}`}
+          title="Copy URL"
+          onClick={() => void experimental_copyToClipboard({ text: row.preview.url })}
+        >
+          <Icon name="Copy" className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -259,6 +467,8 @@ const MAX_RETAINED_SHELVES = 64;
 
 const retainedShelves = new Map<string, DevServerShelf>();
 
+const shelfListeners = new Map<string, Set<(shelf: DevServerShelf) => void>>();
+
 function shelfRows(shelf: DevServerShelf): DevServerRow[] {
   return [...shelf.active, ...(shelf.recent === null ? [] : [shelf.recent])];
 }
@@ -277,27 +487,72 @@ function newestCheckedAt(shelf: DevServerShelf): number {
   return rows.length === 0 ? 0 : Math.max(...rows.map((row) => row.status.checkedAt));
 }
 
-function rememberRetainedShelf(pluginId: string, threadId: string, shelf: DevServerShelf): void {
+function preferNewerShelf(
+  first: DevServerShelf | null,
+  second: DevServerShelf | null,
+): DevServerShelf | null {
+  if (first === null) return second;
+
+  if (second === null) return first;
+
+  return newestCheckedAt(second) > newestCheckedAt(first) ? second : first;
+}
+
+function rememberRetainedShelf(
+  pluginId: string,
+  threadId: string,
+  shelf: DevServerShelf,
+  notify = true,
+): void {
   const key = shelfCacheKey(pluginId, threadId);
 
   if (!hasShelfRows(shelf)) {
     retainedShelves.delete(key);
+  } else {
+    retainedShelves.delete(key);
+    retainedShelves.set(key, shelf);
 
-    return;
+    if (retainedShelves.size > MAX_RETAINED_SHELVES) {
+      const oldest = retainedShelves.keys().next().value;
+
+      if (oldest !== undefined) retainedShelves.delete(oldest);
+    }
   }
 
-  retainedShelves.delete(key);
-  retainedShelves.set(key, shelf);
+  if (!notify) return;
 
-  if (retainedShelves.size > MAX_RETAINED_SHELVES) {
-    const oldest = retainedShelves.keys().next().value;
+  const listeners = shelfListeners.get(key);
 
-    if (oldest !== undefined) retainedShelves.delete(oldest);
+  if (listeners === undefined) return;
+
+  for (const listener of Array.from(listeners)) listener(shelf);
+}
+
+function subscribeRetainedShelf(
+  pluginId: string,
+  threadId: string,
+  listener: (shelf: DevServerShelf) => void,
+): () => void {
+  const key = shelfCacheKey(pluginId, threadId);
+  let listeners = shelfListeners.get(key);
+
+  if (listeners === undefined) {
+    listeners = new Set();
+    shelfListeners.set(key, listeners);
   }
+
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+
+    if (listeners.size === 0) shelfListeners.delete(key);
+  };
 }
 
 export function resetDevServersCacheForTests(): void {
   retainedShelves.clear();
+  shelfListeners.clear();
 }
 
 function parseBootstrapShelf(bootstrap: ExperimentalThreadBootstrapData): DevServerShelf | null {
@@ -350,8 +605,20 @@ function devServersReducer(
       return state.data.kind === "fresh"
         ? { ...state, data: { kind: "stale", shelf: state.data.shelf, error: null } }
         : state;
-    case "BOOTSTRAP_HYDRATED":
-      return state.data.kind === "empty" ? { ...state, data: stateFromShelf(event.shelf) } : state;
+    case "BOOTSTRAP_HYDRATED": {
+      if (state.data.kind === "empty") return { ...state, data: stateFromShelf(event.shelf) };
+
+      if (
+        (state.data.kind === "fresh" || state.data.kind === "stale") &&
+        hasShelfRows(event.shelf) &&
+        newestCheckedAt(event.shelf) > newestCheckedAt(state.data.shelf)
+      ) {
+        return { ...state, data: stateFromShelf(event.shelf) };
+      }
+
+      return state;
+    }
+
     case "REALTIME_UPDATED":
       return { ...state, data: stateFromShelf(event.shelf) };
     case "FETCH_SUCCEEDED":
@@ -404,10 +671,15 @@ function useDevServers(threadId: string) {
   const bootstrapIsCurrent = bootstrap.status === "ready" && bootstrap.current;
   const bootstrapCurrentRef = useRef(bootstrapIsCurrent);
   bootstrapCurrentRef.current = bootstrapIsCurrent;
+  const bootstrapShelfRef = useRef<DevServerShelf | null>(bootstrapShelf);
+  bootstrapShelfRef.current = bootstrapShelf;
 
   const [state, dispatch] = useReducer(
     devServersReducer,
-    bootstrapShelf ?? retainedShelves.get(shelfCacheKey(pluginId, threadId)) ?? null,
+    preferNewerShelf(
+      retainedShelves.get(shelfCacheKey(pluginId, threadId)) ?? null,
+      bootstrapShelf,
+    ),
     (initialShelf): DevServersViewState => ({
       data: stateFromShelf(initialShelf),
       restarts: new Map(),
@@ -429,20 +701,47 @@ function useDevServers(threadId: string) {
   useEffect(() => {
     if (bootstrapShelf === null) return;
 
-    rememberRetainedShelf(pluginId, threadId, bootstrapShelf);
+    const existing = retainedShelves.get(shelfCacheKey(pluginId, threadId));
+
+    if (existing === undefined || newestCheckedAt(bootstrapShelf) >= newestCheckedAt(existing)) {
+      rememberRetainedShelf(pluginId, threadId, bootstrapShelf, false);
+    }
+
     dispatch({ type: "BOOTSTRAP_HYDRATED", shelf: bootstrapShelf });
   }, [bootstrapShelf, pluginId, threadId]);
+
+  useEffect(
+    () =>
+      subscribeRetainedShelf(pluginId, threadId, (nextShelf) => {
+        if (pendingRef.current.size > 0 || nextShelf === latestShelfRef.current) return;
+
+        if (
+          latestShelfRef.current !== null &&
+          hasShelfRows(nextShelf) &&
+          newestCheckedAt(nextShelf) < newestCheckedAt(latestShelfRef.current)
+        ) {
+          return;
+        }
+
+        latestShelfRef.current = nextShelf;
+        dispatch({ type: "REALTIME_UPDATED", shelf: nextShelf });
+      }),
+    [pluginId, threadId],
+  );
 
   useRealtime(serversRealtimeChannel, (payload) => {
     const parsed = serversRealtimePayloadSchema.safeParse(payload);
 
     if (!parsed.success) return;
 
-    rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
+    if (parsed.data.threadId !== threadId || pendingRef.current.size > 0) {
+      rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
 
-    if (parsed.data.threadId !== threadId || pendingRef.current.size > 0) return;
+      return;
+    }
 
     latestShelfRef.current = parsed.data.shelf;
+    rememberRetainedShelf(pluginId, parsed.data.threadId, parsed.data.shelf);
     dispatch({ type: "REALTIME_UPDATED", shelf: parsed.data.shelf });
   });
 
@@ -459,10 +758,22 @@ function useDevServers(threadId: string) {
       return;
     }
 
-    const starting =
-      latestShelfRef.current?.active.some((row) => row.status.state === "starting") ?? false;
+    const currentRows = latestShelfRef.current === null ? [] : shelfRows(latestShelfRef.current);
 
-    const timer = setTimeout(() => void poll(generation), starting ? 1000 : 10000);
+    const starting = currentRows.some((row) => row.status.state === "starting");
+
+    const oldestCheckedAt =
+      currentRows.length === 0 ? null : Math.min(...currentRows.map((row) => row.status.checkedAt));
+
+    const remainingMs = oldestCheckedAt === null ? null : oldestCheckedAt + 15000 - Date.now();
+
+    const delay = starting
+      ? 1000
+      : remainingMs !== null && remainingMs > 0
+        ? Math.max(1000, Math.min(10000, remainingMs - 3000))
+        : 10000;
+
+    const timer = setTimeout(() => void poll(generation), delay);
     pollRef.current = { kind: "waiting", generation, timer };
   }, []);
 
@@ -485,10 +796,14 @@ function useDevServers(threadId: string) {
       try {
         const result = await rpc.call("servers.read", { threadId });
 
-        rememberRetainedShelf(pluginId, threadId, result);
+        if (!mountedRef.current || generation !== pollGenerationRef.current) {
+          rememberRetainedShelf(pluginId, threadId, result);
 
-        if (!mountedRef.current || generation !== pollGenerationRef.current) return;
+          return;
+        }
+
         latestShelfRef.current = result;
+        rememberRetainedShelf(pluginId, threadId, result);
         dispatch({ type: "FETCH_SUCCEEDED", shelf: result });
       } catch {
         if (!mountedRef.current || generation !== pollGenerationRef.current) return;
@@ -521,7 +836,16 @@ function useDevServers(threadId: string) {
     stopPoll();
 
     if (!document.hidden) {
-      if (bootstrapCurrentRef.current) {
+      const currentShelf = latestShelfRef.current;
+      const currentRows = currentShelf === null ? [] : shelfRows(currentShelf);
+
+      const skipInitialPoll =
+        bootstrapCurrentRef.current &&
+        (currentRows.length === 0
+          ? bootstrapShelfRef.current !== null
+          : stateFromShelf(currentShelf).kind === "fresh");
+
+      if (skipInitialPoll) {
         scheduleNext(pollGenerationRef.current, runPoll);
       } else {
         void runPoll(pollGenerationRef.current);
@@ -561,20 +885,29 @@ function useDevServers(threadId: string) {
     return () => clearTimeout(timer);
   }, [freshExpiresAt]);
 
-  const restart = async (previewId: string) => {
+  const restart = async (previewId: string, force = false) => {
     if (pendingRef.current.has(previewId)) return;
-    const requestId = crypto.randomUUID();
+    const requestId = createRandomUuid();
     pendingRef.current.set(previewId, requestId);
     stopPoll();
     dispatch({ type: "RESTART_STARTED", previewId, requestId });
 
     try {
-      const result = await rpc.call("servers.restart", { threadId, previewId, requestId });
+      const result = await rpc.call(
+        "servers.restart",
+        force
+          ? { threadId, previewId, requestId, force: true }
+          : { threadId, previewId, requestId },
+      );
 
-      rememberRetainedShelf(pluginId, threadId, result);
+      if (!mountedRef.current) {
+        rememberRetainedShelf(pluginId, threadId, result);
 
-      if (!mountedRef.current) return;
+        return;
+      }
+
       latestShelfRef.current = result;
+      rememberRetainedShelf(pluginId, threadId, result);
       dispatch({ type: "RESTART_SUCCEEDED", previewId, shelf: result });
     } catch {
       if (!mountedRef.current) return;
@@ -616,38 +949,42 @@ function useServerViews(threadId: string) {
   };
 }
 
-export function DevServers({ threadId }: { threadId: string }) {
-  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
-
+function DevServersList({
+  shelf,
+  views,
+  error,
+  restart,
+  refresh,
+}: {
+  shelf: DevServerShelf | null;
+  views: Array<{ row: DevServerRow; view: ServerView }>;
+  error: string | null;
+  restart: (previewId: string, force?: boolean) => Promise<void>;
+  refresh: () => Promise<void>;
+}) {
   return (
-    <section aria-label="Dev servers" className="w-full min-w-0 max-w-full p-4">
-      <div className="mb-3">
-        <h3 className="text-sm font-semibold">Dev servers</h3>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Previews this chat started. Open a running one, or restart one that stopped.
-        </p>
-      </div>
+    <div className="w-full min-w-0">
       {views.length === 0 && error === null ? (
-        <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+        <p className="rounded-md border border-dashed border-border px-2.5 py-3 text-center text-xs text-muted-foreground">
           This chat hasn't started a dev server yet.
         </p>
       ) : null}
       {views.length === 0 ? null : (
-        <StatusList label="Dev servers">
+        <ul aria-label="Dev servers" className="flex flex-col gap-0.5">
           {views.map(({ row, view }) => (
-            <ServerRow
+            <ServerListRow
               key={row.preview.id}
               row={row}
               view={view}
               recent={row.preview.id === shelf?.recent?.preview.id}
-              restart={() => void restart(row.preview.id)}
+              restart={() => void restart(row.preview.id, view.state === "online")}
             />
           ))}
-        </StatusList>
+        </ul>
       )}
       {error !== null ? (
         <div
-          className="mt-1.5 flex min-h-8 items-center gap-2 rounded-lg bg-surface-recessed py-1 pr-1 pl-2.5 text-xs text-muted-foreground"
+          className="mt-1 flex min-h-8 items-center gap-2 rounded-md bg-surface-recessed py-1 pr-1 pl-2 text-xs text-muted-foreground"
           role="status"
         >
           <Icon name="AlertCircle" className="size-3.5 shrink-0" aria-hidden="true" />
@@ -657,42 +994,86 @@ export function DevServers({ threadId }: { threadId: string }) {
           </Button>
         </div>
       ) : null}
-    </section>
+    </div>
+  );
+}
+
+export function DevServers({ threadId }: { threadId: string }) {
+  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
+
+  return (
+    <DevServersList shelf={shelf} views={views} error={error} restart={restart} refresh={refresh} />
   );
 }
 
 const MAX_SERVER_CHIPS = 2;
 
-function DevServerChips({ threadId, showDetails }: { threadId: string; showDetails: () => void }) {
-  const { views, error } = useServerViews(threadId);
+function DevServerChips({ threadId }: { threadId: string }) {
+  const { shelf, views, error, restart, refresh } = useServerViews(threadId);
 
   if (views.length === 0 && error === null) return null;
 
   const running = views.filter(({ view }) => view.state === "online").length;
+  const hasRed = views.some(({ view }) => view.state === "stopped" || view.state === "error");
 
   return (
     <section aria-label="Dev servers" className="flex min-w-0 items-center">
-      {error !== null || views.length > MAX_SERVER_CHIPS ? (
-        <button
-          type="button"
-          className={chipClass}
-          aria-label={
-            error !== null
-              ? `${error} Show dev servers`
-              : `${running} of ${views.length} dev servers running. Show dev servers`
-          }
-          onClick={showDetails}
-        >
-          <StatusDot
-            tone={error !== null ? "warning" : running === views.length ? "active" : "neutral"}
-          />
-          <span className="min-w-0 truncate">
-            {error !== null ? "Dev servers" : `${views.length} servers`}
-          </span>
-        </button>
+      {(error !== null && views.length === 0) || views.length > MAX_SERVER_CHIPS ? (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className={chipClass}
+              aria-label={
+                error !== null
+                  ? `${error} Show dev servers`
+                  : `${running} of ${views.length} dev servers running. Show dev servers`
+              }
+            >
+              <StatusDot
+                tone={
+                  error !== null
+                    ? "warning"
+                    : running === views.length
+                      ? "active"
+                      : running === 0 && hasRed
+                        ? "error"
+                        : "neutral"
+                }
+              />
+              <span className="min-w-0 truncate">
+                {error !== null ? "Dev servers" : `${views.length} servers`}
+              </span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            side="top"
+            sideOffset={6}
+            mobileTitle="Dev servers"
+            aria-label="Dev servers"
+            className="w-72 max-w-[calc(100vw-2rem)] p-1.5"
+          >
+            <DevServersList
+              shelf={shelf}
+              views={views}
+              error={error}
+              restart={restart}
+              refresh={refresh}
+            />
+          </PopoverContent>
+        </Popover>
       ) : (
         views.map(({ row, view }) => (
-          <ServerChip key={row.preview.id} row={row} view={view} showDetails={showDetails} />
+          <ServerChip
+            key={row.preview.id}
+            row={row}
+            view={view}
+            recent={row.preview.id === shelf?.recent?.preview.id}
+            serverError={error}
+            onRestart={() => void restart(row.preview.id, view.state === "online")}
+            onRefresh={() => void refresh()}
+          />
         ))
       )}
     </section>
@@ -704,11 +1085,7 @@ export function ComposerDevServers() {
   const compact = useIsCompactViewport();
 
   return !compact && composer.scope.kind === "thread" ? (
-    <DevServerChips
-      key={composer.scope.threadId}
-      threadId={composer.scope.threadId}
-      showDetails={() => composer.experimental_openPopup(devServersPopupId)}
-    />
+    <DevServerChips key={composer.scope.threadId} threadId={composer.scope.threadId} />
   ) : null;
 }
 
@@ -765,53 +1142,55 @@ export function DevServersIndexSync() {
   return null;
 }
 
-export function DevServersPopup() {
-  const composer = useComposer();
-
-  return composer.scope.kind === "thread" ? (
-    <DevServers key={composer.scope.threadId} threadId={composer.scope.threadId} />
-  ) : null;
-}
-
 function ServerHeader({ threadId }: { threadId: string }) {
-  const { rows, fresh, error } = useDevServers(threadId);
-  const [openFailed, setOpenFailed] = useState(false);
-
-  const composer = useComposers().find(
-    (entry) => entry.scope.kind === "thread" && entry.scope.threadId === threadId,
-  );
+  const { shelf, views, rows, fresh, error, restart, refresh } = useServerViews(threadId);
 
   if (rows.length === 0 && error === null) return null;
   const current = fresh && rows.every((row) => Date.now() - row.status.checkedAt < 15000);
   const running = current ? rows.filter((row) => row.status.state === "online").length : 0;
   const starting = current && rows.some((row) => row.status.state === "starting");
 
-  const label = openFailed
-    ? "Could not open dev servers. Retry"
-    : current
-      ? `Dev servers, ${running} running, ${rows.length} total`
-      : "Dev servers, status unknown";
+  const hasRed =
+    current && rows.some((row) => row.status.state === "stopped" || row.status.state === "error");
+
+  const label = current
+    ? `Dev servers, ${running} running, ${rows.length} total`
+    : "Dev servers, status unknown";
 
   return (
-    <button
-      type="button"
-      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-10"
-      aria-label={label}
-      aria-haspopup="dialog"
-      title={label}
-      disabled={composer === undefined}
-      onClick={() => {
-        if (composer !== undefined)
-          setOpenFailed(!composer.experimental_openPopup(devServersPopupId));
-      }}
-    >
-      <Icon name="Server" className="size-4" aria-hidden="true" />
-      <span
-        aria-hidden="true"
-        className={`size-1.5 rounded-full ${running > 0 && !openFailed ? "bg-success" : starting ? "bg-warning" : "bg-muted-foreground"}`}
-      />
-      <span aria-hidden="true">{openFailed ? "!" : current ? rows.length : "?"}</span>
-    </button>
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:min-h-10"
+          aria-label={label}
+          title={label}
+        >
+          <Icon name="Server" className="size-4" aria-hidden="true" />
+          <span
+            aria-hidden="true"
+            className={`size-1.5 rounded-full ${running > 0 ? "bg-success" : starting ? "bg-warning" : hasRed ? "bg-destructive" : "bg-muted-foreground"}`}
+          />
+          <span aria-hidden="true">{current ? rows.length : "?"}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        side="bottom"
+        sideOffset={6}
+        mobileTitle="Dev servers"
+        aria-label="Dev servers"
+        className="w-72 max-w-[calc(100vw-2rem)] p-1.5"
+      >
+        <DevServersList
+          shelf={shelf}
+          views={views}
+          error={error}
+          restart={restart}
+          refresh={refresh}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

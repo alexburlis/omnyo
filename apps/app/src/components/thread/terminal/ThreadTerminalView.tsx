@@ -1916,7 +1916,7 @@ export function ThreadTerminalView({
             ) : null}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent aria-label="Terminal actions" className="min-w-44">
+        <ContextMenuContent aria-label="Terminal actions" size="default">
           {contextMenuLink !== null ? (
             <>
               <WebLinkContextMenuItems

@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
@@ -27,8 +34,10 @@ import { SidebarMenuItem } from "@/components/ui/sidebar.js";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
 import { useUpdateInventory } from "@/hooks/useUpdateInventory";
 import { useMachineAttention } from "@/hooks/useMachineAttention";
+import { nativeShellServerSummary } from "@/lib/native-shell";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getProviderIconInfo } from "@/lib/provider-icon";
 import { getSettingsRoutePath } from "@/lib/route-paths";
 
@@ -50,6 +59,7 @@ const CHIP_CLASS = cn(
 
 const COMPACT_CHIP_CLASS = cn(
   "flex h-6 shrink-0 items-center rounded-md px-1.5",
+  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:min-w-8 max-md:pointer-coarse:justify-center max-md:pointer-coarse:px-1.5",
   "text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-sidebar-foreground focus-visible:text-sidebar-foreground",
   CONTROL_PRESS_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
@@ -59,6 +69,7 @@ const COMPACT_CHIP_CLASS = cn(
 const COMPACT_WARNING_CLASS = cn(
   "flex size-6 shrink-0 items-center justify-center rounded-md text-warning-text",
   "hover:bg-state-hover hover:text-warning-text",
+  "max-md:pointer-coarse:h-9 max-md:pointer-coarse:w-8 max-md:pointer-coarse:[&_[data-icon-root]]:size-5",
   CONTROL_PRESS_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
   CHIP_FOCUS_CLASS,
@@ -83,8 +94,8 @@ function UpdateChipContent({
   }
 
   return (
-    <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-      <Icon name={icon} className="size-3.5" />
+    <span className="relative flex size-3.5 shrink-0 items-center justify-center max-md:pointer-coarse:size-5">
+      <Icon name={icon} className="size-3.5 max-md:pointer-coarse:size-5" />
       <span
         aria-hidden
         data-testid="update-chip-dot"
@@ -111,6 +122,7 @@ export function SidebarUpdatesBadge({
   onNavigate,
   compact = false,
 }: SidebarUpdatesBadgeProps) {
+  const navigate = useNavigate();
   const inventory = useUpdateInventory();
   const providers = useSystemProviders().data;
   const [confirmingUpdateNow, setConfirmingUpdateNow] = useState(false);
@@ -256,66 +268,152 @@ export function SidebarUpdatesBadge({
     failure !== null ||
     (appUpdate?.blocked !== null && appUpdate?.blocked !== undefined);
 
+  const openUpdatesSettings = () => {
+    onNavigate?.();
+    void navigate(updatesRoutePath);
+  };
+
+  const openServerUpdate = () => {
+    if (nativeShellServerSummary()?.mode === "connect") openUpdatesSettings();
+    else setConfirmingUpdateNow(true);
+  };
+
   if (compact) {
     return (
-      <SidebarMenuItem className="flex min-w-0 items-center gap-1">
+      <SidebarMenuItem className="flex min-w-0 items-center gap-1 max-md:pointer-coarse:gap-0">
         {machineAttention.label !== null ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                to={getSettingsRoutePath("machines")}
-                onClick={() => {
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <span className="inline-flex">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={getSettingsRoutePath("machines")}
+                      onClick={() => {
+                        machineAttention.acknowledge();
+                        onNavigate?.();
+                      }}
+                      aria-label={machineAttention.label}
+                      data-testid="sidebar-machines-attention-badge"
+                      className={COMPACT_WARNING_CLASS}
+                    >
+                      <span className="relative flex size-3.5 shrink-0 items-center justify-center max-md:pointer-coarse:size-5">
+                        <Icon
+                          name="Laptop"
+                          className="size-3.5 max-md:pointer-coarse:size-5"
+                        />
+                        <span
+                          aria-hidden
+                          data-testid="machine-attention-dot"
+                          className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning"
+                        />
+                      </span>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {machineAttention.label}
+                  </TooltipContent>
+                </Tooltip>
+              </span>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="default"
+              aria-label="Machine warning actions"
+            >
+              <ContextMenuItem
+                onSelect={() => {
                   machineAttention.acknowledge();
                   onNavigate?.();
+                  void navigate(getSettingsRoutePath("machines"));
                 }}
-                aria-label={machineAttention.label}
-                data-testid="sidebar-machines-attention-badge"
-                className={COMPACT_WARNING_CLASS}
               >
-                <Icon name="AlertTriangle" className="size-3.5" />
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="top">{machineAttention.label}</TooltipContent>
-          </Tooltip>
+                <Icon name="Laptop" aria-hidden />
+                Machines settings
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => machineAttention.acknowledge()}>
+                <Icon name="Check" aria-hidden />
+                Dismiss warning
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         ) : null}
         {hasAnyUpdate ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Link
-                to={updatesRoutePath}
-                onClick={onNavigate}
-                aria-label={unifiedTooltip}
-                data-testid="sidebar-updates-badge"
-                className={
-                  unifiedHasError && !unifiedIsUpdating
-                    ? COMPACT_WARNING_CLASS
-                    : COMPACT_CHIP_CLASS
-                }
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <span className="inline-flex">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={updatesRoutePath}
+                      onClick={onNavigate}
+                      aria-label={unifiedTooltip}
+                      data-testid="sidebar-updates-badge"
+                      className={
+                        unifiedHasError && !unifiedIsUpdating
+                          ? COMPACT_WARNING_CLASS
+                          : COMPACT_CHIP_CLASS
+                      }
+                    >
+                      {unifiedIsUpdating ? (
+                        <Icon
+                          name="Loading"
+                          className="size-3.5 animate-spin text-muted-foreground max-md:pointer-coarse:size-5"
+                        />
+                      ) : unifiedHasError ? (
+                        <Icon name="AlertTriangle" className="size-3.5" />
+                      ) : (
+                        <UpdateChipContent
+                          compact
+                          icon={
+                            desktopUpdateReady &&
+                            !omnyoUpdateAvailable &&
+                            staleProviders.length === 0
+                              ? "ArrowReloadHorizontal"
+                              : "Download"
+                          }
+                          label="Updates"
+                        />
+                      )}
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
+                </Tooltip>
+              </span>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="default"
+              aria-label={truncateMenuLabel("Update actions")}
+            >
+              <ContextMenuItem onSelect={openUpdatesSettings}>
+                <Icon name="Download" aria-hidden />
+                Update details
+              </ContextMenuItem>
+              {desktopUpdateReady ? (
+                <ContextMenuItem
+                  onSelect={() => {
+                    const desktopApi = getOmnyoDesktopInfo();
+
+                    if (desktopApi !== null)
+                      relaunchIntoDesktopUpdate(desktopApi);
+                  }}
+                >
+                  <Icon name="ArrowReloadHorizontal" aria-hidden />
+                  Relaunch Desktop
+                </ContextMenuItem>
+              ) : null}
+              <ContextMenuItem
+                onSelect={() => {
+                  void copyToClipboardWithToast(unifiedTooltip, {
+                    successMessage: "Update summary copied",
+                    errorMessage: "Failed to copy update summary",
+                  });
+                }}
               >
-                {unifiedIsUpdating ? (
-                  <Icon
-                    name="Loading"
-                    className="size-3.5 animate-spin text-muted-foreground"
-                  />
-                ) : unifiedHasError ? (
-                  <Icon name="AlertTriangle" className="size-3.5" />
-                ) : (
-                  <UpdateChipContent
-                    compact
-                    icon={
-                      desktopUpdateReady &&
-                      !omnyoUpdateAvailable &&
-                      staleProviders.length === 0
-                        ? "ArrowReloadHorizontal"
-                        : "Download"
-                    }
-                    label="Updates"
-                  />
-                )}
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
-          </Tooltip>
+                <Icon name="Copy" aria-hidden />
+                Copy update summary
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         ) : null}
       </SidebarMenuItem>
     );
@@ -327,242 +425,293 @@ export function SidebarUpdatesBadge({
     (staleProviders.length > 0 ? 1 : 0);
 
   return (
-    <SidebarMenuItem className="flex min-w-0 items-center gap-1">
-      {machineAttention.label !== null ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link
-              to={getSettingsRoutePath("machines")}
-              onClick={() => {
-                machineAttention.acknowledge();
-                onNavigate?.();
-              }}
-              aria-label={machineAttention.label}
-              data-testid="sidebar-machines-attention-badge"
-              className={cn(CHIP_CLASS, "text-warning-text")}
-            >
-              <Icon name="AlertTriangle" className="size-3" />
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="top">{machineAttention.label}</TooltipContent>
-        </Tooltip>
-      ) : null}
-      {categoryCount > 1 ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link
-              to={updatesRoutePath}
-              onClick={onNavigate}
-              aria-label={unifiedTooltip}
-              data-testid="sidebar-updates-badge"
-              className={cn(
-                CHIP_CLASS,
-                unifiedHasError && !unifiedIsUpdating && "text-warning-text",
-              )}
-            >
-              <Icon
-                name={
-                  unifiedIsUpdating
-                    ? "Loading"
-                    : unifiedHasError
-                      ? "AlertTriangle"
-                      : "Download"
-                }
-                className={cn(
-                  "size-3",
-                  !unifiedHasError && "text-muted-foreground",
-                  unifiedIsUpdating && "animate-spin",
-                )}
-              />
-              {unifiedIsUpdating
-                ? (progressLabel ?? "Updating…")
-                : unifiedHasError
-                  ? "Update attention"
-                  : `${String(updateSummaryItems.length)} updates`}
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
-        </Tooltip>
-      ) : (
-        <>
-          {desktopUpdateReady ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const desktopApi = getOmnyoDesktopInfo();
-
-                    if (desktopApi !== null)
-                      relaunchIntoDesktopUpdate(desktopApi);
-                  }}
-                  aria-label={relaunchLabel}
-                  data-testid="sidebar-updates-badge-relaunch"
-                  className={CHIP_CLASS}
-                >
-                  <UpdateChipContent
-                    compact={false}
-                    icon="ArrowReloadHorizontal"
-                    label="Relaunch Desktop"
-                  />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{relaunchLabel}</TooltipContent>
-            </Tooltip>
-          ) : null}
-          {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingUpdateNow(true)}
-                    aria-label={updateNowLabel}
-                    data-testid="sidebar-updates-badge-omnyo"
-                    className={CHIP_CLASS}
-                  >
-                    <UpdateChipContent
-                      compact={false}
-                      icon="Download"
-                      label={
-                        failure === null ? "Update Server" : "Retry Server"
-                      }
-                    />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top">{updateNowLabel}</TooltipContent>
-              </Tooltip>
-              <UpdateOmnyoNowDialog
-                open={confirmingUpdateNow}
-                status={appUpdate}
-                onOpenChange={setConfirmingUpdateNow}
-              />
-            </>
-          ) : omnyoUpdateAvailable &&
-            updateNowState === "updating" &&
-            appUpdate ? (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <SidebarMenuItem className="flex min-w-0 items-center gap-1">
+          {machineAttention.label !== null ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Link
-                  to={updatesRoutePath}
-                  onClick={onNavigate}
-                  aria-label={progressLabel ?? undefined}
-                  data-testid="sidebar-updates-badge-omnyo"
-                  className={CHIP_CLASS}
+                  to={getSettingsRoutePath("machines")}
+                  onClick={() => {
+                    machineAttention.acknowledge();
+                    onNavigate?.();
+                  }}
+                  aria-label={machineAttention.label}
+                  data-testid="sidebar-machines-attention-badge"
+                  className={cn(CHIP_CLASS, "text-warning-text")}
                 >
-                  <Icon
-                    name={
-                      progressLabel === "Update blocked"
-                        ? "AlertTriangle"
-                        : "Loading"
-                    }
-                    className={cn(
-                      "size-3 text-muted-foreground",
-                      progressLabel !== "Update blocked" && "animate-spin",
-                    )}
-                  />
-                  <span role="status" aria-label={progressLabel ?? undefined}>
-                    {progressLabel}
-                  </span>
+                  <Icon name="AlertTriangle" className="size-3" />
                 </Link>
               </TooltipTrigger>
               <TooltipContent side="top">
-                {progressLabel}. View update details
+                {machineAttention.label}
               </TooltipContent>
             </Tooltip>
-          ) : omnyoUpdateAvailable ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Link
-                  to={updatesRoutePath}
-                  onClick={onNavigate}
-                  aria-label={omnyoLabel}
-                  data-testid="sidebar-updates-badge-omnyo"
-                  className={CHIP_CLASS}
-                >
-                  <UpdateChipContent
-                    compact={false}
-                    icon="Download"
-                    label="Update Server"
-                  />
-                </Link>
-              </TooltipTrigger>
-              <TooltipContent side="top">{omnyoLabel}</TooltipContent>
-            </Tooltip>
           ) : null}
-          {failure === null ? null : (
-            <button
-              type="button"
-              aria-label="Show Omnyo update failure details"
-              onClick={() => openAppUpdateResultDetails(failure)}
-              className={cn(CHIP_CLASS, "text-warning-text")}
-            >
-              <Icon name="AlertTriangle" className="size-3" />
-              Server failed
-            </button>
-          )}
-          {staleProviders.length > 0 ? (
+          {categoryCount > 1 ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Link
                   to={updatesRoutePath}
                   onClick={onNavigate}
-                  aria-label={providerLabel}
-                  data-testid="sidebar-updates-badge-providers"
-                  className={cn(CHIP_CLASS, "min-w-0 shrink")}
+                  aria-label={unifiedTooltip}
+                  data-testid="sidebar-updates-badge"
+                  className={cn(
+                    CHIP_CLASS,
+                    unifiedHasError &&
+                      !unifiedIsUpdating &&
+                      "text-warning-text",
+                  )}
                 >
                   <Icon
-                    name={providerUpdateRunning ? "Loading" : "Download"}
+                    name={
+                      unifiedIsUpdating
+                        ? "Loading"
+                        : unifiedHasError
+                          ? "AlertTriangle"
+                          : "Download"
+                    }
                     className={cn(
-                      "size-3 shrink-0 text-muted-foreground",
-                      providerUpdateRunning && "animate-spin",
+                      "size-3",
+                      !unifiedHasError && "text-muted-foreground",
+                      unifiedIsUpdating && "animate-spin",
                     )}
                   />
-                  <span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[30rem]/app-footer:hidden">
-                    {staleProviders.map((stale) => {
-                      const providerId = stale.provider;
-
-                      const provider = providers?.find(
-                        (candidate) => candidate.id === providerId,
-                      );
-
-                      const iconInfo = getProviderIconInfo(
-                        "agent",
-                        providerId,
-                        provider ?? null,
-                      );
-
-                      if (iconInfo === undefined) {
-                        return null;
-                      }
-
-                      return (
-                        <span
-                          key={stale.provider}
-                          data-provider-icon={providerId}
-                          aria-hidden
-                          className="flex size-3 shrink-0 items-center justify-center"
-                        >
-                          {provider === undefined ? (
-                            <iconInfo.icon className="size-3" />
-                          ) : (
-                            <ProviderIconMark
-                              provider={provider}
-                              icon={iconInfo.icon}
-                              className="size-3"
-                            />
-                          )}
-                        </span>
-                      );
-                    })}
-                  </span>
+                  {unifiedIsUpdating
+                    ? (progressLabel ?? "Updating…")
+                    : unifiedHasError
+                      ? "Update attention"
+                      : `${String(updateSummaryItems.length)} updates`}
                 </Link>
               </TooltipTrigger>
-              <TooltipContent side="top">{providerLabel}</TooltipContent>
+              <TooltipContent side="top">{unifiedTooltip}</TooltipContent>
             </Tooltip>
-          ) : null}
-        </>
-      )}
-    </SidebarMenuItem>
+          ) : (
+            <>
+              {desktopUpdateReady ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const desktopApi = getOmnyoDesktopInfo();
+
+                        if (desktopApi !== null)
+                          relaunchIntoDesktopUpdate(desktopApi);
+                      }}
+                      aria-label={relaunchLabel}
+                      data-testid="sidebar-updates-badge-relaunch"
+                      className={CHIP_CLASS}
+                    >
+                      <UpdateChipContent
+                        compact={false}
+                        icon="ArrowReloadHorizontal"
+                        label="Relaunch Desktop"
+                      />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{relaunchLabel}</TooltipContent>
+                </Tooltip>
+              ) : null}
+              {omnyoUpdateAvailable &&
+              updateNowState === "offer" &&
+              appUpdate ? (
+                <>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={openServerUpdate}
+                        aria-label={updateNowLabel}
+                        data-testid="sidebar-updates-badge-omnyo"
+                        className={CHIP_CLASS}
+                      >
+                        <UpdateChipContent
+                          compact={false}
+                          icon="Download"
+                          label={
+                            failure === null ? "Update Server" : "Retry Server"
+                          }
+                        />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">{updateNowLabel}</TooltipContent>
+                  </Tooltip>
+                  <UpdateOmnyoNowDialog
+                    open={confirmingUpdateNow}
+                    status={appUpdate}
+                    onOpenChange={setConfirmingUpdateNow}
+                  />
+                </>
+              ) : omnyoUpdateAvailable &&
+                updateNowState === "updating" &&
+                appUpdate ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={updatesRoutePath}
+                      onClick={onNavigate}
+                      aria-label={progressLabel ?? undefined}
+                      data-testid="sidebar-updates-badge-omnyo"
+                      className={CHIP_CLASS}
+                    >
+                      <Icon
+                        name={
+                          progressLabel === "Update blocked"
+                            ? "AlertTriangle"
+                            : "Loading"
+                        }
+                        className={cn(
+                          "size-3 text-muted-foreground",
+                          progressLabel !== "Update blocked" && "animate-spin",
+                        )}
+                      />
+                      <span
+                        role="status"
+                        aria-label={progressLabel ?? undefined}
+                      >
+                        {progressLabel}
+                      </span>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {progressLabel}. View update details
+                  </TooltipContent>
+                </Tooltip>
+              ) : omnyoUpdateAvailable ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={updatesRoutePath}
+                      onClick={onNavigate}
+                      aria-label={omnyoLabel}
+                      data-testid="sidebar-updates-badge-omnyo"
+                      className={CHIP_CLASS}
+                    >
+                      <UpdateChipContent
+                        compact={false}
+                        icon="Download"
+                        label="Update Server"
+                      />
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{omnyoLabel}</TooltipContent>
+                </Tooltip>
+              ) : null}
+              {failure === null ? null : (
+                <button
+                  type="button"
+                  aria-label="Show Omnyo update failure details"
+                  onClick={() => openAppUpdateResultDetails(failure)}
+                  className={cn(CHIP_CLASS, "text-warning-text")}
+                >
+                  <Icon name="AlertTriangle" className="size-3" />
+                  Server failed
+                </button>
+              )}
+              {staleProviders.length > 0 ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to={updatesRoutePath}
+                      onClick={onNavigate}
+                      aria-label={providerLabel}
+                      data-testid="sidebar-updates-badge-providers"
+                      className={cn(CHIP_CLASS, "min-w-0 shrink")}
+                    >
+                      <Icon
+                        name={providerUpdateRunning ? "Loading" : "Download"}
+                        className={cn(
+                          "size-3 shrink-0 text-muted-foreground",
+                          providerUpdateRunning && "animate-spin",
+                        )}
+                      />
+                      <span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[30rem]/app-footer:hidden">
+                        {staleProviders.map((stale) => {
+                          const providerId = stale.provider;
+
+                          const provider = providers?.find(
+                            (candidate) => candidate.id === providerId,
+                          );
+
+                          const iconInfo = getProviderIconInfo(
+                            "agent",
+                            providerId,
+                            provider ?? null,
+                          );
+
+                          if (iconInfo === undefined) {
+                            return null;
+                          }
+
+                          return (
+                            <span
+                              key={stale.provider}
+                              data-provider-icon={providerId}
+                              aria-hidden
+                              className="flex size-3 shrink-0 items-center justify-center"
+                            >
+                              {provider === undefined ? (
+                                <iconInfo.icon className="size-3" />
+                              ) : (
+                                <ProviderIconMark
+                                  provider={provider}
+                                  icon={iconInfo.icon}
+                                  className="size-3"
+                                />
+                              )}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{providerLabel}</TooltipContent>
+                </Tooltip>
+              ) : null}
+            </>
+          )}
+        </SidebarMenuItem>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel("Updates actions")}
+      >
+        <ContextMenuItem onSelect={openUpdatesSettings}>
+          <Icon name="Download" aria-hidden />
+          Update details
+        </ContextMenuItem>
+        {omnyoUpdateAvailable && updateNowState === "offer" && appUpdate ? (
+          <ContextMenuItem onSelect={openServerUpdate}>
+            <Icon name="Download" aria-hidden />
+            {failure === null ? "Update Server" : "Retry Server"}
+          </ContextMenuItem>
+        ) : null}
+        {desktopUpdateReady ? (
+          <ContextMenuItem
+            onSelect={() => {
+              const desktopApi = getOmnyoDesktopInfo();
+
+              if (desktopApi !== null) relaunchIntoDesktopUpdate(desktopApi);
+            }}
+          >
+            <Icon name="ArrowReloadHorizontal" aria-hidden />
+            Relaunch Desktop
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(unifiedTooltip, {
+              successMessage: "Update summary copied",
+              errorMessage: "Failed to copy update summary",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden />
+          Copy update summary
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

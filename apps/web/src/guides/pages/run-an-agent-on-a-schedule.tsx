@@ -55,8 +55,8 @@ export const guide: Guide = {
             rail.
           </li>
           <li>
-            Choose <strong>New automation</strong>. The new thread page opens
-            with “Create a new Omnyo automation to” already typed. Or open{" "}
+            Choose <strong>New automation</strong>. The New chat page opens with
+            “Create a new Omnyo automation to” already typed. Or open{" "}
             <strong>Browse</strong> and choose a starting point, such as CI
             failure triage or Dependency drift.
           </li>
@@ -86,7 +86,7 @@ export const guide: Guide = {
       ),
       shot: {
         src: "/guides/run-an-agent-on-a-schedule/window-compose.webp",
-        alt: "Omnyo's new thread page with acme-web selected and the message box reading: Create a new Omnyo automation to read new and updated GitHub issues every weekday at 9am Pacific. Group bugs and requests, flag regressions, and post a dated summary to one thread. Create it paused so I can test it.",
+        alt: "Omnyo's New chat page with acme-web selected and the message box reading: Create a new Omnyo automation to read new and updated GitHub issues every weekday at 9am Pacific. Group bugs and requests, flag regressions, and post a dated summary to one thread. Create it paused so I can test it.",
         width: 2048,
         height: 1280,
       },
@@ -278,7 +278,7 @@ export const guide: Guide = {
       ),
     },
     {
-      question: "I get a new thread every morning",
+      question: "I get a new chat every morning",
       answer: (
         <p>
           That's the default. Ask your agent to post every run to one thread,

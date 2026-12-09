@@ -153,19 +153,27 @@ export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
 interface RowRailProps {
   meta?: ReactNode;
   kids: ReactNode;
+  action?: ReactNode;
   menu: ReactNode;
 }
 
-export function RowRail({ meta = null, kids, menu }: RowRailProps) {
+export function RowRail({ meta = null, kids, action = null, menu }: RowRailProps) {
   return (
-    <div className="ct-rail" data-kids={kids !== null}>
+    <div
+      className="ct-rail"
+      data-kids={kids !== null}
+      data-action={action !== null ? "true" : undefined}
+    >
       {kids === null && meta === null ? null : (
         <span className="ct-rail-kids" data-ct-trailing="">
           {meta}
           {kids}
         </span>
       )}
-      <span className="ct-rail-end">{menu}</span>
+      <span className="ct-rail-end">
+        {action}
+        {menu}
+      </span>
     </div>
   );
 }

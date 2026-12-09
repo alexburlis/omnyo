@@ -250,14 +250,6 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     enabled: true,
   },
   {
-    id: "chat-topics",
-    name: "Chat Topics",
-    description:
-      "Short chat titles from the first response, chats sorted into status sections per project and in an Inbox, and type-of-work tags.",
-    icon: "Folder",
-    enabled: true,
-  },
-  {
     id: "omnyo--prompt-library",
     name: "Prompt Library",
     description:

@@ -78,12 +78,12 @@ verified submission. Decisions, approvals, access or work still owed by the user
 or agent are not external waits. This advice never authorizes implementation or
 archives a chat.
 
-Agents use `report_chat_outcome` to record a CTO-glanceable outcome phrase and
+In **Same chat** mode, agents use `report_chat_outcome` before writing their final reply text to record a CTO-glanceable outcome phrase and
 brief verification reason (aim <= 80 characters each, without commit SHAs, file
 paths, URLs, commands, HTTP codes, or raw logs), or a blocker and next step,
-outside the visible reply. In Same chat mode, include `suggestedReply` when a
+outside the visible reply, and include `suggestedReply` when a
 useful next user message is clear. Omnyo stores this draft and reads it after
-the turn. Answer the user normally. Reports apply only to the matching input
+the turn. In **Fixed Codex** mode, `report_chat_outcome` is omitted and readiness/Glance updates run out of band after the turn. Answer the user normally. Reports apply only to the matching input
 and successful turn. A reported blocker overrides a positive prediction. Older
 replies with explicit `Not ready:` reports can still keep a chat open.
 

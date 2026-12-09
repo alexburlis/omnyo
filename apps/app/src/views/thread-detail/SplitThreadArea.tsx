@@ -88,6 +88,11 @@ import { RetainedPluginPanels } from "@/components/plugin/RetainedPluginPanels";
 import { LazyPluginPanelRightPanelHost } from "@/components/plugin/PluginPanelRightPanelHostSplit";
 import { PluginPanelView } from "@/views/PluginPanelView";
 import {
+  PluginPageBreadcrumbsContext,
+  type PluginPageBreadcrumbs,
+  useResolvedPluginPageBreadcrumbs,
+} from "@/lib/plugin-page-breadcrumbs";
+import {
   AppPageHeader,
   HEADER_ICON_BUTTON_CLASS,
   HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
@@ -126,7 +131,9 @@ import {
   CONTEXT_INACTIVE_TEXT_CLASS,
   CONTEXT_SELECTION_SURFACE_CLASS,
 } from "@omnyo/shared-ui/context-selection";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { PaneMaximizeButton } from "./PaneMaximizeButton";
+import { PaneHeaderContextMenu } from "./PaneHeaderContextMenu";
 import { wsManager } from "@/lib/ws";
 import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import { PluginDetailOpenerBoundary } from "@/components/plugin/plugin-detail-opener";
@@ -1257,10 +1264,12 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [onMovePaneToSide, paneId],
   );
 
+  const contentRef = useLatestRef(content);
+
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, content, thread, options),
-    [content, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, contentRef.current, thread, options),
+    [contentRef, onNavigateInPane, paneId],
   );
 
   const beginPaneDrag = useMemo(
@@ -1351,18 +1360,29 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
   );
 });
 
-function usePluginPanelAutomationBreadcrumbs(
+/**
+ * The plugin page's own path (project › machine › run) when it names one,
+ * else Workflows' section crumbs, else null for the panel title.
+ */
+function usePluginPanelBreadcrumbs(
   content: PaneContent,
   isFocused: boolean,
+  pageBreadcrumbs: PluginPageBreadcrumbs | null,
 ) {
   const resourceRouteLabel = useAtomValue(resourceRouteLabelAtom);
 
-  return content.kind === "plugin-panel"
-    ? resolveAutomationBreadcrumbs(
-        paneContentRoute(content),
-        isFocused ? resourceRouteLabel : null,
-      )
-    : null;
+  const resolvedPageBreadcrumbs =
+    useResolvedPluginPageBreadcrumbs(pageBreadcrumbs);
+
+  if (content.kind !== "plugin-panel") return null;
+
+  return (
+    resolvedPageBreadcrumbs ??
+    resolveAutomationBreadcrumbs(
+      paneContentRoute(content),
+      isFocused ? resourceRouteLabel : null,
+    )
+  );
 }
 
 function StandalonePaneContent({
@@ -1378,9 +1398,13 @@ function StandalonePaneContent({
 }) {
   const navPanelChrome = usePluginNavPanelChrome();
 
-  const automationBreadcrumbs = usePluginPanelAutomationBreadcrumbs(
+  const [pageBreadcrumbs, setPageBreadcrumbs] =
+    useState<PluginPageBreadcrumbs | null>(null);
+
+  const headerBreadcrumbs = usePluginPanelBreadcrumbs(
     content,
     true,
+    pageBreadcrumbs,
   );
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
@@ -1392,10 +1416,12 @@ function StandalonePaneContent({
     [canRequestClose, onRequestCloseRef],
   );
 
+  const contentRef = useLatestRef(content);
+
   const navigateInPane = useCallback(
     (thread: ThreadRoutePathArgs, options?: PaneNavigationOptions) =>
-      onNavigateInPane(paneId, content, thread, options),
-    [content, onNavigateInPane, paneId],
+      onNavigateInPane(paneId, contentRef.current, thread, options),
+    [contentRef, onNavigateInPane, paneId],
   );
 
   if (content.kind === "thread" || content.kind === "new-thread") {
@@ -1427,11 +1453,13 @@ function StandalonePaneContent({
   const panelChrome = panelEntry?.chrome;
 
   const body = (
-    <PluginPanelView
-      pluginId={content.pluginId}
-      panelPath={content.panelPath}
-      subPath={content.subPath}
-    />
+    <PluginPageBreadcrumbsContext.Provider value={setPageBreadcrumbs}>
+      <PluginPanelView
+        pluginId={content.pluginId}
+        panelPath={content.panelPath}
+        subPath={content.subPath}
+      />
+    </PluginPageBreadcrumbsContext.Provider>
   );
 
   const paneActions = onRequestClose ? (
@@ -1462,9 +1490,9 @@ function StandalonePaneContent({
         <div className="flex h-full min-h-0 flex-col">
           <PluginPanelPageHeader
             center={
-              automationBreadcrumbs ? (
+              headerBreadcrumbs ? (
                 <AppBreadcrumbs
-                  breadcrumbs={automationBreadcrumbs}
+                  breadcrumbs={headerBreadcrumbs}
                   usesDesktopChrome={shouldUseMacosDesktopChrome(desktopInfo)}
                 />
               ) : panelChrome ? (
@@ -1523,14 +1551,18 @@ function NonThreadPaneContent({
   const panel = panelEntry?.panel ?? undefined;
   const panelChrome = panelEntry?.chrome;
 
-  const automationBreadcrumbs = usePluginPanelAutomationBreadcrumbs(
+  const [pageBreadcrumbs, setPageBreadcrumbs] =
+    useState<PluginPageBreadcrumbs | null>(null);
+
+  const headerBreadcrumbs = usePluginPanelBreadcrumbs(
     content,
     isFocused,
+    pageBreadcrumbs,
   );
 
   const label =
     panelChrome?.title ??
-    (content.kind === "plugin-detail" ? "Extension" : "New thread");
+    (content.kind === "plugin-detail" ? "Extension" : "New chat");
 
   const handlePointerDown = (event: ReactPointerEvent) => {
     if (
@@ -1597,9 +1629,9 @@ function NonThreadPaneContent({
       {!isBoundedPane && content.kind === "plugin-panel" ? (
         <PluginPanelPageHeader
           center={
-            automationBreadcrumbs ? (
+            headerBreadcrumbs ? (
               <AppBreadcrumbs
-                breadcrumbs={automationBreadcrumbs}
+                breadcrumbs={headerBreadcrumbs}
                 usesDesktopChrome={usesDesktopChrome}
               />
             ) : panelChrome ? (
@@ -1616,45 +1648,55 @@ function NonThreadPaneContent({
           ownsWindowTopLeft={ownsWindowTopLeft}
           className={isBoundedPane ? "z-[21]" : undefined}
           center={
-            <div
-              data-pane-header-focus-tab={
-                isBoundedPane && isFocused ? "" : undefined
+            <PaneHeaderContextMenu
+              label={`${label} options`}
+              shouldOpen={(event) =>
+                isContainerContextMenuTarget(
+                  event.target,
+                  'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+                )
               }
-              className={cn(
-                "relative flex min-w-0 flex-1 items-center",
-                isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
-                isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
-                beginPaneDrag &&
-                  cn(
-                    "touch-none select-none",
-                    usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                  ),
-              )}
-              onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
             >
-              {automationBreadcrumbs ? (
-                <AppBreadcrumbs
-                  breadcrumbs={automationBreadcrumbs}
-                  usesDesktopChrome={usesDesktopChrome}
-                />
-              ) : panelChrome ? (
-                <PluginPanelHeaderCenter chrome={panelChrome} />
-              ) : (
-                <p
-                  className={cn(
-                    "relative truncate text-sm font-normal transition-colors",
-                    isBoundedPane &&
-                      !isFocused &&
-                      dimsInactiveSplits &&
-                      CONTEXT_INACTIVE_TEXT_CLASS,
-                  )}
-                >
-                  {content.kind === "plugin-detail"
-                    ? "Extension"
-                    : "New thread"}
-                </p>
-              )}
-            </div>
+              <div
+                data-pane-header-focus-tab={
+                  isBoundedPane && isFocused ? "" : undefined
+                }
+                className={cn(
+                  "relative flex min-w-0 flex-1 items-center",
+                  isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
+                  isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
+                  beginPaneDrag &&
+                    cn(
+                      "touch-none select-none",
+                      usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                    ),
+                )}
+                onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
+              >
+                {headerBreadcrumbs ? (
+                  <AppBreadcrumbs
+                    breadcrumbs={headerBreadcrumbs}
+                    usesDesktopChrome={usesDesktopChrome}
+                  />
+                ) : panelChrome ? (
+                  <PluginPanelHeaderCenter chrome={panelChrome} />
+                ) : (
+                  <p
+                    className={cn(
+                      "relative truncate text-sm font-normal transition-colors",
+                      isBoundedPane &&
+                        !isFocused &&
+                        dimsInactiveSplits &&
+                        CONTEXT_INACTIVE_TEXT_CLASS,
+                    )}
+                  >
+                    {content.kind === "plugin-detail"
+                      ? "Extension"
+                      : "New chat"}
+                  </p>
+                )}
+              </div>
+            </PaneHeaderContextMenu>
           }
           actions={actions}
         />
@@ -1671,11 +1713,13 @@ function NonThreadPaneContent({
         ) : content.kind === "plugin-detail" ? (
           <LazyPluginDetailPaneView pluginId={content.pluginId} />
         ) : (
-          <PluginPanelView
-            pluginId={content.pluginId}
-            panelPath={content.panelPath}
-            subPath={content.subPath}
-          />
+          <PluginPageBreadcrumbsContext.Provider value={setPageBreadcrumbs}>
+            <PluginPanelView
+              pluginId={content.pluginId}
+              panelPath={content.panelPath}
+              subPath={content.subPath}
+            />
+          </PluginPageBreadcrumbsContext.Provider>
         )}
       </div>
     </div>

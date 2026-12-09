@@ -83,7 +83,6 @@ const OMNYO_FORKS = new Set([
   "push-notifications",
   "scheduled-send",
   "side-chat",
-  "thread-list",
 ]);
 
 function expectedAuthor(plugin: (typeof BUNDLED_PLUGINS)[number]) {

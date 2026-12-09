@@ -29,24 +29,40 @@ afterEach(() => {
 });
 
 function recovery(overrides: Partial<ThreadContinueState> = {}) {
-  mocks.state.data = threadContinueStateSchema.parse({
-    threadId: "thr-recovery",
-    available: true,
-    pending: false,
-    action: "retry",
-    message: "No automatic retry is scheduled. Continue when ready.",
-    ...overrides,
-  });
+  mocks.state = {
+    ...mocks.state,
+    data: threadContinueStateSchema.parse({
+      threadId: "thr-recovery",
+      available: true,
+      pending: false,
+      action: "retry",
+      message: "No automatic retry is scheduled. Continue when ready.",
+      ...overrides,
+    }),
+  };
 }
 
 describe("Thread recovery banner", () => {
-  it("keeps one recovery explanation with collapsed diagnostics", () => {
-    recovery({ cause: "Selected model is at capacity." });
+  it("keeps one recovery explanation with collapsible technical details", () => {
+    recovery({
+      cause: "Line one failed\nStack frame details here",
+    });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);
-    expect(screen.getByText("Paused")).toBeDefined();
-    expect(screen.getByText("Failure details").closest("details")?.open).toBe(
-      false,
-    );
+    expect(screen.getByText("Run failed")).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "Technical details" }),
+    ).not.toBeNull();
+
+    const detailsToggle = screen.getByRole("button", {
+      name: "Technical details",
+    });
+
+    expect(detailsToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(detailsToggle.closest("details")).toBeNull();
+    fireEvent.click(detailsToggle);
+    expect(detailsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Stack frame details here/)).toBeDefined();
+
     fireEvent.click(screen.getByRole("button", { name: "Continue now" }));
     expect(mocks.continuation.mutate).toHaveBeenCalledWith(
       { threadId: "thr-recovery", now: true },
@@ -65,7 +81,7 @@ describe("Thread recovery banner", () => {
     });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);
     expect(screen.getByText("Automatic recovery")).toBeDefined();
-    expect(screen.getByText(/Next attempt in 1h/)).toBeDefined();
+    expect(screen.getByText(/Retrying in 1h/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Continue now" }));
     expect(mocks.continuation.mutate).toHaveBeenCalledWith(
       { threadId: "thr-recovery", now: true },
@@ -89,6 +105,7 @@ describe("Thread recovery banner", () => {
     recovery({
       available: false,
       pending: true,
+      canRetryNow: true,
       action: "retry-queued",
       retryAt: Date.now() - 1,
     });
@@ -97,7 +114,7 @@ describe("Thread recovery banner", () => {
       <ThreadContinueControl threadId="thr-recovery" errored />,
     );
 
-    expect(screen.getByText("Scheduled retry is due")).toBeDefined();
+    expect(screen.getByText("Retrying now")).toBeDefined();
 
     recovery({
       available: false,
@@ -107,7 +124,7 @@ describe("Thread recovery banner", () => {
     });
     rerender(<ThreadContinueControl threadId="thr-recovery" errored />);
 
-    expect(screen.queryByText("Scheduled retry is due")).toBeNull();
+    expect(screen.queryByText("Retrying now")).toBeNull();
     expect(screen.getByText(/waiting for Test Mac to reconnect/)).toBeDefined();
   });
 
@@ -125,7 +142,50 @@ describe("Thread recovery banner", () => {
     expect(screen.queryByRole("button", { name: "Continue now" })).toBeNull();
   });
 
-  it("continues with the selected model only after the explicit action", () => {
+  it("switches model and continues in one click from the model popover", () => {
+    recovery({ model: "gpt-5" });
+    const onSelectModel = vi.fn();
+
+    const modelOptions = [
+      { value: "gpt-5", label: "GPT-5" },
+      { value: "claude-opus-4-8", label: "Claude Opus 4.8" },
+      { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+      { value: "gpt-5.4", label: "GPT-5.4" },
+      { value: "o3", label: "o3" },
+      { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+      { value: "deepseek-r1", label: "DeepSeek R1" },
+    ].map((option) => ({
+      ...option,
+      reasoningOptions: [],
+      defaultReasoningLevel: "medium" as const,
+      serviceTierOptions: [],
+    }));
+
+    render(
+      <ThreadContinueControl
+        threadId="thr-recovery"
+        errored
+        model="gpt-5"
+        modelOptions={modelOptions}
+        onSelectModel={onSelectModel}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Continue with a different model/i }),
+    );
+    const filter = screen.getByRole("textbox", { name: "Filter models" });
+    fireEvent.change(filter, { target: { value: "opus" } });
+    fireEvent.click(screen.getByRole("button", { name: /Claude Opus 4\.8/ }));
+
+    expect(onSelectModel).toHaveBeenCalledWith("claude-opus-4-8");
+    expect(mocks.continuation.mutate).toHaveBeenCalledWith(
+      { threadId: "thr-recovery", now: true, model: "claude-opus-4-8" },
+      expect.any(Object),
+    );
+  });
+
+  it("continues with the fallback custom modelControl after the explicit action", () => {
     recovery({ model: "original" });
     render(
       <ThreadContinueControl
@@ -134,6 +194,9 @@ describe("Thread recovery banner", () => {
         model="alternate"
         modelControl={<button>Model picker</button>}
       />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Continue with a different model/i }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with selected model" }),
@@ -151,7 +214,7 @@ describe("Thread recovery banner", () => {
       <ThreadContinueControl threadId="thr-recovery" errored />,
     );
 
-    expect(screen.getByText("Paused")).toBeDefined();
+    expect(screen.getByText("Run failed")).toBeDefined();
     rerender(<ThreadContinueControl threadId="thr-recovery" errored={false} />);
     expect(screen.queryByTestId("thread-continue-control")).toBeNull();
   });

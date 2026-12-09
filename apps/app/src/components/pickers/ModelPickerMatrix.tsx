@@ -17,6 +17,7 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { MENU_LABEL_TRUNCATE_CLASS } from "@omnyo/shared-ui/menu-styles";
 import { Pill } from "@omnyo/shared-ui/pill";
 import {
   CONTROL_HOVER_TRANSITION,
@@ -474,7 +475,7 @@ export function ModelPickerMatrix({
             menuFocusReturnRef.current?.focus({ preventScroll: true });
           }}
         >
-          <ContextMenuLabel className="truncate">
+          <ContextMenuLabel className={MENU_LABEL_TRUNCATE_CLASS}>
             {menuTarget.title}
           </ContextMenuLabel>
           <ContextMenuItem

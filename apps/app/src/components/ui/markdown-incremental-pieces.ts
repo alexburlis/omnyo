@@ -30,7 +30,9 @@ import {
 import {
   closesAnyIndentMarkdownFence,
   isMarkdownFenceClose,
+  isMarkdownImageLikeLine,
   isMarkdownListLikeLine,
+  MARKDOWN_IMAGE_LINE_START_PATTERN,
   MARKDOWN_LIST_MARKER_PATTERN,
   parseAnyIndentMarkdownFenceStart,
   parseMarkdownFenceStart,
@@ -53,6 +55,7 @@ export interface MarkdownPieceRenderConfig {
 
 interface MarkdownPieceSummary {
   endsOpen: boolean;
+  endsWithImageOnlyParagraph: boolean;
   endsWithIndentedCode: boolean;
   hasGlobalConstructs: boolean;
   hasHtml: boolean;
@@ -105,6 +108,8 @@ const MARKDOWN_PIECE_START_PATTERN = /^\S/u;
 
 const MARKDOWN_PIECE_LIST_MARKER_PATTERN = /(?:[-*+]|\d{1,9}[.)])(?:\s|$)/uy;
 
+const MARKDOWN_PIECE_IMAGE_START_PATTERN = / {0,3}(?:!\[|\[)/uy;
+
 const MARKDOWN_MATH_FLOW_OPEN_PATTERN = /^ {0,3}\$\$[^$]*$/u;
 
 const MARKDOWN_MATH_FLOW_SEQUENCE_PATTERN = /^ {0,3}(\${2,})/u;
@@ -141,6 +146,7 @@ const EMPTY_MARKDOWN_TAG_COUNTS: ReadonlyMap<string, number> = new Map();
 
 const EMPTY_MARKDOWN_PIECE_SUMMARY: MarkdownPieceSummary = {
   endsOpen: false,
+  endsWithImageOnlyParagraph: false,
   endsWithIndentedCode: false,
   hasGlobalConstructs: false,
   hasHtml: false,
@@ -177,6 +183,10 @@ export function findMarkdownPieceCandidates(body: string): readonly number[] {
         !(
           isMarkdownListLikeLine(lastNonBlankLine) &&
           MARKDOWN_LIST_MARKER_PATTERN.test(line)
+        ) &&
+        !(
+          isMarkdownImageLikeLine(lastNonBlankLine) &&
+          MARKDOWN_IMAGE_LINE_START_PATTERN.test(line)
         )
       ) {
         candidates.push(lineStart);
@@ -352,17 +362,75 @@ function endsWithIndentedMarkdownCode(tree: Root, source: string): boolean {
   return slice === null || isIndentedMarkdownCode(slice);
 }
 
+function isMdastImageNode(node: { type: string }): boolean {
+  return node.type === "image" || node.type === "imageReference";
+}
+
+function isMdastImageItem(node: Nodes): boolean {
+  if (isMdastImageNode(node)) {
+    return true;
+  }
+
+  if (node.type !== "link" && node.type !== "linkReference") {
+    return false;
+  }
+
+  let imageCount = 0;
+
+  for (const child of node.children) {
+    if (child.type === "text" && child.value.trim() === "") {
+      continue;
+    }
+
+    if (!isMdastImageNode(child)) {
+      return false;
+    }
+
+    imageCount += 1;
+  }
+
+  return imageCount === 1;
+}
+
+function isMdastImageOnlyParagraph(node: Nodes | undefined): boolean {
+  if (node?.type !== "paragraph") {
+    return false;
+  }
+
+  let imageCount = 0;
+
+  for (const child of node.children) {
+    if (
+      (child.type === "text" && child.value.trim() === "") ||
+      child.type === "break"
+    ) {
+      continue;
+    }
+
+    if (!isMdastImageItem(child)) {
+      return false;
+    }
+
+    imageCount += 1;
+  }
+
+  return imageCount > 0;
+}
+
 function remarkMarkdownPieceSummary(target: MarkdownPieceSummaryTarget) {
   return (tree: Root): void => {
     const { source } = target;
+    const last = tree.children[tree.children.length - 1];
+
     target.summary = {
       endsOpen: markdownLastDescendantChainIsOpen(tree, source),
+      endsWithImageOnlyParagraph: isMdastImageOnlyParagraph(last),
       endsWithIndentedCode: endsWithIndentedMarkdownCode(tree, source),
       hasGlobalConstructs:
         (source.includes("]:") || source.includes("[^")) &&
         markdownTreeHasGlobalConstructs(tree),
       hasHtml: source.includes("<") && markdownTreeHasHtml(tree),
-      lastTopLevelType: tree.children[tree.children.length - 1]?.type ?? null,
+      lastTopLevelType: last?.type ?? null,
     };
   };
 }
@@ -510,6 +578,14 @@ function markdownPieceNeedsMerge(
 ): boolean {
   if (summary.endsOpen || summary.endsWithIndentedCode) {
     return true;
+  }
+
+  if (summary.endsWithImageOnlyParagraph) {
+    MARKDOWN_PIECE_IMAGE_START_PATTERN.lastIndex = end;
+
+    if (MARKDOWN_PIECE_IMAGE_START_PATTERN.test(body)) {
+      return true;
+    }
   }
 
   if (

@@ -2,6 +2,8 @@ import {
   experimental_copyToClipboard as copyToClipboard,
   experimental_useAppNavigate,
 } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useId, useState } from "react";
 
 import type { InstanceView, StepView } from "../data/contract.js";
@@ -48,68 +50,121 @@ export function ActiveWork({
           {steps.map((step) => {
             const display = displayStepStatus(step);
 
+            const title = stateTitle(instance, step.stateId);
+
             return (
-              <li key={step.attemptId} className={`stm-work stm-work--${display}`}>
-                <div className="stm-work-main">
-                  <span className="stm-work-dot" aria-hidden="true" />
-                  <div className="stm-work-text">
-                    <span className="stm-work-title">{stateTitle(instance, step.stateId)}</span>
-                    <span className="stm-work-status">{stepStatusText(step, now, frozen)}</span>
-                    <span className="stm-work-meta">
-                      {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
-                      {step.maxAttempts} · {step.environmentLabel}
-                      {step.deadlineAt === null ? null : (
-                        <>
-                          {" · "}
-                          <time
-                            dateTime={formatAbsolute(step.deadlineAt)}
-                            title={formatAbsolute(step.deadlineAt)}
-                          >
-                            {step.deadlineAt > now
-                              ? `deadline in ${formatRelativeDuration(step.deadlineAt - now)}`
-                              : "deadline passed"}
-                          </time>
-                        </>
-                      )}
-                      {step.confirmedLive ? " · confirmed running" : ""}
-                    </span>
-                  </div>
-                </div>
-                <div className="stm-work-actions">
-                  {step.threadId !== null ? (
-                    <Button
-                      icon="MessageSquare"
-                      onClick={() =>
-                        step.threadId !== null && navigate.toThread(step.threadId, { split: true })
-                      }
-                    >
-                      Open thread
-                    </Button>
-                  ) : null}
-                  {step.kind === "command" ? (
-                    <Button icon="FileText" onClick={() => onOpenOutput(step)}>
-                      Output
-                    </Button>
-                  ) : null}
-                  {display !== "cancelling" &&
+              <ResourceContextMenu
+                key={step.attemptId}
+                label={title}
+                items={[
+                  ...(step.threadId !== null
+                    ? [
+                        {
+                          label: "Open thread",
+                          icon: "MessageSquare" as const,
+                          onSelect: () =>
+                            step.threadId !== null &&
+                            navigate.toThread(step.threadId, { split: true }),
+                        },
+                      ]
+                    : []),
+                  ...(step.kind === "command"
+                    ? [
+                        {
+                          label: "Output",
+                          icon: "FileText" as const,
+                          onSelect: () => onOpenOutput(step),
+                        },
+                      ]
+                    : []),
+                  ...(display !== "cancelling" &&
                   display !== "uncertain" &&
-                  instance.lifecycle !== "stopped" ? (
-                    <Button variant="ghost" onClick={() => setDialog({ kind: "cancel", step })}>
-                      Cancel step
-                    </Button>
-                  ) : null}
-                  {instance.lifecycle === "stopping" &&
-                  step.markUnknownAllowed &&
-                  !step.confirmedLive ? (
-                    <Button
-                      variant="ghost"
-                      onClick={() => setDialog({ kind: "mark-unknown", step })}
-                    >
-                      Mark outcome unknown…
-                    </Button>
-                  ) : null}
-                </div>
-              </li>
+                  instance.lifecycle !== "stopped"
+                    ? [
+                        {
+                          label: "Cancel step",
+                          icon: "X" as const,
+                          tone: "destructive" as const,
+                          onSelect: () => setDialog({ kind: "cancel", step }),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Copy step title",
+                    icon: "Copy",
+                    onSelect: () => void copyToClipboard({ text: title }),
+                  },
+                  {
+                    label: "Copy attempt ID",
+                    icon: "Copy",
+                    onSelect: () => void copyToClipboard({ text: step.attemptId }),
+                  },
+                ]}
+                shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+              >
+                <li className={`stm-work stm-work--${display}`}>
+                  <div className="stm-work-main">
+                    <span className="stm-work-dot" aria-hidden="true" />
+                    <div className="stm-work-text">
+                      <span className="stm-work-title">{title}</span>
+                      <span className="stm-work-status">{stepStatusText(step, now, frozen)}</span>
+                      <span className="stm-work-meta">
+                        {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
+                        {step.maxAttempts} · {step.environmentLabel}
+                        {step.deadlineAt === null ? null : (
+                          <>
+                            {" · "}
+                            <time
+                              dateTime={formatAbsolute(step.deadlineAt)}
+                              title={formatAbsolute(step.deadlineAt)}
+                            >
+                              {step.deadlineAt > now
+                                ? `deadline in ${formatRelativeDuration(step.deadlineAt - now)}`
+                                : "deadline passed"}
+                            </time>
+                          </>
+                        )}
+                        {step.confirmedLive ? " · confirmed running" : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="stm-work-actions">
+                    {step.threadId !== null ? (
+                      <Button
+                        icon="MessageSquare"
+                        onClick={() =>
+                          step.threadId !== null &&
+                          navigate.toThread(step.threadId, { split: true })
+                        }
+                      >
+                        Open thread
+                      </Button>
+                    ) : null}
+                    {step.kind === "command" ? (
+                      <Button icon="FileText" onClick={() => onOpenOutput(step)}>
+                        Output
+                      </Button>
+                    ) : null}
+                    {display !== "cancelling" &&
+                    display !== "uncertain" &&
+                    instance.lifecycle !== "stopped" ? (
+                      <Button variant="ghost" onClick={() => setDialog({ kind: "cancel", step })}>
+                        Cancel step
+                      </Button>
+                    ) : null}
+                    {instance.lifecycle === "stopping" &&
+                    step.markUnknownAllowed &&
+                    !step.confirmedLive ? (
+                      <Button
+                        variant="ghost"
+                        onClick={() => setDialog({ kind: "mark-unknown", step })}
+                      >
+                        Mark outcome unknown…
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              </ResourceContextMenu>
             );
           })}
         </ul>

@@ -48,7 +48,7 @@ export function ResourcePromptPreview({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-xl border border-border bg-background",
+        "overflow-hidden rounded-2xl border border-border bg-background",
         disabled && "bg-surface-recessed/55",
         className,
       )}

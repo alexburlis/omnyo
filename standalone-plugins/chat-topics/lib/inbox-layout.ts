@@ -185,22 +185,12 @@ export function orderInboxStatusRows(
 ): ReadonlyMap<string, readonly string[]> {
   const groups = new Map<string, string[]>();
 
-  for (const { id, group } of [...rows].sort((a, b) => b.at - a.at)) {
+  for (const { id, group } of [...rows].sort(
+    (a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )) {
     const ids = groups.get(group) ?? [];
     ids.push(id);
     groups.set(group, ids);
-  }
-
-  for (const [group, ids] of groups) {
-    const prior = previous?.get(group);
-
-    if (prior === undefined) continue;
-    const old = new Set(prior);
-    const present = new Set(ids);
-    groups.set(group, [
-      ...ids.filter((id) => !old.has(id)),
-      ...prior.filter((id) => present.has(id)),
-    ]);
   }
 
   return previous !== null &&

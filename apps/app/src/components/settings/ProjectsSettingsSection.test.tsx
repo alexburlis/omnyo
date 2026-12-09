@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { Host } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
@@ -153,9 +154,11 @@ function renderSection() {
   const { wrapper } = createQueryClientTestHarness();
 
   return render(
-    <MemoryRouter>
-      <ProjectsSettingsSection />
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter>
+        <ProjectsSettingsSection />
+      </MemoryRouter>
+    </TooltipProvider>,
     { wrapper },
   );
 }

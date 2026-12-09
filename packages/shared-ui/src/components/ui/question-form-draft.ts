@@ -28,6 +28,8 @@ function readStoredDraft(storageKey: string): string | null {
   );
 }
 
+const uploadingDrafts = new Set<string>();
+
 const drafts = new Map<
   string,
   { raw: string | null; signature: string; draft: QuestionDraft }
@@ -200,6 +202,14 @@ export function useQuestionFormDraft(
     [storageKey],
   );
 
+  const [localUpload, setLocalUpload] = useState(false);
+
+  const sharedUpload = useSyncExternalStore(
+    subscribe,
+    () => storageKey !== null && uploadingDrafts.has(storageKey),
+    () => false,
+  );
+
   const storedDraft = useSyncExternalStore(
     subscribe,
     getSnapshot,
@@ -239,6 +249,18 @@ export function useQuestionFormDraft(
 
   return {
     ...draft,
+    savingImage: storageKey ? sharedUpload : localUpload,
+    setSavingImage: (saving: boolean) => {
+      if (!storageKey) {
+        setLocalUpload(saving);
+
+        return;
+      }
+
+      if (saving) uploadingDrafts.add(storageKey);
+      else uploadingDrafts.delete(storageKey);
+      window.dispatchEvent(new Event(CHANGE_EVENT));
+    },
     setFormState: (update: (state: QuestionFormState) => QuestionFormState) =>
       updateDraft((current) => ({
         ...current,

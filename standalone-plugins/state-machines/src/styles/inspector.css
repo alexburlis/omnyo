@@ -543,13 +543,13 @@ li.stm-token {
   align-items: flex-start;
   gap: 8px;
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 6px 10px;
+  border-radius: 12px;
   border: 1px solid color-mix(in oklab, var(--attention) 32%, transparent);
   background: var(--surface-attention);
   color: var(--foreground);
   font-size: var(--text-xs);
-  line-height: var(--text-xs--line-height);
+  line-height: 20px;
 }
 
 .stm-authority--covered {
@@ -561,7 +561,7 @@ li.stm-token {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  margin-top: 1px;
+  margin-top: 3px;
   color: var(--success-foreground);
 }
 

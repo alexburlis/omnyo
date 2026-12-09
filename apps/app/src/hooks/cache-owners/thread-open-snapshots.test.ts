@@ -12,6 +12,7 @@ import {
   threadTimelineQueryKey,
 } from "../queries/query-keys";
 import {
+  getThreadOpenRuntimeId,
   hasThreadOpenDisplay,
   rememberThreadOpenRuntimeId,
 } from "./thread-open-cache-owner";
@@ -72,16 +73,13 @@ describe("thread open snapshots", () => {
     ).toBe(true);
   });
 
-  it("lets hidden chats render before the server identity read by recording the snapshot runtime as already stale", () => {
+  it("keeps the snapshot runtime local to its chat until the server identifies itself", () => {
     const queryClient = client();
     seedThreadOpenSnapshot(queryClient, "thread", record());
-
-    const identity = queryClient.getQueryState(
-      threadOpenRuntimeIdentityQueryKey(),
-    );
-
-    expect(identity?.data).toBe("runtime");
-    expect(identity?.dataUpdatedAt).toBe(1_000);
+    expect(getThreadOpenRuntimeId(queryClient)).toBeUndefined();
+    expect(
+      queryClient.getQueryData(threadOpenRuntimeIdentityQueryKey()),
+    ).toBeUndefined();
   });
 
   it("ignores a snapshot from a server runtime the client already knows is gone", () => {

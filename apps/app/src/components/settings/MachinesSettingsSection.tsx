@@ -30,9 +30,11 @@ import {
   REVEALED_CONTENT_MOTION,
 } from "@omnyo/shared-ui/motion";
 import {
+  ResourceContextMenu,
   ResourceOverflowMenu,
   ResourceRowDetailChevron,
   targetsResourceAction,
+  type ResourceOverflowMenuItem,
 } from "@omnyo/shared-ui/resource-list";
 import { Switch } from "@omnyo/shared-ui/switch";
 import {
@@ -603,14 +605,40 @@ export function MachineServerCard({
 
   const primaryAction = selectPrimaryRowAction(actions, host, machineProvider);
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: `Open ${host.name}`,
+      icon: "ExternalLink",
+      onSelect: () => navigate(detailPath),
+    },
+    ...(onToggleAvailability !== undefined
+      ? [
+          {
+            label:
+              host.availability !== "away"
+                ? "Stop running agents"
+                : "Allow running agents",
+            icon: "Power" as const,
+            disabled: availabilityPending,
+            onSelect: () =>
+              onToggleAvailability(
+                host.availability !== "away" ? "away" : "available",
+              ),
+          },
+        ]
+      : []),
+    ...(actions.length > 0 ? [{ kind: "separator" as const }, ...actions] : []),
+  ];
+
   return (
     <Card
       variant="default"
       data-server-card="true"
       className="overflow-hidden rounded-xl"
     >
-      <div
-        data-machine-row
+      <ResourceContextMenu label={host.name} items={contextMenuItems}>
+        <div
+          data-machine-row
         onClick={(event) => {
           if (targetsResourceAction(event)) return;
           navigate(detailPath);
@@ -725,6 +753,7 @@ export function MachineServerCard({
           </span>
         </div>
       </div>
+      </ResourceContextMenu>
       <div
         data-row-action
         className="border-t border-border/70 px-3.5 py-2 text-xs"
@@ -793,9 +822,19 @@ export function MachineRowContent({
 
   const primaryAction = selectPrimaryRowAction(actions, host, machineProvider);
 
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: `Open ${host.name}`,
+      icon: "ExternalLink",
+      onSelect: () => navigate(detailPath),
+    },
+    ...(actions.length > 0 ? [{ kind: "separator" as const }, ...actions] : []),
+  ];
+
   return (
-    <div
-      data-machine-row
+    <ResourceContextMenu label={host.name} items={contextMenuItems}>
+      <div
+        data-machine-row
       onClick={(event) => {
         if (targetsResourceAction(event)) return;
         navigate(detailPath);
@@ -933,6 +972,7 @@ export function MachineRowContent({
         </span>
       </div>
     </div>
+    </ResourceContextMenu>
   );
 }
 

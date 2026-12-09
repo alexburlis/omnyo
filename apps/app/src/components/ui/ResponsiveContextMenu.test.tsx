@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { ActionMenuItem } from "@omnyo/shared-ui/action-menu-items";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ResponsiveContextMenu } from "@omnyo/shared-ui/responsive-context-menu";
@@ -89,5 +94,64 @@ describe("ResponsiveContextMenu", () => {
     const row = screen.getByRole("button", { name: "Compact row" });
     fireEvent.contextMenu(row, { button: 2 });
     expect(screen.queryByRole("menu", { name: "Item actions" })).toBeNull();
+  });
+
+  it("gates opening via shouldOpen and filters container targets with isContainerContextMenuTarget", async () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        <ResponsiveContextMenu
+          label="Container actions"
+          shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+          renderItems={({ surface }) => (
+            <ActionMenuItem surface={surface}>Open container</ActionMenuItem>
+          )}
+        >
+          <div data-testid="container">
+            <span>Plain text</span>
+            <a href="https://example.com">External link</a>
+            <input aria-label="Filter" />
+            <div contentEditable="true" data-testid="editable" />
+            <span data-no-context-menu data-testid="opted-out">
+              Opted out
+            </span>
+            <button type="button">Nested button</button>
+          </div>
+        </ResponsiveContextMenu>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <span>trigger</span>
+          </ContextMenuTrigger>
+        </ContextMenu>
+      </CompactViewportOverrideProvider>,
+    );
+
+    expect(
+      isContainerContextMenuTarget(
+        screen.getByText("Plain text").firstChild,
+      ),
+    ).toBe(true);
+    expect(isContainerContextMenuTarget(screen.getByRole("link"))).toBe(false);
+    expect(
+      isContainerContextMenuTarget(screen.getByRole("textbox", { name: "Filter" })),
+    ).toBe(false);
+    expect(isContainerContextMenuTarget(screen.getByTestId("opted-out"))).toBe(
+      false,
+    );
+    expect(
+      isContainerContextMenuTarget(
+        screen.getByRole("button", { name: "Nested button" }),
+        "button",
+      ),
+    ).toBe(false);
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Nested button" }), {
+      button: 2,
+    });
+    expect(screen.queryByRole("menu", { name: "Container actions" })).toBeNull();
+
+    fireEvent.contextMenu(screen.getByText("Plain text"), { button: 2 });
+    expect(
+      await screen.findByRole("menu", { name: "Container actions" }),
+    ).toBeTruthy();
   });
 });

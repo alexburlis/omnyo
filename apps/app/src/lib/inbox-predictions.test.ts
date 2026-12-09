@@ -11,6 +11,7 @@ import {
   scheduleInboxSend,
   shelveInboxThread,
   startInboxTurn,
+  startInboxTurns,
   queueInboxSend,
   stopInboxTurn,
   withInboxEntry,
@@ -533,4 +534,121 @@ it("keeps an existing run when its follow-up waits to send", () => {
   expect(queueInboxSend(before, "thr_a", "Waiting for a connection")).toBe(
     before,
   );
+});
+
+describe("newest-first prediction ordering", () => {
+  it("orders inbox, running, and shelf newest-to-oldest and bumps resumed running chats to the top", () => {
+    const olderInbox = entry("thr_old_inbox", { sortAt: 10 });
+    const newerInbox = entry("thr_new_inbox", { sortAt: 50 });
+
+    const withNewer = withInboxEntry(
+      snapshot({ inbox: [olderInbox] }),
+      "thr_new_inbox",
+      newerInbox,
+    );
+
+    expect(ids(withNewer.inbox)).toEqual(["thr_new_inbox", "thr_old_inbox"]);
+
+    const olderRunning = entry("thr_old_run", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      sortAt: 100,
+    });
+
+    const newerRunning = entry("thr_new_run", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      sortAt: 200,
+    });
+
+    const resumed = startInboxTurn(
+      snapshot({
+        inbox: [olderInbox],
+        running: [newerRunning, olderRunning],
+      }),
+      "thr_old_inbox",
+      { at: 500 },
+    );
+
+    expect(ids(resumed.running)).toEqual([
+      "thr_old_inbox",
+      "thr_new_run",
+      "thr_old_run",
+    ]);
+
+    const midResumed = startInboxTurn(
+      snapshot({
+        inbox: [entry("thr_mid_inbox", { sortAt: 20 })],
+        running: [newerRunning, olderRunning],
+      }),
+      "thr_mid_inbox",
+      { at: 150 },
+    );
+
+    expect(ids(midResumed.running)).toEqual([
+      "thr_new_run",
+      "thr_mid_inbox",
+      "thr_old_run",
+    ]);
+
+    const shelved = shelveInboxThread(
+      snapshot({
+        inbox: [entry("thr_shelf_new", { sortAt: 300 })],
+        shelf: [entry("thr_shelf_old", { shelved: true, sortAt: 100 })],
+      }),
+      "thr_shelf_new",
+      true,
+    );
+
+    expect(ids(shelved.shelf)).toEqual(["thr_shelf_new", "thr_shelf_old"]);
+  });
+
+  it("moves multiple waiting or failed entries to running in one batch via startInboxTurns", () => {
+    const failedInbox = entry("thr_failed", {
+      state: "failed",
+      card: card({ kind: "problem" }),
+    });
+
+    const retryingWaiting = entry("thr_waiting_retry", {
+      view: "waiting",
+      state: "waiting",
+      card: null,
+      waiting: {
+        group: "comes-back",
+        kind: "retry",
+        reason: "Rate limited",
+        waitId: "wait_1",
+        returnAt: 500,
+        checkAt: null,
+        checkCount: 0,
+        checking: false,
+        guaranteed: true,
+        behind: null,
+        retry: {
+          at: 500,
+          attempt: 2,
+          maxAttempts: 3,
+        },
+        questionId: null,
+      },
+    });
+
+    const base = snapshot({
+      inbox: [failedInbox],
+      waiting: [retryingWaiting],
+    });
+
+    const next = startInboxTurns(base, ["thr_failed", "thr_waiting_retry"], {
+      clearsFailure: true,
+      at: 1000,
+    });
+
+    expect(next.inbox).toEqual([]);
+    expect(next.waiting).toEqual([]);
+    expect(ids(next.running)).toEqual(["thr_failed", "thr_waiting_retry"]);
+  });
 });

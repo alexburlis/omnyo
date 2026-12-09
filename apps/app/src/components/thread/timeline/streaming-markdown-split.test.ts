@@ -120,6 +120,23 @@ describe("splitStreamingMarkdown", () => {
       "Intro text.\n\n## Section\n\n",
     );
   });
+
+  it("keeps consecutive blank-line-separated image lines together until subsequent prose", () => {
+    expect(
+      splitStreamingMarkdown(
+        "![One](https://example.com/1.png)\n\n![Two](https://example.com/2.png)\n",
+      ),
+    ).toBeNull();
+
+    const withHeader =
+      "Shots:\n\n![One](https://example.com/1.png)\n\n![Two](https://example.com/2.png)\n";
+
+    expectSplit(withHeader, "Shots:\n\n");
+    expectSplit(
+      `${withHeader}\nAfter.\n`,
+      "Shots:\n\n![One](https://example.com/1.png)\n\n![Two](https://example.com/2.png)\n\n",
+    );
+  });
 });
 
 describe("retained streaming Markdown boundaries", () => {

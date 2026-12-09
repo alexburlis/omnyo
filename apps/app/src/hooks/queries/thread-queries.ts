@@ -14,6 +14,10 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
+import {
+  beginForegroundThreadOpen,
+  whenForegroundThreadIdle,
+} from "@/lib/foreground-thread-priority";
 import { beginPendingQueuedMessagesRead } from "../cache-owners/pending-composer-cache-owner";
 import { beginPendingSentMessageRead } from "../cache-owners/pending-sent-messages";
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -147,6 +151,14 @@ export const THREAD_SEARCH_LIMIT_PER_GROUP = 20;
 const THREAD_SEARCH_MIN_NON_WHITESPACE_CHARS = 2;
 
 const THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS = 30_000;
+
+const THREAD_OPEN_RUNTIME_IDENTITY_CONNECTED_FRESH_MS = 5 * 60_000;
+
+function resolveThreadOpenRuntimeIdentityStaleMs(): number {
+  return wsManager.getConnectionState() === "connected"
+    ? THREAD_OPEN_RUNTIME_IDENTITY_CONNECTED_FRESH_MS
+    : THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS;
+}
 
 interface ThreadDetailBootstrapQueryOptions extends QueryOptions {
   timelinePrefetch?: boolean;
@@ -892,6 +904,7 @@ function threadDetailBootstrapQueryOptions(
   queryClient: QueryClient,
   threadId: string,
   timelinePrefetch: boolean,
+  prefetchWorkStatus = true,
 ) {
   return {
     queryKey: threadDetailBootstrapQueryKey(threadId),
@@ -919,7 +932,8 @@ function threadDetailBootstrapQueryOptions(
         queryClient,
         thread,
       });
-      prefetchThreadWorkStatus(queryClient, thread);
+
+      if (prefetchWorkStatus) prefetchThreadWorkStatus(queryClient, thread);
 
       return thread;
     },
@@ -949,7 +963,7 @@ export function useThreadOpenRuntimeIdentity(threadId: string, enabled = true) {
     queryKey: threadOpenRuntimeIdentityQueryKey(),
     queryFn: readServerRuntimeId,
     enabled,
-    staleTime: THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS,
+    staleTime: resolveThreadOpenRuntimeIdentityStaleMs(),
     refetchOnMount: () =>
       wsManager.getConnectionState() === "connected" ? true : "always",
     refetchOnReconnect: true,
@@ -1030,6 +1044,22 @@ export function useThreadPromptHistory(
   });
 }
 
+function threadPendingInteractionsQueryOptions(
+  id: string,
+  options?: ThreadPendingInteractionsQueryOptions,
+) {
+  return {
+    queryKey: threadPendingInteractionsQueryKey(id),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      sdk.threads.interactions.list({
+        threadId: requireThreadId(id, "useThreadPendingInteractions"),
+        signal,
+      }),
+    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
+    staleTime: options?.staleTime ?? 60_000,
+  };
+}
+
 export function useThreadPendingInteractions(
   id: string,
   options?: ThreadPendingInteractionsQueryOptions,
@@ -1038,12 +1068,7 @@ export function useThreadPendingInteractions(
   useThreadDetailRealtimeSubscription(id, { enabled });
 
   return useQuery<ThreadPendingInteractionsResponse>({
-    queryKey: threadPendingInteractionsQueryKey(id),
-    queryFn: ({ signal }) =>
-      sdk.threads.interactions.list({
-        threadId: requireThreadId(id, "useThreadPendingInteractions"),
-        signal,
-      }),
+    ...threadPendingInteractionsQueryOptions(id, options),
     enabled,
     refetchOnMount:
       options?.refetchOnMount ??
@@ -1052,8 +1077,6 @@ export function useThreadPendingInteractions(
         query.getObserversCount() !== 1
           ? true
           : "always"),
-    ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
-    staleTime: options?.staleTime ?? 60_000,
   });
 }
 
@@ -1097,6 +1120,8 @@ export function useThreadStorageLocation(id: string, options?: QueryOptions) {
         signal,
       }),
     enabled,
+    refetchOnMount: false,
+    retry: false,
     ...REALTIME_OWNED_NO_FOCUS_QUERY_POLICY,
     staleTime: 5 * 60_000,
   });
@@ -1246,7 +1271,7 @@ export function fetchThreadOpenRuntimeId(
   return queryClient.fetchQuery({
     queryKey: threadOpenRuntimeIdentityQueryKey(),
     queryFn: readServerRuntimeId,
-    staleTime: THREAD_OPEN_RUNTIME_IDENTITY_FRESH_MS,
+    staleTime: resolveThreadOpenRuntimeIdentityStaleMs(),
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,
   });
@@ -1408,7 +1433,6 @@ async function fetchThreadTimeline({
     rememberThreadTimelineRuntimeId(queryClient, threadId, runtimeId);
 
     if (
-      flight.background &&
       timeline.delta === undefined &&
       typeof window !== "undefined" &&
       !queryClient
@@ -1442,39 +1466,64 @@ export function prefetchThreadOpen(
 ): Promise<void> {
   if (!threadId || isPendingChatId(threadId)) return Promise.resolve();
 
-  if (priority === undefined) {
-    activateThreadOpenCache(queryClient, threadId);
-    promoteTimelineRead(queryClient, threadId);
-  }
-
-  touchThreadOpenCache(queryClient, threadId);
-  void LazyThreadDetailView.preload();
-  void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
-
   const detailOptions = threadDetailBootstrapQueryOptions(
     queryClient,
     threadId,
+    false,
     false,
   );
 
   if (refreshDetail) detailOptions.staleTime = 0;
 
-  const detailRequest = queryClient
-    .prefetchQuery(detailOptions)
-    .then(() =>
-      prefetchThreadWorkStatus(
-        queryClient,
-        queryClient.getQueryData<ThreadWithIncludesResponse>(
-          threadDetailBootstrapQueryKey(threadId),
+  if (priority === "background") {
+    return whenForegroundThreadIdle()
+      .then(() => {
+        touchThreadOpenCache(queryClient, threadId);
+
+        return queryClient.prefetchQuery(detailOptions);
+      })
+      .then(() => {
+        prefetchThreadWorkStatus(
+          queryClient,
+          queryClient.getQueryData<ThreadWithIncludesResponse>(
+            threadDetailBootstrapQueryKey(threadId),
+          ),
+        );
+
+        return whenForegroundThreadIdle();
+      })
+      .then(() =>
+        queryClient.prefetchQuery(
+          threadTimelineQueryOptions(
+            queryClient,
+            threadId,
+            priority,
+            refreshTimeline,
+          ),
         ),
+      )
+      .then(() => {});
+  }
+
+  activateThreadOpenCache(queryClient, threadId);
+  promoteTimelineRead(queryClient, threadId);
+  touchThreadOpenCache(queryClient, threadId);
+
+  const releaseForegroundOpen = beginForegroundThreadOpen(threadId);
+  void LazyThreadDetailView.preload();
+
+  const detailRequest = queryClient.prefetchQuery(detailOptions).then(() => {
+    prefetchThreadWorkStatus(
+      queryClient,
+      queryClient.getQueryData<ThreadWithIncludesResponse>(
+        threadDetailBootstrapQueryKey(threadId),
       ),
     );
-
-  if (priority === undefined) {
+    void prefetchThreadDefaultExecutionOptions(queryClient, threadId);
     void queryClient.prefetchQuery(
       threadPluginBootstrapQueryOptions(threadId, refreshDetail),
     );
-  }
+  });
 
   const timelineRequest = queryClient.prefetchQuery(
     threadTimelineQueryOptions(
@@ -1485,7 +1534,17 @@ export function prefetchThreadOpen(
     ),
   );
 
-  return Promise.all([detailRequest, timelineRequest]).then(() => {});
+  const pendingInteractionsRequest = queryClient.prefetchQuery(
+    threadPendingInteractionsQueryOptions(threadId),
+  );
+
+  return Promise.all([
+    detailRequest,
+    timelineRequest,
+    pendingInteractionsRequest,
+  ])
+    .finally(releaseForegroundOpen)
+    .then(() => {});
 }
 
 function threadTimelineQueryOptions(

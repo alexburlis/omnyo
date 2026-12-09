@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import type { Folder, Label, Preset } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import {
@@ -19,9 +21,11 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { Icon } from "@/components/ui/icon";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@/components/ui/hover-reveal";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import { cn } from "@/lib/utils";
 import {
   ConfirmDeleteDialog,
@@ -228,42 +232,75 @@ function LabelsSection({ canManage }: { canManage: boolean }) {
                 }}
               />
             ) : (
-              <div className="group flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: label.color }}
-                />
-                <span className="flex-1 text-sm">{label.name}</span>
-                {canManage ? (
-                  <>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className={cn(
-                        "size-6 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-                      )}
-                      aria-label={`Edit label ${label.name}`}
-                      onClick={() => setEditingId(label.id)}
-                    >
-                      <Icon name="Edit" className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className={cn(
-                        "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100 group-focus-within:opacity-100",
-                        HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-                      )}
-                      aria-label={`Delete label ${label.name}`}
-                      onClick={() => void askDelete(label)}
-                    >
-                      <Icon name="Trash2" className="size-3.5" />
-                    </Button>
-                  </>
-                ) : null}
-              </div>
+              <ResourceContextMenu
+                label={label.name}
+                items={[
+                  {
+                    label: "Copy label name",
+                    icon: "Copy",
+                    onSelect: () => {
+                      void experimental_copyToClipboard({
+                        text: label.name,
+                      }).then((ok) => {
+                        if (ok) toast.success("Copied label name");
+                      });
+                    },
+                  },
+                  ...(canManage
+                    ? [
+                        { kind: "separator" as const },
+                        {
+                          label: `Edit label`,
+                          icon: "Edit" as const,
+                          onSelect: () => setEditingId(label.id),
+                        },
+                        {
+                          label: `Delete label`,
+                          icon: "Trash2" as const,
+                          tone: "destructive" as const,
+                          onSelect: () => void askDelete(label),
+                        },
+                      ]
+                    : []),
+                ]}
+              >
+                <div className="group flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: label.color }}
+                  />
+                  <span className="flex-1 text-sm">{label.name}</span>
+                  {canManage ? (
+                    <>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className={cn(
+                          "size-6 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                          HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+                        )}
+                        aria-label={`Edit label ${label.name}`}
+                        onClick={() => setEditingId(label.id)}
+                      >
+                        <Icon name="Edit" className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className={cn(
+                          "size-6 text-muted-foreground opacity-0 hover:text-destructive-text group-hover:opacity-100 group-focus-within:opacity-100",
+                          HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+                        )}
+                        aria-label={`Delete label ${label.name}`}
+                        onClick={() => void askDelete(label)}
+                      >
+                        <Icon name="Trash2" className="size-3.5" />
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </ResourceContextMenu>
             )}
           </div>
         ))}
@@ -583,7 +620,40 @@ function FolderRow({
   };
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2">
+    <ResourceContextMenu
+      label={folder.name}
+      disabled={renaming}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={[
+        {
+          label: "Copy folder name",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({ text: folder.name }).then(
+              (ok) => {
+                if (ok) toast.success("Copied folder name");
+              },
+            );
+          },
+        },
+        {
+          label: "Rename folder",
+          icon: "Edit",
+          onSelect: () => {
+            setDraftName(folder.name);
+            setRenaming(true);
+          },
+        },
+        { kind: "separator" },
+        {
+          label: "Delete folder",
+          icon: "Trash2",
+          tone: "destructive",
+          onSelect: onDelete,
+        },
+      ]}
+    >
+      <div className="flex items-center gap-2 px-3 py-2">
       <Icon name="Folder" className="size-3.5 shrink-0 text-muted-foreground" />
       {renaming ? (
         <>
@@ -666,7 +736,8 @@ function FolderRow({
           </Button>
         </>
       )}
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 

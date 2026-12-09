@@ -182,13 +182,17 @@ export const omnyoDesktopLocalDaemonStatusPortSchema = z
   .min(1)
   .max(65_535);
 
-import type { OmnyoDesktopMenuState } from "./menu.js";
+import type {
+  OmnyoDesktopMenuState,
+  OmnyoDesktopVersionSummary,
+} from "./menu.js";
 
 export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   showContextMenu?(
     request: OmnyoDesktopContextMenuRequest,
   ): Promise<string | null>;
   setMenuState?(state: OmnyoDesktopMenuState): void;
+  setVersionSummary?(summary: OmnyoDesktopVersionSummary): void;
   windowRole?: "app" | "settings";
   openSettingsWindow?(): void;
   openApplicationRoute?(path: string): void;

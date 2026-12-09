@@ -3,7 +3,14 @@ import type {
   GitActivityCommit,
   GitActivityPush,
 } from "@omnyo/domain";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   CONTROL_PRESS_FEEDBACK,
@@ -150,53 +157,97 @@ function TurnGitCommitRow({
   const webUrl = pushed ? gitActivityCommitWebUrl(activity, commit) : null;
 
   return (
-    <li className="flex min-w-0 items-center gap-0.5">
-      <button
-        type="button"
-        className={COMMIT_ROW_BUTTON_CLASS}
-        title="Copy commit SHA"
-        onClick={() => {
-          void copyToClipboardWithToast(commit.sha, {
-            successMessage: "Commit SHA copied",
-            errorMessage: "Failed to copy commit SHA",
-          });
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            pushed ? "bg-success" : "border border-warning-text",
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <li className="flex min-w-0 items-center gap-0.5">
+          <button
+            type="button"
+            className={COMMIT_ROW_BUTTON_CLASS}
+            title="Copy commit SHA"
+            onClick={() => {
+              void copyToClipboardWithToast(commit.sha, {
+                successMessage: "Commit SHA copied",
+                errorMessage: "Failed to copy commit SHA",
+              });
+            }}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                pushed ? "bg-success" : "border border-warning-text",
+              )}
+            />
+            <span className="sr-only">{pushed ? "Pushed" : "Not pushed"}</span>
+            <span className="shrink-0 font-mono text-muted-foreground">
+              {shortGitSha(commit.sha)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-foreground">
+              {commit.subject}
+            </span>
+            {commit.branch === null ? null : (
+              <span className="max-w-24 shrink-0 truncate text-muted-foreground">
+                {commit.branch}
+              </span>
+            )}
+          </button>
+          {webUrl === null ? null : (
+            <a
+              href={webUrl}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open commit on GitHub"
+              className={COMMIT_LINK_CLASS}
+              onClick={(event) => {
+                if (onOpenLink?.({ href: webUrl })) event.preventDefault();
+              }}
+            >
+              <Icon name="ExternalLink" className="size-3" aria-hidden="true" />
+            </a>
           )}
-        />
-        <span className="sr-only">{pushed ? "Pushed" : "Not pushed"}</span>
-        <span className="shrink-0 font-mono text-muted-foreground">
-          {shortGitSha(commit.sha)}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-foreground">
-          {commit.subject}
-        </span>
-        {commit.branch === null ? null : (
-          <span className="max-w-24 shrink-0 truncate text-muted-foreground">
-            {commit.branch}
-          </span>
+        </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(
+          `Commit ${shortGitSha(commit.sha)} options`,
         )}
-      </button>
-      {webUrl === null ? null : (
-        <a
-          href={webUrl}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Open commit on GitHub"
-          className={COMMIT_LINK_CLASS}
-          onClick={(event) => {
-            if (onOpenLink?.({ href: webUrl })) event.preventDefault();
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(commit.sha, {
+              successMessage: "Commit SHA copied",
+              errorMessage: "Failed to copy commit SHA",
+            });
           }}
         >
-          <Icon name="ExternalLink" className="size-3" aria-hidden="true" />
-        </a>
-      )}
-    </li>
+          <Icon name="Copy" aria-hidden="true" />
+          Copy commit SHA
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(commit.subject, {
+              successMessage: "Commit message copied",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy commit message
+        </ContextMenuItem>
+        {webUrl !== null ? (
+          <ContextMenuItem
+            onSelect={() => {
+              if (!onOpenLink?.({ href: webUrl })) {
+                window.open(webUrl, "_blank", "noopener,noreferrer");
+              }
+            }}
+          >
+            <Icon name="ExternalLink" aria-hidden="true" />
+            Open commit on GitHub
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -210,39 +261,72 @@ function TurnGitPushRow({ activity, push }: TurnGitPushRowProps) {
       : `${shortGitSha(push.oldSha)}..${shortGitSha(push.newSha)}`;
 
   return (
-    <li className="flex min-w-0 flex-col gap-0.5 px-1.5 py-1 text-xs">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Icon
-          name="ArrowUp"
-          className="size-3 shrink-0 text-success-foreground"
-          aria-hidden="true"
-        />
-        <span className="shrink-0 font-mono text-foreground">
-          {push.branch}
-        </span>
-        <span className="min-w-0 truncate text-muted-foreground">
-          → {remoteLabel}
-        </span>
-        {push.commitCount === null ? null : (
-          <span className="shrink-0 tabular-nums text-muted-foreground">
-            {plural(push.commitCount, "commit")}
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <li className="flex min-w-0 flex-col gap-0.5 px-1.5 py-1 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Icon
+              name="ArrowUp"
+              className="size-3 shrink-0 text-success-foreground"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 font-mono text-foreground">
+              {push.branch}
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              → {remoteLabel}
+            </span>
+            {push.commitCount === null ? null : (
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {plural(push.commitCount, "commit")}
+              </span>
+            )}
+            {push.forced ? (
+              <Pill variant="outline" size="sm" className="text-warning-text">
+                forced
+              </Pill>
+            ) : null}
+            {push.oldSha === null ? (
+              <Pill
+                variant="outline"
+                size="sm"
+                className="text-muted-foreground"
+              >
+                new branch
+              </Pill>
+            ) : null}
+          </div>
+          <span className="pl-4.5 font-mono text-2xs text-muted-foreground">
+            {range}
           </span>
-        )}
-        {push.forced ? (
-          <Pill variant="outline" size="sm" className="text-warning-text">
-            forced
-          </Pill>
-        ) : null}
-        {push.oldSha === null ? (
-          <Pill variant="outline" size="sm" className="text-muted-foreground">
-            new branch
-          </Pill>
-        ) : null}
-      </div>
-      <span className="pl-4.5 font-mono text-2xs text-muted-foreground">
-        {range}
-      </span>
-    </li>
+        </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`Push ${push.branch} options`)}
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(push.branch, {
+              successMessage: "Copied branch",
+            });
+          }}
+        >
+          <Icon name="GitBranch" aria-hidden="true" />
+          Copy branch
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(range, {
+              successMessage: "Copied commit range",
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Copy range
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -293,16 +377,50 @@ export function TurnGitPill({ activity, onOpenLink }: TurnGitPillProps) {
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Git: ${sentence}`}
-          className={PILL_CLASS}
-          data-turn-git-pill=""
-        >
-          <TurnGitPillLabel summary={summary} />
-        </button>
-      </PopoverTrigger>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <span className="inline-flex">
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Git: ${sentence}`}
+                className={PILL_CLASS}
+                data-turn-git-pill=""
+              >
+                <TurnGitPillLabel summary={summary} />
+              </button>
+            </PopoverTrigger>
+          </span>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="compact" aria-label="Git activity options">
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(sentence, {
+                successMessage: "Copied summary",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy summary
+          </ContextMenuItem>
+          {activity.commits[0] ? (
+            <ContextMenuItem
+              onSelect={() => {
+                const first = activity.commits[0];
+
+                if (!first) return;
+                void copyToClipboardWithToast(first.sha, {
+                  successMessage: "Commit SHA copied",
+                  errorMessage: "Failed to copy commit SHA",
+                });
+              }}
+            >
+              <Icon name="GitCommit" aria-hidden="true" />
+              Copy latest commit SHA
+            </ContextMenuItem>
+          ) : null}
+        </ContextMenuContent>
+      </ContextMenu>
       <PopoverContent
         align="start"
         sideOffset={6}

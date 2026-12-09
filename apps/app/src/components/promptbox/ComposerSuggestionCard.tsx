@@ -9,6 +9,7 @@ import {
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -16,6 +17,7 @@ import {
   CONTROL_PRESS_TRANSITION,
   getDisclosureDurationMs,
 } from "@omnyo/shared-ui/motion";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
   Tooltip,
   TooltipContent,
@@ -52,19 +54,68 @@ export function ComposerSuggestionCard({
   send: ComposerSuggestionCardSend | null;
   onEdit: () => void;
 }) {
-  const dismiss = (
+  const isCompactViewport = useIsCompactViewport();
+
+  const [expandedSuggestion, setExpandedSuggestion] = useState<string | null>(
+    null,
+  );
+
+  const dismissAction = (compact: boolean) => (
     <CardIconAction
       icon="X"
       label="Dismiss suggestion"
+      compact={compact}
       onClick={() => suggestion.onDismiss()}
     />
   );
+
+  const notice = suggestion.status === "failed" || suggestion.status === "none";
+
+  if (
+    isCompactViewport &&
+    suggestion.status === "ready" &&
+    expandedSuggestion !== suggestion.text
+  ) {
+    return (
+      <section
+        aria-label="Suggested reply"
+        data-composer-suggestion-card="ready"
+        className="flex min-w-0 items-center border-b border-border-hairline px-3"
+      >
+        <button
+          type="button"
+          aria-label="Show suggested reply"
+          aria-expanded={false}
+          data-composer-suggestion-action=""
+          className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+          onMouseDown={preventFocusSteal}
+          onClick={() => setExpandedSuggestion(suggestion.text)}
+        >
+          <Icon
+            name="Sparkles"
+            className="size-3.5 shrink-0 text-subtle-foreground"
+          />
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {suggestion.text}
+          </span>
+          <Icon
+            name="ChevronDown"
+            className="size-3.5 shrink-0 text-subtle-foreground"
+          />
+        </button>
+        {dismissAction(true)}
+      </section>
+    );
+  }
 
   return (
     <section
       aria-label="Suggested reply"
       data-composer-suggestion-card={suggestion.status}
-      className="border-b border-border-hairline px-4 pb-2.5 pt-2"
+      className={cn(
+        "border-b border-border-hairline px-4",
+        notice ? "py-1.5" : "pb-2.5 pt-2",
+      )}
     >
       <div
         key={suggestion.status}
@@ -83,7 +134,27 @@ export function ComposerSuggestionCard({
       case "ready":
         return (
           <>
-            <CardHeader icon="Sparkles" title="Suggested reply">
+            <CardHeader
+              icon="Sparkles"
+              title={
+                isCompactViewport ? (
+                  <button
+                    type="button"
+                    aria-label="Hide suggested reply"
+                    aria-expanded={true}
+                    data-composer-suggestion-action=""
+                    className="flex cursor-pointer items-center gap-1 focus-visible:outline-2 focus-visible:outline-ring"
+                    onMouseDown={preventFocusSteal}
+                    onClick={() => setExpandedSuggestion(null)}
+                  >
+                    Suggested reply
+                    <Icon name="ChevronUp" className="size-3.5" />
+                  </button>
+                ) : (
+                  "Suggested reply"
+                )
+              }
+            >
               {suggestion.onRegenerate === undefined ? null : (
                 <CardIconAction
                   icon="RotateCcw"
@@ -91,7 +162,7 @@ export function ComposerSuggestionCard({
                   onClick={() => suggestion.onRegenerate?.()}
                 />
               )}
-              {dismiss}
+              {dismissAction(false)}
             </CardHeader>
             <SuggestionText key={suggestion.text} text={suggestion.text} />
             <ReadyActions send={send} onEdit={onEdit} />
@@ -142,44 +213,47 @@ export function ComposerSuggestionCard({
 
       case "failed":
         return (
-          <>
-            <CardHeader icon="AlertCircle" title="Couldn’t suggest a reply">
-              {dismiss}
-            </CardHeader>
-            <p role="alert" className="text-sm text-muted-foreground">
-              {suggestion.message}
-            </p>
-            <CardActions>
-              <CardPill
-                variant="secondary"
-                label="Retry"
-                onClick={() => suggestion.onRetry()}
-              >
-                <Icon name="RotateCcw" />
-                Retry
-              </CardPill>
-            </CardActions>
-          </>
+          <CardNotice
+            tone="error"
+            icon="AlertCircle"
+            heading="Couldn’t suggest a reply"
+            actions={
+              <>
+                <CardRowAction
+                  label="Retry"
+                  onClick={() => suggestion.onRetry()}
+                >
+                  <Icon name="RotateCcw" />
+                  Retry
+                </CardRowAction>
+                {dismissAction(true)}
+              </>
+            }
+          >
+            <span role="alert">{suggestion.message}</span>
+          </CardNotice>
         );
 
       case "none":
         return (
-          <>
-            <CardHeader icon="Sparkles" title="No suggested reply">
-              {dismiss}
-            </CardHeader>
-            <p className="text-sm text-muted-foreground">{suggestion.reason}</p>
-            <CardActions>
-              <CardPill
-                variant="secondary"
-                label="Suggest a reply anyway"
-                onClick={() => suggestion.onRequest()}
-              >
-                <Icon name="Sparkles" />
-                Suggest anyway
-              </CardPill>
-            </CardActions>
-          </>
+          <CardNotice
+            icon="Sparkles"
+            heading="No suggested reply"
+            actions={
+              <>
+                <CardRowAction
+                  label="Suggest a reply anyway"
+                  onClick={() => suggestion.onRequest()}
+                >
+                  <Icon name="Sparkles" />
+                  Suggest anyway
+                </CardRowAction>
+                {dismissAction(true)}
+              </>
+            }
+          >
+            {suggestion.reason}
+          </CardNotice>
         );
     }
   }
@@ -379,32 +453,101 @@ function CardPill({
   );
 }
 
+function CardNotice({
+  tone = "neutral",
+  icon,
+  heading,
+  actions,
+  children,
+}: {
+  tone?: "neutral" | "error";
+  icon: IconName;
+  heading: string;
+  actions: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Notice
+      variant="bare"
+      tone={tone}
+      icon={icon}
+      heading={heading}
+      actions={actions}
+      className="items-center"
+    >
+      <span className="text-muted-foreground">{children}</span>
+    </Notice>
+  );
+}
+
+function CardRowAction({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="soft"
+      size="xs"
+      data-composer-suggestion-action=""
+      aria-label={label}
+      className="shrink-0"
+      onMouseDown={preventFocusSteal}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
+}
+
 function CardIconAction({
   icon,
   label,
+  compact = false,
   onClick,
 }: {
   icon: IconName;
   label: string;
+  compact?: boolean;
   onClick: () => void;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
-          data-composer-suggestion-action=""
-          aria-label={label}
-          className={cn(
-            "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:-my-1 pointer-coarse:size-10",
-            CONTROL_PRESS_TRANSITION,
-            CONTROL_PRESS_FEEDBACK,
-          )}
-          onMouseDown={preventFocusSteal}
-          onClick={onClick}
-        >
-          <Icon name={icon} className="size-3.5 shrink-0" />
-        </button>
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-composer-suggestion-action=""
+            aria-label={label}
+            className="shrink-0 text-subtle-foreground hover:text-foreground"
+            onMouseDown={preventFocusSteal}
+            onClick={onClick}
+          >
+            <Icon name={icon} />
+          </Button>
+        ) : (
+          <button
+            type="button"
+            data-composer-suggestion-action=""
+            aria-label={label}
+            className={cn(
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:-my-1 pointer-coarse:size-10",
+              CONTROL_PRESS_TRANSITION,
+              CONTROL_PRESS_FEEDBACK,
+            )}
+            onMouseDown={preventFocusSteal}
+            onClick={onClick}
+          >
+            <Icon name={icon} className="size-3.5 shrink-0" />
+          </button>
+        )}
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>

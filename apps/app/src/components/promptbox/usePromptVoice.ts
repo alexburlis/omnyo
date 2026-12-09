@@ -129,10 +129,12 @@ export function usePromptVoice(
       signal,
       recordingId,
       attempt,
+      willRetryProviderFailure,
     }) => {
       const result = await transcribeVoiceInput(file, promptContext, signal, {
         recordingId,
         attempt,
+        willRetryProviderFailure,
       });
 
       return result.text;

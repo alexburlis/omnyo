@@ -19,7 +19,7 @@ const ACTION = { pluginId: "demo", id: "board", title: "Board" };
 const SURFACES: readonly SurfaceCase[] = [
   { name: "thread view", slot: "threadPanelAction", actions: [ACTION] },
   {
-    name: "New thread screen",
+    name: "New chat screen",
     slot: "experimental_newThreadPanelAction",
     actions: [ACTION],
   },

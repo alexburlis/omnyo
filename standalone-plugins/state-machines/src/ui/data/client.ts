@@ -2,6 +2,7 @@ import { useRpc } from "@omnyo/plugin-sdk/app";
 import { useMemo } from "react";
 
 import type { SmContract, SmInput, SmMethodName, SmOutput } from "./contract.js";
+import { createRandomUuid } from "../random-uuid.js";
 
 export class SmError extends Error {
   readonly code: string;
@@ -63,5 +64,5 @@ export function useSmClient(): SmClient {
 }
 
 export function newRequestId(): string {
-  return `req_${crypto.randomUUID()}`;
+  return `req_${createRandomUuid()}`;
 }

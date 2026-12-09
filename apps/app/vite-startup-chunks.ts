@@ -1,7 +1,42 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
-import { z } from "zod";
+
+function parseOnDemandPackageNames(rawBudget: unknown): string[] {
+  if (
+    typeof rawBudget !== "object" ||
+    rawBudget === null ||
+    Array.isArray(rawBudget)
+  ) {
+    throw new Error("Invalid bundle-budget.json: expected an object");
+  }
+
+  const onDemandPackages = Reflect.get(rawBudget, "onDemandPackages");
+
+  if (
+    typeof onDemandPackages !== "object" ||
+    onDemandPackages === null ||
+    Array.isArray(onDemandPackages)
+  ) {
+    throw new Error(
+      "Invalid bundle-budget.json: expected onDemandPackages record",
+    );
+  }
+
+  const names: string[] = [];
+
+  for (const [name, gate] of Object.entries(onDemandPackages)) {
+    if (typeof gate !== "string") {
+      throw new Error(
+        `Invalid bundle-budget.json: onDemandPackages.${name} must be a string`,
+      );
+    }
+
+    names.push(name);
+  }
+
+  return names;
+}
 
 const STARTUP_ROOTS = [
   { name: "shell", path: "/src/app-entry.tsx" },
@@ -19,16 +54,13 @@ export function startupChunks(): Plugin {
     name: "omnyo:startup-chunks",
     apply: "build",
     configResolved(config) {
-      const budget = JSON.parse(
+      const budget: unknown = JSON.parse(
         readFileSync(resolve(config.root, "bundle-budget.json"), "utf8"),
       );
 
-      const policy = z
-        .object({ onDemandPackages: z.record(z.string(), z.string()) })
-        .parse(budget);
-
-      for (const name of Object.keys(policy.onDemandPackages))
+      for (const name of parseOnDemandPackageNames(budget)) {
         excludedPackages.add(name);
+      }
     },
     buildStart() {
       memberships.clear();

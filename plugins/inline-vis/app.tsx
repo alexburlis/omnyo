@@ -160,7 +160,7 @@ function DocumentCard({
   return (
     <section
       aria-label={file}
-      className="@container/page my-2 min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-background"
+      className="@container/page my-2 min-w-0 max-w-full overflow-hidden rounded-2xl border border-border bg-background"
     >
       <header className="flex items-center gap-2 border-b border-border py-1.5 pl-3 pr-1.5">
         <Icon

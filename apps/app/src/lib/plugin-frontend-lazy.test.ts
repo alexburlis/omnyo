@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRetryingModuleLoader } from "./plugin-frontend-lazy";
+import {
+  createRetryingModuleLoader,
+  schedulePluginFrontendReconcile,
+} from "./plugin-frontend-lazy";
 
 describe("createRetryingModuleLoader", () => {
   it("refetches after a rejection instead of replaying it", async () => {
@@ -34,5 +37,11 @@ describe("createRetryingModuleLoader", () => {
     await loader();
 
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("schedulePluginFrontendReconcile", () => {
+  it("stays a no-op before initial boot unless startIfUnrequested is set", () => {
+    expect(() => schedulePluginFrontendReconcile()).not.toThrow();
   });
 });

@@ -1,5 +1,34 @@
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+
+export function PendingInteractionStopButton({
+  onStop,
+  stopPending = false,
+}: {
+  onStop: () => void;
+  stopPending?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      aria-label="Stop run"
+      disabled={stopPending}
+      className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+      onClick={onStop}
+    >
+      <Icon
+        name={stopPending ? "Spinner" : "Square"}
+        className={cn("size-3", stopPending && "animate-spin")}
+        aria-hidden
+      />
+      {stopPending ? "Stopping…" : "Stop"}
+    </Button>
+  );
+}
 
 export function formatWaitingAge(since: number, now: number): string {
   const elapsed = Math.max(0, now - since);

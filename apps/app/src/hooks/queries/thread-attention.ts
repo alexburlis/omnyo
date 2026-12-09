@@ -1,4 +1,3 @@
-import { useThreadInitialLoadPending } from "@/components/thread/ThreadInitialLoad";
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { sdk } from "@/lib/sdk";
@@ -71,10 +70,6 @@ export function useThreadAttention(options?: QueryOptions) {
   const data = useMemo(
     () => projectSubmittedNativeQuestions(query.data, submittedQuestions),
     [query.data, submittedQuestions],
-  );
-
-  useThreadInitialLoadPending(
-    options?.enabled !== false && query.data === undefined && query.isFetching,
   );
 
   return { ...query, data, submittedQuestions };

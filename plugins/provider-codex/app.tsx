@@ -5,6 +5,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Notice } from "@/components/ui/notice";
 import { QuestionForm } from "@/components/ui/question-form";
 import {
   McpElicitationForm,
@@ -91,25 +92,15 @@ function CodexMcpPermissionCard({
     <div className="flex min-w-0 flex-col gap-3" aria-busy={busy}>
       {permission.kind === "computer_use" &&
       (permission.riskLevel === "high" || permission.warning !== null) ? (
-        <div
-          className={`flex min-w-0 gap-2 rounded-md border px-2.5 py-2 text-xs ${permission.riskLevel === "high" ? "border-surface-destructive-border bg-surface-destructive text-destructive-text" : "border-border bg-surface-raised text-muted-foreground"}`}
+        <Notice
+          tone={permission.riskLevel === "high" ? "error" : "neutral"}
+          icon="AlertTriangle"
+          heading={permission.riskLevel === "high" ? "High risk" : null}
         >
-          <Icon
-            name="AlertTriangle"
-            aria-hidden
-            className="mt-px size-3.5 shrink-0"
-          />
-          <div className="min-w-0 space-y-0.5">
-            {permission.riskLevel === "high" ? (
-              <p className="font-medium">High risk</p>
-            ) : null}
-            {permission.warning !== null ? (
-              <p className="whitespace-pre-wrap break-words text-foreground">
-                {permission.warning}
-              </p>
-            ) : null}
-          </div>
-        </div>
+          {permission.warning !== null ? (
+            <span className="whitespace-pre-wrap">{permission.warning}</span>
+          ) : null}
+        </Notice>
       ) : null}
       {permission.kind === "computer_use" ? (
         <div className="flex min-w-0 items-center gap-3">

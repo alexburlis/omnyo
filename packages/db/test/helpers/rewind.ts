@@ -211,7 +211,34 @@ export function dropNativeThreadImportsTable(db: DbConnection): void {
   dropTables(db, ["native_thread_imports"]);
 }
 
+export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
+  dropColumnIfPresent(db, "thread_failures", "error_code");
+}
+
+export function dropPluginThreadWorkspaceReleases(db: DbConnection): void {
+  dropThreadFailureErrorCodeColumn(db);
+  db.$client.exec(`
+    DROP TRIGGER IF EXISTS plugin_workspace_release_thread_use;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_queue_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_queue_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_turn_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_turn_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_wait_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_wait_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_condition_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_condition_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_producer_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_producer_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_interaction_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_interaction_update;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_background_insert;
+    DROP TRIGGER IF EXISTS plugin_workspace_release_background_update;
+    DROP TABLE IF EXISTS plugin_thread_workspace_releases;
+  `);
+}
+
 export function rewindMultiUserTeams(db: DbConnection): void {
+  dropPluginThreadWorkspaceReleases(db);
   db.$client.pragma("foreign_keys = OFF");
 
   try {

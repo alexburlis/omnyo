@@ -159,8 +159,14 @@ describe("Inbox act outcomes", () => {
       () => {},
     );
 
+    const serverFailed = await inboxOutcome(
+      () => Promise.reject({ status: 500, code: "db_busy", body: { message: "Database busy" } }),
+      () => {},
+    );
+
     assert.deepEqual(refused, { kind: "refused", message: "Busy" });
-    assert.deepEqual(failed, { kind: "failed" });
+    assert.deepEqual(failed, { kind: "failed", message: "offline", code: "request_failed" });
+    assert.deepEqual(serverFailed, { kind: "failed", message: "Database busy", code: "db_busy" });
   });
 
   it("leaves refreshing to core when the move succeeds", async () => {

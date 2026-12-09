@@ -34,6 +34,7 @@ import {
   type MountedMessageDirective,
 } from "./markdown-message-directives";
 import { remarkThreadMentions } from "./markdown-thread-mentions";
+import { rehypeMarkdownImageGroups } from "./markdown-typeset";
 
 interface RenderedMarkdownDocument {
   html: string;
@@ -583,6 +584,50 @@ describe("resolveMarkdownPieces", () => {
     },
     60_000,
   );
+  it("groups consecutive blank-line-separated and multi-line image paragraphs like a single document", () => {
+    function ImageWithoutPieceOffset({
+      node: _node,
+      "data-markdown-image-offset": _offset,
+      ...imgProps
+    }: {
+      "data-markdown-image-offset"?: number;
+      alt?: string;
+      node?: object;
+      src?: string;
+    }) {
+      return createElement("img", imgProps);
+    }
+
+    const imageGroupConfig: MarkdownPieceRenderConfig = {
+      ...config,
+      components: { img: ImageWithoutPieceOffset },
+      rehypePlugins: [...config.rehypePlugins, rehypeMarkdownImageGroups],
+    };
+
+    const document =
+      "Shots:\n\n![first\n](https://example.com/1.png)\n\n![second](https://example.com/2.png)\n\n![third](https://example.com/3.png)\n\nAfter.";
+
+    const cache = createMarkdownPieceCache();
+
+    for (let end = 1; end <= document.length; end += 1) {
+      const prefix = document.slice(0, end);
+
+      expect(renderPieces(cache, prefix, imageGroupConfig), prefix).toEqual(
+        renderWholeDocument(prefix, imageGroupConfig),
+      );
+    }
+
+    const finalRender = renderPieces(cache, document, imageGroupConfig);
+    expect(finalRender.html).toContain('data-markdown-image-group=""');
+    expect(finalRender.html).toContain('data-markdown-image-count="3"');
+
+    const withOffsets = renderPieces(createMarkdownPieceCache(), document, {
+      ...config,
+      rehypePlugins: [...config.rehypePlugins, rehypeMarkdownImageGroups],
+    });
+
+    expect(withOffsets.html).toContain('data-markdown-image-offset="8"');
+  });
 });
 
 describe("resolveMarkdownPieces html detection", () => {

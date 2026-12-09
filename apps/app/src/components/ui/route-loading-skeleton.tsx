@@ -63,7 +63,7 @@ export function RouteLoadingSkeleton({
       ) : null}
       <div
         className={cn(
-          "mx-auto min-h-0 w-full flex-1 overflow-hidden px-4",
+          "mx-auto min-h-0 w-full flex-1 overflow-hidden px-4 max-md:px-3",
           maxWidthClassName,
         )}
       >
@@ -71,11 +71,11 @@ export function RouteLoadingSkeleton({
       </div>
       <div
         className={cn(
-          "mx-auto w-full shrink-0 px-4 pb-4 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)",
+          "mx-auto w-full shrink-0 px-4 max-md:px-3 pb-4 max-md:pb-(--omnyo-compact-composer-pb,0.5rem)",
           maxWidthClassName,
         )}
       >
-        <Skeleton className="h-24 w-full rounded-xl" />
+        <Skeleton className="h-24 w-full rounded-2xl" />
       </div>
     </div>
   );

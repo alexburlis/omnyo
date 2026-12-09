@@ -1,3 +1,4 @@
+import "./components/glance.css";
 import { z } from "zod";
 import {
   definePluginApp,
@@ -9,8 +10,6 @@ import {
 import {
   ComposerDevServers,
   DevServersIndexSync,
-  devServersPopupId,
-  DevServersPopup,
   HeaderDevServers,
 } from "./components/dev-servers";
 import { ComposerReadiness } from "./components/composer-readiness";
@@ -88,9 +87,6 @@ export function setupGlance(app: GlanceAppBuilder) {
   app.composer.customize({
     id: "glance-dev-servers",
     scopes: ["thread"],
-    experimental_popups: [
-      { id: devServersPopupId, label: "Dev servers", component: DevServersPopup },
-    ],
     actions: [
       {
         id: "dev-servers",

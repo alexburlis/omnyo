@@ -8,11 +8,7 @@ import {
 import { SidebarScopeHeader } from "./SidebarScopeHeader";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { isThreadRead } from "@omnyo/client-core";
-import {
-  THREAD_JUMP_APP_COMMAND_IDS,
-  type ThreadListEntry,
-} from "@omnyo/domain";
+import { THREAD_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
 import { matchPath, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@/components/ui/overflow-fade.js";
@@ -22,12 +18,12 @@ import {
   SidebarContent,
   SidebarMenu,
   useCloseMobileSidebar,
-  useSidebar,
+  useIsMobileSidebarOpen,
+  useIsSidebarCompactViewport,
+  useIsSidebarShowing,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
 import { PluginThreadList } from "./PluginThreadList";
-import { SidebarUnreadNavigation } from "./SidebarUnreadNavigation";
-import { useSidebarNavigationThreadSelection } from "@/hooks/queries/sidebar-navigation-query";
 import { useThreadListReplacement } from "./threadListProvider";
 import {
   PluginSidebarFooterDisclosure,
@@ -66,7 +62,6 @@ import {
   useSidebarFooterBuiltInActions,
   useSidebarFooterState,
 } from "./SidebarFooterState";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { LazySidebarFooterCustomize } from "./LazySidebarFooterCustomize";
 import {
   NavRailNewThreadButton,
@@ -76,22 +71,9 @@ import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 
-const EMPTY_UNREAD_IDS: ReadonlySet<string> = new Set();
-
-function unreadThreadIds(threads: ThreadListEntry[]): ReadonlySet<string> {
-  const ids = new Set<string>();
-
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.visibility === "hidden") continue;
-
-    if (!isThreadRead(thread)) ids.add(thread.id);
-  }
-
-  return ids;
-}
-
 interface AppSidebarProps {
   onResizeMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
   isBodyHidden: boolean;
   renderRail: (customize: NavRailCustomizeState) => ReactNode;
@@ -124,6 +106,7 @@ function readAddComputerCardDismissed(userId: string | undefined): boolean {
 
 export function AppSidebar({
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
   isBodyHidden,
   renderRail,
@@ -148,10 +131,7 @@ export function AppSidebar({
   const navigateRoute = useRouteNavigate();
   const queryClient = useQueryClient();
   const closeOnMobile = useCloseMobileSidebar();
-  const { isCompactViewport, open, openMobile } = useSidebar();
-
-  const isThreadListVisible =
-    !isBodyHidden && (isCompactViewport ? openMobile : open);
+  const isCompactViewport = useIsSidebarCompactViewport();
 
   const footer = useSidebarFooterState();
 
@@ -171,9 +151,6 @@ export function AppSidebar({
 
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-
-  const { data: unreadIds = EMPTY_UNREAD_IDS } =
-    useSidebarNavigationThreadSelection(unreadThreadIds);
 
   const threadShortcutTargetsRef = useRef<
     readonly SidebarThreadShortcutTarget[]
@@ -275,20 +252,6 @@ export function AppSidebar({
     [openSidebarThread],
   );
 
-  useEffect(() => {
-    if (!isCompactViewport) return;
-
-    if (!openMobile || isBodyHidden) closeFooterCustomizing();
-
-    if (!openMobile) setNavigationCustomizing(false);
-  }, [
-    closeFooterCustomizing,
-    isBodyHidden,
-    isCompactViewport,
-    openMobile,
-    setNavigationCustomizing,
-  ]);
-
   const activateVisibleThreadShortcut = useCallback(
     (index: number) => (isBodyHidden ? false : activateThreadShortcut(index)),
     [activateThreadShortcut, isBodyHidden],
@@ -317,6 +280,11 @@ export function AppSidebar({
 
   const body = (
     <>
+      <MobileSidebarCloseSync
+        isBodyHidden={isBodyHidden}
+        closeFooterCustomizing={closeFooterCustomizing}
+        setNavigationCustomizing={setNavigationCustomizing}
+      />
       <SidebarTopReserveRow
         testId="app-sidebar-top-reserve-row"
         headerSlot={
@@ -339,7 +307,7 @@ export function AppSidebar({
             {addComputerDismissed ? null : (
               <div
                 data-testid="member-add-computer-card"
-                className="m-2 rounded-lg border border-border bg-card/70 p-3 text-xs text-muted-foreground"
+                className="m-2 rounded-xl border border-border bg-card/70 p-3 text-xs text-muted-foreground"
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-medium text-foreground">
@@ -387,34 +355,24 @@ export function AppSidebar({
             )}
           </SidebarContent>
         ) : (
-          <>
-            <SidebarContent ref={scrollRef}>
-              <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
-                <PluginThreadList
-                  replacement={threadListReplacement}
-                  onNavigate={closeOnMobile}
-                />
-              </ThreadActionSurfaceVisibility>
-            </SidebarContent>
-            <SidebarUnreadNavigation
-              scrollRef={scrollRef}
-              unreadIds={unreadIds}
-              enabled={isThreadListVisible}
-            />
-          </>
+          <SidebarContent ref={scrollRef}>
+            <SidebarThreadListVisibility isBodyHidden={isBodyHidden}>
+              <PluginThreadList
+                replacement={threadListReplacement}
+                onNavigate={closeOnMobile}
+              />
+            </SidebarThreadListVisibility>
+          </SidebarContent>
         )}
       </div>
       {isCompactViewport ? (
         <div
           className={cn(
-            "relative flex flex-col gap-2 has-[[data-sidebar-footer-disclosure]]:px-2",
-            isFooterCustomizing && "px-2 pt-2",
+            "relative flex flex-col gap-2 has-[[data-sidebar-footer-disclosure]]:px-2 has-[[data-sidebar-footer-disclosure]]:pb-2",
+            isFooterCustomizing && "px-2 py-2",
           )}
         >
           <OverflowFade placement="above" tone="sidebar" size="sm" />
-          <div className="px-2 empty:hidden">
-            <PluginSidebarFooterCards />
-          </div>
           {isFooterCustomizing ? (
             <div className="max-h-[50svh] overflow-y-auto">
               <LazySidebarFooterCustomize onDone={footer.finishCustomizing} />
@@ -431,6 +389,7 @@ export function AppSidebar({
         testId="app-sidebar-resize-handle"
         isResizing={isResizing}
         onMouseDown={onResizeMouseDown}
+        onResetWidth={onResetSidebarWidth}
       />
     </>
   );
@@ -473,7 +432,7 @@ export function AppSidebar({
                 <SidebarMenu
                   aria-label="Footer actions"
                   className={cn(
-                    "w-auto shrink-0 flex-row items-center gap-0.5",
+                    "w-auto shrink-0 flex-row items-center gap-0",
                     isFooterCustomizing && "hidden",
                   )}
                 >
@@ -491,7 +450,7 @@ export function AppSidebar({
                         className={SIDEBAR_FOOTER_ACTION_CLASS}
                         onNavigate={closeOnMobile}
                       />
-                      <SidebarUpdatesBadge onNavigate={closeOnMobile} />
+                      <SidebarUpdatesBadge compact onNavigate={closeOnMobile} />
                     </>
                   ) : null}
                 </SidebarMenu>
@@ -501,5 +460,50 @@ export function AppSidebar({
         </Sidebar>
       </SidebarNavigationModelProvider>
     </SidebarThreadShortcutKeysContext.Provider>
+  );
+}
+
+function MobileSidebarCloseSync({
+  isBodyHidden,
+  closeFooterCustomizing,
+  setNavigationCustomizing,
+}: {
+  isBodyHidden: boolean;
+  closeFooterCustomizing: () => void;
+  setNavigationCustomizing: (customizing: boolean) => void;
+}) {
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const openMobile = useIsMobileSidebarOpen();
+
+  useEffect(() => {
+    if (!isCompactViewport) return;
+
+    if (!openMobile || isBodyHidden) closeFooterCustomizing();
+
+    if (!openMobile) setNavigationCustomizing(false);
+  }, [
+    closeFooterCustomizing,
+    isBodyHidden,
+    isCompactViewport,
+    openMobile,
+    setNavigationCustomizing,
+  ]);
+
+  return null;
+}
+
+function SidebarThreadListVisibility({
+  isBodyHidden,
+  children,
+}: {
+  isBodyHidden: boolean;
+  children: ReactNode;
+}) {
+  const isSidebarShowing = useIsSidebarShowing();
+
+  return (
+    <ThreadActionSurfaceVisibility visible={!isBodyHidden && isSidebarShowing}>
+      {children}
+    </ThreadActionSurfaceVisibility>
   );
 }

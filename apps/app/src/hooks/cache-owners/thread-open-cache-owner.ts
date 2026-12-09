@@ -12,6 +12,10 @@ import { areTimelineHistorySnapshotsCompatible } from "@omnyo/client-core";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { getLocalStorage } from "@/lib/browser-storage";
+import {
+  isForegroundThreadOpenBusy,
+  whenForegroundThreadIdle,
+} from "@/lib/foreground-thread-priority";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { selectTimelineCacheEvictions } from "./thread-timeline-retention-policy";
 import {
@@ -33,7 +37,7 @@ export const THREAD_OPEN_CACHE_GC_MS = 60 * 60_000;
 
 export const THREAD_OPEN_CACHE_MAX_THREADS = 20;
 
-export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 8;
+export const COARSE_POINTER_THREAD_OPEN_CACHE_MAX_THREADS = 16;
 
 export const THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES = 128 * 1024;
 
@@ -57,7 +61,7 @@ const DISPLAY_CACHE_STORAGE_KEY = "omnyo.threadTimelineDisplay.v1";
 
 const DISPLAY_CACHE_VERSION = 2;
 
-const persistedDisplayRecordSchema = z
+const persistedDisplayRecordEnvelopeSchema = z
   .object({
     origin: z.string().min(1),
     runtimeId: z.string().min(1),
@@ -67,21 +71,37 @@ const persistedDisplayRecordSchema = z
     contextBoundarySeq: z.number().int().nonnegative().nullable(),
     savedAt: z.number().int().nonnegative(),
     accessedAt: z.number().int().nonnegative(),
-    rows: z.array(timelineRowSchema),
+    rows: z.array(z.unknown()),
   })
   .strict();
 
-const persistedDisplayCacheSchema = z
+const persistedDisplayRowArraySchema = z.array(timelineRowSchema);
+
+const persistedDisplayCacheEnvelopeSchema = z
   .object({
     version: z.literal(DISPLAY_CACHE_VERSION),
     runtimeId: z.string().min(1).nullable(),
-    records: z.array(persistedDisplayRecordSchema),
+    records: z.array(persistedDisplayRecordEnvelopeSchema),
   })
   .strict();
 
-type PersistedDisplayRecord = z.infer<typeof persistedDisplayRecordSchema>;
+interface PersistedDisplayRecord {
+  origin: string;
+  runtimeId: string;
+  threadId: string;
+  historySnapshot: string;
+  surfaceKey: string;
+  contextBoundarySeq: number | null;
+  savedAt: number;
+  accessedAt: number;
+  rows: TimelineRow[];
+}
 
-type PersistedDisplayCache = z.infer<typeof persistedDisplayCacheSchema>;
+interface PersistedDisplayCache {
+  version: typeof DISPLAY_CACHE_VERSION;
+  runtimeId: string | null;
+  records: PersistedDisplayRecord[];
+}
 
 export interface PersistedThreadTimelineDisplay {
   contextBoundarySeq: number | null;
@@ -148,20 +168,19 @@ export function hasThreadOpenDisplay(
   )
     return false;
 
-  const runtimeId =
-    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
-    getThreadOpenRuntimeId(queryClient);
-
   const knownRuntimeId = getThreadOpenRuntimeId(queryClient);
 
-  if (
-    runtimeId === undefined ||
-    (knownRuntimeId !== undefined && knownRuntimeId !== runtimeId) ||
-    !isThreadTimelineForRuntimeCurrent(queryClient, threadId, runtimeId)
-  )
-    return false;
+  const runtimeId =
+    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
+    knownRuntimeId ??
+    getThreadTimelineRuntimeId(queryClient, threadId);
 
-  return timeline?.data?.runtimeId === runtimeId;
+  return (
+    runtimeId !== undefined &&
+    timeline?.data?.runtimeId === runtimeId &&
+    (knownRuntimeId === undefined || knownRuntimeId === runtimeId) &&
+    isThreadTimelineForRuntimeCurrent(queryClient, threadId, runtimeId)
+  );
 }
 
 const visitedPagesByClient = new WeakMap<
@@ -268,6 +287,60 @@ function enforceThreadTimelineBudget(
   }
 }
 
+function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
+  let total = 192 + row.id.length;
+
+  if ("title" in row && typeof row.title === "string") {
+    total += row.title.length;
+  }
+
+  if ("text" in row && typeof row.text === "string") {
+    total += row.text.length;
+  }
+
+  if ("detail" in row && typeof row.detail === "string") {
+    total += row.detail.length;
+  }
+
+  if ("command" in row && typeof row.command === "string") {
+    total += row.command.length;
+  }
+
+  if ("output" in row && typeof row.output === "string") {
+    total += row.output.length;
+  }
+
+  if ("diff" in row && typeof row.diff === "string") {
+    total += row.diff.length;
+  }
+
+  if (depth < 4) {
+    if ("children" in row && Array.isArray(row.children)) {
+      for (const child of row.children) {
+        total += estimateTimelineRowBytes(child, depth + 1);
+      }
+    }
+
+    if ("childRows" in row && Array.isArray(row.childRows)) {
+      for (const child of row.childRows) {
+        total += estimateTimelineRowBytes(child, depth + 1);
+      }
+    }
+  }
+
+  return total;
+}
+
+function estimateThreadTimelineBytes(response: ThreadTimelineResponse): number {
+  let total = 256;
+
+  for (const row of response.rows) {
+    total += estimateTimelineRowBytes(row);
+  }
+
+  return total;
+}
+
 function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
   const previous = latestBudgetsByClient.get(queryClient);
 
@@ -305,7 +378,7 @@ function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
         owner.entries.delete(threadId);
         owner.entries.set(threadId, {
           response,
-          bytes: new TextEncoder().encode(JSON.stringify(response)).byteLength,
+          bytes: estimateThreadTimelineBytes(response),
         });
       }
     }
@@ -331,7 +404,7 @@ function latestTimelineBudget(queryClient: QueryClient): ThreadOpenBudgetOwner {
     admitThreadTimelineHistory(queryClient, id.data, response);
     owner.entries.set(id.data, {
       response,
-      bytes: new TextEncoder().encode(JSON.stringify(response)).byteLength,
+      bytes: estimateThreadTimelineBytes(response),
     });
   }
 
@@ -557,6 +630,25 @@ function ensureDisplayCacheStorageListener(): void {
   });
 }
 
+const validatedDisplayRowArrays = new WeakSet<TimelineRow[]>();
+
+function validateDisplayRecordRows(record: PersistedDisplayRecord): boolean {
+  if (validatedDisplayRowArrays.has(record.rows)) {
+    return true;
+  }
+
+  const parsedRows = persistedDisplayRowArraySchema.safeParse(record.rows);
+
+  if (!parsedRows.success) {
+    return false;
+  }
+
+  record.rows = parsedRows.data;
+  validatedDisplayRowArrays.add(record.rows);
+
+  return true;
+}
+
 function readDisplayCache(): PersistedDisplayCache {
   ensureDisplayCacheStorageListener();
   const storage = getLocalStorage();
@@ -578,7 +670,7 @@ function readDisplayCache(): PersistedDisplayCache {
       return decodedDisplayCache.cache;
     }
 
-    const parsed = persistedDisplayCacheSchema.safeParse(
+    const parsed = persistedDisplayCacheEnvelopeSchema.safeParse(
       JSON.parse(serialized),
     );
 
@@ -588,9 +680,10 @@ function readDisplayCache(): PersistedDisplayCache {
       return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
     }
 
-    decodedDisplayCache = { serialized, cache: parsed.data };
+    const cache = parsed.data as PersistedDisplayCache;
+    decodedDisplayCache = { serialized, cache };
 
-    return parsed.data;
+    return cache;
   } catch {
     return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
   }
@@ -779,8 +872,11 @@ export function readPersistedThreadTimelineDisplay({
       candidate.origin === origin && candidate.threadId === threadId,
   );
 
-  if (!record) {
-    if (cache.runtimeId !== readDisplayCache().runtimeId) {
+  if (!record || !validateDisplayRecordRows(record)) {
+    if (record) {
+      cache.records = cache.records.filter((candidate) => candidate !== record);
+      writeDisplayCache(cache);
+    } else if (cache.runtimeId !== readDisplayCache().runtimeId) {
       writeDisplayCache(cache);
     }
 
@@ -803,13 +899,15 @@ function displayFromRecord(
   };
 }
 
-export function peekPersistedThreadTimelineDisplay({
+export function isPersistedThreadTimelineDisplayForRuntime({
   origin,
+  runtimeId,
   threadId,
 }: {
   origin: string;
+  runtimeId: string;
   threadId: string;
-}): PersistedThreadTimelineDisplay | null {
+}): boolean {
   const now = Date.now();
 
   const record = readDisplayCache().records.find(
@@ -819,7 +917,38 @@ export function peekPersistedThreadTimelineDisplay({
       now - candidate.savedAt <= THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   );
 
-  return record ? displayFromRecord(record) : null;
+  return record !== undefined && record.runtimeId === runtimeId;
+}
+
+export function peekPersistedThreadTimelineDisplay({
+  origin,
+  threadId,
+}: {
+  origin: string;
+  threadId: string;
+}): PersistedThreadTimelineDisplay | null {
+  const now = Date.now();
+  const cache = readDisplayCache();
+
+  const record = cache.records.find(
+    (candidate) =>
+      candidate.origin === origin &&
+      candidate.threadId === threadId &&
+      now - candidate.savedAt <= THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
+  );
+
+  if (!record) return null;
+
+  if (!validateDisplayRecordRows(record)) {
+    writeDisplayCache({
+      ...cache,
+      records: cache.records.filter((candidate) => candidate !== record),
+    });
+
+    return null;
+  }
+
+  return displayFromRecord(record);
 }
 
 export function hasPersistedThreadTimelineDisplay(threadId: string): boolean {
@@ -954,9 +1083,45 @@ export function schedulePersistedThreadTimelineDisplay({
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   pendingDisplayWrites.get(scope)?.cancel();
   const writeMarker = {};
+  let cancelled = false;
+  let cancelIdle: () => void = () => {};
+
+  const scheduleExecution = (): (() => void) => {
+    if (window.requestIdleCallback) {
+      const idleCallbackId = window.requestIdleCallback(callback, {
+        timeout: 2000,
+      });
+
+      return () => window.cancelIdleCallback(idleCallbackId);
+    }
+
+    const timeoutId = window.setTimeout(callback, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  };
 
   const callback = () => {
-    if (pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker) return;
+    if (
+      cancelled ||
+      pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
+    )
+      return;
+
+    if (isForegroundThreadOpenBusy()) {
+      void whenForegroundThreadIdle().then(() => {
+        if (
+          cancelled ||
+          pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
+        ) {
+          return;
+        }
+
+        cancelIdle = scheduleExecution();
+      });
+
+      return;
+    }
+
     pendingDisplayWrites.delete(scope);
 
     const persistedRuntime = readDisplayCache().runtimeId;
@@ -1007,20 +1172,17 @@ export function schedulePersistedThreadTimelineDisplay({
     );
   };
 
-  let cancel: () => void;
+  cancelIdle = scheduleExecution();
 
-  if (window.requestIdleCallback) {
-    const idleCallbackId = window.requestIdleCallback(callback, {
-      timeout: 250,
-    });
-
-    cancel = () => window.cancelIdleCallback(idleCallbackId);
-  } else {
-    const timeoutId = window.setTimeout(callback, 0);
-    cancel = () => window.clearTimeout(timeoutId);
-  }
-
-  pendingDisplayWrites.set(scope, { cancel, origin, threadId, writeMarker });
+  pendingDisplayWrites.set(scope, {
+    cancel: () => {
+      cancelled = true;
+      cancelIdle();
+    },
+    origin,
+    threadId,
+    writeMarker,
+  });
 
   while (
     pendingDisplayWrites.size >
@@ -1237,6 +1399,36 @@ export function normalizeThreadTimelineVisitedPages(
   return retained.length === 0 ? null : { bytes, pages: retained };
 }
 
+function areVisitedPagesEquivalent(
+  left: readonly ThreadTimelineVisitedPage[],
+  right: readonly ThreadTimelineVisitedPage[],
+): boolean {
+  if (left.length !== right.length) return false;
+
+  for (let index = 0; index < left.length; index += 1) {
+    const leftPage = left[index];
+    const rightPage = right[index];
+
+    if (
+      !leftPage ||
+      !rightPage ||
+      leftPage.olderCursor?.anchorSeq !== rightPage.olderCursor?.anchorSeq ||
+      leftPage.olderCursor?.anchorId !== rightPage.olderCursor?.anchorId ||
+      leftPage.rows.length !== rightPage.rows.length
+    ) {
+      return false;
+    }
+
+    for (let rowIndex = 0; rowIndex < leftPage.rows.length; rowIndex += 1) {
+      if (leftPage.rows[rowIndex] !== rightPage.rows[rowIndex]) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function rememberThreadTimelineVisitedPages(
   queryClient: QueryClient,
   threadId: string,
@@ -1251,8 +1443,25 @@ export function rememberThreadTimelineVisitedPages(
     return;
   }
 
-  const normalized = normalizeThreadTimelineVisitedPages(pages.pages);
   let entries = visitedPagesByClient.get(queryClient);
+  const existing = entries?.get(threadId);
+
+  if (
+    existing !== undefined &&
+    existing.historyGeneration === pages.historyGeneration &&
+    existing.surfaceKey === pages.surfaceKey &&
+    existing.historySnapshot === pages.historySnapshot &&
+    existing.latestWindowEndSequence === pages.latestWindowEndSequence &&
+    areVisitedPagesEquivalent(existing.pages, pages.pages)
+  ) {
+    entries?.delete(threadId);
+    entries?.set(threadId, { ...existing, accessedAt: Date.now() });
+    touchThreadOpenCache(queryClient, threadId);
+
+    return;
+  }
+
+  const normalized = normalizeThreadTimelineVisitedPages(pages.pages);
 
   if (!entries) {
     entries = new Map();

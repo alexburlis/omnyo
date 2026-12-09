@@ -1,7 +1,7 @@
 import type { PluginSidebarProject, PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { describe, expect, test, vi } from "vitest";
 
-import type { SidebarMachine } from "../../src/ui/data/contract.js";
+import type { SidebarCycle, SidebarInstance, SidebarMachine } from "../../src/ui/data/contract.js";
 import { buildStateMachineSidebarGroups } from "../../src/ui/sidebar/project-sidebar.js";
 
 function makeProject(id = "proj_1", name = "Omnyo"): PluginSidebarProject {
@@ -66,62 +66,185 @@ function makeThread(overrides: Partial<PluginSidebarThread> & { id: string }): P
   };
 }
 
-function makeMachine(overrides: Partial<SidebarMachine> & { machineId: string }): SidebarMachine {
+type CycleInput = Omit<Partial<SidebarCycle>, "steps" | "completedAt" | "attentionKind"> & {
+  key: string;
+  label: string;
+  steps: (Omit<
+    Partial<SidebarCycle["steps"][number]>,
+    "invocationId" | "threadId" | "stateId" | "stateTitle"
+  > & {
+    invocationId: string;
+    threadId: string;
+    stateId: string;
+    stateTitle: string;
+  })[];
+  completedAt?: number | null;
+  attentionKind?: "checkoff" | "needs-input" | null;
+};
+
+type InstanceInput = Omit<
+  Partial<SidebarInstance>,
+  "cycles" | "skippedExceptionCount" | "openCheckoffCount" | "openBlockedCount"
+> & {
+  instanceId: string;
+  cycles?: CycleInput[];
+  skippedExceptionCount?: number;
+  openCheckoffCount?: number;
+  openBlockedCount?: number;
+};
+
+function makeInstance(overrides: InstanceInput): SidebarInstance {
+  const { cycles = [], ...rest } = overrides;
+
+  return {
+    lifecycle: "running",
+    phase: "waiting",
+    stateId: "watch",
+    stateTitle: "Watch",
+    homeThreadId: null,
+    openAttentionCount: 0,
+    openCheckoffCount: 0,
+    openBlockedCount: 0,
+    skippedExceptionCount: 0,
+    activeStepThreadIds: [],
+    stepThreadIds: [],
+    updatedAt: 10,
+    ...rest,
+    cycles: cycles.map((cycle) => ({
+      title: null,
+      updatedAt: 10,
+      completedAt: null,
+      attentionKind: null,
+      ...cycle,
+      steps: cycle.steps.map((step) => ({
+        status: "succeeded" as const,
+        attempt: 1,
+        dispatchedAt: 10,
+        completedAt: 12,
+        failureReason: null,
+        dismissedAt: null,
+        skipped: false,
+        ...step,
+      })),
+    })),
+  };
+}
+
+function makeMachine(
+  overrides: Omit<
+    Partial<SidebarMachine>,
+    "instances" | "openCheckoffCount" | "openBlockedCount"
+  > & {
+    machineId: string;
+    instances?: InstanceInput[];
+    openCheckoffCount?: number;
+    openBlockedCount?: number;
+  },
+): SidebarMachine {
+  const { instances = [], ...rest } = overrides;
+
   return {
     projectId: "proj_1",
     name: overrides.machineId,
     openAttentionCount: 0,
-    instances: [],
+    openCheckoffCount: 0,
+    openBlockedCount: 0,
+    instances: instances.map(makeInstance),
     updatedAt: 10,
-    ...overrides,
+    ...rest,
   };
 }
 
 describe("state machine sidebar groups", () => {
-  test("hides inactive machines with no unarchived visible chats and keeps running headless leaves", () => {
-    const openMachine = vi.fn();
-    const openThread = vi.fn();
+  test.each([
+    ["timed-out", null, "Replication timed out"],
+    [
+      "failed",
+      "This content was flagged for possible cybersecurity risk.",
+      "Provider cybersecurity block",
+    ],
+    [
+      "failed",
+      "This session was not authenticated with one of your authorized hardware keys.",
+      "Hardware key required",
+    ],
+    ["failed", "Runner unavailable", "Runner unavailable"],
+    ["failed", null, "Replication failed"],
+  ] as const)(
+    "labels a replication stop from its recorded outcome (%s, %s)",
+    (status, failureReason, expected) => {
+      const groups = buildStateMachineSidebarGroups({
+        projects: [makeProject()],
+        pluginId: "state-machines",
+        openMachine: vi.fn(),
+        openThread: vi.fn(),
+        threads: [],
+        machines: [
+          makeMachine({
+            machineId: "mch_sentry",
+            instances: [
+              {
+                instanceId: "ins_s",
+                cycles: [
+                  {
+                    key: "run_s",
+                    label: "OMNYO-19",
+                    title: "?(assets/startup-shell-BYrEtISR)",
+                    steps: [
+                      {
+                        invocationId: "inv_r",
+                        threadId: "thr_r",
+                        stateId: "reproduce",
+                        stateTitle: "Replicate bug",
+                        status,
+                        failureReason,
+                        skipped: true,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      });
 
+      expect(groups[0]?.items[0]?.children?.[0]?.label).toBe(`OMNYO-19 · ${expected}`);
+    },
+  );
+
+  test("hides completed-only machines with no issues and keeps active coworkers without subtitles or chevrons", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
-      openMachine,
-      openThread,
-      threads: [],
+      openMachine: vi.fn(),
+      openThread: vi.fn(),
+      threads: [makeThread({ id: "thr_done", title: "Completed task", updatedAt: 5 })],
       machines: [
         makeMachine({
-          machineId: "mch_dead",
-          name: "Legacy Draft",
+          machineId: "mch_done",
+          name: "Finished One-Off",
           instances: [
             {
-              instanceId: "ins_stopped",
-              lifecycle: "stopped",
+              instanceId: "ins_done",
+              lifecycle: "completed",
               phase: null,
-              stateId: "wait",
-              stateTitle: "Wait",
-              homeThreadId: null,
-              openAttentionCount: 0,
-              activeStepThreadIds: [],
-              stepThreadIds: [],
-              updatedAt: 5,
+              stateId: "end",
+              stateTitle: "Done",
+              stepThreadIds: ["thr_done"],
             },
           ],
         }),
         makeMachine({
-          machineId: "mch_headless",
-          name: "Headless Watcher",
+          machineId: "mch_watch",
+          name: "Sentry Auto-Solve",
           instances: [
             {
-              instanceId: "ins_run",
+              instanceId: "ins_watch",
               lifecycle: "running",
               phase: "waiting",
               stateId: "watch",
-              stateTitle: "Watch",
-              homeThreadId: null,
-              openAttentionCount: 0,
-              activeStepThreadIds: [],
-              stepThreadIds: [],
-              updatedAt: 20,
+              stateTitle: "Watch Sentry",
             },
           ],
         }),
@@ -129,211 +252,283 @@ describe("state machine sidebar groups", () => {
     });
 
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.items).toEqual([
-      expect.objectContaining({
-        id: "sm:mch_headless",
-        label: "Headless Watcher",
-        icon: "Workflow",
-        href: "/plugins/state-machines/machines/m/mch_headless",
-        status: { icon: "Play", label: "Running" },
-      }),
-    ]);
-    expect(groups[0]?.items[0]?.menuItems?.map((entry) => entry.label)).toEqual(["Open graph"]);
-
-    groups[0]?.items[0]?.menuItems?.[0]?.run();
-    expect(openMachine).toHaveBeenCalledWith("m/mch_headless/i/ins_run");
+    const coworker = groups[0]!.items[0]!;
+    expect(coworker.id).toBe("sm:mch_watch");
+    expect(coworker.experimental_presentation).toBe("coworker");
+    expect(coworker.experimental_subtitle).toBeUndefined();
+    expect(coworker.experimental_badge).toBeUndefined();
+    expect(coworker.experimental_defaultCollapsed).toBeUndefined();
   });
 
-  test("opens a single-chat machine's activity and lists its chat beneath the row", () => {
+  test("projects Option C summary circle badges, flat run states, and separates finished cycles", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
       openMachine: vi.fn(),
       openThread: vi.fn(),
       threads: [
+        makeThread({ id: "thr_home", title: "Watcher Home", updatedAt: 10 }),
+        makeThread({ id: "thr_checkoff", parentThreadId: "thr_home", updatedAt: 40 }),
         makeThread({
-          id: "thr_home",
-          title: "Omnyo Sentry Auto-Solve",
-          isUnread: true,
+          id: "thr_skip",
+          parentThreadId: "thr_home",
+          indicator: "dependency-failed",
+          updatedAt: 35,
         }),
+        makeThread({
+          id: "thr_running",
+          parentThreadId: "thr_home",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 30,
+        }),
+        makeThread({ id: "thr_done", parentThreadId: "thr_home", updatedAt: 20 }),
       ],
       machines: [
         makeMachine({
           machineId: "mch_sentry",
           name: "Omnyo Sentry Auto-Solve",
-          instances: [
-            {
-              instanceId: "ins_sentry",
-              lifecycle: "running",
-              phase: "waiting",
-              stateId: "watch",
-              stateTitle: "Watch Sentry",
-              homeThreadId: "thr_home",
-              openAttentionCount: 0,
-              activeStepThreadIds: [],
-              stepThreadIds: [],
-              updatedAt: 100,
-            },
-          ],
-        }),
-      ],
-    });
-
-    expect(groups[0]?.items).toHaveLength(1);
-    const item = groups[0]!.items[0]!;
-    expect(item).toMatchObject({
-      id: "sm:mch_sentry",
-      label: "Omnyo Sentry Auto-Solve",
-      icon: "Workflow",
-      href: "/plugins/state-machines/machines/m/mch_sentry",
-      status: { icon: "Play", label: "Running" },
-      unread: true,
-      count: 1,
-      experimental_defaultCollapsed: true,
-      experimental_claimedThreadIds: ["thr_home"],
-    });
-    expect(item.threadId).toBeUndefined();
-    expect(item.experimental_clickToToggle).toBeUndefined();
-    expect(item.children).toEqual([
-      expect.objectContaining({
-        id: "sm:mch_sentry:t:thr_home",
-        href: "/projects/proj_1/threads/thr_home",
-        threadId: "thr_home",
-        unread: true,
-      }),
-    ]);
-    expect(item.indicator).toBeUndefined();
-    expect(item.menuItems?.map((entry) => entry.label)).toEqual(["Open graph"]);
-  });
-
-  test("groups multi-chat machines collapsed, filters to focused chats, and claims all machine threads", () => {
-    const openThread = vi.fn();
-
-    const groups = buildStateMachineSidebarGroups({
-      projects: [makeProject()],
-      pluginId: "state-machines",
-      openMachine: vi.fn(),
-      openThread,
-      threads: [
-        makeThread({ id: "thr_home", title: "Watcher Home", updatedAt: 10 }),
-        makeThread({
-          id: "thr_step_active",
-          parentThreadId: "thr_home",
-          title: "Fixing CI flake",
-          status: "active",
-          indicator: "runtime",
-          updatedAt: 20,
-        }),
-        makeThread({
-          id: "thr_step_attention",
-          title: "Approve migration",
-          hasPendingInteraction: true,
-          indicator: "waiting-for-input",
-          updatedAt: 15,
-        }),
-        makeThread({
-          id: "thr_step_idle",
-          parentThreadId: "thr_home",
-          title: "Old finished step",
-          status: "idle",
-          indicator: "open",
-          updatedAt: 5,
-        }),
-        makeThread({
-          id: "thr_archived",
-          parentThreadId: "thr_home",
-          title: "Archived child",
-          isArchived: true,
-          archivedAt: 50,
-        }),
-        makeThread({
-          id: "thr_hidden",
-          parentThreadId: "thr_home",
-          title: "Hidden helper",
-          isHidden: true,
-        }),
-      ],
-      machines: [
-        makeMachine({
-          machineId: "mch_gh",
-          name: "GitHub Events Watcher",
           openAttentionCount: 1,
+          openCheckoffCount: 1,
+          openBlockedCount: 1,
           instances: [
             {
-              instanceId: "ins_gh",
+              instanceId: "ins_s",
               lifecycle: "running",
-              phase: "executing",
-              stateId: "solve",
-              stateTitle: "Solve",
+              phase: "needs-person",
+              stateId: "approve-merge",
+              stateTitle: "Approve PR merge",
               homeThreadId: "thr_home",
               openAttentionCount: 1,
-              activeStepThreadIds: ["thr_step_active"],
-              stepThreadIds: ["thr_step_active", "thr_step_attention", "thr_step_idle"],
-              updatedAt: 200,
+              openCheckoffCount: 1,
+              openBlockedCount: 1,
+              skippedExceptionCount: 1,
+              activeStepThreadIds: ["thr_running"],
+              stepThreadIds: ["thr_checkoff", "thr_skip", "thr_running", "thr_done"],
+              cycles: [
+                {
+                  key: "run_green",
+                  label: "OMNYO-M",
+                  title: "PR #412 merge gate",
+                  attentionKind: "checkoff",
+                  updatedAt: 40,
+                  steps: [
+                    {
+                      invocationId: "inv_g",
+                      threadId: "thr_checkoff",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "succeeded",
+                    },
+                  ],
+                },
+                {
+                  key: "run_yellow",
+                  label: "OMNYO-N",
+                  title: "Repro harness timeout",
+                  attentionKind: "needs-input",
+                  updatedAt: 35,
+                  steps: [
+                    {
+                      invocationId: "inv_y",
+                      threadId: "thr_skip",
+                      stateId: "reproduce",
+                      stateTitle: "Reproduce",
+                      status: "failed",
+                      skipped: true,
+                      failureReason: "Timed out",
+                    },
+                  ],
+                },
+                {
+                  key: "run_blue",
+                  label: "OMNYO-P",
+                  title: "Fixing type narrowing",
+                  updatedAt: 30,
+                  steps: [
+                    {
+                      invocationId: "inv_r",
+                      threadId: "thr_running",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "running",
+                      completedAt: null,
+                    },
+                  ],
+                },
+                {
+                  key: "run_done",
+                  label: "OMNYO-A",
+                  title: "Old resolved fix",
+                  completedAt: 22,
+                  updatedAt: 22,
+                  steps: [
+                    {
+                      invocationId: "inv_d",
+                      threadId: "thr_done",
+                      stateId: "solve",
+                      stateTitle: "Solve",
+                      status: "succeeded",
+                      completedAt: 22,
+                    },
+                  ],
+                },
+              ],
             },
           ],
         }),
       ],
     });
 
-    const holder = groups[0]!.items[0]!;
-    expect(holder).toMatchObject({
-      id: "sm:mch_gh",
-      label: "GitHub Events Watcher",
-      icon: "Workflow",
-      href: "/plugins/state-machines/machines/m/mch_gh",
-      threadId: "thr_home",
-      experimental_defaultCollapsed: true,
-      indicator: "waiting-for-input",
-      count: 2,
-    });
-    expect([...(holder.experimental_claimedThreadIds ?? [])].sort()).toEqual([
-      "thr_home",
-      "thr_step_active",
-      "thr_step_attention",
-      "thr_step_idle",
+    const coworker = groups[0]!.items[0]!;
+    expect(coworker.experimental_summaryBadges).toEqual([
+      { count: 1, tone: "success", label: "1 ready to check off" },
+      { count: 1, tone: "warning", label: "1 needs input or skipped" },
     ]);
-    expect(holder.experimental_clickToToggle).toBeUndefined();
-    expect(holder.children?.map((child) => child.id)).toEqual([
-      "sm:mch_gh:t:thr_step_attention",
-      "sm:mch_gh:t:thr_step_active",
+    expect(coworker.experimental_subtitle).toBeUndefined();
+    expect(coworker.experimental_badge).toBeUndefined();
+
+    expect(
+      coworker.children?.map((child) => ({
+        label: child.label,
+        rowState: child.experimental_rowState,
+        completedAt: child.experimental_completedAt,
+        hasChildren: Boolean(child.children?.length),
+        href: child.href,
+        status: child.status,
+      })),
+    ).toEqual([
+      {
+        label: "OMNYO-M · PR #412 merge gate",
+        rowState: "checkoff",
+        completedAt: undefined,
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_green",
+        status: undefined,
+      },
+      {
+        label: "OMNYO-N · Replication timed out",
+        rowState: "needs-input",
+        completedAt: undefined,
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_yellow",
+        status: undefined,
+      },
+      {
+        label: "OMNYO-P · Fixing type narrowing",
+        rowState: "running",
+        completedAt: undefined,
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_blue",
+        status: undefined,
+      },
+      {
+        label: "OMNYO-A · Old resolved fix",
+        rowState: "done",
+        completedAt: 22,
+        hasChildren: false,
+        href: "/plugins/state-machines/machines/m/mch_sentry/i/ins_s/run/run_done",
+        status: { icon: "Check", label: "22" },
+      },
     ]);
 
-    holder.menuItems?.find((entry) => entry.id === "open-home-chat")?.run();
-    expect(openThread).toHaveBeenCalledWith("thr_home");
+    expect(coworker.experimental_finishedChildren).toBeUndefined();
+
+    // Finished threads remain claimed so they never leak into the main chat list.
+    expect([...(coworker.experimental_claimedThreadIds ?? [])].sort()).toEqual([
+      "thr_checkoff",
+      "thr_done",
+      "thr_home",
+      "thr_running",
+      "thr_skip",
+    ]);
   });
 
-  test("falls back to listing all visible threads when multi-chat machine has none active or needing attention", () => {
+  test("keeps item IDs unique when multiple instances share the same cycle key", () => {
     const groups = buildStateMachineSidebarGroups({
       projects: [makeProject()],
       pluginId: "state-machines",
       openMachine: vi.fn(),
       openThread: vi.fn(),
       threads: [
-        makeThread({ id: "thr_home", title: "Home", updatedAt: 30 }),
+        makeThread({ id: "thr_home_1", title: "Root 1", updatedAt: 10 }),
         makeThread({
-          id: "thr_child",
-          parentThreadId: "thr_home",
-          title: "Recent child",
-          updatedAt: 40,
+          id: "thr_step_1",
+          title: "Step A",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 20,
+        }),
+        makeThread({
+          id: "thr_step_2",
+          title: "Step B",
+          status: "active",
+          indicator: "runtime",
+          updatedAt: 30,
         }),
       ],
       machines: [
         makeMachine({
-          machineId: "mch_quiet",
-          name: "Quiet Multi",
+          machineId: "mch_rc",
+          name: "Omnyo Sentry root-cause maintenance",
           instances: [
             {
-              instanceId: "ins_q",
+              instanceId: "ins_old",
               lifecycle: "running",
-              phase: "waiting",
-              stateId: "wait",
-              stateTitle: "Wait",
-              homeThreadId: "thr_home",
-              openAttentionCount: 0,
-              activeStepThreadIds: [],
-              stepThreadIds: ["thr_child"],
-              updatedAt: 50,
+              phase: "executing",
+              stateId: "investigate",
+              stateTitle: "Investigate",
+              homeThreadId: null,
+              activeStepThreadIds: ["thr_step_1"],
+              stepThreadIds: ["thr_step_1"],
+              cycles: [
+                {
+                  key: "run_8806627f",
+                  label: "Cycle shared",
+                  title: "Old run",
+                  updatedAt: 20,
+                  steps: [
+                    {
+                      invocationId: "inv_1",
+                      threadId: "thr_step_1",
+                      stateId: "investigate",
+                      stateTitle: "Investigate",
+                      status: "running",
+                      completedAt: null,
+                    },
+                  ],
+                },
+              ],
+              updatedAt: 20,
+            },
+            {
+              instanceId: "ins_new",
+              lifecycle: "running",
+              phase: "executing",
+              stateId: "fix",
+              stateTitle: "Fix",
+              homeThreadId: "thr_home_1",
+              activeStepThreadIds: ["thr_step_2"],
+              stepThreadIds: ["thr_step_2"],
+              cycles: [
+                {
+                  key: "run_8806627f",
+                  label: "Cycle shared",
+                  title: "New run",
+                  updatedAt: 30,
+                  steps: [
+                    {
+                      invocationId: "inv_2b",
+                      threadId: "thr_step_2",
+                      stateId: "fix",
+                      stateTitle: "Fix",
+                      status: "running",
+                      completedAt: null,
+                    },
+                  ],
+                },
+              ],
+              updatedAt: 30,
             },
           ],
         }),
@@ -341,11 +536,9 @@ describe("state machine sidebar groups", () => {
     });
 
     const holder = groups[0]!.items[0]!;
-    expect(holder.children?.map((child) => child.threadId)).toEqual(["thr_child", "thr_home"]);
-    expect(holder.threadId).toBeUndefined();
-    expect([...(holder.experimental_claimedThreadIds ?? [])].sort()).toEqual([
-      "thr_child",
-      "thr_home",
+    expect(holder.children?.map((child) => child.id)).toEqual([
+      "sm:mch_rc:i:ins_new:c:run_8806627f",
+      "sm:mch_rc:i:ins_old:c:run_8806627f",
     ]);
   });
 });

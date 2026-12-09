@@ -132,9 +132,12 @@ export function chatTree(
     else nodes.get(node.thread.parentThreadId)?.children.push(node);
   }
 
+  const activityAt = (node: ChatNode) =>
+    Math.max(node.thread.createdAt, node.thread.lastMessageAt ?? 0, node.thread.latestAttentionAt);
+
   const recentFirst = (a: ChatNode, b: ChatNode) =>
-    b.thread.latestAttentionAt - a.thread.latestAttentionAt ||
-    b.thread.updatedAt - a.thread.updatedAt ||
+    activityAt(b) - activityAt(a) ||
+    b.thread.createdAt - a.thread.createdAt ||
     a.thread.id.localeCompare(b.thread.id);
 
   const classify = (node: ChatNode) => {

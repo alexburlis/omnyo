@@ -1,11 +1,13 @@
 import { useCallback, useMemo } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_useSidebarThreads,
   type ExperimentalPluginNavPanelSidebarProps,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { LOCAL_OWNER, type AccessListEntry } from "../access-contract";
 import { useCanvasList, useCanvasViewer, useWorkspaceName } from "./access-data";
 import { describeAudience, teamPhrase } from "./share-model";
@@ -171,30 +173,49 @@ export function CanvasSidebarView({
                           : `${entry.peopleCount} people`;
 
                     return (
-                      <button
+                      <ResourceContextMenu
                         key={entry.projectId}
-                        type="button"
-                        aria-current={activeProjectId === entry.projectId ? "page" : undefined}
-                        className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
-                        onClick={() => onOpen(entry.projectId)}
+                        label={entry.projectName ?? entry.projectId}
+                        items={[
+                          {
+                            label: "Open canvas",
+                            icon: "ArrowUpRight",
+                            onSelect: () => onOpen(entry.projectId),
+                          },
+                          {
+                            label: "Copy canvas name",
+                            icon: "Copy",
+                            onSelect: () =>
+                              void experimental_copyToClipboard({
+                                text: entry.projectName ?? entry.projectId,
+                              }),
+                          },
+                        ]}
                       >
-                        <Icon
-                          name="GridView"
-                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                          aria-hidden
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">
-                            {entry.projectName ?? entry.projectId}
-                          </span>
-                          {group.key === "shared" ? (
-                            <span className="block truncate text-xs text-muted-foreground">
-                              from {entry.ownerName ?? entry.ownerUserId}
+                        <button
+                          type="button"
+                          aria-current={activeProjectId === entry.projectId ? "page" : undefined}
+                          className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-state-hover ${activeProjectId === entry.projectId ? "bg-state-active" : ""}`}
+                          onClick={() => onOpen(entry.projectId)}
+                        >
+                          <Icon
+                            name="GridView"
+                            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">
+                              {entry.projectName ?? entry.projectId}
                             </span>
-                          ) : null}
-                          <span className="block text-xs text-muted-foreground">{label}</span>
-                        </span>
-                      </button>
+                            {group.key === "shared" ? (
+                              <span className="block truncate text-xs text-muted-foreground">
+                                from {entry.ownerName ?? entry.ownerUserId}
+                              </span>
+                            ) : null}
+                            <span className="block text-xs text-muted-foreground">{label}</span>
+                          </span>
+                        </button>
+                      </ResourceContextMenu>
                     );
                   })}
                 </div>

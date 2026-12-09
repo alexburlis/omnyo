@@ -8,6 +8,7 @@ import {
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { useOpenBesideLabel } from "@/components/sidebar/usePaneContentSplitDrag";
 import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
 import { WebLinkContextMenuItems } from "@/components/ui/web-link-context-menu-items";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
@@ -129,6 +130,7 @@ function contextMenuAriaLabel(target: GlobalLinkContextMenuTarget): string {
 export function GlobalLinkContextMenuHost() {
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const routeNavigation = useOptionalRouteNavigation();
+  const openBesideLabel = useOpenBesideLabel();
   const [menuState, setMenuState] = useState<GlobalLinkMenuState | null>(null);
 
   useEffect(() => {
@@ -238,7 +240,7 @@ export function GlobalLinkContextMenuHost() {
       {target !== null ? (
         <ContextMenuContent
           aria-label={contextMenuAriaLabel(target)}
-          className="min-w-48"
+          size="wide"
         >
           {target.kind === "web" ? (
             <WebLinkContextMenuItems
@@ -284,7 +286,7 @@ export function GlobalLinkContextMenuHost() {
                   onSelect={() => routeNavigation.openInSplit(target.path)}
                 >
                   <Icon name="Columns2" className="size-4" />
-                  Open in split pane
+                  {openBesideLabel}
                 </ContextMenuItem>
               ) : null}
               <ContextMenuItem

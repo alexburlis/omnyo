@@ -221,6 +221,7 @@ export const TaskRow = memo(function TaskRow({
       projectLabels={projectLabels}
       projects={projects}
       onMoveToProject={onMoveToProject}
+      onOpen={() => onOpen(task.key)}
       onOpenBeside={pane.canOpenBeside ? pane.openBeside : undefined}
       openBesideLabel={pane.openBesideLabel}
     >

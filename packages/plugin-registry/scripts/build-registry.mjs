@@ -78,6 +78,7 @@ const RUNTIME_PROVIDED = new Set(["react", "react-dom", "@omnyo/plugin-sdk"]);
 
 const RUNTIME_PROVIDED_IMPORTS = new Set([
   "@omnyo/shared-ui/native-presentation-context",
+  "@omnyo/shared-ui/native-context-menu",
 ]);
 
 function itemNameFor(relPath) {

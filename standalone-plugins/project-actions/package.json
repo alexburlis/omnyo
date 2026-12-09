@@ -21,6 +21,7 @@
     "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
+    "@omnyo/shared-ui": "workspace:*",
     "sonner": "^1.7.4",
     "zod": "^4.6.5"
   },

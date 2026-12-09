@@ -1,7 +1,16 @@
 import { useMemo, useState } from "react";
 import Convert from "ansi-to-html";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   TimelineCodeBlock,
   TimelineDetailHeader,
@@ -135,80 +144,125 @@ export function TerminalOutputBlock({
     output,
   );
 
+  const cleanCommand = commandLine.replace(/^\$ /u, "");
+
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
-      {commandLine ? (
-        <div className="border-b border-border-hairline bg-surface-recessed pb-2">
-          <TimelineDetailHeader
-            label="Command"
-            copyText={commandLine.replace(/^\$ /u, "")}
-          >
-            {streaming ? <TimelineRunningIndicator /> : null}
-          </TimelineDetailHeader>
-          <div
-            className={cn(
-              "overflow-auto px-3 font-mono text-xs leading-relaxed",
-              expandedCommand ? "max-h-[16lh]" : "max-h-[7lh]",
-            )}
-          >
-            <TimelineCodeBlock code={commandLine} language="command" />
-          </div>
-          {isLongCommand ? (
-            <button
-              type="button"
-              aria-expanded={expandedCommand}
-              onClick={() => setExpandedCommand(!expandedCommand)}
-              className={cn(
-                "cursor-pointer px-3 py-1.5 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                CONTROL_HOVER_TRANSITION,
-              )}
-            >
-              {expandedCommand ? "Show less" : "Show full command"}
-            </button>
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "button, a")
+        }
+      >
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
+          {commandLine ? (
+            <div className="border-b border-border-hairline bg-surface-recessed pb-2">
+              <TimelineDetailHeader label="Command" copyText={cleanCommand}>
+                {streaming ? <TimelineRunningIndicator /> : null}
+              </TimelineDetailHeader>
+              <div
+                className={cn(
+                  "overflow-auto px-4 font-mono text-xs leading-relaxed",
+                  expandedCommand ? "max-h-[16lh]" : "max-h-[7lh]",
+                )}
+              >
+                <TimelineCodeBlock code={commandLine} language="command" />
+              </div>
+              {isLongCommand ? (
+                <button
+                  type="button"
+                  aria-expanded={expandedCommand}
+                  onClick={() => setExpandedCommand(!expandedCommand)}
+                  className={cn(
+                    "cursor-pointer px-4 py-1.5 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    CONTROL_HOVER_TRANSITION,
+                  )}
+                >
+                  {expandedCommand ? "Show less" : "Show full command"}
+                </button>
+              ) : null}
+            </div>
           ) : null}
-        </div>
-      ) : null}
-      <TimelineDetailHeader label="Output" copyText={output}>
-        {commandLine === "" && streaming ? <TimelineRunningIndicator /> : null}
-        {exitCode !== null ? (
-          <span
-            className={
-              exitCode === 0 ? "text-muted-foreground" : "text-destructive-text"
-            }
-          >
-            exit code {exitCode}
-          </span>
-        ) : null}
-      </TimelineDetailHeader>
-      {metadataLines.map((line, index) => (
-        <div
-          key={`${index}:${line}`}
-          className="px-3 pb-1 font-mono text-2xs text-muted-foreground"
-        >
-          {line}
-        </div>
-      ))}
-      {renderedOutputHtml ? (
-        <TimelineDetailScroll
-          size="base"
-          streaming={streaming}
-          contentKey={outputContentKey}
-          scrollClassName="px-3 pb-3 font-mono text-xs leading-relaxed text-muted-foreground"
-        >
-          {outputLanguage === null ? (
+          <TimelineDetailHeader label="Output" copyText={output}>
+            {commandLine === "" && streaming ? <TimelineRunningIndicator /> : null}
+            {exitCode !== null ? (
+              <span
+                className={
+                  exitCode === 0 ? "text-muted-foreground" : "text-destructive-text"
+                }
+              >
+                exit code {exitCode}
+              </span>
+            ) : null}
+          </TimelineDetailHeader>
+          {metadataLines.map((line, index) => (
             <div
-              className="whitespace-pre"
-              dangerouslySetInnerHTML={{ __html: renderedOutputHtml }}
-            />
+              key={`${index}:${line}`}
+              className="px-4 pb-1 font-mono text-2xs text-muted-foreground"
+            >
+              {line}
+            </div>
+          ))}
+          {renderedOutputHtml ? (
+            <TimelineDetailScroll
+              size="base"
+              streaming={streaming}
+              contentKey={outputContentKey}
+              scrollClassName="px-4 pb-3 font-mono text-xs leading-relaxed text-muted-foreground"
+            >
+              {outputLanguage === null ? (
+                <div
+                  className="whitespace-pre"
+                  dangerouslySetInnerHTML={{ __html: renderedOutputHtml }}
+                />
+              ) : (
+                <TimelineCodeBlock code={output} language={outputLanguage} />
+              )}
+            </TimelineDetailScroll>
           ) : (
-            <TimelineCodeBlock code={output} language={outputLanguage} />
+            <div className="px-4 pb-3 text-xs text-subtle-foreground">
+              {streaming ? "Waiting for output…" : "No output"}
+            </div>
           )}
-        </TimelineDetailScroll>
-      ) : (
-        <div className="px-3 pb-3 text-xs text-subtle-foreground">
-          {streaming ? "Waiting for output…" : "No output"}
         </div>
-      )}
-    </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Command output options">
+        {cleanCommand ? (
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(cleanCommand, {
+                successMessage: "Copied command",
+              });
+            }}
+          >
+            <Icon name="Terminal" aria-hidden="true" />
+            Copy command
+          </ContextMenuItem>
+        ) : null}
+        {output.length > 0 ? (
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboardWithToast(output, {
+                successMessage: "Copied output",
+              });
+            }}
+          >
+            <Icon name="Copy" aria-hidden="true" />
+            Copy output
+          </ContextMenuItem>
+        ) : null}
+        {isLongCommand ? (
+          <ContextMenuItem
+            onSelect={() => setExpandedCommand(!expandedCommand)}
+          >
+            <Icon
+              name={expandedCommand ? "ChevronUp" : "ChevronDown"}
+              aria-hidden="true"
+            />
+            {expandedCommand ? "Show less" : "Show full command"}
+          </ContextMenuItem>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

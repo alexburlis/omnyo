@@ -3,7 +3,7 @@
 Native iOS/Android client for Omnyo (Expo SDK 57, React Native 0.86, Expo
 Router, NativeWind v5).
 
-Status: a native shell around the web interface (#2515). `app/webview.tsx`
+Status: a native shell around the web interface (#2515). `app/webview/`
 loads the active server's web app in `react-native-webview` and talks to it
 over `@omnyo/mobile-bridge` (handshake, haptics, app-icon badge, share, open
 external links, open native screens). Threads, projects, plugins and server
@@ -17,6 +17,14 @@ External links use the web app's `shellOpenExternal` helper and the native
 bridge to open through the OS URL handler. The `Mobile E2E` GitHub workflow
 drives the shell flows.
 
+iPhone, iPad, and Android use the single WebView shell (`app/webview/index.tsx`
+with the web app's own swipeable sidebar). Swipe right from the left edge to
+open the sidebar and left across it to close it. `/webview?path=` links (deep
+links, notification taps, share intents) open directly inside that shell.
+(The native `UITabBarController` tab bar routes in `src/screens/shell/ShellTabs.tsx`
+remain disabled while `usesNativeShellTabs` returns `false` and the server's
+`nativeTabPages` capability is `false`.)
+
 ## Structure
 
 ```
@@ -28,7 +36,9 @@ app/                     Expo Router routes (thin: each file re-exports a screen
                          ShareIntentHandler, QuickActionsHandler,
                          PushNotificationsHost, Toaster
   index.tsx              redirects to Add server (no profiles) or the shell
-  webview.tsx            the WebView shell (`?profileId=&path=`)
+  webview/               the WebView shell (`?profileId=&path=`): _layout.tsx renders
+                         a plain Slot while native tabs are disabled;
+                         index.tsx hosts the full single-WebView app
   connect/index.tsx      Omnyo connect enrollment (QR / code) — also the re-pair
                          target (`?profileId=`) and the `omnyo://connect?code=…` link
   settings/              device (the Servers hub), appearance, notifications,
@@ -84,8 +94,9 @@ src/
                          expo-camera QR, AccountServersList), settings/ (the Servers
                          hub in DeviceSettingsScreen with useServerActions,
                          Appearance, Notifications, Add server, the
-                         grouped-list rows), shell/ (RootNavigator, connection
-                         banner, header glass, route error boundary, hrefs.ts —
+                         grouped-list rows), shell/ (RootNavigator, ShellTabs —
+                         the iPhone tab bar, connection banner, header glass,
+                         route error boundary, hrefs.ts —
                          typed-route boundary), webview/ (ProfileWebViewScreen,
                          useShellBridge)
   theme/                 generated tokens, ThemeProvider, fonts (see src/ui/README.md)

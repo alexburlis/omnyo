@@ -1,5 +1,13 @@
-import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 
 import type { GraphDefinition, StateKind } from "../data/contract.js";
@@ -96,7 +104,6 @@ export function Outline({
     selection === null ? null : `${selection.kind === "state" ? "state" : "tr"}:${selection.id}`;
 
   const activeKey = focusKey ?? selectedKey ?? rows[0]?.key ?? null;
-  const [addOpen, setAddOpen] = useState(false);
 
   const move = (key: string) => {
     setFocusKey(key);
@@ -165,55 +172,92 @@ export function Outline({
                 : nodeStatus(live.instance, state.id, live.now, live.frozen);
 
             return (
-              <li
+              <ResourceContextMenu
                 key={row.key}
-                role="treeitem"
-                aria-level={1}
-                aria-selected={selected}
-                aria-current={status?.isCurrent === true ? "step" : undefined}
-                aria-expanded={true}
-                data-row-key={row.key}
-                tabIndex={row.key === activeKey ? 0 : -1}
-                className={`stm-outline-state${status?.isCurrent === true ? ` stm-outline-state--${status.visual}` : ""}${flow.offPath.has(state.id) && status?.isCurrent !== true ? " stm-outline-state--off-path" : ""}${selected ? " stm-outline--selected" : ""}`}
-                onClick={() => {
-                  setFocusKey(row.key);
-                  onSelect(row.selection);
-                }}
+                label={state.title}
+                items={[
+                  {
+                    label: "Select state",
+                    icon: "Check",
+                    onSelect: () => {
+                      setFocusKey(row.key);
+                      onSelect(row.selection);
+                    },
+                  },
+                  ...(onAddTransition !== undefined && state.kind !== "end"
+                    ? [
+                        {
+                          label: "Add transition",
+                          icon: "ArrowRight" as const,
+                          onSelect: () => onAddTransition(state.id),
+                        },
+                      ]
+                    : []),
+                  { kind: "separator" },
+                  {
+                    label: "Copy state title",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: state.title }),
+                  },
+                  {
+                    label: "Copy state ID",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: state.id }),
+                  },
+                ]}
+                shouldOpen={(event) =>
+                  isContainerContextMenuTarget(event.target, "button.stm-tool")
+                }
               >
-                <KindGlyph kind={state.kind} failure={isFailureEnd(state)} size="sm" />
-                <span className="stm-outline-state-text">
-                  <span className="stm-outline-state-title">
-                    <span className="stm-outline-title-text">{state.title}</span>
-                    {definition.initialStateId === state.id ? (
-                      <span className="stm-outline-start">Start</span>
-                    ) : null}
+                <li
+                  role="treeitem"
+                  aria-level={1}
+                  aria-selected={selected}
+                  aria-current={status?.isCurrent === true ? "step" : undefined}
+                  aria-expanded={true}
+                  data-row-key={row.key}
+                  tabIndex={row.key === activeKey ? 0 : -1}
+                  className={`stm-outline-state${status?.isCurrent === true ? ` stm-outline-state--${status.visual}` : ""}${flow.offPath.has(state.id) && status?.isCurrent !== true ? " stm-outline-state--off-path" : ""}${selected ? " stm-outline--selected" : ""}`}
+                  onClick={() => {
+                    setFocusKey(row.key);
+                    onSelect(row.selection);
+                  }}
+                >
+                  <KindGlyph kind={state.kind} failure={isFailureEnd(state)} size="sm" />
+                  <span className="stm-outline-state-text">
+                    <span className="stm-outline-state-title">
+                      <span className="stm-outline-title-text">{state.title}</span>
+                      {definition.initialStateId === state.id ? (
+                        <span className="stm-outline-start">Start</span>
+                      ) : null}
+                    </span>
+                    {status?.isCurrent === true ? (
+                      <span className="stm-outline-live">
+                        <StatusDot tone={outlineTone(status)} />
+                        <span className="tabular-nums">{status.meta}</span>
+                      </span>
+                    ) : (
+                      <span className="stm-outline-sub">
+                        {KIND_LABEL[state.kind]} · {stateSubtitle(state)}
+                      </span>
+                    )}
                   </span>
-                  {status?.isCurrent === true ? (
-                    <span className="stm-outline-live">
-                      <StatusDot tone={outlineTone(status)} />
-                      <span className="tabular-nums">{status.meta}</span>
-                    </span>
-                  ) : (
-                    <span className="stm-outline-sub">
-                      {KIND_LABEL[state.kind]} · {stateSubtitle(state)}
-                    </span>
-                  )}
-                </span>
-                {onAddTransition !== undefined && state.kind !== "end" ? (
-                  <button
-                    type="button"
-                    className="stm-tool"
-                    aria-label={`Add transition from ${state.title}`}
-                    tabIndex={-1}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onAddTransition(state.id);
-                    }}
-                  >
-                    <Icon name="ArrowRight" aria-hidden />
-                  </button>
-                ) : null}
-              </li>
+                  {onAddTransition !== undefined && state.kind !== "end" ? (
+                    <button
+                      type="button"
+                      className="stm-tool"
+                      aria-label={`Add transition from ${state.title}`}
+                      tabIndex={-1}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onAddTransition(state.id);
+                      }}
+                    >
+                      <Icon name="ArrowRight" aria-hidden />
+                    </button>
+                  ) : null}
+                </li>
+              </ResourceContextMenu>
             );
           }
 
@@ -228,31 +272,58 @@ export function Outline({
 
           const last = live?.instance.lastTransition?.transitionId === edge.id;
 
+          const triggerLabel = edgeLabel(edge, definition.layout.edgeLabels);
+
           return (
-            <li
+            <ResourceContextMenu
               key={row.key}
-              role="treeitem"
-              aria-level={2}
-              aria-selected={selected}
-              data-row-key={row.key}
-              tabIndex={row.key === activeKey ? 0 : -1}
-              className={`stm-outline-transition${flow.tier.get(edge.id) === "secondary" ? " stm-outline-transition--secondary" : ""}${selected ? " stm-outline--selected" : ""}${last ? " stm-outline-transition--last" : ""}`}
-              onClick={() => {
-                setFocusKey(row.key);
-                onSelect(row.selection);
-              }}
+              label={triggerLabel}
+              items={[
+                {
+                  label: "Select transition",
+                  icon: "Check",
+                  onSelect: () => {
+                    setFocusKey(row.key);
+                    onSelect(row.selection);
+                  },
+                },
+                { kind: "separator" },
+                {
+                  label: "Copy label",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: triggerLabel }),
+                },
+                {
+                  label: "Copy transition ID",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: edge.id }),
+                },
+              ]}
             >
-              <span className="stm-outline-trigger">
-                <span className="sr-only">on </span>
-                {edgeLabel(edge, definition.layout.edgeLabels)}
-              </span>
-              <span className="stm-outline-arrow" aria-hidden="true">
-                →
-              </span>
-              <span className="sr-only">to </span>
-              <span className="stm-outline-target">{target}</span>
-              {last ? <span className="stm-outline-last"> · last taken</span> : null}
-            </li>
+              <li
+                role="treeitem"
+                aria-level={2}
+                aria-selected={selected}
+                data-row-key={row.key}
+                tabIndex={row.key === activeKey ? 0 : -1}
+                className={`stm-outline-transition${flow.tier.get(edge.id) === "secondary" ? " stm-outline-transition--secondary" : ""}${selected ? " stm-outline--selected" : ""}${last ? " stm-outline-transition--last" : ""}`}
+                onClick={() => {
+                  setFocusKey(row.key);
+                  onSelect(row.selection);
+                }}
+              >
+                <span className="stm-outline-trigger">
+                  <span className="sr-only">on </span>
+                  {triggerLabel}
+                </span>
+                <span className="stm-outline-arrow" aria-hidden="true">
+                  →
+                </span>
+                <span className="sr-only">to </span>
+                <span className="stm-outline-target">{target}</span>
+                {last ? <span className="stm-outline-last"> · last taken</span> : null}
+              </li>
+            </ResourceContextMenu>
           );
         })}
       </ul>
@@ -260,41 +331,26 @@ export function Outline({
         <p className="text-muted-foreground m-0 text-sm">No states yet.</p>
       ) : null}
       {onAddState !== undefined ? (
-        <div className="relative">
-          <Button
-            variant="outline"
-            size="sm"
-            className="stm-button stm-button--secondary"
-            aria-haspopup="menu"
-            aria-expanded={addOpen}
-            onClick={() => setAddOpen((value) => !value)}
-          >
-            Add state
-          </Button>
-          {addOpen ? (
-            <div
-              className="stm-menu absolute top-[calc(100%+4px)] left-0 z-20 min-w-[220px] flex flex-col p-1 rounded-lg border border-border bg-popover text-popover-foreground"
-              role="menu"
-              aria-label="Add state"
-            >
-              {STATE_KINDS.map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  role="menuitem"
-                  className="stm-menu-item"
-                  onClick={() => {
-                    setAddOpen(false);
-                    onAddState(kind);
-                  }}
-                >
-                  <KindGlyph kind={kind} size="sm" />
-                  <span>{KIND_LABEL[kind]}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="stm-button stm-button--secondary">
+              Add state
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent size="wide" align="start" aria-label="Add state">
+            {STATE_KINDS.map((kind) => (
+              <DropdownMenuItem
+                key={kind}
+                onSelect={() => {
+                  onAddState(kind);
+                }}
+              >
+                <KindGlyph kind={kind} size="sm" />
+                <span>{KIND_LABEL[kind]}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       ) : null}
     </div>
   );

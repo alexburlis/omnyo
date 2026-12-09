@@ -1,4 +1,5 @@
 import { buildHostArtifact } from "./build-host-artifact.mjs";
+import { buildPublicSdkDeclarations } from "./build-public-sdk-dts.mjs";
 import {
   RUNTIME_MAC_SIGNING_TEAM_ENV,
   signRuntimeMacNativeCode,
@@ -49,12 +50,10 @@ async function copyBuildOutput({ from, label, to }) {
   await copyDirectory({ from, to });
 }
 
-async function buildPublicSdkDeclarations() {
-  await execFileAsync(
-    "node",
-    [resolve(scriptsDir, "build-public-sdk-dts.mjs")],
-    { cwd: packageRoot },
-  );
+async function buildPublicSdkDeclarationsStep() {
+  await buildPublicSdkDeclarations({
+    outPath: resolve(packageRoot, "dist", "index.d.ts"),
+  });
 }
 
 const entrypoints = [
@@ -108,63 +107,59 @@ async function runBuildStep(name, operation) {
 }
 
 const stages = await Promise.allSettled([
-  runBuildStep("public-sdk-declarations", buildPublicSdkDeclarations),
+  runBuildStep("public-sdk-declarations", buildPublicSdkDeclarationsStep),
   runBuildStep("launchers-and-private-sdk", async () => {
-    for (const [sourceName, outputName] of remainingEntrypoints) {
-      await buildNodeEsmEntry({
-        cleanDist: false,
-        entryPoint: resolve(packageRoot, "src", "bin", `${sourceName}.ts`),
-        executable: true,
-        outfile: resolve(packageRoot, "dist", outputName),
-        packageRoot,
-      });
-    }
-
-    await copyPrivateSdkArtifact(
-      resolve(workspaceRoot, "packages", "plugin-sdk", "private-artifact"),
-      resolve(packageRoot, "dist", "plugin-sdk"),
-    );
-
-    await buildNodeEsmEntry({
-      cleanDist: false,
-      entryPoint: resolve(packageRoot, "src", "public-sdk.ts"),
-      outfile: resolve(packageRoot, "dist", "index.js"),
-      packageRoot,
-    });
-
-    await buildNodeEsmEntry({
-      cleanDist: false,
-      entryPoint: resolve(packageRoot, "src", "state-admission.ts"),
-      outfile: resolve(packageRoot, "dist", "state-admission.mjs"),
-      packageRoot,
-    });
-
-    await buildNodeEsmEntry({
-      cleanDist: false,
-      entryPoint: resolve(packageRoot, "src", "machine-state.ts"),
-      outfile: resolve(packageRoot, "dist", "machine-state.mjs"),
-      packageRoot,
-    });
-
-    await buildNodeEsmEntry({
-      cleanDist: false,
-      entryPoint: resolve(scriptsDir, "prune-omnyo-chunks.mjs"),
-      outfile: resolve(packageRoot, "dist", "prune-omnyo-chunks.mjs"),
-      packageRoot,
-    });
-
-    await buildNodeEsmEntry({
-      cleanDist: false,
-      entryPoint: resolve(
-        workspaceRoot,
-        "packages",
-        "server-archive",
-        "src",
-        "runtime-identity.ts",
+    await Promise.all([
+      ...remainingEntrypoints.map(([sourceName, outputName]) =>
+        buildNodeEsmEntry({
+          cleanDist: false,
+          entryPoint: resolve(packageRoot, "src", "bin", `${sourceName}.ts`),
+          executable: true,
+          outfile: resolve(packageRoot, "dist", outputName),
+          packageRoot,
+        }),
       ),
-      outfile: resolve(packageRoot, "dist", "runtime-identity-verifier.js"),
-      packageRoot,
-    });
+      copyPrivateSdkArtifact(
+        resolve(workspaceRoot, "packages", "plugin-sdk", "private-artifact"),
+        resolve(packageRoot, "dist", "plugin-sdk"),
+      ),
+      buildNodeEsmEntry({
+        cleanDist: false,
+        entryPoint: resolve(packageRoot, "src", "public-sdk.ts"),
+        outfile: resolve(packageRoot, "dist", "index.js"),
+        packageRoot,
+      }),
+      buildNodeEsmEntry({
+        cleanDist: false,
+        entryPoint: resolve(packageRoot, "src", "state-admission.ts"),
+        outfile: resolve(packageRoot, "dist", "state-admission.mjs"),
+        packageRoot,
+      }),
+      buildNodeEsmEntry({
+        cleanDist: false,
+        entryPoint: resolve(packageRoot, "src", "machine-state.ts"),
+        outfile: resolve(packageRoot, "dist", "machine-state.mjs"),
+        packageRoot,
+      }),
+      buildNodeEsmEntry({
+        cleanDist: false,
+        entryPoint: resolve(scriptsDir, "prune-omnyo-chunks.mjs"),
+        outfile: resolve(packageRoot, "dist", "prune-omnyo-chunks.mjs"),
+        packageRoot,
+      }),
+      buildNodeEsmEntry({
+        cleanDist: false,
+        entryPoint: resolve(
+          workspaceRoot,
+          "packages",
+          "server-archive",
+          "src",
+          "runtime-identity.ts",
+        ),
+        outfile: resolve(packageRoot, "dist", "runtime-identity-verifier.js"),
+        packageRoot,
+      }),
+    ]);
   }),
   runBuildStep("web-and-host-assets", async () => {
     await copyBuildOutput({
@@ -268,9 +263,6 @@ if (runtimeMacSigningTeam) {
     `omnyo-app: signed ${signed.length} macOS native files with team ${runtimeMacSigningTeam}\n`,
   );
 }
-
-
-
 
 const packagedWebDist = resolve(packageRoot, "app", "dist");
 

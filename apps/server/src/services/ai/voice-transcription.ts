@@ -1,6 +1,10 @@
 import type { LoggedWorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
-import { captureProcessError } from "@omnyo/process-utils/error-reporting";
+import {
+  captureProcessError,
+  type ErrorDiagnosticContext,
+} from "@omnyo/process-utils/error-reporting";
+import { readAllowedTransportCode } from "@omnyo/process-utils/error-reporting-privacy";
 import {
   AiTaskEmptyResultError,
   isAiTaskAvailable,
@@ -13,6 +17,7 @@ interface TranscribeVoiceInputArgs {
   prompt?: string;
   signal: AbortSignal;
   diagnostic?: VoiceTranscriptionContext;
+  willRetryProviderFailure?: boolean;
 }
 
 const VOICE_TRANSCRIPTION_MAX_BYTES = 25 * 1024 * 1024;
@@ -27,6 +32,120 @@ function trimPrompt(prompt: string | undefined): string | null {
   const trimmed = prompt?.trim() ?? "";
 
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function readVoiceErrorTransportCode(error: unknown) {
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+    const code = readAllowedTransportCode(Reflect.get(current, "code"));
+
+    if (code !== undefined) return code;
+    current = Reflect.get(current, "cause");
+  }
+
+  return undefined;
+}
+
+function readVoiceErrorHttpStatus(error: unknown): number | undefined {
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+
+    for (const key of ["status", "statusCode", "httpStatusCode"]) {
+      const value: unknown = Reflect.get(current, key);
+
+      if (
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        value >= 400 &&
+        value <= 599
+      ) {
+        return value;
+      }
+    }
+
+    current = Reflect.get(current, "cause");
+  }
+
+  return undefined;
+}
+
+function classifyVoiceTranscriptionDiagnostic(
+  reason: "failed" | "timeout",
+  error: unknown,
+  durationMs: number,
+  diagnostic: VoiceTranscriptionContext | undefined,
+): ErrorDiagnosticContext {
+  const base = {
+    operation: "voice-transcription" as const,
+    stage: "complete" as const,
+    outcome: "terminal" as const,
+    dependency: "provider" as const,
+    durationMs,
+    ...(diagnostic === undefined
+      ? {}
+      : {
+          operationId: diagnostic.recordingId,
+          attempt: diagnostic.attempt,
+        }),
+  };
+
+  if (reason === "timeout") {
+    return {
+      ...base,
+      failureClass: "timeout",
+      failureCode: "voice_timeout",
+      retryable: true,
+    };
+  }
+
+  if (error instanceof AiTaskEmptyResultError) {
+    return {
+      ...base,
+      failureClass: "empty-result",
+      failureCode: "voice_empty_result",
+      retryable: false,
+    };
+  }
+
+  const transportCode = readVoiceErrorTransportCode(error);
+
+  if (transportCode !== undefined) {
+    return {
+      ...base,
+      failureClass: transportCode.includes("TIMEOUT")
+        ? "timeout"
+        : "connection",
+      failureCode: transportCode.includes("TIMEOUT")
+        ? "voice_timeout"
+        : "voice_connection_error",
+      transportCode,
+      retryable: false,
+    };
+  }
+
+  const status = readVoiceErrorHttpStatus(error);
+
+  if (status !== undefined) {
+    return {
+      ...base,
+      failureClass:
+        status >= 500 ? "upstream-unavailable" : "upstream-rejected",
+      failureCode: "voice_upstream_error",
+      status,
+      retryable: status >= 500 || status === 429,
+    };
+  }
+
+  return {
+    ...base,
+    failureClass: "internal",
+    failureCode: "voice_transcription_failed",
+    retryable: false,
+  };
 }
 
 export async function transcribeVoiceInput(
@@ -62,32 +181,21 @@ export async function transcribeVoiceInput(
     return outcome.value;
   }
 
-  if (outcome.reason === "failed" || outcome.reason === "timeout") {
+  if (
+    !args.willRetryProviderFailure &&
+    (outcome.reason === "failed" || outcome.reason === "timeout")
+  ) {
     captureProcessError(
       outcome.error ?? new Error("Voice transcription failed"),
       {
         level: "error",
         stage: "request",
-        diagnostic: {
-          operation: "voice-transcription",
-          stage: "complete",
-          failureClass:
-            outcome.reason === "timeout"
-              ? "timeout"
-              : outcome.error instanceof AiTaskEmptyResultError
-                ? "empty-result"
-                : "unknown",
-          outcome: "terminal",
-          dependency: "provider",
-          retryable: outcome.reason === "timeout",
-          durationMs: outcome.durationMs,
-          ...(args.diagnostic === undefined
-            ? {}
-            : {
-                operationId: args.diagnostic.recordingId,
-                attempt: args.diagnostic.attempt,
-              }),
-        },
+        diagnostic: classifyVoiceTranscriptionDiagnostic(
+          outcome.reason,
+          outcome.error,
+          outcome.durationMs,
+          args.diagnostic,
+        ),
       },
     );
   }

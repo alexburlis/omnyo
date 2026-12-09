@@ -1,13 +1,27 @@
 import { useState, type KeyboardEvent } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { formatErrorWithCode } from "@omnyo/domain";
+import { formatErrorForDisplay } from "@/lib/http-error";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { NotificationHistory } from "@/components/notifications/NotificationCenter";
 import { appToast } from "@/components/ui/app-toast";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { useContinueAllThreads } from "@/hooks/queries/thread-continuation-queries";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import {
   NEEDS_YOU_SECTIONS,
@@ -38,71 +52,138 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
   };
 
   return (
-    <li
-      tabIndex={0}
-      data-needs-you-item={row.id}
-      className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-      onKeyDown={handleRowKey}
-    >
-      <Icon
-        name={row.kind === "failed" ? "CircleAlert" : "Circle"}
-        className={
-          row.kind === "failed"
-            ? "mt-0.5 size-4 shrink-0 text-destructive-text"
-            : "mt-1 size-2 shrink-0 fill-warning stroke-none"
-        }
-        aria-hidden="true"
-      />
-      <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-medium break-words">{row.title}</h3>
-        {row.description ? (
-          <p className="text-xs break-words text-muted-foreground">
-            {row.description}
-          </p>
-        ) : null}
-        {row.details && row.details.length > 0 ? (
-          <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
-            {row.details.map((detail, index) => (
-              <li key={`${index}/${detail}`}>{detail}</li>
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      >
+        <li
+          tabIndex={0}
+          data-needs-you-item={row.id}
+          className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          onKeyDown={handleRowKey}
+        >
+          <Icon
+            name={row.kind === "failed" ? "CircleAlert" : "Circle"}
+            className={
+              row.kind === "failed"
+                ? "mt-0.5 size-4 shrink-0 text-destructive-text"
+                : "mt-1 size-2 shrink-0 fill-warning stroke-none"
+            }
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-medium break-words">{row.title}</h3>
+            {row.description || row.code ? (
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                {row.description ? (
+                  <p className="text-xs break-words text-muted-foreground">
+                    {row.description}
+                  </p>
+                ) : null}
+                {row.code ? (
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+                    {row.code}
+                  </code>
+                ) : null}
+              </div>
+            ) : null}
+            {row.details && row.details.length > 0 ? (
+              <ul className="mt-1 space-y-0.5 text-xs text-subtle-foreground">
+                {row.details.map((detail, index) => (
+                  <li key={`${index}/${detail}`}>{detail}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {row.actions?.slice(0, 2).map((action) => (
+              <Button
+                key={action.label}
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={() => {
+                  void Promise.resolve()
+                    .then(action.run)
+                    .catch((error: unknown) => {
+                      appToast.error("Could not complete the action", {
+                        description: formatErrorForDisplay(error),
+                      });
+                    });
+                }}
+              >
+                {action.label === "Retry" ? (
+                  <Icon name="RotateCcw" aria-hidden className="size-3.5" />
+                ) : null}
+                {action.label}
+              </Button>
             ))}
-          </ul>
-        ) : null}
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {row.actions?.slice(0, 2).map((action) => (
-          <Button
+            <Button variant="ghost" size="sm" type="button" onClick={row.open}>
+              Open
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              disabled={pending.has(row.key)}
+              onClick={() => archive(row)}
+            >
+              Archive
+            </Button>
+          </div>
+        </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={truncateMenuLabel(row.title)}>
+        <ContextMenuItem onSelect={row.open}>
+          <Icon name="ArrowUpRight" aria-hidden />
+          Open
+        </ContextMenuItem>
+        {row.actions?.map((action) => (
+          <ContextMenuItem
             key={action.label}
-            variant="ghost"
-            size="sm"
-            type="button"
-            onClick={() => {
+            onSelect={() => {
               void Promise.resolve()
                 .then(action.run)
                 .catch((error: unknown) => {
                   appToast.error("Could not complete the action", {
-                    description:
-                      error instanceof Error ? error.message : undefined,
+                    description: formatErrorForDisplay(error),
                   });
                 });
             }}
           >
+            <Icon name="Play" aria-hidden />
             {action.label}
-          </Button>
+          </ContextMenuItem>
         ))}
-        <Button variant="ghost" size="sm" type="button" onClick={row.open}>
-          Open
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          type="button"
-          disabled={pending.has(row.key)}
-          onClick={() => archive(row)}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            const detailLine = row.description
+              ? formatErrorWithCode(row.description, row.code)
+              : row.code
+                ? `[${row.code}]`
+                : null;
+
+            void copyToClipboardWithToast(
+              detailLine ? `${row.title}\n${detailLine}` : row.title,
+              { successMessage: "Copied item" },
+            );
+          }}
         >
+          <Icon name="Copy" aria-hidden />
+          Copy details
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={pending.has(row.key)}
+          onSelect={() => archive(row)}
+        >
+          <Icon name="Archive" aria-hidden />
           Archive
-        </Button>
-      </div>
-    </li>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -112,6 +193,7 @@ export default function NeedsYouPage() {
 
   usePageBackgroundRefresh("needs-you", loading);
 
+  const continueAll = useContinueAllThreads();
   const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -153,14 +235,14 @@ export default function NeedsYouPage() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[836px] space-y-4 py-3">
+        <div className="mx-auto w-full max-w-[836px] space-y-4 px-4 py-3 max-md:px-3">
           {recent ? (
             <NotificationHistory
               focusedId={notificationFocus(location.state)}
             />
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label="Filter by space"
@@ -194,26 +276,27 @@ export default function NeedsYouPage() {
                 )}
               </div>
               {unavailable ? (
-                <div
+                <Notice
+                  tone="warning"
                   role="status"
-                  className="flex items-center justify-between rounded-lg border border-hairline px-3 py-2 text-sm"
-                >
-                  Inbox unavailable
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={refresh}
-                  >
-                    Retry
-                  </Button>
-                </div>
+                  heading="Inbox unavailable"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="xs"
+                      onClick={refresh}
+                    >
+                      Retry
+                    </Button>
+                  }
+                />
               ) : null}
               {visible.length === 0 && !unavailable ? (
                 loading ? (
                   <p
                     role="status"
-                    className="px-3 text-sm text-muted-foreground"
+                    className="text-sm text-muted-foreground"
                   >
                     Loading inbox…
                   </p>
@@ -222,16 +305,35 @@ export default function NeedsYouPage() {
                 )
               ) : null}
               {NEEDS_YOU_SECTIONS.map(({ id, label }) => {
-                const items = visible.filter((row) => row.kind === id);
+                const items = visible
+                  .filter((row) => row.kind === id)
+                  .sort(
+                    (a, b) =>
+                      (b.since ?? 0) - (a.since ?? 0) ||
+                      a.key.localeCompare(b.key),
+                  );
 
                 if (items.length === 0) return null;
 
                 return (
                   <section key={id} aria-label={label}>
-                    <h2 className="px-3 pb-1 text-xs font-medium text-subtle-foreground">
-                      {label}
-                    </h2>
-                    <ul className="divide-y divide-hairline rounded-xl border border-hairline">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <h2 className="text-xs font-medium text-subtle-foreground">
+                        {label}
+                      </h2>
+                      {id === "failed" ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={continueAll.isPending}
+                          onClick={() => continueAll.mutate()}
+                        >
+                          Retry all
+                        </Button>
+                      ) : null}
+                    </div>
+                    <ul className="divide-y divide-border-hairline overflow-hidden rounded-2xl border border-border-hairline">
                       {items.map((row) => (
                         <NeedsYouItemRow key={row.key} row={row} />
                       ))}

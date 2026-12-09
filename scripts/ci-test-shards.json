@@ -121,13 +121,13 @@
     },
     {
       "shard": "plugins-1",
-      "filter": "--filter=omnyo-plugin-provider-* --filter=omnyo-plugin-tasks --filter=omnyo-plugin-connect --filter=omnyo-plugin-thread-list",
+      "filter": "--filter=omnyo-plugin-provider-* --filter=omnyo-plugin-tasks --filter=omnyo-plugin-connect",
       "concurrency": 2,
       "args": ""
     },
     {
       "shard": "plugins-2",
-      "filter": "--filter=omnyo-plugin-* --filter=!omnyo-plugin-provider-* --filter=!omnyo-plugin-tasks --filter=!omnyo-plugin-connect --filter=!omnyo-plugin-thread-list",
+      "filter": "--filter=omnyo-plugin-* --filter=!omnyo-plugin-provider-* --filter=!omnyo-plugin-tasks --filter=!omnyo-plugin-connect",
       "concurrency": 2,
       "args": ""
     },

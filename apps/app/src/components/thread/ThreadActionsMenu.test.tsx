@@ -44,7 +44,6 @@ import type { SplitLayout } from "@/lib/split-layout";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { CORE_THREAD_ACTIONS } from "@/lib/thread-actions/core-thread-actions";
 import { getChatSelection, setChatSelection } from "@/lib/chat-selection";
-import { parseStoredPreferenceValue } from "../../../../../plugins/thread-list/shared/preferences.js";
 import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import {
   ThreadActionCollectors,
@@ -458,7 +457,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open in split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -475,7 +474,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -495,7 +494,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: null,
       desktop: [
         "Open in split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -512,7 +511,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -573,7 +572,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: null,
       desktop: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -590,7 +589,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -610,7 +609,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       layout: twoPaneLayout("pane_other"),
       desktop: [
         "Focus split",
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -627,7 +626,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -649,7 +648,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: twoPaneLayout("pane_target"),
       desktop: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "---",
         "Rename",
@@ -666,7 +665,7 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
         "Notifications",
       ],
       compact: [
-        "New thread in environment",
+        "New chat in environment",
         "Copy link",
         "Rename",
         "Pin",
@@ -1006,10 +1005,10 @@ it("resolves migrated row preferences against the actual core registry and execu
   const original = [...input];
   sdkThreads.pin.mockResolvedValue({ ...baseThread, pinnedAt: 9 });
   const completion: { current: Promise<void> | null } = { current: null };
-  const parsed = parseStoredPreferenceValue("rowActions", input);
 
-  if (!parsed.success) throw new Error(parsed.message);
-  const keys = parsed.value;
+  const keys = input.map((key) =>
+    key.startsWith("core/") ? `omnyo--${key}` : key,
+  );
 
   function ImportedPreferenceActions({ thread }: { thread: ThreadListEntry }) {
     const entries = useThreadActionEntries(

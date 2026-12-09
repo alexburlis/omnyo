@@ -5,6 +5,7 @@ import {
 } from "@omnyo/client-core/prompt-draft";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
 import { assertBrowserStorageMigrationV1 } from "./legacy-browser-storage-v1";
+import { createRandomUuid } from "./random-uuid";
 
 import {
   consumableComposerSubmissionEntriesSchema as entriesSchema,
@@ -26,7 +27,7 @@ function storageKey(): string | null {
 
   try {
     const tabKey = "omnyo.composer-submission-tab.v1";
-    const tabId = window.sessionStorage.getItem(tabKey) ?? crypto.randomUUID();
+    const tabId = window.sessionStorage.getItem(tabKey) ?? createRandomUuid();
     preserveComposerSubmissionTabV1(window.sessionStorage, tabId);
     sessionKey = `omnyo.composer-submissions.v1.${tabId}`;
 
@@ -86,7 +87,7 @@ export function beginComposerSubmission({
 
   if (serialized === null) return { complete() {} };
 
-  const id = crypto.randomUUID();
+  const id = createRandomUuid();
   readEntries().push({ id, scope, draft: serialized });
   persist();
 

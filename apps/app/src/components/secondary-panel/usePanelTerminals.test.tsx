@@ -81,7 +81,7 @@ const SURFACES: readonly SurfaceCase[] = [
     }),
   },
   {
-    name: "New thread screen",
+    name: "New chat screen",
     createTarget: ENVIRONMENT_TARGET,
     acceptsSession: (session) =>
       isRootComposeTerminalSession(session, ENVIRONMENT_TARGET),

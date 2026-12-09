@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { UrlLink, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  UrlLink,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import type { DelegationRpcContract } from "../../delegate/contract.js";
 import type {
   Preset,
@@ -144,6 +149,53 @@ export function ThreadRow({
       tone={THREAD_TONE[thread.liveStatus]}
       title={thread.title}
       status={meta.label}
+      contextMenuLabel={thread.title}
+      contextMenuItems={[
+        {
+          label: "Open chat",
+          icon: "ArrowUpRight",
+          disabled: !canOpen,
+          onSelect: onOpen,
+        },
+        {
+          label: "Copy chat title",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({ text: thread.title }).then(
+              (ok) => {
+                if (ok) toast.success("Copied title");
+              },
+            );
+          },
+        },
+        ...(pullRequest
+          ? [
+              {
+                label: "Copy PR link",
+                icon: "GitPullRequest" as const,
+                onSelect: () => {
+                  void experimental_copyToClipboard({
+                    text: pullRequest.url,
+                  }).then((ok) => {
+                    if (ok) toast.success("Copied PR link");
+                  });
+                },
+              },
+            ]
+          : []),
+        ...(canDetach
+          ? [
+              { kind: "separator" as const },
+              {
+                label: "Detach",
+                icon: "X" as const,
+                tone: "destructive" as const,
+                disabled: busy,
+                onSelect: onDetach,
+              },
+            ]
+          : []),
+      ]}
       meta={[
         thread.presetName,
         `added ${formatRelativeTime(thread.attachedAt)}`,

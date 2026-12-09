@@ -198,7 +198,9 @@ describe("SM-003/004/005 ProjectCanvasPage state machines", () => {
       ).toBe(true);
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "Menu for Overview" }));
+    const menuTrigger = screen.getByRole("button", { name: "Menu for Overview" });
+    fireEvent.pointerDown(menuTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(menuTrigger);
     fireEvent.click(screen.getByRole("menuitem", { name: "Sources" }));
 
     await waitFor(() => expect(boardCalls).toBe(1));

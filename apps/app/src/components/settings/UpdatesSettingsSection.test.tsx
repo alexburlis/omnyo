@@ -33,6 +33,10 @@ import {
 } from "@/components/provider-cli/provider-cli-install-store";
 import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
+import {
+  installNativeShellForTest,
+  removeNativeShellForTest,
+} from "@/test/native-shell-test-utils";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { useDesktopUpdateInfo } from "@/hooks/useDesktopUpdateInfo";
@@ -58,6 +62,9 @@ vi.mock("@/lib/sdk", async () => {
   return {
     sdk: {
       system: {
+        mobileUpdateLogin: vi.fn(),
+        startMobileUpdateLogin: vi.fn(),
+        confirmMobileUpdateLogin: vi.fn(),
         acknowledgeAppUpdate: vi.fn(),
         appUpdate: vi.fn(),
         applyAppUpdate: vi.fn(),
@@ -1572,6 +1579,95 @@ describe("UpdatesSettingsSection", () => {
     ).toBeDefined();
   });
 
+  it("opens the same server's sign-in page from an existing paired phone and accepts the phone code in the owner browser", async () => {
+    const shell = installNativeShellForTest();
+    const code = "FACED0123456";
+    const path = "/settings/updates?phoneSignIn=1";
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin).mockResolvedValue({
+        signedIn: false,
+      });
+      vi.mocked(sdk.system.startMobileUpdateLogin).mockResolvedValue({ code });
+      mockAppUpdate();
+      renderSection();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Sign in to server updates",
+        }),
+      );
+      expect(await screen.findByText(code)).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Open sign-in" }));
+      expect(shell.messages()).toContainEqual({
+        type: "open-external",
+        url: new URL(path, window.location.origin).href,
+      });
+    } finally {
+      cleanup();
+      removeNativeShellForTest();
+    }
+
+    vi.mocked(sdk.system.confirmMobileUpdateLogin).mockResolvedValue({
+      ok: true,
+    });
+    renderWithProviders(<UpdatesSettingsSection />, {
+      router: { initialEntries: [path] },
+      tooltip: true,
+    });
+    fireEvent.change(
+      await screen.findByLabelText(
+        "Enter the sign-in code shown in your Omnyo app.",
+      ),
+      { target: { value: code.toLowerCase() } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign in this phone" }));
+    expect(
+      await screen.findByRole("link", { name: "Return to Omnyo" }),
+    ).toHaveProperty("href", "omnyo://settings/updates");
+    expect(sdk.system.confirmMobileUpdateLogin).toHaveBeenCalledWith({ code });
+  });
+
+  it("forces a draining update from a signed-in iOS shell without opening a browser or starting a chat", async () => {
+    const shell = installNativeShellForTest();
+
+    try {
+      vi.mocked(sdk.system.mobileUpdateLogin).mockResolvedValue({
+        signedIn: true,
+      });
+
+      const status = makePrivateUpdateStatus({
+        activity: waitingForThreads,
+        installsWhenIdle: true,
+        newTurnsPausedForUpdate: true,
+        runningThreadCount: 3,
+      });
+
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(status);
+      vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(status);
+      renderSection();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /Pause chats, update Server now/,
+        }),
+      );
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Force update",
+        }),
+      );
+      await waitFor(() =>
+        expect(sdk.system.applyAppUpdate).toHaveBeenCalledExactlyOnceWith({
+          confirmInterruptingThreads: true,
+        }),
+      );
+      expect(
+        shell.messages().some((message) => message.type === "open-external"),
+      ).toBe(false);
+    } finally {
+      removeNativeShellForTest();
+    }
+  });
+
   it("updates a waiting private update now, resuming chats, or cancels it", async () => {
     const waiting = makePrivateUpdateStatus({
       activity: waitingForThreads,
@@ -1829,6 +1925,47 @@ describe("UpdatesSettingsSection", () => {
     ).toBeDefined();
     expect(screen.queryByText("Restarting")).toBeNull();
   });
+
+  it.each(["idle", "preparing", "draining"] as const)(
+    "lets the owner recover a blocked private update while chats are paused (%s)",
+    async (phase) => {
+      const status = makePrivateUpdateStatus({
+        available: null,
+        activity:
+          phase === "idle"
+            ? { phase }
+            : phase === "draining"
+              ? waitingForThreads
+              : {
+                  phase,
+                  code: null,
+                  output: [],
+                  step: "Waiting for worker",
+                  targetVersion: waitingForThreads.targetVersion,
+                  startedAt: waitingForThreads.startedAt,
+                },
+        blocked: {
+          code: "app_update_recovery_required",
+          reason: "update-unreadable",
+          message: "Worker admission remains held.",
+        },
+        newTurnsPausedForUpdate: true,
+      });
+
+      vi.mocked(sdk.system.appUpdate).mockResolvedValue(status);
+      vi.mocked(sdk.system.cancelAppUpdate).mockResolvedValue(
+        makePrivateUpdateStatus(),
+      );
+      renderSection();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Cancel the update/ }),
+      );
+      await waitFor(() =>
+        expect(sdk.system.cancelAppUpdate).toHaveBeenCalledOnce(),
+      );
+      expect(sdk.system.applyAppUpdate).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows uncertain handoff recovery details instead of ongoing worker progress", async () => {
     mockAppUpdate({

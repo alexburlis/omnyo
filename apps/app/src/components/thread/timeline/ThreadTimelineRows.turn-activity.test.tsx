@@ -211,25 +211,41 @@ describe("one quiet activity line per turn", () => {
     expect(screen.getByText(/echo live/u)).toBeTruthy();
   });
 
-  it("shows warning and failure notes on the line as plain text", () => {
+  it("marks a finished turn whose step failed as recovered, in amber", () => {
     renderRows([
       finishedTurn({}, { ...ACTIVITY, warnings: 1, failures: 2 }),
       answer(2_000),
     ]);
 
     const warning = screen.getByText("1 warning");
-    const failure = screen.getByText("2 failed");
+    const failure = screen.getByText(/2 steps failed along the way/u);
 
     expect(foldLine().contains(warning)).toBe(true);
     expect(warning.className).toContain("text-subtle-foreground");
     expect(warning.className).not.toMatch(/(?:^| )(?:border|bg-)/u);
-    expect(failure.className).toContain("text-subtle-foreground");
+    expect(failure.className).toContain("text-warning-text");
+    expect(
+      document
+        .querySelector("[data-turn-outcome]")
+        ?.getAttribute("data-turn-outcome"),
+    ).toBe("recovered");
+  });
+
+  it("names a turn that ended with an error in red", () => {
+    renderRows([finishedTurn({ status: "error" }), answer(2_000)]);
+
+    const note = screen.getByText(/ended with an error/u);
+
+    expect(foldLine().textContent).toContain("Worked for 21m");
+    expect(note.className).toContain("text-destructive-text");
   });
 
   it("does not dim the notes with the past-row treatment", () => {
     renderRows([finishedTurn({}, { ...ACTIVITY, failures: 1 }), answer(2_000)]);
 
-    expect(screen.getByText("1 failed").closest(".opacity-40")).toBeNull();
+    expect(
+      screen.getByText(/1 step failed along the way/u).closest(".opacity-40"),
+    ).toBeNull();
   });
 
   it("folds a thread-level warning before the turn into that turn's line", async () => {
@@ -273,7 +289,7 @@ describe("one quiet activity line per turn", () => {
     expect(screen.getByText("1 warning")).toBeTruthy();
   });
 
-  it("keeps a warning from an earlier segment on that segment, not the next turn", () => {
+  it("keeps a warning from an earlier segment with that turn, not the next one", () => {
     renderRows([
       finishedTurn(
         {
@@ -310,13 +326,11 @@ describe("one quiet activity line per turn", () => {
       }),
     ]);
 
-    const [firstSegment, secondSegment, nextTurn] = screen.getAllByRole(
-      "button",
-      { name: /^Worked/u },
-    );
+    const [segments, nextTurn] = screen.getAllByRole("button", {
+      name: /^Worked/u,
+    });
 
-    expect(firstSegment?.textContent).toContain("1 warning");
-    expect(secondSegment?.textContent).not.toContain("1 warning");
+    expect(segments?.textContent).toContain("1 warning");
     expect(nextTurn?.textContent).not.toContain("1 warning");
   });
 
@@ -660,5 +674,158 @@ describe("the turn receipt swap", () => {
 
     expect(container.querySelector("[data-timeline-row-exiting]")).toBeNull();
     expect(container.querySelector("[data-turn-receipt-landing]")).toBeNull();
+  });
+});
+
+function wakeup(
+  id: string,
+  startedAt: number,
+  durationMs: number,
+  activity: typeof ACTIVITY = ACTIVITY,
+  status: "completed" | "error" = "completed",
+): TimelineRow {
+  return finishedTurn(
+    {
+      id,
+      turnId: `turn-${id}`,
+      seq: startedAt,
+      createdAt: startedAt,
+      startedAt,
+      sourceSeqStart: startedAt,
+      sourceSeqEnd: startedAt + 5,
+      durationMs,
+      status,
+    },
+    activity,
+  );
+}
+
+function note(id: string, seq: number, turnId: string, text: string) {
+  return conversationRow({
+    id,
+    seq,
+    role: "assistant",
+    text,
+    createdAt: seq,
+    startedAt: seq,
+    turnId,
+  });
+}
+
+describe("one line for turns the agent ran on its own", () => {
+  it("folds wakeups and their short notes into one line, keeping the answer", () => {
+    renderRows([
+      userPrompt("ask", 10, "turn-a"),
+      wakeup("a", 100, 5_000),
+      note("note-a", 110, "turn-a", "Timer set; waiting for the build."),
+      wakeup("b", 200, 26_000),
+      wakeup("c", 300, 4_320_000, { ...ACTIVITY, failures: 1 }),
+      note(
+        "note-c",
+        310,
+        "turn-c",
+        "Build failed; retrying with a longer limit.",
+      ),
+      wakeup("d", 400, 8_000),
+      conversationRow({
+        id: "final",
+        seq: 410,
+        role: "assistant",
+        text: "SHORT FINAL",
+        createdAt: 410,
+        startedAt: 410,
+        turnId: "turn-d",
+      }),
+    ]);
+
+    const lines = screen.getAllByRole("button", { name: /^Worked/u });
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.textContent).toContain("Worked for 1h 12m");
+    expect(lines[0]?.textContent).toContain("1 step failed along the way");
+    expect(screen.queryByText("Timer set; waiting for the build.")).toBeNull();
+    expect(screen.getByText("SHORT FINAL")).toBeTruthy();
+  });
+
+  it("opens to the notable turns and reveals quick ones on request", async () => {
+    renderRows([
+      wakeup("a", 100, 5_000),
+      note("note-a", 110, "turn-a", "Timer set; waiting for the build."),
+      wakeup("b", 300, 4_320_000, { ...ACTIVITY, failures: 1 }),
+      note("note-b", 310, "turn-b", "Build failed; retrying."),
+      wakeup("c", 400, 8_000),
+      answer(2_000),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Worked/u }));
+
+    await screen.findByText("Build failed; retrying.");
+    expect(screen.queryByText("Timer set; waiting for the build.")).toBeNull();
+
+    const reveal = screen.getByRole("button", { name: "Show 2 quick steps" });
+    expect(reveal.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(reveal);
+
+    expect(screen.getByText("Timer set; waiting for the build.")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Hide quick steps" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+
+  it("shows every turn at once when all of them were quick", async () => {
+    renderRows([
+      wakeup("a", 100, 5_000),
+      note("note-a", 110, "turn-a", "Checked the queue."),
+      wakeup("b", 200, 6_000),
+      answer(2_000),
+    ]);
+
+    const line = screen.getByRole("button", { name: /^Worked/u });
+    expect(line.textContent).toContain("Worked for 11s");
+
+    fireEvent.click(line);
+
+    await screen.findByText("Checked the queue.");
+    expect(screen.queryByRole("button", { name: /quick step/u })).toBeNull();
+  });
+
+  it("ends a group at a substantive answer", () => {
+    renderRows([
+      wakeup("a", 100, 5_000),
+      note(
+        "long-a",
+        110,
+        "turn-a",
+        "The release failed because the config query timed out.\n\nI raised the limit.",
+      ),
+      wakeup("b", 200, 6_000),
+    ]);
+
+    expect(screen.getAllByRole("button", { name: /^Worked/u })).toHaveLength(2);
+  });
+
+  it("ends a group at the user's next message", () => {
+    renderRows([
+      wakeup("a", 100, 5_000),
+      userPrompt("next", 150, "turn-b"),
+      wakeup("b", 200, 6_000),
+    ]);
+
+    expect(screen.getAllByRole("button", { name: /^Worked/u })).toHaveLength(2);
+  });
+
+  it("calls the group failed when its last turn ended with an error", () => {
+    renderRows([
+      wakeup("a", 100, 5_000),
+      wakeup("b", 200, 6_000, ACTIVITY, "error"),
+    ]);
+
+    const line = screen.getByRole("button", { name: /^Worked/u });
+
+    expect(line.textContent).toContain("ended with an error");
+    expect(line.textContent).not.toContain("along the way");
   });
 });

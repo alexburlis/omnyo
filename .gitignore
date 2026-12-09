@@ -35,6 +35,7 @@ out
 # and only produce merge conflicts.
 /packages/templates/src/generated/
 /packages/plugin-sdk/bundled-types/
+/packages/omnyo-app/bundled-types/
 /packages/plugin-sdk/private-artifact/
 /packages/plugin-sdk/.private-pack-*/
 /packages/plugin-build/src/generated/

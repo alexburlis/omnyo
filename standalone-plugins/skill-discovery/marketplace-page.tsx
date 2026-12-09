@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { UrlLink, useRpc, useSdk } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_useAppNavigate,
+  UrlLink,
+  useRpc,
+  useSdk,
+} from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import type { z } from "zod";
 import {
   filterMarketplace,
@@ -27,54 +35,110 @@ function Item({
   plugin: MarketplacePluginState | undefined;
   review(slug: string, digest: string): void;
 }) {
+  const navigate = experimental_useAppNavigate();
   const configure = item.kind === "connector" && plugin?.enabled && plugin.hasSettings;
+  const detailUrl = `${marketplaceOrigin}${item.detailPath}`;
+
+  const menuItems: ResourceOverflowMenuItem[] = [
+    ...(item.kind === "skill" && !item.setupUrl
+      ? [
+          {
+            label: reviewedId ? "Review package" : "Review Markdown",
+            icon: "FileText" as const,
+            onSelect: () => review(item.slug, item.sha256),
+          },
+        ]
+      : item.kind === "workflow"
+        ? [
+            {
+              label: item.stateMachineTemplate ? "Configure workflow" : "Review workflow",
+              icon: "Workflow" as const,
+              onSelect: () => navigate.experimental_navigateToPath?.(workflowImportPath(item)),
+            },
+          ]
+        : configure
+          ? [
+              {
+                label: "Configure",
+                icon: "Settings" as const,
+                onSelect: () =>
+                  navigate.experimental_navigateToPath?.(`/settings/plugins/${item.pluginId}`),
+              },
+            ]
+          : []),
+    {
+      label: "Copy link",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: detailUrl }),
+    },
+    ...(item.kind === "skill" && item.setupUrl
+      ? [
+          {
+            label: "Copy setup URL",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: item.setupUrl ?? "" }),
+          },
+        ]
+      : []),
+    {
+      label: "Copy title",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: item.title }),
+    },
+  ];
 
   return (
-    <article className="sd-marketplace-card">
-      <p className="sd-marketplace-meta">
-        {item.kind === "skill" ? "Skill" : item.kind === "workflow" ? "Workflow" : "Connector"} ·{" "}
-        {item.category}
-      </p>
-      <h2>
-        <UrlLink href={`${marketplaceOrigin}${item.detailPath}`}>{item.title}</UrlLink>
-      </h2>
-      {item.summary && <p>{item.summary}</p>}
-      <p className="sd-marketplace-meta">{item.publisher}</p>
-      {item.kind !== "skill" && <p>{item.requirements}</p>}
-      {item.kind === "connector" && (
+    <ResourceContextMenu
+      label={item.title}
+      items={menuItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+    >
+      <article className="sd-marketplace-card">
         <p className="sd-marketplace-meta">
-          {item.availability}
-          {plugin ? ` · ${plugin.enabled ? "Installed" : "Disabled"}` : ""}
+          {item.kind === "skill" ? "Skill" : item.kind === "workflow" ? "Workflow" : "Connector"} ·{" "}
+          {item.category}
         </p>
-      )}
-      <div className="sd-marketplace-actions">
-        {item.kind === "skill" && item.setupUrl ? (
-          <UrlLink className="sd-button sd-primary" href={item.setupUrl}>
-            Setup instructions
-          </UrlLink>
-        ) : item.kind === "skill" ? (
-          <button
-            className="sd-button sd-primary"
-            type="button"
-            onClick={() => review(item.slug, item.sha256)}
-          >
-            {reviewedId ? "Review package" : "Review Markdown"}
-          </button>
-        ) : item.kind === "workflow" ? (
-          <UrlLink className="sd-button sd-primary" href={workflowImportPath(item)}>
-            {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}
-          </UrlLink>
-        ) : configure ? (
-          <UrlLink className="sd-button sd-primary" href={`/settings/plugins/${item.pluginId}`}>
-            Configure
-          </UrlLink>
-        ) : (
-          <UrlLink className="sd-button" href={`${marketplaceOrigin}${item.detailPath}`}>
-            View connector
-          </UrlLink>
+        <h2>
+          <UrlLink href={detailUrl}>{item.title}</UrlLink>
+        </h2>
+        {item.summary && <p>{item.summary}</p>}
+        <p className="sd-marketplace-meta">{item.publisher}</p>
+        {item.kind !== "skill" && <p>{item.requirements}</p>}
+        {item.kind === "connector" && (
+          <p className="sd-marketplace-meta">
+            {item.availability}
+            {plugin ? ` · ${plugin.enabled ? "Installed" : "Disabled"}` : ""}
+          </p>
         )}
-      </div>
-    </article>
+        <div className="sd-marketplace-actions">
+          {item.kind === "skill" && item.setupUrl ? (
+            <UrlLink className="sd-button sd-primary" href={item.setupUrl}>
+              Setup instructions
+            </UrlLink>
+          ) : item.kind === "skill" ? (
+            <button
+              className="sd-button sd-primary"
+              type="button"
+              onClick={() => review(item.slug, item.sha256)}
+            >
+              {reviewedId ? "Review package" : "Review Markdown"}
+            </button>
+          ) : item.kind === "workflow" ? (
+            <UrlLink className="sd-button sd-primary" href={workflowImportPath(item)}>
+              {item.stateMachineTemplate ? "Configure workflow" : "Review workflow"}
+            </UrlLink>
+          ) : configure ? (
+            <UrlLink className="sd-button sd-primary" href={`/settings/plugins/${item.pluginId}`}>
+              Configure
+            </UrlLink>
+          ) : (
+            <UrlLink className="sd-button" href={detailUrl}>
+              View connector
+            </UrlLink>
+          )}
+        </div>
+      </article>
+    </ResourceContextMenu>
   );
 }
 

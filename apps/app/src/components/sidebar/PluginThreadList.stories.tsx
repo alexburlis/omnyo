@@ -2,7 +2,11 @@ import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider
 import { useEffect, useState } from "react";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { PERSONAL_PROJECT_ID, projectThreadWork } from "@omnyo/domain";
+import {
+  defaultUiPreferences,
+  PERSONAL_PROJECT_ID,
+  projectThreadWork,
+} from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { Button } from "@omnyo/shared-ui/button";
@@ -11,8 +15,10 @@ import { SidebarContent, SidebarProvider } from "@/components/ui/sidebar";
 import {
   hostsQueryKey,
   sidebarNavigationQueryKey,
+  uiPreferencesQueryKey,
 } from "@/hooks/queries/query-keys";
 import { collectPluginAppRegistrations } from "@/lib/plugin-app-definition";
+import { markPluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import {
   removePluginSlotRegistrations,
   setPluginSlotRegistrations,
@@ -33,12 +39,14 @@ import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
 installTestPluginRuntime();
 
 const threadListApp = await loadPluginAppDefinition(
-  import.meta.glob<unknown>("../../../../../plugins/thread-list/app.tsx"),
+  import.meta.glob<unknown>(
+    "../../../../../standalone-plugins/chat-topics/app.tsx",
+  ),
 );
 
 export default { title: "sidebar/Thread list" };
 
-const THREAD_LIST_PLUGIN_ID = "thread-list";
+const THREAD_LIST_PLUGIN_ID = "chat-topics";
 
 const INBOX = { id: "sec_inbox", name: "Inbox", createdAt: 1, updatedAt: 1 };
 
@@ -160,6 +168,14 @@ function createThreadListQueryClient(
   });
 
   queryClient.setQueryData(hostsQueryKey(), []);
+  queryClient.setQueryData(uiPreferencesQueryKey(), {
+    preferences: Object.fromEntries(
+      Object.entries(defaultUiPreferences).map(([key, value]) => [
+        key,
+        { revision: 0, value },
+      ]),
+    ),
+  });
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     sidebarNavigation(threads),
@@ -168,10 +184,9 @@ function createThreadListQueryClient(
   return queryClient;
 }
 
-function useThreadListPreferenceRpc(initial: Record<string, unknown>) {
+function useThreadListPreferenceRpc(_initial: Record<string, unknown>) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    const preferences = { ...initial };
     const prefix = `/api/v1/plugins/${THREAD_LIST_PLUGIN_ID}/rpc/`;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
@@ -189,18 +204,24 @@ function useThreadListPreferenceRpc(initial: Record<string, unknown>) {
           headers: { "content-type": "application/json" },
         });
 
-      if (method === "listPreferences") return reply({ preferences });
+      if (method === "tags.list") return reply({ tags: [] });
 
-      if (method === "setPreference" && typeof init?.body === "string") {
-        const { key, value } = JSON.parse(init.body) as {
-          key: string;
-          value: unknown;
-        };
-
-        preferences[key] = value;
-
-        return reply({ key, value });
+      if (method === "inbox.preferences.get") {
+        return reply({ sections: null, statusOrder: null });
       }
+
+      if (method === "inbox.sections.set" && typeof init?.body === "string") {
+        return reply({ sections: JSON.parse(init.body) });
+      }
+
+      if (
+        method === "inbox.statusOrder.set" &&
+        typeof init?.body === "string"
+      ) {
+        return reply(JSON.parse(init.body));
+      }
+
+      if (method === "diagnostics.record") return reply({ stored: true });
 
       return originalFetch(input, init);
     };
@@ -210,13 +231,14 @@ function useThreadListPreferenceRpc(initial: Record<string, unknown>) {
     return () => {
       globalThis.fetch = originalFetch;
     };
-  }, [initial]);
+  }, []);
 
   return ready;
 }
 
 function useThreadListPlugin() {
   useEffect(() => {
+    markPluginFrontendsSettled();
     setPluginSlotRegistrations(
       THREAD_LIST_PLUGIN_ID,
       makePluginRegistrationSet({

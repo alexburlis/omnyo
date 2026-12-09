@@ -4,10 +4,15 @@ import {
   useRpc,
   useRealtime,
   useRealtimeConnectionState,
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_Diff as Diff,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
 import type { rpcContract } from "./contract";
 import type { Repo } from "./git";
 import type { CleanupItem } from "./cleanup-plan";
@@ -747,7 +752,7 @@ export function WorktreesSection({
     entry: Entry,
     target: string,
     mode: "working" | "branch",
-    trigger: HTMLButtonElement,
+    trigger: HTMLButtonElement | null,
   ) {
     if (!entry.repo?.base) return;
     const { base, baseRef, branches } = entry.repo;
@@ -763,6 +768,70 @@ export function WorktreesSection({
           ? `refs/heads/${base}`
           : `refs/remotes/${base}`),
     });
+  }
+
+  async function prepareFolderRemoval(
+    entry: Entry,
+    treePath: string,
+    trigger: HTMLButtonElement | null,
+  ) {
+    if (mutationPending.current) return;
+    mutationPending.current = true;
+    actionTrigger.current = trigger;
+    setCleanupReview(null);
+    setBulkError(null);
+    setPreparing(true);
+
+    try {
+      const result = await rpc.call("prepare", {
+        projectId: entry.projectId,
+        repo: entry.path,
+        path: treePath,
+      });
+
+      setConfirmation({
+        ...result,
+        kind: "folder",
+        repo: entry.path,
+      });
+    } catch (error) {
+      report(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      mutationPending.current = false;
+      setPreparing(false);
+    }
+  }
+
+  async function prepareBranchDeletion(
+    entry: Entry,
+    branchName: string,
+    trigger: HTMLButtonElement | null,
+  ) {
+    if (mutationPending.current) return;
+    mutationPending.current = true;
+    actionTrigger.current = trigger;
+    setCleanupReview(null);
+    setBulkError(null);
+    setPreparing(true);
+
+    try {
+      const result = await rpc.call("prepareBranch", {
+        projectId: entry.projectId,
+        repo: entry.path,
+        branch: branchName,
+      });
+
+      setConfirmation({
+        ...result,
+        kind: "branch",
+        repo: entry.path,
+      });
+    } catch (error) {
+      report(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      mutationPending.current = false;
+      setPreparing(false);
+    }
   }
 
   function closeInspector() {
@@ -1504,162 +1573,195 @@ export function WorktreesSection({
                           </span>
                         </div>
                       )}
-                      {trees.map((w) => (
-                        <div
-                          key={w.path}
-                          className={`wt-row ${selection?.target === w.path ? "wt-selected" : ""}`}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`Select worktree ${w.path}`}
-                            disabled={
-                              busy ||
-                              mutationBusy ||
-                              w.path === entry.path ||
-                              w.missing ||
-                              w.bare ||
-                              w.locked ||
-                              Boolean(w.error)
-                            }
-                            checked={selectedWorktrees.has(
-                              JSON.stringify([
-                                entry.projectId,
-                                entry.path,
-                                w.path,
-                              ]),
-                            )}
-                            onChange={(event) => {
-                              const key = JSON.stringify([
-                                entry.projectId,
-                                entry.path,
-                                w.path,
-                              ]);
+                      {trees.map((w) => {
+                        const treeMenuItems: ResourceOverflowMenuItem[] = [
+                          {
+                            label: "Inspect changes",
+                            disabled: !repo?.base || w.missing || w.bare,
+                            onSelect: () => open(entry, w.path, "working", null),
+                          },
+                          {
+                            label: "Copy folder path",
+                            onSelect: () =>
+                              void experimental_copyToClipboard({
+                                text: w.path,
+                              }),
+                          },
+                          ...(w.branch
+                            ? [
+                                {
+                                  label: "Copy branch name",
+                                  onSelect: () =>
+                                    void experimental_copyToClipboard({
+                                      text: w.branch!,
+                                    }),
+                                },
+                              ]
+                            : []),
+                          ...(isCoordinator && w.purgeReady
+                            ? [
+                                { kind: "separator" as const },
+                                {
+                                  label: "Remove folder…",
+                                  tone: "destructive" as const,
+                                  disabled: busy || mutationBusy || preparing,
+                                  onSelect: () =>
+                                    void prepareFolderRemoval(
+                                      entry,
+                                      w.path,
+                                      null,
+                                    ),
+                                },
+                              ]
+                            : []),
+                        ];
 
-                              setSelectedWorktrees((current) => {
-                                const next = new Set(current);
-
-                                if (event.target.checked) next.add(key);
-                                else next.delete(key);
-
-                                return next;
-                              });
-                            }}
-                          />
-                          <button
-                            className="wt-open"
-                            title={`View changes in ${w.path}`}
-                            disabled={!repo?.base || w.missing || w.bare}
-                            onClick={(event) =>
-                              open(
-                                entry,
-                                w.path,
-                                "working",
-                                event.currentTarget,
+                        return (
+                          <ResourceContextMenu
+                            key={w.path}
+                            label={w.branch ?? w.path}
+                            items={treeMenuItems}
+                            shouldOpen={(event) =>
+                              !(
+                                event.target instanceof Element &&
+                                event.target.closest(
+                                  "input, textarea, select, a, .wt-purge",
+                                )
                               )
                             }
                           >
-                            <span className="wt-identity">
-                              <span
-                                className="wt-branch"
-                                title={w.branch ?? w.head}
-                              >
-                                <Icon
-                                  name="GitBranch"
-                                  className="wt-row-icon"
-                                  aria-hidden="true"
-                                />
-                                {w.branch ?? "Detached HEAD"}
-                              </span>
-                              <span
-                                className="wt-storage"
-                                title={`Allocated folder estimate; shared Git storage excluded. Measured ${new Date(w.storage.measuredAt).toLocaleString()}${w.storage.error ? `. ${w.storage.error}` : ""}`}
-                              >
-                                {folderSize(w, entry.storagePending)}
-                              </span>
-                              <span className="wt-path" title={w.path}>
-                                {shortPath(w.path)}
-                              </span>
-                            </span>
-                            <span className="wt-condition">
-                              <ComparisonBadge
-                                ahead={w.ahead}
-                                behind={w.behind}
-                              />
-                              {w.error ? (
-                                <span className="wt-badge wt-unavailable">
-                                  Unavailable
-                                </span>
-                              ) : w.dirty ? (
-                                <span className="wt-badge wt-dirty">
-                                  Uncommitted edits
-                                </span>
-                              ) : null}
-                              <span className="wt-metrics">
-                                {w.error
-                                  ? "Changed files unknown"
-                                  : `${w.dirtyFiles.length} changed ${w.dirtyFiles.length === 1 ? "file" : "files"}`}{" "}
-                                ·{" "}
-                                {commitsLabel(
-                                  w.ahead,
-                                  w.behind,
-                                  repo?.base ?? null,
-                                )}
-                              </span>
-                              <span className="wt-protection">
-                                {w.purgeReady
-                                  ? `Safe to remove folder · Commits kept in local ${w.preserveIn}`
-                                  : `Keep folder · ${w.reasons
-                                      .map((reason) =>
-                                        reason ===
-                                        "Used by Omnyo environment or project source"
-                                          ? "Used by Omnyo"
-                                          : reason,
-                                      )
-                                      .join(" · ")}`}
-                              </span>
-                            </span>
-                          </button>
-                          {isCoordinator && w.purgeReady && (
-                            <button
-                              className="wt-purge"
-                              disabled={busy || mutationBusy || preparing}
-                              onClick={async (event) => {
-                                if (mutationPending.current) return;
-                                mutationPending.current = true;
-                                actionTrigger.current = event.currentTarget;
-                                setCleanupReview(null);
-                                setBulkError(null);
-                                setPreparing(true);
-
-                                try {
-                                  const result = await rpc.call("prepare", {
-                                    projectId: entry.projectId,
-                                    repo: entry.path,
-                                    path: w.path,
-                                  });
-
-                                  setConfirmation({
-                                    ...result,
-                                    kind: "folder",
-                                    repo: entry.path,
-                                  });
-                                } catch (error) {
-                                  report(
-                                    error instanceof Error
-                                      ? error
-                                      : new Error(String(error)),
-                                  );
-                                } finally {
-                                  mutationPending.current = false;
-                                  setPreparing(false);
-                                }
-                              }}
+                            <div
+                              className={`wt-row ${selection?.target === w.path ? "wt-selected" : ""}`}
                             >
-                              Remove folder…
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                              <input
+                                type="checkbox"
+                                aria-label={`Select worktree ${w.path}`}
+                                disabled={
+                                  busy ||
+                                  mutationBusy ||
+                                  w.path === entry.path ||
+                                  w.missing ||
+                                  w.bare ||
+                                  w.locked ||
+                                  Boolean(w.error)
+                                }
+                                checked={selectedWorktrees.has(
+                                  JSON.stringify([
+                                    entry.projectId,
+                                    entry.path,
+                                    w.path,
+                                  ]),
+                                )}
+                                onChange={(event) => {
+                                  const key = JSON.stringify([
+                                    entry.projectId,
+                                    entry.path,
+                                    w.path,
+                                  ]);
+
+                                  setSelectedWorktrees((current) => {
+                                    const next = new Set(current);
+
+                                    if (event.target.checked) next.add(key);
+                                    else next.delete(key);
+
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <button
+                                className="wt-open"
+                                title={`View changes in ${w.path}`}
+                                disabled={!repo?.base || w.missing || w.bare}
+                                onClick={(event) =>
+                                  open(
+                                    entry,
+                                    w.path,
+                                    "working",
+                                    event.currentTarget,
+                                  )
+                                }
+                              >
+                                <span className="wt-identity">
+                                  <span
+                                    className="wt-branch"
+                                    title={w.branch ?? w.head}
+                                  >
+                                    <Icon
+                                      name="GitBranch"
+                                      className="wt-row-icon"
+                                      aria-hidden="true"
+                                    />
+                                    {w.branch ?? "Detached HEAD"}
+                                  </span>
+                                  <span
+                                    className="wt-storage"
+                                    title={`Allocated folder estimate; shared Git storage excluded. Measured ${new Date(w.storage.measuredAt).toLocaleString()}${w.storage.error ? `. ${w.storage.error}` : ""}`}
+                                  >
+                                    {folderSize(w, entry.storagePending)}
+                                  </span>
+                                  <span className="wt-path" title={w.path}>
+                                    {shortPath(w.path)}
+                                  </span>
+                                </span>
+                                <span className="wt-condition">
+                                  <ComparisonBadge
+                                    ahead={w.ahead}
+                                    behind={w.behind}
+                                  />
+                                  {w.error ? (
+                                    <span className="wt-badge wt-unavailable">
+                                      Unavailable
+                                    </span>
+                                  ) : w.dirty ? (
+                                    <span className="wt-badge wt-dirty">
+                                      Uncommitted edits
+                                    </span>
+                                  ) : null}
+                                  <span className="wt-metrics">
+                                    {w.error
+                                      ? "Changed files unknown"
+                                      : `${w.dirtyFiles.length} changed ${w.dirtyFiles.length === 1 ? "file" : "files"}`}{" "}
+                                    ·{" "}
+                                    {commitsLabel(
+                                      w.ahead,
+                                      w.behind,
+                                      repo?.base ?? null,
+                                    )}
+                                  </span>
+                                  <span className="wt-protection">
+                                    {w.purgeReady
+                                      ? `Safe to remove folder · Commits kept in local ${w.preserveIn}`
+                                      : `Keep folder · ${w.reasons
+                                          .map((reason) =>
+                                            reason ===
+                                            "Used by Omnyo environment or project source"
+                                              ? "Used by Omnyo"
+                                              : reason,
+                                          )
+                                          .join(" · ")}`}
+                                  </span>
+                                </span>
+                              </button>
+                              {isCoordinator && w.purgeReady && (
+                                <button
+                                  className="wt-purge"
+                                  disabled={busy || mutationBusy || preparing}
+                                  onClick={(event) =>
+                                    void prepareFolderRemoval(
+                                      entry,
+                                      w.path,
+                                      event.currentTarget,
+                                    )
+                                  }
+                                >
+                                  Remove folder…
+                                </button>
+                              )}
+                            </div>
+                          </ResourceContextMenu>
+                        );
+                      })}
                       {branches.length > 0 && (
                         <>
                           <div className="wt-section-heading wt-loose-heading">
@@ -1668,97 +1770,125 @@ export function WorktreesSection({
                             <b>{branches.length}</b>
                             <span>Not checked out · no uncommitted files</span>
                           </div>
-                          {branches.map((b) => (
-                            <div key={b.name} className="wt-row wt-branch-row">
-                              <button
-                                className="wt-open"
-                                title={`View changes on ${b.name}`}
-                                disabled={!repo?.base}
-                                onClick={(event) =>
-                                  open(
-                                    entry,
-                                    b.name,
-                                    "branch",
-                                    event.currentTarget,
+                          {branches.map((b) => {
+                            const branchMenuItems: ResourceOverflowMenuItem[] =
+                              [
+                                {
+                                  label: "Inspect changes",
+                                  disabled: !repo?.base,
+                                  onSelect: () =>
+                                    open(entry, b.name, "branch", null),
+                                },
+                                {
+                                  label: "Copy branch name",
+                                  onSelect: () =>
+                                    void experimental_copyToClipboard({
+                                      text: b.name,
+                                    }),
+                                },
+                                ...(isCoordinator && b.deleteReady
+                                  ? [
+                                      { kind: "separator" as const },
+                                      {
+                                        label: "Delete branch…",
+                                        tone: "destructive" as const,
+                                        disabled:
+                                          busy || mutationBusy || preparing,
+                                        onSelect: () =>
+                                          void prepareBranchDeletion(
+                                            entry,
+                                            b.name,
+                                            null,
+                                          ),
+                                      },
+                                    ]
+                                  : []),
+                              ];
+
+                            return (
+                              <ResourceContextMenu
+                                key={b.name}
+                                label={b.name}
+                                items={branchMenuItems}
+                                shouldOpen={(event) =>
+                                  !(
+                                    event.target instanceof Element &&
+                                    event.target.closest(
+                                      "input, textarea, select, a, .wt-purge",
+                                    )
                                   )
                                 }
                               >
-                                <span className="wt-identity">
-                                  <span className="wt-branch" title={b.name}>
-                                    <Icon
-                                      name="GitBranch"
-                                      className="wt-row-icon"
-                                      aria-hidden="true"
-                                    />
-                                    {b.name}
-                                  </span>
-                                  <span className="wt-storage">
-                                    No folder · shared Git storage
-                                  </span>
-                                </span>
-                                <span className="wt-condition">
-                                  <ComparisonBadge
-                                    ahead={b.ahead}
-                                    behind={b.behind}
-                                  />
-                                  <span className="wt-metrics">
-                                    {commitsLabel(
-                                      b.ahead,
-                                      b.behind,
-                                      repo?.base ?? null,
-                                    )}
-                                  </span>
-                                  <span className="wt-protection">
-                                    {b.deleteReady
-                                      ? `Safe to delete branch · Commits kept in local ${b.deleteBase}`
-                                      : `Keep branch · ${b.reasons.join(" · ")}`}
-                                  </span>
-                                </span>
-                              </button>
-                              {isCoordinator && b.deleteReady && (
-                                <button
-                                  className="wt-purge"
-                                  disabled={busy || mutationBusy || preparing}
-                                  onClick={async (event) => {
-                                    if (mutationPending.current) return;
-                                    mutationPending.current = true;
-                                    actionTrigger.current = event.currentTarget;
-                                    setCleanupReview(null);
-                                    setBulkError(null);
-                                    setPreparing(true);
-
-                                    try {
-                                      const result = await rpc.call(
-                                        "prepareBranch",
-                                        {
-                                          projectId: entry.projectId,
-                                          repo: entry.path,
-                                          branch: b.name,
-                                        },
-                                      );
-
-                                      setConfirmation({
-                                        ...result,
-                                        kind: "branch",
-                                        repo: entry.path,
-                                      });
-                                    } catch (error) {
-                                      report(
-                                        error instanceof Error
-                                          ? error
-                                          : new Error(String(error)),
-                                      );
-                                    } finally {
-                                      mutationPending.current = false;
-                                      setPreparing(false);
+                                <div className="wt-row wt-branch-row">
+                                  <button
+                                    className="wt-open"
+                                    title={`View changes on ${b.name}`}
+                                    disabled={!repo?.base}
+                                    onClick={(event) =>
+                                      open(
+                                        entry,
+                                        b.name,
+                                        "branch",
+                                        event.currentTarget,
+                                      )
                                     }
-                                  }}
-                                >
-                                  Delete branch…
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                                  >
+                                    <span className="wt-identity">
+                                      <span
+                                        className="wt-branch"
+                                        title={b.name}
+                                      >
+                                        <Icon
+                                          name="GitBranch"
+                                          className="wt-row-icon"
+                                          aria-hidden="true"
+                                        />
+                                        {b.name}
+                                      </span>
+                                      <span className="wt-storage">
+                                        No folder · shared Git storage
+                                      </span>
+                                    </span>
+                                    <span className="wt-condition">
+                                      <ComparisonBadge
+                                        ahead={b.ahead}
+                                        behind={b.behind}
+                                      />
+                                      <span className="wt-metrics">
+                                        {commitsLabel(
+                                          b.ahead,
+                                          b.behind,
+                                          repo?.base ?? null,
+                                        )}
+                                      </span>
+                                      <span className="wt-protection">
+                                        {b.deleteReady
+                                          ? `Safe to delete branch · Commits kept in local ${b.deleteBase}`
+                                          : `Keep branch · ${b.reasons.join(" · ")}`}
+                                      </span>
+                                    </span>
+                                  </button>
+                                  {isCoordinator && b.deleteReady && (
+                                    <button
+                                      className="wt-purge"
+                                      disabled={
+                                        busy || mutationBusy || preparing
+                                      }
+                                      onClick={(event) =>
+                                        void prepareBranchDeletion(
+                                          entry,
+                                          b.name,
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      Delete branch…
+                                    </button>
+                                  )}
+                                </div>
+                              </ResourceContextMenu>
+                            );
+                          })}
                         </>
                       )}
                     </article>

@@ -26,7 +26,7 @@ export function summarizeUsage(
     const thread = threads.get(process.threadId) ?? {
       threadId: process.threadId,
       tasks: [],
-      cpuPercent: 0,
+      cpuPercent: null,
       memoryBytes: 0,
     };
 
@@ -37,8 +37,8 @@ export function summarizeUsage(
       memoryBytes: process.memoryBytes,
     });
     thread.memoryBytes += process.memoryBytes;
-    thread.cpuPercent =
-      thread.cpuPercent === null || cpuPercent === null ? null : thread.cpuPercent + cpuPercent;
+
+    if (cpuPercent !== null) thread.cpuPercent = (thread.cpuPercent ?? 0) + cpuPercent;
     partial ||= !valid;
     threads.set(thread.threadId, thread);
   }

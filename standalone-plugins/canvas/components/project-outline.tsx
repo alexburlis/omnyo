@@ -30,7 +30,12 @@ export function ProjectContentsTree({ children }: { children: ReactNode }) {
           entry.tabIndex = entry === item ? 0 : -1;
       }}
       onKeyDown={(event) => {
-        if (!(event.target instanceof HTMLElement) || event.target.closest(".cnv-project-menu"))
+        if (
+          !(event.target instanceof HTMLElement) ||
+          event.target.closest(
+            '[role="menu"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"]',
+          )
+        )
           return;
         const item = event.target.closest<HTMLElement>('[role="treeitem"]');
 

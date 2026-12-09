@@ -1,7 +1,8 @@
 import { publicBetaCollectionPlugins } from "../../../scripts/public-beta-collection.mjs";
+import { realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { bundleTargets } from "./bundle-manifest.mjs";
 import {
@@ -18,48 +19,57 @@ const packageRoot = resolve(scriptsDir, "..");
 
 const workspaceRoot = resolve(packageRoot, "..", "..");
 
-async function main() {
-  for (const target of bundleTargets) {
-    await mkdir(dirname(target.outfile), { recursive: true });
-    const split = target.splitting ? splitOutputOptions(target.outfile) : null;
+async function buildBundleTarget(target) {
+  await mkdir(dirname(target.outfile), { recursive: true });
+  const split = target.splitting ? splitOutputOptions(target.outfile) : null;
 
-    if (split) {
-      await rm(split.chunkDir, { force: true, recursive: true });
-    }
+  if (split) {
+    await rm(split.chunkDir, { force: true, recursive: true });
+  }
 
-    await build({
-      banner: {
-        js: target.banner,
-      },
-      bundle: true,
-      conditions: ["source"],
-      entryPoints: [target.entryPoint],
-      external: [
-        ...createNativeExternalPatterns({
-          bundledPackages: target.bundledPackages,
-        }),
-        ...externalPackagePatterns(target.externalPackages ?? []),
-      ],
-      format: "esm",
-      legalComments: "none",
-      minify: true,
-      plugins: [zodLocaleStubPlugin(), ...publicBetaCollectionPlugins()],
-      ...(split ? split.esbuild : { outfile: target.outfile }),
-      platform: "node",
-      sourcemap: false,
-      target: "node22",
-    });
+  await build({
+    banner: {
+      js: target.banner,
+    },
+    bundle: true,
+    conditions: ["source"],
+    entryPoints: [target.entryPoint],
+    external: [
+      ...createNativeExternalPatterns({
+        bundledPackages: target.bundledPackages,
+      }),
+      ...externalPackagePatterns(target.externalPackages ?? []),
+    ],
+    format: "esm",
+    legalComments: "none",
+    minify: true,
+    plugins: [zodLocaleStubPlugin(), ...publicBetaCollectionPlugins()],
+    ...(split ? split.esbuild : { outfile: target.outfile }),
+    platform: "node",
+    sourcemap: false,
+    target: "node22",
+  });
 
-    if (split) {
-      await finalizeSplitOutput(target.outfile);
-    }
+  if (split) {
+    await finalizeSplitOutput(target.outfile);
+  }
 
-    if (target.executable) {
-      await chmod(target.outfile, 0o755);
-    }
+  if (target.executable) {
+    await chmod(target.outfile, 0o755);
+  }
 
-    const bundleStats = await stat(target.outfile);
-    console.log(`${target.label}: ${bundleStats.size} bytes`);
+  const bundleStats = await stat(target.outfile);
+
+  return `${target.label}: ${bundleStats.size} bytes`;
+}
+
+export async function buildHostDaemonBundles() {
+  const summaries = await Promise.all(
+    bundleTargets.map((target) => buildBundleTarget(target)),
+  );
+
+  for (const summary of summaries) {
+    console.log(summary);
   }
 
   const titleCommandPath = resolve(
@@ -71,6 +81,8 @@ async function main() {
   );
 
   const outputTitleCommandPath = resolve(packageRoot, "dist", "title");
+
+  await mkdir(dirname(outputTitleCommandPath), { recursive: true });
   await copyFile(titleCommandPath, outputTitleCommandPath);
   await chmod(outputTitleCommandPath, 0o755);
   await writeFile(
@@ -79,10 +91,17 @@ async function main() {
   );
 }
 
-void main().catch((error) => {
-  const message =
-    error instanceof Error ? (error.stack ?? error.message) : String(error);
+const invokedPath = process.argv[1];
 
-  process.stderr.write(`${message}\n`);
-  process.exitCode = 1;
-});
+if (
+  invokedPath &&
+  import.meta.url === pathToFileURL(realpathSync(invokedPath)).href
+) {
+  void buildHostDaemonBundles().catch((error) => {
+    const message =
+      error instanceof Error ? (error.stack ?? error.message) : String(error);
+
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  });
+}

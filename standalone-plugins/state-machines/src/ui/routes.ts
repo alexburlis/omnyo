@@ -25,6 +25,7 @@ export type Route =
       view: InstanceTab;
       selection: Selection;
     }
+  | { screen: "run"; machineId: string; instanceId: string; cycleKey: string }
   | { screen: "draft"; machineId: string; selection: Selection }
   | { screen: "versions"; machineId: string }
   | {
@@ -126,8 +127,17 @@ export function parseRoute(subPath: string): Route {
       return { screen: "version", machineId, versionId: sectionId, compareWith: tailId, selection };
   }
 
-  if (section === "i" && sectionId !== undefined && ID.test(sectionId) && tailId === undefined) {
-    if (tail === undefined || tail === "graph" || tail === "outline" || tail === "log")
+  if (section === "i" && sectionId !== undefined && ID.test(sectionId)) {
+    if (tail === "run" && parts.length >= 6) {
+      const cycleKey = parts.slice(5).join("/");
+
+      if (cycleKey.length > 0) return { screen: "run", machineId, instanceId: sectionId, cycleKey };
+    }
+
+    if (
+      tailId === undefined &&
+      (tail === undefined || tail === "graph" || tail === "outline" || tail === "log")
+    ) {
       return {
         screen: "instance",
         machineId,
@@ -135,6 +145,7 @@ export function parseRoute(subPath: string): Route {
         view: tail ?? "graph",
         selection,
       };
+    }
   }
 
   return { screen: "not-found", subPath };
@@ -154,6 +165,8 @@ export function formatRoute(route: Route): string {
       return `m/${route.machineId}/graph`;
     case "instance":
       return `m/${route.machineId}/i/${route.instanceId}${route.view === "graph" ? "" : `/${route.view}`}${selectionSegment(route.selection)}`;
+    case "run":
+      return `m/${route.machineId}/i/${route.instanceId}/run/${encodeURIComponent(route.cycleKey)}`;
     case "draft":
       return `m/${route.machineId}/draft${selectionSegment(route.selection)}`;
     case "versions":

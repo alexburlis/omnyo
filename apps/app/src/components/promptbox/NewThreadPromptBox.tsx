@@ -461,7 +461,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
           data-new-thread-footer=""
           className="mt-1 flex select-none items-center justify-between gap-2 px-3.5 max-md:mt-0 max-md:gap-1 max-md:px-1"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
             {project ? (
               <ProjectSelector
                 projects={project.projects}
@@ -472,7 +472,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
                 disabled={project.disabled}
                 isLoading={project.isLoading}
                 showChevronWhenDisabled={project.showChevronWhenDisabled}
-                className="shrink-0"
+                className="shrink-0 max-md:min-w-0 max-md:shrink max-md:max-w-[10rem]"
               />
             ) : null}
             <EnvironmentSlot

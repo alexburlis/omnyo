@@ -415,7 +415,7 @@ deferred boot pass after the first route paints, not on first paint and not
 only when one of its providers is in use. Everything its `app.tsx` registers —
 a settings section, nav panel, palette action, provider icon,
 pending-interaction form, or `app.composer.customize` chrome — is present from
-that boot pass on, including on the New Thread page. Keep the bundle small: it
+that boot pass on, including on the New chat page. Keep the bundle small: it
 ships to every window whether or not the provider is selected. Mobile renders
 the declarative base for every kind.
 

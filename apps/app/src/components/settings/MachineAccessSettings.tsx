@@ -186,7 +186,7 @@ export function MachineAccessSettingsContent({
           Choose how your devices reach this Omnyo server.
         </p>
       </div>
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="overflow-hidden rounded-2xl border border-border bg-card">
         <div className="px-4 py-3">
           {machineAccess.access === undefined ? (
             <div className="h-8">

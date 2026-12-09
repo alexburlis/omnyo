@@ -426,7 +426,7 @@ export function ComposerTerminalCard({
   return (
     <div
       data-composer-terminal=""
-      className="group/composer-terminal relative w-full overflow-hidden rounded-[20px] bg-(--material-raised) shadow-(--material-shadow-raised) animate-in fade-in-0 duration-(--motion-duration-base)"
+      className="group/composer-terminal relative w-full overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised) animate-in fade-in-0 duration-(--motion-duration-base)"
     >
       <div className="flex h-9 items-center gap-1.5 pr-1.5 pl-3.5 text-xs text-subtle-foreground">
         <Icon name="Terminal" className="size-3.5 shrink-0" aria-hidden />
@@ -481,7 +481,7 @@ export function ComposerTerminalCard({
         </div>
       </div>
       <div className="px-1.5 pb-1.5">
-        <div className="h-[min(42vh,360px)] overflow-hidden rounded-[14px] bg-sidebar">
+        <div className="h-[min(42vh,360px)] overflow-hidden rounded-[10px] bg-sidebar">
           {session ? (
             <LazyThreadTerminalPanel
               autoFocus

@@ -27,8 +27,15 @@ import {
   consumeNotificationCenterRequest,
   useNotificationCenterState,
 } from "@/lib/notifications/notification-store";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getThreadRoutePath } from "@/lib/route-paths";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
+import {
+  beginContinueThreadTransaction,
+  rollbackContinueThreadTransaction,
+  settleContinueThreadTransaction,
+} from "@/hooks/cache-owners/thread-continuation-cache-owner";
 import {
   usePluginSlots,
   type ExperimentalNeedsYouSourceSlot,
@@ -87,13 +94,29 @@ const SourceObserver = memo(function SourceObserver({
 });
 
 function errorDescription(error: unknown): string | undefined {
-  return error instanceof Error ? error.message : undefined;
+  if (error === undefined || error === null) return undefined;
+
+  return error instanceof Error ||
+    (typeof error === "object" && "message" in error)
+    ? formatErrorForDisplay(error)
+    : undefined;
+}
+
+function normalizeFailureCompareText(text: string): string {
+  return text
+    .trim()
+    .replace(/^failed:\s*/iu, "")
+    .replace(/\s*\[[A-Za-z0-9_.:-]{2,64}\]$/u, "")
+    .replace(/[.!…]+$/u, "")
+    .trim()
+    .toLowerCase();
 }
 
 function toInboxRow(
   entry: InboxEntry,
   navigate: ReturnType<typeof useNavigate>,
   refresh: () => void,
+  queryClient: QueryClient,
 ): NeedsYouRow {
   const primary = entry.card?.primary;
   const target = entry.card?.failure?.threadId ?? entry.reason.threadId;
@@ -122,7 +145,9 @@ function toInboxRow(
     refresh();
 
     if (moveId === null)
-      throw new Error("The inbox item changed. Refresh and try again.");
+      throw new Error(
+        "The inbox item changed. Refresh and try again [inbox_updated].",
+      );
 
     return async () => {
       await sdk.experimental_inbox.undo({ moveId });
@@ -130,11 +155,33 @@ function toInboxRow(
     };
   };
 
-  if (primary?.kind === "problem-chooser" && primary.retryAllowed) {
+  const retryTarget =
+    primary?.kind === "problem-chooser" ? primary.targetThreadId : target;
+
+  if (
+    (primary?.kind === "problem-chooser" && primary.retryAllowed) ||
+    (entry.state === "failed" &&
+      primary?.kind !== "resume" &&
+      primary?.kind !== "answer" &&
+      primary?.kind !== "reply")
+  ) {
     actions.push({
       label: "Retry",
       run: async () => {
-        await sdk.threads.retry({ threadId: primary.targetThreadId });
+        const tx = beginContinueThreadTransaction(queryClient, retryTarget);
+
+        try {
+          const response = await sdk.threads.experimental_continue({
+            threadId: retryTarget,
+            now: true,
+          });
+
+          settleContinueThreadTransaction(queryClient, tx, response.outcome);
+        } catch (error) {
+          rollbackContinueThreadTransaction(queryClient, tx);
+          throw error;
+        }
+
         refresh();
       },
     });
@@ -183,16 +230,52 @@ function toInboxRow(
     });
   }
 
+  const failure = entry.card?.failure;
+  const description = failure?.reason ?? entry.reason.text;
+  const code = failure?.errorCode ?? undefined;
+
+  const rawDetails = causes.map((cause) => cause.summary).filter(Boolean);
+
+  const descriptionKey = description
+    ? normalizeFailureCompareText(description)
+    : null;
+
+  const seenDetails = new Set<string>();
+  const details: string[] = [];
+
+  for (const detail of rawDetails) {
+    if (
+      description &&
+      /^turn finished(?:\s*[×x]\s*\d+)?[.!…]*$/iu.test(detail)
+    ) {
+      continue;
+    }
+
+    const detailKey = normalizeFailureCompareText(detail);
+
+    if (descriptionKey && detailKey === descriptionKey) {
+      continue;
+    }
+
+    if (seenDetails.has(detailKey)) {
+      continue;
+    }
+
+    seenDetails.add(detailKey);
+    details.push(detail);
+  }
+
   return {
     id: entry.threadId,
     key: `agents/${entry.threadId}/${entry.latch}`,
     space: "agents",
     kind: entry.state === "failed" ? "failed" : "waiting",
     title: entry.title,
-    description: entry.card?.failure?.reason ?? entry.reason.text,
-    details: causes.map((cause) => cause.summary).filter(Boolean),
+    description,
+    ...(code ? { code } : {}),
+    details,
     projectId: entry.projectId,
-    since: entry.card?.since ?? entry.sortAt,
+    since: Math.max(entry.card?.since ?? 0, entry.sortAt),
     open,
     dismiss: () => dismiss({ ...shown, action: "archive", stopRunning: false }),
     actions,
@@ -207,6 +290,7 @@ export function NeedsYouHost({
   enabled: boolean;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { pathname } = useLocation();
 
   const openPage = useCallback(() => {
@@ -268,13 +352,13 @@ export function NeedsYouHost({
   const allRows = useMemo(
     () => [
       ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
-        toInboxRow(entry, navigate, inbox.refresh),
+        toInboxRow(entry, navigate, inbox.refresh, queryClient),
       ),
       ...Array.from(pluginItems, ([key, items]) =>
         items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
       ).flat(),
     ],
-    [inbox.snapshot, inbox.refresh, navigate, pluginItems],
+    [inbox.snapshot, inbox.refresh, navigate, pluginItems, queryClient],
   );
 
   const rows = allRows.filter((row) => !hidden.has(row.key));

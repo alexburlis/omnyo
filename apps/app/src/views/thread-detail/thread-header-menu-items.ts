@@ -1,8 +1,19 @@
-import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
+import type {
+  ExperimentalThreadGit,
+  PluginSidebarPullRequest,
+  PluginThreadActionsInlineItem,
+} from "@omnyo/plugin-sdk";
 import type { ThreadPromptParentThreadSection } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { requestThreadOutline } from "@/components/thread/toc/thread-outline-request";
 
+export const THREAD_HEADER_CHANGES_GROUP = "00_changes";
+
 export const THREAD_HEADER_ACTIONS_GROUP = "0_header";
+
+export type ReadyThreadHeaderGit = Extract<
+  ExperimentalThreadGit,
+  { status: "ready" }
+>;
 
 export interface ThreadHeaderExecutionHost {
   name: string;
@@ -14,24 +25,124 @@ export interface ThreadHeaderLineageDestination {
   title: string;
 }
 
+function formatDiffSummaryDetail(
+  fileCount: number,
+  insertions: number,
+  deletions: number,
+): string {
+  const filesLabel = `${fileCount} ${fileCount === 1 ? "file" : "files"}`;
+  const parts: string[] = [];
+
+  if (insertions > 0) parts.push(`+${insertions.toLocaleString()}`);
+
+  if (deletions > 0) parts.push(`\u2212${deletions.toLocaleString()}`);
+
+  return parts.length > 0 ? `${filesLabel} · ${parts.join(" ")}` : filesLabel;
+}
+
+function pullRequestMenuIcon(state: PluginSidebarPullRequest["state"]) {
+  switch (state) {
+    case "draft":
+      return "GitPullRequestDraft" as const;
+    case "merged":
+      return "GitMerge" as const;
+    case "closed":
+      return "GitPullRequestClosed" as const;
+    case "open":
+    default:
+      return "GitPullRequest" as const;
+  }
+}
+
 export function buildThreadHeaderMenuItems({
   threadId,
   isCompactViewport,
   executionHost,
+  git = null,
   lineageSource,
   lineageDestinations,
   navigate,
+  requestShare,
   responsiveItems,
 }: {
   threadId: string;
   isCompactViewport: boolean;
   executionHost: ThreadHeaderExecutionHost | null;
+  git?: ReadyThreadHeaderGit | null;
   lineageSource: ThreadPromptParentThreadSection | null;
   lineageDestinations: readonly ThreadHeaderLineageDestination[];
   navigate: (href: string) => void;
+  requestShare?: () => void;
   responsiveItems: readonly PluginThreadActionsInlineItem[];
 }): PluginThreadActionsInlineItem[] {
   const items: PluginThreadActionsInlineItem[] = [];
+
+  if (isCompactViewport && git !== null) {
+    const workingCount = git.workingTree.fileCount;
+    const comparisonChanges = git.comparison?.changes ?? null;
+
+    const activeSummary =
+      workingCount > 0 ? git.workingTree : comparisonChanges;
+
+    const fileCount = activeSummary?.fileCount ?? 0;
+    const aheadCount = git.comparison?.aheadCount ?? 0;
+
+    if (fileCount > 0 || aheadCount > 0) {
+      const detail =
+        activeSummary && fileCount > 0
+          ? formatDiffSummaryDetail(
+              fileCount,
+              activeSummary.insertions,
+              activeSummary.deletions,
+            )
+          : `${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead`;
+
+      items.push({
+        key: "thread/review-changes",
+        group: THREAD_HEADER_CHANGES_GROUP,
+        action: {
+          icon: "FileDiff",
+          label: "Review changes",
+          detail,
+          run: () => {
+            git.openDiffPanel();
+          },
+        },
+      });
+    }
+
+    if (workingCount > 0 && git.commit !== null) {
+      const commitFn = git.commit;
+      items.push({
+        key: "thread/commit-changes",
+        group: THREAD_HEADER_CHANGES_GROUP,
+        action: {
+          icon: "GitCommit",
+          label: "Commit changes…",
+          detail: `${workingCount} modified`,
+          run: () => {
+            commitFn();
+          },
+        },
+      });
+    }
+
+    if (git.pullRequest !== null) {
+      const pr = git.pullRequest;
+      items.push({
+        key: "thread/open-pr",
+        group: THREAD_HEADER_CHANGES_GROUP,
+        action: {
+          icon: pullRequestMenuIcon(pr.state),
+          label: `Open PR #${pr.number}`,
+          detail: pr.state,
+          run: () => {
+            window.open(pr.url, "_blank", "noopener,noreferrer");
+          },
+        },
+      });
+    }
+  }
 
   if (isCompactViewport && executionHost !== null) {
     items.push({
@@ -60,6 +171,18 @@ export function buildThreadHeaderMenuItems({
   });
 
   if (isCompactViewport) {
+    if (requestShare !== undefined) {
+      items.push({
+        key: "thread/share",
+        group: THREAD_HEADER_ACTIONS_GROUP,
+        action: {
+          icon: "Share",
+          label: "Share chat…",
+          run: requestShare,
+        },
+      });
+    }
+
     items.push(
       ...buildLineageMenuItems(lineageSource, lineageDestinations, navigate),
     );

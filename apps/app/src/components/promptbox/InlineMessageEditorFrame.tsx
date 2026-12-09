@@ -52,7 +52,7 @@ export function InlineMessageEditorFrame({
       >
         <PromptStackCard
           ariaLabel={label}
-          className="relative z-10 -mb-5 rounded-xl rounded-b-none border-b-0 bg-surface-raised-solid pb-3 shadow-lift"
+          className="relative z-10 -mb-5 rounded-2xl rounded-b-none border-b-0 bg-surface-raised-solid pb-3 shadow-lift"
         >
           {header}
         </PromptStackCard>

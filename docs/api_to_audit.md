@@ -207,7 +207,7 @@ Predictions is the only caller. Core never publishes suggestions; its own Send
 button, the card's Send and Edit, and Tab and Escape handling are the only
 paths that act on one, and they share core's send and insert implementations.
 Stabilization requires deciding whether type-through partial acceptance,
-several simultaneous suggestions or new-thread composers are needed, and
+several simultaneous suggestions or new chat composers are needed, and
 whether the loading, failure and no-suggestion states belong to this API.
 
 ## Composer popups
@@ -1174,7 +1174,7 @@ Supporting app exports are `PluginMachineProviderInputsRegistration`,
 **What it does.** Registers the compact app control for one machine provider's
 inputs with `{ machineProviderId, component }`. The component receives
 `{ value, onChange }` and reports ready JSON or a blocked reason. It renders in
-the New Thread toolbar when a selected environment composition declares machine
+the New chat toolbar when a selected environment composition declares machine
 inputs. A control reports its
 default ready value on mount and loads richer choices only after its shared
 responsive drawer opens. The resulting value is persisted and readable by
@@ -2044,7 +2044,7 @@ unterminated line is emitted before it.
 **Kept experimental (2026-08-22).** `experimental_hostId` is persisted inside opener-tab `paramsJson` (a rename needs a read-compat shim), Windows/UNC paths were never verified, and `experimental_openFilePreview` has no consumer.
 
 **Core callers.** `usePanelFiles` owns file opening on the thread view, New
-thread screen, and plugin page: core's workspace, host, and storage opens and
+chat screen, and plugin page: core's workspace, host, and storage opens and
 this API's `openFilePreview` build the same tab requests, and one scope rule
 (workspace by environment, host files only with a thread and environment,
 storage by thread; plugin pages accept any explicit target) is checked in
@@ -2068,7 +2068,7 @@ malformed runtime targets remain inert in both the app and SDK test runtime.
 1. Verify strict target/path/location validation on POSIX, Windows drive, and
    UNC paths, including stale environment, host, and thread identities.
 2. Confirm preview identity, persistence, opener preference, one-off Open with,
-   disabled opener fallback, and explicit-host migration on Thread, New-thread,
+   disabled opener fallback, and explicit-host migration on Thread, New chat,
    Settings, and plugin-page surfaces.
 3. Audit external opening across local and remote clients, disconnected hosts,
    missing preferred apps, and targets with line but not column support.
@@ -2102,7 +2102,7 @@ Omnyo terminal panel: the host fetches the session, selects its tab (adding one
 when needed), and reveals the panel. Plugins create the session with
 `useSdk().terminals.create`, so the create scope (thread, environment, or host
 path) decides the directory. A thread surface accepts only that thread's
-terminals, the New thread screen only terminals in its current terminal scope,
+terminals, the New chat screen only terminals in its current terminal scope,
 and a plugin page any terminal, tagging the tab with the session's own scope.
 It resolves false for unknown (404) or exited terminals and surfaces without a
 terminal panel; other fetch failures reject. Closing the tab force-closes the
@@ -2115,17 +2115,17 @@ worktree.
 core's Start terminal row, the `terminal.open` shortcut, and terminal tab
 selection use the same `select` path after creating or choosing a terminal.
 `usePanelTerminals.test.tsx` runs one contract table against the thread view,
-New thread screen, and plugin page rules.
+New chat screen, and plugin page rules.
 
 **Audit before stabilizing.**
 
 1. Decide whether plugins need tabs that hide without closing the terminal
-   (#1132's `closeBehavior: "detach"`). Thread and New-thread surfaces derive
+   (#1132's `closeBehavior: "detach"`). Thread and New chat surfaces derive
    tabs from live sessions, so this needs a hidden-session notion in panel
    state rather than a flag on the call.
 2. Confirm the per-surface acceptance rules with a real consumer, including
    environment terminals opened from a thread view and host-path terminals
-   whose cwd differs from the New thread screen's target.
+   whose cwd differs from the New chat screen's target.
 3. Verify compact-viewport drawer reveal, split panes, and opening a terminal
    whose host is disconnected.
 4. Decide whether a nav panel should also declare a default terminal scope so
@@ -2379,6 +2379,37 @@ entry) and exposes the last writes as `experimental_viewState`.
    memory and 200-record storage limits fit the first consumers, and whether a plugin needs a way to clear its slots.
 3. Decide whether snapshots should follow history entries across windows that
    share a history (they do not today).
+
+## Page breadcrumbs (`experimental_usePageBreadcrumbs`)
+
+**Experimental (2026-12-07, SDK 0.6.63).** One consumer, State Machines.
+
+**What it does.** A `navPanel` component names where its page sits, such as
+project › machine › run, and Omnyo shows that path in the page header it draws
+above the panel instead of the panel title. `{ projectId }` renders the
+project's sidebar name linking to the project; `{ label, href }` links to an
+app path, as project sidebar item hrefs do; the last crumb is the page and is
+never a link. Omnyo validates the path, keeps it per pane and clears it when
+the page unmounts. Outside a page header (docked panels) the hook does nothing.
+
+**Public surface.** `ExperimentalPageBreadcrumb` and
+`experimental_usePageBreadcrumbs`. The frontend testing runtime records each
+distinct path in the `experimental_pageBreadcrumbWrites` inspection list.
+
+**Audit before stabilizing.**
+
+1. A second consumer, ideally one whose path does not start at a project.
+2. Whether Workflows' own section crumbs should move onto this hook.
+
+## Project sidebar item selection (`experimental_selected`)
+
+**Experimental (2026-12-07).** Omnyo sets `experimental_selected` on the one
+project sidebar item that stands for the open page: the item for the open
+chat, else the deepest item whose `href` the current address starts with.
+When items tie, the one the others are nested under is selected; unrelated
+items that share an address select none of them, so their parent stays
+selected. Renderers highlight the row, set `aria-current="page"` and expand
+its parents. Plugins cannot set it.
 
 ## Fixed-tab targets (`experimental_target`, `experimental_useAppPanel`, and `experimental_useFixedTabTarget`)
 
@@ -3219,7 +3250,7 @@ bundle loads in the same deferred boot pass as every other plugin's.
 
 **Kept experimental (2026-08-22).** zero consumers; items 1 (a newly required create-thread field going missing silently) and 6 (projectless switching) need a consumer to validate.
 
-**What it does.** The host-owned new-thread compose surface, the create-side
+**What it does.** The host-owned new chat compose surface, the create-side
 counterpart to `ThreadChat`. It renders Omnyo's full control set — prompt editor
 with @-mentions and expand, `+` attachments, provider/model/reasoning picker,
 voice, submit, and the row beneath with project, environment, "Branch from:",
@@ -3477,7 +3508,7 @@ raise `engines.omnyoPluginSdk` automatically.
 
 **Kept experimental (2026-08-22).** zero consumers; item 5 (merging with `threadPanelAction`) is explicitly deferred until an external plugin adopts it.
 
-**What it does.** Adds a plugin row to the root New thread screen's
+**What it does.** Adds a plugin row to the root New chat screen's
 right-panel Actions list. Activating it can open a closable panel tab whose
 component receives `{ projectId: string | null, params: JsonValue | null }`.
 It deliberately does not reuse `threadPanelAction`: that existing contract
@@ -3487,9 +3518,9 @@ never cross-render.
 
 Before stabilization, audit:
 
-1. **Surface naming.** Confirm "New thread" remains the product name and the
-   slot should stay panel-specific rather than becoming a broader root-compose
-   action surface.
+1. **Surface naming.** The product name is "New chat" (decided 2026-12-07).
+   Confirm the slot should stay panel-specific rather than becoming a broader
+   root-compose action surface.
 2. **Context breadth.** Confirm the selected `projectId` is sufficient. A
    plugin can use the composer hooks for the live draft, but the slot does not
    expose the root composer's selected host, environment, provider, or model.
@@ -3567,14 +3598,19 @@ sub-path is a project ID in the loaded catalog (Canvas uses
 `<projectId>/<kind>/<id>`). `resolveLocationProject` is the one resolver for
 all three route kinds; it returns nothing while the catalog is placeholder
 data or for IDs outside it. The scope moves only when the resolved location
-changes, so a tile click holds until another location opens. A tile click
-on a page outside home returns to the last chat with
-`SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE` in router state, and the follower
-records that location without moving the scope; Back and Forward ignore the
-marker. The rail marks the resolved project's tile with
-`aria-current="location"` and a shorter pill than the selected one while
-`aria-pressed` keeps marking the scope, and
-`PluginThreadListProps.activeProjectId` carries the same resolved project.
+changes; leaving a chat for a page with no project, such as the new-chat
+composer, lets a return to that chat move it again. A project tile opens the
+project and never clears it: the main pane shows the project's last chat,
+remembered per device under `omnyo.sidebar.projectRoutes`, or its new-chat
+composer, while Team, Work, Canvas and tool pages stay open and follow the
+project. The rail navigates with `SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE` in
+router state, and the follower records that location without moving the
+scope; Back and Forward ignore the marker. The open project's tile has a ring
+and `aria-current="page"` while the main pane shows its chats, and
+`aria-current="true"` beside a space or tool page. Agents is the
+all-projects view and returns the scope to the inbox.
+`PluginThreadListProps.activeProjectId` carries the resolved location
+project.
 In a project scope the header New chat starts in that project. The bundled
 `thread-list` plugin, which core ships as its own list, honors the prop
 through the same path: a project scope lists only that project's chats in
@@ -3610,7 +3646,7 @@ place of a whole sidebar would strand the user) plus one toast.
 2. **Fallback discoverability.** Confirm one toast plus the placeholder's
    Reload button is the right signal when the list crashes.
 3. **Region boundary.** The plugin gets the scrolling list and nothing else:
-   the New-thread button, the navigation rail, and the footer stay
+   the New chat button, the navigation rail, and the footer stay
    host-rendered, because they are shared surfaces (other plugins live in two
    of them) and a replaced list must not remove them. Confirm no real sidebar
    needs to claim more, and that passing those regions down as props — letting
@@ -4324,7 +4360,7 @@ surface's own rename editor or Omnyo's dialog.
 
 Omnyo's own actions are registrations of the same shape under the reserved
 `omnyo--core` owner (keys `omnyo--core/<id>`), grouped as Open in split, New
-thread in environment and Copy link in `1_open`; Rename, Pin/Unpin and Mark
+chat in environment and Copy link in `1_open`; Rename, Pin/Unpin and Mark
 read/unread in `2_organize`; and Shelve/Unshelve, Archive/Unarchive and Delete
 in `4_lifecycle`. Shelve
 (`omnyo--core/shelve`) reads `PluginThreadActionTarget.shelvedAt`, appears only
@@ -4390,7 +4426,7 @@ menu surface against the same registrations.
    batch those reads across registrations, and whether `useData` should move
    onto `experimental_useRpcQuery`.
 2. **Picker catalog.** The row-actions picker lists every registration,
-   including actions that rarely make sense as row buttons (Delete, New thread
+   including actions that rarely make sense as row buttons (Delete, New chat
    in environment). Decide whether a registration should opt out.
 3. **Run input.** `requestRename` is the only surface-supplied capability.
    Confirm no second one is needed before stabilizing the run signature.
@@ -4425,7 +4461,7 @@ the caller.
 open Browser tab. The component receives the owning `threadId`, active `tabId`,
 current `url`, and compact-viewport hint. Each tab mount has its own crash
 boundary. `threadId` is the tab's desktop-browser owner key: a thread id in a
-thread's side panel, an opaque panel key on the New thread screen and plugin
+thread's side panel, an opaque panel key on the New chat screen and plugin
 pages. `sdk.experimental_desktopBrowsers` scopes take the same key under the
 same misleading name.
 
@@ -4523,14 +4559,14 @@ Before stabilization, audit handoff scope routing, decide whether to include the
 **What it does.** Submits exactly as pressing Enter would, applying the same
 checks as the host's send button (it waits for uploads in progress, then
 rejects with `submittingBlockedReason`), with the draft that is on screen, preserving attachments, @-mentions, and the execution and
-environment choices visible in a new-thread composer. `sendAt` schedules the
+environment choices visible in a new chat composer. `sendAt` schedules the
 submission. `experimental_data` carries opaque JSON to every message dispatch
 hook on the initial attempt in an `experimental_submission` envelope containing
 the calling plugin's id. Core validates JSON but does not persist or interpret
 it. Hooks run before operational core waits; a plugin-authored wait persists
 its owner through the queued row's existing `waitingOn` value. Backed host-side
 by an optional `submit` on the internal
-`PluginComposerHost`, supplied by the thread, `ThreadChat` and new-thread
+`PluginComposerHost`, supplied by the thread, `ThreadChat` and new chat
 composers. Rejects
 with a user-presentable message when the composer cannot submit and restores
 the draft after request failure. Consumers: `plugins/scheduled-send` and
@@ -4559,7 +4595,7 @@ the draft after request failure. Consumers: `plugins/scheduled-send` and
    a plugin cannot address the queued row it just created (to edit or delete
    it) without listing the thread's queue. Confirm whether the queued message
    id belongs in the result.
-6. **Plugin-hosted new-thread composers.** `sendAt` reaches a hosting plugin's
+6. **Plugin-hosted new chat composers.** `sendAt` reaches a hosting plugin's
    `onSubmit` and must be forwarded. The opaque submission envelope is currently
    a core-host detail and is not part of `NewThreadRequest`, so another plugin's
    `experimental_data` can be lost in that surface. Decide whether to expose a
@@ -4574,7 +4610,7 @@ composer host turns the hint into `expectedPluginWait` on the send request,
 and `optimisticSendWait` predicts a queued message waiting on that plugin and
 reason, so the message appears at once in the queue and the chat keeps its
 resting status instead of flashing a sent row and Working until the server
-answers. In the new-thread composer the starting chat's row shows Waiting
+answers. In the new chat composer the starting chat's row shows Waiting
 instead of Starting chat, and the starting chat stays out of the Inbox's
 Running list. The hint never reaches the server; the server's delivery always
 wins, and an unheld submission is corrected to a sent message by the existing
@@ -4595,7 +4631,7 @@ dispatch-readiness handler predicts a wait.
 2. **Scheduled and held together.** The hint wins over `sendAt` in the
    prediction, matching the server, where dispatch hooks run before time
    waits. Confirm once a consumer combines them.
-3. **Plugin-hosted new-thread composers.** The hint reaches a hosting
+3. **Plugin-hosted new chat composers.** The hint reaches a hosting
    plugin's `onSubmit` as part of the submission fields; decide whether to
    strip it there with the other host-only fields.
 
@@ -4614,9 +4650,9 @@ reconciliation and off-screen composer lifetimes before treating the read
 contract as stabilized.
 
 **What it does.** Sets a composer's pickers (provider, model, reasoning level,
-service tier, permission mode, and in a new-thread composer the project and
+service tier, permission mode, and in a new chat composer the project and
 environment) through the same handlers the pickers call, so a plugin-made
-choice is indistinguishable from a hand-made one: in the new-thread composer
+choice is indistinguishable from a hand-made one: in the new chat composer
 the values become the remembered defaults and are reported as explicit in
 `executionInputSources`; in a thread composer a provider change begins the
 handoff (snapshot for exit, handoff block prepended to the draft) and a
@@ -4625,7 +4661,7 @@ are left alone. Fields the composer has no picker for are ignored, not
 rejected: a thread composer drops `projectId` and `environment`, a provider
 without service tiers drops `serviceTier`, a fork draft keeps its locked
 project, provider and environment, and a provider the composer does not list
-is ignored together with the model and reasoning level meant for it. The new-thread host switches the project
+is ignored together with the model and reasoning level meant for it. The new chat host switches the project
 first and awaits it (attachment copy, and the composer remounts plugin
 surfaces), then applies the environment and machine with the new project's
 setters, then a provider change and a catalog reload, then model, reasoning,
@@ -4634,16 +4670,16 @@ own selection once the applied values have committed and the model catalog
 for the selected provider and machine has settled (data present and not a
 placeholder, or the query errored), bounded at 15 seconds after which the
 selection as it stands is returned. Backed by an optional `setSelection` on
-the internal `PluginComposerHost`, supplied by the thread and new-thread
+the internal `PluginComposerHost`, supplied by the thread and new chat
 composers, including the plugin-embedded `experimental_NewThreadComposer`
-whose component-local selections leave the stored new-thread preferences
+whose component-local selections leave the stored new chat preferences
 untouched. The input type is `ComposerSelection`; the hook
 validates it and rejects unknown reasoning levels, tiers and permission
 modes. The testing harness records accepted calls in `composer.selections`.
 
 **Audit before stabilizing.**
 
-1. **Provenance.** A value set by a plugin in the new-thread composer is
+1. **Provenance.** A value set by a plugin in the new chat composer is
    stored and reported exactly like a hand-picked one, so a routed thread is
    indistinguishable from a chosen one in the user's preference history. A
    plugin that needs to tell them apart tags its own threads through plugin
@@ -5297,7 +5333,7 @@ subscribe to changes in their requested and fallback definitions.
 
 Per-item icon precedence changed in #4443: resolved explicit names win over
 plugin branding for mentions, message actions (including text selection), nav
-panels and fixed tabs, thread/new-thread panel launchers and their opened tabs,
+panels and fixed tabs, thread/new chat panel launchers and their opened tabs,
 and legacy sidebar-footer actions. Unknown or omitted names fall back to
 branding, then `Zap`. This changes the documented branding-first behavior of
 `threadPanelAction`, `experimental_newThreadPanelAction`, and
@@ -5536,7 +5572,7 @@ with third-party providers.
 
 ## Global prompt history (`api.sdk.experimental_promptHistory`)
 
-`api.sdk.experimental_promptHistory.list({ cursor?, limit?, signal? })` returns `{ entries, nextCursor }`: every accepted user prompt across projects and threads, newest first, each with `id`, `createdAt`, `input`, `projectId`, `threadId`, and `scope`: `"project"` for a prompt that started a top-level thread, the prompts core's new-thread composer recalls, or `"thread"` for a follow-up. The Prompt Library plugin ranks prompts whose scope matches the searching composer higher. `limit` is a digit string, defaulting to 100 and capped at 1000. `nextCursor` is an opaque string, or null on the last page. A page can hold fewer than `limit` entries while `nextCursor` is set, because stored rows whose input no longer parses are skipped. Prompts from a deleted thread remain listed until the thread row is removed, which cascades to its prompt history. The same route backs `omnyo prompt-history list`.
+`api.sdk.experimental_promptHistory.list({ cursor?, limit?, signal? })` returns `{ entries, nextCursor }`: every accepted user prompt across projects and threads, newest first, each with `id`, `createdAt`, `input`, `projectId`, `threadId`, and `scope`: `"project"` for a prompt that started a top-level thread, the prompts core's new chat composer recalls, or `"thread"` for a follow-up. The Prompt Library plugin ranks prompts whose scope matches the searching composer higher. `limit` is a digit string, defaulting to 100 and capped at 1000. `nextCursor` is an opaque string, or null on the last page. A page can hold fewer than `limit` entries while `nextCursor` is set, because stored rows whose input no longer parses are skipped. Prompts from a deleted thread remain listed until the thread row is removed, which cascades to its prompt history. The same route backs `omnyo prompt-history list`.
 
 Before stabilization, audit whether `limit` should be a number, whether the cursor format needs versioning, whether project or thread filters belong on this call rather than on `projects.promptHistory` and `threads.promptHistory`, and whether skipped rows should fill the page.
 
@@ -6105,7 +6141,7 @@ remain experimental until that audit and cross-plugin acceptance pass.
 ## `app.slots.experimental_sidebarEntry` (@omnyo/plugin-sdk/app)
 
 **What it does.** A plugin registers `{ id, title, icon, panel, tooltip,
-useStatus? }`. Core draws one labeled row between "New thread" and the chat
+useStatus? }`. Core draws one labeled row between "New chat" and the chat
 list in every sidebar scope and in the phone drawer, outside the scrolling list
 and any replacement chat list. `panel` names one of the plugin's own nav
 panels; the row links to it and core gives that panel no rail icon (the
@@ -6227,3 +6263,13 @@ Use this hook for a row or card that points to a navigation panel the plugin
 owns. The host checks the registration, handles desktop pane drag and offers
 the same destination through `openBeside` with the host's action label. Check
 whether another first-party panel needs this before stabilizing the API.
+
+### `experimental_preview.changed` and preview restart `force` / `threadId`
+
+- Backend plugin event `"experimental_preview.changed"` fires when a managed preview
+  is registered, changes status (from REST restarts, daemon unexpected exits, or
+  host connect/disconnect), or is removed (`{ preview, action, status, actingThreadId }`).
+- `POST /api/v1/previews/:previewId/restart` and `api.sdk.previews.restart` accept
+  optional `force: true` (stops and restarts an already-online owned run after
+  verifying port ownership) and `threadId` (attributes external restarts within the
+  same project and owner). Check usage beyond Glance before promoting out of experimental.

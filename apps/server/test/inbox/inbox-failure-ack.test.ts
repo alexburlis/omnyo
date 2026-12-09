@@ -246,7 +246,8 @@ describe("exact failure acknowledgment on the real server", () => {
       expect(after.failures[0]).toMatchObject({
         turnId: turn.turnId,
         state: "resolved",
-        reason: "The turn was interrupted.",
+        reason: "The turn was interrupted without a recorded reason.",
+        errorCode: "turn_interrupted_unknown",
       });
       expect(getThread(harness.db, childId)?.status).toBe("idle");
       expect(pendingSubmitCount(world, childId)).toBe(0);
@@ -276,11 +277,15 @@ describe("exact failure acknowledgment on the real server", () => {
       };
 
       expect(getThread(harness.db, childId)?.status).toBe("error");
-      expect((await readWork(childId)).failures).toContainEqual({
-        code: "run-failed",
-        text: "The last agent run failed and needs recovery.",
-        sourceId: childId,
-      });
+      expect((await readWork(childId)).failures).toContainEqual(
+        expect.objectContaining({
+          code: "run-failed",
+          text: "Provider overloaded",
+          sourceId: childId,
+          failureId,
+          turnId: turn.turnId,
+        }),
+      );
       const parentBefore = await readWork(parentId);
       expect(parentBefore.failures).toContainEqual(
         expect.objectContaining({
@@ -396,7 +401,7 @@ describe("exact failure acknowledgment on the real server", () => {
           turnId: fixture.turn.turnId,
           requestId: fixture.requestId,
           state: "actionable",
-          reason: "The turn was interrupted.",
+          reason: "The turn was interrupted without a recorded reason.",
           resolvedBy: null,
         },
       ]);
@@ -802,6 +807,87 @@ describe("exact failure acknowledgment on the real server", () => {
       }
 
       expect(rows(harness)).toEqual(before);
+    });
+  });
+
+  it("excludes handledChildThreadIds failures and surfaces plugin waits in Inbox while keeping child failures intact", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = await seedFailure(harness, "failed");
+      const { world, parentId, childId, failureId } = fixture;
+
+      const sibling = seedChat(world, { parentThreadId: parentId });
+      await ownerSend(world, sibling.id, "Check earlier step");
+      const siblingTurn = await startSubmittedTurn(world, sibling.id);
+      await endTurn(world, siblingTurn, "completed");
+
+      const beforeEntry = entryOf(await snapshot(world), parentId);
+      expect(beforeEntry?.state).toBe("failed");
+      expect(beforeEntry?.view).toBe("inbox");
+
+      const published = await harness.app.request(
+        `/api/v1/threads/${parentId}/work`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            pluginId: "release:state-machines",
+            contribution: {
+              kind: "signals",
+              signals: {
+                complete: true,
+                validUntil: Date.now() + 600_000,
+                activity: [],
+                waits: [
+                  {
+                    id: "ent_watch",
+                    reason: "Watch Sentry",
+                    actor: {
+                      kind: "external",
+                      id: "ins_1",
+                      label: "Omnyo Sentry Auto-Solve",
+                    },
+                  },
+                ],
+                failures: [],
+                postponement: null,
+                handledChildThreadIds: [childId],
+                notices: [
+                  {
+                    id: "sm-skip:inv_1",
+                    severity: "warning",
+                    code: "step-skipped",
+                    title: "OMNYO-N · Replicate bug skipped",
+                    text: "Provider overloaded",
+                    sourceId: childId,
+                  },
+                ],
+              },
+            },
+          }),
+        },
+      );
+
+      expect(published.status).toBe(200);
+
+      const afterEntry = entryOf(await snapshot(world), parentId);
+      expect(afterEntry?.view).toBe("waiting");
+      expect(afterEntry?.state).toBe("waiting");
+      expect(afterEntry?.reason.text).toBe("Watch Sentry");
+
+      const childFailuresResponse = await harness.app.request(
+        `/api/v1/threads/${childId}/failures`,
+      );
+
+      expect(childFailuresResponse.status).toBe(200);
+      expect(
+        inboxFailureListResponseSchema.parse(await childFailuresResponse.json())
+          .failures,
+      ).toContainEqual(
+        expect.objectContaining({
+          id: failureId,
+          state: "actionable",
+        }),
+      );
     });
   });
 });

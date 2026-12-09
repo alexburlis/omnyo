@@ -9,11 +9,24 @@ import {
 
 const DEFAULT_DRAG_INTENT_PX = 12;
 
-const DEFAULT_CLICK_SUPPRESSION_MS = 400;
+const DEFAULT_CLICK_SUPPRESSION_MS = 120;
+
+const VELOCITY_WINDOW_MS = 80;
+
+const VELOCITY_MAX_SAMPLES = 8;
+
+const TERMINAL_JITTER_MAX_MS = 10;
+
+const TERMINAL_JITTER_MAX_PX = 6;
 
 export const HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX = 24;
 
 export type SwipeInput = "pointer" | "touch";
+
+interface SwipeVelocitySample {
+  x: number;
+  time: number;
+}
 
 export interface HorizontalSwipeSession {
   input: SwipeInput;
@@ -25,6 +38,7 @@ export interface HorizontalSwipeSession {
   lastX: number;
   lastTime: number;
   velocityX: number;
+  samples: SwipeVelocitySample[];
   dragging: boolean;
   target: Element | null;
   boundary: Element | null;
@@ -209,7 +223,7 @@ export function useHorizontalSwipeGesture(
           return false;
         }
 
-        if (deltaX * directionSign < intentPx || absX <= absY * 1.25) {
+        if (deltaX * directionSign < intentPx || absX <= absY * 1.1) {
           return false;
         }
 
@@ -238,9 +252,41 @@ export function useHorizontalSwipeGesture(
 
       const now = current.useEventTimeStamp ? event.timeStamp : Date.now();
       const elapsed = now - session.lastTime;
+      const dxFromLast = x - session.lastX;
 
-      if (elapsed > 0 && (!current.useEventTimeStamp || x !== session.lastX)) {
-        session.velocityX = ((x - session.lastX) / elapsed) * 1000;
+      const isTerminalEvent =
+        event.type === "pointerup" || event.type === "touchend";
+
+      const isLiftOffJitter =
+        isTerminalEvent &&
+        elapsed >= 0 &&
+        elapsed <= TERMINAL_JITTER_MAX_MS &&
+        Math.abs(dxFromLast) <= TERMINAL_JITTER_MAX_PX &&
+        session.velocityX !== 0 &&
+        Math.sign(dxFromLast) === -Math.sign(session.velocityX);
+
+      if (
+        !isLiftOffJitter &&
+        elapsed > 0 &&
+        (!current.useEventTimeStamp || x !== session.lastX)
+      ) {
+        session.samples.push({ x, time: now });
+
+        while (
+          session.samples.length > 2 &&
+          (session.samples.length > VELOCITY_MAX_SAMPLES ||
+            now - (session.samples[0]?.time ?? now) > VELOCITY_WINDOW_MS)
+        ) {
+          session.samples.shift();
+        }
+
+        const oldest = session.samples[0];
+        const span = oldest ? now - oldest.time : elapsed;
+
+        session.velocityX =
+          oldest && span > 0
+            ? ((x - oldest.x) / span) * 1000
+            : (dxFromLast / elapsed) * 1000;
         session.lastX = x;
         session.lastTime = now;
       }
@@ -346,6 +392,7 @@ export function useHorizontalSwipeGesture(
         lastX: x,
         lastTime: timeStamp,
         velocityX: 0,
+        samples: [{ x, time: timeStamp }],
         dragging: false,
         target: targetElement,
         boundary,

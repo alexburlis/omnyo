@@ -319,15 +319,15 @@ export function switchGuide(meta: GuideMeta, tool: SwitchTool): Guide {
       ...(chatImport === null ? [] : [importStep(tool, chatImport)]),
       {
         id: "thread",
-        title: "Create a new thread",
+        title: "Create a new chat",
         lead:
           chatImport === null
             ? `Start where ${oldTool} left off, so its branch and changes come along.`
             : `For work Chat import can't bring over, start where ${oldTool} left off, so its branch and changes come along.`,
         body: (
           <p>
-            Choose <strong>New thread</strong> and pick the project. Then open
-            the <strong>Start in</strong> menu (the branch chip, which shows{" "}
+            Choose <strong>New chat</strong> and pick the project. Then open the{" "}
+            <strong>Start in</strong> menu (the branch chip, which shows{" "}
             <strong>main</strong>) and pick the folder {oldTool} worked in: its
             branch under <strong>Worktrees</strong>, or the main checkout at the
             top.
@@ -335,7 +335,7 @@ export function switchGuide(meta: GuideMeta, tool: SwitchTool): Guide {
         ),
         shot: {
           src: "/guides/switch-to-omnyo/window-existing-worktree.webp",
-          alt: "Omnyo's new thread page for acme-web with the Start in menu open: the main checkout, New worktree from main, and a Worktrees list that includes feat/upload-size-limit, highlighted, and fix/login-redirect",
+          alt: "Omnyo's New chat page for acme-web with the Start in menu open: the main checkout, New worktree from main, and a Worktrees list that includes feat/upload-size-limit, highlighted, and fix/login-redirect",
           width: 2048,
           height: 1280,
         },
@@ -351,7 +351,7 @@ export function switchGuide(meta: GuideMeta, tool: SwitchTool): Guide {
               Paste the prompt from <CopyPromptButton /> and send it.{" "}
               {chatImport === null
                 ? "Your agent asks which work you want to bring over, then writes a handoff"
-                : `Your agent lists your recent ${oldTool} chats for this folder and asks which one to bring over. If it can import that chat, it gives you the new thread to open. If it can't, it reads the old conversation and writes a handoff`}
+                : `Your agent lists your recent ${oldTool} chats for this folder and asks which one to bring over. If it can import that chat, it gives you the new chat to open. If it can't, it reads the old conversation and writes a handoff`}
               : the goal, what's done, and what's left. Reply to correct it, or
               say go.
             </li>

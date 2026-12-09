@@ -41,7 +41,11 @@ function mockPointer({ coarse }: { coarse: boolean }) {
 
 function renderMessage({
   onPluginSelect = vi.fn(),
-}: { onPluginSelect?: () => void } = {}) {
+  onAddSelectionToChat,
+}: {
+  onPluginSelect?: () => void;
+  onAddSelectionToChat?: (selectedText: string) => void;
+} = {}) {
   render(
     <MessageTouchActions
       actions={buildMessageActions({
@@ -61,6 +65,7 @@ function renderMessage({
       })}
       timestamp={TIMESTAMP}
       canSelectText
+      onAddSelectionToChat={onAddSelectionToChat}
     >
       <div data-testid="column">
         <div data-sidebar-swipe-selectable data-testid="prose">
@@ -119,7 +124,7 @@ describe("MessageTouchActions", () => {
       "Select text",
       "Copy link",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
       "Reply in side chat",
     ]);
 
@@ -177,23 +182,51 @@ describe("MessageTouchActions", () => {
     );
   });
 
-  it("adds nothing on a fine pointer, so a right-click keeps the native menu", () => {
+  it("opens the desktop message context menu on fine pointer while leaving links to their own menu", async () => {
     mockPointer({ coarse: false });
-    const { column } = renderMessage();
+    const onPluginSelect = vi.fn();
+    const onAddSelectionToChat = vi.fn();
 
-    const contextMenu = new MouseEvent("contextmenu", {
+    const { column } = renderMessage({
+      onPluginSelect,
+      onAddSelectionToChat,
+    });
+
+    const linkEvent = new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
     });
 
-    fireEvent(screen.getByText("Found a real bug."), contextMenu);
+    fireEvent(screen.getByRole("link", { name: "docs" }), linkEvent);
+    expect(linkEvent.defaultPrevented).toBe(false);
+    expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
 
-    expect(contextMenu.defaultPrevented).toBe(false);
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      toString: () => "Found a real bug.",
+    } as Selection);
+
+    const proseEvent = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 60,
+    });
+
+    fireEvent(screen.getByText("Found a real bug."), proseEvent);
+
+    expect(proseEvent.defaultPrevented).toBe(true);
     expect(screen.queryByRole("dialog", { name: "Message" })).toBeNull();
     expect(column.className).not.toContain("select-none");
+
+    const menu = await screen.findByRole("menu", { name: "Message actions" });
     expect(
-      screen.queryByRole("button", { name: "Message actions" }),
-    ).toBeNull();
+      within(menu).getByRole("menuitem", { name: "Copy selection" }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Quote in chat" }),
+    );
+    expect(onAddSelectionToChat).toHaveBeenCalledWith("Found a real bug.");
   });
 
   it("opens the same sheet from a screen-reader button", async () => {

@@ -121,7 +121,7 @@ export function registerCompletionReports(
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
     instructions:
-      "Before a final reply, record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready to archive), or the material blocker and next step. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
+      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), record a CTO-glanceable outcome (what the chat did) and brief verification reason (why it is ready to archive), or the material blocker and next step. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
     presentation: { suppress: true },
     parameters: z.strictObject({
       report: reportSchema,
@@ -188,25 +188,26 @@ export function registerCompletionReports(
           : {}),
       });
 
-      return "Recorded.";
+      return JSON.stringify({ ok: true });
     },
   });
-  api.agents.configure(({ thread }) => ({
-    skills: [],
-    tools:
+  api.agents.configure(({ thread }) => {
+    const active =
+      usesSameChat() &&
       thread.parentThreadId === null &&
-      thread.experimental_visibility === "visible"
-        ? [toolName]
-        : [],
-    ...(usesSameChat() &&
-    thread.parentThreadId === null &&
-    thread.experimental_visibility === "visible"
-      ? {
-          instructions:
-            "When reporting this turn's outcome with report_chat_outcome, include suggestedReply if a useful next user message is clear. Write it in the user's voice for them to review. Keep it within the agreed scope and leave out credentials and private details. The suggestion is a draft.",
-        }
-      : {}),
-  }));
+      thread.experimental_visibility === "visible";
+
+    return {
+      skills: [],
+      tools: active ? [toolName] : [],
+      ...(active
+        ? {
+            instructions:
+              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply if a useful next user message is clear. Write it in the user's voice for them to review. Keep it within the agreed scope and leave out credentials and private details. The suggestion is a draft.",
+          }
+        : {}),
+    };
+  });
 
   return {
     async read(

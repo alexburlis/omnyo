@@ -72,8 +72,6 @@ export const APP_COMMAND_IDS = [
   "thread.group",
   "thread.previous",
   "thread.next",
-  "thread.unreadAbove",
-  "thread.unreadBelow",
   "history.back",
   "history.forward",
   "edit.undo",

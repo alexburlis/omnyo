@@ -1,7 +1,9 @@
 import { onHostReconnected } from "../services/inbox/waits.js";
+import { recoverHostReconnectThreads } from "../services/threads/auto-recovery.js";
 import { isDirectAccessHeld } from "../services/machines/direct-access-state.js";
 import { reportEnvironmentHookProgress } from "../services/environments/environment-hooks.js";
 import { syncDesktopBrowserTabs } from "../services/desktop-browsers.js";
+import { emitDaemonPreviewStatusChanged } from "../services/previews/managed-previews.js";
 import { heartbeatSession } from "@omnyo/db";
 import { beginProviderCliStartup } from "../services/system/provider-cli-startup.js";
 import {
@@ -106,6 +108,7 @@ export const SERVER_MOVE_FENCED_DAEMON_MESSAGE_TYPES: ReadonlySet<
   "desktop-browser.changed",
   "plugin-host.signal",
   "plugin-host.worker-exited",
+  "preview.status-changed",
   "terminal.opened",
   "terminal.exited",
 ]);
@@ -162,6 +165,12 @@ export function onDaemonSocketOpen(
         deps.logger.warn(
           { err: error, hostId: args.hostId },
           "Inbox host reconnect wake failed",
+        );
+      });
+      void recoverHostReconnectThreads(deps, args.hostId).catch((error) => {
+        deps.logger.warn(
+          { err: error, hostId: args.hostId },
+          "Automatic host reconnect recovery failed",
         );
       });
 
@@ -404,6 +413,17 @@ export function onDaemonSocketMessage(
           pluginId: message.pluginId,
           generation: message.generation,
         });
+
+        return;
+      }
+
+      if (message.type === "preview.status-changed") {
+        emitDaemonPreviewStatusChanged(
+          deps,
+          args.hostId,
+          message.previewId,
+          message.status,
+        );
 
         return;
       }

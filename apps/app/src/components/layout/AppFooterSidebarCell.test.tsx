@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("AppFooter sidebar cell", () => {
-  it("puts the Chat Topics tag filter under the open sidebar, apart from the centre cards", () => {
+  it("keeps Task Manager out of the footer while preserving the sidebar width and centre cards", () => {
     setPluginSlotRegistrations(
       "chat-topics",
       makePluginRegistrationSet({
@@ -90,16 +90,11 @@ describe("AppFooter sidebar cell", () => {
 
     const footer = screen.getByTestId("app-footer");
     const start = within(footer).getByTestId("app-footer-start");
-    const cell = within(footer).getByTestId("app-footer-sidebar-cell");
-    const tags = within(footer).getByText("Tags in footer");
     const live = within(footer).getByRole("button", { name: "3 running" });
 
     expect(start.style.width).toBe("calc(460px - env(safe-area-inset-left))");
-    expect(cell.contains(tags)).toBe(true);
-    expect(cell.getAttribute("data-footer-region")).toBe("sidebar");
     expect(live.closest("[data-footer-center]")).not.toBeNull();
-    expect(tags.closest("[data-footer-center]")).toBeNull();
-    expect(within(footer).getAllByText(/^Tags in /)).toHaveLength(1);
+    expect(within(footer).queryByText(/^Tags in /)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 

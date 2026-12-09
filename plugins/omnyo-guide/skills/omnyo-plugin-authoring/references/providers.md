@@ -124,7 +124,7 @@ A provider plugin's `app.tsx` loads in the same deferred boot pass as every
 other plugin's, whether or not one of its providers is selected: everything
 it registers — this icon, a settings section, a nav panel, a palette action,
 a pending-interaction form, composer chrome — is present from that pass on,
-including on the New Thread page. Until the pass runs the served logo stands
+including on the New chat page. Until the pass runs the served logo stands
 in for the icon. Keep the bundle small; it ships to every window.
 
 Ids are flat and collision-rejected: the first live registration of an id

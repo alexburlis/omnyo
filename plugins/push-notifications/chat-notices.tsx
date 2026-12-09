@@ -132,7 +132,7 @@ const NOTICE_STYLE = {
   "--chat-notice-sent-dwell": `${SENT_DWELL_MS}ms`,
 } as CSSProperties;
 
-const CHOICE_BASE = `pointer-events-auto inline-flex min-h-7 max-w-full items-center rounded-[9px] border text-xs font-semibold leading-snug whitespace-normal [overflow-wrap:anywhere] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
+const CHOICE_BASE = `pointer-events-auto inline-flex min-h-7 max-w-full items-center rounded-lg border text-xs font-semibold leading-snug whitespace-normal [overflow-wrap:anywhere] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`;
 
 const CHOICE_TONE =
   "border-foreground/14 bg-foreground/4 text-foreground hover:bg-foreground/10";
@@ -339,7 +339,7 @@ function ChatNoticeCard({
         if (!keepsFocus(event)) hold("focus", false);
       }}
       style={NOTICE_STYLE}
-      className={`group/notice pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-[14px] border border-foreground/10 bg-popover/92 px-3 pb-2.5 pt-3 text-popover-foreground shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] ${MOTION[phase.kind]}`}
+      className={`group/notice pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-foreground/10 bg-popover/92 px-3 pb-2.5 pt-3 text-popover-foreground shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] ${MOTION[phase.kind]}`}
     >
       <span
         aria-hidden
@@ -359,7 +359,7 @@ function ChatNoticeCard({
       <div className="pointer-events-none relative flex shrink-0 items-start gap-2.5">
         <span
           aria-hidden
-          className={`grid size-[26px] shrink-0 place-items-center rounded-[9px] ${tone.tile}`}
+          className={`grid size-[26px] shrink-0 place-items-center rounded-lg ${tone.tile}`}
         >
           <Icon name={tone.icon} className="size-3.5" aria-hidden />
         </span>
@@ -382,7 +382,7 @@ function ChatNoticeCard({
           aria-label="Dismiss"
           disabled={phase.kind === "leaving"}
           onClick={dismiss}
-          className={`pointer-events-auto relative -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-[7px] text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/8 hover:text-foreground`}
+          className={`pointer-events-auto relative -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/8 hover:text-foreground`}
         >
           {countdown === null ? null : (
             <CountdownRing countdown={countdown} className={tone.ring} />

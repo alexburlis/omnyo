@@ -1,7 +1,11 @@
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
 import { useEffect, useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { PERSONAL_PROJECT_ID, projectThreadWork } from "@omnyo/domain";
+import {
+  defaultUiPreferences,
+  PERSONAL_PROJECT_ID,
+  projectThreadWork,
+} from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
@@ -10,9 +14,11 @@ import {
   hostsQueryKey,
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
+  uiPreferencesQueryKey,
 } from "@/hooks/queries/query-keys";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { collectPluginAppRegistrations } from "@/lib/plugin-app-definition";
+import { markPluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import {
   removePluginSlotRegistrations,
   setPluginSlotRegistrations,
@@ -36,12 +42,14 @@ import { useThreadListReplacement } from "./threadListProvider";
 installTestPluginRuntime();
 
 const threadListApp = await loadPluginAppDefinition(
-  import.meta.glob<unknown>("../../../../../plugins/thread-list/app.tsx"),
+  import.meta.glob<unknown>(
+    "../../../../../standalone-plugins/chat-topics/app.tsx",
+  ),
 );
 
 export default { title: "sidebar/Thread list states" };
 
-const THREAD_LIST_PLUGIN_ID = "thread-list";
+const THREAD_LIST_PLUGIN_ID = "chat-topics";
 
 const DESIGN = { id: "sec_design", name: "Design", createdAt: 1, updatedAt: 1 };
 
@@ -180,6 +188,14 @@ function createQueryClient(
   });
 
   queryClient.setQueryData(hostsQueryKey(), []);
+  queryClient.setQueryData(uiPreferencesQueryKey(), {
+    preferences: Object.fromEntries(
+      Object.entries(defaultUiPreferences).map(([key, value]) => [
+        key,
+        { revision: 0, value },
+      ]),
+    ),
+  });
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     sidebarNavigation(threads, sections),
@@ -195,28 +211,10 @@ function createQueryClient(
   return queryClient;
 }
 
-const preferenceInputSchema = {
-  parse(body: string): { key: string; value: unknown } | null {
-    const parsed: unknown = JSON.parse(body);
-
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      !("key" in parsed) ||
-      typeof parsed.key !== "string"
-    ) {
-      return null;
-    }
-
-    return { key: parsed.key, value: "value" in parsed ? parsed.value : null };
-  },
-};
-
-function usePreferenceRpc(initial: Record<string, unknown>) {
+function usePreferenceRpc(_initial: Record<string, unknown>) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const preferences = { ...initial };
     const prefix = `/api/v1/plugins/${THREAD_LIST_PLUGIN_ID}/rpc/`;
     const originalFetch = globalThis.fetch;
 
@@ -235,17 +233,24 @@ function usePreferenceRpc(initial: Record<string, unknown>) {
           headers: { "content-type": "application/json" },
         });
 
-      if (method === "listPreferences") return reply({ preferences });
+      if (method === "tags.list") return reply({ tags: [] });
 
-      if (method === "setPreference" && typeof init?.body === "string") {
-        const update = preferenceInputSchema.parse(init.body);
-
-        if (update !== null) {
-          preferences[update.key] = update.value;
-
-          return reply(update);
-        }
+      if (method === "inbox.preferences.get") {
+        return reply({ sections: null, statusOrder: null });
       }
+
+      if (method === "inbox.sections.set" && typeof init?.body === "string") {
+        return reply({ sections: JSON.parse(init.body) });
+      }
+
+      if (
+        method === "inbox.statusOrder.set" &&
+        typeof init?.body === "string"
+      ) {
+        return reply(JSON.parse(init.body));
+      }
+
+      if (method === "diagnostics.record") return reply({ stored: true });
 
       return originalFetch(input, init);
     };
@@ -255,13 +260,14 @@ function usePreferenceRpc(initial: Record<string, unknown>) {
     return () => {
       globalThis.fetch = originalFetch;
     };
-  }, [initial]);
+  }, []);
 
   return ready;
 }
 
 function useThreadListPlugin() {
   useEffect(() => {
+    markPluginFrontendsSettled();
     setPluginSlotRegistrations(
       THREAD_LIST_PLUGIN_ID,
       makePluginRegistrationSet({

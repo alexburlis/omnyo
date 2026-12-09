@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
-import { Icon } from "@omnyo/shared-ui/icon";
+import { Button } from "@omnyo/shared-ui/button";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { z } from "zod";
 
 const teamMeSummarySchema = z.object({
@@ -82,32 +83,26 @@ export function GitHubAppDisconnectedBanner() {
   const navigate = experimental_useAppNavigate();
 
   return (
-    <section
+    <Notice
+      tone="warning"
       aria-label="Workspace GitHub App status"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs"
+      actions={
+        <Button asChild variant="soft" size="xs">
+          <a
+            href="/settings/team"
+            onClick={(event) => {
+              if (navigate.experimental_navigateToPath) {
+                event.preventDefault();
+                navigate.experimental_navigateToPath("/settings/team");
+              }
+            }}
+          >
+            Team settings
+          </a>
+        </Button>
+      }
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <Icon
-          name="TriangleAlert"
-          aria-hidden="true"
-          className="size-4 shrink-0 text-warning-text"
-        />
-        <span className="min-w-0 text-foreground">
-          Workspace GitHub App is not connected. Connect it in Team settings to sync repositories.
-        </span>
-      </div>
-      <a
-        href="/settings/team"
-        onClick={(event) => {
-          if (navigate.experimental_navigateToPath) {
-            event.preventDefault();
-            navigate.experimental_navigateToPath("/settings/team");
-          }
-        }}
-        className="shrink-0 font-medium text-foreground underline underline-offset-2 hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        Team settings
-      </a>
-    </section>
+      Workspace GitHub App is not connected. Connect it in Team settings to sync repositories.
+    </Notice>
   );
 }

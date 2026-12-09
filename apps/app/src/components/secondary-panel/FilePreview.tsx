@@ -47,7 +47,12 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
+import {
+  buildFastInlineImageSources,
+  buildFastLightboxImageUrl,
+} from "@/lib/file-content-urls";
 import { formatByteSize } from "@/lib/format-byte-size";
+import { prefetchImageUrl } from "@/lib/image-prefetch";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import type {
   FilePreviewLineRange,
@@ -688,7 +693,9 @@ function FilePreviewBody({
         icon="AlertTriangle"
         tone="error"
         title="Couldn’t open this file"
-        description={state.message ?? "Something went wrong while loading it."}
+        description={
+          state.message ?? "Could not load this file [file_preview_failed]."
+        }
         role="alert"
       />
     );
@@ -1141,7 +1148,7 @@ function CsvFilePreview({ file, onSelectionAddToChat }: CsvFilePreviewProps) {
       <div className="flex min-h-0 flex-auto flex-col bg-surface-raised px-4 py-4">
         <div
           ref={scrollRef}
-          className="persistent-scrollbar min-h-0 overflow-auto overscroll-contain rounded-md border border-border bg-background"
+          className="persistent-scrollbar min-h-0 overflow-auto overscroll-contain rounded-xl border border-border bg-background"
         >
           <table
             className="min-w-full table-fixed border-separate border-spacing-0 font-mono text-xs leading-5"
@@ -1237,12 +1244,30 @@ function CsvFilePreview({ file, onSelectionAddToChat }: CsvFilePreviewProps) {
 function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const imageTabLightbox = useImageTabLightbox();
+  const fastPreview = buildFastInlineImageSources(url, "markdown");
+  const lightboxSrc = buildFastLightboxImageUrl(url);
+
+  const placeholderSrc =
+    fastPreview && fastPreview.src !== lightboxSrc ? fastPreview.src : null;
+
+  const fullResolutionSrc = lightboxSrc !== url ? url : null;
 
   useLayoutEffect(() => {
     if (imageTabLightbox?.isOpen) {
-      imageTabLightbox.update({ alt, src: url });
+      imageTabLightbox.update({
+        alt,
+        src: lightboxSrc,
+        fullResolutionSrc,
+        placeholderSrc,
+      });
     }
-  }, [alt, imageTabLightbox, url]);
+  }, [
+    alt,
+    fullResolutionSrc,
+    imageTabLightbox,
+    lightboxSrc,
+    placeholderSrc,
+  ]);
 
   return (
     <div className="pt-4">
@@ -1250,9 +1275,20 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
         type="button"
         className="block w-full cursor-zoom-in"
         aria-label={`Open ${alt} in full screen preview`}
+        onPointerEnter={
+          fastPreview ? () => prefetchImageUrl(lightboxSrc) : undefined
+        }
+        onPointerDown={
+          fastPreview ? () => prefetchImageUrl(lightboxSrc) : undefined
+        }
         onClick={() => {
           if (imageTabLightbox) {
-            imageTabLightbox.open({ alt, src: url });
+            imageTabLightbox.open({
+              alt,
+              src: lightboxSrc,
+              fullResolutionSrc,
+              placeholderSrc,
+            });
 
             return;
           }
@@ -1260,12 +1296,21 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
           setIsLightboxOpen(true);
         }}
       >
-        <img src={url} alt={alt} className="mx-auto block h-auto max-w-full" />
+        <img
+          src={fastPreview?.src ?? url}
+          srcSet={fastPreview?.srcSet}
+          sizes={fastPreview?.sizes}
+          alt={alt}
+          decoding="async"
+          className="mx-auto block h-auto max-w-full"
+        />
       </button>
       {imageTabLightbox === null ? (
         <ImageLightbox
           title={alt}
-          imageSrc={isLightboxOpen ? url : null}
+          imageSrc={isLightboxOpen ? lightboxSrc : null}
+          fullResolutionSrc={fullResolutionSrc}
+          placeholderSrc={placeholderSrc}
           imageAlt={alt}
           onClose={() => setIsLightboxOpen(false)}
         />

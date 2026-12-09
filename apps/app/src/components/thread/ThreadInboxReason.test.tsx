@@ -3,12 +3,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
+  configure,
   fireEvent,
+  getConfig,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   inboxEntrySchema,
   type InboxEntry,
@@ -61,6 +72,9 @@ function show(
   entry: InboxEntry,
   threadId = "root",
   parentThreadId: string | null = null,
+  extraProps: Partial<
+    Omit<Parameters<typeof ThreadInboxReason>[0], "threadId" | "parentThreadId">
+  > = {},
 ) {
   mocks.snapshot = {
     revision: "one",
@@ -87,6 +101,7 @@ function show(
         <ThreadInboxReason
           threadId={threadId}
           parentThreadId={parentThreadId}
+          {...extraProps}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -139,6 +154,19 @@ function chatWait(
     conditions,
   };
 }
+
+let previousAsyncUtilTimeout: number | undefined;
+
+beforeAll(() => {
+  previousAsyncUtilTimeout = getConfig().asyncUtilTimeout;
+  configure({ asyncUtilTimeout: 10_000 });
+});
+
+afterAll(() => {
+  if (previousAsyncUtilTimeout !== undefined) {
+    configure({ asyncUtilTimeout: previousAsyncUtilTimeout });
+  }
+});
 
 beforeEach(() => {
   mocks.waits.mockResolvedValue({ waits: [] });
@@ -525,13 +553,219 @@ describe("ThreadInboxReason", () => {
     );
     expect(screen.queryByRole("status")).toBeNull();
   });
-  it("shows the ask and distinct recap", () => {
+  it("shows a compact needs-you lip without repeating the recap", () => {
     show(entry());
-    expect(screen.getByRole("status").textContent).toContain(
-      "Needs you: Approve the change",
-    );
-    expect(screen.getByText("The candidate is verified.")).toBeTruthy();
+
+    const status = screen.getByRole("status");
+
+    expect(status.textContent).toContain("Approve the change");
+    expect(status.textContent).not.toContain("Needs you:");
+    expect(screen.queryByText("The candidate is verified.")).toBeNull();
     expect(mocks.ancestors).not.toHaveBeenCalled();
+  });
+
+  it("sends only the exact ask reply on Approve and keeps the lip open on failure", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+
+    let attempt = 0;
+
+    const onSendExactReply = vi.fn(() => {
+      attempt += 1;
+
+      if (attempt === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+
+      return Promise.resolve();
+    });
+
+    show(
+      entry({
+        reason: {
+          kind: "ask",
+          text: "Approve deleting the verified base-model download and old Claude telemetry.",
+          threadId: "root",
+        },
+      }),
+      "root",
+      null,
+      {
+        section: "needs-you",
+        layout: "attached",
+        onSendExactReply,
+        onEditExactReply: vi.fn(),
+      },
+    );
+
+    const approve = screen.getByRole("button", { name: "Approve" });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+
+    expect(onSendExactReply).toHaveBeenCalledTimes(1);
+    expect(onSendExactReply).toHaveBeenCalledWith(
+      "Approved: deleting the verified base-model download and old Claude telemetry.",
+    );
+
+    rejectFirst(new Error("network down"));
+
+    await waitFor(() => expect(approve.hasAttribute("disabled")).toBe(false));
+    expect(screen.getByRole("status")).toBeTruthy();
+
+    fireEvent.click(approve);
+
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(onSendExactReply).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the exact ask reply to Edit and focuses the composer for choice asks", () => {
+    const onEditExactReply = vi.fn();
+    const onFocusComposer = vi.fn();
+
+    const view = show(
+      entry({
+        reason: {
+          kind: "ask",
+          text: "Approve deleting the verified base-model download and old Claude telemetry.",
+          threadId: "root",
+        },
+      }),
+      "root",
+      null,
+      {
+        section: "needs-you",
+        onSendExactReply: vi.fn(),
+        onEditExactReply,
+      },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(onEditExactReply).toHaveBeenCalledWith(
+      "Approved: deleting the verified base-model download and old Claude telemetry.",
+    );
+
+    view.unmount();
+
+    show(
+      entry({
+        reason: {
+          kind: "ask",
+          text: "Approve deleting X or keep it?",
+          threadId: "root",
+        },
+      }),
+      "root",
+      null,
+      {
+        section: "needs-you",
+        onSendExactReply: vi.fn(),
+        onFocusComposer,
+      },
+    );
+
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(onFocusComposer).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses for the current latch and re-shows when latch changes", () => {
+    const client = new QueryClient();
+    const initial = entry({ latch: "latch-1" });
+
+    mocks.snapshot = {
+      revision: "one",
+      generatedAt: 0,
+      inbox: [initial],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        inbox: 1,
+        questions: 0,
+        needsYou: 1,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ThreadInboxReason
+            section="needs-you"
+            threadId="root"
+            parentThreadId={null}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("status")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    mocks.snapshot = {
+      ...mocks.snapshot,
+      revision: "two",
+      inbox: [entry({ latch: "latch-2" })],
+    };
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ThreadInboxReason
+            section="needs-you"
+            threadId="root"
+            parentThreadId={null}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("status")).toBeTruthy();
+  });
+
+  it("links Open chat to a cross-thread question and separates waiting from needs-you sections", async () => {
+    mocks.waits.mockResolvedValue({
+      waits: [
+        {
+          ...chatWait("security", "Security check", []),
+          kind: "check",
+        },
+      ],
+    });
+
+    const crossThread = entry({
+      reason: {
+        kind: "question",
+        text: "Helper: Pick the release target",
+        threadId: "thr_child",
+      },
+    });
+
+    const view = show(crossThread, "root", null, {
+      section: "needs-you",
+      layout: "attached",
+    });
+
+    const lip = await screen.findByRole("status");
+
+    expect(lip.getAttribute("data-needs-you-layout")).toBe("attached");
+    expect(
+      screen.getByRole("link", { name: "Open chat" }).getAttribute("href"),
+    ).toBe("/projects/source-project/threads/thr_child");
+    expect(screen.queryByText("Security check")).toBeNull();
+
+    view.unmount();
+
+    show(crossThread, "root", null, { section: "waiting" });
+
+    expect(await screen.findByText("Security check")).toBeTruthy();
+    expect(screen.queryByText("Helper: Pick the release target")).toBeNull();
   });
   it("shows the chats waiting on this chat as calm linked chips", async () => {
     mocks.waits.mockResolvedValue({
@@ -649,5 +883,71 @@ describe("ThreadInboxReason", () => {
     view.unmount();
     show(entry({ state: "working" }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("hides duplicate self-thread failures while keeping child failures visible", () => {
+    const view = show(
+      entry({
+        state: "failed",
+        reason: { kind: "failure", text: "Model overloaded", threadId: "root" },
+        card: {
+          kind: "problem",
+          causes: [],
+          primary: {
+            kind: "problem-chooser",
+            targetThreadId: "root",
+            retryAllowed: true,
+          },
+          actions: [],
+          questionIds: [],
+          questionMode: null,
+          questionFrom: null,
+          snoozedQuestionUntil: null,
+          stillOnYou: null,
+          notAssessed: null,
+          failure: {
+            threadId: "root",
+            reason: "Model overloaded",
+            queuedCount: 0,
+            scheduledCount: 0,
+          },
+          since: 0,
+        },
+      }),
+      "root",
+    );
+
+    expect(screen.queryByRole("status")).toBeNull();
+    view.unmount();
+
+    const incidentView = show(
+      entry({
+        state: "failed",
+        reason: { kind: "ask", text: "Check failure", threadId: "root" },
+        incident: {
+          key: "inc_1",
+          label: "Failed",
+          resetAt: null,
+          members: [
+            {
+              threadId: "root",
+              title: "Root",
+              primary: {
+                kind: "problem-chooser",
+                targetThreadId: "root",
+                retryAllowed: true,
+              },
+              causes: [],
+              since: 0,
+              latch: "member",
+            },
+          ],
+        },
+      }),
+      "root",
+    );
+
+    expect(screen.queryByRole("status")).toBeNull();
+    incidentView.unmount();
   });
 });

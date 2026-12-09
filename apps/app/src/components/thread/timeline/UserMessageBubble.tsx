@@ -4,7 +4,7 @@ import { MessageTouchActions, type MessageAction } from "./message-actions.js";
 export const MESSAGE_ACTION_SLOT_HEIGHT_CLASS = "h-5";
 
 const USER_MESSAGE_BUBBLE_CLASS =
-  "max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed text-foreground [&_[data-image-anchor-active=true][data-prompt-mention]]:ring-2 [&_[data-image-anchor-active=true][data-prompt-mention]]:ring-ring";
+  "max-w-full rounded-2xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed text-foreground [&_[data-image-anchor-active=true][data-prompt-mention]]:ring-2 [&_[data-image-anchor-active=true][data-prompt-mention]]:ring-ring";
 
 interface UserMessageBubbleTouchActions {
   actions: readonly MessageAction[];

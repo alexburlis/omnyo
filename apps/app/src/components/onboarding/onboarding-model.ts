@@ -67,7 +67,6 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "inline-ui",
       "inline-vis",
       "glance",
-      "chat-topics",
       "omnyo--prompt-library",
       "omnyo--composer-predictions",
       "drafts",

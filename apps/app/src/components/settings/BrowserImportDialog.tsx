@@ -144,7 +144,7 @@ export function BrowserImportDialog({
 
   const title = (text: string) => (
     <DialogTitle className="flex items-center gap-2.5">
-      <BrowserSourceIcon source={source} className="size-5 rounded-[5px]" />
+      <BrowserSourceIcon source={source} className="size-5 rounded-md" />
       {text}
     </DialogTitle>
   );

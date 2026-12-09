@@ -134,7 +134,7 @@ function SentryAutoSolveSetup({
   }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3">
       <h2 className="m-0 text-sm font-semibold">Auto-Solve Configuration</h2>
       <p className="m-0 text-xs text-muted-foreground">
         Configure defaults below. You can still edit any prompt, condition, or setting in the visual
@@ -371,7 +371,7 @@ function GithubAutoSolveSetup({
   }, [environmentId, execution, firstProvider, onExecutionChange, sdk.providers]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-card p-3">
+    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3">
       <h2 className="m-0 text-sm font-semibold">
         {template === "github-watcher"
           ? "GitHub Watcher Configuration"
@@ -820,11 +820,7 @@ export function NewMachine({ initialTemplate }: { initialTemplate?: MachineTempl
   };
 
   return (
-    <Page
-      back={{ label: "All state machines", route: { screen: "list" } }}
-      title="New machine"
-      width="narrow"
-    >
+    <Page title="New machine" width="narrow">
       <form className="flex flex-col gap-4 max-w-[600px]" onSubmit={(event) => void submit(event)}>
         <fieldset className="stm-choice-cards">
           <legend className="text-xs font-medium text-muted-foreground p-0">Start from</legend>

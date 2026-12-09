@@ -32,7 +32,7 @@ export function ChatWidthSetting() {
       />
       <ChatWidthMockup width={width} />
       <div className="flex items-center gap-3">
-        <span className="w-14 shrink-0 text-xs tabular-nums text-subtle-foreground">
+        <span className="min-w-12 shrink-0 whitespace-nowrap text-xs tabular-nums text-subtle-foreground">
           {formatChatWidth(CHAT_WIDTH_MIN_PX)}
         </span>
         <Slider
@@ -45,7 +45,7 @@ export function ChatWidthSetting() {
             if (next !== undefined) setWidth(clampChatWidth(next));
           }}
         />
-        <span className="w-14 shrink-0 text-right text-xs tabular-nums text-subtle-foreground">
+        <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-subtle-foreground">
           {formatChatWidth(CHAT_WIDTH_MAX_PX)}
         </span>
       </div>
@@ -61,7 +61,7 @@ function ChatWidthMockup({ width }: { width: ChatWidth }) {
     <div
       aria-hidden
       data-testid="chat-width-mockup"
-      className="relative flex h-28 w-full flex-col justify-end overflow-hidden rounded-lg border border-border bg-muted/30 px-2 pb-2 pt-3"
+      className="relative flex h-28 w-full flex-col justify-end overflow-hidden rounded-2xl border border-border bg-muted/30 px-2 pb-2 pt-3"
     >
       <span className="absolute right-2 top-1.5 text-[11px] font-medium tabular-nums text-subtle-foreground">
         {formatChatWidth(width)}

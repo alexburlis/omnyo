@@ -83,7 +83,7 @@ On touchscreens, hold the icon to open the overview. Click or tap the icon to to
 ## The list
 
 The list follows Omnyo's rail selection. A project shows only its chats, without
-repeating its name: Omnyo's title bar names the project, and the New thread row
+repeating its name: Omnyo's title bar names the project, and the New chat row
 counts its chats. Each chat takes one line: a state dot, the title, and a muted
 pencil when it has an unsent draft. A long title fades out at its trailing edge
 instead of ending in an ellipsis. The dot shows the state, including for the

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { useEffect } from "react";
 import {
   act,
   cleanup,
@@ -174,4 +175,149 @@ it("keeps every control inline on a phone instead of an overflow sheet", () => {
     screen.queryByRole("button", { name: "More composer controls" }),
   ).toBeNull();
   expect(screen.getByRole("button", { name: "Suggest a reply" })).toBeTruthy();
+});
+
+it("keeps pinned status chips inline without remounting while collapsing extras first", () => {
+  let availableWidth = 400;
+  let pinnedWidth = 100;
+  const extrasWidth = 220;
+  const resizeCallbacks = new Set<() => void>();
+
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+    () => availableWidth,
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.hasAttribute("data-composer-rail-pinned")) return pinnedWidth;
+
+      return extrasWidth;
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      readonly targets = new Set<Element>();
+      constructor(readonly callback: ResizeObserverCallback) {}
+      readonly trigger = () =>
+        this.callback(
+          [...this.targets].map((target) => ({
+            target,
+            contentRect: target.getBoundingClientRect(),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          })),
+          this,
+        );
+      observe(target: Element) {
+        this.targets.add(target);
+        resizeCallbacks.add(this.trigger);
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+      }
+      disconnect() {
+        resizeCallbacks.delete(this.trigger);
+        this.targets.clear();
+      }
+    },
+  );
+
+  let pinnedMounts = 0;
+
+  function PinnedChip() {
+    useEffect(() => {
+      pinnedMounts += 1;
+    }, []);
+
+    return <button type="button">localhost:5183</button>;
+  }
+
+  render(
+    <ComposerRailExtras pinned={<PinnedChip />}>
+      <button type="button">Compact history</button>
+    </ComposerRailExtras>,
+  );
+
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compact history" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "More composer controls" }),
+  ).toBeNull();
+  expect(pinnedMounts).toBe(1);
+
+  act(() => {
+    availableWidth = 150;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Compact history" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "More composer controls" }),
+  ).toBeTruthy();
+  expect(
+    document.querySelector("[data-composer-rail-pinned-indicator]"),
+  ).toBeNull();
+  expect(pinnedMounts).toBe(1);
+
+  act(() => {
+    availableWidth = 110;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+
+  expect(screen.queryByRole("button", { name: "localhost:5183" })).toBeNull();
+  expect(
+    document.querySelector("[data-composer-rail-pinned-indicator]"),
+  ).not.toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "More composer controls" }),
+  );
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compact history" })).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+
+  act(() => {
+    availableWidth = 150;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Compact history" })).toBeNull();
+
+  act(() => {
+    availableWidth = 400;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+  expect(
+    screen.queryByRole("button", { name: "More composer controls" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compact history" })).toBeTruthy();
+
+  const mountsBeforeEmpty = pinnedMounts;
+
+  act(() => {
+    pinnedWidth = 0;
+    availableWidth = 150;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+  expect(
+    document.querySelector("[data-composer-rail-pinned-indicator]"),
+  ).toBeNull();
+  expect(pinnedMounts).toBe(mountsBeforeEmpty);
+
+  act(() => {
+    pinnedWidth = 100;
+
+    for (const callback of [...resizeCallbacks]) callback();
+  });
+  expect(screen.getByRole("button", { name: "localhost:5183" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Compact history" })).toBeNull();
+  expect(pinnedMounts).toBe(mountsBeforeEmpty);
 });

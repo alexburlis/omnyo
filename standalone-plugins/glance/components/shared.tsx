@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon, experimental_useSidebarThreads } from "@omnyo/plugin-sdk/app";
 import type { CardPhase, FactTone } from "../contract";
-import type { Readiness } from "./readiness";
+import type { GlanceKind, GlanceStep } from "./glance-model";
 import type { PresentationStatus } from "./presentation";
+import type { Readiness } from "./readiness";
 
 export const statusLabels: Record<PresentationStatus, string> = {
   "needs-you": "Needs you",
@@ -51,6 +52,8 @@ export const toneClasses: Record<FactTone, string> = {
   info: "text-primary",
   muted: "text-muted-foreground",
 };
+
+export const GLANCE_PHASES: readonly CardPhase[] = ["investigate", "build", "test", "ship"];
 
 interface StatusChipProps {
   status: PresentationStatus;
@@ -115,6 +118,178 @@ export function PhaseLane({ phase, status, id }: PhaseLaneProps) {
       <span aria-hidden="true" className="hidden truncate sm:inline">
         {phaseLabels[phase]}
       </span>
+    </span>
+  );
+}
+
+interface GlanceStatusMarkProps {
+  kind: GlanceKind;
+  step: GlanceStep | null;
+  complete: boolean;
+}
+
+export function GlanceStatusMark({ kind, step }: GlanceStatusMarkProps) {
+  switch (kind) {
+    case "working":
+    case "waiting":
+      if (step === null) {
+        return (
+          <span
+            data-glance-mark={kind}
+            aria-hidden="true"
+            className={`size-2 rounded-full ${kind === "working" ? "bg-timeline-accent" : "bg-timeline-accent/45"}`}
+          />
+        );
+      }
+
+      return (
+        <span
+          data-glance-mark={kind}
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center gap-[2px]"
+        >
+          {GLANCE_PHASES.map((phase, index) => (
+            <span
+              key={phase}
+              className={`h-[3px] w-[5px] rounded-full ${
+                index + 1 <= step
+                  ? kind === "working"
+                    ? "bg-timeline-accent"
+                    : index + 1 === step
+                      ? "bg-timeline-accent/45"
+                      : "bg-timeline-accent/70"
+                  : "bg-foreground/12"
+              }`}
+            />
+          ))}
+        </span>
+      );
+
+    case "needs-you":
+      return (
+        <span
+          data-glance-mark={kind}
+          aria-hidden="true"
+          className="size-2 rounded-full bg-warning ring-[3px] ring-warning/20"
+        />
+      );
+
+    case "blocked":
+      return (
+        <Icon
+          name="Unavailable"
+          data-glance-mark={kind}
+          className="size-3.5 text-destructive-text"
+          aria-hidden="true"
+        />
+      );
+
+    case "failed":
+      return (
+        <Icon
+          name="CircleX"
+          data-glance-mark={kind}
+          className="size-3.5 text-destructive-text"
+          aria-hidden="true"
+        />
+      );
+
+    case "done":
+      return (
+        <Icon
+          name="CircleCheck"
+          data-glance-mark={kind}
+          className="size-3.5 text-success"
+          aria-hidden="true"
+        />
+      );
+
+    case "ready-to-archive":
+      return (
+        <Icon
+          name="Archive"
+          data-glance-mark={kind}
+          className="size-3.5 text-success"
+          aria-hidden="true"
+        />
+      );
+
+    case "idle":
+      return (
+        <span
+          data-glance-mark={kind}
+          aria-hidden="true"
+          className="size-1.5 rounded-full bg-subtle-foreground/60"
+        />
+      );
+  }
+}
+
+interface GlancePhaseMeterProps {
+  step: GlanceStep;
+  complete: boolean;
+  kind: GlanceKind;
+  id?: string;
+  className?: string;
+}
+
+function phaseSegmentTone(
+  segmentStep: number,
+  step: GlanceStep,
+  complete: boolean,
+  kind: GlanceKind,
+): string {
+  if (complete) return "bg-success";
+
+  if (segmentStep < step) return "bg-timeline-accent";
+
+  if (segmentStep > step) return "bg-foreground/10";
+
+  switch (kind) {
+    case "working":
+      return "bg-timeline-accent/25";
+    case "waiting":
+      return "bg-timeline-accent/50";
+    case "needs-you":
+      return "bg-warning";
+    case "blocked":
+    case "failed":
+      return "bg-destructive";
+    case "ready-to-archive":
+    case "done":
+    case "idle":
+      return "bg-timeline-accent";
+  }
+}
+
+export function GlancePhaseMeter({
+  step,
+  complete,
+  kind,
+  id,
+  className = "grid grid-cols-4 gap-1",
+}: GlancePhaseMeterProps) {
+  const activePhase = GLANCE_PHASES[step - 1] ?? "investigate";
+  const label = complete ? "Done, 4 of 4" : `Phase: ${phaseLabels[activePhase]}, step ${step} of 4`;
+
+  return (
+    <span id={id} role="img" aria-label={label} title={label} className={className}>
+      {GLANCE_PHASES.map((phase, index) => {
+        const segmentStep = index + 1;
+        const sweeping = !complete && segmentStep === step && kind === "working";
+
+        return (
+          <span
+            key={phase}
+            aria-hidden="true"
+            className={`relative h-1 overflow-hidden rounded-full transition-colors duration-(--motion-duration-slow) ease-(--motion-ease-standard) motion-reduce:transition-none ${phaseSegmentTone(segmentStep, step, complete, kind)}`}
+          >
+            {sweeping ? (
+              <span className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-timeline-accent motion-safe:animate-[glance-sweep_calc(var(--motion-duration-slow)*4)_var(--motion-ease-smooth)_infinite] motion-reduce:w-full motion-reduce:animate-none" />
+            ) : null}
+          </span>
+        );
+      })}
     </span>
   );
 }

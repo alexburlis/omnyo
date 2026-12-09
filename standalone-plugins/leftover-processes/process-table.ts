@@ -59,6 +59,8 @@ const COMMAND_DISPLAY_LIMIT = 160;
 
 export const READ_TAGS_PERL = String.raw`
 ${LEGACY_PROCESS_TAGS_IMPORTER_V1}
+my $usage = $ARGV[0] eq "--usage";
+shift @ARGV if $usage;
 my $size = 1 << 20;
 my $buffer = "\0" x $size;
 for my $pid (@ARGV) {
@@ -68,6 +70,9 @@ for my $pid (@ARGV) {
   my %tags;
   for my $entry (split /\0+/, substr($buffer, 4, unpack("Q", $length) - 4)) {
     read_process_tag_v1(\%tags, $entry);
+    if ($usage && $entry =~ /^OMNYO_ACP_DYNAMIC_TOOL_THREAD_ID=([A-Za-z0-9_-]{1,128})$/) {
+      print "!acp\t$pid\t$1\n";
+    }
   }
   if (!eval { import_legacy_process_tags_v1(\%tags); 1 }) {
     print "!ownership\t$pid\n";
@@ -339,6 +344,54 @@ function runsFromAppVersions(row: ProcessRow, appVersionsRoot: string): boolean 
   return (
     comm.startsWith(appVersionsRoot) || scriptArgument(comm, command).startsWith(appVersionsRoot)
   );
+}
+
+export function withAcpUsageOwners(
+  rows: ProcessRow[],
+  proxyThreads: ReadonlyMap<number, string>,
+  dataDir: string,
+  unverifiedPids: ReadonlySet<number> = new Set(),
+): ProcessRow[] {
+  if (proxyThreads.size === 0) return rows;
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const owners = new Map<number, string | null>();
+  const artifactRoot = dataDir + "/plugin-host-artifacts/omnyo--provider-acp-next/";
+
+  for (const [pid, threadId] of proxyThreads) {
+    const proxy = byPid.get(pid);
+
+    if (!proxy?.details || unverifiedPids.has(pid)) continue;
+
+    const args = scriptArgument(proxy.details.comm, proxy.details.command);
+
+    if (
+      !args.startsWith(artifactRoot) ||
+      !/^[a-f0-9]{64}\/host\.mjs --mcp-stdio$/.test(args.slice(artifactRoot.length))
+    )
+      continue;
+    const artifact = args.slice(0, -" --mcp-stdio".length);
+    const agent = byPid.get(proxy.ppid);
+    const worker = agent && byPid.get(agent.ppid);
+
+    if (
+      !agent?.details ||
+      !worker?.details ||
+      !isBridgeWorker(worker) ||
+      !worker.details.command.includes(" " + artifact + " ")
+    )
+      continue;
+
+    const previous = owners.get(agent.pid);
+    owners.set(agent.pid, previous === undefined || previous === threadId ? threadId : null);
+  }
+
+  return rows.map((row) => {
+    const threadId = owners.get(row.pid);
+
+    if (!threadId || row.threadId !== null || row.storage !== null) return row;
+
+    return { ...row, threadId, storage: posix.join(dataDir, "thread-storage", threadId) };
+  });
 }
 
 export function safeExecutableName(executable: string): string {

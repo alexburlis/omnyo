@@ -63,6 +63,10 @@ the composer whenever Tidy recommends archiving the current chat. It stays visib
 without opening the chat card and disappears when the chat has new work. The inline
 phone card leaves Archive to this row and wraps its summary text.
 
+Blocked, failed and notice banners above the composer use the shared one-row
+`Notice`: a tone icon, the title, the reason, the next actor and Retry, Dismiss or
+Open failed chat on a single 32 px line that wraps only when the text needs it.
+
 The side card counts as seen while it shows. The title bar pill counts only while
 its card is open. Older hosts keep the card above the composer.
 
@@ -317,18 +321,24 @@ fresh, and refresh settles after the card and history requests finish.
 
 ## Dev servers
 
-On desktop, the composer toolbar shows this chat's active managed previews and one
-recent stopped server as chips. A running server's chip opens its preview. Any other
-chip opens the dev-server popup, which holds the full controls. More than two servers
-share one chip that shows the count. On mobile, a server button in the chat
-header shows the count and status; tap it to open the same controls in Omnyo's drawer.
-The mobile composer has no server chips. In the popup and the drawer, each server is a row with a status dot, its
-address, a status badge, its machine and one action; long addresses truncate without
-pushing the action out of view. **Open** opens a running preview, and **Restart** runs
-a stopped or failed server's saved command again on its owning machine. A failed
-server shows its exit message under the address with one sentence saying what to do.
-Host-offline, unknown and occupied-port states stay visible with a plain explanation
-and no unsafe restart.
+On desktop, the composer toolbar keeps this chat's active managed previews and one
+recent stopped server pinned inline next to the submit button with explicit `localhost:<port>`
+addresses. A running server renders as an inline chip with a direct arrow link (`Open`), an
+inline restart button (`Restart`), and a details trigger opening a small anchored popover with
+status metadata, **Open**, **Restart**, and **Copy URL**; stopped servers show a red status dot
+and inline restart button without a visible "Stopped" label (both on the chip and in the
+compact anchored popover/list), failed servers show their state and inline restart button on
+the chip with the same compact anchored popover, while other non-running states (`Port in use`,
+`Computer offline`, `Status unknown`) show their state
+and open the anchored popover without a full-width composer panel. More than two servers or a
+refresh error share one compact chip that opens an anchored list popover. On mobile, a server button in the chat
+header shows the count and status; tap it to open the same compact controls in Omnyo's drawer.
+The mobile composer has no server chips. Each compact entry shows its status dot,
+address, status, machine and actions without truncating controls out of view. **Open** opens a running preview, and **Restart** either
+starts a stopped or failed server again or stops and restarts an owned running server on
+its owning machine. A failed server shows its exit message only as tooltip detail and keeps restart available. Host-offline, unknown and occupied-port states stay visible with
+a plain explanation and no unsafe open or restart. Live server registrations, crashes, and
+handoffs/forks within the same workspace update the shelf automatically over realtime.
 
 The shelf remembers online observations in Glance's database across reloads. The
 recent stopped server shows **Last seen running …** with the time it was last

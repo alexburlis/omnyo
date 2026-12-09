@@ -1,5 +1,6 @@
 import { hostDaemonContributedEnvEntrySchema } from "./commands.js";
 import { desktopBrowserChangedSchema } from "./desktop-browser.js";
+import { hostDaemonPreviewStatusChangedMessageSchema } from "./previews.js";
 import {
   serverMovedMessageSchema,
   serverMoveProgressMessageSchema,
@@ -871,6 +872,7 @@ const hostDaemonTerminalErrorMessageSchema = z
 
 export const hostDaemonDaemonWsMessageSchema = z.discriminatedUnion("type", [
   desktopBrowserChangedSchema,
+  hostDaemonPreviewStatusChangedMessageSchema,
   hostDaemonMachineShutdownAckMessageSchema,
   hostDaemonHeartbeatMessageSchema,
   z

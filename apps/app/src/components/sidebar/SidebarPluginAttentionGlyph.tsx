@@ -1,9 +1,16 @@
 import { useEffect } from "react";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { getToolsOwnedCollectionRoutePath } from "@/components/tools/tools-navigation";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar.js";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
@@ -27,6 +34,8 @@ export function SidebarPluginAttentionGlyph({
   className: string;
   onNavigate?: () => void;
 }) {
+  const navigate = useNavigate();
+
   const plugins = pluginsNeedingAttention(
     usePluginList({ enabled: true }).data?.plugins ?? [],
   );
@@ -50,27 +59,54 @@ export function SidebarPluginAttentionGlyph({
 
   if (key === null || key === acknowledgedKey) return null;
   const label = pluginAttentionLabel(plugins);
+  const pluginsPath = getToolsOwnedCollectionRoutePath("plugins");
 
   return (
-    <SidebarMenuItem className="shrink-0">
-      <SidebarMenuButton
-        asChild
-        aria-label={label}
-        tooltip={{ children: label, hidden: false, side: "top" }}
-        className={cn(className, "text-warning-text hover:text-warning-text")}
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <SidebarMenuItem className="shrink-0">
+          <SidebarMenuButton
+            asChild
+            aria-label={label}
+            tooltip={{ children: label, hidden: false, side: "top" }}
+            className={cn(
+              className,
+              "text-warning-text hover:text-warning-text",
+            )}
+          >
+            <Link
+              to={pluginsPath}
+              onClick={() => {
+                setAcknowledgedKey(key);
+                onNavigate?.();
+              }}
+              data-testid="sidebar-plugin-attention-glyph"
+            >
+              <Icon name="AlertTriangle" />
+              <span className="sr-only">{label}</span>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel("Plugin attention actions")}
       >
-        <Link
-          to={getToolsOwnedCollectionRoutePath("plugins")}
-          onClick={() => {
+        <ContextMenuItem
+          onSelect={() => {
             setAcknowledgedKey(key);
             onNavigate?.();
+            void navigate(pluginsPath);
           }}
-          data-testid="sidebar-plugin-attention-glyph"
         >
-          <Icon name="AlertTriangle" />
-          <span className="sr-only">{label}</span>
-        </Link>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
+          <Icon name="Plug02" aria-hidden />
+          View plugins
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => setAcknowledgedKey(key)}>
+          <Icon name="Check" aria-hidden />
+          Acknowledge warning
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

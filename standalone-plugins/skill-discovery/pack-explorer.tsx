@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   UrlLink,
   useRpc,
   useSdk,
   type experimental_PluginBrowserSdk,
 } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { z } from "zod";
 import type { Collection, Workspace } from "./library-contract";
 import type { libraryRpc } from "./library-rpc";
@@ -162,37 +164,61 @@ function PackContents({ pack, inspect }: { pack: SkillPack; inspect: boolean }) 
                 const summary = skillSummary(skill);
 
                 return (
-                  <details key={skill.id} className="sd-pack-skill" open={inspect && singleSkill}>
-                    <summary className="sd-pack-skill-summary">
-                      <span className="sd-pack-skill-title">
-                        <strong>{skill.id}</strong>
-                        <span className="sd-pack-skill-count">
-                          {skill.files.length} {skill.files.length === 1 ? "file" : "files"}
+                  <ResourceContextMenu
+                    key={skill.id}
+                    label={skill.id}
+                    items={[
+                      {
+                        label: "Copy skill ID",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: skill.id }),
+                      },
+                      ...(skill.files.length === 1 && skill.files[0]
+                        ? [
+                            {
+                              label: "Copy file path",
+                              icon: "Copy" as const,
+                              onSelect: () =>
+                                void experimental_copyToClipboard({
+                                  text: skill.files[0]?.path ?? "",
+                                }),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  >
+                    <details className="sd-pack-skill" open={inspect && singleSkill}>
+                      <summary className="sd-pack-skill-summary">
+                        <span className="sd-pack-skill-title">
+                          <strong>{skill.id}</strong>
+                          <span className="sd-pack-skill-count">
+                            {skill.files.length} {skill.files.length === 1 ? "file" : "files"}
+                          </span>
                         </span>
-                      </span>
-                      {summary && <small className="sd-pack-skill-desc">{summary}</small>}
-                    </summary>
-                    <div className="sd-pack-skill-files">
-                      {skill.files.map((file) =>
-                        inspect ? (
-                          <details
-                            key={file.path}
-                            className="sd-pack-file"
-                            open={singleSkill && skill.files.length === 1}
-                          >
-                            <summary>
+                        {summary && <small className="sd-pack-skill-desc">{summary}</small>}
+                      </summary>
+                      <div className="sd-pack-skill-files">
+                        {skill.files.map((file) =>
+                          inspect ? (
+                            <details
+                              key={file.path}
+                              className="sd-pack-file"
+                              open={singleSkill && skill.files.length === 1}
+                            >
+                              <summary>
+                                <code>{file.path}</code>
+                              </summary>
+                              <pre className="sd-file-content">{file.content}</pre>
+                            </details>
+                          ) : (
+                            <div key={file.path} className="sd-pack-file-static">
                               <code>{file.path}</code>
-                            </summary>
-                            <pre className="sd-file-content">{file.content}</pre>
-                          </details>
-                        ) : (
-                          <div key={file.path} className="sd-pack-file-static">
-                            <code>{file.path}</code>
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  </details>
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    </details>
+                  </ResourceContextMenu>
                 );
               })}
             </div>
@@ -204,22 +230,39 @@ function PackContents({ pack, inspect }: { pack: SkillPack; inspect: boolean }) 
           <h3>Saved prompts ({pack.prompts.length})</h3>
           <div className="sd-pack-skill-list">
             {pack.prompts.map((prompt, index) => (
-              <div key={`${index}:${prompt.title}`} className="sd-pack-skill">
-                {inspect ? (
-                  <details>
-                    <summary className="sd-pack-skill-summary">
+              <ResourceContextMenu
+                key={`${index}:${prompt.title}`}
+                label={prompt.title}
+                items={[
+                  {
+                    label: "Copy prompt",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: prompt.body }),
+                  },
+                  {
+                    label: "Copy title",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: prompt.title }),
+                  },
+                ]}
+              >
+                <div className="sd-pack-skill">
+                  {inspect ? (
+                    <details>
+                      <summary className="sd-pack-skill-summary">
+                        <strong>{prompt.title}</strong>
+                      </summary>
+                      <div className="sd-pack-skill-files">
+                        <pre className="sd-file-content">{prompt.body}</pre>
+                      </div>
+                    </details>
+                  ) : (
+                    <div className="sd-pack-skill-summary">
                       <strong>{prompt.title}</strong>
-                    </summary>
-                    <div className="sd-pack-skill-files">
-                      <pre className="sd-file-content">{prompt.body}</pre>
                     </div>
-                  </details>
-                ) : (
-                  <div className="sd-pack-skill-summary">
-                    <strong>{prompt.title}</strong>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              </ResourceContextMenu>
             ))}
           </div>
         </div>
@@ -1034,7 +1077,7 @@ export function PackExportForm({
   const preview = exportState.kind === "ready" ? exportState : null;
 
   return (
-    <div className="sd-notice">
+    <div className="sd-editor">
       <h3>Export {collection.title}</h3>
       <p>Exports linked skills and saved prompts. Project references stay in their workspace.</p>
       <form

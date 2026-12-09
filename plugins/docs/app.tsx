@@ -28,6 +28,11 @@ import {
   type DocumentIO,
 } from "./document-session.js";
 import { Icon } from "@/components/ui/icon";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import {
   Tooltip,
   TooltipContent,
@@ -64,8 +69,6 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
-import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import FileAddIcon from "@hugeicons/core-free-icons/FileAddIcon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
@@ -93,6 +96,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -1230,12 +1234,12 @@ function InlineDocument({
       </header>
       {(state.error || askError) && (
         <div
-          className="flex items-center gap-2 px-4 py-2 text-xs text-destructive-text"
+          className="flex items-center gap-2 px-4 py-1.5 text-xs leading-5 text-destructive-text"
           role="alert"
         >
           <span>{state.error || askError}</span>
           <Button
-            size="sm"
+            size="xs"
             variant="ghost"
             onClick={() =>
               void (state.dirty ? session.flush() : session.refresh()).catch(
@@ -1331,9 +1335,9 @@ function DocsDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
 
   if (!document) {
     return (
-      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive-text">
+      <Notice tone="error" className="my-3">
         Invalid Docs link. Expected a vault and a Markdown or HTML path.
-      </div>
+      </Notice>
     );
   }
 
@@ -1926,8 +1930,8 @@ function Tree({
   data: NotesData;
   selectedPath: string | null;
   onOpen(path: string): void;
-  onNewNote(): void;
-  onNewFolder(): void;
+  onNewNote(parent?: string): void;
+  onNewFolder(parent?: string): void;
   onDeleteFile(path: string): void;
   onReorderFiles(parent: string, paths: string[]): void;
   onMoveFile(
@@ -2094,6 +2098,26 @@ function Tree({
     clearDrag();
   };
 
+  const copyPathToClipboard = (path: string) => {
+    void experimental_copyToClipboard({ text: path }).then((copied) => {
+      if (copied) toast.success("Path copied");
+      else toast.error("Failed to copy path");
+    });
+  };
+
+  const containerMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "New note",
+      icon: "FilePlus",
+      onSelect: () => onNewNote(),
+    },
+    {
+      label: "New folder",
+      icon: "FolderPlus",
+      onSelect: () => onNewFolder(),
+    },
+  ];
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-sidebar">
       <div className="relative flex items-center gap-1 p-2">
@@ -2102,8 +2126,8 @@ function Tree({
           searchOpen={searchOpen}
           onQueryChange={setQuery}
           onSearchOpenChange={setSearchOpen}
-          onNewNote={onNewNote}
-          onNewFolder={onNewFolder}
+          onNewNote={() => onNewNote()}
+          onNewFolder={() => onNewFolder()}
         />
         {draggingPath && dirname(draggingPath) ? (
           <button
@@ -2127,10 +2151,15 @@ function Tree({
           </button>
         ) : null}
       </div>
-      <nav
-        aria-label="Notes"
-        className="relative min-h-0 flex-1 overflow-y-auto p-1.5"
+      <ResourceContextMenu
+        label="Notes"
+        items={containerMenuItems}
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
       >
+        <nav
+          aria-label="Notes"
+          className="relative min-h-0 flex-1 overflow-y-auto p-1.5"
+        >
         {data.error ? (
           <div className="p-3 text-xs text-destructive-text">{data.error}</div>
         ) : null}
@@ -2231,7 +2260,52 @@ function Tree({
           );
 
           if (isFolder) {
-            return <div key={`${entry.kind}:${entry.path}`}>{row}</div>;
+            const isCollapsed = collapsed.has(entry.path);
+
+            return (
+              <ContextMenu key={`${entry.kind}:${entry.path}`}>
+                <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+                <ContextMenuContent
+                  aria-label={`${label} folder actions`}
+                  size="compact"
+                >
+                  <ContextMenuItem
+                    onSelect={() =>
+                      setCollapsed((current) => {
+                        const next = new Set(current);
+
+                        if (next.has(entry.path)) next.delete(entry.path);
+                        else next.add(entry.path);
+
+                        return next;
+                      })
+                    }
+                  >
+                    <Icon
+                      name={isCollapsed ? "ChevronRight" : "ChevronDown"}
+                      aria-hidden="true"
+                    />
+                    {isCollapsed ? "Expand" : "Collapse"}
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => onNewNote(entry.path)}>
+                    <Icon name="FilePlus" aria-hidden="true" />
+                    New note
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => onNewFolder(entry.path)}>
+                    <Icon name="FolderPlus" aria-hidden="true" />
+                    New folder
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    onSelect={() => copyPathToClipboard(entry.path)}
+                  >
+                    <Icon name="Copy" aria-hidden="true" />
+                    Copy path
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            );
           }
 
           return (
@@ -2239,22 +2313,16 @@ function Tree({
               <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
               <ContextMenuContent
                 aria-label={`${label} actions`}
-                className="min-w-40"
+                size="compact"
               >
+                <ContextMenuItem onSelect={() => onOpen(entry.path)}>
+                  <Icon name="ArrowUpRight" aria-hidden="true" />
+                  Open
+                </ContextMenuItem>
                 <ContextMenuItem
-                  onSelect={() => {
-                    if (
-                      typeof navigator !== "undefined" &&
-                      navigator.clipboard
-                    ) {
-                      void navigator.clipboard
-                        .writeText(entry.path)
-                        .then(() => toast.success("Path copied"))
-                        .catch(() => toast.error("Failed to copy path"));
-                    }
-                  }}
+                  onSelect={() => copyPathToClipboard(entry.path)}
                 >
-                  <HugeiconsIcon icon={Copy01Icon} className="size-4" />
+                  <Icon name="Copy" aria-hidden="true" />
                   Copy path
                 </ContextMenuItem>
                 <ContextMenuSeparator />
@@ -2262,7 +2330,7 @@ function Tree({
                   variant="destructive"
                   onSelect={() => onDeleteFile(entry.path)}
                 >
-                  <HugeiconsIcon icon={Delete02Icon} className="size-4" />
+                  <Icon name="Trash2" aria-hidden="true" />
                   Delete
                 </ContextMenuItem>
               </ContextMenuContent>
@@ -2274,7 +2342,8 @@ function Tree({
             Tree truncated at 5,000 entries.
           </div>
         ) : null}
-      </nav>
+        </nav>
+      </ResourceContextMenu>
       <div className="grid gap-1.5 border-t border-border p-2">
         <div className="flex items-center gap-1">
           <Select value={data.vault.id} onValueChange={onVaultChange}>
@@ -2358,6 +2427,7 @@ function NotesWorkspace({
 
   const route = parseRoute(subPath);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [folderParent, setFolderParent] = useState("");
   const [folderName, setFolderName] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
@@ -2411,11 +2481,11 @@ function NotesWorkspace({
 
   const selectedFolder = filePath ? dirname(filePath) : "";
 
-  const newNote = () =>
+  const newNote = (parent = selectedFolder) =>
     void rpc
       .call("createNote", {
         vaultId: activeVaultId,
-        parent: selectedFolder,
+        parent,
         name: "Untitled",
       })
       .then((value) => {
@@ -2425,12 +2495,18 @@ function NotesWorkspace({
         }
       });
 
+  const openNewFolderDialog = (parent = selectedFolder) => {
+    setFolderParent(parent);
+    setFolderError(null);
+    setFolderDialogOpen(true);
+  };
+
   const createFolder = async () => {
     const name = folderName.trim();
 
     if (!name) return;
     setFolderError(null);
-    const target = selectedFolder ? `${selectedFolder}/${name}` : name;
+    const target = folderParent ? `${folderParent}/${name}` : name;
 
     try {
       await rpc.call("createFolder", { vaultId: activeVaultId, path: target });
@@ -2552,7 +2628,7 @@ function NotesWorkspace({
             selectedPath={filePath}
             onOpen={open}
             onNewNote={newNote}
-            onNewFolder={() => setFolderDialogOpen(true)}
+            onNewFolder={openNewFolderDialog}
             onDeleteFile={(path) => void deleteFile(path)}
             onReorderFiles={(parent, paths) => void reorderFiles(parent, paths)}
             onMoveFile={(sourcePath, targetFolder, targetOrder) =>
@@ -2583,7 +2659,7 @@ function NotesWorkspace({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
             <p>Select a note or HTML page.</p>
-            <Button size="sm" variant="outline" onClick={newNote}>
+            <Button size="sm" variant="outline" onClick={() => newNote()}>
               New note
             </Button>
           </div>
@@ -2603,8 +2679,8 @@ function NotesWorkspace({
                 <DialogTitle>New folder</DialogTitle>
                 <DialogDescription>
                   Create it{" "}
-                  {selectedFolder
-                    ? `inside ${selectedFolder}`
+                  {folderParent
+                    ? `inside ${folderParent}`
                     : "at the vault root"}
                   .
                 </DialogDescription>

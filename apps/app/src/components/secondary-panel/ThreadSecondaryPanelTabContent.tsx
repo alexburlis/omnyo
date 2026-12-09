@@ -1,3 +1,4 @@
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { type ReactNode, useEffect, useMemo } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { DiffPresentation } from "@/components/code/code-rendering";
@@ -241,7 +242,7 @@ export function GitDiffLoadingSkeleton() {
           (_, index) => (
             <div
               key={`git-diff-skeleton-${index}`}
-              className="overflow-clip rounded-lg border border-border bg-background"
+              className="overflow-clip rounded-2xl border border-border bg-background"
             >
               <div className="flex h-8 items-center justify-between gap-2 py-1.5 pl-2 pr-3">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -331,11 +332,11 @@ export function GitDiffTabContent({
         tone="error"
         role="alert"
         title="Couldn’t load the changes"
-        description={
-          diffFilesError instanceof Error && diffFilesError.message.trim()
-            ? diffFilesError.message
-            : "Something went wrong while reading this workspace’s Git changes."
-        }
+        description={formatErrorForDisplay(
+          diffFilesError,
+          "Could not read this workspace’s Git changes.",
+          "git_diff_load_failed",
+        )}
         actions={
           isQueryEnabled ? (
             <Button
@@ -392,10 +393,10 @@ export function GitDiffTabContent({
       {diffFilesResponse.truncated ? (
         <Alert className="mx-4 mb-2 w-auto" role="status">
           <Icon name="Info" aria-hidden />
-          <AlertTitle className="text-xs">
+          <AlertTitle>
             Showing the first {diffFilesResponse.files.length} changed files
           </AlertTitle>
-          <AlertDescription className="text-xs">
+          <AlertDescription>
             There are more changes than this panel can list.
           </AlertDescription>
         </Alert>

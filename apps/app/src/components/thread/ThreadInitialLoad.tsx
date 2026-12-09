@@ -7,10 +7,22 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
+import { isInsideNativeShell } from "@/lib/native-shell";
 import { isRecentPendingChatHandoff } from "@/lib/pending-chat-creations";
 
-const SUPPORTING_DATA_WAIT_MS = 1_000;
+const COMPACT_SUPPORTING_DATA_WAIT_MS = 100;
+
+const DESKTOP_SUPPORTING_DATA_WAIT_MS = 210;
+
+function resolveSupportingDataWaitMs(): number {
+  return isInsideNativeShell() || getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY)
+    ? COMPACT_SUPPORTING_DATA_WAIT_MS
+    : DESKTOP_SUPPORTING_DATA_WAIT_MS;
+}
 
 const HANDOFF_ENTRANCE_MS = MOTION_DURATION_MS.base + MOTION_DURATION_MS.fast;
 
@@ -175,12 +187,18 @@ export function InitialLoadSurface({
     };
   }, [load, threadId]);
 
+  useLayoutEffect(() => {
+    if (threadId === undefined || revealed) return;
+
+    return beginForegroundThreadOpen(threadId);
+  }, [revealed, threadId]);
+
   useEffect(() => {
     if (threadId === undefined) return;
 
     const timer = setTimeout(
       () => load.expireSupportingData(),
-      SUPPORTING_DATA_WAIT_MS,
+      resolveSupportingDataWaitMs(),
     );
 
     return () => clearTimeout(timer);
@@ -195,12 +213,12 @@ export function InitialLoadSurface({
       return;
     }
 
-    const firstFrame = requestAnimationFrame(() => {
+    const firstCommit = window.setTimeout(() => {
       if (load.reveal()) setRevealed(true);
-    });
+    }, 0);
 
     return () => {
-      cancelAnimationFrame(firstFrame);
+      window.clearTimeout(firstCommit);
     };
   }, [load, pending, revealed, threadId]);
 

@@ -9,7 +9,11 @@ import {
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { appendThreadEvent } from "./thread-events.js";
-import { getLastThreadOutput } from "./thread-data.js";
+import {
+  getLastThreadErrorMessage,
+  getLastThreadOutput,
+} from "./thread-data.js";
+import { loadFailedTurnErrorMessage } from "./turn-failed.js";
 
 const CHILD_ACTIVITY_SUMMARY_CHAR_LIMIT = 280;
 
@@ -82,7 +86,12 @@ export function recordQuietParentChildActivity(
   const summary =
     args.state === "finished"
       ? summarizeChildOutput(getLastThreadOutput(deps.db, args.child.id))
-      : null;
+      : args.state === "failed"
+        ? summarizeChildOutput(
+            loadFailedTurnErrorMessage(deps.db, args.child.id) ??
+              getLastThreadErrorMessage(deps.db, args.child.id),
+          )
+        : null;
 
   const rowId = childActivityOperationId(args.child.id);
 

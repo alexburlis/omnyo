@@ -173,7 +173,7 @@ const STEP_ROW_BACKDROP_INSET_PX = 16;
 const STEP_ROW_BACKDROP_CLASS =
   "pl-4 [--message-action-backdrop:var(--background)] in-data-[surface-tone=sidebar]:[--message-action-backdrop:var(--sidebar)] group-hover/message:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] message-focus-visible:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)] data-[menu-open]:bg-[linear-gradient(to_right,transparent,var(--message-action-backdrop)_1rem)]";
 
-export const PROSE_COLUMN_INSET_CLASS = "px-2";
+export const PROSE_COLUMN_INSET_CLASS = "";
 
 export function findMessageActionTooltipCollisionBoundary(
   node: HTMLElement | null,
@@ -260,6 +260,69 @@ export function formatShortMessageTime(timestamp: number, now: Date): string {
   return `${day} - ${time}`;
 }
 
+const TIMESTAMP_WIDTH_CACHE_LIMIT = 256;
+
+const measuredTimestampWidthCache = new Map<string, number>();
+
+interface PendingTimestampMeasure {
+  label: string;
+  onMeasure: (width: number) => void;
+  onMeasured: () => void;
+}
+
+const pendingTimestampMeasures = new Map<
+  HTMLTimeElement,
+  PendingTimestampMeasure
+>();
+
+let timestampMeasureFrameId: number | null = null;
+
+function flushPendingTimestampMeasures(): void {
+  timestampMeasureFrameId = null;
+  const entries = [...pendingTimestampMeasures.entries()];
+  pendingTimestampMeasures.clear();
+
+  const measured: Array<{ entry: PendingTimestampMeasure; width: number }> = [];
+
+  for (const [node, entry] of entries) {
+    if (!node.isConnected) continue;
+    const width = Math.ceil(node.getBoundingClientRect().width);
+    measured.push({ entry, width });
+  }
+
+  for (const { entry, width } of measured) {
+    if (width > 0) {
+      if (measuredTimestampWidthCache.size >= TIMESTAMP_WIDTH_CACHE_LIMIT) {
+        const oldest = measuredTimestampWidthCache.keys().next().value;
+
+        if (oldest !== undefined) measuredTimestampWidthCache.delete(oldest);
+      }
+
+      measuredTimestampWidthCache.set(entry.label, width);
+      entry.onMeasured();
+    }
+
+    entry.onMeasure(width);
+  }
+}
+
+function scheduleTimestampMeasure(
+  node: HTMLTimeElement,
+  entry: PendingTimestampMeasure,
+): () => void {
+  pendingTimestampMeasures.set(node, entry);
+
+  if (timestampMeasureFrameId === null) {
+    timestampMeasureFrameId = window.requestAnimationFrame(
+      flushPendingTimestampMeasures,
+    );
+  }
+
+  return () => {
+    pendingTimestampMeasures.delete(node);
+  };
+}
+
 export function MessageTimestamp({
   timestamp,
   alignment = "start",
@@ -273,9 +336,43 @@ export function MessageTimestamp({
   const date = new Date(timestamp);
   const label = formatShortMessageTime(timestamp, new Date(now));
   const timeRef = useRef<HTMLTimeElement>(null);
+  const measuredLabelRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    onMeasure?.(Math.ceil(timeRef.current?.getBoundingClientRect().width ?? 0));
+    if (onMeasure === undefined || measuredLabelRef.current === label) return;
+
+    const cachedWidth = measuredTimestampWidthCache.get(label);
+
+    if (cachedWidth !== undefined) {
+      measuredLabelRef.current = label;
+      onMeasure(cachedWidth);
+
+      return;
+    }
+
+    const node = timeRef.current;
+
+    if (node === null) return;
+
+    if (
+      typeof window === "undefined" ||
+      typeof window.requestAnimationFrame !== "function"
+    ) {
+      const width = Math.ceil(node.getBoundingClientRect().width);
+
+      if (width > 0) measuredLabelRef.current = label;
+      onMeasure(width);
+
+      return;
+    }
+
+    return scheduleTimestampMeasure(node, {
+      label,
+      onMeasure,
+      onMeasured: () => {
+        measuredLabelRef.current = label;
+      },
+    });
   }, [label, onMeasure]);
 
   const exactTime = date.toLocaleString(undefined, {
@@ -298,7 +395,7 @@ export function MessageTimestamp({
                 dateTime={date.toISOString()}
                 className={cn(
                   MESSAGE_TIME_CLASS,
-                  alignment === "start" ? "pl-1" : "pr-1",
+                  alignment === "end" && "pr-1",
                 )}
                 data-message-time=""
               >
@@ -385,11 +482,17 @@ export function MessageActionBar({
     return <div aria-hidden className={MESSAGE_ACTION_SLOT_HEIGHT_CLASS} />;
   }
 
+  const timeLeads = alignment === "start" && !floatsOverStepWork;
+
   const rowClass = cn(
     ACTION_ROW_CLASS,
     alignment === "end"
       ? BUBBLE_ALIGN_OFFSET_CLASS
-      : cn("left-0", PROSE_ALIGN_INSET_CLASS),
+      : cn(
+          "left-0",
+          (!timeLeads || (!showTimestamp && !hasTimestampAccessory)) &&
+            PROSE_ALIGN_INSET_CLASS,
+        ),
     floatsOverStepWork && cn(STEP_ROW_ALIGN_CLASS, STEP_ROW_BACKDROP_CLASS),
   );
 
@@ -406,8 +509,6 @@ export function MessageActionBar({
       {timestampAccessory}
     </span>
   ) : null;
-
-  const timeLeads = alignment === "start" && !floatsOverStepWork;
 
   const slotClass = cn(
     "relative w-full",

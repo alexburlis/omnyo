@@ -1,3 +1,4 @@
+import { fileToBase64 } from "@/lib/file-to-base64";
 import {
   getNativeShell,
   isNativeIosShell,
@@ -17,6 +18,7 @@ import { useMicrophoneSignal } from "./useMicrophoneSignal";
 import { useAudioInputDevices } from "./useAudioInputDevices";
 import { appToast } from "@/components/ui/app-toast";
 import { downloadBlob } from "@/lib/download-blob";
+import { createRandomUuid } from "@/lib/random-uuid";
 import type { VoiceDiagnostic } from "@omnyo/server-contract";
 import {
   initializeVoiceDiagnostics,
@@ -56,6 +58,7 @@ interface UseVoiceInputOptions {
     signal?: AbortSignal;
     recordingId: string;
     attempt: number;
+    willRetryProviderFailure: boolean;
   }) => Promise<string>;
   getPromptContext?: () => string | undefined;
   onPrepare?: () => void;
@@ -111,17 +114,6 @@ function waitForRetryDelay(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const parts: string[] = [];
-
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
-  }
-
-  return btoa(parts.join(""));
-}
-
 function releaseDetachedRecordingCapture(recording: VoiceRecording): void {
   recording.ownedRecordingStream?.close();
   recording.ownedRecordingStream = null;
@@ -133,7 +125,7 @@ function createVoiceTrace() {
   const started = Date.now();
 
   const report: VoiceDiagnostic = {
-    recordingId: crypto.randomUUID(),
+    recordingId: createRandomUuid(),
     attempt: 1,
     occurredAt: started,
     ...voiceClientIdentity(),
@@ -724,18 +716,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         }
       };
 
+      let recorderFailed = false;
       recorder.onerror = () => {
         snapshot();
-        emitVoiceDiagnostic(trace, "recording", "recorder_failed");
-
-        if (mediaRecorderRef.current === recorder)
-          showError("Voice recording failed", trace.report.recordingId);
-        else
-          appToast.error("Voice input failed", {
-            id: trace.report.recordingId,
-            description: "Voice recording failed",
-            persistent: true,
-          });
+        recorderFailed = true;
       };
 
       recorder.onstop = async () => {
@@ -788,6 +772,13 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         const startedAtMs = recording.startedAtMs ?? Date.now();
         const durationMs = Date.now() - startedAtMs;
         trace.report.durationMs = Math.min(86_400_000, Math.max(0, durationMs));
+
+        if (recorderFailed && recording.chunks.length === 0) {
+          reportError("Voice recording failed", "recorder_failed");
+          recording.releaseDelivery?.();
+
+          return;
+        }
 
         if (durationMs < MIN_RECORDING_DURATION_MS) {
           reportError(
@@ -869,6 +860,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
                     signal: abortController.signal,
                     recordingId: trace.report.recordingId,
                     attempt: trace.report.attempt,
+                    willRetryProviderFailure:
+                      transientRetries < AUTO_RETRY_DELAYS_MS.length,
                   }));
 
                 if (abortController.signal.aborted) return;

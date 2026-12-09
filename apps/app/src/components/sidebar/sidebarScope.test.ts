@@ -12,6 +12,7 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import {
+  projectHomeRoute,
   resolveLocationProject,
   SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
   useLocationProject,
@@ -22,6 +23,7 @@ import {
   sidebarSpaceForPath,
   scopedWindowTitle,
   sidebarSpaceRoute,
+  useSidebarProjectRoutes,
   useSidebarSpaceRoutes,
   useSidebarContentPathname,
 } from "./sidebarScope";
@@ -80,8 +82,10 @@ function renderScope(initialPath = "/", follow = false) {
     () => {
       if (follow) useSidebarScopeFollowsLocation();
       const spaceRoutes = useSidebarSpaceRoutes();
+      const projectHome = useSidebarProjectRoutes();
 
       return {
+        projectHome,
         location: useLocationProject(),
         scope: useSidebarScope(),
         setScope: useSetSidebarScope(),
@@ -445,7 +449,7 @@ describe("following the active chat", () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
-  it("leaves the user's choice alone until another chat opens", () => {
+  it("leaves the user's choice alone on the same chat until another chat opens", () => {
     storeScope({ kind: "project", projectId: "proj_app" });
     const { result } = renderScope("/projects/proj_web/threads/thr_web", true);
 
@@ -457,12 +461,6 @@ describe("following the active chat", () => {
     act(() =>
       result.current.setScope({ kind: "project", projectId: "proj_empty" }),
     );
-    act(() => {
-      void result.current.navigate("/settings");
-    });
-    act(() => {
-      void result.current.navigate("/projects/proj_web/threads/thr_web");
-    });
     expect(result.current.scope).toEqual({
       kind: "project",
       projectId: "proj_empty",
@@ -476,6 +474,45 @@ describe("following the active chat", () => {
       projectId: "proj_app",
     });
   });
+
+  it.each([
+    { label: "history returns", back: true },
+    { label: "a link reopens", back: false },
+  ])(
+    "follows the chat again when $label to it from another project's composer",
+    ({ back }) => {
+      storeScope({ kind: "project", projectId: "proj_web" });
+
+      const { result } = renderScope(
+        "/projects/proj_web/threads/thr_web",
+        true,
+      );
+
+      act(() =>
+        result.current.setScope({ kind: "project", projectId: "proj_empty" }),
+      );
+      act(() => {
+        void result.current.navigate("/", {
+          state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
+        });
+      });
+      expect(result.current.scope).toEqual({
+        kind: "project",
+        projectId: "proj_empty",
+      });
+
+      act(() => {
+        void (back
+          ? result.current.navigate(-1)
+          : result.current.navigate("/projects/proj_web/threads/thr_web"));
+      });
+      expect(result.current.location?.key).toBe("thread:thr_web");
+      expect(result.current.scope).toEqual({
+        kind: "project",
+        projectId: "proj_web",
+      });
+    },
+  );
 
   it("waits for the catalog and ignores projects outside it", () => {
     storeScope({ kind: "project", projectId: "proj_app" });
@@ -605,6 +642,88 @@ describe("space route memory", () => {
     expect(sidebarSpaceRoute("canvas", routes, { kind: "inbox" })).toBe(
       routes.canvas,
     );
+  });
+});
+
+describe("where a project opens", () => {
+  const APP_CHAT = "/projects/proj_app/threads/thr_app";
+
+  it("opens the last chat opened in the project", () => {
+    expect(projectHomeRoute("proj_app", { proj_app: APP_CHAT }, CATALOG)).toBe(
+      APP_CHAT,
+    );
+    expect(
+      projectHomeRoute(
+        "proj_app",
+        { proj_app: `${APP_CHAT}/files?path=a#L2` },
+        CATALOG,
+      ),
+    ).toBe(`${APP_CHAT}/files?path=a#L2`);
+  });
+
+  it("opens the composer without a remembered chat or before the catalog loads", () => {
+    expect(projectHomeRoute("proj_empty", {}, CATALOG)).toBeNull();
+    expect(
+      projectHomeRoute("proj_app", { proj_app: APP_CHAT }, undefined),
+    ).toBeNull();
+  });
+
+  it("forgets a chat that moved to another project or was archived", () => {
+    expect(
+      projectHomeRoute(
+        "proj_web",
+        { proj_web: "/projects/proj_web/threads/thr_app" },
+        CATALOG,
+      ),
+    ).toBeNull();
+
+    const archived = makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: "proj_app",
+          threads: [
+            makeThreadListEntry({
+              id: "thr_app",
+              projectId: "proj_app",
+              archivedAt: 1,
+            }),
+          ],
+        }),
+      ],
+    });
+
+    expect(
+      projectHomeRoute("proj_app", { proj_app: APP_CHAT }, archived),
+    ).toBeNull();
+  });
+
+  it("remembers each project's last chat on this device", () => {
+    const view = renderScope(APP_CHAT);
+    expect(view.result.current.projectHome("proj_app")).toBe(APP_CHAT);
+
+    act(() => {
+      void view.result.current.navigate("/projects/proj_web/threads/thr_web");
+    });
+    expect(view.result.current.projectHome("proj_app")).toBe(APP_CHAT);
+    expect(view.result.current.projectHome("proj_web")).toBe(
+      "/projects/proj_web/threads/thr_web",
+    );
+    expect(
+      JSON.parse(localStorage.getItem("omnyo.sidebar.projectRoutes") ?? ""),
+    ).toEqual({
+      proj_app: APP_CHAT,
+      proj_web: "/projects/proj_web/threads/thr_web",
+    });
+  });
+
+  it("rejects a stored route that is not a chat", () => {
+    localStorage.setItem(
+      "omnyo.sidebar.projectRoutes",
+      JSON.stringify({ proj_app: "https://example.com" }),
+    );
+    expect(
+      renderScope("/settings").result.current.projectHome("proj_app"),
+    ).toBe(null);
   });
 });
 

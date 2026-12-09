@@ -4,6 +4,7 @@ import {
   submissionIdSchema,
 } from "@omnyo/server-contract";
 import { z } from "zod";
+import { createRandomUuid } from "../random-uuid";
 
 export const SEND_OUTBOX_ATTACHMENT_TOKEN_PREFIX = "omnyo-outbox-attachment:";
 
@@ -71,7 +72,7 @@ export function createSubmissionId(): string {
 }
 
 export function createOutboxAttachmentToken(): string {
-  return `${SEND_OUTBOX_ATTACHMENT_TOKEN_PREFIX}${crypto.randomUUID()}`;
+  return `${SEND_OUTBOX_ATTACHMENT_TOKEN_PREFIX}${createRandomUuid()}`;
 }
 
 export async function createOutboxAttachment(args: {

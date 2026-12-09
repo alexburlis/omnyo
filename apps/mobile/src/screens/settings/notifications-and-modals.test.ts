@@ -512,4 +512,17 @@ describe("ENG-10 mobile modal Cancel, single-Cancel prompt, and denied-push Open
       mocks.profiles = savedProfiles;
     }
   });
+
+  it("AddServerScreen suppresses duplicate add-server-error when URL validation error is shown", async () => {
+    const { AddServerScreen } = await import("./AddServerScreen");
+
+    const elements = collectElements(AddServerScreen());
+
+    expect(
+      elements.some((el) => el.props?.testID === "server-url-error"),
+    ).toBe(false);
+    expect(
+      elements.some((el) => el.props?.testID === "add-server-error"),
+    ).toBe(false);
+  });
 });

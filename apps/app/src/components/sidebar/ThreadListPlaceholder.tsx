@@ -94,7 +94,7 @@ function ThreadListProblem({
       <div
         role={role}
         data-thread-list-placeholder={placeholder}
-        className="flex flex-col gap-2.5 rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-3"
+        className="flex flex-col gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3"
       >
         <div className="flex items-start gap-2">
           <Icon

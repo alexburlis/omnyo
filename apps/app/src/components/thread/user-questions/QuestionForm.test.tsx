@@ -5,8 +5,10 @@ import {
   fireEvent,
   render as renderReact,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sdk } from "@/lib/sdk";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import {
   QuestionForm,
@@ -128,6 +130,7 @@ function render(
     submit?: (value: InteractionResponse) => Promise<void>;
     cancel?: () => Promise<void>;
     draftKey?: string;
+    threadId?: string;
   } = {},
 ) {
   return renderReact(
@@ -135,6 +138,7 @@ function render(
       <AppCommandProvider>
         <ThreadQuestionFormHost>
           <QuestionForm
+            threadId={handlers.threadId}
             draftKey={handlers.draftKey}
             questions={payload.questions}
             disabled={false}
@@ -164,6 +168,142 @@ function getButtonByText(
 
   return button;
 }
+
+describe("answer note images", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(["pick", "paste"])(
+    "keeps the choice and note with the image supplied by %s",
+    async (action) => {
+      const submit = vi.fn();
+
+      const slot = render(
+        { questions: [{ ...singleSelect.questions[0]!, additiveNotes: true }] },
+        { threadId: "thr_question", submit },
+      );
+
+      fireEvent.click(getButtonByText(slot, "SQLite"));
+      const note = slot.getByRole("textbox");
+      fireEvent.change(note, { target: { value: "Use this screenshot" } });
+
+      const file = new File(["PNG"], "screen.png", { type: "image/png" });
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () => new TextEncoder().encode("PNG").buffer,
+      });
+
+      const location = vi
+        .spyOn(sdk.threads, "storageLocation")
+        .mockResolvedValue({
+          hostId: "host_answer",
+          storageRootPath: "/thread storage",
+        });
+
+      vi.spyOn(sdk.files, "mkdir").mockResolvedValue({ ok: true });
+
+      const write = vi.spyOn(sdk.files, "write").mockResolvedValue({
+        outcome: "written",
+        sha256: "hash",
+        sizeBytes: 3,
+      });
+
+      if (action === "pick") {
+        fireEvent.change(slot.getByLabelText("Choose note images"), {
+          target: { files: [file] },
+        });
+      } else {
+        fireEvent.paste(note, { clipboardData: { files: [file] } });
+      }
+
+      const button = getButtonByText(slot, "Submit answer");
+      expect(button.disabled).toBe(true);
+      await waitFor(() => expect(button.disabled).toBe(false));
+      expect(location).toHaveBeenCalledWith({ threadId: "thr_question" });
+      expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hostId: "host_answer",
+          content: "UE5H",
+          rootPath: "/thread storage",
+          contentEncoding: "base64",
+          path: expect.stringMatching(
+            /^\/thread storage\/answer-images\/.+-screen\.png$/,
+          ),
+        }),
+      );
+      fireEvent.click(button);
+      expect(submit).toHaveBeenCalledWith({
+        answers: {
+          q0: {
+            selected: ["q0o1"],
+            freeText: `Use this screenshot\n![screen.png](<${write.mock.calls[0]![0].path}>)`,
+          },
+        },
+      });
+    },
+  );
+
+  it("holds the reopened answer draft until its image is ready", async () => {
+    const options = {
+      threadId: "thr_question",
+      draftKey: "question-image-remount",
+      submit: vi.fn(),
+    };
+
+    const slot = render(singleSelect, options);
+    const file = new File(["PNG"], "screen.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => new ArrayBuffer(3),
+    });
+    vi.spyOn(sdk.threads, "storageLocation").mockResolvedValue({
+      hostId: "host_answer",
+      storageRootPath: "/thread",
+    });
+    vi.spyOn(sdk.files, "mkdir").mockResolvedValue({ ok: true });
+    let finish = () => {};
+
+    vi.spyOn(sdk.files, "write").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ outcome: "written", sha256: "hash", sizeBytes: 3 });
+        }),
+    );
+    fireEvent.change(slot.getByLabelText("Choose note images"), {
+      target: { files: [file] },
+    });
+    await waitFor(() => expect(sdk.files.write).toHaveBeenCalled());
+    slot.unmount();
+    const reopened = render(singleSelect, options);
+    expect(getButtonByText(reopened, "Adding image…").disabled).toBe(true);
+    await act(async () => finish());
+    fireEvent.click(getButtonByText(reopened, "Submit answer"));
+    expect(options.submit).toHaveBeenCalledWith({
+      answers: {
+        q0: {
+          selected: [],
+          freeText: expect.stringContaining("![screen.png]"),
+        },
+      },
+    });
+  });
+
+  it("preserves the note and reports a failed upload", async () => {
+    vi.spyOn(sdk.threads, "storageLocation").mockRejectedValue(
+      new Error("Machine offline"),
+    );
+    const slot = render(singleSelect, { threadId: "thr_question" });
+    const note = slot.getByRole("textbox");
+    fireEvent.change(note, { target: { value: "Keep this" } });
+    fireEvent.paste(note, {
+      clipboardData: {
+        files: [new File(["PNG"], "screen.png", { type: "image/png" })],
+      },
+    });
+    expect((await slot.findByRole("alert")).textContent).toContain(
+      "Machine offline",
+    );
+    expect(slot.getByDisplayValue("Keep this")).toBe(note);
+  });
+});
 
 describe("answering a single-select question", () => {
   it("keeps review content visible while changing a decision and submitting notes", async () => {

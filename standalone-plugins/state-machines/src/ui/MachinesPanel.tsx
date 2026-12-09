@@ -12,6 +12,7 @@ import { MachineGraph } from "./screens/MachineGraph.js";
 import { MachinePage } from "./screens/MachinePage.js";
 import { MachineSettings } from "./screens/MachineSettings.js";
 import { NewMachine } from "./screens/NewMachine.js";
+import { RunOverviewScreen } from "./screens/RunOverviewScreen.js";
 import { VersionList, VersionScreen } from "./screens/Versions.js";
 import { Announcer, Page, useGo, useConnectionFrozen } from "./shell.js";
 
@@ -51,6 +52,14 @@ function PanelRoute({ subPath }: { subPath: string }) {
           selection={route.selection}
         />
       );
+    case "run":
+      return (
+        <RunOverviewScreen
+          machineId={route.machineId}
+          instanceId={route.instanceId}
+          cycleKey={route.cycleKey}
+        />
+      );
     case "draft":
       return <DraftEditorScreen machineId={route.machineId} selection={route.selection} />;
     case "versions":
@@ -68,7 +77,7 @@ function PanelRoute({ subPath }: { subPath: string }) {
       return <MachineSettings machineId={route.machineId} />;
     case "not-found":
       return (
-        <Page back={{ label: "All state machines", route: { screen: "list" } }} title="Not found">
+        <Page title="Not found">
           <EmptyState
             title="This page doesn't exist."
             actions={<Button onClick={() => go({ screen: "list" })}>Back to State machines</Button>}

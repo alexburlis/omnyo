@@ -412,6 +412,44 @@ function describePendingInteraction(interaction: PendingInteraction): string {
   return "Waiting for your input";
 }
 
+function canonicalPluginUrlSignature(data: unknown): string {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return "";
+  }
+
+  const record = data as Record<string, unknown>;
+
+  const serverName =
+    typeof record.serverName === "string" ? record.serverName.trim() : "";
+
+  const rawUrl = typeof record.url === "string" ? record.url.trim() : "";
+
+  if (!rawUrl && !serverName) return "";
+
+  let normalizedUrl = rawUrl;
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      parsed.hash = "";
+      normalizedUrl = parsed.toString();
+    } catch {}
+  }
+
+  return `\0${serverName}\0${normalizedUrl}`;
+}
+
+function interactionPromptSignature(interaction: PendingInteraction): string {
+  const summary = describePendingInteraction(interaction).trim();
+
+  const suffix =
+    "data" in interaction.payload
+      ? canonicalPluginUrlSignature(interaction.payload.data)
+      : "";
+
+  return `${interaction.payload.kind}\0${summary}${suffix}`;
+}
+
 function pickKind(
   kinds: ReadonlySet<PushNotificationKind>,
 ): PushNotificationKind | null {
@@ -542,6 +580,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   const fetchImpl = args.fetch ?? undiciFetch;
   const pending = new Map<string, PendingThreadPush>();
   const openQuestions = new Map<string, ReadonlySet<string>>();
+  const activeNotifiedSignatures = new Map<string, Map<string, Set<string>>>();
   const scanningQuestions = new Set<string>();
   const rescanQuestions = new Set<string>();
   const held = new Map<string, ThreadPush>();
@@ -784,6 +823,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     thread: ThreadResponse,
     entry: ThreadPush,
     allowedKinds: ReadonlySet<PushNotificationKind>,
+    options: { allowActiveSignature?: boolean } = {},
   ): Promise<{ kind: PushNotificationKind; body: string } | null> {
     const kinds = new Set(
       [...entry.kinds].filter((kind) => allowedKinds.has(kind)),
@@ -797,12 +837,73 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         threadId: thread.id,
       });
 
-      const interaction =
-        interactions.find((candidate) => candidate.status === "pending") ??
-        null;
+      const pendingList = interactions.filter(
+        (candidate) => candidate.status === "pending",
+      );
 
-      if (interaction) waitingFor = describePendingInteraction(interaction);
-      else if (entry.questionIds.size > 0) {
+      const pendingIds = new Set(pendingList.map((candidate) => candidate.id));
+      let activeForThread = activeNotifiedSignatures.get(thread.id);
+
+      if (activeForThread) {
+        for (const [signature, ids] of activeForThread.entries()) {
+          for (const id of ids) {
+            if (!pendingIds.has(id)) ids.delete(id);
+          }
+
+          if (ids.size === 0) activeForThread.delete(signature);
+        }
+
+        if (activeForThread.size === 0) {
+          activeNotifiedSignatures.delete(thread.id);
+          activeForThread = undefined;
+        }
+      }
+
+      if (options.allowActiveSignature) {
+        const interaction = pendingList[0] ?? null;
+
+        if (interaction) waitingFor = describePendingInteraction(interaction);
+      } else {
+        const freshCandidates: Array<{
+          interaction: PendingInteraction;
+          signature: string;
+        }> = [];
+
+        for (const candidate of pendingList) {
+          const signature = interactionPromptSignature(candidate);
+          const trackedIds = activeForThread?.get(signature);
+
+          if (trackedIds) {
+            trackedIds.add(candidate.id);
+            continue;
+          }
+
+          freshCandidates.push({ interaction: candidate, signature });
+        }
+
+        const chosen = freshCandidates[0];
+
+        if (chosen) {
+          waitingFor = describePendingInteraction(chosen.interaction);
+          const map = activeForThread ?? new Map<string, Set<string>>();
+
+          if (!activeForThread) {
+            activeNotifiedSignatures.set(thread.id, map);
+          }
+
+          const ids = new Set<string>();
+
+          for (const candidate of pendingList) {
+            if (interactionPromptSignature(candidate) === chosen.signature) {
+              ids.add(candidate.id);
+            }
+          }
+
+          map.set(chosen.signature, ids);
+        }
+      }
+
+      if (waitingFor === null && entry.questionIds.size > 0) {
         const { questions } = await api.sdk.experimental_attention.history({
           threadId: thread.id,
         });
@@ -853,6 +954,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   async function preparePush(
     threadId: string,
     entry: ThreadPush,
+    options: { allowActiveSignature?: boolean } = {},
   ): Promise<PreparedPush | null> {
     let thread: ThreadResponse;
 
@@ -886,6 +988,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       thread,
       entry,
       NOTIFICATION_KINDS_BY_LEVEL[level],
+      options,
     );
 
     if (resolved === null) return null;
@@ -1006,7 +1109,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     entry: ThreadPush,
   ): Promise<void> {
     const prepared = (await args.getDeliverySettings()).mobileEnabled
-      ? await preparePush(threadId, entry)
+      ? await preparePush(threadId, entry, { allowActiveSignature: true })
       : null;
 
     if (!running) return;
@@ -1661,6 +1764,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       for (const threadId of [...pending.keys()]) cancel(threadId);
       openQuestions.clear();
+      activeNotifiedSignatures.clear();
 
       clearHeldTimer();
       held.clear();

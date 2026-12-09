@@ -3,6 +3,8 @@ import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
 import {
   buildThreadHeaderMenuItems,
   THREAD_HEADER_ACTIONS_GROUP,
+  THREAD_HEADER_CHANGES_GROUP,
+  type ReadyThreadHeaderGit,
 } from "./thread-header-menu-items";
 
 const outline = vi.hoisted(() => ({ requestThreadOutline: vi.fn() }));
@@ -156,5 +158,93 @@ describe("buildThreadHeaderMenuItems", () => {
         lineageDestinations: [],
       }).map(({ key }) => key),
     ).toEqual(["thread/execution-host", "thread/outline", "workspace/finder"]);
+  });
+
+  it("folds working tree changes, commit, and PR actions into the mobile menu and omits them on desktop", async () => {
+    const openDiffPanel = vi.fn();
+    const commit = vi.fn();
+
+    const git: ReadyThreadHeaderGit = {
+      status: "ready",
+      branch: "feat/ux",
+      defaultBranch: "main",
+      workingTree: {
+        fileCount: 3,
+        insertions: 128,
+        deletions: 34,
+        lineStatsComplete: true,
+        files: [],
+      },
+      comparison: null,
+      pullRequest: {
+        number: 482,
+        title: "Polish UI",
+        state: "open",
+        url: "https://github.com/acme/repo/pull/482",
+        attention: "none",
+        experimental_autoMerge: false,
+        experimental_inMergeQueue: null,
+        experimental_checks: { state: "passing" },
+        experimental_review: { state: "none" },
+        experimental_mergeability: { state: "mergeable" },
+      },
+      pullRequestActions: null,
+      commit,
+      openFile: vi.fn(),
+      openDiffPanel,
+    };
+
+    const compactItems = build({ isCompactViewport: true, git });
+
+    const changeRows = compactItems
+      .filter((item) => item.group === THREAD_HEADER_CHANGES_GROUP)
+      .map((item) => ({
+        key: item.key,
+        label: item.action.label,
+        detail: item.action.detail,
+      }));
+
+    expect(changeRows).toEqual([
+      {
+        key: "thread/review-changes",
+        label: "Review changes",
+        detail: "3 files · +128 \u221234",
+      },
+      {
+        key: "thread/commit-changes",
+        label: "Commit changes…",
+        detail: "3 modified",
+      },
+      {
+        key: "thread/open-pr",
+        label: "Open PR #482",
+        detail: "open",
+      },
+    ]);
+
+    await compactItems[0]?.action.run({ requestRename: vi.fn() });
+    await compactItems[1]?.action.run({ requestRename: vi.fn() });
+    expect(openDiffPanel).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledOnce();
+
+    const desktopItems = build({ isCompactViewport: false, git });
+    expect(
+      desktopItems.some((item) => item.group === THREAD_HEADER_CHANGES_GROUP),
+    ).toBe(false);
+  });
+
+  it("includes Share chat only on compact viewports when requestShare is supplied", async () => {
+    const requestShare = vi.fn();
+    const compactItems = build({ isCompactViewport: true, requestShare });
+    const shareItem = compactItems.find((item) => item.key === "thread/share");
+
+    expect(shareItem?.action.label).toBe("Share chat…");
+    await shareItem?.action.run({ requestRename: vi.fn() });
+    expect(requestShare).toHaveBeenCalledOnce();
+
+    const desktopItems = build({ isCompactViewport: false, requestShare });
+    expect(
+      desktopItems.some((item) => item.key === "thread/share"),
+    ).toBe(false);
   });
 });

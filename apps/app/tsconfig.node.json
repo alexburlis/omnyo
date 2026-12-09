@@ -18,6 +18,9 @@
     "vite-react-compiler.ts",
     "vite-css-dependency-hash.ts",
     "vite-startup-chunks.ts",
-    "vite-web-release.ts"
+    "vite-web-release.ts",
+    "vite-tailwind-cache.ts",
+    "vite-worker-cache.ts",
+    "vite-web-sourcemaps.ts"
   ]
 }

@@ -4,6 +4,12 @@
   --color-timeline-meta: var(--timeline-meta);
   --color-timeline-figure: var(--timeline-figure);
   --color-timeline-rail: var(--timeline-rail);
+  --animate-glance-text-in: glance-text-in var(--motion-duration-base)
+    var(--motion-ease-out);
+  --animate-glance-sweep: glance-sweep calc(var(--motion-duration-slow) * 4)
+    var(--motion-ease-smooth) infinite;
+  --animate-glance-attention: glance-attention
+    calc(var(--motion-duration-slow) * 3) var(--motion-ease-out);
 }
 
 :root,
@@ -47,11 +53,12 @@
     --omnyo-shell-height: 100dvh;
     --omnyo-window-frame-top: 0px;
     --omnyo-window-frame-lip: 0px;
-    --omnyo-app-footer-height: 40px;
+    --omnyo-app-footer-height: 36px;
     --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
+    --omnyo-rail-item-pitch: 2rem; /* 1.75rem tool button + 0.25rem gap */
     --omnyo-nav-rail-width: max(
       3.5rem,
       calc(
@@ -98,7 +105,7 @@
   }
 
   html[data-native-platform="ios"] {
-    --omnyo-ios-bottom-trim: 14px;
+    --omnyo-ios-bottom-trim: 16px;
   }
 
   body {
@@ -109,7 +116,7 @@
     --omnyo-effective-safe-bottom: var(--omnyo-raw-safe-bottom);
     --omnyo-compact-composer-pb: max(
       0px,
-      calc(0.5rem - var(--omnyo-effective-safe-bottom))
+      calc(0.375rem - var(--omnyo-effective-safe-bottom))
     );
   }
 
@@ -117,7 +124,7 @@
     --omnyo-effective-safe-bottom: min(
       var(--omnyo-raw-safe-bottom),
       max(
-        20px,
+        16px,
         calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
       )
     );
@@ -126,19 +133,23 @@
   @supports (-webkit-touch-callout: none) {
     @media (max-width: 767px) {
       :root {
-        --omnyo-ios-bottom-trim: 14px;
+        --omnyo-ios-bottom-trim: 22px;
       }
 
       html:not([data-native-platform="android"]) body {
         --omnyo-effective-safe-bottom: min(
           var(--omnyo-raw-safe-bottom),
           max(
-            20px,
+            12px,
             calc(var(--omnyo-raw-safe-bottom) - var(--omnyo-ios-bottom-trim))
           )
         );
       }
     }
+  }
+
+  html[data-native-platform="ios"][data-native-tab-bar] {
+    --omnyo-ios-bottom-trim: 0px;
   }
 
   html.omnyo-app-shell-root,
@@ -168,11 +179,55 @@
     padding-bottom: 0.5rem;
   }
 
-  html:not([data-desktop-platform="macos"]):not([data-native-platform="ios"])
-    * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--foreground) 20%, transparent)
-      transparent;
+  :root {
+    --scrollbar-size: 10px;
+    --scrollbar-border: 3px;
+    --scrollbar-border-hover: 2px;
+    --scrollbar-inset: 4px;
+    --scrollbar-thumb: color-mix(in oklab, var(--foreground) 12%, transparent);
+    --scrollbar-thumb-container: color-mix(
+      in oklab,
+      var(--foreground) 24%,
+      transparent
+    );
+    --scrollbar-thumb-hover: color-mix(
+      in oklab,
+      var(--foreground) 40%,
+      transparent
+    );
+    --scrollbar-thumb-active: color-mix(
+      in oklab,
+      var(--foreground) 52%,
+      transparent
+    );
+  }
+
+  .dark {
+    --scrollbar-thumb: color-mix(in oklab, var(--foreground) 14%, transparent);
+    --scrollbar-thumb-container: color-mix(
+      in oklab,
+      var(--foreground) 28%,
+      transparent
+    );
+    --scrollbar-thumb-hover: color-mix(
+      in oklab,
+      var(--foreground) 44%,
+      transparent
+    );
+    --scrollbar-thumb-active: color-mix(
+      in oklab,
+      var(--foreground) 56%,
+      transparent
+    );
+  }
+
+  textarea,
+  [contenteditable],
+  [data-promptbox-editor-scroll],
+  [data-omnyo-glance-scroll] {
+    --scrollbar-size: 8px;
+    --scrollbar-border: 2px;
+    --scrollbar-border-hover: 1px;
   }
 
   /* The macOS bridge supplies the chosen system accent; Multicolor keeps
@@ -209,6 +264,125 @@
    * sidebar drag is active so the measured geometry matches the pointer. */
   body[data-sidebar-dragging="true"] [data-sidebar="content"] {
     overflow-anchor: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    @supports selector(::-webkit-scrollbar) {
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar {
+        width: var(--scrollbar-size);
+        height: var(--scrollbar-size);
+        background: transparent;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-track {
+        background: transparent;
+        margin: var(--scrollbar-inset);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb {
+        background-color: var(--scrollbar-thumb);
+        background-clip: padding-box;
+        border: var(--scrollbar-border) solid transparent;
+        border-radius: 9999px;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        ):hover::-webkit-scrollbar-thumb {
+        background-color: var(--scrollbar-thumb-container);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb:hover {
+        background-color: var(--scrollbar-thumb-hover);
+        border-width: var(--scrollbar-border-hover);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(
+          *:not(.no-scrollbar):not([class*="scrollbar-width:none"])
+        )::-webkit-scrollbar-thumb:active {
+        background-color: var(--scrollbar-thumb-active);
+        border-width: var(--scrollbar-border-hover);
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        *::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        *::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :is(.thread-scrollbar, [data-sidebar="content"]) {
+        scrollbar-gutter: stable;
+      }
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+      :where(
+          html:not([data-native-platform="ios"]):not(
+              [data-native-platform="android"]
+            )
+        )
+        :where(*:not(.no-scrollbar):not([class*="scrollbar-width:none"])) {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb-container) transparent;
+      }
+    }
   }
 }
 
@@ -457,6 +631,14 @@
     white-space: nowrap;
   }
 
+  [data-promptbox-compact-chip] {
+    display: none;
+  }
+
+  [data-model-picker-reasoning-same] {
+    color: var(--subtle-foreground);
+  }
+
   @container promptbox (max-width: 30rem) {
     [data-promptbox] [data-promptbox-full-label],
     [data-promptbox] [data-promptbox-hide-compact] {
@@ -466,6 +648,23 @@
     [data-promptbox] [data-promptbox-compact-label] {
       display: block;
       flex: 1 1 auto;
+    }
+
+    [data-promptbox] [data-promptbox-compact-chip] {
+      display: inline-flex;
+    }
+
+    [data-promptbox] [data-model-picker-reasoning-same] {
+      display: inline-flex;
+      height: 1rem;
+      align-items: center;
+      border-radius: var(--radius-sm);
+      background-color: var(--state-hover);
+      padding-inline: 0.25rem;
+      font-size: var(--text-2xs);
+      font-weight: 500;
+      line-height: 1;
+      color: var(--muted-foreground);
     }
 
     [data-promptbox] [data-promptbox-icon-only-control] {
@@ -488,6 +687,23 @@
       flex: 1 1 auto;
     }
 
+    [data-promptbox-shell] [data-promptbox-compact-chip] {
+      display: inline-flex;
+    }
+
+    [data-promptbox-shell] [data-model-picker-reasoning-same] {
+      display: inline-flex;
+      height: 1rem;
+      align-items: center;
+      border-radius: var(--radius-sm);
+      background-color: var(--state-hover);
+      padding-inline: 0.25rem;
+      font-size: var(--text-2xs);
+      font-weight: 500;
+      line-height: 1;
+      color: var(--muted-foreground);
+    }
+
     [data-promptbox-shell] [data-promptbox-icon-only-control] {
       flex-shrink: 0;
     }
@@ -497,8 +713,8 @@
     }
 
     [data-promptbox-shell] [data-promptbox-project-control] {
-      flex-shrink: 0;
-      max-inline-size: 10rem;
+      flex-shrink: 1 !important;
+      max-inline-size: 10rem !important;
     }
   }
 
@@ -511,6 +727,7 @@
   @media (width < 48rem) and (pointer: coarse) {
     [data-new-thread-footer] button {
       min-block-size: 2.75rem;
+      padding-inline: 0.375rem !important;
     }
   }
 
@@ -763,8 +980,11 @@
     scrollbar-width: none;
   }
 
-  .no-scrollbar::-webkit-scrollbar {
+  .no-scrollbar::-webkit-scrollbar,
+  [class*="scrollbar-width:none"]::-webkit-scrollbar {
     display: none;
+    width: 0;
+    height: 0;
   }
 
   /*
@@ -792,14 +1012,42 @@
   }
 
   .persistent-scrollbar::-webkit-scrollbar-thumb {
-    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+    background-color: var(--scrollbar-thumb-container);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: padding-box;
   }
 
   .persistent-scrollbar::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
+    background-color: var(--scrollbar-thumb-hover);
+  }
+}
+
+@media (width < 48rem) {
+  [data-git-changes-tray] {
+    display: none !important;
+  }
+}
+
+@keyframes glance-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+@keyframes glance-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes glance-attention {
+  from {
+    background-color: color-mix(in oklab, var(--warning) 16%, transparent);
   }
 }
 
@@ -970,7 +1218,7 @@
 
 .omnyo-working-tab-sheen {
   position: absolute;
-  inset-inline: 0.625rem;
+  inset-inline: 0.75rem;
   top: 0;
   height: 1px;
   overflow: hidden;
@@ -1076,7 +1324,7 @@
 ) {
   position: relative;
   z-index: 20;
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--material-raised);
   backdrop-filter: var(--material-raised-filter);
   box-shadow: var(--material-shadow-raised);
@@ -1086,7 +1334,7 @@
   > [data-composer-banner-attached]:has(
     > [data-omnyo-plugin-root] > :not(:empty)
   ) {
-  border-radius: 20px 20px 0 0;
+  border-radius: 16px 16px 0 0;
   background: transparent;
 }
 
@@ -1901,19 +2149,15 @@
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction] {
-  background-color: var(--material-drawer-surface);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  backdrop-filter: blur(28px) saturate(185%);
-  border-right: 0.5px solid var(--material-drawer-border);
-  box-shadow:
-    inset -0.5px 0 0 var(--material-drawer-highlight),
-    var(--material-drawer-shadow);
+  contain: layout style;
+  background-color: transparent;
+  border-right: none;
+  box-shadow: none;
+  overflow: visible;
 }
 
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
-    [data-vaul-animate="false"]
-  ) {
-  box-shadow: none;
+[data-sidebar="inset"][data-sidebar-shelf] {
+  contain: style;
 }
 
 [data-sidebar="panel"][data-vaul-drawer-direction]
@@ -1923,24 +2167,158 @@
 
 [data-sidebar="panel"][data-vaul-drawer-direction]
   [data-testid="app-nav-rail"] {
-  --omnyo-rail-surface: var(--material-drawer-surface);
+  --omnyo-rail-surface: transparent;
+  box-shadow: inset -0.5px 0 0
+    color-mix(in oklab, var(--material-drawer-border) 55%, transparent);
 }
 
-/* Drags and the trigger drive this layer's opacity and blur radius (marked by
-   data-vaul-animate="false"), so the page blurs progressively as the drawer
-   opens. The fallback is the open radius and matches
-   SIDEBAR_MOBILE_BACKDROP_BLUR_PX. A closed, idle drawer drops the filter so
-   no full-screen blur sits over the page. */
+[data-sidebar="panel"][data-vaul-drawer-direction]
+  [data-testid="sidebar-bottom-rail"] {
+  background-color: transparent;
+  border-top-color: transparent;
+}
+
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-testid="sidebar-bottom-rail"] .ct-task-toggle {
+    width: 32px;
+    height: 36px;
+  }
+
+  [data-testid="sidebar-bottom-rail"] .ct-task-toggle [data-icon-root] {
+    width: 20px;
+    height: 20px;
+  }
+
+  [data-testid="sidebar-bottom-rail"]
+    .ct-task-toggle:not([aria-checked="true"])
+    [data-icon-root] {
+    opacity: 0.8;
+  }
+
+  [data-testid="sidebar-bottom-rail"]
+    [data-mobile-rail-actions]
+    [data-sidebar="menu-button"] {
+    width: 32px;
+    height: 36px;
+  }
+}
+
+/* Full-viewport progressive frosted blur layer. Kept separate from the
+   feathered gradient veil with no mask-image so neither Chromium Viz nor
+   WebKit ever drops backdrop-filter during GPU-composited drags or settles. */
+[data-sidebar-mobile-backdrop] {
+  contain: strict;
+  background-color: color-mix(in oklab, var(--sidebar) 14%, transparent);
+}
+
+.dark [data-sidebar-mobile-backdrop] {
+  background-color: hsl(0 0% 0% / 0.16);
+}
+
+/* Drags and the trigger drive this layer's opacity (marked by
+   data-vaul-animate="false") on the compositor so the backdrop blur fades in
+   and out smoothly without per-frame radius re-rasterization. A closed, idle
+   drawer drops the filter so no full-screen blur sits over the page. */
 [data-sidebar-mobile-backdrop]:is(
   [data-state="open"],
   [data-vaul-animate="false"]
 ) {
-  -webkit-backdrop-filter: blur(var(--omnyo-drawer-backdrop-blur, 16px));
-  backdrop-filter: blur(var(--omnyo-drawer-backdrop-blur, 16px));
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+/* Sweeping feathered tint veil: 8vw left bleed absorbs spring overshoot,
+   100vw solid region covers the entire viewport uniformly when open (no gray
+   slab, no seam, no hard edge), and a 52vw feathered right tail dissolves
+   smoothly to transparent while swiping or animating. Uses a pure linear
+   gradient with no mask-image or backdrop-filter so it stays 100% GPU-bound. */
+[data-sidebar-mobile-veil] {
+  contain: strict;
+  --omnyo-drawer-backdrop-left-bleed: 8vw;
+  --omnyo-drawer-backdrop-feather: 52vw;
+  left: calc(-1 * var(--omnyo-drawer-backdrop-left-bleed));
+  right: auto;
+  width: calc(
+    100vw + var(--omnyo-drawer-backdrop-left-bleed) +
+      var(--omnyo-drawer-backdrop-feather)
+  );
+  background-image: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--sidebar) 86%, transparent) 0%,
+    color-mix(in oklab, var(--sidebar) 82%, transparent) 52%,
+    color-mix(in oklab, var(--sidebar) 68%, transparent) 67.5%,
+    color-mix(in oklab, var(--sidebar) 56%, transparent) 73%,
+    color-mix(in oklab, var(--sidebar) 38%, transparent) 79%,
+    color-mix(in oklab, var(--sidebar) 18%, transparent) 86%,
+    color-mix(in oklab, var(--sidebar) 5%, transparent) 93%,
+    transparent 100%
+  );
+}
+
+.dark [data-sidebar-mobile-veil] {
+  background-image: linear-gradient(
+    to right,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 36%, black) 82%,
+        transparent
+      )
+      0%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 32%, black) 78%,
+        transparent
+      )
+      52%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 64%,
+        transparent
+      )
+      67.5%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 52%,
+        transparent
+      )
+      73%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 34%,
+        transparent
+      )
+      79%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 15%,
+        transparent
+      )
+      86%,
+    color-mix(
+        in oklab,
+        color-mix(in oklab, var(--sidebar) 22%, black) 4%,
+        transparent
+      )
+      93%,
+    transparent 100%
+  );
+}
+
+[data-sidebar-mobile-veil][data-state="closed"]:not(
+    [data-vaul-animate="false"]
+  ) {
+  translate: -152vw 0;
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-sidebar="panel"][data-vaul-drawer-direction],
+  [data-sidebar-mobile-backdrop] {
+    background-color: var(--sidebar);
+  }
+
+  [data-sidebar-mobile-veil] {
+    display: none;
+  }
+
   [data-sidebar-mobile-backdrop]:is(
     [data-state="open"],
     [data-vaul-animate="false"]

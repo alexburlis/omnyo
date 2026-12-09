@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import {
   cleanup,
   fireEvent,
@@ -140,7 +141,9 @@ function renderSharePopover(threadId = "thr_1") {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <SharePopover threadId={threadId} threadTitle="API design" />
+        <TooltipProvider>
+          <SharePopover threadId={threadId} threadTitle="API design" />
+        </TooltipProvider>
       </QueryClientProvider>,
     ),
   };
@@ -223,7 +226,10 @@ describe("SharePopover", () => {
       name: /Private chat visibility/i,
     });
 
-    expect(trigger.textContent).toContain("Private");
+    expect(trigger.textContent?.trim()).toBe("");
+    expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
+      "private",
+    );
 
     fireEvent.click(trigger);
 
@@ -237,13 +243,18 @@ describe("SharePopover", () => {
     fireEvent.click(workspaceRadio);
 
     await waitFor(() => {
-      expect(screen.getByText("Shared")).toBeTruthy();
+      expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
+        "shared",
+      );
+      expect(trigger.textContent?.trim()).toBe("");
     });
 
     deferredPut.resolve(jsonResponse({ error: "forbidden" }, 403));
 
     await waitFor(() => {
-      expect(trigger.textContent).toContain("Private");
+      expect(trigger.getAttribute("data-thread-visibility-state")).toBe(
+        "private",
+      );
       expect(screen.getByRole("alert").textContent).toContain(
         "don't have permission",
       );
@@ -317,7 +328,15 @@ describe("SharePopover", () => {
 
     await waitFor(() => {
       expect(screen.queryByText("Checking status")).toBeNull();
-      expect(screen.getByText("Shared")).toBeTruthy();
+
+      const updatedTrigger = screen.getByRole("button", {
+        name: /Shared chat visibility/i,
+      });
+
+      expect(updatedTrigger.getAttribute("data-thread-visibility-state")).toBe(
+        "shared",
+      );
+      expect(updatedTrigger.textContent?.trim()).toBe("");
     });
   });
 
@@ -411,5 +430,43 @@ describe("SharePopover", () => {
     expect(screen.queryByRole("button", { name: /Activity/i })).toBeNull();
     expect(mocks.grantsGet).not.toHaveBeenCalled();
     expect(mocks.auditGet).not.toHaveBeenCalled();
+  });
+
+  it("supports controlled open with hideTrigger for compact menu handoff", async () => {
+    mocks.visibilityGet.mockResolvedValue(
+      jsonResponse({
+        visibility: "private",
+        canManage: true,
+        effectivePermission: "edit",
+      } satisfies ResourceVisibilityResponse),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const onOpenChange = vi.fn();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SharePopover
+            threadId="thr_1"
+            threadTitle="API design"
+            open={true}
+            onOpenChange={onOpenChange}
+            hideTrigger
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: /Private chat visibility/i }),
+    ).toBeNull();
+    expect(await screen.findByText("Share chat")).toBeTruthy();
   });
 });

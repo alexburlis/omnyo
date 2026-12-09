@@ -39,6 +39,7 @@ const eventSchema = z
       .object({
         service: z.literal("web"),
         stage: z.string().max(64).optional(),
+        failure_code: z.string().max(64).optional(),
       })
       .strict()
       .optional(),

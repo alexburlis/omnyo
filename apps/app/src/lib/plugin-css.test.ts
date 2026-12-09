@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { Activity, createElement } from "react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
   applyPluginCss,
   isPluginCssLoading,
@@ -219,5 +221,62 @@ describe("warmPluginCss", () => {
     dispatchLinkEvent(DEMO_STYLESHEET, "load");
     expect(result.current).toBe(true);
     expect(sheet.media).toBe("all");
+  });
+
+  it("keeps a kept thread plugin stylesheet active across Activity hide/show until scope eviction", async () => {
+    vi.useFakeTimers();
+    applyPluginCss("demo", "/demo.css?h=kept");
+
+    function Probe({ pluginId }: { pluginId: string }) {
+      usePluginCss(pluginId);
+
+      return null;
+    }
+
+    function Harness({
+      mounted,
+      visible,
+    }: {
+      mounted: boolean;
+      visible: boolean;
+    }) {
+      return mounted
+        ? createElement(KeptThreadLifecycleScope, {
+            children: createElement(Activity, {
+              mode: visible ? "visible" : "hidden",
+              children: createElement(Probe, { pluginId: "demo" }),
+            }),
+          })
+        : null;
+    }
+
+    const view = render(
+      createElement(Harness, { mounted: true, visible: true }),
+    );
+
+    dispatchLinkEvent(DEMO_STYLESHEET, "load");
+
+    const sheet =
+      document.head.querySelector<HTMLLinkElement>(DEMO_STYLESHEET)!;
+
+    expect(sheet).not.toBeNull();
+    expect(sheet.media).toBe("all");
+
+    view.rerender(createElement(Harness, { mounted: true, visible: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(document.head.querySelector(DEMO_STYLESHEET)).toBe(sheet);
+    expect(sheet.media).toBe("all");
+
+    view.rerender(createElement(Harness, { mounted: true, visible: true }));
+    expect(document.head.querySelector(DEMO_STYLESHEET)).toBe(sheet);
+    expect(sheet.media).toBe("all");
+
+    view.rerender(createElement(Harness, { mounted: false, visible: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(sheet.media).toBe("not all");
   });
 });

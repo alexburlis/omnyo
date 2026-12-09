@@ -76,13 +76,18 @@ in the app and `@/components/ui/motion` in plugins). Literal durations and
 | `--motion-ease-sheet`    | `ease-sheet`  | `cubic-bezier(0.32, 0.72, 0, 1)` (iOS sheet)                | Edge sheets and drawers, and settling after a drag, where the steep start continues the finger's velocity.                                                                                                                       |
 
 The compact sidebar drawer runs a live spring instead of a token curve:
-`MOTION_SPRING.drawer` (response 0.4 s, damping 0.86, SwiftUI's
-`interactiveSpring` damping, settled at 450 ms). A finger drives it 1:1; on
-release, `springEasing()` samples the spring as a `linear()` easing with the
-finger's velocity as its initial velocity, so the motion continues instead of
-restarting, and only fast flicks visibly overshoot. Whether a swipe opens
-comes from projecting the release under scroll-view deceleration (0.998),
-as UIKit does, rather than from distance alone.
+`SIDEBAR_MOBILE_SPRING` (response 0.22 s, damping 0.92, settled at 220 ms). A
+finger drives it 1:1 from a 6 px intent threshold anywhere across the viewport
+while an `18px` full-bleed frosted glass blur softens the zooming page and a
+separate feathered tint veil sweeps across the viewport (no hard vertical edge
+during swipes, uniform edge-to-edge glass once open) as the borderless menu
+drifts in (`64px` travel, `0.975 -> 1` optical scale) from soft focus (`5px`
+blur, clearing early by 45% drag) into crisp clarity; on release,
+`springEasing()` samples the spring as a `linear()` easing with smoothed release
+velocity as its initial velocity. Whether a swipe opens or closes comes from
+projecting the release under scroll-view deceleration (0.998), as UIKit does,
+paired with Taptic detents (`selection` at threshold crossing, `impact-light` on
+commit and tap).
 
 Both springs are sampled from Apple's spring model (mass 1, stiffness
 (2π/d)², damping 4π(1 − bounce)/d) with the CSS duration set to 1.25× the
@@ -268,6 +273,7 @@ local variant.
 | Icon-only actions                   | `size="icon-xs"` or `"icon-sm"` with an `aria-label`.                                                                                            |
 | Raised, sunken and clickable groups | `Card` with `variant` `default`, `recessed`, `interactive` or `flat`.                                                                            |
 | “Thing + state + meta + actions”    | `StatusList` and `StatusRow` with a `StatusTone`; `StatusDot` and `StatusBadge` on their own. The error line sits under the title, never inline. |
+| A status banner or notice           | `Notice` with a `StatusTone`: one 32 px row with a tone icon, bold `heading`, message, muted `meta` and `xs` actions. Actions trail the text: they share its last line when it has room and take their own right-aligned row only when it does not. On touch they draw at 28 px with a 36 px hit area so they stay centered on the line. Never stack a badge, a repeated title and the message. `variant="bare"` drops the frame inside a card that already has chrome. |
 | A titled group that can fold        | `CollapsibleSection` (or `CollapsibleSectionHeader` around your own body). The caller owns and remembers `open`.                                 |
 | A small glyph or count with meaning | `MetaChip` with a `description`; the description is its tooltip and accessible name, so no icon is left unexplained.                             |
 | Choosing between two to five views  | `SegmentedControl`.                                                                                                                              |
@@ -295,12 +301,12 @@ web, Windows and Linux, shared right-click menus keep their HTML rendering.
 
 ## Window chrome
 
-- Desktop windows put the work on one card. The thread list, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius, ends 8 px short of the window's trailing edge, and sits under the title bar and above the 40 px status bar.
+- Desktop windows put the work on one card. The thread list, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius, ends 8 px short of the window's trailing edge, and sits under the title bar and above the status bar. The desktop status bar is 36 px high. The account avatar sits on its vertical midpoint, centered under the icon rail. Task Manager sits with the plugin tools above the rail’s Tools button.
 - The title bar, the icon rail and the status bar sit on `--window-backdrop`, which is darker than the card in both modes (about 1.1:1). On macOS the backdrop is native vibrancy (`vibrancy: "sidebar"`, `visualEffectState: "followWindow"`) under a translucent `--window-backdrop` tint; the page root, body and ambient layer are transparent. Never set an opaque window background colour on macOS, and never imitate the material with CSS `backdrop-filter`. Web, Windows and Linux paint the backdrop opaque.
 - The macOS title bar is 52 px with the traffic lights on y = 26. The toggle, back and forward buttons start at x = 84 as 28 px buttons with an 8 px radius and no tray.
-- A New tab button follows the forward button. With two or more window tabs, the tabs replace the project title in the title bar's left cell as 28 px pills with an 8 px radius and no tray: the selected tab is `bg-muted`, a tab shows only its glyph below about 72 px, and at least 64 px of window-draggable space stays after the last tab. One tab shows no strip.
-- The owner's avatar sits in the status bar's first cell, directly under the rail, and is the Settings button: the button opens the same macOS Settings window as ⌘,. On other platforms it toggles Settings in the current window. The Settings sidebar begins with the account name, connection and Team link. Its dot shows this window's connection to the Omnyo server: filled green when connected, an amber arc while connecting, a grey dash when the server can't be reached. There is no away state and no avatar menu.
-- Radii: the card and raised cards 16 px, the composer 20 px, sidebar rows and rail tiles 10 px, title-bar buttons 8 px, buttons and inline controls 6 px.
+- A New tab button follows the forward button and opens New chat. With two or more window tabs, the tabs replace the project title in the title bar's left cell as 28 px pills with an 8 px radius and no tray: the selected tab is `bg-muted`, a tab shows only its glyph below about 72 px, and at least 64 px of window-draggable space stays after the last tab. One tab shows no strip.
+- The owner's avatar sits in the status bar's first cell, directly under the rail, and is the Settings button: left-clicking opens the same macOS Settings window as ⌘,, or toggles Settings in the current window on other platforms; right-clicking opens the quick account and Settings context menu. The Settings sidebar begins with the account name, connection and Team link. Its dot shows this window's connection to the Omnyo server: filled green when connected, an amber arc while connecting, a grey dash when the server can't be reached. There is no away state.
+- Radii: the card, composer, raised cards, dialogs, and timeline/thinking boxes 16 px; popovers, menus, alerts, and the docked working tab 12 px; sidebar rows and rail tiles 10 px; title-bar buttons, menu items, and segmented tracks 8 px; buttons, inputs, and inline controls 6 px; keycaps, inline badges, and checkboxes 4 px.
 - An inactive window lets AppKit grey the backdrop, greys accent fills to ink 55% and dims title-bar glyphs to `--subtle-foreground`. It swaps tokens and never uses opacity.
 - The sidebar selection is neutral grey and turns solid `--system-selection` only while the thread list has keyboard focus in the active window.
 
@@ -323,16 +329,16 @@ icons, which need 3:1.
 ## Navigation
 
 - The rail has three zones in order. Spaces lead, projects fill the well, and tools sit at the foot. The account avatar opens Settings from the first cell of the desktop status bar.
-- The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill and filled tile.
-- The project well holds visible projects in saved order, "+N" for hidden projects, and Add. Selecting a project puts a 2 px ring on it; clicking it again, clicking Agents while in Agents, or dismissing the scope chip clears the scope back to all projects. Fades appear at an edge while tiles sit beyond it.
+- The spaces are Agents, Team, Work and Canvas. Captions are 10 px with a fine pointer and 11 px with a coarse pointer. The core owns the four spaces. Installed plugins supply Team, Work and Canvas. Team and Canvas can be hidden. The active space has a left pill, a filled chip behind its icon and a semibold caption; the caption stays on the rail surface. Agents uses the Sparkles icon.
+- The project well holds visible projects in saved order, "+N" for hidden projects, and Add. A project tile opens that project, never closes it, and marks it as the current page with a 2 px ring. Agents is the all-projects view: it is lit only while no project is open, and clicking it opens all projects. Fades appear at an edge while tiles sit beyond it.
 - GitHub, Sentry and Workflows are the default pinned tools when available. Search and pin the remaining tools in Tools. If there is room for fewer than six project tiles, pinned tools fold into the launcher from the end.
 - A mark signals work waiting on the owner. A space or tool has one amber count, or red when an item failed. A project has one amber or red dot. Other counts appear in tooltips and the launcher.
 - The Agents list leads with Needs you, Failed and Running. Section headings have plain counts. Five running chats show before the option to reveal the rest. Needs-you rows show the ask on a second line.
 - On macOS, ⌘1 to ⌘9 select the first nine projects, ⌥⌘1 to ⌥⌘4 open spaces, and ⇧⌘L opens Tools.
 
-- Each space remembers its last route. Selecting a project keeps that scope across spaces. The project name leads the window title and appears as a removable chip in the sidebar. The scope ring and sidebar top rule share the project colour. Scoped thread rows reserve a leading indicator for failures.
+- Each space remembers its last route, and each project remembers its last chat. Opening a project from chats or Settings shows that chat, or the project's new-chat composer when it has none, so the sidebar and the main pane always show the same project. Switching projects keeps Team, Work, Canvas and tool pages, which follow the open project; clicking the open project again shows its chats. The project name leads the window title. The sidebar names the open project in a header with its icon, a New chat button and a project menu, which holds Show all projects; there is no dismiss control. Thread rows in an open project reserve a leading indicator for failures.
 - The status-bar bell opens Needs you. Its counts are global and a single dot marks waiting work, red for failures. The page groups agent asks, failed chats, mentions, reviews and tool actions. It has a space filter, archive and undo, and a Recent tab for notification history.
-- Drag a space or tool onto the content, Command-click it, or choose Open beside to open the destination in a neighboring pane. Each pane header names its space and scope.
+- Drag a space or tool onto the content, Command-click it, or choose Open beside to open the destination in a neighboring pane. Each pane header names its space and project: a chat pane shows its own project's icon, and a plugin pane names the open project.
 
 ## Transactional email
 

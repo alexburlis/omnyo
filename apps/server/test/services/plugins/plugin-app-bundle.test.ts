@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   detectDeferredSurfaces,
+  detectStartupHints,
   loadPluginAppBundle,
 } from "../../../src/services/plugins/app-bundle.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1005,7 +1006,9 @@ describe("plugin app bundles (build policy, inventory, asset routes)", () => {
         ),
       ).toBeUndefined();
 
-      expect(detectDeferredSurfaces(`export default definePluginApp(() => {});`)).toBeUndefined();
+      expect(
+        detectDeferredSurfaces(`export default definePluginApp(() => {});`),
+      ).toBeUndefined();
     });
 
     it("ignores Array/Object prototype calls on state.slots arrays while detecting deferred slots", async () => {
@@ -1027,6 +1030,67 @@ describe("plugin app bundles (build policy, inventory, asset routes)", () => {
 
       const snapshot = await loadPluginAppBundle("deferred-settings", rootDir);
       expect(snapshot.state.bundle?.deferredSurfaces).toEqual(["settings"]);
+    });
+
+    it("keeps bundles eager when an optional-chained sidebar footer card accompanies a settings slot", () => {
+      expect(
+        detectDeferredSurfaces(
+          `app.slots.settingsSection({ id: "s", component: C }); app.slots.experimental_sidebarFooterCard?.({ id: "c", component: C });`,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  describe("detectStartupHints", () => {
+    it("detects thread-list and sidebar-items startup hints across dot, optional-chain, and literal bracket calls", () => {
+      expect(
+        detectStartupHints(
+          `app.slots.experimental_threadList({ id: "topics", component: C });`,
+        ),
+      ).toEqual(["thread-list"]);
+
+      expect(
+        detectStartupHints(
+          `app.slots.experimental_threadList({ id: "topics", component: C }); app.slots.experimental_sidebarFooterCard?.({ id: "live", component: C });`,
+        ),
+      ).toEqual(["sidebar-items", "thread-list"]);
+
+      expect(
+        detectStartupHints(
+          `app.slots?.["experimental_projectSidebarItems"]?.({ useItems }); app.slots.experimental_sidebarEntry({ id: "e", label: "E", navPanelId: "n" });`,
+        ),
+      ).toEqual(["sidebar-items"]);
+
+      expect(
+        detectStartupHints(
+          `const s = state.slots.map((x) => x); app.slots.settingsSection({ id: "s", component: C });`,
+        ),
+      ).toBeUndefined();
+    });
+
+    it("includes startupHints on loaded plugin app bundle metadata", async () => {
+      const rootDir = join(
+        harness.config.dataDir,
+        "fixtures",
+        "omnyo-plugin-startup-hints",
+      );
+
+      await mkdir(join(rootDir, "dist"), { recursive: true });
+      await writeFile(
+        join(rootDir, "dist", "app.js"),
+        `export default definePluginApp((app) => { app.slots.experimental_threadList({ id: "t", title: "T", component: C }); app.slots.experimental_sidebarFooterCard?.({ id: "f", component: C }); });\n`,
+      );
+      await writeFile(
+        join(rootDir, "dist", "app.meta.json"),
+        compatibleArtifactMeta("startup-hints"),
+      );
+
+      const snapshot = await loadPluginAppBundle("startup-hints", rootDir);
+      expect(snapshot.state.bundle?.startupHints).toEqual([
+        "sidebar-items",
+        "thread-list",
+      ]);
+      expect(snapshot.state.bundle?.deferredSurfaces).toBeUndefined();
     });
   });
 });

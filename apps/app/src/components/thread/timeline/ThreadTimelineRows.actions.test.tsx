@@ -490,7 +490,7 @@ describe("ThreadTimelineRows actions", () => {
       "Copy message",
       "Select text",
       "Add to chat",
-      "Fork into new thread",
+      "Fork into new chat",
       "Reply in side chat",
     ]);
   });
@@ -1723,7 +1723,7 @@ describe("ThreadTimelineRows shared message column width", () => {
       earlierMessage.querySelector('[aria-label="Copy message"]'),
     ).not.toBeNull();
     expect(
-      earlierMessage.querySelector('[aria-label="Fork into new thread"]'),
+      earlierMessage.querySelector('[aria-label="Fork into new chat"]'),
     ).toBeNull();
   });
 });

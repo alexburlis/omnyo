@@ -244,7 +244,7 @@ function UnavailableActionTab() {
 
   return (
     <div className="p-4">
-      <EmptyStatePanel className="rounded-lg p-6 text-sm">
+      <EmptyStatePanel className="p-6 text-sm">
         This plugin tab is not available. The plugin may still be loading, or it
         has been disabled or removed.
       </EmptyStatePanel>
@@ -417,7 +417,7 @@ function FileOpenerTabContent({
 function UnavailableFileOpenerTab() {
   return (
     <div className="p-4">
-      <EmptyStatePanel className="rounded-lg p-6 text-sm">
+      <EmptyStatePanel className="p-6 text-sm">
         This file opener is not available. The plugin may still be loading, or
         it has been disabled or removed — reopen the file to use the built-in
         preview.

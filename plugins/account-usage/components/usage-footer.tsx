@@ -50,6 +50,7 @@ const STATUS_DOT: Record<AccountRow["status"], string> = {
   held: "bg-warning",
   error: "bg-destructive",
   disabled: "bg-subtle-foreground",
+  "no-access": "bg-subtle-foreground",
 };
 
 const STATUS_LABEL: Record<AccountRow["status"], string> = {
@@ -58,6 +59,7 @@ const STATUS_LABEL: Record<AccountRow["status"], string> = {
   held: "Rate limited",
   error: "Needs attention",
   disabled: "Switched off",
+  "no-access": "No Claude Code access",
 };
 
 const SERVING_HALO: Record<AccountRow["status"], string> = {
@@ -66,6 +68,7 @@ const SERVING_HALO: Record<AccountRow["status"], string> = {
   held: "ring-warning/25",
   error: "ring-destructive/25",
   disabled: "ring-subtle-foreground/25",
+  "no-access": "ring-subtle-foreground/25",
 };
 
 const VALUE_TONE = {
@@ -81,6 +84,9 @@ function isPercent(value: string): boolean {
 
 function accountPhrase({ bar, reading }: BarReading, now: number): string {
   if (reading.disabled) return `${bar.name} is disabled`;
+
+  if (bar.status === "no-access")
+    return `${bar.name} is on Free without Claude Code access`;
 
   if (reading.stale) return `${bar.name} has a stale reading`;
 

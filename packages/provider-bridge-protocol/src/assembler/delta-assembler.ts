@@ -1969,12 +1969,16 @@ export function createDeltaAssembler(
         });
 
         if (delta.settlesTurn === true && turnId !== undefined) {
+          const failureMessage =
+            delta.detail?.trim() || delta.message.trim() || "Provider error";
+
           events.push({
             type: "turn/completed",
             threadId: UNSTAMPED_THREAD_ID,
             providerThreadId: "",
             scope: turnScope(turnId),
             status: "failed",
+            error: { message: failureMessage },
           });
           finishTurn(state);
         }

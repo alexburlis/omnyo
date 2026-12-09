@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import type { ExperimentalProjectSidebarItem } from "@omnyo/plugin-sdk";
+import { MemoryRouter } from "react-router-dom";
 import { PluginContext, usePluginId } from "@/components/plugin/plugin-context";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import {
@@ -10,6 +12,7 @@ import {
   setPluginSlotRegistrations,
 } from "./plugin-slots";
 import {
+  markSelectedProjectSidebarItem,
   ProjectSidebarItemsCollectors,
   useProjectSidebarItems,
 } from "./plugin-project-sidebar-items";
@@ -107,10 +110,10 @@ it("collects every project under the contributor identity and releases unloaded 
     }),
   );
   render(
-    <>
+    <MemoryRouter>
       <ProjectSidebarItemsCollectors />
       <Rows />
-    </>,
+    </MemoryRouter>,
   );
   expect(screen.getByRole("status").textContent).toBe(
     "canvas/tree/p1:First|canvas/tree/p2:Empty",
@@ -120,7 +123,7 @@ it("collects every project under the contributor identity and releases unloaded 
   expect(screen.getByRole("status").textContent).toBe("");
 });
 
-it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and experimental_defaultCollapsed", () => {
+it("preserves experimental_claimedThreadIds, experimental_clickToToggle, experimental_defaultCollapsed, and coworker metadata", () => {
   let collectedGroups: ReturnType<typeof useProjectSidebarItems> = [];
 
   function Inspector() {
@@ -148,13 +151,36 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and exp
                   experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
                   experimental_clickToToggle: true,
                   experimental_defaultCollapsed: true,
+                  experimental_presentation: "coworker",
+                  experimental_subtitle: "Watching · 1 skipped",
+                  experimental_presence: "warning",
+                  experimental_badge: { label: "1 skipped", tone: "warning" },
+                  experimental_summaryBadges: [
+                    {
+                      count: 1,
+                      tone: "warning",
+                      label: "1 needs input or skipped",
+                    },
+                  ],
+                  experimental_inboxScope: "group",
                   children: [
                     {
                       id: "sm:m1:t:thr_child_1",
                       label: "Attention child",
-                      icon: "MessageCircle",
+                      icon: "AlertTriangle",
                       href: "/projects/p1/threads/thr_child_1",
                       threadId: "thr_child_1",
+                      experimental_rowState: "needs-input",
+                    },
+                  ],
+                  experimental_finishedChildren: [
+                    {
+                      id: "sm:m1:t:thr_done_1",
+                      label: "Finished child",
+                      icon: "Check",
+                      href: "/projects/p1/threads/thr_done_1",
+                      experimental_rowState: "done",
+                      experimental_completedAt: 1_700_000_000_000,
                     },
                   ],
                 },
@@ -167,10 +193,10 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and exp
   );
 
   render(
-    <>
+    <MemoryRouter>
       <ProjectSidebarItemsCollectors />
       <Inspector />
-    </>,
+    </MemoryRouter>,
   );
 
   expect(collectedGroups).toHaveLength(1);
@@ -181,5 +207,140 @@ it("preserves experimental_claimedThreadIds, experimental_clickToToggle, and exp
     experimental_claimedThreadIds: ["thr_home", "thr_child_1"],
     experimental_clickToToggle: true,
     experimental_defaultCollapsed: true,
+    experimental_presentation: "coworker",
+    experimental_subtitle: "Watching · 1 skipped",
+    experimental_presence: "warning",
+    experimental_badge: { label: "1 skipped", tone: "warning" },
+    experimental_summaryBadges: [
+      { count: 1, tone: "warning", label: "1 needs input or skipped" },
+    ],
+    experimental_inboxScope: "group",
+    children: [
+      expect.objectContaining({
+        id: "sm:m1:t:thr_child_1",
+        experimental_rowState: "needs-input",
+      }),
+    ],
+    experimental_finishedChildren: [
+      expect.objectContaining({
+        id: "sm:m1:t:thr_done_1",
+        experimental_rowState: "done",
+        experimental_completedAt: 1_700_000_000_000,
+      }),
+    ],
+  });
+});
+
+describe("markSelectedProjectSidebarItem", () => {
+  const machinePath = "/plugins/state-machines/machines/m/watcher";
+
+  const groups = [
+    {
+      projectId: "p1",
+      items: [
+        {
+          id: "machine",
+          label: "GitHub events watcher",
+          icon: "Workflow",
+          href: machinePath,
+          threadId: "thr_home",
+          children: [
+            {
+              id: "run-1",
+              label: "Run 1",
+              icon: "GitBranch",
+              href: `${machinePath}/i/run_1`,
+              children: [
+                {
+                  id: "chat",
+                  label: "Triage",
+                  icon: "MessageCircle",
+                  href: "/projects/p1/threads/thr_step",
+                  threadId: "thr_step",
+                },
+              ],
+            },
+            {
+              id: "issue-a",
+              label: "#12",
+              icon: "GitBranch",
+              href: `${machinePath}/i/run_2`,
+            },
+            {
+              id: "issue-b",
+              label: "#13",
+              icon: "GitBranch",
+              href: `${machinePath}/i/run_2`,
+            },
+          ],
+        },
+      ],
+    },
+  ];
+
+  function selectedIds(pathname: string): string[] {
+    const ids: string[] = [];
+
+    function visit(items: readonly ExperimentalProjectSidebarItem[]) {
+      for (const item of items) {
+        if (item.experimental_selected) ids.push(item.id);
+        visit(item.children ?? []);
+      }
+    }
+
+    for (const group of markSelectedProjectSidebarItem(groups, pathname))
+      visit(group.items);
+
+    return ids;
+  }
+
+  it("selects the deepest row whose page is open, including its subviews", () => {
+    expect(selectedIds(`${machinePath}/i/run_1`)).toEqual(["run-1"]);
+    expect(selectedIds(`${machinePath}/i/run_1/log`)).toEqual(["run-1"]);
+    expect(selectedIds(`${machinePath}/graph`)).toEqual(["machine"]);
+  });
+
+  it("leaves rows that share one page unselected and selects the row they belong to", () => {
+    expect(selectedIds(`${machinePath}/i/run_2`)).toEqual(["machine"]);
+  });
+
+  it("selects the parent when a child row shares its page", () => {
+    const shared = [
+      {
+        projectId: "p1",
+        items: [
+          {
+            id: "machine",
+            label: "GitHub events watcher",
+            icon: "Workflow",
+            href: machinePath,
+            children: [
+              {
+                id: "instance",
+                label: "Review event",
+                icon: "GitBranch",
+                href: machinePath,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const [group] = markSelectedProjectSidebarItem(shared, machinePath);
+
+    expect(group?.items[0]?.experimental_selected).toBe(true);
+    expect(
+      group?.items[0]?.children?.[0]?.experimental_selected,
+    ).toBeUndefined();
+  });
+
+  it("selects the row for the open chat", () => {
+    expect(selectedIds("/projects/p1/threads/thr_step")).toEqual(["chat"]);
+    expect(selectedIds("/projects/p1/threads/thr_home")).toEqual(["machine"]);
+  });
+
+  it("keeps the same groups when no row matches", () => {
+    expect(markSelectedProjectSidebarItem(groups, "/settings")).toBe(groups);
   });
 });

@@ -303,7 +303,7 @@ export function EnvironmentRow({
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  aria-label="New thread in environment"
+                  aria-label="New chat in environment"
                   onClick={createThreadInEnvironment}
                   className={cn(
                     "inline-flex shrink-0 items-center justify-center rounded-md p-0.5 text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -317,7 +317,7 @@ export function EnvironmentRow({
                   />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>New thread in environment</TooltipContent>
+              <TooltipContent>New chat in environment</TooltipContent>
             </Tooltip>
           ) : null}
         </span>

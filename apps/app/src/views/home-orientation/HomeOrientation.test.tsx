@@ -28,6 +28,8 @@ import {
 const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   callRpc: vi.fn(),
+  continueThread: vi.fn(),
+  continueAll: vi.fn(),
   setScope: vi.fn(),
   setOpen: vi.fn(),
   openThread: vi.fn(),
@@ -38,6 +40,10 @@ vi.mock("@/lib/sdk", () => ({
   sdk: {
     experimental_inbox: { snapshot: mocks.snapshot },
     plugins: { callRpc: mocks.callRpc },
+    threads: {
+      experimental_continue: mocks.continueThread,
+      experimental_continueAll: mocks.continueAll,
+    },
   },
 }));
 
@@ -101,6 +107,8 @@ function entry(
 
 const QUESTION = { kind: "question", primary: "answer" };
 
+const PROBLEM = { kind: "problem", primary: "resume" };
+
 const RESULT_READY = { kind: "result", primary: "archive" };
 
 function snapshot(inbox: InboxEntry[]): InboxSnapshot {
@@ -155,6 +163,13 @@ beforeEach(() => {
   mocks.snapshot.mockReset();
   mocks.snapshot.mockResolvedValue(snapshot([]));
   mocks.callRpc.mockResolvedValue({ account: null });
+  mocks.continueThread.mockResolvedValue({
+    threadId: "Usage limit",
+    outcome: "sent",
+    queuedMessageId: null,
+    message: null,
+  });
+  mocks.continueAll.mockResolvedValue({ results: [] });
   setCatalogThreads([]);
 });
 
@@ -384,6 +399,29 @@ describe("homeInboxSummary", () => {
     ]);
   });
 
+  it("sorts unsorted entries newest-to-oldest before keeping the top three", () => {
+    const summary = homeInboxSummary(
+      snapshot([
+        entry("Oldest", QUESTION, false, 1),
+        entry("Third", QUESTION, false, 3),
+        entry("Newest", QUESTION, false, 10),
+        entry("Second", QUESTION, false, 7),
+        entry("Fail Old", PROBLEM, false, 2),
+        entry("Fail New", PROBLEM, false, 9),
+      ]),
+    );
+
+    expect(summary.needsRows.map((row) => row.title)).toEqual([
+      "Newest",
+      "Second",
+      "Third",
+    ]);
+    expect(summary.failedRows.map((row) => row.title)).toEqual([
+      "Fail New",
+      "Fail Old",
+    ]);
+  });
+
   it("skips shelved ready chats like the Inbox feed", () => {
     expect(
       brief(homeInboxSummary(snapshot([entry("Shelved", RESULT_READY, true)]))),
@@ -598,5 +636,28 @@ describe("HomeStatusCards", () => {
     expect(
       await screen.findByRole("button", { name: "Open Inbox" }),
     ).toBeTruthy();
+  });
+
+  it("retries individual failed rows and all failed chats from the home panel", async () => {
+    mocks.snapshot.mockResolvedValue(
+      snapshot([entry("Usage limit", { kind: "problem", primary: "archive" })]),
+    );
+
+    renderWithClient(<HomeStatusCards />);
+
+    const retryOne = await screen.findByRole("button", {
+      name: "Continue Usage limit",
+    });
+
+    fireEvent.click(retryOne);
+    await waitFor(() =>
+      expect(mocks.continueThread).toHaveBeenCalledWith({
+        threadId: "Usage limit",
+        now: true,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry all" }));
+    await waitFor(() => expect(mocks.continueAll).toHaveBeenCalledTimes(1));
   });
 });

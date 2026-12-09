@@ -66,7 +66,7 @@ export type InboxOutcome =
   | { kind: "done"; moveId: string | null; entry: InboxEntry | null }
   | { kind: "updated" }
   | { kind: "refused"; message: string }
-  | { kind: "failed" };
+  | { kind: "failed"; message?: string; code?: string | null };
 
 const httpErrorSchema = z.object({
   status: z.number(),
@@ -76,8 +76,6 @@ const httpErrorSchema = z.object({
     .nullish()
     .catch(null),
 });
-
-const FAILED: InboxOutcome = { kind: "failed" };
 
 export interface SharedInboxSnapshot {
   snapshot: InboxSnapshot | null;
@@ -164,6 +162,19 @@ export async function undoAfter(
 
 type MoveResult = { moveId: string | null; entry: InboxEntry | null };
 
+const codedErrorSchema = z.object({ code: z.string() });
+
+function buildFailedOutcome(
+  code: string,
+  message: string | undefined,
+): Extract<InboxOutcome, { kind: "failed" }> {
+  if (message !== undefined) {
+    return { kind: "failed", code, message };
+  }
+
+  return { kind: "failed", code };
+}
+
 export async function inboxOutcome(
   run: () => Promise<MoveResult>,
   refresh: () => void,
@@ -176,13 +187,29 @@ export async function inboxOutcome(
     refresh();
     const parsed = httpErrorSchema.safeParse(error);
 
-    if (!parsed.success) return FAILED;
+    if (!parsed.success) {
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message.trim()
+          : undefined;
+
+      const parsedCode = codedErrorSchema.safeParse(error);
+
+      const rawCode =
+        parsedCode.success && parsedCode.data.code.trim().length > 0
+          ? parsedCode.data.code.trim().toLowerCase()
+          : null;
+
+      return buildFailedOutcome(rawCode ?? "request_failed", message);
+    }
 
     if (parsed.data.code === "inbox_updated") return { kind: "updated" };
     const message = parsed.data.body?.message;
 
-    return parsed.data.status >= 400 && parsed.data.status < 500 && message !== undefined
-      ? { kind: "refused", message }
-      : FAILED;
+    if (parsed.data.status >= 400 && parsed.data.status < 500 && message !== undefined) {
+      return { kind: "refused", message };
+    }
+
+    return buildFailedOutcome(parsed.data.code?.trim() || `http_${parsed.data.status}`, message);
   }
 }

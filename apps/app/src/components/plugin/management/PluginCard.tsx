@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   ResourceBrowseCard,
   ResourceBrowseGrid,
+  type ResourceOverflowMenuItem,
 } from "@omnyo/shared-ui/resource-list";
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
 import { PluginAuthorAvatar } from "./PluginAuthorAvatar";
@@ -29,6 +30,8 @@ interface PluginCardProps {
   footerAction: ReactNode;
   openLabel: string;
   onOpen: (trigger: HTMLButtonElement) => void;
+  contextMenuLabel?: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
 }
 
 export function PluginCard({
@@ -39,7 +42,7 @@ export function PluginCard({
   return (
     <ResourceBrowseCard
       {...props}
-      className="h-full min-h-36 grid-cols-[minmax(0,1fr)_0px] gap-x-0 gap-y-2 rounded-xl p-3"
+      className="h-full min-h-36 grid-cols-[minmax(0,1fr)_0px] gap-x-0 gap-y-2 rounded-2xl p-3"
       leadingClassName="size-6"
       description={
         <span className="block min-h-[2lh]">{props.description}</span>

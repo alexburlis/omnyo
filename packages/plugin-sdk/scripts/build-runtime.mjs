@@ -19,20 +19,24 @@ const entries = runtimeEntries(packageExports);
 const stagingDir = await mkdtemp(path.join(packageRoot, ".runtime-build-"));
 
 try {
-  for (const entry of entries) {
-    const destination = path.join(
-      stagingDir,
-      path.relative("dist", entry.output),
-    );
+  await Promise.all(
+    entries.map(async (entry) => {
+      const destination = path.join(
+        stagingDir,
+        path.relative("dist", entry.output),
+      );
 
-    if (entry.copy !== undefined) {
       await mkdir(path.dirname(destination), { recursive: true });
-      await copyFile(path.join(packageRoot, entry.copy), destination);
-      continue;
-    }
 
-    await build(runtimeBuildOptions(packageRoot, entry, destination));
-  }
+      if (entry.copy !== undefined) {
+        await copyFile(path.join(packageRoot, entry.copy), destination);
+
+        return;
+      }
+
+      await build(runtimeBuildOptions(packageRoot, entry, destination));
+    }),
+  );
 
   await promoteRuntimeEntries({
     distDir: path.join(packageRoot, "dist"),

@@ -2,6 +2,7 @@ import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import type { DotKind } from "../components/state-dot.tsx";
 import { upcomingDay, upcomingLabel } from "./feed.ts";
 import { familyRoots } from "./family-roots.ts";
+import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 import { z } from "zod";
 
 type InboxArea = experimental_PluginBrowserSdk["experimental_inbox"];
@@ -13,6 +14,10 @@ export type InboxEntry = InboxSnapshot["inbox"][number];
 export type InboxCard = NonNullable<InboxEntry["card"]>;
 
 export type InboxPrimary = InboxCard["primary"];
+
+export type InboxFailure = NonNullable<InboxCard["failure"]> & {
+  errorCode?: string | null;
+};
 
 /** What a waiting chat waits for; mirrors the host's `inboxWaitingKindSchema`. */
 export type InboxWaitingKind = "check" | "scheduled" | "retry" | "chat" | "event";
@@ -231,12 +236,21 @@ function primaryLines(card: InboxCard): string[] {
   return [card.notAssessed === null ? "Nothing next" : `Not assessed: ${card.notAssessed}`];
 }
 
+function formatFailureLine(reason: string, errorCode?: string | null): string {
+  const code = errorCode?.trim();
+  const line = `Failed: ${reason}`;
+
+  if (!code || line.includes(`[${code}]`)) return line;
+
+  return `${line} [${code}]`;
+}
+
 export function cardLines(card: InboxCard, now: number): string[] {
   const lines: string[] = [];
-  const failure = card.failure;
+  const failure: InboxFailure | null = card.failure;
 
   if (failure !== null) {
-    lines.push(`Failed: ${failure.reason}`);
+    lines.push(formatFailureLine(failure.reason, failure.errorCode));
 
     if (failure.queuedCount > 0)
       lines.push(`${plural(failure.queuedCount, "queued message")} waiting`);
@@ -765,6 +779,28 @@ export function asksWhileWorking(entry: InboxEntry): boolean {
   );
 }
 
+export function needsYouSubtitle(entry: InboxEntry): string | null {
+  if (inboxSection(entry) !== "need") return null;
+
+  if (asksWhileWorking(entry)) {
+    const raw =
+      entry.optionalQuestion?.label ??
+      entry.card?.causes.find((cause) => cause.cause === "question")?.summary ??
+      null;
+
+    if (raw === null) return null;
+
+    const from = entry.card?.questionFrom;
+
+    const text =
+      from !== null && from !== undefined && !raw.startsWith(`${from}:`) ? `${from}: ${raw}` : raw;
+
+    return cleanNeedsYouSubtitle(text, entry.title);
+  }
+
+  return cleanNeedsYouSubtitle(entry.reason.text, entry.title);
+}
+
 export function inboxSection(
   entry: InboxEntry,
 ): "failed" | "need" | "finished" | "ready" | "run" | "waiting" | "shelf" {
@@ -895,7 +931,7 @@ function withShelf(snapshot: InboxSnapshot, threadId: string, shelved: boolean):
 
   if (!shelved || source === undefined) return { ...marked, shelf: rest };
   const entry = shelvedEntry(source);
-  const at = rest.findIndex((item) => item.sortAt > entry.sortAt);
+  const at = rest.findIndex((item) => item.sortAt < entry.sortAt);
 
   return {
     ...marked,
@@ -940,8 +976,69 @@ export function predictAct(snapshot: InboxSnapshot, request: InboxActRequest): I
   }
 }
 
+function workingEntry(entry: InboxEntry, at = Date.now()): InboxEntry {
+  return {
+    ...entry,
+    state: "working",
+    reason: { kind: "activity", text: "Working", threadId: entry.threadId },
+    archiveReady: false,
+    optionalQuestion: null,
+    view: "running",
+    card: null,
+    waiting: null,
+    running: { label: "Working", progress: null },
+    sortAt: Math.max(entry.sortAt, at),
+    latch: "running",
+  };
+}
+
 export function predictRetry(snapshot: InboxSnapshot, threadId: string): InboxSnapshot {
-  return recount(withoutThreads(snapshot, new Set([threadId]), CARD_ONLY));
+  const source = [...snapshot.inbox, ...snapshot.waiting, ...snapshot.shelf].find(
+    (entry) => entry.threadId === threadId || entry.card?.failure?.threadId === threadId,
+  );
+
+  if (source === undefined || source.view === "running") {
+    return recount(withoutThreads(snapshot, new Set([threadId]), CARD_ONLY));
+  }
+
+  const removed = withoutThreads(
+    snapshot,
+    new Set([source.threadId]),
+    new Set<InboxList>(["inbox", "waiting"]),
+  );
+
+  const moved = workingEntry(source);
+  const running = [moved, ...removed.running.filter((entry) => entry.threadId !== moved.threadId)];
+
+  return recount({ ...removed, running });
+}
+
+export function predictRetryAll(
+  snapshot: InboxSnapshot,
+  targetThreadIds?: readonly string[],
+): InboxSnapshot {
+  const wanted = targetThreadIds === undefined ? null : new Set(targetThreadIds);
+  let next = snapshot;
+
+  for (const entry of [...snapshot.inbox, ...snapshot.waiting]) {
+    const isFailed =
+      entry.state === "failed" ||
+      entry.card?.kind === "problem" ||
+      entry.reason.kind === "failure" ||
+      entry.waiting?.retry != null;
+
+    if (!isFailed) continue;
+
+    const targetId = entry.card?.failure?.threadId ?? entry.threadId;
+
+    if (wanted !== null && !wanted.has(entry.threadId) && !wanted.has(targetId)) {
+      continue;
+    }
+
+    next = predictRetry(next, targetId);
+  }
+
+  return next;
 }
 
 export function leavesInbox(

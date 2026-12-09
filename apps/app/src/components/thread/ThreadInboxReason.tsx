@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   InboxActRequest,
+  InboxEntry,
   InboxWaitKind,
   InboxWaitView,
 } from "@omnyo/domain";
@@ -14,9 +15,14 @@ import {
 } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { appToast } from "@/components/ui/app-toast";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
-import { Button } from "@omnyo/shared-ui/button";
+import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  CONTROL_PRESS_FEEDBACK,
+  CONTROL_PRESS_TRANSITION,
+} from "@omnyo/shared-ui/motion";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { SectionHeader } from "@omnyo/shared-ui/section-header";
 import {
   StatusList,
@@ -29,6 +35,11 @@ import { formatScheduledTime } from "@/lib/relative-time";
 import { sdk } from "@/lib/sdk";
 import { useRawThreadMentionResources } from "./ThreadTitleMentions";
 import { PromptMentionPill } from "./timeline/ConversationMessageMentions";
+import {
+  classifyNeedsYouAsk,
+  cleanNeedsYouText,
+  type NeedsYouAskAction,
+} from "./needs-you-ask";
 
 const CHAT_CONDITION_PREFIX = "chat:";
 
@@ -43,6 +54,36 @@ const WAIT_KIND_LABEL: Record<InboxWaitKind, string> = {
   "send-later": "Send later",
   join: "Several conditions",
 };
+
+export type ThreadInboxNeedsYouAction =
+  | NeedsYouAskAction
+  | { kind: "open-chat"; label: "Open chat" };
+
+export interface ThreadInboxNeedsYou {
+  latch: string;
+  text: string;
+  targetThreadId: string;
+  targetProjectId: string;
+  action: ThreadInboxNeedsYouAction;
+}
+
+export interface ThreadInboxReasonData {
+  entry: InboxEntry | undefined;
+  showReason: boolean;
+  needsYou: ThreadInboxNeedsYou | null;
+  actionableWaits: InboxWaitView[];
+  waitList:
+    | Awaited<ReturnType<typeof sdk.experimental_inbox.waits>>
+    | undefined;
+  waitOwnerId: string;
+  primaryWaitThreadId: string;
+  chatWaits: Map<
+    string,
+    ReturnType<typeof pendingChatWaits>[number]["sources"]
+  >;
+  resources: ReturnType<typeof useRawThreadMentionResources>;
+  refresh: () => void;
+}
 
 function pendingChatWaits(waits: readonly InboxWaitView[]) {
   return waits.flatMap((wait) => {
@@ -215,10 +256,10 @@ function DeliverReason({
   });
 
   if (waiters.length === 0 || waiters.length !== waiterIds.length)
-    return <p className="text-sm leading-6 text-muted-foreground">{text}</p>;
+    return <p className="inline text-muted-foreground">{text}</p>;
 
   return (
-    <p className="text-sm leading-6 text-muted-foreground">
+    <p className="inline text-muted-foreground">
       {waiters.map((resource, index) => (
         <Fragment key={resource.threadId}>
           {index > 0 ? " " : null}
@@ -233,40 +274,6 @@ function DeliverReason({
   );
 }
 
-function ReasonHeadline({
-  attention,
-  label,
-  text,
-}: {
-  attention: boolean;
-  label: string;
-  text: string;
-}) {
-  return (
-    <p className="flex min-w-0 items-start gap-2 text-sm leading-5 text-foreground max-md:text-xs max-md:leading-4">
-      <Icon
-        name={attention ? "AlertCircle" : "Clock"}
-        aria-hidden="true"
-        className={
-          attention
-            ? "mt-0.5 size-4 shrink-0 text-warning-text"
-            : "mt-0.5 size-4 shrink-0 text-muted-foreground"
-        }
-      />
-      <span className="min-w-0 break-words">
-        <span
-          className={
-            attention ? "font-medium text-warning-text" : "font-medium"
-          }
-        >
-          {label}:
-        </span>{" "}
-        {text}
-      </span>
-    </p>
-  );
-}
-
 function isActionableWait(wait: InboxWaitView) {
   return wait.status === "live" || wait.status === "evaluating";
 }
@@ -276,44 +283,11 @@ type WaitAction = Extract<
   { action: "happened" | "cancel-wait" }
 >;
 
-export function ThreadInboxReason({
-  threadId,
-  parentThreadId,
-}: {
-  threadId: string;
-  parentThreadId: string | null;
-}) {
+export function useThreadInboxReasonData(
+  threadId: string,
+  parentThreadId: string | null,
+): ThreadInboxReasonData {
   const { snapshot, refresh } = useInboxSnapshot();
-  const queryClient = useQueryClient();
-
-  const waitAction = useMutation({
-    meta: { showErrorToast: false },
-    mutationFn: (request: WaitAction) =>
-      sdk.experimental_inbox.act({ request }),
-    onMutate: (request) =>
-      beginInboxWaitActionTransaction(queryClient, {
-        threadIds: [threadId, primaryWaitThreadId],
-        request,
-      }),
-    onError: (error, _request, transaction) => {
-      rollbackInboxWaitActionTransaction(queryClient, transaction);
-      appToast.error(
-        "Couldn’t update this wait",
-        error instanceof Error ? { description: error.message } : undefined,
-      );
-    },
-    onSuccess: (_result, _request, transaction) => {
-      settleInboxWaitActionTransaction(transaction);
-    },
-    onSettled: () => {
-      refresh();
-
-      return invalidateInboxChatWaits(queryClient, [
-        threadId,
-        primaryWaitThreadId,
-      ]);
-    },
-  });
 
   const ancestors = useQuery({
     queryKey: ["inbox", "ancestors", threadId, parentThreadId],
@@ -337,7 +311,7 @@ export function ThreadInboxReason({
     queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     enabled: snapshot !== null,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: (previous, query) =>
       query?.queryKey[2] === threadId ? previous : undefined,
@@ -382,7 +356,7 @@ export function ThreadInboxReason({
     queryFn: ({ signal }) =>
       sdk.experimental_inbox.waits({ threadId: primaryWaitThreadId, signal }),
     enabled: primaryWaitThreadId !== threadId,
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
 
@@ -418,21 +392,18 @@ export function ThreadInboxReason({
     [waitRecords],
   );
 
-  const sourceIds = useMemo(
-    () => [
-      ...new Set(
-        [...chatWaits.values()].flatMap((sources) =>
-          sources.map((source) => source.threadId),
-        ),
-      ),
-    ],
-    [chatWaits],
-  );
-
-  const resources = useRawThreadMentionResources(sourceIds);
+  const isSelfThreadFailure =
+    entry !== undefined &&
+    entry.threadId === threadId &&
+    ((entry.reason.kind === "failure" && entry.reason.threadId === threadId) ||
+      (entry.incident !== null &&
+        entry.incident.members.every(
+          (member) => member.threadId === threadId,
+        )));
 
   const showReason =
     entry !== undefined &&
+    !isSelfThreadFailure &&
     (entry.state === "needs-you" || entry.state === "waiting") &&
     !(
       entry.reason.kind === "decision" &&
@@ -445,12 +416,324 @@ export function ThreadInboxReason({
       entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId
     );
 
+  const needsYou: ThreadInboxNeedsYou | null = useMemo(() => {
+    if (!showReason || entry?.state !== "needs-you") return null;
+
+    const text = cleanNeedsYouText(entry.reason.text) || entry.reason.text;
+
+    const otherThreadQuestion =
+      entry.reason.kind === "question" && entry.reason.threadId !== threadId;
+
+    const action: ThreadInboxNeedsYouAction = otherThreadQuestion
+      ? { kind: "open-chat", label: "Open chat" }
+      : entry.reason.kind === "ask"
+        ? classifyNeedsYouAsk(entry.reason.text)
+        : { kind: "reply", label: "Reply" };
+
+    return {
+      latch: entry.latch,
+      text,
+      targetThreadId: entry.reason.threadId,
+      targetProjectId: entry.projectId,
+      action,
+    };
+  }, [entry, showReason, threadId]);
+
+  const sourceIds = useMemo(
+    () => [
+      ...new Set([
+        ...[...chatWaits.values()].flatMap((sources) =>
+          sources.map((source) => source.threadId),
+        ),
+        ...(needsYou?.action.kind === "open-chat"
+          ? [needsYou.targetThreadId]
+          : []),
+      ]),
+    ],
+    [chatWaits, needsYou],
+  );
+
+  const resources = useRawThreadMentionResources(sourceIds);
+
   const waitOwnerId =
     entry && familyIds.has(entry.threadId) ? entry.threadId : threadId;
 
   const actionableWaits = waitRecords.filter(isActionableWait);
 
-  if (!showReason && actionableWaits.length === 0) return null;
+  return {
+    entry,
+    showReason,
+    needsYou,
+    actionableWaits,
+    waitList,
+    waitOwnerId,
+    primaryWaitThreadId,
+    chatWaits,
+    resources,
+    refresh,
+  };
+}
+
+function NeedsYouLip({
+  needsYou,
+  layout,
+  role,
+  sending,
+  resources,
+  onPrimarySend,
+  onEditExactReply,
+  onFocusComposer,
+  onDismiss,
+}: {
+  needsYou: ThreadInboxNeedsYou;
+  layout: "attached" | "standalone";
+  role?: "status";
+  sending: boolean;
+  resources: ReturnType<typeof useRawThreadMentionResources>;
+  onPrimarySend?: (exactReply: string) => void;
+  onEditExactReply?: (exactReply: string) => void;
+  onFocusComposer?: () => void;
+  onDismiss: () => void;
+}) {
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const expandKey = `${needsYou.latch}:${needsYou.text}`;
+  const expanded = expandedKey === expandKey;
+  const { action } = needsYou;
+
+  const targetResource =
+    action.kind === "open-chat"
+      ? resources.get(needsYou.targetThreadId)
+      : undefined;
+
+  const targetProjectId =
+    targetResource?.kind === "thread" && targetResource.projectId !== undefined
+      ? targetResource.projectId
+      : needsYou.targetProjectId;
+
+  return (
+    <div
+      data-needs-you-lip=""
+      data-needs-you-layout={layout}
+      role={role}
+      className={cn(
+        "flex min-h-8 min-w-0 items-center gap-2 border border-attention/30 bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))] py-1.5 pl-3 pr-1.5",
+        layout === "attached"
+          ? "relative z-10 mx-4 -mb-px rounded-t-xl border-b-0"
+          : "rounded-xl",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="size-2 shrink-0 rounded-full bg-attention"
+      />
+      <button
+        type="button"
+        title={needsYou.text}
+        aria-expanded={expanded}
+        onClick={() => setExpandedKey(expanded ? null : expandKey)}
+        className={cn(
+          "min-w-0 flex-1 cursor-pointer rounded-sm text-left text-xs leading-5 font-medium text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          expanded ? "whitespace-normal break-words" : "truncate",
+        )}
+      >
+        {needsYou.text}
+      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        {action.kind === "open-chat" ? (
+          <RouteAnchor
+            href={getThreadRoutePath({
+              projectId: targetProjectId,
+              threadId: needsYou.targetThreadId,
+            })}
+            className={cn(
+              buttonVariants({ variant: "soft", size: "xs" }),
+              "font-medium no-underline",
+            )}
+          >
+            {action.label}
+            <Icon name="ArrowUpRight" aria-hidden="true" />
+          </RouteAnchor>
+        ) : (action.kind === "approve" || action.kind === "manual") &&
+          onPrimarySend ? (
+          <>
+            <button
+              type="button"
+              disabled={sending}
+              title={`Send: "${action.exactReply}"`}
+              onClick={() => onPrimarySend(action.exactReply)}
+              className={cn(
+                "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md bg-attention px-1.5 text-caption font-medium text-neutral-950 pointer-coarse:h-9 pointer-coarse:px-3 hover:brightness-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+                CONTROL_PRESS_TRANSITION,
+                CONTROL_PRESS_FEEDBACK,
+              )}
+            >
+              {action.label}
+            </button>
+            {onEditExactReply ? (
+              <Button
+                type="button"
+                variant="soft"
+                size="xs"
+                disabled={sending}
+                onClick={() => onEditExactReply(action.exactReply)}
+              >
+                Edit
+              </Button>
+            ) : null}
+          </>
+        ) : action.kind === "reply" && onFocusComposer ? (
+          <Button
+            type="button"
+            variant="soft"
+            size="xs"
+            onClick={onFocusComposer}
+          >
+            {action.label}
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Dismiss"
+          disabled={sending}
+          className="text-muted-foreground hover:text-foreground"
+          onClick={onDismiss}
+        >
+          <Icon name="X" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export interface ThreadInboxReasonProps {
+  threadId: string;
+  parentThreadId: string | null;
+  section?: "all" | "needs-you" | "waiting";
+  layout?: "attached" | "standalone";
+  dismissed?: boolean;
+  onDismiss?: () => void;
+  onSendExactReply?: (exactReply: string) => Promise<void>;
+  onEditExactReply?: (exactReply: string) => void;
+  onFocusComposer?: () => void;
+}
+
+export function ThreadInboxReason({
+  threadId,
+  parentThreadId,
+  section = "all",
+  layout = "standalone",
+  dismissed,
+  onDismiss,
+  onSendExactReply,
+  onEditExactReply,
+  onFocusComposer,
+}: ThreadInboxReasonProps) {
+  const queryClient = useQueryClient();
+
+  const {
+    entry,
+    showReason,
+    needsYou,
+    actionableWaits,
+    waitList,
+    waitOwnerId,
+    primaryWaitThreadId,
+    chatWaits,
+    resources,
+    refresh,
+  } = useThreadInboxReasonData(threadId, parentThreadId);
+
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [sendingKey, setSendingKey] = useState<string | null>(null);
+  const sendingRef = useRef(false);
+
+  const needsYouKey =
+    needsYou === null ? null : `${threadId}:${needsYou.latch}`;
+
+  const isDismissed =
+    dismissed ?? (needsYouKey !== null && dismissedKey === needsYouKey);
+
+  const sending = needsYouKey !== null && sendingKey === needsYouKey;
+
+  const waitAction = useMutation({
+    meta: { showErrorToast: false },
+    mutationFn: (request: WaitAction) =>
+      sdk.experimental_inbox.act({ request }),
+    onMutate: (request) =>
+      beginInboxWaitActionTransaction(queryClient, {
+        threadIds: [threadId, primaryWaitThreadId],
+        request,
+      }),
+    onError: (error, _request, transaction) => {
+      rollbackInboxWaitActionTransaction(queryClient, transaction);
+      appToast.error(
+        "Couldn’t update this wait",
+        error instanceof Error ? { description: error.message } : undefined,
+      );
+    },
+    onSuccess: (_result, _request, transaction) => {
+      settleInboxWaitActionTransaction(transaction);
+    },
+    onSettled: () => {
+      refresh();
+
+      return invalidateInboxChatWaits(queryClient, [
+        threadId,
+        primaryWaitThreadId,
+      ]);
+    },
+  });
+
+  const handleDismiss = () => {
+    if (onDismiss) {
+      onDismiss();
+    } else if (needsYouKey !== null) {
+      setDismissedKey(needsYouKey);
+    }
+  };
+
+  const handlePrimarySend = async (exactReply: string) => {
+    if (onSendExactReply === undefined || needsYouKey === null) return;
+
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSendingKey(needsYouKey);
+
+    try {
+      await onSendExactReply(exactReply);
+      handleDismiss();
+    } catch (error) {
+      appToast.error(
+        "Couldn’t send reply",
+        error instanceof Error ? { description: error.message } : undefined,
+      );
+    } finally {
+      sendingRef.current = false;
+      setSendingKey(null);
+    }
+  };
+
+  const showLip = section !== "waiting" && needsYou !== null && !isDismissed;
+
+  if (section === "needs-you") {
+    if (!showLip || needsYou === null) return null;
+
+    return (
+      <NeedsYouLip
+        needsYou={needsYou}
+        layout={layout}
+        role="status"
+        sending={sending}
+        resources={resources}
+        onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
+        onEditExactReply={onEditExactReply}
+        onFocusComposer={onFocusComposer}
+        onDismiss={handleDismiss}
+      />
+    );
+  }
 
   const hasLinkedPrimary = actionableWaits.some(
     (wait) => wait.id === entry?.waiting?.waitId,
@@ -461,10 +744,13 @@ export function ThreadInboxReason({
     ((entry.reason.kind === "wait" && hasLinkedPrimary) ||
       actionableWaits.some((wait) => wait.forText === entry.reason.text));
 
+  const showWaitingHeadline =
+    showReason && entry?.state === "waiting" && !hasLinkedReason;
+
   const now = Date.now();
 
   const primaryWaiting =
-    showReason && entry.state === "waiting" && !hasLinkedPrimary
+    showReason && entry?.state === "waiting" && !hasLinkedPrimary
       ? (entry.waiting ?? null)
       : null;
 
@@ -476,51 +762,76 @@ export function ThreadInboxReason({
   if (primaryWaiting?.returnAt != null)
     primaryTiming.push(returnTiming(primaryWaiting.returnAt, now));
 
+  const hasWaitingContent =
+    showWaitingHeadline ||
+    Boolean(primaryWaiting?.behind) ||
+    primaryTiming.length > 0 ||
+    actionableWaits.length > 0;
+
+  if (!showLip && !hasWaitingContent) return null;
+
+  const waitingReason = showWaitingHeadline ? (entry?.reason ?? null) : null;
+
+  const primaryDetail =
+    primaryWaiting?.behind || primaryTiming.length > 0 ? (
+      <>
+        {primaryWaiting?.behind ? (
+          <span>Waiting for {primaryWaiting.behind}</span>
+        ) : null}
+        {primaryWaiting?.behind && primaryTiming.length > 0 ? (
+          <span aria-hidden="true"> · </span>
+        ) : null}
+        {primaryTiming.length > 0 ? (
+          <span className="text-subtle-foreground">
+            <TimingLine items={primaryTiming} />
+          </span>
+        ) : null}
+      </>
+    ) : null;
+
   return (
-    <div
-      className="space-y-2 px-3 py-2 max-md:space-y-1 max-md:py-1"
-      role="status"
-    >
-      {showReason && !hasLinkedReason ? (
-        entry.reason.kind === "deliver" ? (
-          <DeliverReason
-            text={entry.reason.text}
-            waiterIds={
-              entry.reason.threadId === threadId
-                ? (waitList?.waitingChatIds ?? NO_WAITERS)
-                : NO_WAITERS
-            }
-          />
-        ) : (
-          <ReasonHeadline
-            attention={entry.state === "needs-you"}
-            label={entry.state === "needs-you" ? "Needs you" : "Waiting"}
-            text={entry.reason.text}
-          />
-        )
+    <div className="space-y-1.5" role="status">
+      {showLip && needsYou !== null ? (
+        <NeedsYouLip
+          needsYou={needsYou}
+          layout={layout}
+          sending={sending}
+          resources={resources}
+          onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
+          onEditExactReply={onEditExactReply}
+          onFocusComposer={onFocusComposer}
+          onDismiss={handleDismiss}
+        />
       ) : null}
-      {primaryWaiting?.behind || primaryTiming.length > 0 ? (
-        <div
-          className={cn(
-            "space-y-0.5 text-xs leading-5 text-muted-foreground",
-            showReason &&
-              !hasLinkedReason &&
-              entry.reason.kind !== "deliver" &&
-              "pl-6",
-          )}
+      {waitingReason !== null || primaryDetail !== null ? (
+        <Notice
+          tone="neutral"
+          icon="Clock"
+          heading={
+            waitingReason !== null && waitingReason.kind !== "deliver"
+              ? "Waiting:"
+              : undefined
+          }
+          meta={waitingReason === null ? undefined : primaryDetail}
         >
-          {primaryWaiting?.behind ? (
-            <p>Waiting for {primaryWaiting.behind}</p>
-          ) : null}
-          {primaryTiming.length > 0 ? (
-            <p className="text-subtle-foreground">
-              <TimingLine items={primaryTiming} />
-            </p>
-          ) : null}
-        </div>
+          {waitingReason === null ? (
+            <span className="text-muted-foreground">{primaryDetail}</span>
+          ) : waitingReason.kind === "deliver" ? (
+            <DeliverReason
+              text={waitingReason.text}
+              waiterIds={
+                waitingReason.threadId === threadId
+                  ? (waitList?.waitingChatIds ?? NO_WAITERS)
+                  : NO_WAITERS
+              }
+            />
+          ) : (
+            waitingReason.text
+          )}
+        </Notice>
       ) : null}
       {actionableWaits.length > 0 ? (
-        <div className="space-y-1">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface-raised-solid">
           <SectionHeader
             title="Waiting on"
             count={actionableWaits.length}
@@ -529,9 +840,9 @@ export function ThreadInboxReason({
                 ? "1 open wait"
                 : `${actionableWaits.length} open waits`
             }
-            className="min-h-6 px-0.5"
+            className="border-b border-border-seam px-3"
           />
-          <StatusList label="What this chat is waiting on">
+          <StatusList label="What this chat is waiting on" variant="plain">
             {actionableWaits.map((wait) => {
               const linkedPrimary = wait.id === entry?.waiting?.waitId;
               const sources = chatWaits.get(wait.id) ?? [];
@@ -657,11 +968,6 @@ export function ThreadInboxReason({
             })}
           </StatusList>
         </div>
-      ) : null}
-      {showReason && entry.recap && entry.recap !== entry.reason.text ? (
-        <p className="line-clamp-2 text-xs leading-5 text-muted-foreground max-md:leading-4">
-          {entry.recap}
-        </p>
       ) : null}
     </div>
   );

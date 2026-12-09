@@ -40,10 +40,10 @@ export function PluginBannerBar({
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <Icon
             name={icon}
-            className={cn("mt-px size-3.5 shrink-0", TONE_ICON[tone])}
+            className={cn("mt-[3px] size-3.5 shrink-0", TONE_ICON[tone])}
             aria-hidden
           />
-          <p className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
             <span className="font-medium text-foreground">{title}</span>
             {detail === null || detail === undefined ? null : (
               <>
@@ -71,15 +71,9 @@ export function PluginBannerOpenButton({
   onClick: () => void;
 }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="h-7 gap-0.5 px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
-      onClick={onClick}
-    >
+    <Button type="button" variant="soft" size="xs" onClick={onClick}>
       {label}
-      <Icon name="ChevronRight" className="size-3.5" aria-hidden />
+      <Icon name="ChevronRight" aria-hidden />
     </Button>
   );
 }

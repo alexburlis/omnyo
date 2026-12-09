@@ -375,6 +375,7 @@ export function seedThreadRuntimeState(
   args: {
     environmentId: string | null;
     inputText?: string;
+    initialSpawn?: boolean;
     model?: string;
     providerThreadId: string;
     permissionMode?: RecordedPermissionMode;
@@ -410,7 +411,7 @@ export function seedThreadRuntimeState(
           text: args.inputText ?? "Prior task",
         },
       ],
-      target: { kind: "new-turn" },
+      target: { kind: args.initialSpawn ? "thread-start" : "new-turn" },
       execution: {
         model: args.model ?? "gpt-5",
         serviceTier: args.serviceTier ?? "default",
@@ -421,10 +422,10 @@ export function seedThreadRuntimeState(
       initiator: "user",
       senderThreadId: null,
       request: {
-        method: "turn/start",
+        method: args.initialSpawn ? "thread/start" : "turn/start",
         params: {},
       },
-      source: "tell",
+      source: args.initialSpawn ? "spawn" : "tell",
     },
   });
 }

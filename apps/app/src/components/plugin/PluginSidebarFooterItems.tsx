@@ -10,6 +10,7 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import type { ExperimentalSidebarFooterCommandKind } from "@omnyo/plugin-sdk/internal/plugin-app-collector";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -259,7 +260,7 @@ function PluginSidebarFooterDisclosureSection({
       className={cn(
         "overflow-hidden",
         placement === "sidebar" &&
-          "rounded-lg border border-sidebar-border bg-sidebar-accent/50",
+          "rounded-xl border border-sidebar-border bg-sidebar-accent/50",
       )}
     >
       <div className="max-h-80 overflow-auto">
@@ -579,7 +580,8 @@ export function PluginSidebarFooterItems({
                   </SidebarMenuItem>
                 </ContextMenuTrigger>
                 <ContextMenuContent
-                  aria-label={`${item.label} actions`}
+                  size="compact"
+                  aria-label={truncateMenuLabel(`${item.label} actions`)}
                   onCloseAutoFocus={handleCloseAutoFocus}
                 >
                   <ContextMenuItem
@@ -596,30 +598,44 @@ export function PluginSidebarFooterItems({
               </ContextMenu>
             );
           })}
-          <SidebarMenuItem className="min-w-0 shrink-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <SidebarMenuButton
-                  ref={moreRef}
-                  id={SIDEBAR_FOOTER_MORE_ID}
-                  aria-label="More footer actions"
-                  tooltip={{ children: "More", hidden: false, side: "top" }}
-                  className={actionClass}
-                >
-                  <Icon name="MoreHorizontal" />
-                  <span className="sr-only">More</span>
-                </SidebarMenuButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                side="top"
-                align="start"
-                mobileTitle="More footer actions"
-                onCloseAutoFocus={handleCloseAutoFocus}
-              >
-                <FooterActionMenuItems actions={actions} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SidebarMenuItem>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <SidebarMenuItem className="min-w-0 shrink-0">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SidebarMenuButton
+                      ref={moreRef}
+                      id={SIDEBAR_FOOTER_MORE_ID}
+                      aria-label="More footer actions"
+                      tooltip={{ children: "More", hidden: false, side: "top" }}
+                      className={actionClass}
+                    >
+                      <Icon name="MoreHorizontal" />
+                      <span className="sr-only">More</span>
+                    </SidebarMenuButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="top"
+                    align="start"
+                    mobileTitle="More footer actions"
+                    onCloseAutoFocus={handleCloseAutoFocus}
+                  >
+                    <FooterActionMenuItems actions={actions} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </SidebarMenuItem>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="compact"
+              aria-label="Footer overflow actions"
+              onCloseAutoFocus={handleCloseAutoFocus}
+            >
+              <ContextMenuItem onSelect={customize}>
+                <Icon name="SlidersHorizontal" aria-hidden />
+                Customize footer
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         </SidebarMenu>
       </SidebarMenuItem>
     </>

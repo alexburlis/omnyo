@@ -36,3 +36,15 @@ export const managedPreviewStatusSchema = z
   .strict();
 
 export type ManagedPreviewStatus = z.infer<typeof managedPreviewStatusSchema>;
+
+export const hostDaemonPreviewStatusChangedMessageSchema = z
+  .object({
+    type: z.literal("preview.status-changed"),
+    previewId: z.string().regex(/^prv_[a-zA-Z0-9_-]{8,80}$/u),
+    status: managedPreviewStatusSchema,
+  })
+  .strict();
+
+export type HostDaemonPreviewStatusChangedMessage = z.infer<
+  typeof hostDaemonPreviewStatusChangedMessageSchema
+>;

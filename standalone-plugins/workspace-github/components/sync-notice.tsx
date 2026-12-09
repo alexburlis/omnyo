@@ -127,10 +127,14 @@ export function SyncNotice({
     <section
       aria-label={scope === "sync" ? "GitHub sync health" : "Repository discovery health"}
       className={
-        hidden ? "flex justify-end" : "overflow-hidden rounded-lg border border-border bg-card"
+        hidden
+          ? "flex justify-end"
+          : `overflow-hidden rounded-xl border ${hasWarnings ? "border-warning/30 bg-warning/10" : "border-border bg-surface-raised-solid"}`
       }
     >
-      <div className={hidden ? "flex items-center" : "flex min-h-10 items-center gap-2 px-2"}>
+      <div
+        className={hidden ? "flex items-center" : "flex min-h-8 items-center gap-1 p-0.5 pr-1.5"}
+      >
         <button
           ref={restore}
           type="button"
@@ -140,12 +144,12 @@ export function SyncNotice({
             if (hidden) saveDismissed(null);
             setExpanded(open ? null : signature);
           }}
-          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs font-medium hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-xs font-medium leading-5 hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           <Icon
             name={hasWarnings ? "TriangleAlert" : "Info"}
             aria-hidden="true"
-            className={`size-4 shrink-0 ${hasWarnings ? "text-warning-text" : "text-muted-foreground"}`}
+            className={`size-3.5 shrink-0 ${hasWarnings ? "text-warning-text" : "text-muted-foreground"}`}
           />
           <span className="min-w-0 flex-1 whitespace-nowrap">
             {title} <span className="tabular-nums text-muted-foreground">({count})</span>
@@ -158,14 +162,14 @@ export function SyncNotice({
           <Icon
             name={open ? "ChevronUp" : "ChevronDown"}
             aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
+            className="size-3.5 shrink-0 text-muted-foreground"
           />
         </button>
         {hidden ? null : (
           <Button
-            size="icon"
+            size="icon-xs"
             variant="ghost"
-            className="size-8 shrink-0 text-muted-foreground"
+            className="shrink-0 text-muted-foreground"
             aria-label={
               scope === "sync"
                 ? "Dismiss GitHub sync notice"
@@ -184,16 +188,16 @@ export function SyncNotice({
       <div
         id={detailId}
         hidden={!open}
-        className="max-h-72 space-y-3 overflow-y-auto border-t border-border px-4 py-3"
+        className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-3 py-2 text-xs leading-5"
       >
         {groups.map(({ title: groupTitle, entries, hint }) => (
-          <section key={groupTitle} aria-label={groupTitle} className="space-y-1">
-            <h3 className="text-sm font-medium">
+          <section key={groupTitle} aria-label={groupTitle} className="space-y-0.5">
+            <h3 className="font-medium">
               {groupTitle}{" "}
-              <span className="text-xs tabular-nums text-muted-foreground">({entries.length})</span>
+              <span className="tabular-nums text-muted-foreground">({entries.length})</span>
             </h3>
-            {hint === null ? null : <p className="text-xs text-muted-foreground">{hint}</p>}
-            <ul className="mt-1 space-y-1 border-l border-border pl-3 text-xs text-muted-foreground">
+            {hint === null ? null : <p className="text-muted-foreground">{hint}</p>}
+            <ul className="space-y-0.5 border-l border-border pl-3 text-muted-foreground">
               {entries.map((entry) => (
                 <li key={entry} className="break-all">
                   {entry}

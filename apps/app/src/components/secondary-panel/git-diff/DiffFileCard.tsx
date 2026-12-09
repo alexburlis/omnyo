@@ -37,6 +37,7 @@ import {
 } from "@/components/git-diff/git-diff-parsing";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
 import type { DiffPatchState } from "@/hooks/queries/use-environment-diff-patches";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { estimateCardBodyHeight } from "./diffFilesStore";
@@ -346,7 +347,7 @@ export const DiffFileCard = memo(function DiffFileCard({
   const isHeaderStuck = !isIntersecting;
 
   return (
-    <div className="overflow-clip rounded-lg border border-border bg-background">
+    <div className="overflow-clip rounded-2xl border border-border bg-background">
       <div ref={stickySentinelRef} className="h-0" />
       <div
         className={cn(
@@ -441,37 +442,16 @@ function DiffFileCardNotice({
   action?: ReactNode;
 }) {
   return (
-    <div
+    <Notice
+      tone={tone}
+      icon={icon}
       role={tone === "error" ? "alert" : undefined}
-      className="flex min-w-0 items-center gap-3 px-3 py-3"
-    >
-      <span
-        className={cn(
-          "grid size-7 shrink-0 place-items-center rounded-full",
-          tone === "error"
-            ? "bg-surface-destructive text-destructive-text"
-            : "bg-state-hover text-muted-foreground",
-        )}
-      >
-        <Icon name={icon} className="size-3.5" aria-hidden />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p
-          className={cn(
-            "text-xs font-medium leading-5",
-            tone === "error" ? "text-destructive-text" : "text-foreground",
-          )}
-        >
-          {title}
-        </p>
-        {description === undefined ? null : (
-          <p className="text-xs leading-5 text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {action === undefined ? null : <div className="shrink-0">{action}</div>}
-    </div>
+      heading={title}
+      meta={description}
+      actions={action}
+      variant="bare"
+      className="px-3 py-1.5"
+    />
   );
 }
 

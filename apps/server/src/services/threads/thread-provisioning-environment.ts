@@ -7,6 +7,7 @@ import {
   type DbNotifier,
 } from "@omnyo/db";
 import {
+  FAILURE_ERROR_CODES,
   threadScope,
   type ProvisioningTranscriptEntry,
   type Thread,
@@ -163,10 +164,19 @@ export function failThreadProvisioning(
     scope: threadScope(),
   });
 
-  const outcome = applyLoggedThreadLifecycleEvent(deps, {
-    event: { type: "run.failed" },
-    threadId: args.thread.id,
-  });
+  const outcome = applyLoggedThreadLifecycleEvent(
+    deps,
+    {
+      event: { type: "run.failed" },
+      threadId: args.thread.id,
+    },
+    {
+      outcome: "failed",
+      reason: args.detail?.trim() || "Workspace provisioning failed.",
+      errorCode: FAILURE_ERROR_CODES.threadProvisioningFailed,
+      summary: null,
+    },
+  );
 
   void cancelProviderEnvironmentCreation(deps, args.thread.id).catch((error) =>
     deps.logger.warn(

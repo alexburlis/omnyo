@@ -987,4 +987,116 @@ describe("explicit state machine concurrency invariants", () => {
       vi.useRealTimers();
     }
   });
+
+  it("suppresses duplicate chimes for active pending interactions with the same signature and re-chimes after resolution", async () => {
+    let changed: ((event: { id?: string; changes: readonly string[] }) => void) | undefined;
+    const thread = makeThreadResponse({ id: "thread-1", projectId: "project-1" });
+    let activeInteractions: Array<{
+      id: string;
+      threadId: string;
+      status: string;
+      payload: unknown;
+    }> = [
+      {
+        id: "interaction-1",
+        threadId: "thread-1",
+        status: "pending",
+        payload: {
+          kind: "approval",
+          reason: "Run command",
+          availableDecisions: ["allow_once", "deny"],
+          subject: { kind: "command", itemId: "item-1", command: "pnpm test" },
+        },
+      },
+      {
+        id: "interaction-2",
+        threadId: "thread-1",
+        status: "pending",
+        payload: {
+          kind: "approval",
+          reason: "Run command",
+          availableDecisions: ["allow_once", "deny"],
+          subject: { kind: "command", itemId: "item-2", command: "pnpm test" },
+        },
+      },
+    ];
+
+    const { api, harness } = createFakePluginHost({
+      pluginId: "chime",
+      sdk: {
+        subscribe: ((args: { callback: typeof changed }) => {
+          changed = args.callback;
+          return () => {};
+        }) as never,
+        threads: {
+          interactions: { list: async () => activeInteractions as never },
+          get: async () => thread,
+        },
+        experimental_attention: { history: async () => ({ questions: [], callbacks: [] }) },
+      },
+    });
+    await plugin(api);
+
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: activeInteractions[0] as never,
+    });
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: activeInteractions[1] as never,
+    });
+    changed?.({ id: "thread-1", changes: ["interactions-changed"] });
+    await vi.waitFor(() => {
+      expect(publishedNotifications(harness)).toHaveLength(1);
+    });
+
+    const distinctInteraction = {
+      id: "interaction-3",
+      threadId: "thread-1",
+      status: "pending",
+      payload: {
+        kind: "user_question",
+        questions: [{ id: "q1", prompt: "Proceed with deploy?", multiSelect: false, allowFreeText: true }],
+      },
+    };
+    activeInteractions = [...activeInteractions, distinctInteraction];
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: distinctInteraction as never,
+    });
+    await vi.waitFor(() => {
+      expect(publishedNotifications(harness)).toHaveLength(2);
+    });
+
+    activeInteractions = [];
+    changed?.({ id: "thread-1", changes: ["interactions-changed"] });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const postResolveRepeat = {
+      id: "interaction-4",
+      threadId: "thread-1",
+      status: "pending",
+      payload: {
+        kind: "approval",
+        reason: "Run command",
+        availableDecisions: ["allow_once", "deny"],
+        subject: { kind: "command", itemId: "item-4", command: "pnpm test" },
+      },
+    };
+    activeInteractions = [postResolveRepeat];
+    await harness.behavior.emitThreadEvent("interaction.pending", {
+      thread,
+      interaction: postResolveRepeat as never,
+    });
+    await vi.waitFor(() => {
+      expect(publishedNotifications(harness)).toHaveLength(3);
+    });
+    expect(publishedNotifications(harness).map((n) => n.interactionId)).toEqual([
+      "interaction-1",
+      "interaction-3",
+      "interaction-4",
+    ]);
+
+    await harness.lifecycle.dispose();
+  });
 });

@@ -108,7 +108,7 @@ function Harness() {
     <AppCommandProvider>
       <SearchHandler />
       <button {...appCommandTarget("thread.new")} onClick={onNewThread}>
-        New thread
+        New chat
       </button>
       <AppCommandShortcutOverlay />
     </AppCommandProvider>
@@ -175,7 +175,7 @@ describe("AppCommandShortcutOverlay", () => {
     advanceTime(1);
 
     const sheet = screen.getByTestId("app-shortcut-sheet");
-    expect(sheet.textContent).toContain("New thread");
+    expect(sheet.textContent).toContain("New chat");
     expect(sheet.textContent).toContain("Search threads");
     expect(sheet.textContent).toContain("Toggle sidebar");
     expect(
@@ -264,14 +264,14 @@ describe("AppCommandShortcutOverlay", () => {
     render(<Harness />);
     holdCommand();
 
-    const button = screen.getByRole("button", { name: "New thread" });
+    const button = screen.getByRole("button", { name: "New chat" });
     fireEvent.pointerDown(button, { button: 0, metaKey: true });
     fireEvent.mouseDown(button, { button: 0, metaKey: true });
     fireEvent.click(button, { button: 0, metaKey: true });
 
     expect(onNewThread).not.toHaveBeenCalled();
     expect(screen.getByTestId("app-shortcut-editor").textContent).toContain(
-      "New thread",
+      "New chat",
     );
 
     releaseCommand();
@@ -293,7 +293,7 @@ describe("AppCommandShortcutOverlay", () => {
       },
     ]);
     expect(testState.toastSuccess).toHaveBeenCalledWith(
-      "New thread is now ⇧ ⌘ J",
+      "New chat is now ⇧ ⌘ J",
     );
     expect(screen.queryByTestId("app-shortcut-editor")).toBeNull();
 
@@ -304,7 +304,7 @@ describe("AppCommandShortcutOverlay", () => {
   it("does not run app commands while recording and asks before replacing a conflict", () => {
     render(<Harness />);
     holdCommand();
-    fireEvent.pointerDown(screen.getByRole("button", { name: "New thread" }), {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "New chat" }), {
       button: 0,
       metaKey: true,
     });
@@ -353,7 +353,7 @@ describe("AppCommandShortcutOverlay", () => {
   it("leaves quick ⌘-clicks alone before the hint delay", () => {
     render(<Harness />);
     fireEvent.keyDown(window, { key: "Meta", metaKey: true });
-    const button = screen.getByRole("button", { name: "New thread" });
+    const button = screen.getByRole("button", { name: "New chat" });
     fireEvent.pointerDown(button, { button: 0, metaKey: true });
     fireEvent.click(button, { metaKey: true });
 

@@ -95,7 +95,8 @@ const ACP_LAUNCH_SPEC = {
 
 type RpcResultFixture =
   | JsonObject
-  | contract.HostDaemonOnlineRpcResult<"host.read_file_chunk">;
+  | contract.HostDaemonOnlineRpcResult<"host.read_file_chunk">
+  | contract.HostDaemonOnlineRpcResult<"host.read_image_thumbnail">;
 
 type OnlineRpcResponseResultFixtures = Record<
   HostDaemonOnlineRpcCommandType,
@@ -530,6 +531,16 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     modifiedAtMs: 1234,
     mimeType: "video/mp4",
     revision: "a".repeat(64),
+  },
+  "host.read_image_thumbnail": {
+    path: "/tmp/shot.png",
+    sizeBytes: 1200,
+    modifiedAtMs: 1234,
+    mimeType: "image/png",
+    revision: "a".repeat(64),
+    outcome: "thumbnail",
+    thumbnailMimeType: "image/webp",
+    content: new Uint8Array([1, 2, 3]),
   },
   "host.read_file_relative": {
     path: "assets/logo.png",
@@ -1175,8 +1186,12 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "project.clone omits targetPath when the daemon should derive its default checkout location for the project.",
   "hostDaemonOnlineRpcCommandSchema.expectedSha256":
     "host.write_file may omit expectedSha256 for unconditional writes; a hash is the compare-and-swap guard and null means create-only.",
+  "hostDaemonOnlineRpcCommandSchema.force":
+    "host.preview.ensure omits force for normal ensure calls; true forces a restart.",
   "hostDaemonOnlineRpcCommandSchema.ifNoneMatch":
     "host.read_file omits ifNoneMatch for unconditional reads; when present the daemon may omit unchanged file content.",
+  "hostDaemonOnlineRpcCommandSchema.ifNoneMatchRevision":
+    "host.read_image_thumbnail omits ifNoneMatchRevision when no cached revision is known; when present the daemon may return not_modified without reading or encoding.",
   "hostDaemonOnlineRpcCommandSchema.mode":
     "host.write_file may omit mode to preserve existing permissions; when present it only controls newly created files.",
   "hostDaemonOnlineRpcCommandSchema.mergeBaseBranch":
@@ -1569,7 +1584,8 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(270);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(271);
+    expect(contract.HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION).toBe(271);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 
@@ -3817,13 +3833,13 @@ describe("bounded file read contract", () => {
       hostDaemonOnlineRpcCommandSchema.parse({
         ...command,
         offset: 32 * 1024 * 1024,
-        length: 64 * 1024,
+        length: contract.HOST_FILE_CHUNK_MAX_BYTES,
         revision: "a".repeat(64),
       }),
-    ).toMatchObject({ length: 64 * 1024 });
+    ).toMatchObject({ length: contract.HOST_FILE_CHUNK_MAX_BYTES });
   });
   it.each([
-    { length: 64 * 1024 + 1 },
+    { length: contract.HOST_FILE_CHUNK_MAX_BYTES + 1 },
     { length: -1 },
     { length: 1.5 },
     { offset: -1 },
@@ -3836,6 +3852,100 @@ describe("bounded file read contract", () => {
       hostDaemonOnlineRpcCommandSchema.safeParse({ ...command, ...override })
         .success,
     ).toBe(false);
+  });
+
+  it("validates host.read_image_thumbnail commands and binary wire framing", () => {
+    const thumbCommand = {
+      type: "host.read_image_thumbnail" as const,
+      path: "/tmp/shot.png",
+      rootPath: "/tmp",
+      width: 640,
+      mode: "fast" as const,
+      ifNoneMatchRevision: "b".repeat(64),
+    };
+
+    expect(hostDaemonOnlineRpcCommandSchema.parse(thumbCommand)).toEqual(
+      thumbCommand,
+    );
+    expect(
+      hostDaemonOnlineRpcCommandSchema.safeParse({
+        ...thumbCommand,
+        width: 8,
+      }).success,
+    ).toBe(false);
+
+    const smallResult = {
+      path: "/tmp/shot.png",
+      sizeBytes: 100_000,
+      modifiedAtMs: 1234,
+      mimeType: "image/png",
+      revision: "b".repeat(64),
+      outcome: "thumbnail" as const,
+      thumbnailMimeType: "image/webp" as const,
+      content: new Uint8Array(20_000).fill(7),
+    };
+
+    const smallReply = contract.hostDaemonDaemonWsMessageSchema.parse(
+      buildHostRpcResponseMessage("host.read_image_thumbnail", smallResult),
+    );
+
+    const smallWire = contract.encodeDaemonWirePayload(smallReply);
+    expect(smallWire).toBeInstanceOf(Uint8Array);
+    expect(
+      contract.isDaemonBulkPayload(smallReply, (smallWire as Uint8Array).byteLength),
+    ).toBe(false);
+    const decodedSmall = contract.decodeDaemonWirePayload(smallWire)?.message;
+    expect(decodedSmall).toBeDefined();
+
+    if (
+      decodedSmall?.type !== "host-rpc.response" ||
+      !decodedSmall.ok ||
+      decodedSmall.commandType !== "host.read_image_thumbnail"
+    ) {
+      throw new Error("Expected decoded small thumbnail response");
+    }
+
+    expect({ ...decodedSmall.result, content: decodedSmall.result.content.byteLength }).toEqual({
+      ...smallResult,
+      content: 20_000,
+    });
+    expect(Buffer.compare(decodedSmall.result.content, smallResult.content)).toBe(0);
+
+    const largeResult = {
+      path: "/tmp/shot.png",
+      sizeBytes: 300_000,
+      modifiedAtMs: 1234,
+      mimeType: "image/png",
+      revision: "b".repeat(64),
+      outcome: "thumbnail" as const,
+      thumbnailMimeType: "image/webp" as const,
+      content: new Uint8Array(200_000).fill(9),
+    };
+
+    const largeReply = contract.hostDaemonDaemonWsMessageSchema.parse(
+      buildHostRpcResponseMessage("host.read_image_thumbnail", largeResult),
+    );
+
+    const largeWire = contract.encodeDaemonWirePayload(largeReply);
+    expect(
+      contract.isDaemonBulkPayload(largeReply, (largeWire as Uint8Array).byteLength),
+    ).toBe(true);
+    const decodedLarge = contract.decodeDaemonWirePayload(largeWire)?.message;
+    expect(decodedLarge).toBeDefined();
+
+    if (
+      decodedLarge?.type !== "host-rpc.response" ||
+      !decodedLarge.ok ||
+      decodedLarge.commandType !== "host.read_image_thumbnail"
+    ) {
+      throw new Error("Expected decoded large thumbnail response");
+    }
+
+    expect({ ...decodedLarge.result, content: decodedLarge.result.content.byteLength }).toEqual({
+      ...largeResult,
+      content: 200_000,
+    });
+    expect(Buffer.compare(decodedLarge.result.content, largeResult.content)).toBe(0);
   });
 });
 

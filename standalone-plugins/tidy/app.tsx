@@ -34,6 +34,7 @@ import {
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice as StatusNotice } from "@omnyo/shared-ui/notice";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
 const CHANGED = "tidy-changed";
@@ -301,13 +302,9 @@ function Notice({
 
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
-    <p
-      role="alert"
-      className="mt-3 flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
-    >
-      <Icon name="AlertCircle" className="mt-0.5 size-4 shrink-0" aria-hidden />
-      <span className="min-w-0">{children}</span>
-    </p>
+    <StatusNotice tone="error" role="alert" className="mt-3">
+      {children}
+    </StatusNotice>
   );
 }
 

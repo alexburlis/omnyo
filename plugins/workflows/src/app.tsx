@@ -17,6 +17,7 @@ import {
   type ActivityRowState,
 } from "@/components/ui/activity-row-styles";
 import { Button } from "@/components/ui/button";
+import { CONTEXT_CARD_CLASS } from "@/components/ui/chrome-style-tokens";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
@@ -24,6 +25,7 @@ import {
   DISCLOSURE_CHEVRON_TRANSITION,
   getDisclosureRevealClass,
 } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
 import {
   PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
@@ -93,7 +95,7 @@ const WORKFLOW_PANEL_ACTION_ID = "workflow-run";
 const WORKFLOW_CARD_ROW_HEIGHT = 32;
 
 const WORKFLOW_HEADER_BUTTON_CLASS =
-  "flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-none bg-transparent px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80";
+  "flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-none bg-transparent px-3.5 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80";
 
 const WORKFLOW_OPEN_BUTTON_CLASS =
   "flex min-h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-none border-l border-border/35 bg-transparent text-muted-foreground transition-colors hover:text-foreground";
@@ -745,12 +747,9 @@ export function WorkflowRunPanelState({ children }: { children: ReactNode }) {
 
 function RefreshWarning({ message }: { message: string }) {
   return (
-    <div
-      role="status"
-      className="rounded-md border border-warning/20 bg-warning/5 px-2.5 py-1.5 text-xs text-warning-text"
-    >
+    <Notice role="status" tone="warning">
       Could not refresh: {message}. Retrying…
-    </div>
+    </Notice>
   );
 }
 
@@ -805,7 +804,7 @@ function WorkflowComposerCard({ run }: { run: WorkflowRunView }) {
   return (
     <section
       aria-label="Workflow"
-      className="overflow-hidden rounded-lg border border-border bg-surface-raised-solid"
+      className={cn("overflow-hidden", CONTEXT_CARD_CLASS)}
       style={{ minHeight: WORKFLOW_CARD_ROW_HEIGHT }}
     >
       <div
@@ -890,7 +889,7 @@ function WorkflowStackFront({
     <PromptStackPeekLayers hiddenCount={runs.length - 1}>
       <section
         aria-label="Workflows"
-        className="overflow-hidden rounded-lg border border-border bg-surface-raised-solid"
+        className={cn("overflow-hidden", CONTEXT_CARD_CLASS)}
         style={{ minHeight: WORKFLOW_CARD_ROW_HEIGHT }}
       >
         <button
@@ -1280,12 +1279,9 @@ function WorkflowRunPanelLoaded({
           className="mt-3"
         />
         {stopError === null ? null : (
-          <div
-            role="alert"
-            className="mt-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive-text"
-          >
+          <Notice tone="error" role="alert" className="mt-3">
             {stopError}
-          </div>
+          </Notice>
         )}
         {state.refreshError === null ? null : (
           <div className="mt-3">

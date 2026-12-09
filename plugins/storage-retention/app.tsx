@@ -25,15 +25,20 @@ import { DatabaseRestoreIcon } from "./icons/database-restore.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
+import {
+  ResourceContextMenu,
+  ResourceOverflowMenuItems,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import {
   Select,
   SelectContent,
@@ -908,15 +913,17 @@ function StoragePage({
           </nav>
         </header>
         {loadError && (
-          <div
+          <Notice
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive-text"
+            tone="error"
+            actions={
+              <Button variant="soft" size="xs" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            }
           >
-            <p>{loadError}</p>
-            <Button variant="outline" size="sm" onClick={() => void refresh()}>
-              Try again
-            </Button>
-          </div>
+            {loadError}
+          </Notice>
         )}
         {!state && !loadError && (
           <DelayedLoading>
@@ -1075,21 +1082,15 @@ function StoragePage({
                   </div>
                 </header>
                 {offline && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-snug text-subtle-foreground"
-                  >
-                    <Icon name="CloudOff" className="mt-px size-3.5 shrink-0" />
-                    <p>
-                      This machine is offline. Scanning and cleanup are
-                      available once it reconnects.
-                    </p>
-                  </div>
+                  <Notice role="status" icon="CloudOff">
+                    This machine is offline. Scanning and cleanup are available
+                    once it reconnects.
+                  </Notice>
                 )}
                 {detail?.scan.state === "failed" && (
-                  <p role="alert" className="text-sm text-destructive-text">
+                  <Notice role="alert" tone="error">
                     Scan failed: {detail.scan.message}
-                  </p>
+                  </Notice>
                 )}
                 {!report ? (
                   <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
@@ -1667,19 +1668,13 @@ function StoragePage({
                 description="Archive or delete inactive threads across all projects. Changes save automatically."
                 badge={automaticCleanupOn ? "On" : "Off"}
               />
-              <div
+              <Notice
                 role="note"
-                className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-snug text-subtle-foreground"
+                icon="Pin"
+                meta="Automation targets aren’t protected on their own, so pin the ones you want to keep."
               >
-                <Icon name="Pin" className="mt-px size-3.5 shrink-0" />
-                <p>
-                  <span className="text-foreground">
-                    Pinned and shelved threads are never archived or deleted.
-                  </span>{" "}
-                  Automation targets aren’t protected on their own, so pin the
-                  ones you want to keep.
-                </p>
-              </div>
+                Pinned and shelved threads are never archived or deleted.
+              </Notice>
               {policy && (
                 <div className="divide-y divide-border rounded-lg border border-border bg-card">
                   <RetentionField
@@ -1939,31 +1934,43 @@ function CleanupRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="space-y-3 px-4 py-3.5">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-normal">
-            {title}
-            {size > 0 && " "}
-            <StorageSize value={size} />
-          </p>
-          <p className="mt-0.5 text-xs leading-snug text-subtle-foreground">
-            {description}
-          </p>
+    <ResourceContextMenu
+      label={title}
+      items={[
+        {
+          label: action,
+          disabled: disabled || busy,
+          onSelect: onAction,
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+    >
+      <div className="space-y-3 px-4 py-3.5">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-normal">
+              {title}
+              {size > 0 && " "}
+              <StorageSize value={size} />
+            </p>
+            <p className="mt-0.5 text-xs leading-snug text-subtle-foreground">
+              {description}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled || busy}
+            aria-busy={busy}
+            onClick={onAction}
+          >
+            {busy && <Icon name="Spinner" className="animate-spin" />}
+            {action}
+          </Button>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={disabled || busy}
-          aria-busy={busy}
-          onClick={onAction}
-        >
-          {busy && <Icon name="Spinner" className="animate-spin" />}
-          {action}
-        </Button>
+        {children}
       </div>
-      {children}
-    </div>
+    </ResourceContextMenu>
   );
 }
 
@@ -2040,71 +2047,97 @@ function MachineRow({
     : [];
 
   return (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-2 pr-2 sm:pr-3",
-        selected && "bg-muted/40",
-      )}
+    <ResourceContextMenu
+      label={`${name} actions`}
+      items={[
+        {
+          label: selected ? "Hide details" : "Inspect details",
+          icon: selected ? "ChevronUp" : "ChevronDown",
+          onSelect: onOpen,
+        },
+        {
+          label: report ? "Rescan" : "Scan",
+          icon: "RotateCcw",
+          disabled: scanning || machine?.status !== "connected",
+          onSelect: onScan,
+        },
+      ]}
+      shouldOpen={(event) =>
+        isContainerContextMenuTarget(event.target, "[data-row-action]") ||
+        Boolean(
+          event.target instanceof Element &&
+            event.target.closest("button[data-machine-row-open]") !== null,
+        )
+      }
     >
-      <button
-        type="button"
-        aria-label={name}
-        aria-expanded={selected}
-        aria-controls={selected ? "storage-machine-details" : undefined}
+      <div
         className={cn(
-          "flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-muted/40 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          LIST_HOVER_TRANSITION,
+          "flex min-w-0 items-center gap-2 pr-2 sm:pr-3",
+          selected && "bg-muted/40",
         )}
-        onClick={onOpen}
       >
-        <span className="min-w-0 flex-1 space-y-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Icon
-              name="Laptop"
-              className="size-3.5 shrink-0 text-subtle-foreground"
-            />
-            <span className="min-w-0 truncate text-sm font-medium">{name}</span>
-            {server && <Pill>server</Pill>}
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-subtle-foreground">
-            {machine && <MachineStatus machine={machine} />}
-            <span aria-hidden>·</span>
-            <span>{scanState}</span>
-          </span>
-          {usage.length > 0 && (
-            <span className="block text-xs tabular-nums text-subtle-foreground">
-              {usage.map((item, index) => (
-                <span key={item}>
-                  <span className="whitespace-nowrap">
-                    {item}
-                    {index < usage.length - 1 && "\u00a0·"}
-                  </span>
-                  {index < usage.length - 1 && " "}
-                </span>
-              ))}
-            </span>
+        <button
+          data-machine-row-open=""
+          type="button"
+          aria-label={name}
+          aria-expanded={selected}
+          aria-controls={selected ? "storage-machine-details" : undefined}
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-muted/40 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            LIST_HOVER_TRANSITION,
           )}
-        </span>
-        <Icon
-          name={selected ? "ChevronDown" : "ChevronRight"}
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      </button>
-      <Button
-        variant="ghost"
-        size="icon"
-        className="size-7"
-        aria-label={`${report ? "Rescan" : "Scan"} ${name}`}
-        disabled={scanning || machine?.status !== "connected"}
-        onClick={onScan}
-      >
-        <Icon
-          name="RotateCcw"
-          className={cn("size-4", scanning && "animate-spin")}
-        />
-      </Button>
-    </div>
+          onClick={onOpen}
+        >
+          <span className="min-w-0 flex-1 space-y-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Icon
+                name="Laptop"
+                className="size-3.5 shrink-0 text-subtle-foreground"
+              />
+              <span className="min-w-0 truncate text-sm font-medium">{name}</span>
+              {server && <Pill>server</Pill>}
+            </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-subtle-foreground">
+              {machine && <MachineStatus machine={machine} />}
+              <span aria-hidden>·</span>
+              <span>{scanState}</span>
+            </span>
+            {usage.length > 0 && (
+              <span className="block text-xs tabular-nums text-subtle-foreground">
+                {usage.map((item, index) => (
+                  <span key={item}>
+                    <span className="whitespace-nowrap">
+                      {item}
+                      {index < usage.length - 1 && "\u00a0·"}
+                    </span>
+                    {index < usage.length - 1 && " "}
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+          <Icon
+            name={selected ? "ChevronDown" : "ChevronRight"}
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        </button>
+        <Button
+          data-row-action=""
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          aria-label={`${report ? "Rescan" : "Scan"} ${name}`}
+          disabled={scanning || machine?.status !== "connected"}
+          onClick={onScan}
+        >
+          <Icon
+            name="RotateCcw"
+            className={cn("size-4", scanning && "animate-spin")}
+          />
+        </Button>
+      </div>
+    </ResourceContextMenu>
   );
 }
 
@@ -2740,135 +2773,156 @@ function DeveloperStorage({
                     const primary = entry.threads[0];
                     const label = primary?.title ?? developerEntryLabel(entry);
 
+                    const devActionItems: ResourceOverflowMenuItem[] = [
+                      ...entry.threads.map((thread) => ({
+                        label: `Open thread${entry.threads.length > 1 ? `: ${thread.title}` : ""}`,
+                        onSelect: () =>
+                          navigate.toThread(thread.threadId, {
+                            experimental_userInitiated: true,
+                          }),
+                      })),
+                      ...(entry.threads.length > 0
+                        ? [{ kind: "separator" as const }]
+                        : []),
+                      ...(entry.sourcePath !== null
+                        ? [
+                            {
+                              label: "Copy source checkout path",
+                              onSelect: () =>
+                                void copyPath(
+                                  entry.sourcePath!,
+                                  "Source checkout path",
+                                ),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: "Copy dev data path",
+                        onSelect: () =>
+                          void copyPath(
+                            `${storage.path}/${entry.name}`,
+                            "Dev data path",
+                          ),
+                      },
+                    ];
+
+                    const devContextItems: ResourceOverflowMenuItem[] = [
+                      ...devActionItems,
+                      ...(entry.current
+                        ? []
+                        : [
+                            { kind: "separator" as const },
+                            {
+                              label: "Remove instance",
+                              tone: "destructive" as const,
+                              disabled: rowDisabled || isRemoving(entry.name),
+                              onSelect: () => onRemove(entry, label),
+                            },
+                          ]),
+                    ];
+
                     return (
                       <div key={entry.name} className="space-y-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <Checkbox
-                            className="mt-0.5"
-                            aria-label={`Select ${label}`}
-                            disabled={entry.current}
-                            checked={selected.has(entry.name)}
-                            onCheckedChange={(checked) =>
-                              setSelection([entry], checked === true)
-                            }
-                          />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            {primary ? (
-                              <ThreadTitle
-                                title={primary.title}
-                                pills={primary.archived ? ["archived"] : []}
-                                onOpen={() =>
-                                  navigate.toThread(primary.threadId, {
-                                    experimental_userInitiated: true,
-                                  })
-                                }
-                              />
-                            ) : (
-                              <p className="truncate text-sm">{label}</p>
-                            )}
-                            {entry.threads.length > 1 && (
-                              <p className="text-xs text-muted-foreground">
-                                Also linked to{" "}
-                                {plural(
-                                  entry.threads.length - 1,
-                                  "other thread",
-                                )}
-                              </p>
-                            )}
-                            {entry.sourcePathState === "missing" && (
-                              <p className="text-xs text-muted-foreground">
-                                Checkout no longer exists
-                              </p>
-                            )}
-                            {entry.sourcePath !== null &&
-                              entry.sourcePathState === "unknown" && (
+                        <ResourceContextMenu
+                          label={`Actions for ${label}`}
+                          items={devContextItems}
+                          shouldOpen={(event) =>
+                            isContainerContextMenuTarget(event.target)
+                          }
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <Checkbox
+                              className="mt-0.5"
+                              aria-label={`Select ${label}`}
+                              disabled={entry.current}
+                              checked={selected.has(entry.name)}
+                              onCheckedChange={(checked) =>
+                                setSelection([entry], checked === true)
+                              }
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              {primary ? (
+                                <ThreadTitle
+                                  title={primary.title}
+                                  pills={primary.archived ? ["archived"] : []}
+                                  onOpen={() =>
+                                    navigate.toThread(primary.threadId, {
+                                      experimental_userInitiated: true,
+                                    })
+                                  }
+                                />
+                              ) : (
+                                <p className="truncate text-sm">{label}</p>
+                              )}
+                              {entry.threads.length > 1 && (
                                 <p className="text-xs text-muted-foreground">
-                                  Could not check whether the checkout exists
+                                  Also linked to{" "}
+                                  {plural(
+                                    entry.threads.length - 1,
+                                    "other thread",
+                                  )}
                                 </p>
                               )}
-                            {entry.current ? (
-                              <p className="text-xs text-muted-foreground">
-                                This Omnyo server is running from this instance
-                              </p>
-                            ) : (
-                              entry.running &&
-                              entry.sourcePathState !== "missing" && (
+                              {entry.sourcePathState === "missing" && (
                                 <p className="text-xs text-muted-foreground">
-                                  Dev server running at last scan
+                                  Checkout no longer exists
                                 </p>
-                              )
-                            )}
-                          </div>
-                          <div className="flex h-5 shrink-0 items-center gap-2">
-                            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                              {bytes(entry.sizeBytes)}
-                            </span>
-                            <RowActionButton
-                              busy={isRemoving(entry.name)}
-                              label="Remove instance"
-                              target={label}
-                              disabled={rowDisabled || entry.current}
-                              onClick={() => onRemove(entry, label)}
-                            />
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="-my-1.5 size-7"
-                                  aria-label={`Actions for ${label}`}
-                                >
-                                  <Icon
-                                    name="MoreHorizontal"
-                                    className="size-4"
+                              )}
+                              {entry.sourcePath !== null &&
+                                entry.sourcePathState === "unknown" && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Could not check whether the checkout exists
+                                  </p>
+                                )}
+                              {entry.current ? (
+                                <p className="text-xs text-muted-foreground">
+                                  This Omnyo server is running from this
+                                  instance
+                                </p>
+                              ) : (
+                                entry.running &&
+                                entry.sourcePathState !== "missing" && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Dev server running at last scan
+                                  </p>
+                                )
+                              )}
+                            </div>
+                            <div className="flex h-5 shrink-0 items-center gap-2">
+                              <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                                {bytes(entry.sizeBytes)}
+                              </span>
+                              <RowActionButton
+                                busy={isRemoving(entry.name)}
+                                label="Remove instance"
+                                target={label}
+                                disabled={rowDisabled || entry.current}
+                                onClick={() => onRemove(entry, label)}
+                              />
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="-my-1.5 size-7"
+                                    aria-label={`Actions for ${label}`}
+                                  >
+                                    <Icon
+                                      name="MoreHorizontal"
+                                      className="size-4"
+                                    />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <ResourceOverflowMenuItems
+                                    items={devActionItems}
+                                    surface="dropdown"
                                   />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {entry.threads.map((thread) => (
-                                  <DropdownMenuItem
-                                    key={thread.threadId}
-                                    onSelect={() =>
-                                      navigate.toThread(thread.threadId, {
-                                        experimental_userInitiated: true,
-                                      })
-                                    }
-                                  >
-                                    Open thread
-                                    {entry.threads.length > 1
-                                      ? `: ${thread.title}`
-                                      : ""}
-                                  </DropdownMenuItem>
-                                ))}
-                                {entry.threads.length > 0 && (
-                                  <DropdownMenuSeparator />
-                                )}
-                                {entry.sourcePath !== null && (
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      void copyPath(
-                                        entry.sourcePath!,
-                                        "Source checkout path",
-                                      )
-                                    }
-                                  >
-                                    Copy source checkout path
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    void copyPath(
-                                      `${storage.path}/${entry.name}`,
-                                      "Dev data path",
-                                    )
-                                  }
-                                >
-                                  Copy dev data path
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
                           </div>
-                        </div>
+                        </ResourceContextMenu>
                         {confirmationKey === `dev-instance:${entry.name}` &&
                           confirmation}
                       </div>

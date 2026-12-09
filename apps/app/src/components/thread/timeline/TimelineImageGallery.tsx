@@ -7,11 +7,13 @@ import {
 } from "react";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { InlineImageGalleryContext } from "@/components/ui/inline-image-gallery-context";
+import { buildFastLightboxImageUrl } from "@/lib/file-content-urls";
 import { prefetchImageUrl } from "@/lib/image-prefetch";
 
 interface GalleryImage {
   key: string;
   src: string;
+  originalSrc: string;
   placeholderSrc?: string;
   alt: string;
 }
@@ -73,6 +75,8 @@ function reconcileGallery(
       return (
         image.key === previous.key &&
         image.src === previous.src &&
+        image.originalSrc === previous.originalSrc &&
+        image.placeholderSrc === previous.placeholderSrc &&
         image.alt === previous.alt
       );
     })
@@ -119,10 +123,13 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
           image.getAttribute("data-markdown-image-original-src") ||
           previewSrc;
 
+        const lightboxSrc = buildFastLightboxImageUrl(originalSrc);
+
         images.set(image, {
           key: `${identity}:${occurrence}`,
-          src: originalSrc,
-          ...(previewSrc && previewSrc !== originalSrc
+          src: lightboxSrc,
+          originalSrc,
+          ...(previewSrc && previewSrc !== lightboxSrc
             ? { placeholderSrc: previewSrc }
             : {}),
           alt: image.alt,
@@ -232,6 +239,7 @@ export function TimelineImageGallery({ children }: { children: ReactNode }) {
       </div>
       <ImageLightbox
         imageSrc={selected?.src ?? null}
+        fullResolutionSrc={selected?.originalSrc ?? null}
         placeholderSrc={selected?.placeholderSrc ?? null}
         imageAlt={selected?.alt ?? "Image"}
         title="Timeline image preview"

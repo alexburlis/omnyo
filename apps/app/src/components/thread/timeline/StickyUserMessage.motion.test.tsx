@@ -222,4 +222,17 @@ describe("StickyUserMessage motion", () => {
 
     expect(label("second question").className).not.toContain("animate-in");
   });
+
+  it("accounts for scrollPaddingTop when computing the sticky viewport top", () => {
+    rowTops = { u1: -20, a1: 80, u2: 180, a2: 280 };
+    render(<Timeline mode="visible" />);
+    const element = scroll.element as HTMLElement;
+    firstFrame();
+    expect(screen.queryByText("first question")).toBeNull();
+
+    element.style.scrollPaddingTop = "48px";
+    fireEvent.scroll(element);
+    firstFrame();
+    expect(strip("first question")).toBeTruthy();
+  });
 });

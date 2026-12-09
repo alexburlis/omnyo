@@ -30,14 +30,21 @@ async function resetPreference(
 }
 
 describe("public ui preferences", () => {
-  it.each(["__automatic__", "__builtin__", "inbox/inbox"])(
-    "keeps thread list selection %s, reading legacy built-in as the bundled plugin",
+  it.each([
+    "__automatic__",
+    "__builtin__",
+    "thread-list/thread-list",
+    "inbox/inbox",
+  ])(
+    "keeps thread list selection %s, normalizing legacy built-in selections to chat-topics/topics",
     async (previous) => {
       await withTestHarness(async (harness) => {
         const key = "sidebar.threadListProvider";
 
         const expected =
-          previous === "__builtin__" ? "thread-list/thread-list" : previous;
+          previous === "__builtin__" || previous === "thread-list/thread-list"
+            ? "chat-topics/topics"
+            : previous;
 
         overwriteStoredUiPreference(harness.deps.db, {
           userId: LOCAL_OWNER_USER_ID,

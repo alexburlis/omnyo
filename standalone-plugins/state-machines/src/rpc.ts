@@ -24,6 +24,7 @@ import { type EditorDraft } from "./definition/draft.js";
 import { actorPrincipal, isLocalOwner, legacyOwnerPrincipal } from "./runtime/principal.js";
 import { type Actor } from "./runtime/adapter.js";
 import { StateMachineError, StateMachineService, type InstanceView } from "./service.js";
+import { buildCycleOverview, projectSidebarInstance } from "./cycle-overview.js";
 
 interface RpcError {
   code: string;
@@ -35,6 +36,8 @@ type Envelope<Value> = { ok: true; value: Value } | { ok: false; error: RpcError
 
 export interface RpcOptions {
   listEnvironments(projectId: string): Promise<RpcEnvironment[]>;
+  acknowledgeThreadFailure?: (threadId: string, reason: string) => Promise<void>;
+  onDismissException?: (instanceId: string) => void;
 }
 
 function callerActor(context?: ExperimentalPluginRpcHandlerContext): Actor {
@@ -66,6 +69,8 @@ function requireOwnerSdk(actor: Actor): void {
 }
 
 const SENTRY_WORKFLOW_PLUGINS = ["sentry", "workspace-github"] as const;
+
+const DISMISS_EXCEPTION_PLUGINS = ["glance"] as const;
 
 const MACHINE_LIST_PLUGINS = ["sentry", "workspace-github", "automations"] as const;
 
@@ -560,24 +565,57 @@ export function createStateMachineRpcHandlers(
       service
         .listMachines({ projectId: input.projectId ?? undefined, limit: input.limit ?? 200 }, actor)
         .map((machine) => {
-          const instances = service.listInstances(
-            { machineId: machine.machineId, limit: 100 },
-            actor,
+          const instances = service.listSidebarInstances(machine.machineId, actor);
+
+          const projectedInstances = instances.map((instance) => {
+            const history = service.listInstanceSidebarHistory(instance.instanceId, actor);
+
+            const projection = projectSidebarInstance({
+              instance,
+              threadInvocations: history.threadInvocations,
+              skippedInvocations: history.skippedInvocations,
+              attentionItems: history.attention,
+            });
+
+            const stepThreadIds = uniqueThreadIds([
+              ...instance.steps.map((step) => step.threadId),
+              ...history.threadInvocations.map((inv) => inv.threadId),
+            ]);
+
+            return {
+              instanceId: instance.instanceId,
+              lifecycle: instance.lifecycle,
+              phase: instance.phase,
+              stateId: instance.stateId,
+              stateTitle: instance.summary,
+              ...(instance.checkEveryMs !== undefined && { checkEveryMs: instance.checkEveryMs }),
+              homeThreadId: instance.homeThreadId,
+              openAttentionCount: history.attention.length,
+              openCheckoffCount: projection.openCheckoffCount,
+              openBlockedCount: projection.openBlockedCount,
+              skippedExceptionCount: history.skippedInvocations.filter(
+                (item) => item.dismissedAt === null,
+              ).length,
+              activeStepThreadIds: uniqueThreadIds(
+                instance.steps
+                  .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))
+                  .map((step) => step.threadId),
+              ),
+              stepThreadIds,
+              cycles: projection.cycles,
+              updatedAt: instance.updatedAt,
+            };
+          });
+
+          const openCheckoffCount = projectedInstances.reduce(
+            (sum, item) => sum + item.openCheckoffCount,
+            0,
           );
 
-          const attentionItems = service.listAttention(
-            { machineId: machine.machineId, limit: 100 },
-            actor,
+          const openBlockedCount = projectedInstances.reduce(
+            (sum, item) => sum + item.openBlockedCount,
+            0,
           );
-
-          const attentionByInstance = new Map<string, number>();
-
-          for (const item of attentionItems) {
-            attentionByInstance.set(
-              item.instanceId,
-              (attentionByInstance.get(item.instanceId) ?? 0) + 1,
-            );
-          }
 
           return {
             machineId: machine.machineId,
@@ -587,22 +625,9 @@ export function createStateMachineRpcHandlers(
               { machineId: machine.machineId },
               actor,
             ),
-            instances: instances.map((instance) => ({
-              instanceId: instance.instanceId,
-              lifecycle: instance.lifecycle,
-              phase: instance.phase,
-              stateId: instance.stateId,
-              stateTitle: instance.summary,
-              homeThreadId: instance.homeThreadId,
-              openAttentionCount: attentionByInstance.get(instance.instanceId) ?? 0,
-              activeStepThreadIds: uniqueThreadIds(
-                instance.steps
-                  .filter((step) => ACTIVE_STEP_STATUSES.has(step.status))
-                  .map((step) => step.threadId),
-              ),
-              stepThreadIds: uniqueThreadIds(instance.steps.map((step) => step.threadId)),
-              updatedAt: instance.updatedAt,
-            })),
+            openCheckoffCount,
+            openBlockedCount,
+            instances: projectedInstances,
             updatedAt: machine.updatedAt,
           };
         }),
@@ -826,6 +851,32 @@ export function createStateMachineRpcHandlers(
 
       return options.listEnvironments(input.projectId);
     }),
+    sm_exception_dismiss: handle(async (input, actor) => {
+      const result = service.dismissSkippedInvocation(input, actor);
+      options.onDismissException?.(input.instanceId);
+
+      if (result.threadId && options.acknowledgeThreadFailure) {
+        try {
+          await options.acknowledgeThreadFailure(
+            result.threadId,
+            "Dismissed skipped state machine exception",
+          );
+        } catch {
+          // Best-effort acknowledgement: already acknowledged or absent failure rows must not fail dismiss.
+        }
+      }
+
+      return { dismissedAt: result.dismissedAt };
+    }, DISMISS_EXCEPTION_PLUGINS),
+    sm_cycle_inspect: handle((input, actor) =>
+      buildCycleOverview({
+        service,
+        instanceId: input.instanceId,
+        cycleKey: input.cycleKey,
+        actor,
+        formatAttention: (item) => attentionView(service, item, actor),
+      }),
+    ),
   };
 }
 

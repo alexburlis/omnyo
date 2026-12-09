@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { z } from "zod";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_FileLink as FileLink,
@@ -12,6 +13,7 @@ import {
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginNavPanelProps } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import { buildCatalogue, filterCatalogue } from "./catalogue";
 import { SkillDraft, type DraftPart, type DraftProvider } from "./library-draft";
 import { operationSchema, sourceLocatorSchema, targetSchema } from "./library-contract";
@@ -1311,6 +1313,218 @@ function WorkspaceLibrary({
   const writeReady = library !== null && !busy;
   const expanded = new Set(preferences.expanded);
 
+  function collectionMenuItems(
+    target: Collection,
+    hasChildren: boolean,
+  ): ResourceOverflowMenuItem[] {
+    const isExpanded = expanded.has(target.id);
+
+    return [
+      {
+        label: "Open",
+        icon: "Folder",
+        onSelect: () => selectSection({ kind: "collection", id: target.id }),
+      },
+      ...(hasChildren
+        ? [
+            {
+              label: isExpanded ? "Collapse" : "Expand",
+              icon: isExpanded ? ("ChevronDown" as const) : ("ChevronRight" as const),
+              onSelect: () => fold(target.id),
+            },
+          ]
+        : []),
+      { kind: "separator" },
+      {
+        label: "New subcollection",
+        icon: "FolderPlus",
+        disabled: !writeReady,
+        onSelect: () => edit({ kind: "collection", parentId: target.id }),
+      },
+      {
+        label: "Edit collection",
+        icon: "Edit",
+        disabled: !writeReady,
+        onSelect: () => edit({ kind: "collection", existing: target, parentId: target.parentId }),
+      },
+      {
+        label: "Move to…",
+        icon: "ArrowUpRight",
+        disabled: !writeReady,
+        onSelect: () => edit({ kind: "move-collection", collection: target }),
+      },
+      {
+        label: "Export pack",
+        icon: "FolderExport",
+        disabled: !writeReady || !workspace,
+        onSelect: () => {
+          selectSection({ kind: "collection", id: target.id });
+          edit({ kind: "export", collection: target });
+        },
+      },
+      {
+        label: "Copy title",
+        icon: "Copy",
+        onSelect: () => void experimental_copyToClipboard({ text: target.title }),
+      },
+      { kind: "separator" },
+      {
+        label: "Remove collection",
+        icon: "Trash2",
+        tone: "destructive",
+        disabled: !writeReady,
+        onSelect: () =>
+          edit({
+            kind: "remove",
+            operation: { kind: "collection.remove", id: target.id },
+            label: `Remove “${target.title}” and its collection links? Skill files and saved prompts stay in the library.`,
+          }),
+      },
+    ];
+  }
+
+  function rowMenuItems(item: LibraryRow): ResourceOverflowMenuItem[] {
+    const items: ResourceOverflowMenuItem[] = [
+      {
+        label: "Open",
+        icon: "Check",
+        onSelect: () => selectRow(item),
+      },
+    ];
+
+    if (item.kind === "skill") {
+      const skillSource = inventory.get(item.source.id);
+
+      if (workspace && skillSource) {
+        items.push({
+          label: "Use in chat",
+          icon: "MessageSquarePlus",
+          onSelect: () =>
+            addDraft({
+              kind: "skill",
+              source: sourceLocator(skillSource),
+              mode: "mention",
+            }),
+        });
+      }
+
+      items.push({
+        label: "Copy invocation",
+        icon: "Copy",
+        onSelect: () =>
+          void experimental_copyToClipboard({ text: `${draftTrigger ?? ""}${item.source.name}` }),
+      });
+    } else if (item.kind === "prompt") {
+      items.push(
+        {
+          label: "Use in chat",
+          icon: "MessageSquarePlus",
+          onSelect: () => addDraft({ kind: "text", text: item.prompt.body }),
+        },
+        {
+          label: "Edit prompt",
+          icon: "Edit",
+          disabled: !writeReady,
+          onSelect: () => {
+            selectRow(item);
+            edit({ kind: "prompt", existing: item.prompt });
+          },
+        },
+        {
+          label: "Copy prompt",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: item.prompt.body }),
+        },
+      );
+    } else if (item.kind === "reference") {
+      items.push({
+        label: "Copy file path",
+        icon: "Copy",
+        onSelect: () => void experimental_copyToClipboard({ text: item.filePath }),
+      });
+    }
+
+    if ((item.kind === "skill" || item.kind === "prompt") && localLibrary.collections.length > 0) {
+      items.push({
+        label: "Add to collection",
+        icon: "FolderPlus",
+        disabled: !writeReady,
+        onSelect: () => {
+          selectRow(item);
+          edit({
+            kind: "link",
+            row: item,
+            source: item.kind === "skill" ? inventory.get(item.source.id) : undefined,
+          });
+        },
+      });
+    }
+
+    items.push({
+      label: "Copy title",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: item.title }),
+    });
+
+    if (item.link) {
+      const link = item.link;
+
+      items.push(
+        { kind: "separator" },
+        {
+          label: "Rename",
+          icon: "Edit",
+          disabled: !writeReady,
+          onSelect: () => {
+            selectRow(item);
+            edit({ kind: "rename", link, title: item.title });
+          },
+        },
+        {
+          label: "Move to…",
+          icon: "ArrowUpRight",
+          disabled: !writeReady,
+          onSelect: () => {
+            selectRow(item);
+            edit({ kind: "move-link", link });
+          },
+        },
+        {
+          label: "Remove link",
+          icon: "Trash2",
+          tone: "destructive",
+          disabled: !writeReady,
+          onSelect: () =>
+            edit({
+              kind: "remove",
+              operation: { kind: "link.remove", id: link.id },
+              label: `Remove the link to “${item.title}” from this collection?`,
+            }),
+        },
+      );
+    } else if (item.kind === "prompt") {
+      const prompt = item.prompt;
+
+      items.push(
+        { kind: "separator" },
+        {
+          label: "Delete prompt",
+          icon: "Trash2",
+          tone: "destructive",
+          disabled: !writeReady,
+          onSelect: () =>
+            edit({
+              kind: "remove",
+              operation: { kind: "prompt.remove", id: prompt.id },
+              label: `Delete “${prompt.title}” and its collection links?`,
+            }),
+        },
+      );
+    }
+
+    return items;
+  }
+
   function collectionBranch(parentId: string | null, depth: number) {
     if (depth >= 21) return null;
 
@@ -1328,33 +1542,35 @@ function WorkspaceLibrary({
 
         return (
           <div className="sd-branch-node" key={item.id}>
-            <div className="sd-branch-row" data-selected={activeTree === key}>
-              {hasChildren ? (
+            <ResourceContextMenu label={item.title} items={collectionMenuItems(item, hasChildren)}>
+              <div className="sd-branch-row" data-selected={activeTree === key}>
+                {hasChildren ? (
+                  <button
+                    type="button"
+                    className="sd-disclosure"
+                    aria-label={`${open ? "Collapse" : "Expand"} ${item.title}`}
+                    aria-expanded={open}
+                    onClick={() => fold(item.id)}
+                  >
+                    <Icon name="ChevronRight" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span className="sd-disclosure-spacer" />
+                )}
                 <button
+                  className="sd-tree-item"
                   type="button"
-                  className="sd-disclosure"
-                  aria-label={`${open ? "Collapse" : "Expand"} ${item.title}`}
-                  aria-expanded={open}
-                  onClick={() => fold(item.id)}
+                  data-sd-row
+                  data-sd-tree={key}
+                  aria-current={activeTree === key ? "page" : undefined}
+                  onClick={() => selectSection({ kind: "collection", id: item.id })}
                 >
-                  <Icon name="ChevronRight" aria-hidden="true" />
+                  <Icon name={hasChildren ? "Folder02" : "Folder"} aria-hidden="true" />
+                  <span>{item.title}</span>
+                  {!hasChildren || count > 0 ? <small>{count}</small> : null}
                 </button>
-              ) : (
-                <span className="sd-disclosure-spacer" />
-              )}
-              <button
-                className="sd-tree-item"
-                type="button"
-                data-sd-row
-                data-sd-tree={key}
-                aria-current={activeTree === key ? "page" : undefined}
-                onClick={() => selectSection({ kind: "collection", id: item.id })}
-              >
-                <Icon name={hasChildren ? "Folder02" : "Folder"} aria-hidden="true" />
-                <span>{item.title}</span>
-                {!hasChildren || count > 0 ? <small>{count}</small> : null}
-              </button>
-            </div>
+              </div>
+            </ResourceContextMenu>
             {hasChildren && open && (
               <div className="sd-branch">{collectionBranch(item.id, depth + 1)}</div>
             )}
@@ -1365,20 +1581,46 @@ function WorkspaceLibrary({
 
   function treeItem(label: string, key: string, icon: string, next: Section, count?: number) {
     return (
-      <div className="sd-branch-row" data-selected={activeTree === key}>
-        <button
-          type="button"
-          className="sd-tree-item"
-          data-sd-row
-          data-sd-tree={key}
-          aria-current={activeTree === key ? "page" : undefined}
-          onClick={() => selectSection(next)}
-        >
-          <Icon name={icon} aria-hidden="true" />
-          <span>{label}</span>
-          {count !== undefined && <small>{count}</small>}
-        </button>
-      </div>
+      <ResourceContextMenu
+        label={label}
+        items={[
+          {
+            label: "Open",
+            icon: "Folder",
+            onSelect: () => selectSection(next),
+          },
+          ...(next.kind === "prompts"
+            ? [
+                {
+                  label: "New saved prompt",
+                  icon: "Plus" as const,
+                  disabled: !writeReady,
+                  onSelect: () => edit({ kind: "prompt" }),
+                },
+              ]
+            : []),
+          {
+            label: "Copy name",
+            icon: "Copy",
+            onSelect: () => void experimental_copyToClipboard({ text: label }),
+          },
+        ]}
+      >
+        <div className="sd-branch-row" data-selected={activeTree === key}>
+          <button
+            type="button"
+            className="sd-tree-item"
+            data-sd-row
+            data-sd-tree={key}
+            aria-current={activeTree === key ? "page" : undefined}
+            onClick={() => selectSection(next)}
+          >
+            <Icon name={icon} aria-hidden="true" />
+            <span>{label}</span>
+            {count !== undefined && <small>{count}</small>}
+          </button>
+        </div>
+      </ResourceContextMenu>
     );
   }
 
@@ -1449,28 +1691,51 @@ function WorkspaceLibrary({
 
               return (
                 <div key={label} className="sd-branch-node">
-                  <div className="sd-branch-row" data-selected={selected}>
-                    <button
-                      type="button"
-                      className="sd-disclosure"
-                      aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
-                      aria-expanded={open}
-                      onClick={() => fold(key)}
-                    >
-                      <Icon name="ChevronRight" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="sd-tree-item"
-                      data-sd-row
-                      data-sd-tree={`catalogue:${JSON.stringify(path)}`}
-                      aria-current={selected ? "page" : undefined}
-                      onClick={() => selectSection({ kind: "catalogue", path })}
-                    >
-                      <span>{label}</span>
-                      <small>{[...children.values()].reduce((sum, count) => sum + count, 0)}</small>
-                    </button>
-                  </div>
+                  <ResourceContextMenu
+                    label={label}
+                    items={[
+                      {
+                        label: "Open",
+                        icon: "Folder",
+                        onSelect: () => selectSection({ kind: "catalogue", path }),
+                      },
+                      {
+                        label: open ? "Collapse" : "Expand",
+                        icon: open ? "ChevronDown" : "ChevronRight",
+                        onSelect: () => fold(key),
+                      },
+                      {
+                        label: "Copy category",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: label }),
+                      },
+                    ]}
+                  >
+                    <div className="sd-branch-row" data-selected={selected}>
+                      <button
+                        type="button"
+                        className="sd-disclosure"
+                        aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
+                        aria-expanded={open}
+                        onClick={() => fold(key)}
+                      >
+                        <Icon name="ChevronRight" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="sd-tree-item"
+                        data-sd-row
+                        data-sd-tree={`catalogue:${JSON.stringify(path)}`}
+                        aria-current={selected ? "page" : undefined}
+                        onClick={() => selectSection({ kind: "catalogue", path })}
+                      >
+                        <span>{label}</span>
+                        <small>
+                          {[...children.values()].reduce((sum, count) => sum + count, 0)}
+                        </small>
+                      </button>
+                    </div>
+                  </ResourceContextMenu>
                   {open && (
                     <div className="sd-branch">
                       {[...children].map(([child, count]) => (
@@ -1544,52 +1809,64 @@ function WorkspaceLibrary({
               (section.kind === "home" || collection) &&
               localLibrary.collections
                 .filter((item) => item.parentId === (collection?.id ?? null))
-                .map((item) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    className="sd-item"
-                    data-sd-row
-                    onClick={() => selectSection({ kind: "collection", id: item.id })}
-                  >
-                    <Icon name="Folder" aria-hidden="true" />
-                    <span>
-                      <strong>{item.title}</strong>
-                      <small>{item.description}</small>
-                    </span>
-                  </button>
-                ))}
+                .map((item) => {
+                  const hasChildren = localLibrary.collections.some(
+                    (candidate) => candidate.parentId === item.id,
+                  );
+
+                  return (
+                    <ResourceContextMenu
+                      key={item.id}
+                      label={item.title}
+                      items={collectionMenuItems(item, hasChildren)}
+                    >
+                      <button
+                        type="button"
+                        className="sd-item"
+                        data-sd-row
+                        onClick={() => selectSection({ kind: "collection", id: item.id })}
+                      >
+                        <Icon name="Folder" aria-hidden="true" />
+                        <span>
+                          <strong>{item.title}</strong>
+                          <small>{item.description}</small>
+                        </span>
+                      </button>
+                    </ResourceContextMenu>
+                  );
+                })}
             {rows.map((item) => (
-              <button
-                type="button"
-                key={item.key}
-                className="sd-item"
-                data-entry={item.link?.role === "entry"}
-                aria-current={row?.key === item.key ? "true" : undefined}
-                data-sd-row
-                data-sd-item={item.key}
-                onClick={() => selectRow(item)}
-              >
-                <Icon
-                  name={
-                    item.kind === "prompt"
-                      ? "MessageSquare"
-                      : item.kind === "reference"
-                        ? "FileText"
-                        : item.kind === "unavailable"
-                          ? "Unavailable"
-                          : "Toolbox"
-                  }
-                  aria-hidden="true"
-                />
-                <span>
-                  {item.link?.role === "entry" && (
-                    <small className="sd-entry-label">Start here</small>
-                  )}
-                  <strong>{item.title}</strong>
-                  <small>{search ? item.path.join(" › ") : item.subtitle}</small>
-                </span>
-              </button>
+              <ResourceContextMenu key={item.key} label={item.title} items={rowMenuItems(item)}>
+                <button
+                  type="button"
+                  className="sd-item"
+                  data-entry={item.link?.role === "entry"}
+                  aria-current={row?.key === item.key ? "true" : undefined}
+                  data-sd-row
+                  data-sd-item={item.key}
+                  onClick={() => selectRow(item)}
+                >
+                  <Icon
+                    name={
+                      item.kind === "prompt"
+                        ? "MessageSquare"
+                        : item.kind === "reference"
+                          ? "FileText"
+                          : item.kind === "unavailable"
+                            ? "Unavailable"
+                            : "Toolbox"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {item.link?.role === "entry" && (
+                      <small className="sd-entry-label">Start here</small>
+                    )}
+                    <strong>{item.title}</strong>
+                    <small>{search ? item.path.join(" › ") : item.subtitle}</small>
+                  </span>
+                </button>
+              </ResourceContextMenu>
             ))}
           </div>
           {!state.loading && rows.length === 0 && search && (

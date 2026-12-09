@@ -17,8 +17,8 @@ Ready means the requested outcome is delivered with proportionate evidence and
 no material obligation remains. A completed plan, draft or preparation step does
 not wait for unrequested execution, optional follow-up or owner installation of
 an offered update. A required external outcome blocks only when it belongs to
-the requested finish line. The `report_chat_outcome` agent tool records evidence
-outside the visible reply. A report applies only to the matching input and
+the requested finish line. In **Same chat** mode, the `report_chat_outcome` agent tool records evidence
+outside the visible reply; in **Fixed Codex** mode, that tool is omitted so the agent replies cleanly and the post-turn prediction evaluates readiness and updates Glance out-of-band. A report applies only to the matching input and
 successful turn. A reported blocker overrides a positive prediction. When
 allowance runs out, a current report or prediction can still supply an assessment.
 The verdict never archives a chat.

@@ -94,6 +94,7 @@ function resolveTargetThread(
     projectId: string;
     ownerThreadId: string;
     actingThreadId: string | null;
+    ownerUserId?: string;
   },
 ) {
   const acting =
@@ -102,7 +103,8 @@ function resolveTargetThread(
   const target =
     acting !== null &&
     acting.deletedAt === null &&
-    acting.projectId === args.projectId
+    acting.projectId === args.projectId &&
+    (args.ownerUserId === undefined || acting.ownerUserId === args.ownerUserId)
       ? acting
       : getThread(tx, args.ownerThreadId);
 
@@ -115,7 +117,11 @@ function resolveTargetThread(
 
 function appendPreviewActivity(
   tx: DbTransaction,
-  args: { previewId: string; actingThreadId: string | null },
+  args: {
+    previewId: string;
+    actingThreadId: string | null;
+    ownerUserId?: string;
+  },
 ): { threadId: string; sequence: number } | null {
   const preview = tx
     .select()
@@ -129,6 +135,9 @@ function appendPreviewActivity(
     projectId: preview.projectId,
     ownerThreadId: preview.threadId,
     actingThreadId: args.actingThreadId,
+    ...(args.ownerUserId === undefined
+      ? {}
+      : { ownerUserId: args.ownerUserId }),
   });
 
   if (thread === null) return null;
@@ -176,7 +185,11 @@ function appendPreviewActivity(
 
 export function recordPreviewStartedActivity(
   deps: Pick<AppDeps, "db" | "hub" | "logger">,
-  args: { previewId: string; actingThreadId: string | null },
+  args: {
+    previewId: string;
+    actingThreadId: string | null;
+    ownerUserId?: string;
+  },
 ): void {
   let appended: { threadId: string; sequence: number } | null;
 

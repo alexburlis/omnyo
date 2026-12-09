@@ -342,6 +342,18 @@ export type {
   McpFormContent,
 } from "./internal/mcp-elicitation.js";
 
+export {
+  canonicalMcpUrlElicitationKey as experimental_canonicalMcpUrlElicitationKey,
+  createMcpUrlElicitationCoordinator as experimental_createMcpUrlElicitationCoordinator,
+} from "./internal/mcp-elicitation-coordinator.js";
+
+export type {
+  McpUrlElicitationCoordinator,
+  McpUrlElicitationDecision,
+  McpUrlElicitationDispatchArgs,
+  McpUrlElicitationShortCircuitReason,
+} from "./internal/mcp-elicitation-coordinator.js";
+
 // ---------------------------------------------------------------------------
 // 4. The domain vocabulary the protocol's payloads reference
 // ---------------------------------------------------------------------------

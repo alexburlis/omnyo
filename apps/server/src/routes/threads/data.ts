@@ -48,6 +48,9 @@ import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
 import { getRequestPrincipal } from "../../request-context.js";
+import { PLUGIN_RPC_CALLER_HEADER } from "../../services/plugins/plugin-rpc-caller.js";
+import { requestInboxActor } from "../inbox.js";
+import { releasePluginThreadWorkspace } from "../../services/threads/plugin-workspace-release.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
 import { callHostRetryableOnlineRpc } from "../../services/hosts/online-rpc.js";
 import { requireThreadStorageTarget } from "../../services/threads/thread-storage.js";
@@ -87,6 +90,7 @@ import { computeTimelineRowDelta } from "@omnyo/server-contract";
 import {
   findThreadEvent,
   getLastThreadOutput,
+  readBoundThreadOutput,
 } from "../../services/threads/thread-data.js";
 import {
   redactThreadHistory,
@@ -214,7 +218,7 @@ export function registerThreadDataRoutes(
   deps: AppDeps,
   maintenance: Pick<ServerMaintenance, "getRuntimeId">,
 ): void {
-  const { get, patch, put } = typedRoutes<PublicApiSchema>(app, {
+  const { get, patch, put, post } = typedRoutes<PublicApiSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
   });
 
@@ -857,14 +861,42 @@ export function registerThreadDataRoutes(
     });
   });
 
-  get(routes.output, (context) => {
+  get(routes.output, (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const threadId = context.req.param("id");
     requirePublicThread(deps.db, threadId, ownerUserId);
 
     return context.json(
-      redactThreadHistory(deps.db, threadId, {
-        output: getLastThreadOutput(deps.db, threadId),
+      redactThreadHistory(
+        deps.db,
+        threadId,
+        query.includeTurnRequestSequence === "1"
+          ? deps.db.transaction((tx) => readBoundThreadOutput(tx, threadId))
+          : { output: getLastThreadOutput(deps.db, threadId) },
+      ),
+    );
+  });
+
+  post(routes.releaseWorkspace, (context, payload) => {
+    const threadId = context.req.param("id");
+    requirePublicThread(deps.db, threadId, getRequestPrincipal(context).userId);
+    const actor = requestInboxActor(context);
+
+    if (
+      !context.req.header(PLUGIN_RPC_CALLER_HEADER) ||
+      actor.kind !== "plugin"
+    )
+      throw new ApiError(
+        403,
+        "plugin_required",
+        "A verified plugin caller is required to release a workspace.",
+      );
+
+    return context.json(
+      releasePluginThreadWorkspace(deps, {
+        ...payload,
+        pluginId: actor.pluginId,
+        threadId,
       }),
     );
   });

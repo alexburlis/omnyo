@@ -9,6 +9,7 @@ import {
 import { copy } from "../lib/editor-commands.js";
 import {
   clampTreeHeight,
+  DEFAULT_TREE_HEIGHT,
   readStoredTreeHeight,
   storeTreeHeight,
 } from "../lib/file-tree-height.js";
@@ -20,6 +21,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { MENU_LABEL_TRUNCATE_CLASS } from "@/components/ui/menu-styles";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +79,13 @@ export function FileTreePanel({
   const commitHeight = () => {
     dragStartHeightRef.current = null;
     storeTreeHeight(heightRef.current);
+  };
+
+  const resetHeight = () => {
+    requestedHeightRef.current = DEFAULT_TREE_HEIGHT;
+    const clamped = clampTreeHeight(DEFAULT_TREE_HEIGHT, availableHeight());
+    setHeight(clamped);
+    storeTreeHeight(clamped);
   };
 
   useLayoutEffect(() => {
@@ -221,6 +230,7 @@ export function FileTreePanel({
         onResize={resizeBy}
         onResizeEnd={commitHeight}
         onResizeStart={startResize}
+        onResetHeight={resetHeight}
       />
     </div>
   );
@@ -230,10 +240,12 @@ function ResizeHandle({
   onResize,
   onResizeEnd,
   onResizeStart,
+  onResetHeight,
 }: {
   onResize: (deltaY: number) => void;
   onResizeEnd: () => void;
   onResizeStart: () => void;
+  onResetHeight: () => void;
 }) {
   const dividerRef = useRef<HTMLDivElement | null>(null);
 
@@ -274,31 +286,42 @@ function ResizeHandle({
   };
 
   return (
-    <div
-      ref={dividerRef}
-      role="separator"
-      aria-label="Resize the file tree"
-      aria-orientation="horizontal"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.key === "ArrowUp") onResize(-KEYBOARD_RESIZE_STEP_PX);
-        else if (event.key === "ArrowDown") onResize(KEYBOARD_RESIZE_STEP_PX);
-        else return;
-        event.preventDefault();
-        onResizeEnd();
-      }}
-      className={cn(
-        "relative z-10 h-px shrink-0 cursor-row-resize bg-border transition-colors",
-        "hover:bg-ring/40 data-[dragging]:bg-ring/40",
-        "focus-visible:bg-ring focus-visible:outline-none",
-      )}
-    >
-      <div
-        aria-hidden
-        onPointerDown={handlePointerDown}
-        className="absolute -top-1.5 left-0 h-3 w-full cursor-row-resize touch-none bg-transparent"
-      />
-    </div>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={dividerRef}
+          role="separator"
+          aria-label="Resize the file tree"
+          aria-orientation="horizontal"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowUp") onResize(-KEYBOARD_RESIZE_STEP_PX);
+            else if (event.key === "ArrowDown")
+              onResize(KEYBOARD_RESIZE_STEP_PX);
+            else return;
+            event.preventDefault();
+            onResizeEnd();
+          }}
+          className={cn(
+            "relative z-10 h-px shrink-0 cursor-row-resize bg-border transition-colors",
+            "hover:bg-ring/40 data-[dragging]:bg-ring/40",
+            "focus-visible:bg-ring focus-visible:outline-none",
+          )}
+        >
+          <div
+            aria-hidden
+            onPointerDown={handlePointerDown}
+            className="absolute -top-1.5 left-0 h-3 w-full cursor-row-resize touch-none bg-transparent"
+          />
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label="File tree divider actions" size="compact">
+        <ContextMenuItem onSelect={onResetHeight}>
+          <Icon name="RotateCcw" />
+          Reset height
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -367,9 +390,9 @@ function Rows({
               </ContextMenuTrigger>
               <ContextMenuContent
                 aria-label={`${node.name} actions`}
-                className="min-w-48"
+                size="wide"
               >
-                <ContextMenuLabel className="max-w-56 truncate">
+                <ContextMenuLabel className={MENU_LABEL_TRUNCATE_CLASS}>
                   {node.name}
                 </ContextMenuLabel>
                 <ContextMenuItem

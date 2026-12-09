@@ -23,6 +23,28 @@ const absent = (error) => error?.code === "ENOENT";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+export function publicationReceiptPath(root, receipt) {
+  if (
+    typeof receipt?.id !== "string" ||
+    typeof receipt?.sourceCommit !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,199}$/u.test(receipt.id) ||
+    !sourcePattern.test(receipt.sourceCommit) ||
+    typeof receipt.version !== "string" ||
+    receipt.version.length === 0 ||
+    receipt.version.length > 100
+  )
+    throw new Error("Publisher receipt identity is invalid.");
+
+  if (!isAbsolute(root) || resolve(root) !== root)
+    throw new Error("Publisher receipt root must be exact and absolute.");
+
+  return join(
+    root,
+    ".publisher-receipts",
+    hash(JSON.stringify([receipt.id, receipt.sourceCommit])) + ".json",
+  );
+}
+
 async function physicalDirectory(path) {
   const info = await lstat(path);
 
@@ -34,12 +56,15 @@ async function physicalDirectory(path) {
     throw new Error("Publication retention requires physical directories.");
 }
 
-export async function withPublicationLock(root, operation) {
+export async function withPublicationLock(root, operation, timeoutMs = 2000) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
+    throw new Error("Publication lock timeout must be finite and bounded.");
+
   if (!isAbsolute(root) || resolve(root) !== root)
     throw new Error("Publication root must be exact and absolute.");
   await physicalDirectory(root);
   const lock = join(root, ".publication-lock");
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + timeoutMs;
 
   for (;;) {
     try {
@@ -99,6 +124,38 @@ async function jsonFile(path) {
   const raw = await readFile(path);
 
   return { value: JSON.parse(raw), sha256: hash(raw) };
+}
+
+export async function readPublicationReceipt(root, marker, sourceCommit) {
+  if (marker.receiptKind === undefined) return jsonFile(marker.receiptPath);
+
+  if (
+    marker.receiptKind !== "durable-v1" ||
+    marker.sourceCommit !== sourceCommit ||
+    marker.receiptPath !==
+      publicationReceiptPath(root, {
+        id: marker.jobId,
+        sourceCommit,
+        version: marker.version,
+      })
+  )
+    throw new Error("Publisher receipt binding is invalid.");
+  await physicalDirectory(join(root, ".publisher-receipts"));
+  const receipt = await jsonFile(marker.receiptPath);
+
+  if (
+    receipt.value.schema !== 1 ||
+    receipt.value.kind !== "omnyo-publisher-receipt" ||
+    receipt.value.id !== marker.jobId ||
+    receipt.value.sourceCommit !== sourceCommit ||
+    receipt.value.version !== marker.version ||
+    (receipt.value.status === "complete" &&
+      !Number.isFinite(Date.parse(receipt.value.completedAt))) ||
+    (await lstat(marker.receiptPath)).nlink !== 1
+  )
+    throw new Error("Publisher receipt identity is invalid.");
+
+  return receipt;
 }
 
 async function fileIdentity(path) {
@@ -236,7 +293,11 @@ function activeReceiptOwner(receipt) {
 
 async function desktopPlan(root) {
   const bindings = [];
-  const keep = new Set();
+  const keepReasons = new Map();
+
+  const keep = (sourceCommit, reason) => {
+    if (!keepReasons.has(sourceCommit)) keepReasons.set(sourceCommit, reason);
+  };
 
   for (const name of ["approved.json", "previous-approved.json"]) {
     const record = await jsonFile(join(root, name)).catch((error) => {
@@ -251,14 +312,21 @@ async function desktopPlan(root) {
     }
 
     await verifyDesktopPublication(root, record.value);
-    keep.add(record.value.sourceCommit);
+    keep(
+      record.value.sourceCommit,
+      name === "approved.json"
+        ? "approved publication"
+        : "rollback publication",
+    );
     bindings.push({ name, sha256: record.sha256 });
   }
 
   const readers = await readerBindings(root);
 
-  for (const reader of readers) keep.add(reader.value.sourceCommit);
+  for (const reader of readers)
+    keep(reader.value.sourceCommit, "open publication reader");
   const recoveryBindings = [];
+  const recoveryInputs = new Set();
 
   for (const sourceCommit of (await readdir(root))
     .filter((name) => sourcePattern.test(name))
@@ -281,7 +349,11 @@ async function desktopPlan(root) {
     )
       throw new Error("Desktop publication recovery sources are unknown.");
 
-    const receipt = await jsonFile(marker.receiptPath).catch((error) => {
+    const receipt = await readPublicationReceipt(
+      root,
+      marker,
+      sourceCommit,
+    ).catch((error) => {
       if (absent(error)) return null;
       throw error;
     });
@@ -293,9 +365,14 @@ async function desktopPlan(root) {
       !activeReceiptOwner(receipt.value)
     )
       continue;
-    keep.add(sourceCommit);
+    keep(
+      sourceCommit,
+      receipt === null
+        ? "publisher completion receipt is missing"
+        : "publisher job has not closed its recovery inputs",
+    );
 
-    for (const source of marker.retainedSources) keep.add(source);
+    for (const source of marker.retainedSources) recoveryInputs.add(source);
     recoveryBindings.push({
       sourceCommit,
       ownershipSha256: ownership.sha256,
@@ -306,11 +383,14 @@ async function desktopPlan(root) {
   const remove = [];
   const held = [];
 
+  for (const source of recoveryInputs)
+    keep(source, "retained input of an unresolved publisher job");
+
   for (const sourceCommit of (await readdir(root))
     .filter((name) => sourcePattern.test(name))
     .sort()) {
-    if (keep.has(sourceCommit)) {
-      held.push({ sourceCommit, reason: "approved, rollback or open reader" });
+    if (keepReasons.has(sourceCommit)) {
+      held.push({ sourceCommit, reason: keepReasons.get(sourceCommit) });
       continue;
     }
 
@@ -349,7 +429,11 @@ async function desktopPlan(root) {
       continue;
     }
 
-    const receipt = await jsonFile(marker.receiptPath).catch((error) => {
+    const receipt = await readPublicationReceipt(
+      root,
+      marker,
+      sourceCommit,
+    ).catch((error) => {
       if (absent(error)) return null;
       throw error;
     });
@@ -411,6 +495,19 @@ export async function planDesktopPublicationRetention(root) {
   return withPublicationLock(root, () => desktopPlan(root));
 }
 
+export async function withPublicationReceiptLock(root, operation) {
+  if (!isAbsolute(root) || resolve(root) !== root)
+    throw new Error("Publication root must be exact and absolute.");
+  await physicalDirectory(root);
+  const directory = join(root, ".publisher-receipts");
+  await mkdir(directory, { mode: 0o700 }).catch((error) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  await physicalDirectory(directory);
+
+  return withPublicationLock(directory, operation);
+}
+
 async function saveRetentionJournal(root, journal) {
   const pending = join(root, ".retention-pending-" + randomUUID());
 
@@ -450,42 +547,58 @@ export async function applyDesktopPublicationRetention(plan) {
         "Publication retention bindings changed; inspect a fresh plan.",
       );
 
-    const journal = {
-      schema: 1,
-      owner: "omnyo-desktop-retention",
-      planSha256: hash(JSON.stringify(plan)),
-      plan,
-      status: "applying",
-      current: null,
-      removed: [],
-    };
-
-    await saveRetentionJournal(plan.root, journal);
-
-    try {
+    const apply = async () => {
       for (const item of fresh.remove) {
-        journal.current = item.sourceCommit;
-        await saveRetentionJournal(plan.root, journal);
-        await rm(join(plan.root, item.sourceCommit), { recursive: true });
-        journal.removed.push(item.sourceCommit);
-        journal.current = null;
-        await saveRetentionJournal(plan.root, journal);
+        const receipt = await jsonFile(item.receiptPath);
+
+        if (
+          receipt.sha256 !== item.receiptSha256 ||
+          activeReceiptOwner(receipt.value)
+        )
+          throw new Error("Publication receipt changed before removal.");
       }
 
-      journal.status = "complete";
+      const journal = {
+        schema: 1,
+        owner: "omnyo-desktop-retention",
+        planSha256: hash(JSON.stringify(plan)),
+        plan,
+        status: "applying",
+        current: null,
+        removed: [],
+      };
+
       await saveRetentionJournal(plan.root, journal);
 
-      return {
-        removed: journal.removed,
-        bytes: fresh.bytes,
-        held: fresh.held,
-        journalPath: join(plan.root, ".retention.json"),
-      };
-    } catch (error) {
-      journal.status = "ambiguous";
-      await saveRetentionJournal(plan.root, journal);
-      throw error;
-    }
+      try {
+        for (const item of fresh.remove) {
+          journal.current = item.sourceCommit;
+          await saveRetentionJournal(plan.root, journal);
+          await rm(join(plan.root, item.sourceCommit), { recursive: true });
+          journal.removed.push(item.sourceCommit);
+          journal.current = null;
+          await saveRetentionJournal(plan.root, journal);
+        }
+
+        journal.status = "complete";
+        await saveRetentionJournal(plan.root, journal);
+
+        return {
+          removed: journal.removed,
+          bytes: fresh.bytes,
+          held: fresh.held,
+          journalPath: join(plan.root, ".retention.json"),
+        };
+      } catch (error) {
+        journal.status = "ambiguous";
+        await saveRetentionJournal(plan.root, journal);
+        throw error;
+      }
+    };
+
+    return fresh.remove.length > 0
+      ? withPublicationReceiptLock(plan.root, apply)
+      : apply();
   });
 }
 

@@ -2,7 +2,17 @@ import { useCallback } from "react";
 import type { AppCommandId } from "@omnyo/domain";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
@@ -10,7 +20,11 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { useRouteStateHistoryNavigation } from "@/lib/app-route-history";
+import {
+  formatRouteHistoryLabel,
+  useRouteStateHistoryNavigation,
+  type AppRouteHistoryJumpEntry,
+} from "@/lib/app-route-history";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 
 interface SidebarHistoryNavigationControlsProps {
@@ -24,7 +38,9 @@ interface SidebarHistoryNavButtonProps {
   icon: IconName;
   label: string;
   disabled: boolean;
+  entries: readonly AppRouteHistoryJumpEntry[];
   onClick: () => void;
+  onJumpToEntry: (index: number) => void;
 }
 
 const SIDEBAR_HISTORY_NAV_BUTTON_CLASS = cn(
@@ -37,41 +53,72 @@ function SidebarHistoryNavButton({
   icon,
   label,
   disabled,
+  entries,
   onClick,
+  onJumpToEntry,
 }: SidebarHistoryNavButtonProps) {
   const shortcut = useAppCommandShortcut(command);
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            SIDEBAR_HISTORY_NAV_BUTTON_CLASS,
-            disabled &&
-              "cursor-default opacity-50 hover:bg-transparent hover:text-muted-foreground",
-          )}
-          onClick={onClick}
-          {...appCommandTarget(command)}
-          aria-disabled={disabled || undefined}
-          aria-label={label}
-          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-        >
-          <Icon name={icon} aria-hidden />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent className="px-1.5 py-1">
-        {shortcut ? (
-          <kbd className="font-sans leading-4 tabular-nums">
-            {shortcut.label}
-          </kbd>
-        ) : (
-          label
-        )}
-      </TooltipContent>
-    </Tooltip>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  SIDEBAR_HISTORY_NAV_BUTTON_CLASS,
+                  disabled &&
+                    "cursor-default opacity-50 hover:bg-transparent hover:text-muted-foreground",
+                )}
+                onClick={onClick}
+                {...appCommandTarget(command)}
+                aria-disabled={disabled || undefined}
+                aria-label={label}
+                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+              >
+                <Icon name={icon} aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="px-1.5 py-1">
+              {shortcut ? (
+                <kbd className="font-sans leading-4 tabular-nums">
+                  {shortcut.label}
+                </kbd>
+              ) : (
+                label
+              )}
+            </TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="default" aria-label={`${label} options`}>
+        <ContextMenuItem disabled={disabled} onSelect={onClick}>
+          <Icon name={icon} aria-hidden="true" />
+          {label}
+          {shortcut ? (
+            <ContextMenuShortcut>{shortcut.label}</ContextMenuShortcut>
+          ) : null}
+        </ContextMenuItem>
+        {entries.length > 0 ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuLabel>History</ContextMenuLabel>
+            {entries.map((entry) => (
+              <ContextMenuItem
+                key={`${entry.index}:${entry.url}`}
+                onSelect={() => onJumpToEntry(entry.index)}
+              >
+                {truncateMenuLabel(formatRouteHistoryLabel(entry.url))}
+              </ContextMenuItem>
+            ))}
+          </>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -80,8 +127,15 @@ export function SidebarHistoryNavigationControls({
   className,
   showShortcutHints = true,
 }: SidebarHistoryNavigationControlsProps) {
-  const { canGoBack, canGoForward, goBack, goForward } =
-    useRouteStateHistoryNavigation();
+  const {
+    canGoBack,
+    canGoForward,
+    backEntries,
+    forwardEntries,
+    goBack,
+    goForward,
+    jumpToHistoryIndex,
+  } = useRouteStateHistoryNavigation();
 
   const handleBack = useCallback(() => {
     if (!canGoBack) {
@@ -101,6 +155,14 @@ export function SidebarHistoryNavigationControls({
     onNavigate?.();
   }, [canGoForward, goForward, onNavigate]);
 
+  const handleJumpToEntry = useCallback(
+    (index: number) => {
+      jumpToHistoryIndex(index);
+      onNavigate?.();
+    },
+    [jumpToHistoryIndex, onNavigate],
+  );
+
   return (
     <div
       className={cn(
@@ -114,14 +176,18 @@ export function SidebarHistoryNavigationControls({
         icon="ChevronLeft"
         label="Go back"
         disabled={!canGoBack}
+        entries={backEntries}
         onClick={handleBack}
+        onJumpToEntry={handleJumpToEntry}
       />
       <SidebarHistoryNavButton
         command="history.forward"
         icon="ChevronRight"
         label="Go forward"
         disabled={!canGoForward}
+        entries={forwardEntries}
         onClick={handleForward}
+        onJumpToEntry={handleJumpToEntry}
       />
     </div>
   );

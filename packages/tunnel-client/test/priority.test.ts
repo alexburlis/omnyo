@@ -505,4 +505,148 @@ describe("tunnel outbound priority scheduler", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("interleaves concurrent bulk downloads round-robin and prioritizes <=128 KiB image payloads", async () => {
+    const bulkA = Buffer.alloc(512 * 1024, 1);
+    const bulkB = Buffer.alloc(512 * 1024, 2);
+    const thumb = Buffer.alloc(96 * 1024, 3);
+
+    const server = createServer((req, res) => {
+      if (req.url === "/bulk-a") {
+        res.writeHead(200, { "content-type": "application/octet-stream" });
+        res.end(bulkA);
+
+        return;
+      }
+
+      if (req.url === "/bulk-b") {
+        res.writeHead(200, { "content-type": "application/octet-stream" });
+        res.end(bulkB);
+
+        return;
+      }
+
+      if (req.url === "/thumb") {
+        res.writeHead(200, { "content-type": "image/webp" });
+        res.end(thumb);
+
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as { port: number }).port;
+
+    const tunnel = new ControlledTunnel();
+
+    const session = new TunnelSession({
+      tunnel: tunnel as unknown as NodeWebSocket,
+      log: { warn: () => {} },
+      resolveOrigin: () => ({
+        kind: "ok",
+        resolved: {
+          origin: `http://127.0.0.1:${port}`,
+          publicOrigin: "https://handle.example.test",
+        },
+      }),
+    });
+
+    try {
+      session.start();
+      tunnel.bufferedAmount = 512 * 1024;
+
+      for (const [streamId, reqPath] of [
+        [201, "/bulk-a"],
+        [202, "/bulk-b"],
+      ] as const) {
+        tunnel.emit(
+          "message",
+          Buffer.from(
+            encodeFrame({
+              type: "open-http",
+              streamId,
+              method: "GET",
+              path: reqPath,
+              headers: [],
+              hasBody: false,
+            }),
+          ),
+          true,
+        );
+      }
+
+      await vi.waitFor(() => {
+        const queuedStreams = new Set(
+          tunnel.sent
+            .filter(
+              (item): item is { kind: "frame"; frame: Frame } =>
+                item.kind === "frame",
+            )
+            .map((item) => item.frame.streamId),
+        );
+
+        expect(queuedStreams.has(201) && queuedStreams.has(202)).toBe(true);
+      });
+
+      tunnel.emit(
+        "message",
+        Buffer.from(
+          encodeFrame({
+            type: "open-http",
+            streamId: 203,
+            method: "GET",
+            path: "/thumb",
+            headers: [],
+            hasBody: false,
+          }),
+        ),
+        true,
+      );
+
+      await vi.waitFor(() => {
+        expect(
+          tunnel.sent.some(
+            (item) =>
+              item.kind === "frame" &&
+              item.frame.streamId === 203 &&
+              item.frame.type === "body-end",
+          ),
+        ).toBe(true);
+      });
+
+      tunnel.bufferedAmount = 0;
+
+      await vi.waitFor(() => {
+        const ends = tunnel.sent.filter(
+          (item): item is { kind: "frame"; frame: Frame } =>
+            item.kind === "frame" && item.frame.type === "body-end",
+        );
+
+        expect(ends.map((e) => e.frame.streamId)).toContain(201);
+        expect(ends.map((e) => e.frame.streamId)).toContain(202);
+      });
+
+      const bulkChunkOrder = tunnel.sent
+        .filter(
+          (item): item is { kind: "frame"; frame: Frame } =>
+            item.kind === "frame" &&
+            item.frame.type === "body-chunk" &&
+            (item.frame.streamId === 201 || item.frame.streamId === 202),
+        )
+        .map((item) => item.frame.streamId);
+
+      const tail = bulkChunkOrder.slice(4);
+      const transitions = tail.filter((id, idx) => idx > 0 && id !== tail[idx - 1]);
+      expect(transitions.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      session.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

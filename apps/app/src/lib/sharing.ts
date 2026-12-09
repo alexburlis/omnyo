@@ -19,7 +19,13 @@ import {
   type ThreadResponse,
 } from "@omnyo/server-contract";
 import { apiClient } from "@/lib/api-server";
-import { asHttpError } from "@/lib/http-error";
+import { formatErrorWithCode } from "@omnyo/domain";
+import {
+  asHttpError,
+  getHttpErrorCode,
+  getHttpErrorMessage,
+} from "@/lib/http-error";
+import { createRandomUuid } from "@/lib/random-uuid";
 import { appQueryClient } from "@/lib/app-query-client";
 import { useTeamMe } from "@/lib/team";
 import { wsManager } from "@/lib/ws";
@@ -129,26 +135,44 @@ export function isAmbiguousSharingError(error: unknown): boolean {
 
 export function getSharingErrorMessage(
   error: unknown,
-  fallback = "Something went wrong. Try again.",
+  fallback = "Sharing request failed [sharing_error]. Try again.",
 ): string {
   if (error instanceof SharingRequestError) {
     if (error.ambiguous) {
-      return "We could not confirm whether this change saved. Refreshed current status.";
+      return "We could not confirm whether this change saved. Refreshed current status [sharing_status_ambiguous].";
     }
 
     if (error.code && SHARING_ERROR_MESSAGES[error.code]) {
-      return SHARING_ERROR_MESSAGES[error.code]!;
+      return formatErrorWithCode(
+        SHARING_ERROR_MESSAGES[error.code]!,
+        error.code,
+      );
     }
 
-    return error.message || fallback;
+    return formatErrorWithCode(error.message || fallback, error.code);
+  }
+
+  const httpError = asHttpError(error);
+
+  if (httpError !== null) {
+    if (isAmbiguousSharingError(httpError)) {
+      return formatErrorWithCode(
+        "Connection interrupted while checking status.",
+        getHttpErrorCode(httpError),
+      );
+    }
+
+    const msg = getHttpErrorMessage(httpError) ?? fallback;
+
+    return formatErrorWithCode(msg, getHttpErrorCode(httpError));
   }
 
   if (error instanceof Error && error.message.trim().length > 0) {
     if (isAmbiguousSharingError(error)) {
-      return "Connection interrupted while checking status.";
+      return "Connection interrupted while checking status [sharing_interrupted].";
     }
 
-    return error.message;
+    return formatErrorWithCode(error.message, getHttpErrorCode(error));
   }
 
   return fallback;
@@ -800,7 +824,7 @@ export function useCreateThreadComment(args: { threadId: string }) {
   return useMutation<ThreadComment | null, unknown, CreateThreadCommentInput>(
     {
       mutationFn: async (input) => {
-        const commentId = input.id ?? crypto.randomUUID();
+        const commentId = input.id ?? createRandomUuid();
         const kind = input.kind ?? "comment";
         const body = input.body.trim();
 

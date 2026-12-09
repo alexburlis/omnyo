@@ -33,6 +33,7 @@ import { environments, hosts, threads } from "../schema.js";
 import { createEnvironmentId } from "../ids.js";
 import { audienceForEnvironment } from "./audience.js";
 import { hostPathContains, hostPathEquals } from "./host-path-sql.js";
+import { threadHoldsWorkspaceLease } from "./plugin-thread-workspace-releases.js";
 
 type EnvironmentReadConnection = DbConnection | DbTransaction;
 
@@ -778,7 +779,7 @@ export function listProviderLifecycleEnvironments(
           isNull(environments.ownerThreadId),
           sql`${environments.teardownStatus} is not null`,
         ),
-        sql`(${environments.retireAt} is not null or ${environments.teardownStatus} is not null or not exists (select 1 from ${threads} where ${threads.environmentId} = ${environments.id} and ${threads.archivedAt} is null and ${threads.deletedAt} is null))`,
+        sql`(${environments.retireAt} is not null or ${environments.teardownStatus} is not null or not exists (select 1 from ${threads} where ${threads.environmentId} = ${environments.id} and ${threadHoldsWorkspaceLease()}))`,
         sql`(${environments.status} <> 'destroyed' OR ${environments.teardownStatus} IS NOT 'removed')`,
       ),
     )
@@ -796,11 +797,7 @@ export function environmentHasLiveThreads(
       .where(
         and(
           eq(threads.environmentId, environmentId),
-          or(
-            and(isNull(threads.archivedAt), isNull(threads.deletedAt)),
-            eq(threads.status, "stopping"),
-            eq(threads.status, "active"),
-          ),
+          threadHoldsWorkspaceLease(),
         ),
       )
       .limit(1)

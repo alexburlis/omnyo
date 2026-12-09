@@ -46,6 +46,7 @@ export const hostDependencyNames = Object.freeze([
   "pino",
   "pino-pretty",
   "pino-roll",
+  "sharp",
 ]);
 
 const daemonFiles = HOST_DAEMON_ARTIFACT_FILES;

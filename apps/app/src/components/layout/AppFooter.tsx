@@ -1,7 +1,21 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Popover,
   PopoverAnchor,
@@ -14,7 +28,6 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import {
   PluginFooterCenterCards,
-  PluginFooterSidebarCards,
   PluginSidebarFooterCards,
 } from "@/components/plugin/PluginSidebarFooterCards";
 import {
@@ -36,18 +49,26 @@ import { SidebarUpdatesBadge } from "@/components/sidebar/SidebarUpdatesBadge";
 import {
   SidebarMenu,
   useIsSidebarFramed,
-  useSidebar,
+  useSidebarActions,
+  useSidebarDesktopOpen,
   useSidebarWidth,
 } from "@/components/ui/sidebar.js";
 import { useConnectionProblem } from "@/hooks/useConnectionProblem";
+import { setPreferredTheme, useThemePreference } from "@/hooks/useTheme";
 import { useTeamMe } from "@/lib/team";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { getNeedsYouRouteIntent } from "@/lib/route-intent-preload";
+import { getSettingsSectionRoutePath } from "@/components/settings/settings-sections";
+import { openSettingsDestination } from "./AccountContextMenu";
 
 function noop(): void {}
 
 function AppFooterConnection() {
   const { problem, status } = useConnectionProblem();
+  const navigate = useNavigate();
+  const desktop = getOmnyoDesktopInfo();
   const detailsId = useId();
 
   return (
@@ -56,34 +77,84 @@ function AppFooterConnection() {
         {problem?.title ?? ""}
       </span>
       {problem === null ? null : (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              aria-label={problem.title}
-              aria-describedby={detailsId}
-              data-connection-state={status.state}
-              className="flex h-6 shrink-0 items-center gap-1.5 font-medium text-warning-text"
-            >
-              <Icon
-                name="AlertTriangle"
-                aria-hidden="true"
-                className="size-3"
-              />
-              {problem.label}
-              <span id={detailsId} className="sr-only">
-                {problem.details.join(". ")}
-              </span>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <span className="inline-flex">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    aria-label={problem.title}
+                    aria-describedby={detailsId}
+                    data-connection-state={status.state}
+                    className="flex h-6 shrink-0 items-center gap-1.5 font-medium text-warning-text"
+                  >
+                    <Icon
+                      name="AlertTriangle"
+                      aria-hidden="true"
+                      className="size-3"
+                    />
+                    {problem.label}
+                    <span id={detailsId} className="sr-only">
+                      {problem.details.join(". ")}
+                    </span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top" align="end">
+                  <span className="block font-medium">{problem.title}</span>
+                  {problem.details.map((detail) => (
+                    <span key={detail} className="block">
+                      {detail}
+                    </span>
+                  ))}
+                </TooltipContent>
+              </Tooltip>
             </span>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="end">
-            <span className="block font-medium">{problem.title}</span>
-            {problem.details.map((detail) => (
-              <span key={detail} className="block">
-                {detail}
-              </span>
-            ))}
-          </TooltipContent>
-        </Tooltip>
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            size="default"
+            aria-label={truncateMenuLabel(`${problem.title} actions`)}
+          >
+            {status.host ? (
+              <ContextMenuItem
+                onSelect={() => {
+                  if (!status.host) return;
+                  void copyToClipboardWithToast(status.host, {
+                    successMessage: "Server address copied",
+                    errorMessage: "Failed to copy server address",
+                  });
+                }}
+              >
+                <Icon name="Copy" aria-hidden />
+                Copy server address
+              </ContextMenuItem>
+            ) : null}
+            <ContextMenuItem
+              onSelect={() =>
+                openSettingsDestination(
+                  getSettingsSectionRoutePath("machines"),
+                  navigate,
+                )
+              }
+            >
+              <Icon name="Laptop" aria-hidden />
+              Machines settings
+            </ContextMenuItem>
+            {desktop?.openServerDaemonLogs ? (
+              <ContextMenuItem
+                onSelect={() => desktop.openServerDaemonLogs?.()}
+              >
+                <Icon name="FileText" aria-hidden />
+                Open server logs
+              </ContextMenuItem>
+            ) : null}
+            {desktop?.reloadWindow ? (
+              <ContextMenuItem onSelect={() => desktop.reloadWindow?.()}>
+                <Icon name="RefreshCw" aria-hidden />
+                Reload window
+              </ContextMenuItem>
+            ) : null}
+          </ContextMenuContent>
+        </ContextMenu>
       )}
     </>
   );
@@ -171,7 +242,10 @@ function DesktopAppFooter({
     teamMeQuery.data?.role === "owner" &&
     !(teamMeQuery.data === undefined && teamMeQuery.isLoading);
 
-  const { open: isSidebarOpen } = useSidebar();
+  const isSidebarOpen = useSidebarDesktopOpen();
+  const { toggleSidebar } = useSidebarActions();
+  const navigate = useNavigate();
+  const themePreference = useThemePreference();
   const sidebarWidth = useSidebarWidth();
   const footer = useSidebarFooterState();
   const builtInActions = useSidebarFooterBuiltInActions(noop);
@@ -216,185 +290,255 @@ function DesktopAppFooter({
   );
 
   return (
-    <footer
-      ref={setBar}
-      data-app-footer=""
-      data-testid="app-footer"
-      className={cn(
-        "@container/app-footer fixed inset-x-0 z-10 flex select-none items-stretch text-xs text-muted-foreground",
-        "top-[calc(var(--omnyo-shell-height)_-_var(--omnyo-app-footer-height)_-_env(safe-area-inset-bottom))] h-[calc(var(--omnyo-app-footer-height)_+_env(safe-area-inset-bottom))]",
-        "pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
-        isFramed
-          ? "bg-transparent"
-          : "border-t-[0.5px] border-(--material-line) bg-(--material-chrome)",
-      )}
-    >
-      <div
-        ref={setStart}
-        data-testid="app-footer-start"
-        className="flex shrink-0 items-stretch"
-        style={
-          isSidebarOpen
-            ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
-            : undefined
-        }
-      >
-        <div
-          data-testid="app-footer-settings-cell"
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <footer
+          ref={setBar}
+          data-app-footer=""
+          data-testid="app-footer"
           className={cn(
-            "flex shrink-0 items-center justify-center",
-            NAV_RAIL_WIDTH_CLASS,
+            "@container/app-footer fixed inset-x-0 z-10 flex select-none items-stretch text-xs text-muted-foreground",
+            "top-[calc(var(--omnyo-shell-height)_-_var(--omnyo-app-footer-height)_-_env(safe-area-inset-bottom))] h-[calc(var(--omnyo-app-footer-height)_+_env(safe-area-inset-bottom))]",
+            "pr-[calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
+            isFramed
+              ? "bg-transparent"
+              : "border-t-[0.5px] border-(--material-line) bg-(--material-chrome)",
           )}
         >
-          <AccountCornerButton
-            isSettingsActive={isSettingsActive}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
-        </div>
-        {isSidebarOpen ? (
           <div
-            data-testid="app-footer-sidebar-cell"
-            data-footer-region="sidebar"
-            className="flex min-w-0 flex-1 items-center px-2"
+            ref={setStart}
+            data-testid="app-footer-start"
+            className="flex shrink-0 items-stretch"
+            style={
+              isSidebarOpen
+                ? { width: `calc(${sidebarWidth} - env(safe-area-inset-left))` }
+                : undefined
+            }
           >
-            <PluginFooterSidebarCards />
-          </div>
-        ) : null}
-      </div>
-      <div className="flex min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
-        <div
-          ref={setCenter}
-          data-footer-center={centered ? "centered" : "inline"}
-          className={cn(
-            "flex shrink-0 items-center gap-4 empty:hidden",
-            centered
-              ? "absolute top-0 bottom-[env(safe-area-inset-bottom)] left-1/2 z-[1] -translate-x-1/2"
-              : "ml-1",
-          )}
-        >
-          <PluginFooterCenterCards />
-        </div>
-        <div
-          ref={setEnd}
-          data-testid="app-footer-end"
-          className="ml-auto flex h-full min-w-0 items-center gap-3"
-        >
-          <div className="-mx-2 flex h-full min-w-0 items-center overflow-hidden px-2">
-            <PluginSidebarFooterCards placement="footer" />
-          </div>
-          <Popover open={isPopoverOpen} onOpenChange={handlePopoverOpenChange}>
-            <PopoverAnchor asChild>
-              <SidebarMenu
-                ref={setItems}
-                aria-label="Footer actions"
-                className="w-auto min-w-6 shrink-0 flex-row items-center justify-end gap-1"
-              >
-                <PluginSidebarFooterItems
-                  placement="footer"
-                  onCustomize={footer.startCustomizing}
-                  activeDisclosureKey={disclosure.activeKey}
-                  onDisclosureCommand={handleUserDisclosureCommand}
-                  builtInActions={builtInActions}
-                />
-                {showOwnerBadges ? (
-                  <>
-                    <SidebarPluginAttentionGlyph
-                      className={APP_FOOTER_ACTION_CLASS}
-                    />
-                    <SidebarUpdatesBadge compact />
-                  </>
-                ) : null}
-                <StatusBarNotificationBell />
-              </SidebarMenu>
-            </PopoverAnchor>
-            <PopoverContent
-              side="top"
-              align="end"
-              sideOffset={6}
+            <div
+              data-testid="app-footer-settings-cell"
               className={cn(
-                "w-80 max-w-[calc(100vw_-_2rem)] bg-sidebar p-1 text-sidebar-foreground",
-                isCustomizing && "max-h-[50svh] overflow-y-auto",
+                "flex shrink-0 items-center justify-center",
+                NAV_RAIL_WIDTH_CLASS,
               )}
-              onCloseAutoFocus={(event) => event.preventDefault()}
-              onOpenAutoFocus={(event) => {
-                if (isCustomizing || !focusContentOnOpenRef.current) {
-                  event.preventDefault();
-                }
+            >
+              <AccountCornerButton
+                isSettingsActive={isSettingsActive}
+                settingsToggleRoutePath={settingsToggleRoutePath}
+              />
+            </div>
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-3 pr-1 pl-2">
+            <div
+              ref={setCenter}
+              data-footer-center={centered ? "centered" : "inline"}
+              className={cn(
+                "flex shrink-0 items-center gap-4 empty:hidden",
+                centered
+                  ? "absolute top-0 bottom-[env(safe-area-inset-bottom)] left-1/2 z-[1] -translate-x-1/2"
+                  : "ml-1",
+              )}
+            >
+              <PluginFooterCenterCards />
+            </div>
+            <div
+              ref={setEnd}
+              data-testid="app-footer-end"
+              className="ml-auto flex h-full min-w-0 items-center gap-3"
+            >
+              <div className="-mx-2 flex h-full min-w-0 items-center overflow-hidden px-2">
+                <PluginSidebarFooterCards placement="footer" />
+              </div>
+              <Popover
+                open={isPopoverOpen}
+                onOpenChange={handlePopoverOpenChange}
+              >
+                <PopoverAnchor asChild>
+                  <SidebarMenu
+                    ref={setItems}
+                    aria-label="Footer actions"
+                    className="w-auto min-w-6 shrink-0 flex-row items-center justify-end gap-1"
+                  >
+                    <PluginSidebarFooterItems
+                      placement="footer"
+                      onCustomize={footer.startCustomizing}
+                      activeDisclosureKey={disclosure.activeKey}
+                      onDisclosureCommand={handleUserDisclosureCommand}
+                      builtInActions={builtInActions}
+                    />
+                    {showOwnerBadges ? (
+                      <>
+                        <SidebarPluginAttentionGlyph
+                          className={APP_FOOTER_ACTION_CLASS}
+                        />
+                        <SidebarUpdatesBadge compact />
+                      </>
+                    ) : null}
+                    <StatusBarNotificationBell />
+                  </SidebarMenu>
+                </PopoverAnchor>
+                <PopoverContent
+                  side="top"
+                  align="end"
+                  sideOffset={6}
+                  className={cn(
+                    "w-80 max-w-[calc(100vw_-_2rem)] bg-sidebar p-1 text-sidebar-foreground",
+                    isCustomizing && "max-h-[50svh] overflow-y-auto",
+                  )}
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                  onOpenAutoFocus={(event) => {
+                    if (isCustomizing || !focusContentOnOpenRef.current) {
+                      event.preventDefault();
+                    }
 
-                focusContentOnOpenRef.current = false;
-              }}
-              onEscapeKeyDown={(event) => {
-                if (event.defaultPrevented) return;
-                event.preventDefault();
+                    focusContentOnOpenRef.current = false;
+                  }}
+                  onEscapeKeyDown={(event) => {
+                    if (event.defaultPrevented) return;
+                    event.preventDefault();
 
-                if (isCustomizing) {
-                  if (!isReordering) finishCustomizing();
+                    if (isCustomizing) {
+                      if (!isReordering) finishCustomizing();
 
-                  return;
-                }
+                      return;
+                    }
 
-                disclosure.dismiss();
-              }}
-              onInteractOutside={(event) => {
-                if (isInside(items, event.target)) {
-                  event.preventDefault();
+                    disclosure.dismiss();
+                  }}
+                  onInteractOutside={(event) => {
+                    if (isInside(items, event.target)) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
+                  {isCustomizing ? (
+                    <LazySidebarFooterCustomize
+                      placement="footer"
+                      onDone={finishCustomizing}
+                      onReorderingChange={setIsReordering}
+                    />
+                  ) : (
+                    <PluginSidebarFooterDisclosure
+                      placement="footer"
+                      item={disclosure.activeItem}
+                      onDismiss={disclosure.dismiss}
+                    />
+                  )}
+                </PopoverContent>
+              </Popover>
+              <AppFooterConnection />
+            </div>
+          </div>
+        </footer>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="default" aria-label="Status bar actions">
+        <ContextMenuItem onSelect={toggleSidebar}>
+          <Icon name="PanelLeft" aria-hidden />
+          {isSidebarOpen ? "Hide sidebar" : "Show sidebar"}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={footer.startCustomizing}>
+          <Icon name="SlidersHorizontal" aria-hidden />
+          Customize footer
+        </ContextMenuItem>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            <Icon name="Palette" aria-hidden />
+            Theme
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent size="compact">
+            <ContextMenuRadioGroup
+              value={themePreference}
+              onValueChange={(value) => {
+                if (
+                  value === "light" ||
+                  value === "dark" ||
+                  value === "system"
+                ) {
+                  setPreferredTheme(value);
                 }
               }}
             >
-              {isCustomizing ? (
-                <LazySidebarFooterCustomize
-                  placement="footer"
-                  onDone={finishCustomizing}
-                  onReorderingChange={setIsReordering}
-                />
-              ) : (
-                <PluginSidebarFooterDisclosure
-                  placement="footer"
-                  item={disclosure.activeItem}
-                  onDismiss={disclosure.dismiss}
-                />
-              )}
-            </PopoverContent>
-          </Popover>
-          <AppFooterConnection />
-        </div>
-      </div>
-    </footer>
+              <ContextMenuRadioItem value="system">System</ContextMenuRadioItem>
+              <ContextMenuRadioItem value="light">Light</ContextMenuRadioItem>
+              <ContextMenuRadioItem value="dark">Dark</ContextMenuRadioItem>
+            </ContextMenuRadioGroup>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            openSettingsDestination(settingsToggleRoutePath, navigate)
+          }
+        >
+          <Icon name="Settings" aria-hidden />
+          Open Settings
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
 function StatusBarNotificationBell() {
-  const { counts, pageOpen, openPage } = useNeedsYou();
+  const { counts, pageOpen, openPage, refresh } = useNeedsYou();
+  const navigate = useNavigate();
   const label = needsYouBellLabel(counts.total, counts.failed);
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          data-testid="status-bar-notifications"
-          {...appCommandTarget("notifications.open")}
-          aria-label={label}
-          aria-pressed={pageOpen}
-          className={cn(APP_FOOTER_ACTION_CLASS, "relative")}
-          {...getNeedsYouRouteIntent()}
-          onClick={openPage}
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                data-testid="status-bar-notifications"
+                {...appCommandTarget("notifications.open")}
+                aria-label={label}
+                aria-pressed={pageOpen}
+                className={cn(APP_FOOTER_ACTION_CLASS, "relative")}
+                {...getNeedsYouRouteIntent()}
+                onClick={openPage}
+              >
+                <Icon name="Bell" className="size-4" />
+                {counts.total > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    data-testid="status-bar-notifications-dot"
+                    data-tone={counts.failed > 0 ? "failed" : "attention"}
+                    className={cn(
+                      "pointer-events-none absolute top-0.5 right-0.5 size-[7px] rounded-full",
+                      counts.failed > 0 ? "bg-destructive" : "bg-warning",
+                    )}
+                  />
+                ) : null}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{label}</TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="default" aria-label="Notifications actions">
+        <ContextMenuItem onSelect={openPage}>
+          <Icon name="Bell" aria-hidden />
+          Open notifications
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={refresh}>
+          <Icon name="RefreshCw" aria-hidden />
+          Refresh
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            openSettingsDestination(
+              getSettingsSectionRoutePath("general"),
+              navigate,
+            )
+          }
         >
-          <Icon name="Bell" className="size-4" />
-          {counts.total > 0 ? (
-            <span
-              aria-hidden="true"
-              data-testid="status-bar-notifications-dot"
-              data-tone={counts.failed > 0 ? "failed" : "attention"}
-              className={cn(
-                "pointer-events-none absolute top-0.5 right-0.5 size-[7px] rounded-full",
-                counts.failed > 0 ? "bg-destructive" : "bg-warning",
-              )}
-            />
-          ) : null}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
+          <Icon name="Settings" aria-hidden />
+          Settings
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

@@ -379,7 +379,7 @@ inputHint? }] }`, the slash commands the provider offers in this thread right
   carry `sessionOptions`, the same option shape as `core/session-options`, with
   `value` as the provider's default. A `select` lists only the values that
   model supports; a `boolean` with `fixed: true` says the model runs only with
-  that value. Omnyo shows the union across models in the new-thread composer's
+  that value. Omnyo shows the union across models in the new chat composer's
   model picker, disables a model the current choices rule out, moves the
   selection to a model that fits when the selected one does not, and sends the
   choices as `sessionOptions` on the thread's first commands. The server

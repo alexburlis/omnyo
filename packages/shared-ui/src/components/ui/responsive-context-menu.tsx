@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type MouseEventHandler,
   type ReactNode,
 } from "react";
@@ -25,6 +26,7 @@ export interface ResponsiveContextMenuProps {
   onOpenChange?: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onContentClick?: MouseEventHandler<HTMLDivElement>;
+  shouldOpen?: (event: ReactMouseEvent) => boolean;
   renderItems: (context: {
     surface: ActionMenuSurface;
     isDrawer: boolean;
@@ -33,6 +35,10 @@ export interface ResponsiveContextMenuProps {
 
 export function ResponsiveContextMenu(props: ResponsiveContextMenuProps) {
   const isCompactViewport = useIsCompactViewport();
+
+  if (typeof document === "undefined") {
+    return props.children;
+  }
 
   return isCompactViewport ? (
     <ResponsiveLongPressContextMenu {...props} />
@@ -88,6 +94,7 @@ function ResponsiveDesktopContextMenu({
   onOpenChange,
   onCloseAutoFocus,
   onContentClick,
+  shouldOpen,
   renderItems,
 }: ResponsiveContextMenuProps) {
   const [open, setOpen] = useState(false);
@@ -118,7 +125,11 @@ function ResponsiveDesktopContextMenu({
       open={open}
       onOpenChange={handleOpenChange}
     >
-      <ContextMenuTrigger asChild disabled={disabled || dragging}>
+      <ContextMenuTrigger
+        asChild
+        disabled={disabled || dragging}
+        shouldOpen={shouldOpen}
+      >
         {children}
       </ContextMenuTrigger>
       {hasOpened || open ? (

@@ -6,7 +6,17 @@ import {
   getWrappedImageIndex,
   ImageLightbox,
 } from "@/components/ui/image-lightbox.js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import {
   toUserAttachmentImageSrc,
@@ -359,71 +369,139 @@ export function AttachmentPreview({
                 const key = promptAttachmentKey(attachment);
                 const isActive = anchors?.activeKey === key;
 
+                const imageSrc =
+                  attachmentImageItems[index]?.src ?? attachment.path;
+
                 return (
-                  <div key={`${attachment.path}-${index}`} className="relative">
-                    <button
-                      type="button"
-                      className={cn(
-                        "block cursor-zoom-in overflow-hidden rounded-md border border-border bg-surface-recessed transition-shadow",
-                        isActive && "ring-2 ring-ring",
-                      )}
-                      onClick={() => onExpandedImageIndexChange(index)}
-                      {...(attachment.alias
-                        ? {
-                            "aria-label": `${attachment.alias}, ${attachment.name}`,
-                          }
-                        : { title: attachment.name })}
-                      draggable={
-                        anchors !== null && attachment.alias !== undefined
+                  <ContextMenu key={`${attachment.path}-${index}`}>
+                    <ContextMenuTrigger
+                      asChild
+                      shouldOpen={(event) =>
+                        isContainerContextMenuTarget(
+                          event.target,
+                          "button[aria-label^='Remove']",
+                        )
                       }
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData(IMAGE_ANCHOR_DRAG_TYPE, key);
-                        event.dataTransfer.effectAllowed = "copy";
-                      }}
-                      onPointerEnter={() => anchors?.setActiveKey(key)}
-                      onPointerLeave={() => anchors?.setActiveKey(null)}
-                      onFocus={() => anchors?.setActiveKey(key)}
-                      onBlur={() => anchors?.setActiveKey(null)}
                     >
-                      <img
-                        src={
-                          attachmentImageItems[index]?.thumbnail?.src ??
-                          attachmentImageItems[index]?.src
-                        }
-                        srcSet={attachmentImageItems[index]?.thumbnail?.srcSet}
-                        alt={attachment.alias ? "" : attachment.name}
-                        className="h-16 w-24 object-cover"
-                        loading="lazy"
-                        decoding="async"
-                        draggable={false}
-                      />
-                      {attachment.alias ? (
-                        <span
-                          aria-hidden="true"
-                          className="absolute bottom-1 left-1 rounded-sm bg-background/85 px-1 text-xs font-medium leading-4 text-foreground"
+                      <div className="relative">
+                        <button
+                          type="button"
+                          className={cn(
+                            "block cursor-zoom-in overflow-hidden rounded-md border border-border bg-surface-recessed transition-shadow",
+                            isActive && "ring-2 ring-ring",
+                          )}
+                          onClick={() => onExpandedImageIndexChange(index)}
+                          {...(attachment.alias
+                            ? {
+                                "aria-label": `${attachment.alias}, ${attachment.name}`,
+                              }
+                            : { title: attachment.name })}
+                          draggable={
+                            anchors !== null && attachment.alias !== undefined
+                          }
+                          onDragStart={(event) => {
+                            event.dataTransfer.setData(
+                              IMAGE_ANCHOR_DRAG_TYPE,
+                              key,
+                            );
+                            event.dataTransfer.effectAllowed = "copy";
+                          }}
+                          onPointerEnter={() => anchors?.setActiveKey(key)}
+                          onPointerLeave={() => anchors?.setActiveKey(null)}
+                          onFocus={() => anchors?.setActiveKey(key)}
+                          onBlur={() => anchors?.setActiveKey(null)}
                         >
-                          {attachment.alias}
-                        </span>
-                      ) : null}
-                    </button>
-                    {onRemoveAttachment ? (
-                      <button
-                        type="button"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => {
-                          event.currentTarget.blur();
-                          releaseLocalAttachmentPreview(attachment.path);
-                          onRemoveAttachment(attachment);
-                        }}
-                        className="group/attachment-remove-image absolute right-1 top-1 z-10 inline-flex size-4 items-center justify-center rounded-full text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:-right-1 max-md:pointer-coarse:-top-1 max-md:pointer-coarse:size-7"
-                        aria-label={`Remove ${attachment.alias ?? attachment.name}`}
+                          <img
+                            src={
+                              attachmentImageItems[index]?.thumbnail?.src ??
+                              attachmentImageItems[index]?.src
+                            }
+                            srcSet={
+                              attachmentImageItems[index]?.thumbnail?.srcSet
+                            }
+                            alt={attachment.alias ? "" : attachment.name}
+                            className="h-16 w-24 object-cover"
+                            loading="lazy"
+                            decoding="async"
+                            draggable={false}
+                          />
+                          {attachment.alias ? (
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-1 left-1 rounded-sm bg-background/85 px-1 text-xs font-medium leading-4 text-foreground"
+                            >
+                              {attachment.alias}
+                            </span>
+                          ) : null}
+                        </button>
+                        {onRemoveAttachment ? (
+                          <button
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={(event) => {
+                              event.currentTarget.blur();
+                              releaseLocalAttachmentPreview(attachment.path);
+                              onRemoveAttachment(attachment);
+                            }}
+                            className="group/attachment-remove-image absolute right-1 top-1 z-10 inline-flex size-4 items-center justify-center rounded-full text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:-right-1 max-md:pointer-coarse:-top-1 max-md:pointer-coarse:size-7"
+                            aria-label={`Remove ${attachment.alias ?? attachment.name}`}
+                          >
+                            <span className="inline-flex size-4 items-center justify-center rounded-full bg-black/55 transition-colors group-hover/attachment-remove-image:bg-black/70">
+                              <Icon name="X" className="size-3" />
+                            </span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent
+                      size="compact"
+                      aria-label={truncateMenuLabel(`${attachment.name} options`)}
+                    >
+                      <ContextMenuItem
+                        onSelect={() => onExpandedImageIndexChange(index)}
                       >
-                        <span className="inline-flex size-4 items-center justify-center rounded-full bg-black/55 transition-colors group-hover/attachment-remove-image:bg-black/70">
-                          <Icon name="X" className="size-3" />
-                        </span>
-                      </button>
-                    ) : null}
-                  </div>
+                        <Icon name="Maximize2" aria-hidden="true" />
+                        View image
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void copyToClipboardWithToast("", {
+                            imageUrl: imageSrc,
+                            successMessage: "Copied image",
+                            errorMessage: "Failed to copy image",
+                          });
+                        }}
+                      >
+                        <Icon name="Copy" aria-hidden="true" />
+                        Copy image
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void copyToClipboardWithToast(attachment.path, {
+                            successMessage: "Copied path",
+                          });
+                        }}
+                      >
+                        <Icon name="Copy" aria-hidden="true" />
+                        Copy path
+                      </ContextMenuItem>
+                      {onRemoveAttachment ? (
+                        <>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            variant="destructive"
+                            onSelect={() => {
+                              releaseLocalAttachmentPreview(attachment.path);
+                              onRemoveAttachment(attachment);
+                            }}
+                          >
+                            <Icon name="Trash2" aria-hidden="true" />
+                            Remove
+                          </ContextMenuItem>
+                        </>
+                      ) : null}
+                    </ContextMenuContent>
+                  </ContextMenu>
                 );
               })}
               {imageUploads.map((upload) => (
@@ -441,39 +519,85 @@ export function AttachmentPreview({
           {nonImageAttachments.length > 0 || fileUploads.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {nonImageAttachments.map((attachment) => (
-                <span
-                  key={attachment.path}
-                  className={FILE_ATTACHMENT_PILL_CLASS}
-                >
-                  <FileChipIcon state="ready" />
-                  <FileChipLabel name={attachment.name}>
-                    <FileAttachmentName
-                      name={attachment.name}
-                      path={attachment.path}
-                      projectId={
-                        attachment.sourceProjectId ?? attachmentProjectId
-                      }
-                    />
-                  </FileChipLabel>
-                  {onRemoveAttachment ? (
-                    <span className="relative size-4 shrink-0">
-                      <button
-                        type="button"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => {
-                          event.currentTarget.blur();
-                          onRemoveAttachment(attachment);
-                        }}
-                        className="group/attachment-remove-file absolute left-1/2 top-1/2 inline-flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:size-7"
-                        aria-label={`Remove ${attachment.name}`}
-                      >
-                        <span className="inline-flex size-4 items-center justify-center rounded transition-colors group-hover/attachment-remove-file:bg-state-hover group-hover/attachment-remove-file:text-foreground">
-                          <Icon name="X" className="size-3" />
+                <ContextMenu key={attachment.path}>
+                  <ContextMenuTrigger
+                    asChild
+                    shouldOpen={(event) =>
+                      isContainerContextMenuTarget(
+                        event.target,
+                        "button[aria-label^='Remove']",
+                      )
+                    }
+                  >
+                    <span className={FILE_ATTACHMENT_PILL_CLASS}>
+                      <FileChipIcon state="ready" />
+                      <FileChipLabel name={attachment.name}>
+                        <FileAttachmentName
+                          name={attachment.name}
+                          path={attachment.path}
+                          projectId={
+                            attachment.sourceProjectId ?? attachmentProjectId
+                          }
+                        />
+                      </FileChipLabel>
+                      {onRemoveAttachment ? (
+                        <span className="relative size-4 shrink-0">
+                          <button
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={(event) => {
+                              event.currentTarget.blur();
+                              onRemoveAttachment(attachment);
+                            }}
+                            className="group/attachment-remove-file absolute left-1/2 top-1/2 inline-flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:size-7"
+                            aria-label={`Remove ${attachment.name}`}
+                          >
+                            <span className="inline-flex size-4 items-center justify-center rounded transition-colors group-hover/attachment-remove-file:bg-state-hover group-hover/attachment-remove-file:text-foreground">
+                              <Icon name="X" className="size-3" />
+                            </span>
+                          </button>
                         </span>
-                      </button>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent
+                    size="compact"
+                    aria-label={truncateMenuLabel(`${attachment.name} options`)}
+                  >
+                    <ContextMenuItem
+                      onSelect={() => {
+                        void copyToClipboardWithToast(attachment.name, {
+                          successMessage: "Copied filename",
+                        });
+                      }}
+                    >
+                      <Icon name="Copy" aria-hidden="true" />
+                      Copy filename
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        void copyToClipboardWithToast(attachment.path, {
+                          successMessage: "Copied path",
+                        });
+                      }}
+                    >
+                      <Icon name="Copy" aria-hidden="true" />
+                      Copy path
+                    </ContextMenuItem>
+                    {onRemoveAttachment ? (
+                      <>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          variant="destructive"
+                          onSelect={() => onRemoveAttachment(attachment)}
+                        >
+                          <Icon name="Trash2" aria-hidden="true" />
+                          Remove
+                        </ContextMenuItem>
+                      </>
+                    ) : null}
+                  </ContextMenuContent>
+                </ContextMenu>
               ))}
               {fileUploads.map((upload) => (
                 <FileUploadPreview

@@ -78,6 +78,7 @@ import {
   type ExperimentalFileLinkProps,
   type ExperimentalFileOpenOptions,
   type ExperimentalAppPanel,
+  type ExperimentalPageBreadcrumb,
   type ExperimentalActionHistory,
   type ExperimentalActionHistoryEntry,
   type ExperimentalFixedTabTargetState,
@@ -308,6 +309,7 @@ interface SlotEnv {
   projectSidebarItems: readonly import("../app-contract.js").ExperimentalProjectSidebarGroup[];
   sidebarThreads: PluginSidebarThreadsState;
   chatSelection: TestChatSelectionStore;
+  pageBreadcrumbWrites: (readonly ExperimentalPageBreadcrumb[] | null)[];
   threadGroupActionCalls: ThreadGroupActionCall[];
   sidebarActionCalls: SidebarActionCall[];
   environmentArchiveCalls: string[];
@@ -1051,7 +1053,7 @@ function TestFileLink({
 }
 
 /**
- * Stand-in for the host-owned new-thread composer: a textarea plus a submit
+ * Stand-in for the host-owned new chat composer: a textarea plus a submit
  * button that calls `onSubmit` with a fixed, obviously-synthetic request, so
  * plugin tests can drive the create path without the real compose surface.
  */
@@ -1491,6 +1493,19 @@ const testPluginSdkApp = {
   ),
   experimental_useInitialLoadPending: function useInitialLoadPending() {
     useSlotEnv("experimental_useInitialLoadPending");
+  },
+  experimental_usePageBreadcrumbs: function usePageBreadcrumbs(breadcrumbs) {
+    const writes = useSlotEnv(
+      "experimental_usePageBreadcrumbs",
+    ).pageBreadcrumbWrites;
+
+    const key = JSON.stringify(breadcrumbs);
+
+    useEffect(() => {
+      writes.push(
+        JSON.parse(key) as readonly ExperimentalPageBreadcrumb[] | null,
+      );
+    }, [key, writes]);
   },
   definePluginApp,
   useRpc<
@@ -2517,6 +2532,11 @@ export interface RenderedSlotInspectionState {
   readonly sidebarActionCalls: SidebarActionCall[];
   /** Every `experimental_setChatSelection()` write, in order. */
   readonly experimental_chatSelectionWrites: (readonly string[])[];
+  /** Every distinct `experimental_usePageBreadcrumbs()` path, in order. */
+  readonly experimental_pageBreadcrumbWrites: (
+    | readonly ExperimentalPageBreadcrumb[]
+    | null
+  )[];
   /** Every `experimental_useThreadGroupActions()` call, in order. */
   readonly experimental_threadGroupActionCalls: ThreadGroupActionCall[];
   /**
@@ -2788,6 +2808,12 @@ export function renderSlot<
   };
 
   const experimental_chatSelectionWrites: (readonly string[])[] = [];
+
+  const experimental_pageBreadcrumbWrites: (
+    | readonly ExperimentalPageBreadcrumb[]
+    | null
+  )[] = [];
+
   const threadGroupActionCalls: ThreadGroupActionCall[] = [];
 
   const chatSelection = createChatSelectionStore(
@@ -3241,6 +3267,7 @@ export function renderSlot<
     projectSidebarItems: options.projectSidebarItems ?? [],
     sidebarThreads,
     chatSelection,
+    pageBreadcrumbWrites: experimental_pageBreadcrumbWrites,
     threadGroupActionCalls,
     sidebarActionCalls,
     environmentArchiveCalls,
@@ -3379,6 +3406,7 @@ export function renderSlot<
     experimental_viewState: viewState,
     sidebarActionCalls,
     experimental_chatSelectionWrites,
+    experimental_pageBreadcrumbWrites,
     experimental_threadGroupActionCalls: threadGroupActionCalls,
     experimental_environmentArchiveCalls: environmentArchiveCalls,
     sdkCalls,

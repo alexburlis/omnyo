@@ -45,47 +45,6 @@ async function webStatus() {
   return JSON.parse(stdout);
 }
 
-async function appUpdateStatus() {
-  const { stdout } = await execFileAsync(
-    omnyo,
-    ["updates", "app", "status", "--json"],
-    { cwd: repoRoot },
-  );
-
-  return JSON.parse(stdout);
-}
-
-function appDrainingOrRestartingMessage(appStatus) {
-  const activity = appStatus?.activity;
-  const phase = activity?.phase;
-
-  if (!["idle", "preparing", "draining", "restarting"].includes(phase)) {
-    fail(
-      "cannot verify the coordinator update state. Retry after its status is available.",
-    );
-  }
-
-  const step = activity?.step;
-
-  if (phase === "restarting") {
-    return "the server is restarting into an Omnyo release";
-  }
-
-  if (
-    phase === "draining" ||
-    appStatus.newTurnsPausedForUpdate === true ||
-    step === "Draining for restart" ||
-    step === "Restarting Omnyo" ||
-    step === "Pausing chats" ||
-    step === "Stopping running chats" ||
-    step === "Restarting"
-  ) {
-    return "the server is draining for an Omnyo release";
-  }
-
-  return null;
-}
-
 async function isAncestor(ancestor, commit) {
   try {
     await execFileAsync(
@@ -120,15 +79,6 @@ if (uncommitted.length > 0)
 let status = null;
 
 if (!prepareOnly) {
-  const appDrainMessage = appDrainingOrRestartingMessage(
-    await appUpdateStatus(),
-  );
-
-  if (appDrainMessage !== null)
-    fail(
-      `${appDrainMessage}; retry after restart or verify a new approved runtime offer containing your change.`,
-    );
-
   status = await webStatus();
 
   if (!status.supported)

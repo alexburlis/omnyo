@@ -1,7 +1,14 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useInRouterContext, useNavigate } from "react-router-dom";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Collapsible, CollapsibleContent } from "@omnyo/shared-ui/collapsible";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,6 +17,7 @@ import {
 } from "@omnyo/shared-ui/dropdown-menu";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reveal";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   CONTROL_HOVER_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
@@ -21,6 +29,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { TruncateStart } from "@/components/ui/truncate-start";
+import { copyRouteLinkToClipboard, copyToClipboardWithToast } from "@/lib/clipboard";
 import { formatCompactRelativeTime } from "@/lib/relative-time";
 
 const INFO_LIST_LEADING_CLASS =
@@ -185,6 +194,7 @@ export interface InfoListRowProps {
   title?: string;
   context?: string | null;
   actions?: readonly InfoRowActionItem[];
+  contextMenuItems?: ReactNode;
   trailing?: ReactNode;
   selected?: boolean;
   depth?: number;
@@ -212,6 +222,17 @@ function InfoListIndentGuides({ depth }: { depth: number }) {
   ));
 }
 
+function InfoListRowOpenLinkItem({ to }: { to: string }) {
+  const navigate = useNavigate();
+
+  return (
+    <ContextMenuItem onSelect={() => void navigate(to)}>
+      <Icon name="ArrowUpRight" aria-hidden="true" />
+      Open
+    </ContextMenuItem>
+  );
+}
+
 export function InfoListRow({
   leading,
   leadingLabel,
@@ -220,11 +241,15 @@ export function InfoListRow({
   title,
   context,
   actions = [],
+  contextMenuItems,
   trailing,
   selected = false,
   depth = 0,
   expanded,
 }: InfoListRowProps) {
+  const inRouter = useInRouterContext();
+  const copyFallback = title ?? (typeof name === "string" ? name : null);
+
   const primary =
     target === null ? (
       <span
@@ -249,7 +274,7 @@ export function InfoListRow({
       </button>
     );
 
-  return (
+  const row = (
     <li
       className={cn(INFO_LIST_ROW_CLASS, selected && "bg-state-active")}
       style={infoListIndentStyle(depth)}
@@ -287,6 +312,68 @@ export function InfoListRow({
       />
       {trailing}
     </li>
+  );
+
+  const hasAutoItems =
+    target !== null || actions.length > 0 || copyFallback !== null;
+
+  if (!contextMenuItems && !hasAutoItems) return row;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(title ?? "Row actions")}
+      >
+        {contextMenuItems ?? (
+          <>
+            {target?.kind === "button" ? (
+              <ContextMenuItem onSelect={target.onSelect}>
+                <Icon name="ArrowUpRight" aria-hidden="true" />
+                Open
+              </ContextMenuItem>
+            ) : target?.kind === "link" && inRouter ? (
+              <InfoListRowOpenLinkItem to={target.to} />
+            ) : null}
+            {actions.map((action) => (
+              <ContextMenuItem key={action.label} onSelect={action.onSelect}>
+                <Icon name={action.icon} aria-hidden="true" />
+                {truncateMenuLabel(action.label)}
+              </ContextMenuItem>
+            ))}
+            {target?.kind === "link" ? (
+              <ContextMenuItem
+                onSelect={() => copyRouteLinkToClipboard(target.to)}
+              >
+                <Icon name="Link" aria-hidden="true" />
+                Copy link
+              </ContextMenuItem>
+            ) : null}
+            {copyFallback !== null &&
+            !actions.some((action) =>
+              action.label.toLowerCase().startsWith("copy"),
+            ) ? (
+              <>
+                {target !== null || actions.length > 0 ? (
+                  <ContextMenuSeparator />
+                ) : null}
+                <ContextMenuItem
+                  onSelect={() => {
+                    void copyToClipboardWithToast(copyFallback, {
+                      successMessage: "Copied",
+                    });
+                  }}
+                >
+                  <Icon name="Copy" aria-hidden="true" />
+                  Copy
+                </ContextMenuItem>
+              </>
+            ) : null}
+          </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

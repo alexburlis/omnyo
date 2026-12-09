@@ -693,7 +693,9 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
       runtimeManager: options.runtimeManager,
     });
 
-    return previews.ensure(command.preview, command.contributedEnv);
+    return previews.ensure(command.preview, command.contributedEnv, {
+      force: command.force === true,
+    });
   },
   "preview.http": (command, options) =>
     requirePreviewTransport(options).http(command),
@@ -895,6 +897,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.list_branch_options": mutateIsolatedHostCommand,
   "host.read_file": readIsolatedHostCommand,
   "host.read_file_chunk": readIsolatedHostCommand,
+  "host.read_image_thumbnail": readIsolatedHostCommand,
   "host.read_file_relative": readIsolatedHostCommand,
   "host.write_file": mutateIsolatedHostCommand,
   "claude-profile/manage": (command, options) =>

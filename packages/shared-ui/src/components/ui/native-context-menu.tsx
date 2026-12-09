@@ -107,12 +107,14 @@ export function NativeContextMenuTrigger({
   root,
   asChild,
   disabled,
+  shouldOpen,
   onContextMenu,
   ...props
 }: React.ComponentPropsWithRef<"span"> & {
   root: NativeRoot;
   asChild?: boolean;
   disabled?: boolean;
+  shouldOpen?: (event: React.MouseEvent) => boolean;
 }) {
   const Trigger = asChild ? Slot : "span";
 
@@ -125,6 +127,8 @@ export function NativeContextMenuTrigger({
         onContextMenu?.(event);
 
         if (event.defaultPrevented || disabled) return;
+
+        if (shouldOpen && !shouldOpen(event)) return;
         event.preventDefault();
         root.openAt({
           x: Math.max(0, Math.round(event.clientX)),

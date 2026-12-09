@@ -46,6 +46,15 @@ type HostResult = {
     recap?: string | null;
   } | null;
   tag?: string | null;
+  glance?: {
+    status: "working" | "needs-you" | "blocked" | "done";
+    phase: "investigate" | "build" | "test" | "ship" | "done";
+    goal: string | null;
+    headline: string;
+    sidebarSummary: string | null;
+    blocker: string | null;
+    next: string | null;
+  } | null;
 };
 
 const pendingPrediction = () => createDeferred<HostResult>();
@@ -117,6 +126,9 @@ async function setup(
         | Error;
     } | null,
     suggested: [] as unknown[],
+    glance: null as { enabled: boolean; applied?: boolean | Error } | null,
+    glanceApplied: [] as unknown[],
+    glanceAutoModes: [] as unknown[],
   };
 
   let publishedAssessment: ThreadWorkAssessment | null = null;
@@ -331,9 +343,35 @@ async function setup(
                   },
                 ]
               : []),
+            ...(source.glance
+              ? [
+                  {
+                    id: "glance",
+                    enabled: source.glance.enabled,
+                    status: "loaded",
+                  },
+                ]
+              : []),
           ],
         }),
         callRpc: async ({ method, input, outputSchema }) => {
+          if (method === "card.setAutoMode") {
+            source.glanceAutoModes.push(input);
+
+            return {
+              automatic: z.object({ enabled: z.boolean() }).parse(input)
+                .enabled,
+            };
+          }
+
+          if (method === "card.applyPrediction") {
+            if (source.glance?.applied instanceof Error)
+              throw source.glance.applied;
+            source.glanceApplied.push(input);
+
+            return { applied: source.glance?.applied ?? true };
+          }
+
           if (method === "tags.list") {
             expect(input).toEqual({});
 
@@ -433,6 +471,7 @@ const poolCallSchema = z.object({
       .array(z.object({ id: z.string(), description: z.string() }).strict())
       .optional(),
     force: z.boolean().optional(),
+    includeGlance: z.boolean().optional(),
   }),
   signal: z
     .custom<AbortSignal>((value) => value instanceof AbortSignal)
@@ -1707,7 +1746,7 @@ describe("prediction server public boundaries", () => {
           },
           { threadId: "thr_one" },
         ),
-      ).resolves.toBe("Recorded.");
+      ).resolves.toBe('{"ok":true}');
 
       if (changed)
         test.source.reportEvents.requests = [{ ...request, seq: 35 }];
@@ -1797,7 +1836,7 @@ describe("prediction server public boundaries", () => {
 
         if (scenario === "unaccepted")
           await expect(submitted).rejects.toThrow("No active chat turn");
-        else await expect(submitted).resolves.toBe("Recorded.");
+        else await expect(submitted).resolves.toBe('{"ok":true}');
 
         if (scenario === "changed")
           test.source.reportEvents.requests = [{ ...request, seq: 35 }];
@@ -4529,6 +4568,195 @@ describe("automatic compaction", () => {
       ] as const) {
         await expect(test.harness.callRpc(method, input)).rejects.toThrow();
       }
+    });
+  });
+
+  describe("Glance automatic mode and report_chat_outcome tool gating", () => {
+    it("exposes report_chat_outcome only in same-chat mode and reports automatic mode via RPC", async () => {
+      const test = await setup({ provider: "codex" });
+
+      const threadContext = {
+        pluginMetadata: {},
+        thread: {
+          id: "thr_top",
+          title: null,
+          parentThreadId: null,
+          sourceThreadId: null,
+          experimental_visibility: "visible" as const,
+        },
+        project: {
+          id: "proj_1",
+          kind: "standard" as const,
+          name: "Omnyo",
+          gitRemoteUrl: null,
+        },
+        environment: {
+          id: "env_1",
+          name: null,
+          path: "/work/source",
+          branchName: "main",
+          workspaceProvisionType: null,
+        },
+        host: {
+          id: "host_source",
+          name: "Local",
+        },
+        provider: {
+          id: "claude-code",
+          model: "claude-opus-5-5",
+          capabilities: { supportsNativeUserQuestion: false },
+        },
+        origin: {
+          kind: null,
+          pluginId: null,
+        },
+      };
+
+      expect(await test.harness.callRpc("mode", null)).toEqual({
+        automatic: true,
+      });
+      await expect(
+        test.harness.resolveAgentConfiguration(threadContext),
+      ).resolves.toMatchObject({ tools: [] });
+
+      await test.harness.setSettings({ provider: "same-chat" });
+      expect(await test.harness.callRpc("mode", null)).toEqual({
+        automatic: false,
+      });
+
+      const sameChatConfig =
+        await test.harness.resolveAgentConfiguration(threadContext);
+
+      expect(sameChatConfig.tools.map((t) => t.name)).toEqual([
+        "report_chat_outcome",
+      ]);
+      expect(sameChatConfig.instructions).toContain("suggestedReply");
+
+      await test.harness.setSettings({ enabled: false });
+      expect(await test.harness.callRpc("mode", null)).toEqual({
+        automatic: false,
+      });
+      await expect(
+        test.harness.resolveAgentConfiguration(threadContext),
+      ).resolves.toMatchObject({ tools: [] });
+    });
+
+    it("syncs Glance automatic mode on settings change and forwards predicted Glance cards", async () => {
+      const test = await setup({ provider: "codex" });
+      test.source.glance = { enabled: true };
+
+      await test.harness.setSettings({ provider: "same-chat" });
+      await vi.waitFor(() =>
+        expect(test.source.glanceAutoModes).toContainEqual({ enabled: false }),
+      );
+
+      await test.harness.setSettings({ provider: "codex" });
+      await vi.waitFor(() =>
+        expect(test.source.glanceAutoModes).toContainEqual({ enabled: true }),
+      );
+
+      await test.request();
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+      expect(poolCalls(test)[0]?.input.includeGlance).toBe(true);
+
+      const predictedCard = {
+        status: "done" as const,
+        phase: "done" as const,
+        goal: "Fix the recorded-only reply bug",
+        headline: "Moved card updates out of the tool loop",
+        sidebarSummary: "Out-of-band Glance cards live",
+        blocker: null,
+        next: null,
+      };
+
+      test.pending.resolve({
+        text: "Run the plugin tests.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: { ready: true, reason: "Verified in tests." },
+        glance: predictedCard,
+      });
+      await test.pending.promise;
+
+      await vi.waitFor(() =>
+        expect(test.source.glanceApplied).toEqual([
+          {
+            threadId: "thr_one",
+            sourceSeq: 41,
+            card: predictedCard,
+          },
+        ]),
+      );
+    });
+
+    it("pushes automatic mode false to Glance when disposed in automatic Codex mode", async () => {
+      const test = await setup({ provider: "codex" });
+      test.source.glance = { enabled: true };
+
+      await test.harness.setSettings({ provider: "same-chat" });
+      await vi.waitFor(() =>
+        expect(test.source.glanceAutoModes).toEqual([{ enabled: false }]),
+      );
+
+      await test.harness.setSettings({ provider: "codex" });
+      await vi.waitFor(() =>
+        expect(test.source.glanceAutoModes).toEqual([
+          { enabled: false },
+          { enabled: true },
+        ]),
+      );
+
+      await test.harness.dispose();
+
+      expect(test.source.glanceAutoModes).toEqual([
+        { enabled: false },
+        { enabled: true },
+        { enabled: false },
+      ]);
+    });
+
+    it("downgrades a done predicted Glance card when reportedBlocker vetoes archive readiness", async () => {
+      const test = await setup({ provider: "codex" });
+      test.source.glance = { enabled: true };
+      test.source.replies = [
+        reply("**TL;DR:** Not ready: Production deployment is still required."),
+      ];
+
+      await test.request();
+      await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
+
+      test.pending.resolve({
+        text: "Deploy to production.",
+        promptVersion: "desktop-v1",
+        archiveReadiness: { ready: true, reason: "Checks passed." },
+        glance: {
+          status: "done",
+          phase: "done",
+          goal: "Ship the change",
+          headline: "Everything is complete",
+          sidebarSummary: "Change shipped",
+          blocker: null,
+          next: null,
+        },
+      });
+      await test.pending.promise;
+
+      await vi.waitFor(() =>
+        expect(test.source.glanceApplied).toEqual([
+          {
+            threadId: "thr_one",
+            sourceSeq: 41,
+            card: {
+              status: "working",
+              phase: "build",
+              goal: "Ship the change",
+              headline: "Everything is complete",
+              sidebarSummary: null,
+              blocker: null,
+              next: "Not ready: Production deployment is still required.",
+            },
+          },
+        ]),
+      );
     });
   });
 });

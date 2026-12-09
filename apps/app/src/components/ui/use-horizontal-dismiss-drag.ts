@@ -5,7 +5,6 @@ import {
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { hasTextSelectionWithin } from "./gesture-dom";
 import {
   HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX,
   useHorizontalSwipeGesture,
@@ -30,12 +29,19 @@ export type DragProgress = {
 const RELEASE_MAX_IDLE_MS = 100;
 
 type Options = {
+  allowBrowserEdgeStart?: boolean;
   direction: "left" | "right";
   dismissTiming: "immediate" | "settled";
   enabled: boolean;
+  intentPx?: number;
   getWidth: () => number;
   /** Overrides the distance-scaled settle, e.g. for a fixed-length spring. */
   getSettleMs?: () => number;
+  shouldDismiss?: (
+    session: HorizontalSwipeSession,
+    velocityX: number,
+  ) => boolean;
+  onDragStart?: () => void;
   onClear: () => void;
   onDismiss: () => void;
   onProgress: (progress: DragProgress) => void;
@@ -45,6 +51,8 @@ type Options = {
 
 export function useHorizontalDismissDrag(options: Options) {
   const optionsRef = useLatestRef(options);
+  const wasEnabledRef = React.useRef(options.enabled);
+  const prevResetKeyRef = React.useRef(options.resetKey);
 
   const scheduleSettleRef = React.useRef<
     ((settleMs: number, onSettled: () => void) => void) | null
@@ -62,13 +70,15 @@ export function useHorizontalDismissDrag(options: Options) {
           MOTION_DURATION_MS.drawer,
         );
 
+      const velocityX =
+        Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
+          ? session.velocityX
+          : 0;
+
       current.onProgress({
         progress,
         fromProgress: session.progress,
-        velocityX:
-          Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
-            ? session.velocityX
-            : 0,
+        velocityX,
         settling: true,
         settleMs,
         width: session.width,
@@ -99,9 +109,14 @@ export function useHorizontalDismissDrag(options: Options) {
     startSession,
   } = useHorizontalSwipeGesture({
     direction: options.direction,
+    intentPx: options.intentPx,
     suppressClick: options.suppressClick,
     computeProgress: (deltaX, width, directionSign) =>
       Math.min(1, Math.max(0, 1 - (deltaX * directionSign) / width)),
+    onDragStart: (session) => {
+      session.width = Math.max(optionsRef.current.getWidth(), 1);
+      optionsRef.current.onDragStart?.();
+    },
     onDragMove: (session) => {
       optionsRef.current.onProgress({
         progress: session.progress,
@@ -113,11 +128,18 @@ export function useHorizontalDismissDrag(options: Options) {
       });
     },
     onDragEnd: (session) => {
-      const directionSign = optionsRef.current.direction === "left" ? -1 : 1;
+      const current = optionsRef.current;
+      const directionSign = current.direction === "left" ? -1 : 1;
 
-      const dismiss =
-        session.progress <= 0.75 ||
-        (session.progress <= 0.88 && session.velocityX * directionSign >= 450);
+      const velocityX =
+        Date.now() - session.lastTime <= RELEASE_MAX_IDLE_MS
+          ? session.velocityX
+          : 0;
+
+      const dismiss = current.shouldDismiss
+        ? current.shouldDismiss(session, velocityX)
+        : session.progress <= 0.75 ||
+          (session.progress <= 0.88 && velocityX * directionSign >= 450);
 
       settleRef.current(dismiss ? 0 : 1, session, dismiss);
     },
@@ -138,11 +160,12 @@ export function useHorizontalDismissDrag(options: Options) {
       if (
         !optionsRef.current.enabled ||
         (target instanceof Element &&
-          target.closest(IGNORED_TARGET_SELECTOR) !== null) ||
-        hasTextSelectionWithin(boundary)
+          target.closest(IGNORED_TARGET_SELECTOR) !== null)
       ) {
         return false;
       }
+
+      if (optionsRef.current.allowBrowserEdgeStart) return true;
 
       const view = boundary.ownerDocument.defaultView;
 
@@ -181,13 +204,13 @@ export function useHorizontalDismissDrag(options: Options) {
         x: event.clientX,
         y: event.clientY,
         timeStamp: Date.now(),
-        width: optionsRef.current.getWidth(),
+        width: 1,
         initialProgress: 1,
         target: event.target,
         boundary: event.currentTarget,
       });
     },
-    [canStartAt, optionsRef, sessionRef, startSession],
+    [canStartAt, sessionRef, startSession],
   );
 
   const beginTouchDrag = React.useCallback<
@@ -221,17 +244,29 @@ export function useHorizontalDismissDrag(options: Options) {
         x: touch.clientX,
         y: touch.clientY,
         timeStamp: Date.now(),
-        width: optionsRef.current.getWidth(),
+        width: 1,
         initialProgress: 1,
         target: event.target,
         boundary: event.currentTarget,
       });
     },
-    [canStartAt, clearSession, optionsRef, sessionRef, startSession],
+    [canStartAt, clearSession, sessionRef, startSession],
   );
 
   React.useLayoutEffect(() => {
-    if (options.enabled || options.dismissTiming === "settled") {
+    const wasEnabled = wasEnabledRef.current;
+    const resetChanged = prevResetKeyRef.current !== options.resetKey;
+    wasEnabledRef.current = options.enabled;
+    prevResetKeyRef.current = options.resetKey;
+
+    if (!wasEnabled && options.enabled) {
+      clearSession();
+      clearSettle();
+
+      return;
+    }
+
+    if (wasEnabled || (resetChanged && options.dismissTiming === "settled")) {
       clearSession();
       clearSettle();
       optionsRef.current.onClear();

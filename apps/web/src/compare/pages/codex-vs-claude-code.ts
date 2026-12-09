@@ -380,7 +380,7 @@ export const page: ComparisonBody = {
       {
         heading: "Hand a chat to the other agent",
         paragraphs: [
-          "Handoff to new thread is the last item in a chat's model picker, and choosing the other agent's model in an existing chat's model picker starts the same handoff. It opens a new chat draft that starts with a Continue from link to the earlier chat, and you pick any agent and model for it. The new chat continues in the same workspace, the same worktree or checkout, and the two chats link to each other. It is not a copy of the agent's session, and it is a continuation of the earlier chat, not a second run beside it.",
+          "Handoff to new chat is the last item in a chat's model picker, and choosing the other agent's model in an existing chat's model picker starts the same handoff. It opens a new chat draft that starts with a Continue from link to the earlier chat, and you pick any agent and model for it. The new chat continues in the same workspace, the same worktree or checkout, and the two chats link to each other. It is not a copy of the agent's session, and it is a continuation of the earlier chat, not a second run beside it.",
         ],
         bullets: [],
         visual: null,

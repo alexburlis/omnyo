@@ -159,7 +159,7 @@ export function AddServerScreen() {
                 ? "Saving…"
                 : "Connect"}
           </Button>
-          {submit.phase === "failed" ? (
+          {submit.phase === "failed" && !showUrlError ? (
             <Text
               variant="footnote"
               tone="destructive"

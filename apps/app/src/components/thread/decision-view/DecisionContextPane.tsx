@@ -150,7 +150,7 @@ export function DecisionContextPane({
       <section
         aria-label="What this question refers to"
         data-decision-context=""
-        className="mb-4 overflow-hidden rounded-xl border border-(--material-line) bg-surface-raised"
+        className="mb-4 overflow-hidden rounded-2xl border border-(--material-line) bg-surface-raised"
       >
         <div className="flex h-11 items-center gap-2.5 border-b border-(--material-line) pl-3.5 pr-2">
           {switcher}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
-import { useRpc } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { z } from "zod";
 import { curatedRpc, searchCurated, type CuratedEntry } from "./curated-contract";
 import type { Workspace } from "./library-contract";
@@ -420,28 +421,53 @@ export function CuratedBrowser({
           <div id={`${searchId}-results`} ref={resultList} className="sd-curated-results">
             {installedMatches.length > 0 && <h3>Installed</h3>}
             {installedMatches.map(({ source, disabledReason }, index) => (
-              <div
-                className="sd-curated-row"
+              <ResourceContextMenu
                 key={source.id}
-                data-highlighted={index === highlighted}
+                label={source.name}
+                items={[
+                  {
+                    label: "Insert in chat",
+                    icon: "MessageSquarePlus",
+                    disabled: pending || disabledReason !== null || !chooseInstalled,
+                    disabledReason: disabledReason ?? undefined,
+                    onSelect: () => chooseInstalled?.(source),
+                  },
+                  {
+                    label: "Copy name",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: source.name }),
+                  },
+                  ...(source.filePath
+                    ? [
+                        {
+                          label: "Copy path",
+                          icon: "Copy" as const,
+                          onSelect: () =>
+                            void experimental_copyToClipboard({ text: source.filePath }),
+                        },
+                      ]
+                    : []),
+                ]}
               >
-                <button
-                  type="button"
-                  data-curated-primary
-                  className="sd-curated-primary"
-                  disabled={pending || disabledReason !== null}
-                  onFocus={() => setHighlight(index)}
-                  aria-label={`Insert ${source.name}`}
-                  onClick={() => chooseInstalled?.(source)}
-                >
-                  <strong>{source.name}</strong>
-                  <span>{source.description}</span>
-                  <small>
-                    Installed · {source.provider ?? "Shared"} · {source.scope}
-                  </small>
-                  {disabledReason && <small>{disabledReason}</small>}
-                </button>
-              </div>
+                <div className="sd-curated-row" data-highlighted={index === highlighted}>
+                  <button
+                    type="button"
+                    data-curated-primary
+                    className="sd-curated-primary"
+                    disabled={pending || disabledReason !== null}
+                    onFocus={() => setHighlight(index)}
+                    aria-label={`Insert ${source.name}`}
+                    onClick={() => chooseInstalled?.(source)}
+                  >
+                    <strong>{source.name}</strong>
+                    <span>{source.description}</span>
+                    <small>
+                      Installed · {source.provider ?? "Shared"} · {source.scope}
+                    </small>
+                    {disabledReason && <small>{disabledReason}</small>}
+                  </button>
+                </div>
+              </ResourceContextMenu>
             ))}
             <h3>Curated</h3>
             {catalogState.kind === "loading" && <p role="status">Loading curated skills…</p>}
@@ -458,47 +484,76 @@ export function CuratedBrowser({
               </div>
             )}
             {matches.map((entry, index) => (
-              <div
-                className="sd-curated-row"
+              <ResourceContextMenu
                 key={entry.id}
-                data-highlighted={index + installedMatches.length === highlighted}
+                label={entry.name}
+                items={[
+                  {
+                    label:
+                      chooseCurated && entry.useOnce ? `Use ${entry.name} once` : "Review install",
+                    icon: "ArrowUpRight",
+                    disabled: pending || ((!entry.useOnce || !chooseCurated) && !workspace),
+                    onSelect: () => void activate(entry, !chooseCurated || !entry.useOnce),
+                  },
+                  ...(chooseCurated
+                    ? [
+                        {
+                          label: "Install…",
+                          icon: "Download" as const,
+                          disabled: !workspace || pending,
+                          onSelect: () => void activate(entry, true),
+                        },
+                      ]
+                    : []),
+                  { kind: "separator" },
+                  {
+                    label: "Copy name",
+                    icon: "Copy",
+                    onSelect: () => void experimental_copyToClipboard({ text: entry.name }),
+                  },
+                ]}
               >
-                <button
-                  type="button"
-                  data-curated-primary
-                  className="sd-curated-primary"
-                  disabled={pending || ((!entry.useOnce || !chooseCurated) && !workspace)}
-                  onFocus={() => setHighlight(index + installedMatches.length)}
-                  aria-label={
-                    chooseCurated && entry.useOnce
-                      ? `Use ${entry.name} once`
-                      : `Review install of ${entry.name}`
-                  }
-                  onClick={() => void activate(entry, !chooseCurated || !entry.useOnce)}
+                <div
+                  className="sd-curated-row"
+                  data-highlighted={index + installedMatches.length === highlighted}
                 >
-                  <strong>{entry.name}</strong>
-                  <span>{entry.description}</span>
-                  <small>
-                    {entry.publisher} ·{" "}
-                    {chooseCurated && entry.useOnce ? "Use once" : "Requires installation"}
-                    {pendingEntryId === entry.id ? " · Preparing…" : ""}
-                  </small>
-                </button>
-                {chooseCurated && (
                   <button
                     type="button"
-                    className="sd-button sd-curated-install"
-                    disabled={!workspace || pending}
-                    aria-label={`Install ${entry.name}`}
-                    title={
-                      workspace ? `Install ${entry.name}` : "Choose a workspace to install skills"
+                    data-curated-primary
+                    className="sd-curated-primary"
+                    disabled={pending || ((!entry.useOnce || !chooseCurated) && !workspace)}
+                    onFocus={() => setHighlight(index + installedMatches.length)}
+                    aria-label={
+                      chooseCurated && entry.useOnce
+                        ? `Use ${entry.name} once`
+                        : `Review install of ${entry.name}`
                     }
-                    onClick={() => void activate(entry, true)}
+                    onClick={() => void activate(entry, !chooseCurated || !entry.useOnce)}
                   >
-                    Install…
+                    <strong>{entry.name}</strong>
+                    <span>{entry.description}</span>
+                    <small>
+                      {entry.publisher} ·{" "}
+                      {chooseCurated && entry.useOnce ? "Use once" : "Requires installation"}
+                      {pendingEntryId === entry.id ? " · Preparing…" : ""}
+                    </small>
                   </button>
-                )}
-              </div>
+                  {chooseCurated && (
+                    <button
+                      type="button"
+                      className="sd-button sd-curated-install"
+                      disabled={!workspace || pending}
+                      aria-label={`Install ${entry.name}`}
+                      title={
+                        workspace ? `Install ${entry.name}` : "Choose a workspace to install skills"
+                      }
+                      onClick={() => void activate(entry, true)}
+                    >
+                      Install…
+                    </button>
+                  )}
+                </div>
+              </ResourceContextMenu>
             ))}
             {catalog && count === 0 && <p>No matching skills.</p>}
           </div>

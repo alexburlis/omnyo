@@ -14,6 +14,7 @@ import {
 import { isInsideNativeShell } from "@/lib/native-shell";
 import { serveBootRead } from "./boot-reads";
 import { reloadForGateReauth } from "./gate-reauth";
+import { isLoopbackHostname } from "./loopback-hostname";
 import { checkLocalAuthRequired } from "./local-auth-prompt";
 
 const APP_SURFACE_MOBILE: RequestAppSurface = "mobile";
@@ -93,10 +94,20 @@ export async function fetchWithAppSurface(
   const network = () => fetch(input, options);
   const response = await (serveBootRead(input, init, network) ?? network());
 
-  if (getAppSurface() === APP_SURFACE_WEB) {
+  const surface = getAppSurface();
+
+  if (surface === APP_SURFACE_WEB) {
     if (!reloadForGateReauth(response)) {
       void checkLocalAuthRequired(response);
     }
+  } else if (
+    surface === APP_SURFACE_DESKTOP &&
+    response.status === 401 &&
+    target !== null &&
+    target.origin === pageOrigin &&
+    isLoopbackHostname(target.hostname)
+  ) {
+    void checkLocalAuthRequired(response);
   }
 
   return response;

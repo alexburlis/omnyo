@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   definePluginApp,
   experimental_Icon as Icon,
+  experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_usePluginId,
   experimental_useThreadActions,
   experimental_useAppNavigate,
@@ -47,7 +48,7 @@ import "./app.css";
 
 const PROVIDER_KEY = "sidebar.threadListProvider";
 
-const PROJECT_PROVIDER = "thread-list/thread-list";
+const PROJECT_PROVIDER = "chat-topics/topics";
 
 const archiveResult = z.object({
   archived: z.number().int().nonnegative(),
@@ -139,7 +140,7 @@ function ViewToggle() {
     <div
       role="group"
       aria-label="Chat view"
-      className="inline-flex items-center max-w-full gap-0.5 p-0.5 border border-border rounded-[7px]"
+      className="inline-flex items-center max-w-full gap-0.5 p-0.5 border border-border rounded-lg"
     >
       <button
         type="button"
@@ -393,152 +394,170 @@ const ChatRow = memo(function ChatRow({
   };
 
   return (
-    <div
-      className="cg-row omnyo-sidebar-hover-actions-row"
-      data-active={active}
-      style={{ paddingInlineStart: (group === "working" ? 12 : 24) + depth * 16 }}
+    <ThreadActionsContextMenu
+      thread={{
+        ...thread,
+        shelvedAt: thread.experimental_shelvedAt ?? null,
+        environment: thread.environment?.id
+          ? { id: thread.environment.id, path: thread.environment.path }
+          : null,
+      }}
     >
-      {childCount > 0 ? (
-        <button
-          type="button"
-          className="cg-row-toggle"
-          aria-label={`${expanded ? "Collapse" : "Expand"} sub-chats for ${thread.displayTitle}`}
-          aria-expanded={expanded}
-          onClick={() => onToggle(thread.id)}
-        >
-          <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" aria-hidden />
-        </button>
-      ) : (
-        <span className="w-5 shrink-0" aria-hidden />
-      )}
-      <a
-        {...splitProps}
-        href={thread.href}
-        className="cg-row-link"
-        data-sidebar-thread-id={thread.id}
-        data-sidebar-thread-shortcut-target=""
-        data-chat-group={group}
-        data-chat-depth={depth}
-        data-chat-section={item.sectionId}
-        data-project-id={thread.projectId}
-        data-parent-thread-id={thread.parentThreadId ?? undefined}
-        data-unread={thread.isUnread}
-        aria-current={active ? "page" : undefined}
-        aria-label={`${thread.displayTitle}, ${projectName}`}
-        title={thread.displayTitle}
-        aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-        onClick={(event) => {
-          if (event.button !== 0 || event.altKey || event.shiftKey) return;
-          event.preventDefault();
-          navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
-          onNavigate();
-        }}
+      <div
+        className="cg-row omnyo-sidebar-hover-actions-row"
+        data-active={active}
+        style={{ paddingInlineStart: (group === "working" ? 12 : 24) + depth * 16 }}
       >
-        <span className="flex flex-col gap-0.5 flex-1 min-w-0">
-          <span className="cg-row-title">
-            <ThreadTitle threadId={thread.id} />
-          </span>
-          {childCount > 0 ? (
-            <span className="flex items-center gap-1.5 min-w-0 text-xs leading-4 text-muted-foreground cg-child-count">
-              {childCount} {childCount === 1 ? "sub-chat" : "sub-chats"}
-            </span>
-          ) : null}
-        </span>
-        {thread.isPinned ? (
-          <Icon name="Pin" className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" />
-        ) : null}
-        {shortcut !== null ? (
-          <kbd className="text-xs text-muted-foreground">{shortcut.label}</kbd>
-        ) : null}
-      </a>
-      {failed ? (
-        <span
-          role="alert"
-          className="text-destructive-text"
-          title={
-            archiveSuggested
-              ? "Could not archive this chat. Try again."
-              : "Could not update this chat. Try again."
-          }
-          aria-label={
-            archiveSuggested ? "Could not archive this chat" : "Could not update this chat"
-          }
-        >
-          <Icon name="AlertCircle" className="size-3.5" />
-        </span>
-      ) : null}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        {childCount > 0 ? (
           <button
             type="button"
-            className="cg-row-menu"
-            aria-label={`Chat actions for ${thread.displayTitle}`}
+            className="cg-row-toggle"
+            aria-label={`${expanded ? "Collapse" : "Expand"} sub-chats for ${thread.displayTitle}`}
+            aria-expanded={expanded}
+            onClick={() => onToggle(thread.id)}
           >
-            <Icon name="MoreHorizontal" aria-hidden className="size-4" />
+            <Icon
+              name={expanded ? "ChevronDown" : "ChevronRight"}
+              className="size-3.5"
+              aria-hidden
+            />
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          className="cg-menu"
-          side="right"
-          align="start"
-          sideOffset={6}
-          collisionPadding={8}
+        ) : (
+          <span className="w-5 shrink-0" aria-hidden />
+        )}
+        <a
+          {...splitProps}
+          href={thread.href}
+          className="cg-row-link"
+          data-sidebar-thread-id={thread.id}
+          data-sidebar-thread-shortcut-target=""
+          data-chat-group={group}
+          data-chat-depth={depth}
+          data-chat-section={item.sectionId}
+          data-project-id={thread.projectId}
+          data-parent-thread-id={thread.parentThreadId ?? undefined}
+          data-unread={thread.isUnread}
+          aria-current={active ? "page" : undefined}
+          aria-label={`${thread.displayTitle}, ${projectName}`}
+          title={thread.displayTitle}
+          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+          onClick={(event) => {
+            if (event.button !== 0 || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
+            onNavigate();
+          }}
         >
-          {(["read", "pin", "rename", "split", "archive", "delete"] as const).map((key) => {
-            const action = hostAction(key);
+          <span className="flex flex-col gap-0.5 flex-1 min-w-0">
+            <span className="cg-row-title">
+              <ThreadTitle threadId={thread.id} />
+            </span>
+            {childCount > 0 ? (
+              <span className="flex items-center gap-1.5 min-w-0 text-xs leading-4 text-muted-foreground cg-child-count">
+                {childCount} {childCount === 1 ? "sub-chat" : "sub-chats"}
+              </span>
+            ) : null}
+          </span>
+          {thread.isPinned ? (
+            <Icon
+              name="Pin"
+              className="size-3 shrink-0 text-muted-foreground"
+              aria-label="Pinned"
+            />
+          ) : null}
+          {shortcut !== null ? (
+            <kbd className="text-xs text-muted-foreground">{shortcut.label}</kbd>
+          ) : null}
+        </a>
+        {failed ? (
+          <span
+            role="alert"
+            className="text-destructive-text"
+            title={
+              archiveSuggested
+                ? "Could not archive this chat. Try again."
+                : "Could not update this chat. Try again."
+            }
+            aria-label={
+              archiveSuggested ? "Could not archive this chat" : "Could not update this chat"
+            }
+          >
+            <Icon name="AlertCircle" className="size-3.5" />
+          </span>
+        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="cg-row-menu"
+              aria-label={`Chat actions for ${thread.displayTitle}`}
+            >
+              <Icon name="MoreHorizontal" aria-hidden className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            size="compact"
+            side="right"
+            align="start"
+            sideOffset={6}
+            collisionPadding={8}
+          >
+            {(["read", "pin", "rename", "split", "archive", "delete"] as const).map((key) => {
+              const action = hostAction(key);
 
-            if (action === undefined) return null;
+              if (action === undefined) return null;
 
-            const label =
-              key === "read"
-                ? thread.isUnread
-                  ? "Mark as read"
-                  : "Mark as unread"
-                : key === "delete"
-                  ? "Delete…"
-                  : action.label;
+              const label =
+                key === "read"
+                  ? thread.isUnread
+                    ? "Mark as read"
+                    : "Mark as unread"
+                  : key === "delete"
+                    ? "Delete…"
+                    : action.label;
 
-            return (
-              <DropdownMenuItem
-                key={key}
-                className="cg-menu-item"
-                disabled={action.disabled}
-                onSelect={() => void action.run()}
-              >
-                {label}
-              </DropdownMenuItem>
-            );
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {archiveSuggested ? (
-        <button
-          type="button"
-          className="cg-row-status cg-archive-suggestion"
-          data-archive-suggestion={thread.id}
-          data-sidebar-thread-trailing-indicator=""
-          data-tone="success"
-          aria-label={`Archive ${thread.displayTitle} and open next chat`}
-          title="Archive and open next chat"
-          disabled={archiving}
-          onClick={() => void archive()}
-        >
-          <Icon name={archiving ? "Spinner" : "Archive"} className="size-3.5" aria-hidden />
-        </button>
-      ) : icon !== null ? (
-        <span
-          className="cg-row-status"
-          data-sidebar-thread-trailing-indicator=""
-          data-tone={rowStatus?.tone}
-          aria-label={label ?? undefined}
-          title={label ?? undefined}
-        >
-          <Icon name={icon} className="size-3.5" aria-hidden />
-        </span>
-      ) : (
-        <span className="cg-row-status" aria-hidden />
-      )}
-    </div>
+              return (
+                <DropdownMenuItem
+                  key={key}
+                  variant={key === "delete" ? "destructive" : "default"}
+                  disabled={action.disabled}
+                  onSelect={() => void action.run()}
+                >
+                  {label}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {archiveSuggested ? (
+          <button
+            type="button"
+            className="cg-row-status cg-archive-suggestion"
+            data-archive-suggestion={thread.id}
+            data-sidebar-thread-trailing-indicator=""
+            data-tone="success"
+            aria-label={`Archive ${thread.displayTitle} and open next chat`}
+            title="Archive and open next chat"
+            disabled={archiving}
+            onClick={() => void archive()}
+          >
+            <Icon name={archiving ? "Spinner" : "Archive"} className="size-3.5" aria-hidden />
+          </button>
+        ) : icon !== null ? (
+          <span
+            className="cg-row-status"
+            data-sidebar-thread-trailing-indicator=""
+            data-tone={rowStatus?.tone}
+            aria-label={label ?? undefined}
+            title={label ?? undefined}
+          >
+            <Icon name={icon} className="size-3.5" aria-hidden />
+          </span>
+        ) : (
+          <span className="cg-row-status" aria-hidden />
+        )}
+      </div>
+    </ThreadActionsContextMenu>
   );
 });
 

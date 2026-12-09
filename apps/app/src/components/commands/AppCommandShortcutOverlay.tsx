@@ -214,7 +214,7 @@ function Keycaps({
         <kbd
           key={`${key}-${index}`}
           className={cn(
-            "inline-flex items-center justify-center rounded-[5px] border border-border bg-surface-raised-solid font-sans leading-none tabular-nums text-foreground shadow-[0_1px_0_var(--border)]",
+            "inline-flex items-center justify-center rounded-sm border border-border bg-surface-raised-solid font-sans leading-none tabular-nums text-foreground shadow-[0_1px_0_var(--border)]",
             size === "sm"
               ? "h-[18px] min-w-[18px] px-1 text-[11px] font-medium"
               : "h-7 min-w-7 px-1.5 text-sm font-medium",
@@ -629,7 +629,7 @@ function ShortcutSheet({
     <div className="pointer-events-none fixed inset-0 z-90 flex items-center justify-center p-6">
       <section
         aria-label="Keyboard shortcuts"
-        className="pointer-events-auto flex max-h-[min(36rem,calc(100vh-6rem))] w-[min(52rem,100%)] flex-col overflow-hidden rounded-xl bg-popover/90 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.98] duration-(--motion-duration-base)"
+        className="pointer-events-auto flex max-h-[min(36rem,calc(100vh-6rem))] w-[min(52rem,100%)] flex-col overflow-hidden rounded-2xl bg-popover/90 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.98] duration-(--motion-duration-base)"
         data-testid="app-shortcut-sheet"
       >
         <header className="flex items-center gap-3 border-b border-border-seam px-4 py-3">
@@ -885,7 +885,7 @@ function ShortcutEditorPopover({
   return (
     <div
       aria-label={`Change the shortcut for ${label}`}
-      className="fixed z-95 rounded-xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
+      className="fixed z-95 rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
       data-testid="app-shortcut-editor"
       ref={panelRef}
       role="dialog"

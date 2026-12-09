@@ -1139,7 +1139,7 @@ function RootComposeSurface({
   const rootPanelMetadataContent = useMemo(
     () => (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1">
-        <EmptyStatePanel className="rounded-lg">
+        <EmptyStatePanel>
           No thread details available.
         </EmptyStatePanel>
       </div>

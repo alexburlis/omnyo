@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRealtime, useRpc, type PluginRpcResult } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  useRealtime,
+  useRpc,
+  type PluginRpcResult,
+} from "@omnyo/plugin-sdk/app";
 import { assertNever } from "../assert-never.js";
 import type { githubRpcContract } from "../server.js";
 import { SyncNotice } from "./sync-notice.js";
 import { Button } from "@omnyo/shared-ui/button";
 import { Input } from "@omnyo/shared-ui/input";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 
 type Catalog = PluginRpcResult<(typeof githubRpcContract)["repositorySettings"]>;
 
@@ -238,43 +244,61 @@ export function RepositorySettings() {
       ) : (
         <div className="max-h-[28rem] space-y-1 overflow-y-auto pr-1" aria-label="Repositories">
           {visible.map((repo) => (
-            <Button
+            <ResourceContextMenu
               key={repo.repo}
-              type="button"
-              variant="ghost"
-              role="switch"
-              aria-label={`Include ${repo.repo}`}
-              aria-checked={!repo.excluded}
-              disabled={pending !== null}
-              className="h-auto min-h-14 w-full justify-between gap-3 rounded-md border border-border px-3 py-2 text-left whitespace-normal"
-              onClick={() => {
-                void toggle(repo);
-              }}
+              label={repo.repo}
+              items={[
+                {
+                  label: repo.excluded ? "Include repository" : "Exclude repository",
+                  disabled: pending !== null,
+                  onSelect: () => {
+                    void toggle(repo);
+                  },
+                },
+                {
+                  label: "Copy repository name",
+                  icon: "Copy",
+                  onSelect: () => void experimental_copyToClipboard({ text: repo.repo }),
+                },
+              ]}
             >
-              <span className="min-w-0">
-                <span className="block break-all text-sm font-medium">{repo.repo}</span>
-                <span className="block text-xs font-normal text-muted-foreground">
-                  {!repo.available
-                    ? "No longer tracked"
-                    : repo.projectId === null
-                      ? "Extra repository"
-                      : projects.get(repo.projectId)}
+              <Button
+                type="button"
+                variant="ghost"
+                role="switch"
+                aria-label={`Include ${repo.repo}`}
+                aria-checked={!repo.excluded}
+                disabled={pending !== null}
+                className="h-auto min-h-14 w-full justify-between gap-3 rounded-md border border-border px-3 py-2 text-left whitespace-normal"
+                onClick={() => {
+                  void toggle(repo);
+                }}
+              >
+                <span className="min-w-0">
+                  <span className="block break-all text-sm font-medium">{repo.repo}</span>
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {!repo.available
+                      ? "No longer tracked"
+                      : repo.projectId === null
+                        ? "Extra repository"
+                        : projects.get(repo.projectId)}
+                  </span>
                 </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-2">
-                <span className="text-xs font-normal text-muted-foreground">
-                  {pending === repo.repo ? "Saving…" : repo.excluded ? "Excluded" : "Included"}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors duration-250 ${repo.excluded ? "bg-muted" : "bg-primary"}`}
-                >
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {pending === repo.repo ? "Saving…" : repo.excluded ? "Excluded" : "Included"}
+                  </span>
                   <span
-                    className={`h-4 w-4 rounded-full bg-background shadow-sm transition-transform duration-250 ease-in-out ${repo.excluded ? "translate-x-0" : "translate-x-4"}`}
-                  />
+                    aria-hidden="true"
+                    className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors duration-250 ${repo.excluded ? "bg-muted" : "bg-primary"}`}
+                  >
+                    <span
+                      className={`h-4 w-4 rounded-full bg-background shadow-sm transition-transform duration-250 ease-in-out ${repo.excluded ? "translate-x-0" : "translate-x-4"}`}
+                    />
+                  </span>
                 </span>
-              </span>
-            </Button>
+              </Button>
+            </ResourceContextMenu>
           ))}
           {visible.length === 0 && (
             <p className="py-4 text-center text-sm text-muted-foreground">

@@ -1,179 +1,25 @@
 // @vitest-environment jsdom
 
 import { useState } from "react";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Provider } from "jotai";
 import { afterEach, describe, expect, it } from "vitest";
 import { Link, MemoryRouter } from "react-router-dom";
 import {
-  resetPluginSlotStoreForTest,
-  setPluginSlotRegistrations,
-} from "@/lib/plugin-slots";
-import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
-import {
-  usePluginPageSidebar,
+  pluginPanelFocusKey,
+  usePluginPageFocus,
   usePluginPageSidebarState,
 } from "./usePluginPageSidebar";
 
 const routes = [
   "/",
-  "/plugins/sentry/inbox",
+  "/plugins/state-machines/machines/m/watcher",
+  "/plugins/state-machines/machines/m/watcher/i/run_1",
   "/plugins/tasks/board/items",
   "/settings",
-  "/plugins",
-  "/plugins/canvas/p",
-  "/plugins/canvas/p/project/h",
-  "/plugins/canvas/p/project/s/section",
-  "/plugins/team-chat/chat/c/general",
-  "/plugins/team-chat/chat/c/random",
-  "/plugins/state-machines/machines",
-  "/plugins/state-machines/machines/m/mch_1",
-  "/plugins/state-machines/machines/m/mch_1/i/ins_1",
 ];
 
-function SidebarState({ initiallyOpen }: { initiallyOpen: boolean }) {
-  const [appOpen, setAppOpen] = useState(initiallyOpen);
-  const [open, setOpen] = usePluginPageSidebar(appOpen, setAppOpen);
-
-  return (
-    <>
-      <output aria-label="Chat list">{open ? "visible" : "hidden"}</output>
-      <output aria-label="Chat preference">{String(appOpen)}</output>
-      <button onClick={() => setOpen(!open)}>Toggle sidebar</button>
-      {routes.map((route) => (
-        <Link key={route} to={route}>
-          {route}
-        </Link>
-      ))}
-    </>
-  );
-}
-
-afterEach(() => {
-  cleanup();
-  resetPluginSlotStoreForTest();
-});
-
-describe("plugin page sidebar", () => {
-  it.each([true, false])(
-    "collapses plugin pages and restores the %s chat preference",
-    (initiallyOpen) => {
-      render(
-        <MemoryRouter>
-          <SidebarState initiallyOpen={initiallyOpen} />
-        </MemoryRouter>,
-      );
-      const state = () => screen.getByLabelText("Chat list").textContent;
-
-      const visit = (route: string) =>
-        fireEvent.click(screen.getByRole("link", { name: route }));
-
-      for (const route of routes.slice(1, 3)) {
-        visit(route);
-        expect(state()).toBe("hidden");
-        fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
-        expect(state()).toBe("visible");
-        expect(screen.getByLabelText("Chat preference").textContent).toBe(
-          String(initiallyOpen),
-        );
-      }
-
-      for (const route of ["/", "/settings", "/plugins"]) {
-        visit(route);
-        expect(state()).toBe(initiallyOpen ? "visible" : "hidden");
-      }
-
-      visit(routes[1]!);
-      expect(state()).toBe("hidden");
-    },
-  );
-
-  it("collapses a plugin deep link before the first render", () => {
-    render(
-      <MemoryRouter initialEntries={[routes[2]!]}>
-        <SidebarState initiallyOpen />
-      </MemoryRouter>,
-    );
-    expect(screen.getByLabelText("Chat list").textContent).toBe("hidden");
-  });
-
-  it.each([
-    { name: "Canvas", kept: routes.slice(5, 8), initiallyOpen: true },
-    { name: "Canvas", kept: routes.slice(5, 8), initiallyOpen: false },
-    { name: "State Machines", kept: routes.slice(10, 13), initiallyOpen: true },
-    {
-      name: "State Machines",
-      kept: routes.slice(10, 13),
-      initiallyOpen: false,
-    },
-  ])(
-    "keeps the $initiallyOpen chat sidebar preference on $name routes",
-    ({ kept, initiallyOpen }) => {
-      render(
-        <MemoryRouter>
-          <SidebarState initiallyOpen={initiallyOpen} />
-        </MemoryRouter>,
-      );
-      const state = () => screen.getByLabelText("Chat list").textContent;
-
-      const visit = (route: string) =>
-        fireEvent.click(screen.getByRole("link", { name: route }));
-
-      for (const route of kept) {
-        visit(route);
-        expect(state()).toBe(initiallyOpen ? "visible" : "hidden");
-      }
-
-      fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
-      visit(kept[0]!);
-      expect(state()).toBe(initiallyOpen ? "hidden" : "visible");
-      visit("/");
-      expect(state()).toBe(initiallyOpen ? "hidden" : "visible");
-    },
-  );
-
-  it("keeps sidebar preference open across subPath transitions when panel declares experimental_sidebar", () => {
-    act(() => {
-      setPluginSlotRegistrations(
-        "team-chat",
-        makePluginRegistrationSet({
-          navPanels: [
-            {
-              id: "chat",
-              title: "Team Chat",
-              icon: "MessageSquare",
-              path: "chat",
-              component: () => null,
-              experimental_railPlacement: "primary",
-              experimental_sidebar: () => null,
-            },
-          ],
-        }),
-      );
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/plugins/team-chat/chat/c/general"]}>
-        <SidebarState initiallyOpen />
-      </MemoryRouter>,
-    );
-
-    const state = () => screen.getByLabelText("Chat list").textContent;
-    expect(state()).toBe("visible");
-
-    fireEvent.click(
-      screen.getByRole("link", { name: "/plugins/team-chat/chat/c/random" }),
-    );
-    expect(state()).toBe("visible");
-  });
-});
-
-function InstantTransitionProbe({
+function Probe({
   appOpen,
   onAppOpenChange,
 }: {
@@ -185,12 +31,18 @@ function InstantTransitionProbe({
     onAppOpenChange,
   );
 
+  const focus = usePluginPageFocus();
+
   return (
     <>
       <output aria-label="Sidebar open">{String(open)}</output>
       <output aria-label="Sidebar instant">{String(instantTransition)}</output>
-      <button onClick={() => setOpen(!open)}>Toggle user</button>
-      <button onClick={() => onAppOpenChange(!appOpen)}>Toggle external</button>
+      <output aria-label="Chat preference">{String(appOpen)}</output>
+      <output aria-label="Focus available">{String(focus.available)}</output>
+      <button onClick={() => setOpen(!open)}>Toggle sidebar</button>
+      <button onClick={() => focus.setFocused(!focus.focused)}>
+        Toggle focus
+      </button>
       {routes.map((route) => (
         <Link key={route} to={route}>
           {route}
@@ -200,49 +52,110 @@ function InstantTransitionProbe({
   );
 }
 
-describe("usePluginPageSidebarState", () => {
-  it("uses instant transitions on route changes and smooth transitions on user toggles", () => {
-    function Harness() {
-      const [appOpen, setAppOpen] = useState(true);
+function Harness({
+  initiallyOpen = true,
+  initialEntry = "/",
+}: {
+  initiallyOpen?: boolean;
+  initialEntry?: string;
+}) {
+  const [appOpen, setAppOpen] = useState(initiallyOpen);
 
-      return (
-        <MemoryRouter>
-          <InstantTransitionProbe
-            appOpen={appOpen}
-            onAppOpenChange={setAppOpen}
-          />
-        </MemoryRouter>
-      );
-    }
+  return (
+    <Provider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Probe appOpen={appOpen} onAppOpenChange={setAppOpen} />
+      </MemoryRouter>
+    </Provider>
+  );
+}
 
+const open = () => screen.getByLabelText("Sidebar open").textContent;
+
+const instant = () => screen.getByLabelText("Sidebar instant").textContent;
+
+const visit = (route: string) =>
+  fireEvent.click(screen.getByRole("link", { name: route }));
+
+afterEach(cleanup);
+
+describe("plugin page sidebar", () => {
+  it.each([true, false])(
+    "keeps the %s sidebar preference on plugin pages",
+    (initiallyOpen) => {
+      render(<Harness initiallyOpen={initiallyOpen} />);
+
+      for (const route of routes) {
+        visit(route);
+        expect(open()).toBe(String(initiallyOpen));
+      }
+    },
+  );
+
+  it("keeps the sidebar on a plugin deep link", () => {
+    render(<Harness initialEntry={routes[2]} />);
+    expect(open()).toBe("true");
+  });
+
+  it("hides the sidebar only while the panel is in Focus", () => {
+    render(<Harness />);
+    visit(routes[1]!);
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle focus" }));
+    expect(open()).toBe("false");
+    expect(instant()).toBe("false");
+    expect(screen.getByLabelText("Chat preference").textContent).toBe("true");
+
+    visit(routes[2]!);
+    expect(open()).toBe("false");
+
+    visit(routes[3]!);
+    expect(open()).toBe("true");
+    expect(instant()).toBe("true");
+  });
+
+  it("leaves Focus when the owner shows the sidebar", () => {
+    render(<Harness />);
+    visit(routes[1]!);
+    fireEvent.click(screen.getByRole("button", { name: "Toggle focus" }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    expect(open()).toBe("true");
+
+    visit(routes[2]!);
+    expect(open()).toBe("true");
+  });
+
+  it("offers Focus only on plugin pages", () => {
     render(<Harness />);
 
-    const instant = () => screen.getByLabelText("Sidebar instant").textContent;
-    const isOpen = () => screen.getByLabelText("Sidebar open").textContent;
+    const available = () =>
+      screen.getByLabelText("Focus available").textContent;
 
-    expect(isOpen()).toBe("true");
+    expect(available()).toBe("false");
+    visit(routes[3]!);
+    expect(available()).toBe("true");
+    visit("/settings");
+    expect(available()).toBe("false");
+  });
+
+  it("animates owner toggles and snaps route changes", () => {
+    render(<Harness />);
     expect(instant()).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Toggle user" }));
-    expect(isOpen()).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    expect(open()).toBe("false");
     expect(instant()).toBe("false");
 
-    fireEvent.click(screen.getByRole("button", { name: "Toggle external" }));
-    expect(isOpen()).toBe("true");
-    expect(instant()).toBe("false");
-
-    fireEvent.click(
-      screen.getByRole("link", { name: "/plugins/sentry/inbox" }),
-    );
-    expect(isOpen()).toBe("false");
+    visit(routes[1]!);
+    expect(open()).toBe("false");
     expect(instant()).toBe("true");
+  });
+});
 
-    fireEvent.click(screen.getByRole("button", { name: "Toggle user" }));
-    expect(isOpen()).toBe("true");
-    expect(instant()).toBe("false");
-
-    fireEvent.click(screen.getByRole("link", { name: "/" }));
-    expect(isOpen()).toBe("true");
-    expect(instant()).toBe("true");
+describe("pluginPanelFocusKey", () => {
+  it("keys Focus by plugin panel, not by page", () => {
+    expect(pluginPanelFocusKey(routes[1]!)).toBe("state-machines/machines");
+    expect(pluginPanelFocusKey(routes[2]!)).toBe("state-machines/machines");
+    expect(pluginPanelFocusKey("/settings")).toBeNull();
   });
 });

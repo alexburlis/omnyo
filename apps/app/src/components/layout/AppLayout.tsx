@@ -23,13 +23,14 @@ import {
   useNavigate,
 } from "react-router-dom";
 import type { ProjectResponse } from "@omnyo/server-contract";
+import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { RESOURCE_ROUTE_LABEL_EVENT } from "@omnyo/shared-ui/resource-route-label";
 import {
   SidebarProvider,
   SidebarTrigger,
+  useIsMobileSidebarOpen,
   useIsSidebarFramed,
-  useSidebar,
 } from "@/components/ui/sidebar.js";
 import {
   resolveThreadTitleDisplayText,
@@ -143,6 +144,7 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { useMobileVisualViewportHeight } from "./useMobileVisualViewportHeight";
 import { isIOSWebKit } from "@/lib/ios-webkit";
 import { wsManager } from "@/lib/ws";
+import { useRouteStateHistoryNavigation } from "@/lib/app-route-history";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
@@ -349,7 +351,11 @@ function SidebarTriggerOverlay({
   usesDesktopChrome,
 }: SidebarTriggerOverlayProps) {
   const isCompactViewport = useIsCompactViewport();
-  const { openMobile } = useSidebar();
+  const openMobile = useIsMobileSidebarOpen();
+  const { pathname } = useLocation();
+  const { canGoBack, goBack } = useRouteStateHistoryNavigation();
+  const tab = document.documentElement.dataset.nativeTabBar;
+  const tabRoot = matchPath("/native/*", pathname) !== null;
   const isFramed = useIsSidebarFramed();
   useWindowVibrancyAttribute(isFramed);
 
@@ -369,6 +375,27 @@ function SidebarTriggerOverlay({
     "aria-keyshortcuts": shortcut?.ariaKeyshortcuts,
     ...appCommandTarget("sidebar.toggle"),
   };
+
+  const showsNativeTabLeadingPair =
+    !isFramed &&
+    !usesDesktopChrome &&
+    isCompactViewport &&
+    !openMobile &&
+    !(tab !== undefined && tabRoot) &&
+    tab !== undefined &&
+    canGoBack;
+
+  useLayoutEffect(() => {
+    if (!showsNativeTabLeadingPair) {
+      return;
+    }
+
+    document.documentElement.setAttribute("data-native-tab-leading", "pair");
+
+    return () => {
+      document.documentElement.removeAttribute("data-native-tab-leading");
+    };
+  }, [showsNativeTabLeadingPair]);
 
   if (isFramed) {
     return (
@@ -466,10 +493,14 @@ function SidebarTriggerOverlay({
     );
   }
 
-  if (!isCompactViewport || openMobile) return null;
+  if (!isCompactViewport || openMobile || (tab !== undefined && tabRoot))
+    return null;
 
   return (
     <div
+      data-native-tab-leading={
+        tab !== undefined && canGoBack ? "pair" : undefined
+      }
       data-testid="app-sidebar-trigger-overlay"
       data-panel-shelf={panelShelfState}
       style={{
@@ -485,6 +516,17 @@ function SidebarTriggerOverlay({
       )}
     >
       <div className="relative inline-flex">
+        {tab !== undefined && canGoBack ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Go back"
+            onClick={goBack}
+          >
+            <Icon name="ChevronLeft" aria-hidden />
+          </Button>
+        ) : null}
         <SidebarTrigger {...triggerProps} />
         <PrimaryPluginNavUnreadDot />
       </div>
@@ -699,7 +741,11 @@ export function AppLayout({ children }: AppLayoutProps) {
   useEffect(
     () =>
       wsManager.onThreadOpen((signal) => {
-        if (signal.file !== null) return;
+        const tab = document.documentElement.dataset.nativeTabBar;
+
+        if (signal.file !== null || (tab !== undefined && tab !== "chats")) {
+          return;
+        }
 
         openThreadInLayout(
           { projectId: signal.projectId, threadId: signal.threadId },
@@ -1219,6 +1265,9 @@ export function AppLayout({ children }: AppLayoutProps) {
                     }
                     pluginSidebar={activePluginSidebar}
                     onResizeMouseDown={handleResizeMouseDown}
+                    onResetSidebarWidth={() =>
+                      store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
+                    }
                     isResizing={isSidebarResizing}
                     settingsToggleRoutePath={
                       isGlobalSettingsView ? appRoutePath : settingsRoutePath

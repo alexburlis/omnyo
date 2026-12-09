@@ -220,6 +220,20 @@ function buildRpc(
           ownerRpcContext,
         ),
       ),
+    sm_exception_dismiss: async (input) =>
+      stateMachinesRpc.sm_exception_dismiss.output.parse(
+        await handlers.sm_exception_dismiss(
+          stateMachinesRpc.sm_exception_dismiss.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
+    sm_cycle_inspect: async (input) =>
+      stateMachinesRpc.sm_cycle_inspect.output.parse(
+        await handlers.sm_cycle_inspect(
+          stateMachinesRpc.sm_cycle_inspect.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
   };
 
   return wrap === undefined ? base : wrap(base);

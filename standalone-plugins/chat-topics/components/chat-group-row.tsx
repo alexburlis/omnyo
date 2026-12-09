@@ -1,11 +1,15 @@
 import { memo, useRef, type MouseEvent } from "react";
-import * as ContextMenu from "@radix-ui/react-context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import {
   experimental_Icon as Icon,
   experimental_useThreadGroupActions,
 } from "@omnyo/plugin-sdk/app";
 import { chatCount } from "../lib/naming.ts";
-import { ignoreSecondaryRelease, PORTAL_SCOPE } from "./inbox-view-menu.tsx";
 import { StateDot, type DotKind } from "./state-dot.tsx";
 import { useInlineTextEdit } from "./title-edit.tsx";
 
@@ -67,8 +71,8 @@ export const ChatGroupRow = memo(function ChatGroupRow({
   };
 
   return (
-    <ContextMenu.Root modal={false}>
-      <ContextMenu.Trigger asChild disabled={nameEdit.isEditing}>
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild disabled={nameEdit.isEditing}>
         <div
           className="ct-group"
           data-chat-group={groupId}
@@ -98,43 +102,36 @@ export const ChatGroupRow = memo(function ChatGroupRow({
             </div>
           )}
         </div>
-      </ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content
-          {...PORTAL_SCOPE}
-          className="ct-view-menu"
-          aria-label={`${name} actions`}
-          collisionPadding={8}
-          onPointerUpCapture={ignoreSecondaryRelease}
-          onCloseAutoFocus={(event) => {
-            if (!pendingRename.current) return;
-            pendingRename.current = false;
-            event.preventDefault();
-            nameEdit.start();
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={`${name} actions`}
+        onCloseAutoFocus={(event) => {
+          if (!pendingRename.current) return;
+          pendingRename.current = false;
+          event.preventDefault();
+          nameEdit.start();
+        }}
+      >
+        <ContextMenuItem
+          data-group-action="rename"
+          onSelect={() => {
+            pendingRename.current = true;
           }}
         >
-          <ContextMenu.Item
-            className="ct-view-menu-item"
-            data-group-action="rename"
-            onSelect={() => {
-              pendingRename.current = true;
-            }}
-          >
-            <Icon name="Edit" className="size-3.5 shrink-0" aria-hidden />
-            Rename
-          </ContextMenu.Item>
-          <ContextMenu.Item
-            className="ct-view-menu-item"
-            data-group-action="ungroup"
-            onSelect={() => {
-              actions.ungroup(groupId).catch(() => undefined);
-            }}
-          >
-            <Icon name="FolderMinus" className="size-3.5 shrink-0" aria-hidden />
-            Ungroup
-          </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
+          <Icon name="Edit" aria-hidden />
+          Rename
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-group-action="ungroup"
+          onSelect={() => {
+            actions.ungroup(groupId).catch(() => undefined);
+          }}
+        >
+          <Icon name="FolderMinus" aria-hidden />
+          Ungroup
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });

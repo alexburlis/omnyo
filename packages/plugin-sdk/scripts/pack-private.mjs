@@ -69,7 +69,7 @@ const configuration = async (name) => {
       name,
       "--json",
     ],
-    { cwd: packageRoot, timeout: 5000, maxBuffer: 65536 },
+    { cwd: packageRoot, timeout: 30_000, maxBuffer: 65536 },
   );
 
   const value = result.stdout.trim();
@@ -92,7 +92,7 @@ const selectedOrder = async () => {
   const result = await execute(
     process.platform === "win32" ? "tar.exe" : "/usr/bin/tar",
     ["-xOf", selected.artifactPath, "package/package.json"],
-    { timeout: 5000, maxBuffer: 1024 * 1024 },
+    { timeout: 15_000, maxBuffer: 1024 * 1024 },
   );
 
   const previous = JSON.parse(result.stdout);
@@ -111,12 +111,11 @@ const selectedOrder = async () => {
   return Object.keys(previous.devDependencies);
 };
 
-const [configuredPnpmfiles, ignoredPnpmfiles, preferredOrder] =
-  await Promise.all([
-    configuration("pnpmfile"),
-    configuration("ignore-pnpmfile"),
-    selectedOrder(),
-  ]);
+const configuredPnpmfiles = await configuration("pnpmfile");
+
+const ignoredPnpmfiles = await configuration("ignore-pnpmfile");
+
+const preferredOrder = await selectedOrder();
 
 if (ignoredPnpmfiles === true)
   throw new Error("Private SDK beforePacking hooks must remain enabled");
@@ -181,7 +180,7 @@ try {
     ],
     {
       cwd: packageRoot,
-      timeout: 45_000,
+      timeout: 120_000,
       maxBuffer: 1024 * 1024,
     },
   );

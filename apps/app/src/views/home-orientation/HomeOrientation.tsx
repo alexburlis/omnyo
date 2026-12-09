@@ -1,14 +1,31 @@
 import { useMemo } from "react";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { SECTION_COUNT_CLASS } from "@omnyo/shared-ui/section-header";
 import { StatusDot } from "@omnyo/shared-ui/status-row";
 import { useProjectRailCatalog } from "@/components/sidebar/project-rail-catalog";
+import {
+  copyRouteLinkToClipboard,
+  copyToClipboardWithToast,
+} from "@/lib/clipboard";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { getThreadRoutePath } from "@/lib/route-paths";
+import {
+  useContinueAllThreads,
+  useContinueThread,
+} from "@/hooks/queries/thread-continuation-queries";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import {
   HOME_CARD_KIND_DESCRIPTION,
@@ -33,7 +50,7 @@ const HOME_STATUS_HEADING_ID = "home-status-heading";
 const HOME_STATUS_RESERVE_CLASS = "mt-3 min-h-22";
 
 const HOME_STATUS_PANEL_CLASS =
-  "mt-3 overflow-hidden rounded-[12px] bg-(--material-raised) shadow-(--material-shadow-raised)";
+  "mt-3 overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised)";
 
 const HOME_STATUS_HOVER_CLASS = cn(
   INSET_FOCUS_RING_CLASS,
@@ -86,7 +103,7 @@ export function HomeGreeting({ layout }: { layout: HomeGreetingLayout }) {
   }
 
   return (
-    <div data-testid="home-greeting" className="mb-3 text-center">
+    <div data-testid="home-greeting" className="mb-5 text-center">
       <h1
         className={cn(
           "text-xl font-semibold tracking-tight text-foreground",
@@ -107,6 +124,7 @@ function HomeNeedsRowButton({
   projectName,
   now,
   onOpen,
+  onOpenSplit,
   failed = false,
 }: {
   failed?: boolean;
@@ -114,41 +132,116 @@ function HomeNeedsRowButton({
   projectName: string | null;
   now: number;
   onOpen: (row: HomeNeedsRow) => void;
+  onOpenSplit?: (row: HomeNeedsRow) => void;
 }) {
   const age = formatRelativeTime({ timestamp: row.at, now });
   const kind = failed ? "failed" : row.kind;
+  const continueThread = useContinueThread();
 
   return (
-    <li>
-      <button
-        type="button"
-        aria-label={`Open ${row.title}`}
-        aria-description={
-          kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
-        }
-        onClick={() => onOpen(row)}
-        className={HOME_STATUS_ROW_CLASS}
-      >
-        {kind === null ? null : (
-          <span
-            title={HOME_CARD_KIND_DESCRIPTION[kind]}
-            className={cn(HOME_STATUS_KIND_CLASS, HOME_KIND_TONE_CLASS[kind])}
+    <li className="group/home-row relative flex items-center">
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Open ${row.title}`}
+            aria-description={
+              kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
+            }
+            onClick={() => onOpen(row)}
+            className={cn(
+              HOME_STATUS_ROW_CLASS,
+              "min-w-0 flex-1",
+              failed && "pr-11",
+            )}
           >
-            {kind === "failed" ? "Failed" : HOME_CARD_KIND_LABEL[kind]}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-          {row.title}
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {projectName === null ? age : `${projectName} · ${age}`}
-        </span>
-        <Icon
-          name="ChevronRight"
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-subtle-foreground"
-        />
-      </button>
+            {kind === null ? null : (
+              <span
+                title={HOME_CARD_KIND_DESCRIPTION[kind]}
+                className={cn(
+                  HOME_STATUS_KIND_CLASS,
+                  HOME_KIND_TONE_CLASS[kind],
+                )}
+              >
+                {kind === "failed" ? "Failed" : HOME_CARD_KIND_LABEL[kind]}
+              </span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+              {row.title}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {projectName === null ? age : `${projectName} · ${age}`}
+            </span>
+            <Icon
+              name="ChevronRight"
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-subtle-foreground"
+            />
+          </button>
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label={truncateMenuLabel(row.title)}>
+          <ContextMenuItem onSelect={() => onOpen(row)}>
+            <Icon name="ArrowUpRight" aria-hidden />
+            Open
+          </ContextMenuItem>
+          {failed ? (
+            <ContextMenuItem
+              disabled={continueThread.isPending}
+              onSelect={() =>
+                continueThread.mutate({ threadId: row.threadId, now: true })
+              }
+            >
+              <Icon name="RotateCcw" aria-hidden />
+              Continue now
+            </ContextMenuItem>
+          ) : null}
+          {onOpenSplit ? (
+            <ContextMenuItem onSelect={() => onOpenSplit(row)}>
+              <Icon name="Columns2" aria-hidden />
+              Open beside
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() =>
+              void copyToClipboardWithToast(row.title, {
+                successMessage: "Copied title",
+              })
+            }
+          >
+            <Icon name="Copy" aria-hidden />
+            Copy title
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() =>
+              copyRouteLinkToClipboard(
+                getThreadRoutePath({
+                  projectId: row.projectId,
+                  threadId: row.threadId,
+                }),
+              )
+            }
+          >
+            <Icon name="Link2" aria-hidden />
+            Copy link
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {failed ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Continue ${row.title}`}
+          disabled={continueThread.isPending}
+          onClick={() =>
+            continueThread.mutate({ threadId: row.threadId, now: true })
+          }
+          className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-focus-within/home-row:pointer-events-auto group-focus-within/home-row:opacity-100 group-hover/home-row:pointer-events-auto group-hover/home-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+        >
+          <Icon name="RotateCcw" aria-hidden className="size-3.5" />
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -221,6 +314,7 @@ export interface HomeStatusPanelProps {
   projectNames: ReadonlyMap<string, string>;
   now: number;
   onOpenRow: (row: HomeNeedsRow) => void;
+  onOpenSplitRow?: (row: HomeNeedsRow) => void;
   onOpenInbox: () => void;
 }
 
@@ -234,8 +328,10 @@ export function HomeStatusPanel({
   projectNames,
   now,
   onOpenRow,
+  onOpenSplitRow,
   onOpenInbox,
 }: HomeStatusPanelProps) {
+  const continueAll = useContinueAllThreads();
   const quietCounts = homeQuietCountsLine({ running, ready });
   const hiddenNeeds = needs - needsRows.length;
   const hiddenFailed = failed - failedRows.length;
@@ -285,6 +381,7 @@ export function HomeStatusPanel({
               projectName={projectNames.get(row.projectId) ?? null}
               now={now}
               onOpen={onOpenRow}
+              onOpenSplit={onOpenSplitRow}
             />
           ))}
         </ul>
@@ -305,7 +402,7 @@ export function HomeStatusPanel({
       ) : null}
       {failed > 0 ? (
         <>
-          <div className="flex min-h-10 items-center border-t border-border-hairline px-4">
+          <div className="flex min-h-10 items-center gap-2 border-t border-border-hairline px-4">
             <HomeStatusGroupHeading
               level={3}
               title="Failed"
@@ -316,6 +413,15 @@ export function HomeStatusPanel({
             <span className="ml-auto truncate pl-3 text-xs text-muted-foreground">
               Stopped before finishing
             </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={continueAll.isPending}
+              onClick={() => continueAll.mutate()}
+            >
+              Retry all
+            </Button>
           </div>
           <ul className="divide-y divide-border-hairline border-t border-border-hairline">
             {failedRows.map((row) => (
@@ -326,6 +432,7 @@ export function HomeStatusPanel({
                 projectName={projectNames.get(row.projectId) ?? null}
                 now={now}
                 onOpen={onOpenRow}
+                onOpenSplit={onOpenSplitRow}
               />
             ))}
           </ul>
@@ -362,6 +469,10 @@ export function HomeStatusCards() {
     openThread({ projectId, threadId }, "replace");
   };
 
+  const openSplitStatusChat = ({ projectId, threadId }: HomeNeedsRow) => {
+    openThread({ projectId, threadId }, "right");
+  };
+
   const projectNames = useMemo(
     () =>
       new Map(catalog.entries.map(({ project }) => [project.id, project.name])),
@@ -391,6 +502,7 @@ export function HomeStatusCards() {
       projectNames={projectNames}
       now={now}
       onOpenRow={openStatusChat}
+      onOpenSplitRow={openSplitStatusChat}
       onOpenInbox={openInbox}
     />
   );

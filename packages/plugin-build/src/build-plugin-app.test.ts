@@ -252,7 +252,8 @@ describe("plugin app runtime shim", () => {
           `import { Icon } from "@omnyo/shared-ui/icon";`,
           `import { useQuestionFormHost } from "@omnyo/shared-ui/question-form-host";`,
           `import { useNativePresentation } from "@omnyo/shared-ui/native-presentation-context";`,
-          `export { clsx, twMerge, cva, Icon, useQuestionFormHost, useNativePresentation };`,
+          `import { NativeMenuBridgeContext } from "@omnyo/shared-ui/native-context-menu";`,
+          `export { clsx, twMerge, cva, Icon, useQuestionFormHost, useNativePresentation, NativeMenuBridgeContext };`,
         ].join("\n"),
         loader: "js",
         resolveDir: dir,
@@ -274,6 +275,7 @@ describe("plugin app runtime shim", () => {
       "sharedUiIcon",
       "questionFormHost",
       "nativePresentation",
+      "nativeContextMenu",
     ]) {
       expect(js).toMatch(new RegExp(`runtime\\d*\\.${slot}\\b`));
     }
@@ -284,6 +286,7 @@ describe("plugin app runtime shim", () => {
     const IconComponent = () => null;
     const useQuestionFormHost = () => null;
     const useNativePresentation = () => ({ haptic() {} });
+    const NativeMenuBridgeContext = { Provider: () => null };
     (globalThis as { __omnyoPluginRuntime?: unknown }).__omnyoPluginRuntime = {
       clsx: { default: clsxFn, clsx: clsxFn },
       tailwindMerge: { twMerge: twMergeFn },
@@ -291,6 +294,7 @@ describe("plugin app runtime shim", () => {
       sharedUiIcon: { Icon: IconComponent, ICON_NAMES: [] },
       questionFormHost: { useQuestionFormHost },
       nativePresentation: { useNativePresentation },
+      nativeContextMenu: { NativeMenuBridgeContext },
     };
 
     try {
@@ -308,6 +312,7 @@ describe("plugin app runtime shim", () => {
       expect(loaded.Icon).toBe(IconComponent);
       expect(loaded.useQuestionFormHost).toBe(useQuestionFormHost);
       expect(loaded.useNativePresentation).toBe(useNativePresentation);
+      expect(loaded.NativeMenuBridgeContext).toBe(NativeMenuBridgeContext);
     } finally {
       delete (globalThis as { __omnyoPluginRuntime?: unknown })
         .__omnyoPluginRuntime;
@@ -441,6 +446,12 @@ describe("plugin app runtime shim", () => {
         sharedUiComponent,
       ),
     ).toBe("@omnyo/shared-ui/native-presentation-context");
+    expect(
+      sharedUiRuntimeModuleFor("./native-context-menu", sharedUiComponent),
+    ).toBe("@omnyo/shared-ui/native-context-menu");
+    expect(
+      sharedUiRuntimeModuleFor("./native-context-menu.js", sharedUiComponent),
+    ).toBe("@omnyo/shared-ui/native-context-menu");
     expect(sharedUiRuntimeModuleFor("./button", sharedUiComponent)).toBe(null);
     expect(
       sharedUiRuntimeModuleFor(

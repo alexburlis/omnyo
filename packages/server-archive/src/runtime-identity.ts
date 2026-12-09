@@ -103,11 +103,30 @@ export function runtimeIdentityDigest(files: RuntimeIdentity["files"]): string {
     .digest("hex");
 }
 
+const STREAM_HASH_THRESHOLD_BYTES = 8 * 1024 * 1024;
+
+const INVENTORY_HASH_CONCURRENCY = 32;
+
+async function sha256File(absolute: string, size: number): Promise<string> {
+  if (size <= STREAM_HASH_THRESHOLD_BYTES) {
+    return createHash("sha256")
+      .update(await readFile(absolute))
+      .digest("hex");
+  }
+
+  const hash = createHash("sha256");
+
+  for await (const chunk of createReadStream(absolute)) hash.update(chunk);
+
+  return hash.digest("hex");
+}
+
 async function inventory(
   root: string,
   selectedRoots: readonly string[] = roots,
 ): Promise<RuntimeIdentity["files"]> {
-  const files: RuntimeIdentity["files"] = [];
+  const discovered: Array<{ path: string; absolute: string; size: number }> =
+    [];
 
   async function visit(path: string) {
     if (path === identityPath || path.endsWith(".map")) return;
@@ -118,13 +137,10 @@ async function inventory(
       throw new Error(`Runtime inventory forbids symlink: ${path}`);
 
     if (info.isDirectory()) {
-      for (const entry of await readdir(absolute))
-        await visit(`${path}/${entry}`);
+      const entries = await readdir(absolute);
+      await Promise.all(entries.map((entry) => visit(`${path}/${entry}`)));
     } else if (info.isFile()) {
-      const hash = createHash("sha256");
-
-      for await (const chunk of createReadStream(absolute)) hash.update(chunk);
-      files.push({ path, sha256: hash.digest("hex") });
+      discovered.push({ path, absolute, size: info.size });
     } else throw new Error(`Runtime inventory forbids special file: ${path}`);
   }
 
@@ -137,8 +153,30 @@ async function inventory(
     for (let index = 1; index < parts.length; index++)
       if ((await lstat(join(root, ...parts.slice(0, index)))).isSymbolicLink())
         throw new Error("Runtime inventory forbids ancestor symlink");
+
     await visit(path);
   }
+
+  const files: RuntimeIdentity["files"] = [];
+  const workerCount = Math.min(INVENTORY_HASH_CONCURRENCY, discovered.length);
+  let nextIndex = 0;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < discovered.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const entry = discovered[index];
+
+        if (!entry) continue;
+
+        files.push({
+          path: entry.path,
+          sha256: await sha256File(entry.absolute, entry.size),
+        });
+      }
+    }),
+  );
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 

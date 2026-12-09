@@ -15,10 +15,12 @@ export function ResourceSidebar({
   workspace,
   isResizing,
   onResizeMouseDown,
+  onResetSidebarWidth,
 }: {
   workspace: ToolsSectionId;
   isResizing: boolean;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
 }) {
   const location = useLocation();
   const activePage = resolveToolsActivePage(location.pathname, location.search);
@@ -27,6 +29,7 @@ export function ResourceSidebar({
     <SectionSidebar
       isResizing={isResizing}
       onResizeMouseDown={onResizeMouseDown}
+      onResetSidebarWidth={onResetSidebarWidth}
       testIdPrefix={workspace}
     >
       <div className="mt-1 space-y-0.5">

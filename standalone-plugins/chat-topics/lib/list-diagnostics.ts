@@ -11,6 +11,37 @@ const SEND_INTERVAL = 5000;
 
 const ROW_SELECTOR = "[data-chat-motion-key]";
 
+function createRandomUuid(): string {
+  const cryptoApi = globalThis.crypto;
+
+  if (cryptoApi?.randomUUID) {
+    return cryptoApi.randomUUID();
+  }
+
+  const bytes = new Uint8Array(16);
+
+  if (cryptoApi?.getRandomValues) {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+
+  return [
+    hex.slice(0, 4).join(""),
+    hex.slice(4, 6).join(""),
+    hex.slice(6, 8).join(""),
+    hex.slice(8, 10).join(""),
+    hex.slice(10, 16).join(""),
+  ].join("-");
+}
+
 export type SampleReason = LayoutTrace["samples"][number]["reason"];
 
 export interface PendingSample<Target> {
@@ -226,7 +257,7 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
     const trace: LayoutTrace = {
       v: 1,
-      session: crypto.randomUUID(),
+      session: createRandomUuid(),
       asset: import.meta.url.match(/plugin-app-assets\/([a-f0-9]+)\//u)?.[1] ?? null,
       platform: /Electron\//u.test(userAgent) ? "electron" : "browser",
       chromeVersion: userAgent.match(/Chrome\/([\d.]+)/u)?.[1] ?? null,
@@ -271,8 +302,23 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
     };
 
     const captureSample = (reason: SampleReason, targetElement: Element | null): boolean => {
+      if (
+        document.visibilityState === "hidden" ||
+        document.body.dataset.sidebarDragging === "true" ||
+        element.closest(
+          '[inert], [data-sidebar-mobile-closing="true"], [data-sidebar-state="collapsed"]',
+        ) !== null
+      ) {
+        return false;
+      }
+
       const target = id(targetElement);
       const viewport = element.getBoundingClientRect();
+
+      if (viewport.width === 0 && viewport.height === 0) {
+        return false;
+      }
+
       const root = element.querySelector(".ctf, .ct-space");
       const rootRect = root?.getBoundingClientRect();
       const toolbarRect = element.querySelector(".ct-toolbar")?.getBoundingClientRect();
@@ -305,7 +351,7 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
       trace.samples.push({
         at: rounded(performance.now()),
         reason,
-        visibility: document.visibilityState === "hidden" ? "hidden" : "visible",
+        visibility: "visible",
         target,
         hit: id(hit),
         scrollTop: rounded(element.scrollTop),
@@ -375,24 +421,62 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
       controller.queue("hover", next);
     };
 
+    let idleSampleKind: "idle" | "timeout" | null = null;
+    let idleSampleId = 0;
+
+    const cancelIdleSample = () => {
+      if (idleSampleKind === "idle") {
+        window.cancelIdleCallback(idleSampleId);
+      } else if (idleSampleKind === "timeout") {
+        window.clearTimeout(idleSampleId);
+      }
+
+      idleSampleKind = null;
+    };
+
+    const queueIdle = (reason: SampleReason, target: Element | null) => {
+      cancelIdleSample();
+      const scheduleIdle = window.requestIdleCallback;
+
+      if (scheduleIdle !== undefined) {
+        idleSampleKind = "idle";
+        idleSampleId = scheduleIdle(
+          () => {
+            idleSampleKind = null;
+            controller.queue(reason, target);
+          },
+          { timeout: 1500 },
+        );
+
+        return;
+      }
+
+      idleSampleKind = "timeout";
+      idleSampleId = window.setTimeout(() => {
+        idleSampleKind = null;
+        controller.queue(reason, target);
+      }, 400);
+    };
+
     const leave = () => {
-      controller.queue("leave", hovered);
+      queueIdle("leave", hovered);
       hovered = null;
     };
 
-    const scroll = () => controller.queue("scroll", hovered);
-    const observer = new MutationObserver(() => controller.queue("mutation", hovered));
+    const scroll = () => queueIdle("scroll", hovered);
+    const observer = new MutationObserver(() => queueIdle("mutation", hovered));
     observer.observe(element, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["style", "class", "data-state"],
+      attributeFilter: ["style", "data-state"],
     });
     element.addEventListener("pointerover", over, { passive: true });
     element.addEventListener("pointerleave", leave, { passive: true });
     element.addEventListener("scroll", scroll, { passive: true });
 
     return () => {
+      cancelIdleSample();
       observer.disconnect();
       element.removeEventListener("pointerover", over);
       element.removeEventListener("pointerleave", leave);

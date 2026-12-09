@@ -10,11 +10,17 @@ import {
   claimQueuedThreadMessageGroup,
   environments,
   getLatestThreadSequence,
+  getQueuedThreadContinuation,
   getThread,
   listEvents,
+  listQueuedThreadMessageCountsByThreadIds,
   listQueuedThreadMessages,
+  listThreadsWithPendingInteractionState,
+  queuedThreadMessages,
   setThreadExecutionOverride,
   setQueuedThreadMessageFailureReason,
+  threadFailures,
+  threads,
 } from "@omnyo/db";
 import { turnScope } from "@omnyo/domain";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
@@ -26,12 +32,16 @@ import {
   type PluginHookRegistration,
 } from "../../src/services/plugins/plugin-hook-registry.js";
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
+import { toThreadListEntryResponses } from "../../src/services/threads/thread-runtime-display.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { clearQueuedMessageWait } from "../../src/services/threads/queue-waits.js";
 import { setServerUpdateDraining } from "../../src/services/system/server-update-drain.js";
 import { toThreadQueuedMessage } from "../../src/services/threads/thread-queued-messages.js";
-import { interruptActiveThreadsForHost } from "../../src/services/threads/thread-lifecycle.js";
+import {
+  interruptActiveThreadsForHost,
+  reconcileDaemonReportedThreads,
+} from "../../src/services/threads/thread-lifecycle.js";
 import { readThreadProvisionContext } from "../../src/services/threads/thread-startup-store.js";
 import { buildTurnFailedEvent } from "../../src/services/threads/turn-failed.js";
 import { retryFailedTurn } from "../../src/services/threads/turn-retry.js";
@@ -84,6 +94,7 @@ function recordFailureAnnouncements(): FailureAnnouncement[] {
     emitThreadEvents: () => {},
     emitTerminalInput: () => {},
     emitHostDeleted: () => {},
+    emitPreviewChanged: () => {},
     emitEnvironmentRemoved: () => {},
     emitThreadCreated: () => {},
     emitThreadActive: () => {},
@@ -1479,6 +1490,144 @@ describe("pooled provider retry integration", () => {
         await retry.harness.dispose();
         await pool.harness.dispose();
         await rm(dataDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("never surfaces scheduled retry rows as user scheduled sends or queued counts", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, requestId } = seedFailableThread(
+        harness,
+        "host-no-scheduled-leak",
+      );
+
+      failThread(harness, thread.id);
+
+      await retryFailedTurn(harness.deps, {
+        actor: OWNER_ACTOR,
+        thread: requireThread(harness, thread.id),
+        request: {
+          turnRequestId: requestId,
+          sendAt: Date.now() + 60_000,
+          reason: "Rate limited",
+        },
+      });
+
+      const [counts] = listQueuedThreadMessageCountsByThreadIds(harness.db, {
+        threadIds: [thread.id],
+      });
+
+      expect(counts?.queuedMessageCount ?? 0).toBe(0);
+
+      const [entry] = toThreadListEntryResponses(harness.deps, {
+        threads: listThreadsWithPendingInteractionState(harness.db, {
+          threadIds: [thread.id],
+          includeHidden: true,
+        }),
+      });
+
+      expect(
+        entry?.work?.waits.some((wait) =>
+          wait.reason.includes("scheduled message time"),
+        ),
+      ).toBe(false);
+    });
+  });
+
+  it("maps transient daemon and transport system errors while leaving provider-turn-idle unclassified", async () => {
+    await withTestHarness(async (harness) => {
+      for (const code of [
+        "host_unavailable",
+        "command_timeout",
+        "daemon_disconnected",
+        "server_restarted",
+      ]) {
+        const { environment, requestId, thread } = seedFailableThread(
+          harness,
+          `host-transient-${code}`,
+        );
+
+        seedEvent(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          sequence:
+            getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+          type: "system/error",
+          scope: { kind: "thread" },
+          data: {
+            message: `Error: ${code}`,
+            code: "thread_command_failed",
+            commandErrorCode: code,
+            requestId,
+          },
+        });
+        failThread(harness, thread.id);
+
+        expect(buildTurnFailedEvent(harness.db, thread.id)?.errorInfo).toEqual({
+          category: "connection-failed",
+          providerCode: code,
+          httpStatusCode: null,
+        });
+      }
+    });
+  });
+
+  it("queues first-position retry after host restart without deadlock up to 3 attempts in 10 minutes", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, host, thread } = seedFailableThread(
+        harness,
+        "host-restart-autocontinue",
+      );
+
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        if (attempt > 1) {
+          harness.db
+            .update(threadFailures)
+            .set({
+              state: "resolved",
+              resolvedAt: Date.now(),
+              resolvedBy: "owner",
+            })
+            .where(eq(threadFailures.threadId, thread.id))
+            .run();
+          harness.db
+            .update(threads)
+            .set({ status: "active" })
+            .where(eq(threads.id, thread.id))
+            .run();
+          seedThreadRuntimeState(harness.deps, {
+            environmentId: environment.id,
+            inputText: `Continue attempt ${attempt}`,
+            providerThreadId: `provider-restart-${attempt}`,
+            threadId: thread.id,
+            sequenceStart:
+              getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+          });
+        }
+
+        await reconcileDaemonReportedThreads(harness.deps, {
+          activeThreadIds: [],
+          hostId: host.id,
+          sameDaemonInstance: false,
+          undeliveredEventThreadIds: [],
+        });
+
+        if (attempt <= 3) {
+          const continuation = getQueuedThreadContinuation(
+            harness.db,
+            thread.id,
+          );
+
+          expect(continuation?.payloadKind).toBe("retry");
+        } else {
+          expect(getQueuedThreadContinuation(harness.db, thread.id)).toBeNull();
+          expect(getThread(harness.db, thread.id)?.status).toBe("error");
+        }
+
+        harness.db
+          .delete(queuedThreadMessages)
+          .where(eq(queuedThreadMessages.threadId, thread.id))
+          .run();
       }
     });
   });

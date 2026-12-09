@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { StrictMode } from "react";
 import { appToast } from "@/components/ui/app-toast";
@@ -127,14 +128,16 @@ function renderBrowse(
   stubCatalog(data);
   const { wrapper } = createQueryClientTestHarness();
   render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <BrowsePluginsTab
-        onInstall={onInstall}
-        onOpenPlugin={onOpenPlugin}
-        onInstallFromSource={() => undefined}
-      />
-      <LocationProbe />
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <BrowsePluginsTab
+          onInstall={onInstall}
+          onOpenPlugin={onOpenPlugin}
+          onInstallFromSource={() => undefined}
+        />
+        <LocationProbe />
+      </MemoryRouter>
+    </TooltipProvider>,
     { wrapper },
   );
 
@@ -168,16 +171,18 @@ describe("BrowsePluginsTab", () => {
     stubCatalog({ entries: [MEMORY_ENTRY], collections: [] });
     const { wrapper } = createQueryClientTestHarness();
     render(
-      <CompactViewportOverrideProvider isCompactViewport>
-        <MemoryRouter initialEntries={["/plugins?query=Memory"]}>
-          <BrowsePluginsTab
-            onInstall={() => undefined}
-            onOpenPlugin={() => undefined}
-            onInstallFromSource={() => undefined}
-          />
-          <LocationProbe />
-        </MemoryRouter>
-      </CompactViewportOverrideProvider>,
+      <TooltipProvider>
+        <CompactViewportOverrideProvider isCompactViewport>
+          <MemoryRouter initialEntries={["/plugins?query=Memory"]}>
+            <BrowsePluginsTab
+              onInstall={() => undefined}
+              onOpenPlugin={() => undefined}
+              onInstallFromSource={() => undefined}
+            />
+            <LocationProbe />
+          </MemoryRouter>
+        </CompactViewportOverrideProvider>
+      </TooltipProvider>,
       { wrapper },
     );
     const create = await screen.findByRole("button", { name: "New plugin" });
@@ -607,13 +612,15 @@ describe("BrowsePluginsTab", () => {
     );
     const { wrapper } = createQueryClientTestHarness();
     render(
-      <MemoryRouter>
-        <BrowsePluginsTab
-          onInstall={() => undefined}
-          onOpenPlugin={() => undefined}
-          onInstallFromSource={() => undefined}
-        />
-      </MemoryRouter>,
+      <TooltipProvider>
+        <MemoryRouter>
+          <BrowsePluginsTab
+            onInstall={() => undefined}
+            onOpenPlugin={() => undefined}
+            onInstallFromSource={() => undefined}
+          />
+        </MemoryRouter>
+      </TooltipProvider>,
       { wrapper },
     );
 
@@ -650,15 +657,17 @@ describe("BrowsePluginsTab", () => {
     );
     const { wrapper, queryClient } = createQueryClientTestHarness();
     render(
-      <StrictMode>
-        <MemoryRouter initialEntries={["/plugins?category=memory-and-context"]}>
-          <BrowsePluginsTab
-            onInstall={() => undefined}
-            onOpenPlugin={() => undefined}
-            onInstallFromSource={() => undefined}
-          />
-        </MemoryRouter>
-      </StrictMode>,
+      <TooltipProvider>
+        <StrictMode>
+          <MemoryRouter initialEntries={["/plugins?category=memory-and-context"]}>
+            <BrowsePluginsTab
+              onInstall={() => undefined}
+              onOpenPlugin={() => undefined}
+              onInstallFromSource={() => undefined}
+            />
+          </MemoryRouter>
+        </StrictMode>
+      </TooltipProvider>,
       { wrapper },
     );
     await screen.findByRole("button", { name: "Open Memory details" });
@@ -872,13 +881,15 @@ describe("BrowsePluginsTab installed plugin switch", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { wrapper } = createQueryClientTestHarness();
     render(
-      <MemoryRouter initialEntries={["/plugins?sort=name"]}>
-        <BrowsePluginsTab
-          onInstall={vi.fn()}
-          onOpenPlugin={vi.fn()}
-          onInstallFromSource={() => undefined}
-        />
-      </MemoryRouter>,
+      <TooltipProvider>
+        <MemoryRouter initialEntries={["/plugins?sort=name"]}>
+          <BrowsePluginsTab
+            onInstall={vi.fn()}
+            onOpenPlugin={vi.fn()}
+            onInstallFromSource={() => undefined}
+          />
+        </MemoryRouter>
+      </TooltipProvider>,
       { wrapper },
     );
 

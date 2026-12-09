@@ -1,5 +1,5 @@
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
-import { GitChangesChip, GitChangesTray } from "./GitChangesTray";
+import { GitChangesChip } from "./GitChangesTray";
 
 export default definePluginApp((app) => {
   app.composer.customize({
@@ -10,14 +10,6 @@ export default definePluginApp((app) => {
         id: "changes",
         experimental_placement: "status",
         component: GitChangesChip,
-      },
-    ],
-    banners: [
-      {
-        id: "changes",
-        chrome: "bare",
-        experimental_placement: "adjacent-to-composer",
-        component: GitChangesTray,
       },
     ],
   });

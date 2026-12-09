@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ThreadTimelineModelFallback } from "@omnyo/domain";
+import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { rawStringLocalStorage } from "@/lib/browser-storage";
@@ -56,7 +57,7 @@ export function ThreadModelFallbackCard({
       <div
         role="status"
         aria-live="polite"
-        className="flex min-h-8 items-center gap-1.5 px-3 py-1.5 text-xs"
+        className="flex min-h-8 items-center gap-1.5 py-1.5 pl-3.5 pr-1.5 text-xs"
       >
         <Icon
           name="AlertTriangle"
@@ -73,17 +74,19 @@ export function ThreadModelFallbackCard({
           Switched from {modelLabel(fallback.originalModel)} to{" "}
           {modelLabel(fallback.fallbackModel)}
         </span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           aria-label="Dismiss model fallback"
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+          className="shrink-0 text-muted-foreground"
           onClick={() => {
             rawStringLocalStorage.setItem(storageKey, occurrence);
             setDismissedOccurrence(occurrence);
           }}
         >
-          <Icon name="X" className="size-3.5" aria-hidden="true" />
-        </button>
+          <Icon name="X" aria-hidden="true" />
+        </Button>
       </div>
     </PromptStackCard>
   );

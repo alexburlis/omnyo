@@ -31,16 +31,17 @@ import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
-import { copyFilePathToClipboard } from "@/lib/file-link-clipboard";
 import { isHttpOrHttpsUrl } from "@/lib/in-app-browser-link-preference";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { FileContextMenuItems } from "@/components/ui/file-context-menu-items";
+import { TabCloseMenuItems } from "@/components/ui/tab-context-menu-items";
+import { WebLinkContextMenuItems } from "@/components/ui/web-link-context-menu-items";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   OverflowFade,
@@ -652,63 +653,57 @@ function SortablePanelTab({
           <PanelTab tab={tab} isActive={isActive} />
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label={`${tab.label} tab actions`}>
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${tab.label} tab actions`)}
+      >
         {browserUrl.length > 0 ? (
-          <>
-            {isHttpOrHttpsUrl(browserUrl) ? (
-              <ContextMenuItem
-                onSelect={() => openUrlInExternalBrowser(browserUrl)}
-              >
-                <Icon name="ExternalLink" className="size-4" />
-                Open in external browser
-              </ContextMenuItem>
-            ) : null}
-            <ContextMenuItem
-              onSelect={() => {
-                void copyToClipboardWithToast(browserUrl, {
-                  successMessage: "URL copied",
-                  errorMessage: "Failed to copy URL",
-                });
-              }}
-            >
-              <Icon name="Copy" className="size-4" />
-              Copy URL
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-          </>
+          <WebLinkContextMenuItems
+            url={browserUrl}
+            onOpenExternal={
+              isHttpOrHttpsUrl(browserUrl)
+                ? () => openUrlInExternalBrowser(browserUrl)
+                : () => {}
+            }
+            copyLabel="Copy URL"
+            onCopyUrl={() => {
+              void copyToClipboardWithToast(browserUrl, {
+                successMessage: "URL copied",
+                errorMessage: "Failed to copy URL",
+              });
+            }}
+            showOpenInAppBrowser={false}
+            showPreferenceSubmenu={false}
+          />
         ) : filePath !== null ? (
-          <>
-            <ContextMenuItem
-              onSelect={() => void copyFilePathToClipboard(filePath)}
-            >
-              <Icon name="Copy" className="size-4" />
-              Copy file path
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-          </>
+          <FileContextMenuItems
+            path={filePath}
+            showCopyFileName={false}
+            separatorAfter
+          />
         ) : null}
-        <ContextMenuItem
-          disabled={!canCloseSelf}
-          onSelect={() => onCloseTabs(tabId, "self")}
-        >
-          <Icon name="X" className="size-4" />
-          Close tab
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          inset
-          disabled={!canCloseOthers}
-          onSelect={() => onCloseTabs(tabId, "others")}
-        >
-          Close other tabs
-        </ContextMenuItem>
-        <ContextMenuItem
-          inset
-          disabled={!canCloseRight}
-          onSelect={() => onCloseTabs(tabId, "right")}
-        >
-          Close tabs to the right
-        </ContextMenuItem>
+        {browserUrl.length > 0 ? (
+          <TabCloseMenuItems
+            separatorBefore
+            insetOthersAndRight
+            canCloseSelf={canCloseSelf}
+            canCloseOthers={canCloseOthers}
+            canCloseRight={canCloseRight}
+            onCloseSelf={() => onCloseTabs(tabId, "self")}
+            onCloseOthers={() => onCloseTabs(tabId, "others")}
+            onCloseRight={() => onCloseTabs(tabId, "right")}
+          />
+        ) : (
+          <TabCloseMenuItems
+            insetOthersAndRight
+            canCloseSelf={canCloseSelf}
+            canCloseOthers={canCloseOthers}
+            canCloseRight={canCloseRight}
+            onCloseSelf={() => onCloseTabs(tabId, "self")}
+            onCloseOthers={() => onCloseTabs(tabId, "others")}
+            onCloseRight={() => onCloseTabs(tabId, "right")}
+          />
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

@@ -10,9 +10,12 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
+  ResourceContextMenu,
   ResourceOverflowMenu,
   ResourceRowDetailChevron,
+  type ResourceOverflowMenuItem,
 } from "@omnyo/shared-ui/resource-list";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
 import {
   ProjectDeleteDialog,
@@ -160,6 +163,41 @@ function SortableProjectRow({
   const allOffline =
     summary.configuredMachineCount > 0 && summary.onlineMachineCount === 0;
 
+  const overflowItems: ResourceOverflowMenuItem[] = [
+    { label: "Rename", icon: "Edit", onSelect: onRename },
+    {
+      label: "Delete project",
+      icon: "Trash2",
+      tone: "destructive",
+      onSelect: onDelete,
+    },
+  ];
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Copy project name",
+      icon: "Copy",
+      onSelect: () =>
+        void copyToClipboardWithToast(project.name, {
+          successMessage: "Copied project name",
+        }),
+    },
+    ...(remoteLabel !== null
+      ? [
+          {
+            label: "Copy git remote",
+            icon: "Link2" as const,
+            onSelect: () =>
+              void copyToClipboardWithToast(remoteLabel, {
+                successMessage: "Copied git remote",
+              }),
+          },
+        ]
+      : []),
+    { kind: "separator" },
+    ...overflowItems,
+  ];
+
   return (
     <SettingsRow
       ref={setNodeRef}
@@ -167,13 +205,14 @@ function SortableProjectRow({
       className={cn("items-start", liftClassName)}
     >
       {handle}
-      <div
-        data-project-row
-        className={cn(
-          "group -mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 hover:bg-state-hover focus-within:bg-state-hover",
-          LIST_HOVER_TRANSITION,
-        )}
-      >
+      <ResourceContextMenu label={project.name} items={contextMenuItems}>
+        <div
+          data-project-row
+          className={cn(
+            "group -mx-2 flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 hover:bg-state-hover focus-within:bg-state-hover",
+            LIST_HOVER_TRANSITION,
+          )}
+        >
         <Link
           to={detailPath}
           {...getSettingsRouteIntent(detailPath)}
@@ -214,19 +253,12 @@ function SortableProjectRow({
         <div className="flex shrink-0 items-center gap-1">
           <ResourceOverflowMenu
             label={`${project.name} actions`}
-            items={[
-              { label: "Rename", icon: "Edit", onSelect: onRename },
-              {
-                label: "Delete project",
-                icon: "Trash2",
-                tone: "destructive",
-                onSelect: onDelete,
-              },
-            ]}
+            items={overflowItems}
           />
           <ResourceRowDetailChevron />
         </div>
-      </div>
+        </div>
+      </ResourceContextMenu>
     </SettingsRow>
   );
 }

@@ -456,6 +456,7 @@ export function registerThreadBaseRoutes(
           : parseThreadListThreadIds(query.threadIds),
       includeHidden: query.includeHidden === "true",
       includePluginHome: query.includePluginHome === "true",
+      workspaceLeaseOnly: query.workspaceLeaseOnly === "true",
       archived:
         query.archived === undefined ? undefined : query.archived === "true",
       shelved:

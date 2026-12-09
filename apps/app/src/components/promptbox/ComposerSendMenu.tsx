@@ -1,9 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
+import {
+  ActionMenuItem,
+  type ActionMenuSurface,
+} from "@omnyo/shared-ui/action-menu-items";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -63,37 +71,44 @@ export function ComposerSendMenu({
   if (!onSubmit && actions.length === 0 && contributions.length === 0)
     return children;
 
-  const items = canSubmit ? (
-    <>
-      {onSubmit ? (
-        <DropdownMenuItem disabled={!canSubmit} onSelect={onSubmit}>
-          <Icon
-            name={queue ? "ListEnd" : "CornerDownRight"}
-            className={cn("size-4", queue && "-scale-x-100")}
+  const renderItems = (surface: ActionMenuSurface) =>
+    canSubmit ? (
+      <>
+        {onSubmit ? (
+          <ActionMenuItem
+            surface={surface}
+            disabled={!canSubmit}
+            onSelect={onSubmit}
+            shortcut={undefined}
+          >
+            <Icon
+              name={queue ? "ListEnd" : "CornerDownRight"}
+              className={cn("size-4", queue && "-scale-x-100")}
+            />
+            {queue ? "Queue" : "Steer"}
+          </ActionMenuItem>
+        ) : null}
+        {actions.map((action) => (
+          <ActionMenuItem
+            key={action.key}
+            surface={surface}
+            icon={action.icon}
+            shortcut={action.shortcutLabel}
+            onSelect={action.onSelect}
+          >
+            {action.label}
+          </ActionMenuItem>
+        ))}
+        {contributions.map((contribution) => (
+          <PluginComposerPlusMenuEntry
+            key={contribution.key}
+            contribution={contribution}
+            slotKind="composerSendMenuItem"
+            surface={surface}
           />
-          {queue ? "Queue" : "Steer"}
-        </DropdownMenuItem>
-      ) : null}
-      {actions.map((action) => (
-        <DropdownMenuItem key={action.key} onSelect={action.onSelect}>
-          <Icon name={action.icon} className="size-4" />
-          {action.label}
-          {action.shortcutLabel ? (
-            <span className="ml-auto pl-4 text-xs text-muted-foreground">
-              {action.shortcutLabel}
-            </span>
-          ) : null}
-        </DropdownMenuItem>
-      ))}
-      {contributions.map((contribution) => (
-        <PluginComposerPlusMenuEntry
-          key={contribution.key}
-          contribution={contribution}
-          slotKind="composerSendMenuItem"
-        />
-      ))}
-    </>
-  ) : null;
+        ))}
+      </>
+    ) : null;
 
   if (isPointerCoarse && isCompactViewport) {
     if (!canSubmit) return children;
@@ -102,7 +117,7 @@ export function ComposerSendMenu({
       <CompactLongPressMenu
         label="Send options"
         onOpenChange={handleOpenChange}
-        items={items}
+        items={renderItems("dropdown")}
       >
         <span
           className="inline-flex"
@@ -118,7 +133,7 @@ export function ComposerSendMenu({
     );
   }
 
-  return (
+  const desktopSendBar = (
     <div
       data-promptbox-send-menu=""
       className={cn(
@@ -155,9 +170,22 @@ export function ComposerSendMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top" mobileTitle="Send options">
-          {items}
+          {renderItems("dropdown")}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+
+  if (!canSubmit) {
+    return desktopSendBar;
+  }
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{desktopSendBar}</ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Send options">
+        {renderItems("context")}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

@@ -135,7 +135,9 @@ export function buildFollowUpSubmitMode({
   }
 
   if (hasPendingInteraction) {
-    return { kind: "blocked", reason: "pending-interaction" };
+    return shouldQueueFollowUpMessage(runtimeDisplayStatus)
+      ? { kind: "blocked", reason: "pending-interaction", onStop }
+      : { kind: "blocked", reason: "pending-interaction" };
   }
 
   if (shouldQueueFollowUpMessage(runtimeDisplayStatus)) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionState } from "../session/session-scheduler";
 import {
+  isRedundantLoadingOpen,
   resolveShellLoadPath,
   resolveShellOpen,
   resolveShellScreenState,
@@ -267,6 +268,7 @@ describe("resolveShellLoadPath", () => {
           scope: firstScope,
           path: "/projects/p1/threads/thr_new",
         },
+        rootPath: "/",
       }),
     ).toBe("/projects/p1/threads/thr_notified");
   });
@@ -280,16 +282,18 @@ describe("resolveShellLoadPath", () => {
           scope: firstScope,
           path: "/projects/p1/threads/thr_new",
         },
+        rootPath: "/",
       }),
     ).toBe("/projects/p1/threads/thr_new");
   });
 
-  it("opens the new-thread page on a cold start", () => {
+  it("opens the new chat page on a cold start", () => {
     expect(
       resolveShellLoadPath({
         scope: firstScope,
         openPath: null,
         visitedPath: null,
+        rootPath: "/",
       }),
     ).toBe("/");
   });
@@ -300,6 +304,7 @@ describe("resolveShellLoadPath", () => {
         scope: firstScope,
         openPath: { scope: firstScope, path: "/threads/thr_notified" },
         visitedPath: null,
+        rootPath: "/",
       }),
     ).toBe("/threads/thr_notified");
   });
@@ -308,10 +313,20 @@ describe("resolveShellLoadPath", () => {
     const openPath = { scope: secondScope, path: "/threads/thr_second" };
     const visitedPath = { scope: firstScope, path: "/threads/thr_first" };
     expect(
-      resolveShellLoadPath({ scope: firstScope, openPath, visitedPath }),
+      resolveShellLoadPath({
+        scope: firstScope,
+        openPath,
+        visitedPath,
+        rootPath: "/",
+      }),
     ).toBe("/threads/thr_first");
     expect(
-      resolveShellLoadPath({ scope: secondScope, openPath, visitedPath }),
+      resolveShellLoadPath({
+        scope: secondScope,
+        openPath,
+        visitedPath,
+        rootPath: "/",
+      }),
     ).toBe("/threads/thr_second");
   });
 
@@ -321,8 +336,20 @@ describe("resolveShellLoadPath", () => {
         scope: secondScope,
         openPath: null,
         visitedPath: { scope: firstScope, path: "/threads/thr_first" },
+        rootPath: "/",
       }),
     ).toBe("/");
+  });
+
+  it("opens a native tab's own root page on a cold start", () => {
+    expect(
+      resolveShellLoadPath({
+        scope: firstScope,
+        openPath: null,
+        visitedPath: null,
+        rootPath: "/native/chats",
+      }),
+    ).toBe("/native/chats");
   });
 });
 
@@ -371,6 +398,46 @@ describe("resolveShellOpen", () => {
         pageNavigates: true,
       }),
     ).toBe("load");
+  });
+});
+
+describe("isRedundantLoadingOpen", () => {
+  it("skips a redundant reload when the same path is already loading", () => {
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "loading" },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(true);
+  });
+
+  it("does not skip when the requested path differs or the load is not in flight", () => {
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "loading" },
+        requestedPath: "/threads/thr_123",
+        currentPath: "/",
+      }),
+    ).toBe(false);
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: false,
+        load: { kind: "failed", detail: "offline", code: -1009 },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(false);
+    expect(
+      isRedundantLoadingOpen({
+        switchingProfile: true,
+        load: { kind: "loading" },
+        requestedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(false);
   });
 });
 

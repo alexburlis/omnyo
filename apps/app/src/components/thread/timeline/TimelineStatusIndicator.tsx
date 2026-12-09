@@ -13,7 +13,7 @@ export function TimelineStatusIndicator({
   className,
 }: TimelineStatusIndicatorProps) {
   return (
-    <div className={cn("px-2 text-sm text-muted-foreground", className)}>
+    <div className={cn("px-0 text-sm text-muted-foreground", className)}>
       {label}
     </div>
   );

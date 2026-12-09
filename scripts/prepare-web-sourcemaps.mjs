@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import {
+  appendFile,
   mkdir,
   readdir,
   readFile,
@@ -10,18 +11,46 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { mapLimit } from "./lib/build-cache.mjs";
 
 const DEFAULT_DIST_DIR = "apps/app/dist";
 
 const DEFAULT_SOURCEMAPS_DIR = "apps/app/.sourcemaps";
 
-function deriveDebugId(content) {
+export function deriveDebugId(content) {
   const digest = createHash("sha256").update(content).digest();
   digest[6] = (digest[6] & 0x0f) | 0x40;
   digest[8] = (digest[8] & 0x3f) | 0x80;
   const hex = digest.subarray(0, 16).toString("hex");
 
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function buildSentryDebugIdSnippet(jsContent, debugId) {
+  return [
+    jsContent.endsWith("\n") ? "" : "\n",
+    `;!function(){try{var e="undefined"!=typeof window?window:"undefined"!=typeof global?global:"undefined"!=typeof globalThis?globalThis:"undefined"!=typeof self?self:{},n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${debugId}",e._sentryDebugIdIdentifier="sentry-dbid-${debugId}")}catch(e){}}();\n`,
+    `//# debugId=${debugId}\n`,
+  ].join("");
+}
+
+export function injectDebugIdIntoMapJson(mapRaw, debugId) {
+  const trimmed = mapRaw.trim();
+
+  if (
+    trimmed.length > 2 &&
+    !trimmed.includes('"debugId"') &&
+    trimmed[0] === "{" &&
+    trimmed[trimmed.length - 1] === "}" &&
+    /^\{\s*"/u.test(trimmed)
+  ) {
+    return `{"debugId":${JSON.stringify(debugId)},${trimmed.slice(1)}\n`;
+  }
+
+  const mapJson = JSON.parse(mapRaw);
+  mapJson.debugId = debugId;
+
+  return `${JSON.stringify(mapJson)}\n`;
 }
 
 async function walkFiles(dir) {
@@ -53,40 +82,48 @@ export async function prepareWebSourcemaps(args) {
     .filter((filePath) => filePath.endsWith(".map"))
     .sort();
 
-  let injectedCount = 0;
+  const targetDirs = new Set(
+    mapFiles.map((mapPath) =>
+      dirname(join(sourcemapsDir, relative(distDir, mapPath))),
+    ),
+  );
 
-  for (const mapPath of mapFiles) {
+  await mapLimit([...targetDirs], 32, (dir) => mkdir(dir, { recursive: true }));
+
+  const results = await mapLimit(mapFiles, 32, async (mapPath) => {
     const relPath = relative(distDir, mapPath);
     const targetMapPath = join(sourcemapsDir, relPath);
-    await mkdir(dirname(targetMapPath), { recursive: true });
-
     const assetPath = mapPath.slice(0, -4);
     const isScript = assetPath.endsWith(".js") || assetPath.endsWith(".mjs");
 
     if (isScript && existsSync(assetPath)) {
       const jsContent = await readFile(assetPath, "utf8");
       const debugId = deriveDebugId(jsContent);
-
-      const snippet = [
-        jsContent.endsWith("\n") ? "" : "\n",
-        `;!function(){try{var e="undefined"!=typeof window?window:"undefined"!=typeof global?global:"undefined"!=typeof globalThis?globalThis:"undefined"!=typeof self?self:{},n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${debugId}",e._sentryDebugIdIdentifier="sentry-dbid-${debugId}")}catch(e){}}();\n`,
-        `//# debugId=${debugId}\n`,
-      ].join("");
-
-      await writeFile(assetPath, `${jsContent}${snippet}`, "utf8");
-
+      const snippet = buildSentryDebugIdSnippet(jsContent, debugId);
       const mapRaw = await readFile(mapPath, "utf8");
-      const mapJson = JSON.parse(mapRaw);
-      mapJson.debugId = debugId;
-      await writeFile(targetMapPath, `${JSON.stringify(mapJson)}\n`, "utf8");
-      injectedCount += 1;
-    } else {
-      const rawMap = await readFile(mapPath);
-      await writeFile(targetMapPath, rawMap);
+
+      await Promise.all([
+        appendFile(assetPath, snippet, "utf8"),
+        writeFile(
+          targetMapPath,
+          injectDebugIdIntoMapJson(mapRaw, debugId),
+          "utf8",
+        ),
+      ]);
+
+      await unlink(mapPath);
+
+      return 1;
     }
 
+    const rawMap = await readFile(mapPath);
+    await writeFile(targetMapPath, rawMap);
     await unlink(mapPath);
-  }
+
+    return 0;
+  });
+
+  const injectedCount = results.reduce((sum, count) => sum + count, 0);
 
   return {
     injectedCount,
@@ -108,6 +145,11 @@ async function main() {
   );
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+const invokedPath = process.argv[1];
+
+if (
+  invokedPath &&
+  import.meta.url === pathToFileURL(realpathSync(invokedPath)).href
+) {
   await main();
 }

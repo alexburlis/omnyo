@@ -50,6 +50,26 @@ export function SettingsWindowShell() {
     localStorage.setItem(LAST_PANE, path);
   }, [inSettings, location, navigate]);
   useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== LAST_PANE || typeof event.newValue !== "string") {
+        return;
+      }
+
+      const nextPath = event.newValue;
+
+      if (
+        (nextPath === "/settings" || nextPath.startsWith("/settings/")) &&
+        !nextPath.startsWith("//")
+      ) {
+        void navigate(nextPath, { replace: true });
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [navigate]);
+  useEffect(() => {
     const pane = navigation.sections.find(
       (section) => section.id === navigation.activeSection,
     )?.label;

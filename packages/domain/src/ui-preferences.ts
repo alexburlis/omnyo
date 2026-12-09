@@ -136,42 +136,42 @@ export const uiPreferenceDefinitions = {
   "sidebar.organizationMode": defineUiPreference(
     sidebarOrganizationModeSchema,
     "chronological",
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set organizationMode`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.threadGrouping.environment": defineUiPreference(
     sidebarThreadGroupingSchema,
     "auto",
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set environmentGrouping`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.chronologicalSort": defineUiPreference(
     sidebarChronologicalSortSchema,
     "updated",
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set chronologicalSort`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.sortDirection": defineUiPreference(
     z.enum(["default", "ascending", "descending"]),
     "default",
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set sortDirection`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.sectionOrder": defineUiPreference(
     uiPreferenceStringListSchema,
     ["pinned", "projects", "threads"],
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set sectionOrder`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.manualSectionOrder": defineUiPreference(
     uiPreferenceStringListSchema,
     ["pinned", "sections", "threads"],
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set manualSectionOrder`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.machineSectionOrder": defineUiPreference(
     uiPreferenceStringListSchema,
     ["pinned", "machines", "threads"],
-    "Legacy: copied once into the Thread list plugin on its first start and no longer read. Use `omnyo thread-list prefs set machineSectionOrder`.",
+    "Legacy: unused sidebar layout preference retained for backward compatibility with older configs.",
   ),
   "sidebar.hiddenGroups": defineUiPreference(
     sidebarHiddenGroupsSchema,
     [],
-    "Projects hidden in the project rail, using project:<id>. The thread list's hidden groups are the Thread list plugin's hiddenGroups preference: `omnyo thread-list prefs set hiddenGroups`. Other values are a legacy copy imported once into the plugin.",
+    "Projects hidden in the project rail, using project:<id>.",
   ),
   "sidebar.footerOrder": defineUiPreference(
     uiPreferenceStringListSchema,
@@ -207,10 +207,12 @@ export const uiPreferenceDefinitions = {
   ),
   "sidebar.threadListProvider": defineUiPreference(
     uiPreferenceStringSchema.transform((value) =>
-      value === "__builtin__" ? "thread-list/thread-list" : value,
+      value === "__builtin__" || value === "thread-list/thread-list"
+        ? "chat-topics/topics"
+        : value,
     ),
     "__automatic__",
-    "Plugin that renders the sidebar thread list, or __automatic__ for the first installed thread list plugin other than the bundled thread-list/thread-list, falling back to it. Legacy __builtin__ resolves to thread-list/thread-list.",
+    "Plugin that renders the sidebar thread list, or __automatic__ for the first installed thread list plugin other than the bundled chat-topics/topics, falling back to it. Legacy __builtin__ and thread-list/thread-list resolve to chat-topics/topics.",
   ),
   "infoPanel.collapsedSections": defineUiPreference(
     uiPreferenceStringListSchema,

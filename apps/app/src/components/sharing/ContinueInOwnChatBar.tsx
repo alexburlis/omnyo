@@ -249,12 +249,12 @@ export function ContinueInOwnChatBar({
       data-continue-in-own-chat=""
       className={cn("mx-auto w-full max-w-3xl px-2 pb-2", className)}
     >
-      <div className="flex flex-col gap-2.5 rounded-xl border border-border-seam bg-card px-3.5 py-3 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-border-seam bg-card px-3 py-2 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs leading-5">
+          <div className="flex min-w-0 items-start gap-2 text-muted-foreground">
             <Icon
               name="Lock"
-              className="size-3.5 shrink-0 text-subtle-foreground"
+              className="mt-[3px] size-3.5 shrink-0 text-subtle-foreground"
               aria-hidden="true"
             />
             <span>
@@ -267,32 +267,35 @@ export function ContinueInOwnChatBar({
           {effectivePermission === "comment" && onReplyWithComment ? (
             <Button
               type="button"
-              variant="outline"
-              size="sm"
+              variant="soft"
+              size="xs"
               onClick={onReplyWithComment}
-              className="h-7 shrink-0 px-2.5 text-xs"
+              className="ml-auto shrink-0"
             >
-              <Icon
-                name="MessageSquare"
-                className="size-3.5"
-                aria-hidden="true"
-              />
+              <Icon name="MessageSquare" aria-hidden="true" />
               <span>Reply with comment</span>
             </Button>
           ) : null}
         </div>
 
         {errorMessage ? (
-          <div
+          <p
             role="alert"
-            className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive-text"
+            className="flex min-w-0 items-start gap-2 text-xs leading-5 text-destructive-text"
           >
-            {errorMessage}
-          </div>
+            <Icon
+              name="AlertCircle"
+              className="mt-[3px] size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {errorMessage}
+            </span>
+          </p>
         ) : null}
 
         {targetOptions.length === 0 && !isTargetsLoading ? (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs leading-5 text-muted-foreground">
             Connect a machine in Settings to continue this conversation in your
             own chat.
           </p>

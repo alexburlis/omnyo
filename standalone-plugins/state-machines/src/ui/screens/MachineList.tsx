@@ -1,4 +1,5 @@
-import { experimental_useAppContext } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, experimental_useAppContext } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 
 import { AttentionCard } from "../attention/AttentionCard.js";
 import type { MachineSummary } from "../data/contract.js";
@@ -120,71 +121,111 @@ export function MachineList() {
                 const more = machine.instances.length - 1;
 
                 return (
-                  <tr key={machine.machineId} className="stm-table-row">
-                    <td className="stm-table-primary">
-                      <button
-                        type="button"
-                        className="stm-row-link"
-                        onClick={() => go({ screen: "machine", machineId: machine.machineId })}
-                      >
-                        <span className="stm-row-title">{machine.name}</span>
-                        {machine.description.length > 0 ? (
-                          <span className="stm-row-sub" title={machine.description}>
-                            {machine.description}
-                          </span>
-                        ) : null}
-                      </button>
-                    </td>
-                    <td>
-                      <span className="stm-row-status">
-                        {machine.openAttentionCount > 0 ? (
-                          <Pill tone="attention">Needs you</Pill>
-                        ) : presentation === null ? (
-                          <span className="text-muted-foreground">No instances</span>
-                        ) : (
-                          <Pill tone={presentation.tone}>{presentation.label}</Pill>
-                        )}
-                        {urgent === undefined ? null : (
-                          <span
-                            className="stm-row-state"
-                            title={
-                              phase.length > 0
-                                ? `${urgent.stateTitle} · ${phase}`
-                                : urgent.stateTitle
-                            }
-                          >
-                            {urgent.stateTitle}
-                            {phase.length > 0 && phase !== presentation?.label ? (
-                              <span className="text-muted-foreground"> · {phase}</span>
-                            ) : null}
-                          </span>
-                        )}
-                        {more > 0 ? (
-                          <span className="stm-row-more">
-                            +{more} more {more === 1 ? "instance" : "instances"}
-                          </span>
-                        ) : null}
-                      </span>
-                    </td>
-                    <td className="stm-hide-compact">
-                      <span className="flex flex-wrap items-center gap-1">
-                        {machine.latestVersionNumber === null ? (
-                          <Chip>Not published</Chip>
-                        ) : (
-                          <Chip>v{machine.latestVersionNumber}</Chip>
-                        )}
-                        {machine.draftChangeCount > 0 ? (
-                          <Chip tone="selected">
-                            {machine.draftChangeCount} unpublished change
-                            {machine.draftChangeCount === 1 ? "" : "s"}
-                          </Chip>
-                        ) : null}
-                      </span>
-                    </td>
-                    <td className="stm-hide-compact stm-table-end text-muted-foreground">
-                      <TimeAgo at={machine.updatedAt} now={now} />
-                    </td>
-                  </tr>
+                  <ResourceContextMenu
+                    key={machine.machineId}
+                    label={machine.name}
+                    items={[
+                      {
+                        label: "Open machine",
+                        icon: "ArrowUpRight",
+                        onSelect: () => go({ screen: "machine", machineId: machine.machineId }),
+                      },
+                      ...(urgent === undefined
+                        ? []
+                        : [
+                            {
+                              label: "Open latest instance",
+                              icon: "Workflow" as const,
+                              onSelect: () =>
+                                go({
+                                  screen: "instance",
+                                  machineId: machine.machineId,
+                                  instanceId: urgent.instanceId,
+                                  view: "graph",
+                                  selection: null,
+                                }),
+                            },
+                          ]),
+                      { kind: "separator" },
+                      {
+                        label: "Copy machine name",
+                        icon: "Copy",
+                        onSelect: () => void experimental_copyToClipboard({ text: machine.name }),
+                      },
+                      {
+                        label: "Copy machine ID",
+                        icon: "Copy",
+                        onSelect: () =>
+                          void experimental_copyToClipboard({ text: machine.machineId }),
+                      },
+                    ]}
+                  >
+                    <tr className="stm-table-row">
+                      <td className="stm-table-primary">
+                        <button
+                          type="button"
+                          className="stm-row-link"
+                          onClick={() => go({ screen: "machine", machineId: machine.machineId })}
+                        >
+                          <span className="stm-row-title">{machine.name}</span>
+                          {machine.description.length > 0 ? (
+                            <span className="stm-row-sub" title={machine.description}>
+                              {machine.description}
+                            </span>
+                          ) : null}
+                        </button>
+                      </td>
+                      <td>
+                        <span className="stm-row-status">
+                          {machine.openAttentionCount > 0 ? (
+                            <Pill tone="attention">Needs you</Pill>
+                          ) : presentation === null ? (
+                            <span className="text-muted-foreground">No instances</span>
+                          ) : (
+                            <Pill tone={presentation.tone}>{presentation.label}</Pill>
+                          )}
+                          {urgent === undefined ? null : (
+                            <span
+                              className="stm-row-state"
+                              title={
+                                phase.length > 0
+                                  ? `${urgent.stateTitle} · ${phase}`
+                                  : urgent.stateTitle
+                              }
+                            >
+                              {urgent.stateTitle}
+                              {phase.length > 0 && phase !== presentation?.label ? (
+                                <span className="text-muted-foreground"> · {phase}</span>
+                              ) : null}
+                            </span>
+                          )}
+                          {more > 0 ? (
+                            <span className="stm-row-more">
+                              +{more} more {more === 1 ? "instance" : "instances"}
+                            </span>
+                          ) : null}
+                        </span>
+                      </td>
+                      <td className="stm-hide-compact">
+                        <span className="flex flex-wrap items-center gap-1">
+                          {machine.latestVersionNumber === null ? (
+                            <Chip>Not published</Chip>
+                          ) : (
+                            <Chip>v{machine.latestVersionNumber}</Chip>
+                          )}
+                          {machine.draftChangeCount > 0 ? (
+                            <Chip tone="selected">
+                              {machine.draftChangeCount} unpublished change
+                              {machine.draftChangeCount === 1 ? "" : "s"}
+                            </Chip>
+                          ) : null}
+                        </span>
+                      </td>
+                      <td className="stm-hide-compact stm-table-end text-muted-foreground">
+                        <TimeAgo at={machine.updatedAt} now={now} />
+                      </td>
+                    </tr>
+                  </ResourceContextMenu>
                 );
               })}
             </tbody>

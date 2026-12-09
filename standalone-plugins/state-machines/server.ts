@@ -14,6 +14,7 @@ import { ImportedWorkflowService } from "./src/imported/service.js";
 import { createImportedTextRunner } from "./src/imported/provider.js";
 import { registerImportedWorkflows } from "./src/imported/rpc.js";
 import { HomeQuestions } from "./src/home-questions.js";
+import { HomeWorkSync } from "./src/home-work.js";
 import type { Actor } from "./src/runtime/adapter.js";
 
 function homeInstructions(instanceId: string): string {
@@ -55,7 +56,12 @@ export default async function plugin(api: PluginApi) {
     ensureHomeThreadActive(api, threadId),
   );
 
-  changed = () => questions.schedule();
+  const homeWork = new HomeWorkSync(api.sdk, api.log, service, Date.now);
+
+  changed = () => {
+    questions.schedule();
+    homeWork.schedule();
+  };
 
   const rpcHandlers = registerStateMachineRpc(api, service, {
     async listEnvironments(projectId) {
@@ -69,6 +75,22 @@ export default async function plugin(api: PluginApi) {
         persistent:
           !item.managed && item.lifecycle.phase === "active" && item.lifecycle.retireAt === null,
       }));
+    },
+    async acknowledgeThreadFailure(threadId, reason) {
+      const { failures } = await api.sdk.experimental_inbox.failures({ threadId });
+
+      for (const failure of failures) {
+        if (failure.state === "resolved" || failure.turnId === null) continue;
+        await api.sdk.experimental_inbox.acknowledgeFailure({
+          threadId,
+          failureId: failure.id,
+          turnId: failure.turnId,
+          reason,
+        });
+      }
+    },
+    onDismissException() {
+      homeWork.schedule();
     },
   });
 
@@ -233,6 +255,11 @@ export default async function plugin(api: PluginApi) {
   api.background.service("state-machine-home-questions", {
     start(signal) {
       return questions.run(signal);
+    },
+  });
+  api.background.service("state-machine-home-work", {
+    start(signal) {
+      return homeWork.run(signal);
     },
   });
 }

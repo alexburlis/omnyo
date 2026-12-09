@@ -38,6 +38,7 @@ import {
 export interface InboxRunEndHint {
   outcome: InboxRunOutcome;
   reason: string | null;
+  errorCode?: string | null;
   summary: string | null;
   requestId?: ClientTurnRequestId;
 }
@@ -110,6 +111,7 @@ function applyInboxLifecycle(
     threadId: args.event.threadId,
     outcome,
     reason: args.hint?.reason ?? null,
+    errorCode: args.hint?.errorCode ?? null,
     summary: args.hint?.summary ?? null,
     requestId: args.hint?.requestId,
     retryDecider: outcome === "failed" && providerRetryDecides(db),

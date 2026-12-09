@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { HOST_FILE_CHUNK_MAX_BYTES } from "./commands.js";
+import {
+  HOST_FILE_CHUNK_MAX_BYTES,
+  HOST_IMAGE_THUMBNAIL_MAX_BYTES,
+} from "./commands.js";
 import {
   hostDaemonDaemonWsMessageSchema,
   type HostDaemonDaemonWsMessage,
@@ -8,6 +11,13 @@ import {
 const HEADER_LENGTH_BYTES = 4;
 
 const BULK_MIN_BYTES = 4 * 1024;
+
+const THUMBNAIL_BULK_MIN_BYTES = 128 * 1024;
+
+const MAX_BINARY_FRAME_CONTENT_BYTES = Math.max(
+  HOST_FILE_CHUNK_MAX_BYTES,
+  HOST_IMAGE_THUMBNAIL_MAX_BYTES,
+);
 
 const textEncoder = new TextEncoder();
 
@@ -19,6 +29,14 @@ export function isDaemonBulkPayload(
   message: HostDaemonDaemonWsMessage,
   wireBytes: number,
 ): boolean {
+  if (
+    message.type === "host-rpc.response" &&
+    message.ok &&
+    message.commandType === "host.read_image_thumbnail"
+  ) {
+    return wireBytes >= THUMBNAIL_BULK_MIN_BYTES;
+  }
+
   return (
     wireBytes >= BULK_MIN_BYTES &&
     (message.type === "terminal.output" ||
@@ -35,7 +53,8 @@ export function encodeDaemonWirePayload(
   if (
     message.type !== "host-rpc.response" ||
     !message.ok ||
-    message.commandType !== "host.read_file_chunk"
+    (message.commandType !== "host.read_file_chunk" &&
+      message.commandType !== "host.read_image_thumbnail")
   ) {
     return JSON.stringify(message);
   }
@@ -58,7 +77,7 @@ const binaryFileCarrierSchema = z
   .object({
     type: z.literal("host-rpc.response"),
     ok: z.literal(true),
-    commandType: z.literal("host.read_file_chunk"),
+    commandType: z.enum(["host.read_file_chunk", "host.read_image_thumbnail"]),
     result: z.object({ content: z.never().optional() }).passthrough(),
   })
   .passthrough();
@@ -72,7 +91,7 @@ function decodeBinaryFileFrame(frame: Uint8Array): unknown {
 
   if (
     headerEnd > frame.byteLength ||
-    frame.byteLength - headerEnd > HOST_FILE_CHUNK_MAX_BYTES
+    frame.byteLength - headerEnd > MAX_BINARY_FRAME_CONTENT_BYTES
   )
     return null;
 
@@ -83,6 +102,13 @@ function decodeBinaryFileFrame(frame: Uint8Array): unknown {
   const carrier = binaryFileCarrierSchema.safeParse(json);
 
   if (!carrier.success) return null;
+
+  const maxContentBytes =
+    carrier.data.commandType === "host.read_image_thumbnail"
+      ? HOST_IMAGE_THUMBNAIL_MAX_BYTES
+      : HOST_FILE_CHUNK_MAX_BYTES;
+
+  if (frame.byteLength - headerEnd > maxContentBytes) return null;
 
   return {
     ...carrier.data,

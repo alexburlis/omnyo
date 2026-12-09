@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePluginResource } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, usePluginResource } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { inboxPageSize, type InboxQuery, type Route } from "../../contract";
 import type { InboxClient } from "./client";
 import { ModelDefaultsBar, modelLabel, type ModelPickerComponent } from "./models";
@@ -813,82 +815,121 @@ export function SentryView({
                         {routes
                           .filter((route) => route.projectId === policy.projectId)
                           .map((route) => (
-                            <article className="sentry-route" key={route.id}>
-                              <div className="sentry-heading">
-                                <h3>{route.name}</h3>
-                                <span
-                                  className={
-                                    "sentry-health " + (route.enabled ? "sentry-health-live" : "")
-                                  }
-                                >
-                                  {route.enabled ? "Watching" : "Paused"}
-                                </span>
-                              </div>
-                              <p>
-                                {route.organization} · {route.environment} ·{" "}
-                                {route.delivery === "pr" ? "Draft PR" : "Local commit"}
-                              </p>
-                              <div className="sentry-route-controls">
-                                <details className="sentry-route-details">
-                                  <summary>Repository details</summary>
-                                  <p className="sentry-path">{route.repositoryPath}</p>
-                                  <p>
-                                    Base <code>{route.baseRef}</code>
-                                  </p>
-                                  <p>
-                                    Last sync{" "}
-                                    {dateLabel(
-                                      status.syncs.find((value) => value.routeId === route.id)
-                                        ?.state.completedAt,
-                                    )}
-                                  </p>
-                                  <p>
-                                    {route.checks.length} required{" "}
-                                    {route.checks.length === 1 ? "check" : "checks"}
-                                  </p>
-                                  <p>
-                                    Query <code>{route.query}</code>
-                                  </p>
-                                  {route.service && (
-                                    <p>
-                                      Service <bdi>{route.service}</bdi>
-                                    </p>
-                                  )}
-                                  {route.channel && (
-                                    <p>
-                                      Channel <bdi>{route.channel}</bdi>
-                                    </p>
-                                  )}
-                                  {route.releases.length > 0 && (
-                                    <p>
-                                      Releases <bdi>{route.releases.join(", ")}</bdi>
-                                    </p>
-                                  )}
-                                </details>
-                                <div className="sentry-actions">
-                                  <button
-                                    disabled={pending(operationKey.route(route.id))}
-                                    aria-busy={pending(operationKey.route(route.id))}
-                                    aria-label={(route.enabled ? "Pause " : "Watch ") + route.name}
-                                    onClick={() => client.toggleRoute(route.id, !route.enabled)}
-                                  >
-                                    {pending(operationKey.route(route.id))
-                                      ? "Saving…"
-                                      : route.enabled
-                                        ? "Pause watching"
-                                        : "Watch issues"}
-                                  </button>
-                                  <button
-                                    disabled={
-                                      route.enabled || pending(operationKey.route(route.id))
+                            <ResourceContextMenu
+                              key={route.id}
+                              label={route.name}
+                              items={[
+                                {
+                                  label: route.enabled ? "Pause watching" : "Watch issues",
+                                  icon: "Clock",
+                                  disabled: pending(operationKey.route(route.id)),
+                                  onSelect: () => client.toggleRoute(route.id, !route.enabled),
+                                },
+                                {
+                                  label: "Edit route",
+                                  icon: "Edit",
+                                  disabled: route.enabled || pending(operationKey.route(route.id)),
+                                  onSelect: () => openEditor(route),
+                                },
+                                { kind: "separator" },
+                                {
+                                  label: "Copy route name",
+                                  icon: "Copy",
+                                  onSelect: () =>
+                                    void experimental_copyToClipboard({ text: route.name }),
+                                },
+                                {
+                                  label: "Copy repository path",
+                                  icon: "Copy",
+                                  onSelect: () =>
+                                    void experimental_copyToClipboard({
+                                      text: route.repositoryPath,
+                                    }),
+                                },
+                              ]}
+                              shouldOpen={(event) =>
+                                isContainerContextMenuTarget(event.target, "button")
+                              }
+                            >
+                              <article className="sentry-route">
+                                <div className="sentry-heading">
+                                  <h3>{route.name}</h3>
+                                  <span
+                                    className={
+                                      "sentry-health " + (route.enabled ? "sentry-health-live" : "")
                                     }
-                                    onClick={() => openEditor(route)}
                                   >
-                                    Edit
-                                  </button>
+                                    {route.enabled ? "Watching" : "Paused"}
+                                  </span>
                                 </div>
-                              </div>
-                            </article>
+                                <p>
+                                  {route.organization} · {route.environment} ·{" "}
+                                  {route.delivery === "pr" ? "Draft PR" : "Local commit"}
+                                </p>
+                                <div className="sentry-route-controls">
+                                  <details className="sentry-route-details">
+                                    <summary>Repository details</summary>
+                                    <p className="sentry-path">{route.repositoryPath}</p>
+                                    <p>
+                                      Base <code>{route.baseRef}</code>
+                                    </p>
+                                    <p>
+                                      Last sync{" "}
+                                      {dateLabel(
+                                        status.syncs.find((value) => value.routeId === route.id)
+                                          ?.state.completedAt,
+                                      )}
+                                    </p>
+                                    <p>
+                                      {route.checks.length} required{" "}
+                                      {route.checks.length === 1 ? "check" : "checks"}
+                                    </p>
+                                    <p>
+                                      Query <code>{route.query}</code>
+                                    </p>
+                                    {route.service && (
+                                      <p>
+                                        Service <bdi>{route.service}</bdi>
+                                      </p>
+                                    )}
+                                    {route.channel && (
+                                      <p>
+                                        Channel <bdi>{route.channel}</bdi>
+                                      </p>
+                                    )}
+                                    {route.releases.length > 0 && (
+                                      <p>
+                                        Releases <bdi>{route.releases.join(", ")}</bdi>
+                                      </p>
+                                    )}
+                                  </details>
+                                  <div className="sentry-actions">
+                                    <button
+                                      disabled={pending(operationKey.route(route.id))}
+                                      aria-busy={pending(operationKey.route(route.id))}
+                                      aria-label={
+                                        (route.enabled ? "Pause " : "Watch ") + route.name
+                                      }
+                                      onClick={() => client.toggleRoute(route.id, !route.enabled)}
+                                    >
+                                      {pending(operationKey.route(route.id))
+                                        ? "Saving…"
+                                        : route.enabled
+                                          ? "Pause watching"
+                                          : "Watch issues"}
+                                    </button>
+                                    <button
+                                      disabled={
+                                        route.enabled || pending(operationKey.route(route.id))
+                                      }
+                                      onClick={() => openEditor(route)}
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            </ResourceContextMenu>
                           ))}
                       </div>
                       <details className="sentry-legacy-policy" open={linkedMachines.length === 0}>

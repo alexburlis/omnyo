@@ -21,8 +21,10 @@ import {
 } from "./railAttention";
 import {
   railAttentionFixture,
+  railAttentionFixtureCatalog,
   railAttentionFixtureThreads,
 } from "./rail-attention.fixture";
+import { selectProjectRailCatalog } from "./project-rail-catalog";
 
 describe("rail attention fixture", () => {
   it("records the indicator core resolves for every fixture thread", () => {
@@ -682,4 +684,66 @@ it("classifies equivalent inbox and rail states into the same waiting and failed
         .map(({ inbox }) => inbox.threadId),
     );
   }
+});
+
+describe("selectProjectRailCatalog", () => {
+  it("orders per-project roots and global attentionRoots newest-to-oldest including resumed chats", () => {
+    const base = railAttentionFixtureCatalog();
+    const projA = base.projects[0]!;
+
+    const olderCreatedResumed = makeThreadListEntry({
+      id: "thr_resumed",
+      projectId: projA.id,
+      createdAt: 100,
+      latestAttentionAt: 100,
+      lastMessageAt: 900,
+      work: makeThreadWorkSummary({
+        primary: { label: "needs-you", reason: { code: "q", text: "Need" } },
+      }),
+    });
+
+    const newerCreatedOlderMsg = makeThreadListEntry({
+      id: "thr_newer_created",
+      projectId: projA.id,
+      createdAt: 500,
+      latestAttentionAt: 500,
+      lastMessageAt: 500,
+      work: makeThreadWorkSummary({
+        primary: { label: "failed", reason: { code: "f", text: "Fail" } },
+      }),
+    });
+
+    const oldest = makeThreadListEntry({
+      id: "thr_oldest",
+      projectId: projA.id,
+      createdAt: 50,
+      latestAttentionAt: 50,
+      lastMessageAt: 50,
+      work: makeThreadWorkSummary({
+        primary: { label: "open", reason: { code: "o", text: "Open" } },
+      }),
+    });
+
+    const catalog = selectProjectRailCatalog({
+      ...base,
+      projects: [
+        {
+          ...projA,
+          threads: [oldest, newerCreatedOlderMsg, olderCreatedResumed],
+        },
+      ],
+      personalProject: { ...base.personalProject, threads: [] },
+      orderedProjectIds: [projA.id, base.personalProject.id],
+    });
+
+    expect(catalog.entries[0]?.roots.map((root) => root.thread.id)).toEqual([
+      "thr_resumed",
+      "thr_newer_created",
+      "thr_oldest",
+    ]);
+    expect(catalog.attentionRoots.map((root) => root.thread.id)).toEqual([
+      "thr_resumed",
+      "thr_newer_created",
+    ]);
+  });
 });

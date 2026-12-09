@@ -9,7 +9,6 @@ export function AttentionInbox() {
 
   return (
     <Page
-      back={{ label: "All state machines", route: { screen: "list" } }}
       title="Needs you"
       meta={
         attention.data === undefined || items.length === 0

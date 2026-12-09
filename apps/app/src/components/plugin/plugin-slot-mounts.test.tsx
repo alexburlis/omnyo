@@ -1719,9 +1719,10 @@ describe("PluginPanelView routes", () => {
     return <div>board panel body</div>;
   }
 
-  it("opens graph routes in Workflows with the original plugin context", () => {
+  it("opens catalog graph routes in Workflows and machine pages at their own address", () => {
     const workflowRoot = "/plugins/automations/automations";
-    const graphPath = `${workflowRoot}/graphs/m/mch_fixture`;
+    const graphPath = `${workflowRoot}/graphs/new`;
+    const machinesPath = "/plugins/state-machines/machines";
 
     function Graph({ subPath }: { subPath: string }) {
       const pluginId = usePluginId();
@@ -1791,7 +1792,7 @@ describe("PluginPanelView routes", () => {
       </Routes>,
     );
 
-    expect(screen.getByText("state-machines: m/mch_fixture")).toBeTruthy();
+    expect(screen.getByText("state-machines: new")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit review step" }));
     expect(
       screen.getByText(
@@ -1816,9 +1817,17 @@ describe("PluginPanelView routes", () => {
     ).toEqual(["Workflows"]);
     expect(
       getLegacyGraphRedirect(
-        "/plugins/state-machines/machines/m/mch_fixture/draft/%40state%3Areview",
+        `${machinesPath}/m/mch_fixture/draft/%40state%3Areview`,
       ),
-    ).toBe(`${graphPath}/draft/%40state%3Areview`);
+    ).toBeNull();
+    expect(
+      getLegacyGraphRedirect(`${workflowRoot}/graphs/m/mch_fixture/i/run_1`),
+    ).toBe(`${machinesPath}/m/mch_fixture/i/run_1`);
+    expect(getLegacyGraphRedirect(`${machinesPath}/new`)).toBe(
+      `${workflowRoot}/graphs/new`,
+    );
+    expect(getLegacyGraphRedirect(machinesPath)).toBe(`${workflowRoot}/graphs`);
+    expect(getLegacyGraphRedirect(`${workflowRoot}/graphs/new`)).toBeNull();
   });
 
   it("releases the plugin stylesheet when navigation unmounts the panel route", async () => {
@@ -2019,7 +2028,7 @@ describe("plugin thread panel actions", () => {
   }: PluginNewThreadPanelProps) {
     return (
       <div>
-        new thread panel for {String(projectId)} / {JSON.stringify(params)}
+        new chat panel for {String(projectId)} / {JSON.stringify(params)}
       </div>
     );
   }
@@ -2215,7 +2224,7 @@ describe("plugin thread panel actions", () => {
     expect(screen.queryByText("Issue")).toBeNull();
   });
 
-  it("offers only opted-in New thread actions on the root panel", () => {
+  it("offers only opted-in New chat actions on the root panel", () => {
     setPluginSlotRegistrations(
       "demo",
       registrationSet({
@@ -2273,7 +2282,7 @@ describe("plugin thread panel actions", () => {
     expect(screen.queryByText("Thread issue")).toBeNull();
     fireEvent.click(screen.getByText("Set up thread"));
     expect(
-      screen.getByText('new thread panel for proj_1 / {"source":"root"}'),
+      screen.getByText('new chat panel for proj_1 / {"source":"root"}'),
     ).toBeDefined();
     root.unmount();
 

@@ -11,11 +11,13 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   Tooltip,
   TooltipContent,
@@ -24,7 +26,11 @@ import {
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { useOpenBesideLabel } from "@/components/sidebar/usePaneContentSplitDrag";
 import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
+import { TabCloseMenuItems } from "@/components/ui/tab-context-menu-items";
+import { openSettingsDestination } from "@/components/layout/AccountContextMenu";
 import { appCommandTarget } from "@/lib/app-command-targets";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import {
   MACOS_APP_REGION_NO_DRAG_CLASS,
   MACOS_CHROME_CONTROL_AXIS_CLASS,
@@ -50,6 +56,8 @@ interface WindowTabStripProps {
 
 interface WindowTabItemProps {
   tab: WindowTab;
+  index: number;
+  tabCount: number;
   presentation: WindowTabPresentation;
   selected: boolean;
   actions: WindowTabActions;
@@ -74,48 +82,83 @@ export function WindowTabNewButton() {
   const tabCount = useWindowTabCount();
   const { openNew } = useWindowTabActions();
   const shortcut = useAppCommandShortcut("windowTab.new");
+  const routeNavigation = useOptionalRouteNavigation();
 
   if (isCompactViewport) return null;
 
   const disabled = tabCount === 0 || tabCount >= MAX_WINDOW_TABS;
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            TITLE_BAR_SEGMENT_CLASS,
-            disabled &&
-              "cursor-default opacity-50 hover:text-(--chrome-foreground)",
-          )}
-          {...appCommandTarget("windowTab.new")}
-          aria-label="New tab"
-          aria-disabled={disabled || undefined}
-          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-          onClick={() => {
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="inline-flex">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  TITLE_BAR_SEGMENT_CLASS,
+                  disabled &&
+                    "cursor-default opacity-50 hover:text-(--chrome-foreground)",
+                )}
+                {...appCommandTarget("windowTab.new")}
+                aria-label="New tab"
+                aria-disabled={disabled || undefined}
+                aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+                onClick={() => {
+                  if (!disabled) openNew();
+                }}
+              >
+                <Icon name="Plus" aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="flex items-center gap-1.5 px-1.5 py-1">
+              New tab
+              {shortcut ? (
+                <kbd className="font-sans leading-4 tabular-nums">
+                  {shortcut.label}
+                </kbd>
+              ) : null}
+            </TooltipContent>
+          </Tooltip>
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="New tab options">
+        <ContextMenuItem
+          disabled={disabled}
+          onSelect={() => {
             if (!disabled) openNew();
           }}
         >
-          <Icon name="Plus" aria-hidden />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent className="flex items-center gap-1.5 px-1.5 py-1">
-        New tab
-        {shortcut ? (
-          <kbd className="font-sans leading-4 tabular-nums">
-            {shortcut.label}
-          </kbd>
-        ) : null}
-      </TooltipContent>
-    </Tooltip>
+          <Icon name="Plus" aria-hidden="true" />
+          New tab
+          {shortcut ? (
+            <ContextMenuShortcut>{shortcut.label}</ContextMenuShortcut>
+          ) : null}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            openSettingsDestination(
+              SETTINGS_ROUTE_PATH,
+              routeNavigation?.navigate ?? (() => undefined),
+            )
+          }
+        >
+          <Icon name="Settings" aria-hidden="true" />
+          Settings
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
 function WindowTabItem({
   tab,
+  index,
+  tabCount,
   presentation,
   selected,
   actions,
@@ -127,6 +170,11 @@ function WindowTabItem({
   const canOpenInSplit =
     navigation !== null &&
     paneContentForPathname(stripRoutePathSuffix(tab.url)) !== null;
+
+  const canCloseSelf = tabCount > 1;
+  const canCloseOthers = tabCount > 1;
+  const canCloseRight = index < tabCount - 1;
+  const canDuplicate = tabCount < MAX_WINDOW_TABS;
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
     if (event.button === MIDDLE_MOUSE_BUTTON) event.preventDefault();
@@ -188,23 +236,48 @@ function WindowTabItem({
           </button>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label={`${presentation.title} tab options`}>
-        <ContextMenuItem onSelect={() => actions.close(tab.id)}>
-          <Icon name="X" aria-hidden="true" />
-          Close tab
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => actions.closeOthers(tab.id)}>
-          Close other tabs
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${presentation.title} tab options`)}
+      >
+        <ContextMenuItem
+          disabled={!canDuplicate}
+          onSelect={() => actions.duplicate(tab.id)}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          Duplicate tab
         </ContextMenuItem>
         {canOpenInSplit ? (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => navigation.openInSplit(tab.url)}>
-              <Icon name="Columns2" aria-hidden="true" />
-              {openBesideLabel}
-            </ContextMenuItem>
-          </>
+          <ContextMenuItem onSelect={() => navigation.openInSplit(tab.url)}>
+            <Icon name="Columns2" aria-hidden="true" />
+            {openBesideLabel}
+          </ContextMenuItem>
         ) : null}
+        <ContextMenuItem
+          onSelect={() => {
+            const href =
+              typeof window === "undefined"
+                ? tab.url
+                : new URL(tab.url, window.location.origin).href;
+
+            void copyToClipboardWithToast(href, {
+              successMessage: "Link copied",
+              errorMessage: "Failed to copy link",
+            });
+          }}
+        >
+          <Icon name="Link" aria-hidden="true" />
+          Copy link
+        </ContextMenuItem>
+        <TabCloseMenuItems
+          separatorBefore
+          canCloseSelf={canCloseSelf}
+          canCloseOthers={canCloseOthers}
+          canCloseRight={canCloseRight}
+          onCloseSelf={() => actions.close(tab.id)}
+          onCloseOthers={() => actions.closeOthers(tab.id)}
+          onCloseRight={() => actions.closeToRight(tab.id)}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -271,13 +344,15 @@ export function WindowTabStrip({ hidden }: WindowTabStripProps) {
         hidden && "invisible",
       )}
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, index) => {
         const presentation = presentations.get(tab.id);
 
         return presentation === undefined ? null : (
           <WindowTabItem
             key={tab.id}
             tab={tab}
+            index={index}
+            tabCount={tabs.length}
             presentation={presentation}
             selected={tab.id === state.activeTabId}
             actions={actions}

@@ -1,22 +1,22 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { z } from "zod";
-import {
-  threadTimelineResponseSchema,
-  threadWithIncludesResponseSchema,
-  type ThreadTimelineResponse,
-  type ThreadWithIncludesResponse,
+import type {
+  ThreadTimelineResponse,
+  ThreadWithIncludesResponse,
 } from "@omnyo/server-contract";
 import {
   threadDetailBootstrapQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
+import {
+  isForegroundThreadOpenBusy,
+  whenForegroundThreadIdle,
+} from "@/lib/foreground-thread-priority";
 import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
   admitThreadTimelineHistory,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
-  rememberThreadOpenRuntimeId,
   rememberThreadTimelineRuntimeId,
 } from "./thread-open-cache-owner";
 
@@ -39,24 +39,58 @@ export const THREAD_OPEN_SNAPSHOT_WRITE_IDLE_TIMEOUT_MS = 5_000;
 
 const SNAPSHOT_SCHEMA_VERSION = 2;
 
-const snapshotRecordSchema = z.object({
-  schema: z.literal(SNAPSHOT_SCHEMA_VERSION),
-  key: z.string().min(1),
-  origin: z.string().min(1),
-  threadId: z.string().min(1),
-  runtimeId: z.string().min(1),
-  savedAt: z.number().int().nonnegative(),
-  bootstrap: z.unknown(),
-  timeline: z.unknown(),
-});
-
-type SnapshotRecord = z.infer<typeof snapshotRecordSchema>;
+interface SnapshotRecord {
+  schema: typeof SNAPSHOT_SCHEMA_VERSION;
+  key: string;
+  origin: string;
+  threadId: string;
+  runtimeId: string;
+  savedAt: number;
+  bootstrap: unknown;
+  timeline: unknown;
+}
 
 interface ThreadOpenSnapshot {
   bootstrap: ThreadWithIncludesResponse;
   runtimeId: string;
   savedAt: number;
   timeline: ThreadTimelineResponse;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
+  if (!isPlainObject(value)) return null;
+
+  if (
+    value.schema !== SNAPSHOT_SCHEMA_VERSION ||
+    typeof value.key !== "string" ||
+    value.key.length === 0 ||
+    typeof value.origin !== "string" ||
+    value.origin.length === 0 ||
+    typeof value.threadId !== "string" ||
+    value.threadId.length === 0 ||
+    typeof value.runtimeId !== "string" ||
+    value.runtimeId.length === 0 ||
+    typeof value.savedAt !== "number" ||
+    !Number.isSafeInteger(value.savedAt) ||
+    value.savedAt < 0
+  ) {
+    return null;
+  }
+
+  return {
+    schema: SNAPSHOT_SCHEMA_VERSION,
+    key: value.key,
+    origin: value.origin,
+    threadId: value.threadId,
+    runtimeId: value.runtimeId,
+    savedAt: value.savedAt,
+    bootstrap: value.bootstrap,
+    timeline: value.timeline,
+  };
 }
 
 function snapshotKey(origin: string, threadId: string): string {
@@ -129,10 +163,10 @@ export function loadThreadOpenSnapshots(): Promise<
       );
 
       for (const value of records) {
-        const parsed = snapshotRecordSchema.safeParse(value);
+        const parsed = parseSnapshotRecord(value);
 
-        if (parsed.success && parsed.data.origin === origin)
-          snapshots.set(parsed.data.threadId, parsed.data);
+        if (parsed !== null && parsed.origin === origin)
+          snapshots.set(parsed.threadId, parsed);
       }
     } catch {
       return snapshots;
@@ -144,28 +178,98 @@ export function loadThreadOpenSnapshots(): Promise<
   return snapshotsPromise;
 }
 
-function parseSnapshot(record: SnapshotRecord): ThreadOpenSnapshot | null {
-  const bootstrap = threadWithIncludesResponseSchema.safeParse(
-    record.bootstrap,
-  );
+export async function readThreadOpenSnapshot(
+  threadId: string,
+): Promise<SnapshotRecord | null> {
+  const origin = currentOrigin();
 
-  const timeline = threadTimelineResponseSchema.safeParse(record.timeline);
+  if (origin === null) return null;
 
-  if (
-    !bootstrap.success ||
-    !timeline.success ||
-    bootstrap.data.id !== record.threadId ||
-    bootstrap.data.archivedAt !== null ||
-    timeline.data.runtimeId !== record.runtimeId ||
-    timeline.data.delta !== undefined
-  )
+  if (snapshotsPromise !== null) {
+    const snapshots = await snapshotsPromise;
+
+    return snapshots.get(threadId) ?? null;
+  }
+
+  const database = await openDatabase();
+
+  if (database === null) return null;
+
+  try {
+    const value = await requestResult(
+      database
+        .transaction(THREAD_OPEN_SNAPSHOT_STORE, "readonly")
+        .objectStore(THREAD_OPEN_SNAPSHOT_STORE)
+        .get(snapshotKey(origin, threadId)),
+    );
+
+    const parsed = parseSnapshotRecord(value);
+
+    return parsed !== null && parsed.origin === origin ? parsed : null;
+  } catch {
     return null;
+  }
+}
+
+function hasValidRowEnvelopes(rows: unknown[]): boolean {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+
+    if (
+      !isPlainObject(row) ||
+      typeof row.id !== "string" ||
+      typeof row.kind !== "string"
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isSnapshotBootstrap(
+  value: unknown,
+  threadId: string,
+): value is ThreadWithIncludesResponse {
+  return (
+    isPlainObject(value) &&
+    value.id === threadId &&
+    typeof value.projectId === "string" &&
+    value.archivedAt === null
+  );
+}
+
+function isSnapshotTimeline(
+  value: unknown,
+  runtimeId: string,
+): value is ThreadTimelineResponse {
+  return (
+    isPlainObject(value) &&
+    value.runtimeId === runtimeId &&
+    value.delta === undefined &&
+    typeof value.maxSeq === "number" &&
+    Number.isFinite(value.maxSeq) &&
+    Array.isArray(value.rows) &&
+    hasValidRowEnvelopes(value.rows) &&
+    isPlainObject(value.timelinePage) &&
+    (value.timelinePage.historySnapshot === undefined ||
+      typeof value.timelinePage.historySnapshot === "string")
+  );
+}
+
+function parseSnapshot(record: SnapshotRecord): ThreadOpenSnapshot | null {
+  if (
+    !isSnapshotBootstrap(record.bootstrap, record.threadId) ||
+    !isSnapshotTimeline(record.timeline, record.runtimeId)
+  ) {
+    return null;
+  }
 
   return {
-    bootstrap: bootstrap.data,
+    bootstrap: record.bootstrap,
     runtimeId: record.runtimeId,
     savedAt: record.savedAt,
-    timeline: timeline.data,
+    timeline: record.timeline,
   };
 }
 
@@ -174,7 +278,9 @@ export function seedThreadOpenSnapshot(
   threadId: string,
   record: SnapshotRecord,
 ): boolean {
-  const knownRuntimeId = getThreadOpenRuntimeId(queryClient);
+  const knownRuntimeId =
+    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
+    getThreadOpenRuntimeId(queryClient);
 
   if (knownRuntimeId !== undefined && knownRuntimeId !== record.runtimeId)
     return false;
@@ -189,16 +295,6 @@ export function seedThreadOpenSnapshot(
   const snapshot = parseSnapshot(record);
 
   if (snapshot === null) return false;
-  rememberThreadOpenRuntimeId(queryClient, snapshot.runtimeId);
-
-  if (
-    queryClient.getQueryData(threadOpenRuntimeIdentityQueryKey()) === undefined
-  )
-    queryClient.setQueryData(
-      threadOpenRuntimeIdentityQueryKey(),
-      snapshot.runtimeId,
-      { updatedAt: snapshot.savedAt },
-    );
 
   rememberThreadTimelineRuntimeId(queryClient, threadId, snapshot.runtimeId);
   admitThreadTimelineHistory(queryClient, threadId, snapshot.timeline);
@@ -403,6 +499,12 @@ export async function seedThreadOpenSnapshots(
     await new Promise<void>((resolve) =>
       setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
     );
+
+    if (isForegroundThreadOpenBusy()) {
+      await whenForegroundThreadIdle();
+
+      if (!isCurrent()) return;
+    }
 
     for (const threadId of queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH)) {
       const record = snapshots.get(threadId);

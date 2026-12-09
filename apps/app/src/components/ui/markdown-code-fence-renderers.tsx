@@ -485,7 +485,7 @@ function CodeFenceReservedBox({
         marginBottom: box.marginBottom,
       }}
     >
-      <Skeleton className="size-full rounded-lg" />
+      <Skeleton className="size-full rounded-2xl" />
     </div>
   );
 }

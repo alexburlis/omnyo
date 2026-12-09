@@ -16,12 +16,45 @@ vi.mock("@/lib/team", () => ({
   isMemberAllowedSettingsSection: () => true,
 }));
 
+vi.mock("@/hooks/useVersionSummary", () => ({
+  useVersionSummary: () => ({
+    health: { kind: "interface-differs" },
+    headline: "Interface differs from server build",
+    detail: null,
+    rows: [
+      { label: "Server", value: "1.0.286 · f7c21e8" },
+      { label: "Interface", value: "5b5e06d" },
+      { label: "iPhone app", value: "1.4.0 (212)" },
+    ],
+  }),
+}));
+
 afterEach(() => {
   cleanup();
   removeNativeShellForTest();
 });
 
 describe("compact Settings root", () => {
+  it("leads with the server, interface and app versions and links to Updates", () => {
+    render(
+      <MemoryRouter>
+        <SettingsRootList />
+      </MemoryRouter>,
+    );
+
+    const overview = screen.getByTestId("settings-version-overview");
+
+    expect(
+      overview.closest("[data-settings-root-list]")?.firstElementChild,
+    ).toBe(overview);
+    expect(overview.getAttribute("href")).toBe("/settings/updates");
+    expect(overview.textContent).toContain(
+      "Interface differs from server build",
+    );
+    expect(overview.textContent).toContain("1.0.286 · f7c21e8");
+    expect(overview.textContent).toContain("1.4.0 (212)");
+  });
+
   it("links every section to its explicit route, including General", () => {
     render(
       <MemoryRouter>

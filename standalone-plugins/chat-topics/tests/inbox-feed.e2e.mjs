@@ -20,7 +20,7 @@ const styles = installed ? null : await readFile(resolve("dist/app.css"), "utf8"
 
 const READ_POSTS = new Set(["/api/v1/threads/plugin-metadata", "/api/v1/files/list"]);
 
-const SECTION_ORDER = ["inbox", "failed", "run", "finished", "ready", "waiting", "shelf"];
+const SECTION_ORDER = ["inbox", "failed", "finished", "ready", "run", "waiting", "shelf"];
 
 const result = { origin, installed, at: new Date().toISOString(), checks: [], blocked: {} };
 
@@ -242,7 +242,7 @@ try {
   assert.deepEqual(
     await shownSections(),
     filledSections,
-    "The Agents list shows Needs you, Running, Finished, Ready to archive and Waiting in order and leaves the empty Shelf out",
+    "The Agents list shows Needs you, Finished, Ready to archive, Running and Waiting in order and leaves the empty Shelf out",
   );
   result.checks.push("Sections with chats show in the default order; empty sections stay out");
 

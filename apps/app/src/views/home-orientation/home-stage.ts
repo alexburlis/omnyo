@@ -1,7 +1,7 @@
 export const HOME_STAGE_WIDTH_CLASS = "max-w-stage";
 
 export const HOME_COMPOSER_PANEL_CLASS =
-  "@container/home-composer rounded-[14px] border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)";
+  "@container/home-composer rounded-2xl border-0 bg-(--material-raised) p-2 shadow-(--material-shadow-raised)";
 
 export const HOME_PROJECT_SHELF_CLASS = "mt-5";
 

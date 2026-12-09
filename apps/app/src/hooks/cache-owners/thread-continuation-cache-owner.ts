@@ -5,13 +5,14 @@ import type {
   ThreadContinueState,
   ThreadResponse,
 } from "@omnyo/server-contract";
-import { startInboxTurn } from "@/lib/inbox-predictions";
+import { startInboxTurn, startInboxTurns } from "@/lib/inbox-predictions";
 import {
   threadContinuationsQueryKey,
   threadQueryKey,
 } from "../queries/query-keys";
 import {
   predictInboxSnapshot,
+  readPredictedInboxSnapshot,
   type InboxPrediction,
 } from "./inbox-snapshot-cache-owner";
 import { withLocalThreadWork } from "./local-thread-work";
@@ -20,7 +21,10 @@ import {
   cancelPendingComposerThreadStatusReads,
   settlePendingComposerStatus,
 } from "./pending-composer-cache-owner";
-import { updateCachedThread } from "./query-cache";
+import {
+  getCachedSidebarNavigationThreads,
+  updateCachedThread,
+} from "./query-cache";
 import { predictCachedThreadSendWait } from "./thread-runtime-cache-owner";
 import {
   projectCachedThreadListEntries,
@@ -43,6 +47,53 @@ export async function invalidateThreadContinuation(
   ]);
 }
 
+export async function invalidateAllThreadContinuations(
+  queryClient: QueryClient,
+  threadIds: readonly string[],
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: threadContinuationsQueryKey() }),
+    ...threadIds.map((threadId) =>
+      queryClient.invalidateQueries({ queryKey: threadQueryKey(threadId) }),
+    ),
+  ]);
+}
+
+/**
+ * Collects unique failed thread IDs across the cached inbox snapshot and sidebar thread list.
+ */
+export function collectCachedFailedThreadIds(
+  queryClient: QueryClient,
+): string[] {
+  const failedIds = new Set<string>();
+  const snapshot = readPredictedInboxSnapshot(queryClient);
+
+  for (const entry of snapshot?.inbox ?? []) {
+    if (
+      entry.card?.kind === "problem" ||
+      entry.state === "failed" ||
+      entry.reason.kind === "failure"
+    ) {
+      failedIds.add(entry.card?.failure?.threadId ?? entry.threadId);
+      failedIds.add(entry.threadId);
+    }
+  }
+
+  for (const entry of snapshot?.waiting ?? []) {
+    if (entry.waiting?.retry != null) {
+      failedIds.add(entry.threadId);
+    }
+  }
+
+  for (const thread of getCachedSidebarNavigationThreads(queryClient)) {
+    if (thread.status === "error" || thread.work?.primary.label === "failed") {
+      failedIds.add(thread.id);
+    }
+  }
+
+  return [...failedIds];
+}
+
 export interface ContinueThreadTransaction {
   threadId: string;
   token: string;
@@ -52,9 +103,20 @@ export interface ContinueThreadTransaction {
   inboxPrediction: InboxPrediction;
 }
 
+export interface ContinueThreadsTransaction {
+  transactions: Map<string, Omit<ContinueThreadTransaction, "inboxPrediction">>;
+  inboxPrediction: InboxPrediction;
+  threadIds: readonly string[];
+}
+
+const BLOCKED_CONTINUE_ACTIONS: ReadonlySet<ThreadContinueState["action"]> =
+  new Set(["unavailable", "restore-workspace"]);
+
 const STARTS_TURN: ReadonlySet<ThreadContinueState["action"]> = new Set([
   "retry",
   "continue",
+  "retry-queued",
+  "startup",
 ]);
 
 let nextContinueToken = 0;
@@ -83,20 +145,33 @@ function predictsContinuedTurn(
     threadContinuationQueryKey(threadId),
   );
 
+  if (state !== undefined) {
+    if (BLOCKED_CONTINUE_ACTIONS.has(state.action)) {
+      return false;
+    }
+
+    if (
+      !state.available &&
+      !state.canRetryNow &&
+      !STARTS_TURN.has(state.action)
+    ) {
+      return false;
+    }
+  }
+
   return (
-    state !== undefined &&
-    state.available &&
-    !state.pending &&
-    STARTS_TURN.has(state.action) &&
-    predictCachedThreadSendWait(queryClient, { id: threadId, mode: "auto" }) ===
-      undefined
+    predictCachedThreadSendWait(queryClient, {
+      id: threadId,
+      mode: "auto",
+      sendNow: true,
+    }) === undefined
   );
 }
 
-export function beginContinueThreadTransaction(
+function beginPerThreadCacheState(
   queryClient: QueryClient,
   threadId: string,
-): ContinueThreadTransaction | null {
+): Omit<ContinueThreadTransaction, "inboxPrediction"> | null {
   if (!predictsContinuedTurn(queryClient, threadId)) return null;
 
   void cancelPendingComposerThreadStatusReads(queryClient, threadId);
@@ -129,19 +204,15 @@ export function beginContinueThreadTransaction(
       queryClient.getQueryState(threadQueryKey(threadId))?.dataUpdateCount ??
       null,
     listRollback,
-    inboxPrediction: predictInboxSnapshot(queryClient, (snapshot) =>
-      startInboxTurn(snapshot, threadId, { clearsFailure: true }),
-    ),
   };
 }
 
-function revertContinueThreadTransaction(
+function revertPerThreadCacheState(
   queryClient: QueryClient,
-  transaction: ContinueThreadTransaction,
+  transaction: Omit<ContinueThreadTransaction, "inboxPrediction">,
   outcome: "queued" | "failed",
 ): void {
   const { threadId, token } = transaction;
-  transaction.inboxPrediction.discard();
 
   void cancelPendingComposerThreadStatusReads(queryClient, threadId);
 
@@ -163,12 +234,82 @@ function revertContinueThreadTransaction(
   });
 }
 
+export function beginContinueThreadTransaction(
+  queryClient: QueryClient,
+  threadId: string,
+): ContinueThreadTransaction | null {
+  const base = beginPerThreadCacheState(queryClient, threadId);
+
+  if (base === null) return null;
+
+  return {
+    ...base,
+    inboxPrediction: predictInboxSnapshot(queryClient, (snapshot) =>
+      startInboxTurn(snapshot, threadId, { clearsFailure: true }),
+    ),
+  };
+}
+
+/**
+ * Starts an optimistic transition across all candidate threads in one atomic inbox update.
+ */
+export function beginContinueThreadsTransaction(
+  queryClient: QueryClient,
+  threadIds: readonly string[],
+): ContinueThreadsTransaction {
+  const transactions = new Map<
+    string,
+    Omit<ContinueThreadTransaction, "inboxPrediction">
+  >();
+
+  const startedIds: string[] = [];
+
+  for (const threadId of new Set(threadIds)) {
+    const entry = beginPerThreadCacheState(queryClient, threadId);
+
+    if (entry !== null) {
+      transactions.set(threadId, entry);
+      startedIds.push(threadId);
+    }
+  }
+
+  return {
+    threadIds: startedIds,
+    transactions,
+    inboxPrediction: predictInboxSnapshot(queryClient, (snapshot) =>
+      startInboxTurns(snapshot, startedIds, { clearsFailure: true }),
+    ),
+  };
+}
+
+function revertContinueThreadTransaction(
+  queryClient: QueryClient,
+  transaction: ContinueThreadTransaction,
+  outcome: "queued" | "failed",
+): void {
+  transaction.inboxPrediction.discard();
+  revertPerThreadCacheState(queryClient, transaction, outcome);
+}
+
 export function rollbackContinueThreadTransaction(
   queryClient: QueryClient,
   transaction: ContinueThreadTransaction | null | undefined,
 ): void {
   if (transaction)
     revertContinueThreadTransaction(queryClient, transaction, "failed");
+}
+
+export function rollbackContinueThreadsTransaction(
+  queryClient: QueryClient,
+  transaction: ContinueThreadsTransaction | null | undefined,
+): void {
+  if (!transaction) return;
+
+  transaction.inboxPrediction.discard();
+
+  for (const entry of transaction.transactions.values()) {
+    revertPerThreadCacheState(queryClient, entry, "failed");
+  }
 }
 
 export function settleContinueThreadTransaction(
@@ -196,5 +337,45 @@ export function settleContinueThreadTransaction(
     case "pending":
     case "blocked":
       revertContinueThreadTransaction(queryClient, transaction, "failed");
+  }
+}
+
+/**
+ * Keeps succeeded batch continuations running while reverting only individual failed/blocked threads.
+ */
+export function settleContinueThreadsTransaction(
+  queryClient: QueryClient,
+  transaction: ContinueThreadsTransaction | null | undefined,
+  results: readonly ThreadContinueResponse[],
+): void {
+  if (!transaction) return;
+
+  const byId = new Map(results.map((result) => [result.threadId, result]));
+  const failedIds: string[] = [];
+
+  for (const [threadId, entry] of transaction.transactions) {
+    const result = byId.get(threadId);
+
+    if (result?.outcome === "sent") {
+      settlePendingComposerStatus(queryClient, threadId, entry.token, "sent");
+      continue;
+    }
+
+    const revertOutcome = result?.outcome === "queued" ? "queued" : "failed";
+
+    revertPerThreadCacheState(queryClient, entry, revertOutcome);
+    failedIds.push(threadId);
+  }
+
+  transaction.inboxPrediction.discard();
+
+  const succeededIds = transaction.threadIds.filter(
+    (id) => !failedIds.includes(id),
+  );
+
+  if (succeededIds.length > 0) {
+    predictInboxSnapshot(queryClient, (snapshot) =>
+      startInboxTurns(snapshot, succeededIds, { clearsFailure: true }),
+    ).settle();
   }
 }

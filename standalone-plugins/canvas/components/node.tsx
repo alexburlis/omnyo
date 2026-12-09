@@ -7,12 +7,15 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_FileLink,
   experimental_usePluginId,
   Markdown,
   UrlLink,
   type ExperimentalLiveFileTarget,
 } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import type { CanvasNode, FlowLeaf, IslandAccent } from "../contract";
 import type { NodeChange, Slack } from "../lib/layout";
 import { useNodeMeasurement } from "./node-measurement";
@@ -249,7 +252,7 @@ export const NodeCard = memo(function NodeCard({
   const initialFrameHeight =
     remembered && estimatedHeight !== undefined ? Math.max(40, estimatedHeight - 64) : undefined;
 
-  return (
+  const card = (
     <div
       ref={element}
       className="cnv-node"
@@ -426,6 +429,64 @@ export const NodeCard = memo(function NodeCard({
         />
       ) : null}
     </div>
+  );
+
+  if (measuring) {
+    return card;
+  }
+
+  const menuItems: ResourceOverflowMenuItem[] = [
+    ...(!selected
+      ? [
+          {
+            label: "Select module",
+            icon: "Check" as const,
+            onSelect: () => onSelect(node.id),
+          },
+        ]
+      : []),
+    ...(node.title
+      ? [
+          {
+            label: "Copy title",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: node.title ?? "" }),
+          },
+        ]
+      : []),
+    ...(node.body
+      ? [
+          {
+            label: "Copy content",
+            icon: "FileText" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: node.body ?? "" }),
+          },
+        ]
+      : []),
+    ...(node.href
+      ? [
+          {
+            label: "Copy link",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: node.href ?? "" }),
+          },
+        ]
+      : []),
+    {
+      label: "Copy module ID",
+      icon: "Copy",
+      onSelect: () => void experimental_copyToClipboard({ text: node.id }),
+    },
+  ];
+
+  return (
+    <ResourceContextMenu
+      label={node.title ? `${node.title} actions` : `${kindLabels[node.kind]} actions`}
+      items={menuItems}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "iframe, button")}
+    >
+      {card}
+    </ResourceContextMenu>
   );
 });
 

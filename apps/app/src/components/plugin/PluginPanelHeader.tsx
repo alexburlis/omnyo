@@ -1,5 +1,7 @@
 import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { PaneHeaderContextMenu } from "@/views/thread-detail/PaneHeaderContextMenu";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -9,6 +11,7 @@ import { PluginContext } from "./plugin-context";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import { PluginPageFocusButton } from "@/components/layout/PluginPageFocusButton";
 
 class HeaderContentBoundary extends Component<
   { pluginId: string; children: ReactNode },
@@ -147,22 +150,39 @@ export function PluginPanelPageHeader({
   paneId?: string;
   subPath: string;
 }) {
+  const pageActions = (
+    <>
+      <PluginPageFocusButton />
+      {paneActions}
+    </>
+  );
+
   return (
     <AppPageHeader
       center={
-        <div className="relative flex min-w-0 flex-1 items-center">
-          {center}
-        </div>
+        <PaneHeaderContextMenu
+          label="Panel options"
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(
+              event.target,
+              'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+            )
+          }
+        >
+          <div className="relative flex min-w-0 flex-1 items-center">
+            {center}
+          </div>
+        </PaneHeaderContextMenu>
       }
       actions={
         panel === undefined ? (
-          paneActions
+          pageActions
         ) : (
           <PluginPanelHeaderActions
             panel={panel}
             paneId={paneId}
             subPath={subPath}
-            paneActions={paneActions}
+            paneActions={pageActions}
           />
         )
       }

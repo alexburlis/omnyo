@@ -64,10 +64,10 @@ await withChromiumPage(
 
     assert.deepEqual(
       sections,
-      ["inbox", "failed", "run", "finished", "ready", "waiting", "shelf"].filter((key) =>
+      ["inbox", "failed", "finished", "ready", "run", "waiting", "shelf"].filter((key) =>
         sections.includes(key),
       ),
-      "Running sits after attention sections and before finished, waiting and shelved chats",
+      "Running sits below finished chats and above waiting and shelved chats",
     );
     assert.ok(sections.includes("run"), "Running shows while chats run");
 

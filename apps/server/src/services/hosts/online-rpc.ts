@@ -135,6 +135,19 @@ async function executeHostOnlineRpc(
   });
 }
 
+export function assertHostOnlineReadAdmission(
+  deps: WorkSessionDeps,
+  hostId: string,
+  command: HostDaemonRpcCommand,
+): void {
+  if (!command.type.startsWith("server_access."))
+    assertDirectAccessAdmission(deps, hostId);
+
+  assertHostRpcAllowedWhileServerMoveFrozen(deps, command.type);
+  assertHostActiveForRead(deps, { hostId, command, timeoutMs: 0 });
+  assertSharedCommandAdmission(deps.db, deps.hub, hostId, command);
+}
+
 export function callHostOnlineRpc<TCommand extends HostDaemonRpcCommand>(
   deps: WorkSessionDeps,
   args: CallHostOnlineRpcArgs<TCommand>,

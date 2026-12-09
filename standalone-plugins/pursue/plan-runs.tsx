@@ -20,11 +20,34 @@ const recheckMs = 15_000;
 
 const changedSchema = z.object({ sourceThreadId: z.string() });
 
-const presentation: Record<Run["kind"], { label: string; icon: string; tone: string }> = {
-  running: { label: "Running", icon: "Loading", tone: "text-success-foreground" },
-  "in-progress": { label: "Waiting", icon: "ListTodo", tone: "text-muted-foreground" },
-  blocked: { label: "Blocked", icon: "AlertCircle", tone: "text-warning-text" },
-  pending: { label: "Starting", icon: "Loading", tone: "text-muted-foreground" },
+const presentation: Record<
+  Run["kind"],
+  { label: string; icon: string; tone: string; labelTone: string }
+> = {
+  running: {
+    label: "Running",
+    icon: "Loading",
+    tone: "text-success-foreground",
+    labelTone: "text-success-foreground",
+  },
+  "in-progress": {
+    label: "Waiting",
+    icon: "ListTodo",
+    tone: "text-muted-foreground",
+    labelTone: "text-foreground",
+  },
+  blocked: {
+    label: "Blocked",
+    icon: "AlertCircle",
+    tone: "text-warning-text",
+    labelTone: "text-warning-text",
+  },
+  pending: {
+    label: "Starting",
+    icon: "Loading",
+    tone: "text-muted-foreground",
+    labelTone: "text-foreground",
+  },
 };
 
 function usePlanRuns(sourceThreadId: string) {
@@ -81,7 +104,7 @@ function usePlanRuns(sourceThreadId: string) {
 }
 
 function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
-  const { label, icon, tone } = presentation[run.kind];
+  const { label, icon, tone, labelTone } = presentation[run.kind];
   const threadId = run.threadId;
   const spinning = run.kind === "running" || run.kind === "pending";
 
@@ -89,20 +112,18 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
     <>
       <Icon
         name={icon}
-        className={cn("size-4 shrink-0", tone, spinning && "motion-safe:animate-spin")}
+        className={cn("size-3.5 shrink-0", tone, spinning && "motion-safe:animate-spin")}
         aria-hidden
       />
-      <span className="shrink-0 text-xs font-medium text-foreground">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-        {run.title}
-      </span>
+      <span className={cn("shrink-0 font-medium", labelTone)}>{label}</span>
+      <span className="min-w-0 flex-1 truncate text-foreground">{run.title}</span>
       {run.message !== null && run.kind === "blocked" ? (
-        <span className="hidden min-w-0 max-w-[40%] truncate text-xs text-muted-foreground sm:inline">
+        <span className="hidden min-w-0 max-w-[40%] truncate text-muted-foreground sm:inline">
           {run.message}
         </span>
       ) : null}
       {threadId !== null ? (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-state-hover px-2 py-0.5 text-xs font-medium text-foreground group-hover:bg-state-active">
+        <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-state-hover px-1.5 font-medium text-foreground group-hover:bg-state-active">
           Open run
           <Icon name="ArrowUpRight" className="size-3.5" aria-hidden />
         </span>
@@ -110,7 +131,8 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
     </>
   );
 
-  const rowClass = "group flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left";
+  const rowClass =
+    "group flex w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left text-xs leading-5";
 
   return threadId === null ? (
     <div role="listitem" className={rowClass} title={run.message ?? undefined}>
@@ -143,7 +165,7 @@ function PlanRunList({ sourceThreadId }: { sourceThreadId: string }) {
     <section
       aria-label="Plan runs"
       role="list"
-      className="mb-1.5 flex w-full min-w-0 flex-col divide-y divide-border-seam overflow-hidden rounded-lg border border-border bg-card shadow-card"
+      className="mb-1.5 flex w-full min-w-0 flex-col divide-y divide-border-seam overflow-hidden rounded-xl border border-border bg-card shadow-card"
     >
       {runs.map((run) => (
         <RunRow

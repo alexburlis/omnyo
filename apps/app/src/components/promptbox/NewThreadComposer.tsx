@@ -2512,8 +2512,7 @@ export function NewThreadComposer({
                   action={
                     <Button
                       type="button"
-                      size="sm"
-                      className="h-8 shrink-0 px-3"
+                      size="xs"
                       onClick={() => navigate(getSettingsRoutePath("machines"))}
                     >
                       Set up machine access
@@ -2527,8 +2526,7 @@ export function NewThreadComposer({
                   action={
                     <Button
                       type="button"
-                      size="sm"
-                      className="h-8 shrink-0 px-3"
+                      size="xs"
                       onClick={() =>
                         navigate(
                           getPluginConfigurationRoutePath({

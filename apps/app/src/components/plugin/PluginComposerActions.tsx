@@ -2,7 +2,10 @@ import { getComposerEditorBridge } from "@/lib/composer-editor-registry";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import type { ComposerPlusMenuItem, ComposerView } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
-import { DropdownMenuItem } from "@omnyo/shared-ui/dropdown-menu";
+import {
+  ActionMenuItem,
+  type ActionMenuSurface,
+} from "@omnyo/shared-ui/action-menu-items";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -46,14 +49,53 @@ export interface PluginComposerPlusMenuSelection {
   selectedElement: Element | null;
 }
 
+export function ComposerStatusActionsSlot({
+  view,
+  includePluginContributions = true,
+}: {
+  view?: ComposerView;
+  includePluginContributions?: boolean;
+}) {
+  const providedView = useOptionalPluginComposerStaticView();
+  const composerView = view ?? providedView;
+
+  const actions = useResolvedComposerActions(
+    includePluginContributions ? (composerView?.scope.kind ?? null) : null,
+  );
+
+  const scopeKey =
+    composerView === undefined
+      ? null
+      : composerScopeIdentity(composerView.scope);
+
+  const statusActions = useMemo(
+    () =>
+      actions.filter(
+        ({ action }) => action.experimental_placement === "status",
+      ),
+    [actions],
+  );
+
+  if (statusActions.length === 0 || scopeKey === null) return null;
+
+  return (
+    <PluginComposerStatusActionList
+      statusActions={statusActions}
+      scopeKey={scopeKey}
+    />
+  );
+}
+
 export function ComposerActionsSlot({
   view,
   children,
   includePluginContributions = true,
+  includeStatusActions = true,
 }: {
   view?: ComposerView;
   children?: ReactNode;
   includePluginContributions?: boolean;
+  includeStatusActions?: boolean;
 }) {
   const providedView = useOptionalPluginComposerStaticView();
   const composerView = view ?? providedView;
@@ -70,28 +112,68 @@ export function ComposerActionsSlot({
   return (
     <>
       {actions.length > 0 && scopeKey !== null ? (
-        <PluginComposerActionList actions={actions} scopeKey={scopeKey} />
+        <PluginComposerActionList
+          actions={actions}
+          scopeKey={scopeKey}
+          includeStatusActions={includeStatusActions}
+        />
       ) : null}
       {children}
     </>
   );
 }
 
+const PluginComposerStatusActionList = memo(
+  function PluginComposerStatusActionList({
+    statusActions,
+    scopeKey,
+  }: {
+    statusActions: readonly PluginComposerActionContribution[];
+    scopeKey: string;
+  }) {
+    return (
+      <>
+        {statusActions.map(({ key, pluginId, customizationId, action }) => (
+          <div
+            key={`${key}/${scopeKey}`}
+            data-plugin-composer-status=""
+            data-plugin-composer-action-plugin={pluginId}
+            className="flex h-8 max-w-full min-w-0 shrink-0 items-center has-[>[data-omnyo-plugin-root]:empty]:hidden"
+          >
+            <PluginSlotMount
+              pluginId={pluginId}
+              slotKind="composerAction"
+              slotId={`${customizationId}/${action.id}`}
+              crashFallback={<></>}
+            >
+              <action.component />
+            </PluginSlotMount>
+          </div>
+        ))}
+      </>
+    );
+  },
+);
+
 const PluginComposerActionList = memo(function PluginComposerActionList({
   actions,
   scopeKey,
+  includeStatusActions,
 }: {
   actions: readonly PluginComposerActionContribution[];
   scopeKey: string;
+  includeStatusActions: boolean;
 }) {
   const usageCounts = usePluginComposerActionUsage();
 
   const statusActions = useMemo(
     () =>
-      actions.filter(
-        ({ action }) => action.experimental_placement === "status",
-      ),
-    [actions],
+      includeStatusActions
+        ? actions.filter(
+            ({ action }) => action.experimental_placement === "status",
+          )
+        : [],
+    [actions, includeStatusActions],
   );
 
   const orderedGroups = useMemo(
@@ -130,23 +212,12 @@ const PluginComposerActionList = memo(function PluginComposerActionList({
 
   return (
     <>
-      {statusActions.map(({ key, pluginId, customizationId, action }) => (
-        <div
-          key={`${key}/${scopeKey}`}
-          data-plugin-composer-status=""
-          data-plugin-composer-action-plugin={pluginId}
-          className="flex h-8 max-w-full min-w-0 shrink-0 items-center has-[>[data-omnyo-plugin-root]:empty]:hidden"
-        >
-          <PluginSlotMount
-            pluginId={pluginId}
-            slotKind="composerAction"
-            slotId={`${customizationId}/${action.id}`}
-            crashFallback={<></>}
-          >
-            <action.component />
-          </PluginSlotMount>
-        </div>
-      ))}
+      {statusActions.length > 0 ? (
+        <PluginComposerStatusActionList
+          statusActions={statusActions}
+          scopeKey={scopeKey}
+        />
+      ) : null}
       {inlineGroups.map((group) => (
         <PluginComposerActionGroupMount
           key={group.pluginId}
@@ -300,10 +371,12 @@ export function PluginComposerPlusMenuEntry({
   contribution,
   onSelected,
   slotKind = "composerPlusMenuItem",
+  surface = "dropdown",
 }: {
   contribution: PluginComposerPlusMenuContribution;
   onSelected?(selection: PluginComposerPlusMenuSelection): void;
   slotKind?: "composerPlusMenuItem" | "composerSendMenuItem";
+  surface?: ActionMenuSurface;
 }) {
   const { key, pluginId, customizationId, item } = contribution;
 
@@ -319,6 +392,7 @@ export function PluginComposerPlusMenuEntry({
         pluginId={pluginId}
         item={item}
         onSelected={onSelected}
+        surface={surface}
       />
     </PluginSlotMount>
   );
@@ -328,10 +402,12 @@ function PluginComposerPlusMenuEntryContent({
   pluginId,
   item,
   onSelected,
+  surface = "dropdown",
 }: {
   pluginId: string;
   item: ComposerPlusMenuItem;
   onSelected?(selection: PluginComposerPlusMenuSelection): void;
+  surface?: ActionMenuSurface;
 }) {
   const { composer, value: disabled } = useComposerDerivedValue((current) =>
     typeof item.disabled === "function"
@@ -353,9 +429,9 @@ function PluginComposerPlusMenuEntryContent({
   };
 
   return (
-    <DropdownMenuItem
+    <ActionMenuItem
+      surface={surface}
       disabled={disabled}
-      aria-description={item.description}
       onSelect={() => {
         onSelected?.({
           restoreComposerFocus: () => {
@@ -373,6 +449,6 @@ function PluginComposerPlusMenuEntryContent({
         <PluginIcon pluginId={pluginId} icon={null} />
       )}
       {item.label}
-    </DropdownMenuItem>
+    </ActionMenuItem>
   );
 }

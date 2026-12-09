@@ -1,3 +1,4 @@
+import { formatErrorWithCode, normalizeErrorCodeToken } from "@omnyo/domain";
 import { extractErrorMessage } from "@omnyo/domain/core-ui";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 
@@ -26,6 +27,56 @@ export function getHttpErrorMessage(error: OmnyoHttpError): string | null {
   );
 
   return strippedMessage.length > 0 ? strippedMessage : null;
+}
+
+export function getHttpErrorCode(error: unknown): string | null {
+  if (error instanceof OmnyoHttpError) {
+    const bodyCode =
+      typeof error.body === "object" &&
+      error.body !== null &&
+      "code" in error.body &&
+      typeof error.body.code === "string"
+        ? normalizeErrorCodeToken(error.body.code)
+        : null;
+
+    return (
+      bodyCode ?? normalizeErrorCodeToken(error.code) ?? `http_${error.status}`
+    );
+  }
+
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return normalizeErrorCodeToken(error.code);
+  }
+
+  return null;
+}
+
+export function formatErrorForDisplay(
+  error: unknown,
+  fallback = "Unexpected error",
+  fallbackCode?: string,
+): string {
+  if (error instanceof OmnyoHttpError) {
+    const message =
+      getHttpErrorMessage(error) ?? `${fallback} (HTTP ${error.status})`;
+
+    return formatErrorWithCode(message, getHttpErrorCode(error));
+  }
+
+  if (error instanceof Error) {
+    const message = extractErrorMessage(error.message) ?? fallback;
+    const code = getHttpErrorCode(error) ?? fallbackCode ?? null;
+
+    return formatErrorWithCode(message, code);
+  }
+
+  const extracted = extractErrorMessage(error);
+
+  return formatErrorWithCode(extracted ?? fallback, fallbackCode ?? null);
 }
 
 export function isQueuedMessageNotFoundError(error: unknown): boolean {

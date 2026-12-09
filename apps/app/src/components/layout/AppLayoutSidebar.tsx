@@ -10,7 +10,11 @@ import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
 import { SectionSidebar } from "@/components/sidebar/SectionSidebar";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
-import { useCloseMobileSidebar, useSidebar } from "@/components/ui/sidebar.js";
+import {
+  useCloseMobileSidebar,
+  useIsMobileSidebarClosing,
+  useIsSidebarCompactViewport,
+} from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -23,6 +27,7 @@ interface AppLayoutSidebarProps {
   mode: AppLayoutSidebarMode;
   pluginSidebar?: ActivePluginPageSidebar | null;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
   settingsToggleRoutePath: string;
 }
@@ -31,11 +36,13 @@ function PluginPageSidebarBody({
   panel,
   subPath,
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
 }: {
   panel: PluginNavPanelSlot;
   subPath: string;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
 }) {
   const closeOnMobile = useCloseMobileSidebar();
@@ -48,6 +55,7 @@ function PluginPageSidebarBody({
       testIdPrefix={`plugin-${panel.pluginId}`}
       isResizing={isResizing}
       onResizeMouseDown={onResizeMouseDown}
+      onResetSidebarWidth={onResetSidebarWidth}
     >
       <PluginSlotMount
         pluginId={panel.pluginId}
@@ -65,10 +73,12 @@ export function AppLayoutSidebar({
   mode,
   pluginSidebar = null,
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
-  const { isCompactViewport, isMobileSidebarClosing } = useSidebar();
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const isMobileSidebarClosing = useIsMobileSidebarClosing();
   const holdCurrentMode = isCompactViewport && isMobileSidebarClosing;
 
   const [lastVisible, setLastVisible] = useState<{
@@ -99,6 +109,7 @@ export function AppLayoutSidebar({
     <SidebarFooterStateProvider>
       <AppSidebar
         onResizeMouseDown={onResizeMouseDown}
+        onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
         isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
@@ -114,6 +125,7 @@ export function AppLayoutSidebar({
           renderedMode === "settings" ? (
             <SettingsSidebar
               onResizeMouseDown={onResizeMouseDown}
+              onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
           ) : renderedMode === "plugins" ? (
@@ -121,6 +133,7 @@ export function AppLayoutSidebar({
               key={renderedMode}
               workspace={renderedMode}
               onResizeMouseDown={onResizeMouseDown}
+              onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
           ) : showingPluginSidebar && renderedPluginSidebar ? (
@@ -129,6 +142,7 @@ export function AppLayoutSidebar({
               panel={renderedPluginSidebar.panel}
               subPath={renderedPluginSidebar.subPath}
               onResizeMouseDown={onResizeMouseDown}
+              onResetSidebarWidth={onResetSidebarWidth}
               isResizing={isResizing}
             />
           ) : null

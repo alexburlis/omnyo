@@ -1,4 +1,4 @@
-import { and, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   queuedMessageAutoSendAllowedAfterStop,
   queuedThreadMessages,
@@ -43,6 +43,7 @@ function readQueuedWorkFacts(db: DbConnection, threadIds: string[]) {
       payloadKind: queuedThreadMessages.payloadKind,
       senderThreadId: queuedThreadMessages.senderThreadId,
       ownerQueued: and(
+        eq(queuedThreadMessages.payloadKind, "inline"),
         isNull(queuedThreadMessages.senderThreadId),
         isNull(queuedThreadMessages.requestedByInitiator),
         isNull(queuedThreadMessages.systemNotice),

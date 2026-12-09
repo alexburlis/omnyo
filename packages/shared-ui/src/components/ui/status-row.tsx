@@ -1,6 +1,10 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Icon } from "./icon";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "./resource/row";
 
 export type StatusTone =
   | "active"
@@ -85,6 +89,8 @@ export function StatusRow({
   actions,
   leading,
   className,
+  contextMenuLabel,
+  contextMenuItems,
 }: {
   tone: StatusTone;
   title: ReactNode;
@@ -95,6 +101,8 @@ export function StatusRow({
   actions?: ReactNode;
   leading?: ReactNode;
   className?: string;
+  contextMenuLabel?: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
 }) {
   const inList = useContext(StatusListContext);
 
@@ -102,7 +110,7 @@ export function StatusRow({
     (item) => item !== null && item !== undefined && item !== false,
   );
 
-  return (
+  const row = (
     <div
       role={inList ? "listitem" : undefined}
       className={cn("flex min-w-0 items-start gap-3 px-3 py-2.5", className)}
@@ -155,6 +163,22 @@ export function StatusRow({
       )}
     </div>
   );
+
+  if (contextMenuItems && contextMenuItems.length > 0) {
+    return (
+      <ResourceContextMenu
+        label={
+          contextMenuLabel ??
+          (typeof title === "string" ? `${title} actions` : "Actions")
+        }
+        items={contextMenuItems}
+      >
+        {row}
+      </ResourceContextMenu>
+    );
+  }
+
+  return row;
 }
 
 export function StatusList({
@@ -175,7 +199,7 @@ export function StatusList({
       className={cn(
         "flex min-w-0 flex-col divide-y divide-border-seam [&>*]:min-w-0",
         variant === "card" &&
-          "overflow-hidden rounded-lg border border-border bg-card shadow-card",
+          "overflow-hidden rounded-2xl border border-border bg-card shadow-card",
         className,
       )}
     >

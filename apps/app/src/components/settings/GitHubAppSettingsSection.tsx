@@ -413,7 +413,7 @@ export function GitHubAppSettingsSection({
         {errorMessage ? (
           <p
             role="alert"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
+            className="rounded-2xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
           >
             {errorMessage}
           </p>
@@ -422,7 +422,7 @@ export function GitHubAppSettingsSection({
         {installNotice ? (
           <p
             role="status"
-            className="rounded-lg border border-border bg-surface-recessed px-3 py-2 text-xs text-subtle-foreground"
+            className="rounded-2xl border border-border bg-surface-recessed px-3 py-2 text-xs text-subtle-foreground"
           >
             {installNotice}
           </p>

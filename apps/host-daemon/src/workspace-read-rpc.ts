@@ -10,6 +10,7 @@ import {
   listHostPaths,
   readHostFile,
   readHostFileChunk,
+  readHostImageThumbnail,
   readHostRelativeFile,
 } from "./command-handlers/host-files.js";
 import { listHostCommands } from "./command-handlers/list-commands.js";
@@ -42,6 +43,8 @@ export async function executeReadonlyFilesystemCommand(
       return readHostFile(command, options);
     case "host.read_file_chunk":
       return readHostFileChunk(command);
+    case "host.read_image_thumbnail":
+      return readHostImageThumbnail(command);
     case "host.read_file_relative":
       return readHostRelativeFile(command);
     case "host.list_commands":

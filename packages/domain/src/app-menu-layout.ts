@@ -81,7 +81,7 @@ export const APP_MENU_LAYOUT: readonly {
   {
     title: "File",
     items: [
-      command("thread.new", "New Thread"),
+      command("thread.new", "New Chat"),
       command("window.new", "New Window"),
       command("panel.newTab", "New Tab"),
       command("file.quickOpen", "Open Quickly…"),
@@ -134,8 +134,6 @@ export const APP_MENU_LAYOUT: readonly {
       command("thread.search", "Search Chats…"),
       command("thread.previous", "Previous Chat"),
       command("thread.next", "Next Chat"),
-      command("thread.unreadAbove", "Previous Unread Chat"),
-      command("thread.unreadBelow", "Next Unread Chat"),
       separator,
       ...(
         [

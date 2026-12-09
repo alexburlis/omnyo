@@ -131,20 +131,14 @@ server.listen(JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8'))
   let kind: "owned" | "attached" | "unknown" | "remote-only" = "owned";
   let replacement = "0.46.1+private.1";
   let rejectStage = false;
-  let verification = Promise.resolve();
-  let verificationCalls = 0;
   let installedArtifact = artifact;
   let installedInspections = 0;
+  let installedInspection: Promise<void> | null = null;
   let stageWait = Promise.resolve();
   const journalPath = join(root, "handoff.json");
 
   const makeBoundary = () =>
     createPrivateDesktopUpdateInstaller({
-      verifyInstalledArtifact() {
-        verificationCalls += 1;
-
-        return verification;
-      },
       journalPath,
       currentVersion: () => replacement,
       protocolVersion: 234,
@@ -155,6 +149,10 @@ server.listen(JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8'))
       inspectArtifact: async () => artifact,
       inspectInstalledArtifact: async () => {
         installedInspections += 1;
+
+        if (installedInspection !== null) {
+          await installedInspection;
+        }
 
         return installedArtifact;
       },
@@ -189,14 +187,11 @@ server.listen(JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)},'utf8'))
     calls,
     child,
     journalPath,
-    setVerification(value: Promise<void>) {
-      verification = value;
-    },
-    verificationCalls() {
-      return verificationCalls;
-    },
     setInstalledArtifact(value: typeof artifact) {
       installedArtifact = value;
+    },
+    setInstalledInspection(value: Promise<void> | null) {
+      installedInspection = value;
     },
     installedInspections() {
       return installedInspections;
@@ -255,79 +250,47 @@ afterEach(async () => {
 });
 
 describe("private desktop install owner and restart boundary", () => {
-  it("waits for full bootstrap verification before creating a journal or acquiring a hold", async () => {
+  it("retains the handoff journal and exact hold while replacement verification is pending or rejected", async () => {
     const j = await journey();
-    const verification = deferred();
-    j.setVerification(verification.promise);
-    const install = j.boundary.install();
+    await j.boundary.install();
 
-    try {
-      expect(j.verificationCalls()).toBe(1);
-      expect(j.boundary.canQuitOrdinarily()).toBe(false);
-      expect(await j.requests()).toEqual([]);
-      expect(j.calls).toEqual([]);
-      await expect(stat(j.journalPath)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    } finally {
-      verification.resolve();
-      await install;
-    }
+    const journal = {
+      ...JSON.parse(await readFile(j.journalPath, "utf8")),
+      phase: "handoff",
+    };
 
-    expect(j.calls).toEqual(["native", "shutdown", "install"]);
-  });
+    await writeFile(j.journalPath, JSON.stringify(journal));
+    const initialRequests = await j.requests();
+    const pendingInspection = deferred();
+    j.setInstalledInspection(pendingInspection.promise);
+    const owner = j.recreateBoundary();
+    expect(owner.canQuitOrdinarily()).toBe(false);
+    const recovering = owner.recover();
 
-  it("rejects bootstrap verification before any journal, hold or native mutation", async () => {
-    const j = await journey();
-    const verification = deferred();
-    j.setVerification(verification.promise);
-    const install = j.boundary.install();
-
-    const rejected = expect(install).rejects.toThrow(
-      "fixture bootstrap rejected",
+    const rejected = expect(recovering).rejects.toThrow(
+      "fixture replacement rejected",
     );
 
-    verification.reject(new Error("fixture bootstrap rejected"));
+    expect(j.installedInspections()).toBe(1);
+    expect(await j.requests()).toEqual(initialRequests);
+    pendingInspection.reject(new Error("fixture replacement rejected"));
     await rejected;
-    expect(await j.requests()).toEqual([]);
-    expect(j.calls).toEqual([]);
-    expect(j.boundary.canQuitOrdinarily()).toBe(true);
-    await expect(stat(j.journalPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await j.requests()).toEqual(initialRequests);
+    expect(JSON.parse(await readFile(j.journalPath, "utf8"))).toEqual(journal);
   });
 
-  it.each(["prepared", "held", "handoff"])(
-    "retains the %s journal and exact hold while replacement verification is pending or rejected",
-    async (phase) => {
-      const j = await journey();
-      await j.boundary.install();
+  it("clears a stale remote-only handoff journal without trapping ordinary quit", async () => {
+    const j = await journey();
+    j.setKind("remote-only");
+    await j.boundary.install();
 
-      const journal = {
-        ...JSON.parse(await readFile(j.journalPath, "utf8")),
-        phase,
-      };
-
-      await writeFile(j.journalPath, JSON.stringify(journal));
-      const initialRequests = await j.requests();
-      const verification = deferred();
-      j.setVerification(verification.promise);
-      const owner = j.recreateBoundary();
-      expect(owner.canQuitOrdinarily()).toBe(phase !== "handoff");
-      const recovering = owner.recover();
-
-      const rejected = expect(recovering).rejects.toThrow(
-        "fixture replacement rejected",
-      );
-
-      expect(j.verificationCalls()).toBe(2);
-      expect(await j.requests()).toEqual(initialRequests);
-      verification.reject(new Error("fixture replacement rejected"));
-      await rejected;
-      expect(await j.requests()).toEqual(initialRequests);
-      expect(JSON.parse(await readFile(j.journalPath, "utf8"))).toEqual(
-        journal,
-      );
-    },
-  );
+    const owner = j.recreateBoundary();
+    expect(owner.canQuitOrdinarily()).toBe(true);
+    await owner.recover();
+    expect(JSON.parse(await readFile(j.journalPath, "utf8")).phase).toBe(
+      "released",
+    );
+  });
 
   it("compares the replacement against the journal independently of updater feed configuration", async () => {
     const j = await journey();

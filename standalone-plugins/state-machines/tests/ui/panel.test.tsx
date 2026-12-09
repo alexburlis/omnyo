@@ -228,6 +228,20 @@ async function mount(
           ownerRpcContext,
         ),
       ),
+    sm_exception_dismiss: async (input) =>
+      stateMachinesRpc.sm_exception_dismiss.output.parse(
+        await handlers.sm_exception_dismiss(
+          stateMachinesRpc.sm_exception_dismiss.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
+    sm_cycle_inspect: async (input) =>
+      stateMachinesRpc.sm_cycle_inspect.output.parse(
+        await handlers.sm_cycle_inspect(
+          stateMachinesRpc.sm_cycle_inspect.input.parse(input),
+          ownerRpcContext,
+        ),
+      ),
   };
 
   return renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
@@ -633,6 +647,24 @@ describe("machine hub", () => {
       threadId: "home-1",
       options: { split: true },
     });
+  });
+
+  test("a run names its project, machine and run in the app header instead of a back arrow", async () => {
+    const f = fixture();
+    const { machine, instance } = await publish(f);
+    const slot = await mount(`m/${machine.machineId}/i/${instance.instanceId}`, f);
+
+    await slot.findByRole("group", { name: /graph, 3 states/ });
+
+    expect(slot.queryByRole("button", { name: /^Back to/ })).toBeNull();
+    expect(slot.inspection.experimental_pageBreadcrumbWrites.at(-1)).toEqual([
+      { projectId: machine.projectId },
+      {
+        label: expect.any(String),
+        href: `/plugins/test-plugin/machines/m/${machine.machineId}`,
+      },
+      { label: expect.stringMatching(/^Run /) },
+    ]);
   });
 
   test("the graph tab shows the published version", async () => {

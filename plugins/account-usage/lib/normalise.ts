@@ -203,6 +203,8 @@ function statusLabel(account: AccountSummary): string {
   switch (account.status) {
     case "disabled":
       return "Disabled";
+    case "no-access":
+      return "No Claude Code access";
     case "error":
       return "Error";
     case "held":
@@ -264,6 +266,9 @@ function displayName(account: AccountSummary): string {
 }
 
 function planLabel(account: AccountSummary): string | null {
+  if (account.kind === NATIVE_CLAUDE_KIND && account.status === "error")
+    return null;
+
   if (
     account.subscriptionType !== null &&
     account.subscriptionType.length > 0

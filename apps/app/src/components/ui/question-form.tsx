@@ -1,3 +1,4 @@
+import { saveQuestionNoteImage } from "@/lib/question-note-image";
 import { useRef, useState } from "react";
 import { MarkdownPreview } from "./markdown-preview";
 import { buildMarkdownMessageLinkRouting } from "./markdown-link-routing";
@@ -28,7 +29,7 @@ function isRichPreview(preview: string): boolean {
 }
 
 function useAppQuestionFormOptions({
-  threadId: _threadId,
+  threadId,
   submissionPending = false,
   disabled,
   cancelDisabled,
@@ -72,6 +73,9 @@ function useAppQuestionFormOptions({
   return {
     options: {
       ...options,
+      saveNoteImage: threadId
+        ? (file) => saveQuestionNoteImage(threadId, file)
+        : undefined,
       disabled: disabled || pending,
       cancelDisabled: cancelDisabled || pending,
       onSelectionChange: () => {

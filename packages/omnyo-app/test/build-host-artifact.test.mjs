@@ -66,6 +66,7 @@ it("packs the canonical worker role with its state helper and verifiable private
             "pino",
             "pino-pretty",
             "pino-roll",
+            "sharp",
           ].map((name) => [name, "1.0.0"]),
         ),
       }),

@@ -105,4 +105,21 @@ describe("probeServer", () => {
       error: "HTTP 401",
     });
   });
+
+  it("strips native Expo/Swift source frame suffixes from probe errors", async () => {
+    const fetchImpl = fakeFetch({
+      "/health": {
+        throws: new TypeError(
+          "The request timed out. (at ExpoModulesCore/Promise.swift:56)",
+        ),
+      },
+    });
+
+    expect(await probeServer("http://10.0.0.5:20304", fetchImpl)).toEqual({
+      ok: false,
+      serverUrl: "http://10.0.0.5:20304",
+      stage: "health",
+      error: "The request timed out.",
+    });
+  });
 });

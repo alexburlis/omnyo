@@ -185,7 +185,7 @@ async function binding() {
         0,
     },
     buildHash: digest(
-      `${await hashFiles(resolve(root, "apps/app/dist"))}:${await hashFiles(resolve(root, "plugins/thread-list/.bundled-runtime"))}`,
+      `${await hashFiles(resolve(root, "apps/app/dist"))}:${await hashFiles(resolve(root, "standalone-plugins/chat-topics/.bundled-runtime"))}`,
     ),
     suiteHash,
   };
@@ -228,7 +228,7 @@ if (command === "prepare") {
       "turbo",
       "run",
       "prepare:bundled",
-      "--filter=omnyo-plugin-thread-list",
+      "--filter=omnyo-plugin-chat-topics",
       "--output-logs=errors-only",
     ]);
 

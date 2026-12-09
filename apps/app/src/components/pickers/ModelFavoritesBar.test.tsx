@@ -4,11 +4,12 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderComponent,
   screen,
   within,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { ComponentProps, ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   FavoriteAvailability,
@@ -16,6 +17,10 @@ import type {
 } from "./model-favorites";
 import { allModelsLabel, ModelFavoritesBar } from "./ModelFavoritesBar";
 import type { ModelSpeed } from "./ModelSpeedControl";
+
+function render(ui: ReactElement) {
+  return renderComponent(ui, { wrapper: TooltipProvider });
+}
 
 afterEach(() => {
   cleanup();

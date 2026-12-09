@@ -1,12 +1,20 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import * as Menu from "@radix-ui/react-dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
 import { toast } from "sonner";
 import { z } from "zod";
 import {
   definePluginApp,
   experimental_Icon as Icon,
+  experimental_THREAD_ACTION_GROUPS,
+  experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_usePluginId,
   experimental_useProviders,
   experimental_useThreadActions,
@@ -126,24 +134,22 @@ interface ActionMenuProps {
 
 function ActionMenu({ label, children }: ActionMenuProps) {
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button type="button" className="bt-icon-button bt-menu-trigger" aria-label={label}>
           <Icon name="MoreHorizontal" aria-hidden className="bt-icon" />
         </button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          className="bt-menu"
-          side="right"
-          align="start"
-          sideOffset={6}
-          collisionPadding={8}
-        >
-          {children}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        size="compact"
+        side="right"
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+      >
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -152,14 +158,15 @@ interface ItemProps {
   children: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  variant?: "default" | "destructive";
 }
 
-function MenuItem({ icon, children, onSelect, disabled }: ItemProps) {
+function MenuItem({ icon, children, onSelect, disabled, variant }: ItemProps) {
   return (
-    <Menu.Item className="bt-menu-item" onSelect={onSelect} disabled={disabled}>
-      <Icon name={icon} className="bt-icon" aria-hidden />
+    <DropdownMenuItem variant={variant} onSelect={onSelect} disabled={disabled}>
+      <Icon name={icon} aria-hidden />
       {children}
-    </Menu.Item>
+    </DropdownMenuItem>
   );
 }
 
@@ -211,7 +218,7 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
     return committedDraft;
   };
 
-  const threadActions = experimental_useThreadActions({
+  const threadTarget = {
     id: thread.id,
     projectId: thread.projectId,
     parentThreadId: thread.parentThreadId,
@@ -225,7 +232,9 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
       thread.environment?.id == null
         ? null
         : { id: thread.environment.id, path: thread.environment.path },
-  });
+  };
+
+  const threadActions = experimental_useThreadActions(threadTarget);
 
   const isActionDisabled = (id: "pin" | "read" | "archive" | "delete") =>
     threadActions.some((item) => item.key === `omnyo--core/${id}` && item.action.disabled === true);
@@ -261,180 +270,199 @@ const ChatRow = memo(function ChatRow({ item, active, toggle, onNavigate }: Chat
   };
 
   return (
-    <div
-      className="bt-row omnyo-sidebar-hover-actions-row"
-      data-branch-row={thread.id}
-      data-active={active}
-      data-family={family}
-      data-depth={depth}
-      style={{ paddingInlineStart: 4 + Math.min(Math.max(0, depth - 1), 5) * 12 }}
+    <ThreadActionsContextMenu
+      thread={threadTarget}
+      disabled={renameState.kind === "editing"}
+      requestRename={() => dispatchRename({ type: "START", title: thread.displayTitle })}
+      inline={[
+        {
+          key: "branch",
+          group: experimental_THREAD_ACTION_GROUPS.organize,
+          action: {
+            label: "Branch chat",
+            icon: "GitBranch",
+            disabled: busy,
+            run: () => void branch(),
+          },
+        },
+      ]}
     >
-      {node.children.length > 0 ? (
+      <div
+        className="bt-row omnyo-sidebar-hover-actions-row"
+        data-branch-row={thread.id}
+        data-active={active}
+        data-family={family}
+        data-depth={depth}
+        style={{ paddingInlineStart: 4 + Math.min(Math.max(0, depth - 1), 5) * 12 }}
+      >
+        {node.children.length > 0 ? (
+          <button
+            type="button"
+            className="bt-disclosure"
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? "Expand" : "Collapse"} branches of ${thread.displayTitle}`}
+            onClick={() => toggle(item.key)}
+          >
+            <Icon
+              name={collapsed ? "ChevronRight" : "ChevronDown"}
+              className="size-3 shrink-0"
+              aria-hidden
+            />
+          </button>
+        ) : (
+          <span className="bt-junction" data-branch={depth > 0} aria-hidden />
+        )}
+        {renameState.kind === "editing" ? (
+          <input
+            className="flex-1 min-w-0 h-[27px] px-1 py-0.5 border border-ring rounded bg-background text-foreground text-xs outline-none"
+            aria-label="Chat title"
+            autoFocus
+            value={renameState.draft}
+            onChange={(event) => dispatchRename({ type: "CHANGE", draft: event.target.value })}
+            onBlur={saveTitle}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                dispatchRename({ type: "CANCEL" });
+              }
+
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <a
+            {...splitProps}
+            href={thread.href}
+            className="bt-chat-link"
+            data-sidebar-thread-id={thread.id}
+            data-sidebar-thread-shortcut-target=""
+            data-unread={thread.isUnread}
+            aria-current={active ? "page" : undefined}
+            aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+            title={thread.displayTitle}
+            onClick={(event) => {
+              if (
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                navigate.toThread(thread.id);
+                onNavigate();
+              }
+            }}
+          >
+            <span className="bt-chat-title">
+              <ThreadTitle threadId={thread.id} />
+            </span>
+          </a>
+        )}
+        {family && depth === 0 ? (
+          <span className="shrink-0 text-[9px] text-muted-foreground mx-0.5" title="Original chat">
+            Original
+          </span>
+        ) : null}
+        {node.children.length > 0 ? (
+          <span
+            className="bt-count"
+            title={`${node.count - 1} branches${attention > 0 ? ` · ${attention} need attention` : ""}`}
+            data-attention={collapsed && attention > 0}
+          >
+            {node.count - 1}
+          </span>
+        ) : null}
+        {shortcut ? (
+          <kbd className="text-[10px] text-muted-foreground">{shortcut.label}</kbd>
+        ) : icon ? (
+          <span
+            className="bt-status"
+            role="img"
+            aria-label={label ?? "Chat status"}
+            title={label ?? undefined}
+            data-tone={mark?.tone}
+          >
+            <Icon
+              name={icon}
+              className={icon === "Spinner" ? "bt-icon bt-spin" : "bt-icon"}
+              aria-hidden
+            />
+          </span>
+        ) : null}
         <button
           type="button"
-          className="bt-disclosure"
-          aria-expanded={!collapsed}
-          aria-label={`${collapsed ? "Expand" : "Collapse"} branches of ${thread.displayTitle}`}
-          onClick={() => toggle(item.key)}
+          className="bt-icon-button bt-row-branch"
+          aria-label={`Branch from ${thread.displayTitle}`}
+          title="Branch chat"
+          disabled={busy}
+          onClick={() => void branch()}
         >
           <Icon
-            name={collapsed ? "ChevronRight" : "ChevronDown"}
-            className="size-3 shrink-0"
+            name={busy ? "Spinner" : "GitBranch"}
+            className={busy ? "bt-icon bt-spin" : "bt-icon"}
             aria-hidden
           />
         </button>
-      ) : (
-        <span className="bt-junction" data-branch={depth > 0} aria-hidden />
-      )}
-      {renameState.kind === "editing" ? (
-        <input
-          className="flex-1 min-w-0 h-[27px] px-1 py-0.5 border border-ring rounded bg-background text-foreground text-xs outline-none"
-          aria-label="Chat title"
-          autoFocus
-          value={renameState.draft}
-          onChange={(event) => dispatchRename({ type: "CHANGE", draft: event.target.value })}
-          onBlur={saveTitle}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              dispatchRename({ type: "CANCEL" });
-            }
-
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-        />
-      ) : (
-        <a
-          {...splitProps}
-          href={thread.href}
-          className="bt-chat-link"
-          data-sidebar-thread-id={thread.id}
-          data-sidebar-thread-shortcut-target=""
-          data-unread={thread.isUnread}
-          aria-current={active ? "page" : undefined}
-          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-          title={thread.displayTitle}
-          onClick={(event) => {
-            if (
-              event.button === 0 &&
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.shiftKey &&
-              !event.altKey
-            ) {
-              event.preventDefault();
-              navigate.toThread(thread.id);
-              onNavigate();
-            }
-          }}
-        >
-          <span className="bt-chat-title">
-            <ThreadTitle threadId={thread.id} />
-          </span>
-        </a>
-      )}
-      {family && depth === 0 ? (
-        <span className="shrink-0 text-[9px] text-muted-foreground mx-0.5" title="Original chat">
-          Original
-        </span>
-      ) : null}
-      {node.children.length > 0 ? (
-        <span
-          className="bt-count"
-          title={`${node.count - 1} branches${attention > 0 ? ` · ${attention} need attention` : ""}`}
-          data-attention={collapsed && attention > 0}
-        >
-          {node.count - 1}
-        </span>
-      ) : null}
-      {shortcut ? (
-        <kbd className="text-[10px] text-muted-foreground">{shortcut.label}</kbd>
-      ) : icon ? (
-        <span
-          className="bt-status"
-          role="img"
-          aria-label={label ?? "Chat status"}
-          title={label ?? undefined}
-          data-tone={mark?.tone}
-        >
-          <Icon
-            name={icon}
-            className={icon === "Spinner" ? "bt-icon bt-spin" : "bt-icon"}
-            aria-hidden
-          />
-        </span>
-      ) : null}
-      <button
-        type="button"
-        className="bt-icon-button bt-row-branch"
-        aria-label={`Branch from ${thread.displayTitle}`}
-        title="Branch chat"
-        disabled={busy}
-        onClick={() => void branch()}
-      >
-        <Icon
-          name={busy ? "Spinner" : "GitBranch"}
-          className={busy ? "bt-icon bt-spin" : "bt-icon"}
-          aria-hidden
-        />
-      </button>
-      <ActionMenu label={`Chat actions for ${thread.displayTitle}`}>
-        <MenuItem icon="GitBranch" disabled={busy} onSelect={() => void branch()}>
-          Branch chat
-        </MenuItem>
-        {isAvailable ? (
+        <ActionMenu label={`Chat actions for ${thread.displayTitle}`}>
+          <MenuItem icon="GitBranch" disabled={busy} onSelect={() => void branch()}>
+            Branch chat
+          </MenuItem>
+          {isAvailable ? (
+            <MenuItem
+              icon="LayoutColumns"
+              onSelect={() => {
+                navigate.toThread(thread.id, { split: true });
+                onNavigate();
+              }}
+            >
+              Open in split
+            </MenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
           <MenuItem
-            icon="LayoutColumns"
+            icon="Edit"
             onSelect={() => {
-              navigate.toThread(thread.id, { split: true });
-              onNavigate();
+              dispatchRename({ type: "START", title: thread.displayTitle });
             }}
           >
-            Open in split
+            Rename
           </MenuItem>
-        ) : null}
-        <Menu.Separator className="h-px m-1 bg-border" />
-        <MenuItem
-          icon="Edit"
-          onSelect={() => {
-            dispatchRename({ type: "START", title: thread.displayTitle });
-          }}
-        >
-          Rename
-        </MenuItem>
-        <MenuItem
-          icon="Pin"
-          disabled={isActionDisabled("pin")}
-          onSelect={() => runThreadAction("pin")}
-        >
-          {thread.isPinned ? "Unpin" : "Pin"}
-        </MenuItem>
-        <MenuItem
-          icon="Mail"
-          disabled={isActionDisabled("read")}
-          onSelect={() => runThreadAction("read")}
-        >
-          {thread.isUnread ? "Mark as read" : "Mark as unread"}
-        </MenuItem>
-        <Menu.Separator className="h-px m-1 bg-border" />
-        <MenuItem
-          icon="Archive"
-          disabled={isActionDisabled("archive")}
-          onSelect={() => runThreadAction("archive")}
-        >
-          Archive
-        </MenuItem>
-        <MenuItem
-          icon="Trash"
-          disabled={isActionDisabled("delete")}
-          onSelect={() => runThreadAction("delete")}
-        >
-          Delete
-        </MenuItem>
-      </ActionMenu>
-    </div>
+          <MenuItem
+            icon="Pin"
+            disabled={isActionDisabled("pin")}
+            onSelect={() => runThreadAction("pin")}
+          >
+            {thread.isPinned ? "Unpin" : "Pin"}
+          </MenuItem>
+          <MenuItem
+            icon="Mail"
+            disabled={isActionDisabled("read")}
+            onSelect={() => runThreadAction("read")}
+          >
+            {thread.isUnread ? "Mark as read" : "Mark as unread"}
+          </MenuItem>
+          <DropdownMenuSeparator />
+          <MenuItem
+            icon="Archive"
+            disabled={isActionDisabled("archive")}
+            onSelect={() => runThreadAction("archive")}
+          >
+            Archive
+          </MenuItem>
+          <MenuItem
+            icon="Trash"
+            variant="destructive"
+            disabled={isActionDisabled("delete")}
+            onSelect={() => runThreadAction("delete")}
+          >
+            Delete
+          </MenuItem>
+        </ActionMenu>
+      </div>
+    </ThreadActionsContextMenu>
   );
 });
 
@@ -643,7 +671,7 @@ function BranchTree({ activeThreadId, onNavigate, isCompactViewport }: PluginThr
       const { preferences } = await sdk.system.uiPreferences.list();
       await sdk.system.uiPreferences.set({
         key: "sidebar.threadListProvider",
-        value: "thread-list/thread-list",
+        value: "chat-topics/topics",
         expectedRevision: preferences["sidebar.threadListProvider"].revision,
       });
     } catch {

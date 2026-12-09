@@ -6,9 +6,12 @@ import {
   type DbQueryConnection,
 } from "@omnyo/db";
 import {
+  FAILURE_ERROR_CODES,
   INBOX_GOAL_VERDICT_HOLD_MS,
   clientTurnRequestIdSchema,
   INBOX_RETRY_DECISION_MS,
+  formatErrorWithCode,
+  isGenericFailureReason,
   type ClientTurnRequestId,
   type InboxIncident,
   type InboxProducerKind,
@@ -16,6 +19,7 @@ import {
   type InboxReceiptCause,
   type TurnRequestEventData,
 } from "@omnyo/domain";
+import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { ApiError } from "../../errors.js";
 import { z } from "zod";
 import {
@@ -203,6 +207,7 @@ export interface InboxRunEndArgs {
   threadId: string;
   outcome: InboxRunOutcome;
   reason: string | null;
+  errorCode?: string | null;
   summary: string | null;
   requestId?: ClientTurnRequestId;
   retryDecider: boolean;
@@ -270,11 +275,34 @@ export function applyInboxRunEnd(
         args.now,
       );
 
+    const explicitReason = args.reason?.trim() || null;
+    const explicitCode = args.errorCode ?? null;
+
+    const resolved =
+      explicitReason === null ||
+      isGenericFailureReason(explicitReason) ||
+      explicitCode === null
+        ? resolveFailedTurnDetails(db, thread.id, {
+            turnId: mark?.turnId ?? null,
+          })
+        : null;
+
+    const reason =
+      explicitReason !== null && !isGenericFailureReason(explicitReason)
+        ? explicitReason
+        : (resolved?.message ??
+          explicitReason ??
+          "The turn failed without reporting an error.");
+
+    const errorCode =
+      explicitCode ?? resolved?.code ?? FAILURE_ERROR_CODES.turnFailedUnknown;
+
     recordFailure(db, {
       threadId: thread.id,
       turnId: mark?.turnId ?? null,
       requestId: args.requestId,
-      reason: args.reason ?? "The turn failed.",
+      reason,
+      errorCode,
       retryDecider: args.retryDecider,
       heldWaitId:
         wait !== null &&
@@ -591,6 +619,7 @@ function recordFailure(
     turnId: string | null;
     requestId?: ClientTurnRequestId;
     reason: string;
+    errorCode?: string | null;
     retryDecider: boolean;
     heldWaitId: string | null;
     now: number;
@@ -612,6 +641,7 @@ function recordFailure(
     waitId: args.heldWaitId,
     state: args.retryDecider ? "deciding" : "actionable",
     reason: args.reason,
+    errorCode: args.errorCode ?? null,
     decisionDeadline: args.retryDecider
       ? args.now + INBOX_RETRY_DECISION_MS
       : null,
@@ -638,7 +668,10 @@ export function makeFailureActionable(
   const receipt = writeReceipt(db, {
     threadId: failure.threadId,
     cause: "problem",
-    summary: `Failed: ${failure.reason}`,
+    summary: formatErrorWithCode(
+      `Failed: ${failure.reason}`,
+      failure.errorCode,
+    ),
     outcomeRef: failure.id,
     waitId: null,
     coveredInputIds: [],

@@ -193,7 +193,7 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
           .filter(
             (plugin) =>
               process.env.OMNYO_PERFORMANCE_SUITE !== "1" ||
-              plugin.name !== "thread-list",
+              plugin.name !== "chat-topics",
           )
           .map((p) => `builtin:${p.name}`),
         detail: "Provider fixture already registered",
@@ -285,6 +285,40 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
                   ["plugins-changed"],
                   ALL_USERS_AUDIENCE,
                 ),
+            }),
+          );
+          completed = true;
+
+          return;
+        }
+
+        const windowTabsOutput =
+          process.env.OMNYO_FRONTEND_WINDOW_TABS_PROOF_OUTPUT;
+
+        if (windowTabsOutput) {
+          const proof = await import(
+            new URL(
+              "../../../../tests/qa/window-tabs/proof.mjs",
+              import.meta.url,
+            ).href
+          );
+
+          results.push(
+            await proof.runWindowTabsProof({
+              browser,
+              origin,
+              localAuthToken: app.localAuthToken,
+              threadPath,
+              expectedThreadText:
+                "Performance answer 39. This synthetic completed message is readable.",
+              output: windowTabsOutput,
+              appBuild: {
+                dist: appDist,
+                indexSha256: createHash("sha256")
+                  .update(await readFile(resolve(appDist, "index.html")))
+                  .digest("hex"),
+              },
+              validateRegistry: pluginListResponseSchema.parse,
             }),
           );
           completed = true;

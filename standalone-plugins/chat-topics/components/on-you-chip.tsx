@@ -7,6 +7,11 @@ import {
   useComposer,
   useSdk,
 } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { matchOnYou, onYouCandidates } from "../lib/on-you.ts";
 
 export function OnYouChip() {
@@ -48,37 +53,74 @@ export function OnYouChip() {
   };
 
   return (
-    <div className="ct-on-you" role="status">
-      <span className="min-w-0 truncate">On you: {match.event}</span>
-      {plain ? (
-        <button type="button" className="ct-on-you-action" onClick={sendThere}>
-          Send there instead
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="ct-on-you-action"
-          onClick={() => navigate.toThread(match.threadId, chatTapOptions())}
-        >
-          Open {match.title}
-        </button>
-      )}
-      {failed?.waitId === match.waitId && failed.text === composer.text ? (
-        <span className="text-[var(--destructive,var(--foreground))]">
-          Not sent; your draft is still here.
-        </span>
-      ) : null}
-      <button
-        type="button"
-        className="ct-on-you-dismiss"
-        aria-label="Dismiss"
-        onClick={() => {
-          setFailed(null);
-          setDismissed(new Set([...dismissed, match.waitId]));
-        }}
+    <ResourceContextMenu
+      label={match.title}
+      items={[
+        ...(plain
+          ? [
+              {
+                label: "Send there instead",
+                onSelect: sendThere,
+              },
+            ]
+          : []),
+        {
+          label: `Open ${match.title}`,
+          icon: "ArrowUpRight",
+          onSelect: () => navigate.toThread(match.threadId, chatTapOptions()),
+        },
+        { kind: "separator" },
+        {
+          label: "Dismiss",
+          icon: "X",
+          onSelect: () => {
+            setFailed(null);
+            setDismissed(new Set([...dismissed, match.waitId]));
+          },
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+    >
+      <Notice
+        role="status"
+        heading="On you:"
+        actions={
+          <>
+            {plain ? (
+              <Button variant="soft" size="xs" onClick={sendThere}>
+                Send there instead
+              </Button>
+            ) : (
+              <Button
+                variant="soft"
+                size="xs"
+                className="max-w-56"
+                onClick={() => navigate.toThread(match.threadId, chatTapOptions())}
+              >
+                <span className="min-w-0 truncate">Open {match.title}</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss"
+              onClick={() => {
+                setFailed(null);
+                setDismissed(new Set([...dismissed, match.waitId]));
+              }}
+            >
+              <Icon name="X" aria-hidden />
+            </Button>
+          </>
+        }
+        footer={
+          failed?.waitId === match.waitId && failed.text === composer.text ? (
+            <span className="text-destructive-text">Not sent; your draft is still here.</span>
+          ) : null
+        }
       >
-        ×
-      </button>
-    </div>
+        {match.event}
+      </Notice>
+    </ResourceContextMenu>
   );
 }

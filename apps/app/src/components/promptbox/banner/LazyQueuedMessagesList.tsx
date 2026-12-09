@@ -72,7 +72,7 @@ function QueuedMessagesCardFrame({
       attachedToComposer={attached}
       style={{ height }}
       className={cn(
-        "relative z-10 flex min-h-0 flex-col overflow-hidden rounded-xl bg-surface-raised-solid shadow-lift",
+        "relative z-10 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-surface-raised-solid shadow-lift",
         attached ? "rounded-b-none border-b-0 pb-3" : "mb-0 pb-4",
       )}
     >

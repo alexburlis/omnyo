@@ -1,3 +1,5 @@
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -24,7 +26,14 @@ import {
   useNow,
 } from "../primitives.js";
 import type { Selection } from "../routes.js";
-import { FloatingPanel, MachineTabs, Page, PublishedChip, useGo } from "../shell.js";
+import {
+  FloatingPanel,
+  MachineTabs,
+  Page,
+  PublishedChip,
+  useGo,
+  useMachineCrumbs,
+} from "../shell.js";
 
 const NOOP = () => undefined;
 
@@ -32,13 +41,14 @@ export function VersionList({ machineId }: { machineId: string }) {
   const versions = useVersions(machineId);
   const machines = useMachines(null);
   const machine = machines.data?.find((item) => item.machineId === machineId);
+  const crumbs = useMachineCrumbs(machineId);
   const go = useGo();
   const now = useNow(true, 60_000);
   const sorted = [...(versions.data ?? [])].sort((a, b) => b.number - a.number);
 
   return (
     <Page
-      back={{ label: "All state machines", route: { screen: "list" } }}
+      crumbs={crumbs}
       title={machine?.name ?? "Versions"}
       titleExtra={
         machine === undefined ? undefined : (
@@ -76,39 +86,81 @@ export function VersionList({ machineId }: { machineId: string }) {
             </thead>
             <tbody>
               {sorted.map((version, index) => (
-                <tr key={version.versionId} className="stm-table-row">
-                  <td className="stm-table-primary">
-                    <button
-                      type="button"
-                      className="stm-row-link stm-row-link--inline"
-                      onClick={() =>
+                <ResourceContextMenu
+                  key={version.versionId}
+                  label={`v${version.number}`}
+                  items={[
+                    {
+                      label: "Open version",
+                      icon: "ArrowUpRight",
+                      onSelect: () =>
                         go({
                           screen: "version",
                           machineId,
                           versionId: version.versionId,
                           compareWith: null,
                           selection: null,
-                        })
-                      }
-                    >
-                      <span className="stm-row-title">v{version.number}</span>
-                      {index === 0 ? <Chip tone="success">Latest</Chip> : null}
-                    </button>
-                  </td>
-                  <td className="text-muted-foreground">
-                    <TimeAgo at={version.publishedAt} now={now} />
-                  </td>
-                  <td className="stm-hide-compact">
-                    {version.note.length > 0 ? (
-                      <span className="stm-row-sub" title={version.note}>
-                        {version.note}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td className="stm-table-end tabular-nums">{version.instanceCount}</td>
-                </tr>
+                        }),
+                    },
+                    { kind: "separator" },
+                    {
+                      label: "Copy version number",
+                      icon: "Copy",
+                      onSelect: () =>
+                        void experimental_copyToClipboard({ text: `v${version.number}` }),
+                    },
+                    {
+                      label: "Copy version ID",
+                      icon: "Copy",
+                      onSelect: () =>
+                        void experimental_copyToClipboard({ text: version.versionId }),
+                    },
+                    ...(version.note.length > 0
+                      ? [
+                          {
+                            label: "Copy note",
+                            icon: "FileText" as const,
+                            onSelect: () =>
+                              void experimental_copyToClipboard({ text: version.note }),
+                          },
+                        ]
+                      : []),
+                  ]}
+                >
+                  <tr className="stm-table-row">
+                    <td className="stm-table-primary">
+                      <button
+                        type="button"
+                        className="stm-row-link stm-row-link--inline"
+                        onClick={() =>
+                          go({
+                            screen: "version",
+                            machineId,
+                            versionId: version.versionId,
+                            compareWith: null,
+                            selection: null,
+                          })
+                        }
+                      >
+                        <span className="stm-row-title">v{version.number}</span>
+                        {index === 0 ? <Chip tone="success">Latest</Chip> : null}
+                      </button>
+                    </td>
+                    <td className="text-muted-foreground">
+                      <TimeAgo at={version.publishedAt} now={now} />
+                    </td>
+                    <td className="stm-hide-compact">
+                      {version.note.length > 0 ? (
+                        <span className="stm-row-sub" title={version.note}>
+                          {version.note}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="stm-table-end tabular-nums">{version.instanceCount}</td>
+                  </tr>
+                </ResourceContextMenu>
               ))}
             </tbody>
           </table>
@@ -272,14 +324,13 @@ export function VersionScreen({
     }
   };
 
-  const back = {
-    label: machine === undefined ? "Back to the machine" : `Back to ${machine.name}`,
-    route: { screen: "machine" as const, machineId },
-  };
+  const crumbs = useMachineCrumbs(machineId, [
+    { label: version.data === undefined ? "Version" : `Version ${version.data.number}` },
+  ]);
 
   if (version.data === undefined)
     return (
-      <Page back={back} title="Version">
+      <Page crumbs={crumbs} title="Version">
         {version.error === null ? (
           <Skeleton rows={4} height={48} />
         ) : (
@@ -307,7 +358,7 @@ export function VersionScreen({
   return (
     <Page
       flush
-      back={back}
+      crumbs={crumbs}
       title={machine?.name ?? `v${version.data.number}`}
       titleExtra={<Chip tone="selected">v{version.data.number}</Chip>}
       meta={

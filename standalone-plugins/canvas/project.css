@@ -494,8 +494,7 @@
 
 .cnv-project-contents,
 .cnv-project-form,
-.cnv-project-journal,
-.cnv-project-section-tools {
+.cnv-project-journal {
   position: absolute;
   z-index: 6;
   box-sizing: border-box;
@@ -632,40 +631,25 @@
   position: absolute;
   top: 2px;
   right: 2px;
-}
-.cnv-project-row-menu > summary {
   display: grid;
   place-items: center;
   width: 26px;
   height: 26px;
+  border: 0;
   border-radius: 7px;
+  background: transparent;
   color: var(--muted-foreground);
-  list-style: none;
   cursor: pointer;
   opacity: 0;
 }
-.cnv-project-row-menu > summary::-webkit-details-marker {
-  display: none;
-}
-.cnv-project-view-row:hover .cnv-project-row-menu > summary,
-.cnv-project-view-row:focus-within .cnv-project-row-menu > summary,
-.cnv-project-row-menu[open] > summary {
+.cnv-project-view-row:hover .cnv-project-row-menu,
+.cnv-project-view-row:focus-within .cnv-project-row-menu,
+.cnv-project-row-menu[data-state="open"] {
   opacity: 1;
 }
 .cnv-project-view-row:hover > .cnv-project-row,
 .cnv-project-view-row:focus-within > .cnv-project-row {
   padding-right: 32px;
-}
-.cnv-project-row-menu > .cnv-project-menu {
-  position: absolute;
-  top: 28px;
-  right: 0;
-  z-index: 7;
-  width: 232px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--material-raised, var(--popover, var(--card)));
-  box-shadow: var(--shadow-lg);
 }
 .cnv-project-section-row > summary {
   display: flex;
@@ -722,53 +706,6 @@
 }
 .cnv-project-panel-group > summary > .cnv-project-row-meta {
   margin-left: auto;
-}
-
-.cnv-project-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 4px;
-}
-.cnv-project-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 30px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.cnv-project-menu-item > .cnv-project-icon {
-  width: 15px;
-  height: 15px;
-  color: var(--muted-foreground);
-}
-.cnv-project-menu-item:hover,
-.cnv-project-menu-item:focus-visible {
-  outline: none;
-  background: var(--accent);
-
-  --muted-foreground: var(--muted-foreground-on-fill);
-  --subtle-foreground: var(--subtle-foreground-on-fill);
-}
-.cnv-project-menu-item[data-tone="destructive"],
-.cnv-project-menu-item[data-tone="destructive"] > .cnv-project-icon {
-  color: var(--destructive-text);
-}
-.cnv-project-section-tools {
-  top: 12px;
-  right: 12px;
-  width: 232px;
 }
 
 .cnv-project-form {

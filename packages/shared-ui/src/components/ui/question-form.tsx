@@ -40,6 +40,7 @@ import { useQuestionFormDraft } from "./question-form-draft";
 export type QuestionFormSize = "compact" | "comfortable";
 
 export interface QuestionFormControllerOptions {
+  saveNoteImage?: (file: File) => Promise<string>;
   draftKey?: string;
   questions: readonly Question[];
   disabled: boolean;
@@ -71,6 +72,8 @@ export interface QuestionFormController {
   goToQuestion(index: number): void;
   toggleOption(value: string, advance?: boolean): void;
   setNote(text: string): void;
+  savingImage: boolean;
+  attachNoteImages?: (files: File[]) => Promise<void>;
   focusNote(): void;
   setVoiceBusy(active: boolean): void;
   /** Next, or Submit on the last question. */
@@ -153,6 +156,7 @@ function useAutoGrow(
 
 export function useQuestionFormController({
   draftKey,
+  saveNoteImage,
   questions,
   disabled: inputDisabled,
   cancelDisabled: inputCancelDisabled,
@@ -160,15 +164,25 @@ export function useQuestionFormController({
   onSubmit,
   onCancel,
 }: QuestionFormControllerOptions): QuestionFormController | null {
-  const { formState, setFormState, currentIndex, setCurrentIndex, clearDraft } =
-    useQuestionFormDraft(draftKey, questions);
+  const {
+    formState,
+    setFormState,
+    currentIndex,
+    setCurrentIndex,
+    clearDraft,
+    savingImage,
+    setSavingImage,
+  } = useQuestionFormDraft(draftKey, questions);
 
   const [settledAction, setSettledAction] = useState<
     "submit" | "cancel" | null
   >(null);
 
-  const disabled = inputDisabled || settledAction !== null;
-  const cancelDisabled = inputCancelDisabled || settledAction !== null;
+  const disabled = inputDisabled || savingImage || settledAction !== null;
+
+  const cancelDisabled =
+    inputCancelDisabled || savingImage || settledAction !== null;
+
   const [voiceBusy, setVoiceBusy] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -305,9 +319,14 @@ export function useQuestionFormController({
   );
 
   const handleSetNote = useCallback(
-    (question: Question, text: string): void => {
+    (
+      question: Question,
+      value: string | ((previous: string) => string),
+    ): void => {
       cancelAdvance();
       updateQuestionState(question, (state) => {
+        const text = typeof value === "string" ? value : value(state.otherText);
+
         if (question.options.length === 0)
           return { ...state, otherText: text, otherSelected: true };
 
@@ -409,6 +428,24 @@ export function useQuestionFormController({
     toggleOption: (value, advanceAfter) =>
       handleToggleOption(currentQuestion, value, advanceAfter),
     setNote: (text) => handleSetNote(currentQuestion, text),
+    savingImage,
+    attachNoteImages:
+      saveNoteImage &&
+      (async (files) => {
+        cancelAdvance();
+        setSavingImage(true);
+
+        try {
+          for (const file of files) {
+            const reference = await saveNoteImage(file);
+            handleSetNote(currentQuestion, (previous) =>
+              previous ? `${previous}\n${reference}` : reference,
+            );
+          }
+        } finally {
+          setSavingImage(false);
+        }
+      }),
     focusNote,
     setVoiceBusy,
     advance,
@@ -474,7 +511,7 @@ function ShortcutKey({
     <kbd
       aria-hidden="true"
       className={cn(
-        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
+        "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border border-(--material-line) bg-surface-raised px-1 font-sans text-xs tabular-nums text-subtle-foreground pointer-coarse:hidden",
         className,
       )}
     >
@@ -508,7 +545,7 @@ function OptionMark({
       className={cn(
         "mt-0.5 flex shrink-0 items-center justify-center border-[1.5px]",
         comfortable ? "size-[18px]" : "size-4",
-        multiSelect ? "rounded-[5px]" : "rounded-full",
+        multiSelect ? "rounded-sm" : "rounded-full",
         checked ? "border-primary text-primary" : "border-input",
       )}
     >
@@ -793,7 +830,7 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-[10px] border text-left disabled:cursor-default",
+        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[3px] rounded-xl border text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         comfortable ? "gap-x-3 py-3 pl-3.5 pr-3" : "gap-x-2.5 py-2 pl-3 pr-2.5",
@@ -923,6 +960,22 @@ function QuestionNoteInput({
     [formRef],
   );
 
+  const picker = useRef<HTMLInputElement>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  const attachImages = async (files: File[]) => {
+    if (!controller.attachNoteImages || controller.disabled) return;
+    setImageError(null);
+
+    try {
+      await controller.attachNoteImages(files);
+    } catch (error) {
+      setImageError(
+        error instanceof Error ? error.message : "Couldn’t attach the image.",
+      );
+    }
+  };
+
   const shortcut = answerField
     ? undefined
     : shortcuts.get(String(question.options.length));
@@ -952,6 +1005,15 @@ function QuestionNoteInput({
               ? NOTE_PLACEHOLDER
               : OWN_ANSWER_PLACEHOLDER
         }
+        onPaste={(event) => {
+          const images = Array.from(event.clipboardData.files).filter((file) =>
+            file.type.startsWith("image/"),
+          );
+
+          if (!controller.attachNoteImages || images.length === 0) return;
+          event.preventDefault();
+          void attachImages(images);
+        }}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onValueChange={controller.setNote}
@@ -967,7 +1029,7 @@ function QuestionNoteInput({
           controller.advance();
         }}
         className={cn(
-          "block w-full resize-none overflow-y-auto rounded-[10px] border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
+          "block w-full resize-none overflow-y-auto rounded-xl border border-(--material-line) bg-surface-recessed leading-5 text-foreground placeholder:text-muted-foreground focus-visible:bg-background disabled:cursor-default",
           FIELD_FOCUS_RING_CLASS,
           CONTROL_HOVER_TRANSITION,
           comfortable
@@ -980,6 +1042,38 @@ function QuestionNoteInput({
           maxHeight: `${heights.max}px`,
         }}
       />
+      {controller.attachNoteImages ? (
+        <>
+          <input
+            ref={picker}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            aria-label="Choose note images"
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              void attachImages(files);
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={controller.disabled || controller.voiceBusy}
+            onClick={() => picker.current?.click()}
+          >
+            <Icon name="Paperclip" className="size-3.5" />{" "}
+            {controller.savingImage ? "Adding image…" : "Add image"}
+          </Button>
+          {imageError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {imageError}
+            </p>
+          ) : null}
+        </>
+      ) : null}
       {shortcut && !focused && value === "" ? (
         <ShortcutKey
           label={shortcut.label}
@@ -1029,7 +1123,7 @@ export function QuestionFormActions({
   return (
     <div
       data-question-form-actions=""
-      className="flex shrink-0 items-center gap-2"
+      className="@container flex shrink-0 items-center gap-2 @max-[20rem]:[&_button]:px-4"
     >
       <Button
         type="button"
@@ -1063,7 +1157,7 @@ export function QuestionFormActions({
           <span
             data-question-submit-hint=""
             aria-hidden="true"
-            className="shrink-0 text-xs text-subtle-foreground"
+            className="shrink-0 text-xs text-subtle-foreground pointer-coarse:hidden"
           >
             {hint}
           </span>
@@ -1277,6 +1371,7 @@ export interface QuestionFormProps {
   renderRichPreview?: (preview: string) => ReactNode;
   /** Renders `question.context` as rich content. Without it the context is plain text. */
   renderRichContext?: (context: string) => ReactNode;
+  saveNoteImage?: (file: File) => Promise<string>;
   draftKey?: string;
   progressTarget?: HTMLElement | null;
   questions: readonly Question[];

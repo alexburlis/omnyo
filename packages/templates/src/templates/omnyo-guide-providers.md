@@ -144,7 +144,7 @@ composers, phones, and the plugin experimental_ProviderModelPicker keep the
 model button. A favorite the machine cannot run is dimmed with the reason and
 never replaced by a nearby model. In an existing chat, another provider's
 favorites appear as new-chat chips and as Favorites rows with a New chat label;
-choosing one starts a handoff to a new thread. Hidden models fold under the
+choosing one starts a handoff to a new chat. Hidden models fold under the
 provider's "N more" row and stay searchable; hiding never changes defaults or
 saved selections.
 

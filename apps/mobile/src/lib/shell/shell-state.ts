@@ -126,12 +126,13 @@ export function resolveShellLoadPath(input: {
   scope: string | null;
   openPath: ShellPath | null;
   visitedPath: ShellPath | null;
+  rootPath: string;
 }): string {
   if (input.openPath?.scope === input.scope) return input.openPath.path;
 
   if (input.visitedPath?.scope === input.scope) return input.visitedPath.path;
 
-  return "/";
+  return input.rootPath;
 }
 
 export function resolveShellOpen(input: {
@@ -144,6 +145,19 @@ export function resolveShellOpen(input: {
     input.pageNavigates
     ? "navigate"
     : "load";
+}
+
+export function isRedundantLoadingOpen(input: {
+  switchingProfile: boolean;
+  load: ShellLoadPhase;
+  requestedPath: string;
+  currentPath: string;
+}): boolean {
+  return (
+    !input.switchingProfile &&
+    input.load.kind === "loading" &&
+    input.requestedPath === input.currentPath
+  );
 }
 
 export function shouldReloadForSession(

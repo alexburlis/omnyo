@@ -18,6 +18,8 @@ import {
   type ThreadConversationSequences,
 } from "@omnyo/db";
 import {
+  isGenericFailureReason,
+  pendingInteractionPayloadSchema,
   projectThreadWork,
   queuedMessageWaitingOnSchema,
   queuedMessageWork,
@@ -38,6 +40,12 @@ import {
 } from "@omnyo/domain";
 import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
+import { listOpenFailures, type FailureRow } from "../inbox/store.js";
+import { getLastThreadErrorMessage } from "./thread-data.js";
+import {
+  loadFailedTurnErrorMessage,
+  resolveFailedTurnDetails,
+} from "./turn-failed.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   readBoundCompletionReports,
@@ -106,6 +114,97 @@ const DEPENDENT_WORK_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
   "archived-changed",
   "parent-changed",
 ]);
+
+function readContributorAvailability(
+  db: DbConnection,
+): ReadonlyMap<string, boolean> {
+  return (
+    contributorStates.get(db)?.() ??
+    new Map(
+      db
+        .select({ id: installedPlugins.id, enabled: installedPlugins.enabled })
+        .from(installedPlugins)
+        .all()
+        .map((plugin) => [plugin.id, plugin.enabled]),
+    )
+  );
+}
+
+export interface ActiveRootWorkSignals {
+  readonly handledChildThreadIds: ReadonlySet<string>;
+  readonly pluginWaits: readonly ThreadWorkWait[];
+}
+
+type StoredSignalContribution = (ReturnType<
+  typeof readStoredThreadWork
+> extends Map<string, infer V>
+  ? V
+  : never)["signals"][number];
+
+function isContributionActiveAndValid(
+  contribution: StoredSignalContribution,
+  available: ReadonlyMap<string, boolean>,
+  now: number,
+): boolean {
+  const active = available.get(contribution.pluginId) !== false;
+
+  const valid =
+    contribution.value.validUntil === null
+      ? available.has(contribution.pluginId)
+      : contribution.value.validUntil > now;
+
+  return active && valid;
+}
+
+function activeRootWorkSignalsFromSignals(
+  contributions: readonly StoredSignalContribution[],
+  available: ReadonlyMap<string, boolean>,
+  now: number,
+): ActiveRootWorkSignals {
+  const handledChildThreadIds = new Set<string>();
+  const pluginWaits: ThreadWorkWait[] = [];
+
+  for (const contribution of [...contributions].sort((a, b) =>
+    a.pluginId.localeCompare(b.pluginId),
+  )) {
+    if (!isContributionActiveAndValid(contribution, available, now)) continue;
+
+    for (const handledId of contribution.value.handledChildThreadIds ?? [])
+      handledChildThreadIds.add(handledId);
+
+    pluginWaits.push(...contribution.value.waits);
+  }
+
+  return { handledChildThreadIds, pluginWaits };
+}
+
+export function readActiveRootWorkSignals(
+  db: DbConnection,
+  threadIds: readonly string[],
+  now: number = Date.now(),
+): ReadonlyMap<string, ActiveRootWorkSignals> {
+  if (threadIds.length === 0) return new Map();
+
+  const stored = readStoredThreadWork(db, [...new Set(threadIds)]);
+  const available = readContributorAvailability(db);
+  const result = new Map<string, ActiveRootWorkSignals>();
+
+  for (const [threadId, saved] of stored.entries()) {
+    const signals = activeRootWorkSignalsFromSignals(
+      saved.signals,
+      available,
+      now,
+    );
+
+    if (
+      signals.handledChildThreadIds.size > 0 ||
+      signals.pluginWaits.length > 0
+    )
+      result.set(threadId, signals);
+  }
+
+  return result;
+}
 
 const contributorStates = new WeakMap<
   DbConnection,
@@ -417,15 +516,24 @@ function dependentWork(
 
   if (child.visibility === "hidden") return null;
 
-  if (work.primary.label === "failed")
+  if (work.primary.label === "failed") {
+    const childFailure = work.failures[0];
+
     return {
       kind: "failure",
       failure: {
         code: "child-failed",
         text: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
         sourceId: child.id,
+        ...(childFailure?.failureId !== undefined && {
+          failureId: childFailure.failureId,
+        }),
+        ...(childFailure?.turnId !== undefined && {
+          turnId: childFailure.turnId,
+        }),
       },
     };
+  }
 
   if (work.primary.label === "blocked")
     return {
@@ -612,6 +720,22 @@ export function buildThreadWorkSummaries(
   const inboxWaits = readInboxWaits(db, ids);
   const retryingFailures = listRetryingFailures(db, ids);
 
+  const errorSourceIds = sources
+    .filter(
+      (source) => source.status === "error" && !retryingFailures.has(source.id),
+    )
+    .map((source) => source.id);
+
+  const openFailureByThread = new Map<string, FailureRow>();
+
+  for (let offset = 0; offset < errorSourceIds.length; offset += 400) {
+    for (const row of listOpenFailures(
+      db,
+      errorSourceIds.slice(offset, offset + 400),
+    ))
+      openFailureByThread.set(row.threadId, row);
+  }
+
   const archiveCandidates = [...stored.entries()].flatMap(
     ([threadId, state]) => {
       if (!state.assessments.some(({ value }) => value.archiveReady === true))
@@ -640,19 +764,13 @@ export function buildThreadWorkSummaries(
     archiveCandidates.map(({ threadId }) => threadId),
   );
 
-  const available =
-    contributorStates.get(db)?.() ??
-    new Map(
-      db
-        .select({ id: installedPlugins.id, enabled: installedPlugins.enabled })
-        .from(installedPlugins)
-        .all()
-        .map((plugin) => [plugin.id, plugin.enabled]),
-    );
+  const available = readContributorAvailability(db);
 
   const interactions = new Map<
     string,
-    Array<Pick<typeof pendingInteractions.$inferSelect, "id" | "status">>
+    Array<
+      Pick<typeof pendingInteractions.$inferSelect, "id" | "status" | "payload">
+    >
   >();
 
   workFacts.ensure(ids);
@@ -666,6 +784,7 @@ export function buildThreadWorkSummaries(
         id: pendingInteractions.id,
         threadId: pendingInteractions.threadId,
         status: pendingInteractions.status,
+        payload: pendingInteractions.payload,
       })
       .from(pendingInteractions)
       .where(
@@ -686,6 +805,18 @@ export function buildThreadWorkSummaries(
   for (const source of sources) {
     const saved = stored.get(source.id);
     const attention = facts.get(source.id);
+    const now = Date.now();
+
+    const contributions = [...(saved?.signals ?? [])].sort((a, b) =>
+      a.pluginId.localeCompare(b.pluginId),
+    );
+
+    const { handledChildThreadIds } = activeRootWorkSignalsFromSignals(
+      contributions,
+      available,
+      now,
+    );
+
     const delegated: DependentWork[] = [];
 
     for (const childId of graph.dependents.get(source.id) ?? []) {
@@ -695,7 +826,12 @@ export function buildThreadWorkSummaries(
       if (child === undefined || work === undefined) continue;
       const fact = dependentWork(child, work);
 
-      if (fact !== null) delegated.push(fact);
+      if (fact === null) continue;
+
+      if (fact.kind === "failure" && handledChildThreadIds.has(childId))
+        continue;
+
+      delegated.push(fact);
     }
 
     const evidence: ThreadWorkEvidence = {
@@ -708,6 +844,7 @@ export function buildThreadWorkSummaries(
       requiredInput: [],
       optionalInput: [],
       failures: [],
+      notices: [],
       blockers: [],
       waits: [],
       coverageComplete: saved?.corrupt !== true,
@@ -733,13 +870,17 @@ export function buildThreadWorkSummaries(
     }
 
     for (const interaction of interactions.get(source.id) ?? [])
-      if (interaction.status === "pending")
+      if (interaction.status === "pending") {
+        const described = describePendingInteractionRequiredInput(
+          interaction.payload,
+        );
+
         evidence.requiredInput.push({
           id: interaction.id,
-          label: "A pending permission or question needs your answer.",
-          kind: "permission",
+          label: described.label,
+          kind: described.kind,
         });
-      else
+      } else
         evidence.waits.push({
           id: interaction.id,
           reason: "Waiting for the agent to apply your answer.",
@@ -780,11 +921,13 @@ export function buildThreadWorkSummaries(
     for (const entry of queue.get(source.id) ?? []) {
       if (entry.failureReason !== null) continue;
 
+      if (entry.payloadKind === "retry") continue;
+
       const fact = queuedMessageWork(
         {
           id: entry.id,
           pausedAfterStop: !entry.autoSendAllowedAfterStop,
-          sendAt: entry.sendAt,
+          sendAt: entry.payloadKind === "inline" ? entry.sendAt : null,
           waitingOn:
             entry.waitingOn === null
               ? null
@@ -819,18 +962,59 @@ export function buildThreadWorkSummaries(
 
     const retrying = retryingFailures.get(source.id);
 
-    if (source.status === "error" && retrying !== undefined)
+    if (source.status === "error" && retrying !== undefined) {
+      const retryReason = !isGenericFailureReason(retrying.reason)
+        ? retrying.reason
+        : (resolveFailedTurnDetails(db, source.id)?.message ?? retrying.reason);
+
       evidence.waits.push({
         id: retrying.id,
-        reason: `Retrying: ${retrying.reason}`.slice(0, 1000),
+        reason: `Retrying: ${retryReason}`.slice(0, 1000),
         actor: { kind: "external", id: retrying.id, label: "Automatic retry" },
       });
-    else if (source.status === "error")
+    } else if (source.status === "error") {
+      const openFailure = openFailureByThread.get(source.id);
+
+      const needsFallback =
+        openFailure === undefined ||
+        isGenericFailureReason(openFailure.reason) ||
+        openFailure.errorCode === null;
+
+      const resolved = needsFallback
+        ? resolveFailedTurnDetails(db, source.id, {
+            turnId: openFailure?.turnId ?? null,
+          })
+        : null;
+
+      const rawReason =
+        (openFailure !== undefined &&
+        !isGenericFailureReason(openFailure.reason)
+          ? openFailure.reason.trim()
+          : "") ||
+        resolved?.message.trim() ||
+        loadFailedTurnErrorMessage(db, source.id)?.trim() ||
+        getLastThreadErrorMessage(db, source.id)?.trim() ||
+        "";
+
+      const errorCode = openFailure?.errorCode ?? resolved?.code;
+
       evidence.failures.push({
         code: "run-failed",
-        text: "The last agent run failed and needs recovery.",
+        ...(errorCode ? { errorCode } : {}),
+        ...(resolved?.category ? { category: resolved.category } : {}),
+        ...(resolved?.providerCode
+          ? { providerCode: resolved.providerCode }
+          : {}),
+        text: rawReason
+          ? rawReason.slice(0, 1000)
+          : "The last agent run failed and needs recovery.",
         sourceId: source.id,
+        ...(openFailure !== undefined && {
+          failureId: openFailure.id,
+          turnId: openFailure.turnId,
+        }),
       });
+    }
 
     for (const [kind, count, label] of [
       ["workflow", source.activity.activeWorkflowCount, "Workflow"],
@@ -866,17 +1050,12 @@ export function buildThreadWorkSummaries(
           : "A plan remains active; completion has not been established.";
     }
 
-    const contributions = [...(saved?.signals ?? [])].sort((a, b) =>
-      a.pluginId.localeCompare(b.pluginId),
-    );
-
     for (const contribution of contributions) {
-      const active = available.get(contribution.pluginId) !== false;
-
-      const valid =
-        contribution.value.validUntil === null
-          ? available.has(contribution.pluginId)
-          : contribution.value.validUntil > Date.now();
+      const activeAndValid = isContributionActiveAndValid(
+        contribution,
+        available,
+        now,
+      );
 
       const claimsOwnership =
         contribution.value.activity.length > 0 ||
@@ -887,21 +1066,24 @@ export function buildThreadWorkSummaries(
       if (
         contribution.intentRevision === saved?.obligationRevision &&
         (contribution.value.postponement?.until === null ||
-          (contribution.value.postponement?.until ?? 0) > Date.now())
+          (contribution.value.postponement?.until ?? 0) > now)
       )
         evidence.postponement ??= contribution.value.postponement;
 
       if (
         !contribution.value.complete ||
-        ((!active || !valid) && claimsOwnership)
+        (!activeAndValid && claimsOwnership)
       ) {
         evidence.coverageComplete = false;
         evidence.unknownReason = `Work owned by ${contribution.pluginId} could not be verified.`;
       }
 
-      if (!active || !valid) continue;
+      if (!activeAndValid) continue;
       evidence.activity.push(...contribution.value.activity);
       evidence.waits.push(...contribution.value.waits);
+
+      if (contribution.value.notices?.length)
+        (evidence.notices ??= []).push(...contribution.value.notices);
     }
 
     const maintenanceBasis = maintenanceBases.get(source.id);
@@ -1036,6 +1218,8 @@ export function buildThreadWorkSummaries(
       evidence.activity,
       evidence.requiredInput,
       evidence.failures,
+      evidence.notices,
+      [...handledChildThreadIds].sort(),
       evidence.blockers,
       evidence.waits,
       evidence.postponement,
@@ -1073,4 +1257,141 @@ export function buildThreadWorkSummaries(
   }
 
   return result;
+}
+
+function firstLine(text: string): string {
+  for (const line of text.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+
+    if (trimmed.length > 0) return trimmed;
+  }
+
+  return "";
+}
+
+function truncateRequiredInputLabel(label: string): string {
+  const maxLength = 200;
+
+  return label.length <= maxLength
+    ? label
+    : `${label.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+const FALLBACK_PENDING_INTERACTION_LABEL =
+  "A pending permission or question needs your answer.";
+
+function describePendingInteractionRequiredInput(rawPayload: string): {
+  label: string;
+  kind: "permission" | "question";
+} {
+  let rawJson: unknown;
+
+  try {
+    rawJson = JSON.parse(rawPayload) as unknown;
+  } catch {
+    return {
+      label: FALLBACK_PENDING_INTERACTION_LABEL,
+      kind: "permission",
+    };
+  }
+
+  const parsed = pendingInteractionPayloadSchema.safeParse(rawJson);
+
+  if (!parsed.success) {
+    if (
+      typeof rawJson === "object" &&
+      rawJson !== null &&
+      "kind" in rawJson &&
+      rawJson.kind === "plugin" &&
+      "title" in rawJson &&
+      typeof rawJson.title === "string"
+    ) {
+      const title = firstLine(rawJson.title);
+
+      if (title) {
+        return {
+          label: truncateRequiredInputLabel(title),
+          kind: "permission",
+        };
+      }
+    }
+
+    return {
+      label: FALLBACK_PENDING_INTERACTION_LABEL,
+      kind: "permission",
+    };
+  }
+
+  const payload = parsed.data;
+
+  if (payload.kind === "user_question") {
+    const prompt = firstLine(payload.questions[0]?.prompt ?? "");
+
+    return {
+      label: truncateRequiredInputLabel(
+        prompt || FALLBACK_PENDING_INTERACTION_LABEL,
+      ),
+      kind: "question",
+    };
+  }
+
+  if (payload.kind === "approval") {
+    const { subject } = payload;
+
+    if (subject.kind === "command") {
+      const command = firstLine(subject.command);
+
+      return {
+        label: truncateRequiredInputLabel(
+          command
+            ? `Approve command: ${command}`
+            : firstLine(payload.reason ?? "") || "Approve command",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "file_change") {
+      return {
+        label: truncateRequiredInputLabel(
+          firstLine(payload.reason ?? "") || "Approve file changes",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "permission_grant") {
+      return {
+        label: truncateRequiredInputLabel(
+          subject.toolName
+            ? `Grant permissions to ${subject.toolName}`
+            : firstLine(payload.reason ?? "") || "Grant additional permissions",
+        ),
+        kind: "permission",
+      };
+    }
+
+    if (subject.kind === "tool_use") {
+      return {
+        label: truncateRequiredInputLabel(
+          firstLine(subject.presentation.label.pending) ||
+            firstLine(payload.reason ?? "") ||
+            `Approve ${subject.tool}`,
+        ),
+        kind: "permission",
+      };
+    }
+
+    return {
+      label: "Review the plan before the agent continues",
+      kind: "permission",
+    };
+  }
+
+  return {
+    label: truncateRequiredInputLabel(
+      firstLine(payload.title) || FALLBACK_PENDING_INTERACTION_LABEL,
+    ),
+    kind: "permission",
+  };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSdk } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, useSdk } from "@omnyo/plugin-sdk/app";
 import type { ProviderUsage } from "@omnyo/plugin-sdk/provider-bridge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,11 +11,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import { Icon } from "@/components/ui/icon";
 import { AccountListRow, SettingsBadge } from "./AccountListRow.js";
 
 type ProfilesClient = ReturnType<
@@ -170,6 +165,7 @@ function NativeClaudeAccountRow({
 
   const email = account?.accountEmail ?? null;
   const name = email ?? profile.label;
+  const free = account?.status === "ok" && account.planLabel === "Free";
 
   const slots =
     ready && usage?.status === "ok"
@@ -196,16 +192,20 @@ function NativeClaudeAccountRow({
       }
       badges={
         <>
-          <SettingsBadge>{account?.planLabel ?? "Subscription"}</SettingsBadge>
+          {account?.status === "ok" && account.planLabel !== null ? (
+            <SettingsBadge>{account.planLabel}</SettingsBadge>
+          ) : null}
           {disabled ? <SettingsBadge>Disabled</SettingsBadge> : null}
         </>
       }
       status={
         disabled
           ? { label: "Revoked for every chat", dot: "bg-muted-foreground" }
-          : atLimit
-            ? { label: "At subscription limit", dot: "bg-destructive" }
-            : STATUS_LABELS[profile.status]
+          : free
+            ? { label: "No Claude Code access", dot: "bg-muted-foreground" }
+            : atLimit
+              ? { label: "At subscription limit", dot: "bg-destructive" }
+              : STATUS_LABELS[profile.status]
       }
       statusDetail={
         <>
@@ -239,7 +239,7 @@ function NativeClaudeAccountRow({
       threshold={threshold}
       refreshing={refreshing}
       missingUsage={
-        ready ? (
+        ready && !free ? (
           <a
             href="https://claude.ai/settings/usage"
             target="_blank"
@@ -250,86 +250,93 @@ function NativeClaudeAccountRow({
           </a>
         ) : null
       }
-      actions={
-        <>
-          {ready ? (
-            <DropdownMenuItem
-              disabled={pending}
-              onSelect={() =>
-                void run(async () => {
-                  await profiles.defaultsSet({
-                    hostId,
-                    selection: isDefault
-                      ? { kind: "unprofiled" }
-                      : { kind: "profile", profileId },
-                  });
-                })
-              }
-            >
-              <Icon name="CircleCheck" />
-              {isDefault ? "Clear default" : "Make default"}
-            </DropdownMenuItem>
-          ) : null}
-          {ready && usageAvailable ? (
-            <DropdownMenuItem
-              disabled={refreshing || pending}
-              onSelect={() => {
-                setRefreshing(true);
-                void readUsage()
-                  .then(setUsage, () => setUsage(null))
-                  .finally(() => setRefreshing(false));
-              }}
-            >
-              <Icon name="RotateCcw" />
-              Refresh usage
-            </DropdownMenuItem>
-          ) : null}
-          {disabled ? null : (
-            <>
-              <DropdownMenuItem
-                disabled={pending || profile.status === "unavailable"}
-                onSelect={() => void run(signIn)}
-              >
-                <Icon name="UserRound" />
-                {profile.status === "duplicate-account"
-                  ? "Sign in with a different account…"
-                  : "Sign in again…"}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={pending}
-                onSelect={() =>
+      actionItems={[
+        ...(ready
+          ? [
+              {
+                label: isDefault ? "Clear default" : "Make default",
+                icon: "CircleCheck" as const,
+                disabled: pending,
+                onSelect: () =>
+                  void run(async () => {
+                    await profiles.defaultsSet({
+                      hostId,
+                      selection: isDefault
+                        ? { kind: "unprofiled" }
+                        : { kind: "profile", profileId },
+                    });
+                  }),
+              },
+            ]
+          : []),
+        ...(ready && usageAvailable
+          ? [
+              {
+                label: "Refresh usage",
+                icon: "RotateCcw" as const,
+                disabled: refreshing || pending,
+                onSelect: () => {
+                  setRefreshing(true);
+                  void readUsage()
+                    .then(setUsage, () => setUsage(null))
+                    .finally(() => setRefreshing(false));
+                },
+              },
+            ]
+          : []),
+        ...(disabled
+          ? []
+          : [
+              {
+                label:
+                  profile.status === "duplicate-account"
+                    ? "Sign in with a different account…"
+                    : "Sign in again…",
+                icon: "UserRound" as const,
+                disabled: pending || profile.status === "unavailable",
+                onSelect: () => void run(signIn),
+              },
+              {
+                label: "Check sign-in status",
+                icon: "RotateCcw" as const,
+                disabled: pending,
+                onSelect: () =>
                   void run(async () => {
                     await profiles.status({ hostId, profileId });
-                  })
-                }
-              >
-                <Icon name="RotateCcw" />
-                Check sign-in status
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
-          )}
-          <DropdownMenuItem
-            disabled={pending || revoking || checking}
-            onSelect={() => onRevoke({ id: profileId, name, kind: "retire" })}
-          >
-            <Icon name={disabled ? "Trash2" : "EyeOff"} />
-            {disabled ? "Remove from list…" : "Retire from new chats…"}
-          </DropdownMenuItem>
-          {disabled ? null : (
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={pending || revoking || checking}
-              onSelect={() =>
-                onRevoke({ id: profileId, name, kind: "disable" })
-              }
-            >
-              <Icon name="ShieldOff" />
-              Disable &amp; revoke now…
-            </DropdownMenuItem>
-          )}
-        </>
-      }
+                  }),
+              },
+              { kind: "separator" as const },
+            ]),
+        {
+          label: disabled ? "Remove from list…" : "Retire from new chats…",
+          icon: disabled ? "Trash2" : "EyeOff",
+          disabled: pending || revoking || checking,
+          onSelect: () => onRevoke({ id: profileId, name, kind: "retire" }),
+        },
+        ...(disabled
+          ? []
+          : [
+              {
+                label: "Disable & revoke now…",
+                icon: "ShieldOff" as const,
+                tone: "destructive" as const,
+                disabled: pending || revoking || checking,
+                onSelect: () =>
+                  onRevoke({ id: profileId, name, kind: "disable" }),
+              },
+            ]),
+        ...(email
+          ? [
+              { kind: "separator" as const },
+              {
+                label: "Copy email",
+                icon: "Copy" as const,
+                onSelect: () =>
+                  void experimental_copyToClipboard({ text: email }),
+              },
+            ]
+          : []),
+      ]}
     />
   );
 }

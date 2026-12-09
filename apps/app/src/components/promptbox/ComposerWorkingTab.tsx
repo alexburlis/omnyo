@@ -227,7 +227,7 @@ function ComposerWorkingTab({
           : undefined
       }
       className={cn(
-        "omnyo-working-tab absolute bottom-[calc(100%-34px)] left-4 flex max-w-[calc(100%-2rem)] items-start rounded-t-[11px] bg-surface-raised-solid px-2.5 pt-1 pb-3.5 text-xs",
+        "omnyo-working-tab absolute bottom-[calc(100%-34px)] left-4 flex max-w-[calc(100%-2rem)] items-start rounded-t-xl bg-surface-raised-solid px-2.5 pt-1 pb-3.5 text-xs",
         expandable
           ? "pointer-events-auto cursor-pointer has-focus-visible:ring-1 has-focus-visible:ring-ring"
           : "pointer-events-none",

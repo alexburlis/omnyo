@@ -2,12 +2,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getInstalledPlugin } from "@omnyo/db";
+import {
+  getInstalledPlugin,
+  setPluginKvValue,
+  setPluginSettingsValues,
+  upsertInstalledPlugin,
+} from "@omnyo/db";
 import { withTestHarness } from "../../helpers/test-app.js";
 import {
   BUILTIN_PLUGIN_ID_PREFIX,
   BUNDLED_PLUGINS,
   isBundledPluginEnabledByDefault,
+  listBundledPluginRegistrations,
   resolveBuiltinPluginRootPathForModuleDir,
 } from "../../../src/services/plugins/builtin-registry.js";
 import { resolveBundledMarketplaceDirectory } from "../../../src/services/plugin-catalog/bundled-marketplace.js";
@@ -66,7 +72,6 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "tasks",
   "team-chat",
   "theme-preview",
-  "thread-list",
   "tidy",
   "workdesk",
   "workflows",
@@ -183,17 +188,61 @@ describe("bundled plugin artifact resolution", () => {
   });
 });
 
-it("enables Connect and Tasks on a fresh installation while leaving Resources off", async () => {
+it("enables Connect, Chat Topics, and Tasks on a fresh installation while leaving Resources off", async () => {
   await withTestHarness(async (harness) => {
     expect(getInstalledPlugin(harness.db, "connect")).toMatchObject({
       enabled: true,
     });
-    expect(getInstalledPlugin(harness.db, "thread-list")).toMatchObject({
+    expect(getInstalledPlugin(harness.db, "chat-topics")).toMatchObject({
       enabled: true,
     });
+    expect(getInstalledPlugin(harness.db, "thread-list")).toBeUndefined();
     expect(getInstalledPlugin(harness.db, "tasks")).toMatchObject({
       enabled: true,
     });
     expect(getInstalledPlugin(harness.db, "resources")).toBeUndefined();
+  });
+});
+
+it("removes a pre-existing builtin:thread-list row and its persisted plugin data on startup", async () => {
+  await withTestHarness(async (harness) => {
+    upsertInstalledPlugin(harness.db, {
+      id: "thread-list",
+      source: "builtin:thread-list",
+      provenance: { kind: "builtin" },
+      sourceIntent: { kind: "builtin", name: "thread-list" },
+      exactResolution: { kind: "builtin" },
+      updateState: {
+        lastCheckAt: null,
+        availableCompatibleVersion: null,
+        newestIncompatibleVersion: null,
+        statusDetail: null,
+      },
+      activeArtifactId: null,
+      rootDir: join(harness.config.dataDir, "builtin-plugins", "thread-list"),
+      version: "0.1.0",
+      enabled: true,
+      enabledFollowsDefault: false,
+    });
+    setPluginSettingsValues(harness.db, "thread-list", {
+      organizationMode: JSON.stringify("project"),
+    });
+    setPluginKvValue(harness.db, "thread-list", "preference:sort", "updated");
+
+    await harness.pluginService.stop();
+    await harness.pluginService.start({
+      hold: {
+        sources: listBundledPluginRegistrations().map(
+          (plugin) => `builtin:${plugin.name}`,
+        ),
+        detail: "Builtin services are not started by the server test fixture",
+        isActive: async () => true,
+      },
+    });
+
+    expect(getInstalledPlugin(harness.db, "thread-list")).toBeUndefined();
+    expect(getInstalledPlugin(harness.db, "chat-topics")).toMatchObject({
+      enabled: true,
+    });
   });
 });

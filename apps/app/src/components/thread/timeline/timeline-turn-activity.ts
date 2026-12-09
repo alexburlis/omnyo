@@ -9,11 +9,18 @@ type TimelineViewSourceSystemRow = Extract<
   { kind: "system" }
 >;
 
+/**
+ * How a finished turn, or a group of unattended turns, ended:
+ * `recovered` means a step failed but the work carried on to a normal end.
+ */
+export type TurnOutcome = "clean" | "recovered" | "failed" | "stopped";
+
 export interface TurnActivityLine {
   duration: string | null;
   diffStats: { added: number; removed: number } | null;
   warningCount: number;
   failureCount: number;
+  outcome: TurnOutcome;
 }
 
 const SECOND_MS = 1_000;
@@ -23,6 +30,9 @@ const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
 
 const DETAILED_DURATION_LIMIT_MS = 10 * MINUTE_MS;
+
+/** Finished turns shorter than this, with no failures, fold behind "Show quick steps". */
+export const QUICK_TURN_LIMIT_MS = MINUTE_MS;
 
 export function formatWorkedDuration(durationMs: number): string {
   if (durationMs < MINUTE_MS) {
@@ -58,6 +68,8 @@ function addDiffStats(
       total.files += 1;
     } else if (row.kind === "bundle-summary" || row.kind === "step-summary") {
       addDiffStats(row.children, total);
+    } else if (row.kind === "turn" && row.children !== null) {
+      addDiffStats(row.children, total);
     }
   }
 }
@@ -80,19 +92,66 @@ export function isFoldedTurnRow(
   return row.kind === "turn" && row.status !== "pending";
 }
 
+export function turnGroupMembers(
+  row: TimelineViewTurnRow,
+): readonly TimelineViewTurnRow[] {
+  if (row.turnGroup === undefined || row.children === null) return [row];
+
+  return row.children.filter(isFoldedTurnRow);
+}
+
+function turnWorkedMs(row: TimelineViewTurnRow): number | null {
+  return row.completedAt === null ? null : row.completedAt - row.startedAt;
+}
+
+function turnOutcome(
+  last: TimelineViewTurnRow,
+  failureCount: number,
+): TurnOutcome {
+  if (last.status === "error") return "failed";
+
+  if (last.status === "interrupted") return "stopped";
+
+  return failureCount > 0 ? "recovered" : "clean";
+}
+
+export function isQuickCleanTurn(row: TimelineViewTurnRow): boolean {
+  const workedMs = turnWorkedMs(row);
+
+  return (
+    row.status === "completed" &&
+    (row.activity?.failures ?? 0) === 0 &&
+    workedMs !== null &&
+    workedMs < QUICK_TURN_LIMIT_MS
+  );
+}
+
 export function buildTurnActivityLine(
   row: TimelineViewTurnRow,
 ): TurnActivityLine {
-  const activity = row.activity;
+  const members = turnGroupMembers(row);
+  const last = members.at(-1) ?? row;
+  let workedMs: number | null = 0;
+  let warningCount = 0;
+  let failureCount = 0;
+
+  for (const member of members) {
+    const memberMs = turnWorkedMs(member);
+    workedMs =
+      workedMs === null || memberMs === null ? null : workedMs + memberMs;
+    warningCount +=
+      (member.activity?.warnings ?? 0) + (member.absorbedRows?.length ?? 0);
+    failureCount += member.activity?.failures ?? 0;
+
+    if (member !== last && member.status === "error") failureCount += 1;
+  }
 
   return {
-    duration:
-      row.completedAt === null
-        ? null
-        : formatWorkedDuration(row.completedAt - row.startedAt),
+    duration: workedMs === null ? null : formatWorkedDuration(workedMs),
     diffStats: turnDiffStats(row),
-    warningCount: (activity?.warnings ?? 0) + (row.absorbedRows?.length ?? 0),
-    failureCount: activity?.failures ?? 0,
+    warningCount,
+    failureCount,
+    outcome: turnOutcome(last, failureCount),
   };
 }
 

@@ -1,4 +1,6 @@
-import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 
 import { useInstance } from "../data/hooks.js";
 import { formatRelativeDuration } from "../data/projection.js";
@@ -104,74 +106,117 @@ export function AttentionCard({
     agentLink !== null;
 
   return (
-    <article
-      className={`stm-attention${inInstance ? " stm-attention--panel" : ""}`}
-      aria-labelledby={titleId}
+    <ResourceContextMenu
+      label={item.machineName}
+      items={[
+        ...(inInstance
+          ? []
+          : [
+              {
+                label: "Open instance",
+                icon: "ArrowUpRight" as const,
+                onSelect: () =>
+                  go({
+                    screen: "instance",
+                    machineId: item.machineId,
+                    instanceId: item.instanceId,
+                    view: "graph",
+                    selection: { kind: "state", id: item.stateId },
+                  }),
+              },
+            ]),
+        ...(compact
+          ? [
+              {
+                label: "Review and decide",
+                icon: "Check" as const,
+                onSelect: () => go({ screen: "attention" }),
+              },
+            ]
+          : []),
+        {
+          label: "Copy summary",
+          icon: "Copy",
+          onSelect: () =>
+            void experimental_copyToClipboard({ text: item.evidenceSummary ?? item.title }),
+        },
+        {
+          label: "Copy instance ID",
+          icon: "Copy",
+          onSelect: () => void experimental_copyToClipboard({ text: item.instanceId }),
+        },
+      ]}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
     >
-      {inInstance ? (
-        <header className="flex items-center justify-between gap-2">
-          <Pill tone="attention">Needs you</Pill>
-          <span className="text-muted-foreground text-xs tabular-nums">
-            waiting {formatRelativeDuration(now - item.createdAt)}
-          </span>
-        </header>
-      ) : (
-        <header className="flex flex-wrap items-center gap-2">
-          {compact ? null : <Pill tone="attention">Needs you</Pill>}
-          <button
-            type="button"
-            className="stm-attention-machine m-0 text-sm"
-            onClick={() =>
-              go({
-                screen: "instance",
-                machineId: item.machineId,
-                instanceId: item.instanceId,
-                view: "graph",
-                selection: { kind: "state", id: item.stateId },
-              })
-            }
-          >
-            {item.stateTitle === item.title
-              ? item.machineName
-              : `${item.machineName} · ${item.stateTitle}`}
-          </button>
-          <span className="text-muted-foreground text-xs">
-            waiting {formatRelativeDuration(now - item.createdAt)}
-          </span>
-        </header>
-      )}
-      <h3 id={titleId} className="m-0 text-sm font-medium">
-        {item.kind === "authority-required" && item.title === "AUTHORITY_REQUIRED"
-          ? "Standing approval required"
-          : item.title}
-      </h3>
-      <AttentionContext item={item} />
-      {item.evidenceSummary === null ? null : (
-        <p className="m-0 text-sm text-muted-foreground">{item.evidenceSummary}</p>
-      )}
-      {item.kind === "agent-input" ? (
-        <p className="m-0 text-sm">
-          The agent asked a question in its thread. Answer it there; nothing here resolves it.
-        </p>
-      ) : null}
-      {item.decisions.length > 0 && !compact ? (
-        <DecisionActions key={item.attentionId} decisions={item.decisions} onDecide={decide} />
-      ) : null}
-      {hasFooter ? (
-        <footer className="flex flex-wrap items-center justify-end gap-2">
-          {compact ? (
-            <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
-          ) : (
-            <>
-              {stopAction}
-              {instanceAction}
-              {homeChatAction}
-            </>
-          )}
-          {agentLink}
-        </footer>
-      ) : null}
-    </article>
+      <article
+        className={`stm-attention${inInstance ? " stm-attention--panel" : ""}`}
+        aria-labelledby={titleId}
+      >
+        {inInstance ? (
+          <header className="flex items-center justify-between gap-2">
+            <Pill tone="attention">Needs you</Pill>
+            <span className="text-muted-foreground text-xs tabular-nums">
+              waiting {formatRelativeDuration(now - item.createdAt)}
+            </span>
+          </header>
+        ) : (
+          <header className="flex flex-wrap items-center gap-2">
+            {compact ? null : <Pill tone="attention">Needs you</Pill>}
+            <button
+              type="button"
+              className="stm-attention-machine m-0 text-sm"
+              onClick={() =>
+                go({
+                  screen: "instance",
+                  machineId: item.machineId,
+                  instanceId: item.instanceId,
+                  view: "graph",
+                  selection: { kind: "state", id: item.stateId },
+                })
+              }
+            >
+              {item.stateTitle === item.title
+                ? item.machineName
+                : `${item.machineName} · ${item.stateTitle}`}
+            </button>
+            <span className="text-muted-foreground text-xs">
+              waiting {formatRelativeDuration(now - item.createdAt)}
+            </span>
+          </header>
+        )}
+        <h3 id={titleId} className="m-0 text-sm font-medium">
+          {item.kind === "authority-required" && item.title === "AUTHORITY_REQUIRED"
+            ? "Standing approval required"
+            : item.title}
+        </h3>
+        <AttentionContext item={item} />
+        {item.evidenceSummary === null ? null : (
+          <p className="m-0 text-sm text-muted-foreground">{item.evidenceSummary}</p>
+        )}
+        {item.kind === "agent-input" ? (
+          <p className="m-0 text-sm">
+            The agent asked a question in its thread. Answer it there; nothing here resolves it.
+          </p>
+        ) : null}
+        {item.decisions.length > 0 && !compact ? (
+          <DecisionActions key={item.attentionId} decisions={item.decisions} onDecide={decide} />
+        ) : null}
+        {hasFooter ? (
+          <footer className="flex flex-wrap items-center justify-end gap-2">
+            {compact ? (
+              <Button onClick={() => go({ screen: "attention" })}>Review and decide</Button>
+            ) : (
+              <>
+                {stopAction}
+                {instanceAction}
+                {homeChatAction}
+              </>
+            )}
+            {agentLink}
+          </footer>
+        ) : null}
+      </article>
+    </ResourceContextMenu>
   );
 }
 

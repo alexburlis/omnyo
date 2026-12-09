@@ -201,16 +201,18 @@ export function hasFamilyActivity(node: ChatNode): boolean {
   return node.family.some((thread) => (thread.work?.activity.length ?? 0) > 0);
 }
 
-function recentFirst(a: ChatNode, b: ChatNode): number {
-  return (
-    b.attentionAt - a.attentionAt ||
-    b.thread.createdAt - a.thread.createdAt ||
-    a.thread.id.localeCompare(b.thread.id)
-  );
+export function threadActivityAt(
+  thread: Pick<GroupThread, "createdAt" | "lastMessageAt" | "latestAttentionAt">,
+): number {
+  return Math.max(thread.createdAt, thread.lastMessageAt ?? 0, thread.latestAttentionAt);
 }
 
 export function newestFirst(a: ChatNode, b: ChatNode): number {
-  return b.thread.createdAt - a.thread.createdAt || a.thread.id.localeCompare(b.thread.id);
+  return (
+    threadActivityAt(b.thread) - threadActivityAt(a.thread) ||
+    b.thread.createdAt - a.thread.createdAt ||
+    a.thread.id.localeCompare(b.thread.id)
+  );
 }
 
 /**
@@ -501,14 +503,11 @@ export interface ProjectSection extends SectionDefinition {
 
 export function sectionProject(roots: readonly ChatNode[]): ProjectSection[] {
   const bySection = new Map<ProjectSectionKey, RootEntry[]>();
-  const asking = new Set<ChatNode>();
 
   for (const node of roots) {
     const entry: RootEntry = { node };
     const key = projectSectionOf(entry);
     const list = bySection.get(key);
-
-    if (rootAttention(node).asking) asking.add(node);
 
     if (list === undefined) bySection.set(key, [entry]);
     else list.push(entry);
@@ -518,10 +517,7 @@ export function sectionProject(roots: readonly ChatNode[]): ProjectSection[] {
     const entries = bySection.get(section.key);
 
     if (entries === undefined) return [];
-    entries.sort(
-      (a, b) =>
-        Number(asking.has(b.node)) - Number(asking.has(a.node)) || newestFirst(a.node, b.node),
-    );
+    entries.sort((a, b) => newestFirst(a.node, b.node));
 
     return [{ ...section, entries }];
   });
@@ -550,9 +546,10 @@ export function groupProjects(tree: ChatTree): ProjectGroup[] {
   const newest = new Map<string, number>();
 
   for (const root of [...tree.roots, ...tree.shelf]) {
-    const { projectId, createdAt } = root.thread;
+    const { projectId } = root.thread;
+    const at = threadActivityAt(root.thread);
 
-    newest.set(projectId, Math.max(newest.get(projectId) ?? createdAt, createdAt));
+    newest.set(projectId, Math.max(newest.get(projectId) ?? at, at));
   }
 
   return [...newest]
@@ -626,7 +623,7 @@ export function inboxSections(tree: ChatTree): InboxSection[] {
   return INBOX_SECTIONS.flatMap((section) => {
     const roots = inboxRoots(tree)
       .filter((root) => rootAttention(root).state === section.id)
-      .sort(recentFirst);
+      .sort(newestFirst);
 
     return roots.length === 0 ? [] : [{ ...section, roots }];
   });

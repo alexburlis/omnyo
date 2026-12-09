@@ -389,7 +389,7 @@ function DraftComposer({
         <div
           role="status"
           aria-label="Loading"
-          className={`border border-border bg-surface-recessed ${selectionLayout === "dock" ? "h-[120px] rounded-[14px]" : "h-[132px] rounded-[20px]"}`}
+          className={`border border-border bg-surface-recessed rounded-2xl ${selectionLayout === "dock" ? "h-[120px]" : "h-[132px]"}`}
         />
       );
     case "failed":

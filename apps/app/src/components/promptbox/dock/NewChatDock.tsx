@@ -7,6 +7,17 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { useInRouterContext, useNavigate } from "react-router-dom";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { getSettingsProjectRoutePath } from "@/lib/route-paths";
 import {
   GIT_WORKTREE_ENVIRONMENT_PROVIDER_ID,
   PERSONAL_WORKSPACE_ENVIRONMENT_PROVIDER_ID,
@@ -325,6 +336,23 @@ export function NewChatStageDock(props: NewChatStageDockProps) {
   return <NewChatDock {...props} variant="shelf" />;
 }
 
+function DockProjectSettingsMenuItem({
+  projectId,
+}: {
+  projectId: string;
+}) {
+  const navigate = useNavigate();
+
+  return (
+    <ContextMenuItem
+      onSelect={() => void navigate(getSettingsProjectRoutePath(projectId))}
+    >
+      <Icon name="Settings" aria-hidden="true" />
+      Project settings
+    </ContextMenuItem>
+  );
+}
+
 function ProjectDock({
   variant,
   rankedProjectIds,
@@ -338,6 +366,7 @@ function ProjectDock({
   keepEditorFocus: KeepEditorFocus;
   onPick: (projectId: string | null) => void;
 }) {
+  const inRouter = useInRouterContext();
   const { data: navigation } = useSidebarNavigation();
   const connectedHostIds = useConnectedHostIds();
 
@@ -398,20 +427,55 @@ function ProjectDock({
 
   return (
     <div role="group" aria-label="Projects" className={containerClassName}>
-      {cells.map((projectId) => (
-        <button
-          key={projectId}
-          type="button"
-          aria-pressed={project.value === projectId}
-          disabled={project.disabled}
-          onMouseDown={keepEditorFocus}
-          onClick={() => onPick(projectId)}
-          className={cellClassName}
-        >
-          {renderTile(projectId)}
-          <span className="max-w-full truncate">{names.get(projectId)}</span>
-        </button>
-      ))}
+      {cells.map((projectId) => {
+        const projectName = names.get(projectId) ?? "Project";
+
+        return (
+          <ContextMenu key={projectId}>
+            <ContextMenuTrigger asChild>
+              <button
+                type="button"
+                aria-pressed={project.value === projectId}
+                disabled={project.disabled}
+                onMouseDown={keepEditorFocus}
+                onClick={() => onPick(projectId)}
+                className={cellClassName}
+              >
+                {renderTile(projectId)}
+                <span className="max-w-full truncate">{names.get(projectId)}</span>
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent
+              size="compact"
+              aria-label={truncateMenuLabel(`${projectName} options`)}
+            >
+              <ContextMenuItem
+                disabled={project.disabled}
+                onSelect={() => onPick(projectId)}
+              >
+                <Icon name="Check" aria-hidden="true" />
+                {truncateMenuLabel(`Select ${projectName}`)}
+              </ContextMenuItem>
+              <ContextMenuItem
+                onSelect={() => {
+                  void copyToClipboardWithToast(projectName, {
+                    successMessage: "Copied project name",
+                  });
+                }}
+              >
+                <Icon name="Copy" aria-hidden="true" />
+                Copy project name
+              </ContextMenuItem>
+              {inRouter && projectId !== PERSONAL_PROJECT_ID ? (
+                <>
+                  <ContextMenuSeparator />
+                  <DockProjectSettingsMenuItem projectId={projectId} />
+                </>
+              ) : null}
+            </ContextMenuContent>
+          </ContextMenu>
+        );
+      })}
       <ProjectSelector
         projects={project.projects}
         value={project.value}

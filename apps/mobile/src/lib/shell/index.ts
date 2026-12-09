@@ -10,6 +10,7 @@ export {
 export { clearWebsiteData } from "./clear-website-data";
 
 export {
+  isRedundantLoadingOpen,
   resolveShellLoadPath,
   resolveShellOpen,
   resolveShellScreenState,
@@ -23,4 +24,18 @@ export { buildBridgeSharePayload } from "./shell-share";
 
 export { resolveShellIncomingLink } from "./shell-links";
 
-export { sendShellCommand, subscribeToShellCommands } from "./shell-commands";
+export {
+  runShellCommandOnce,
+  sendShellCommand,
+  subscribeToShellCommands,
+} from "./shell-commands";
+
+export {
+  buildNativeTabBarScript,
+  joinInjectedScripts,
+  SHELL_TABS,
+  shellTab,
+  usesNativeShellTabs,
+  type ShellTab,
+  type ShellTabId,
+} from "./shell-tabs";

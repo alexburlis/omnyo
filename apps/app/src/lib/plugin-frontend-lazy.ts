@@ -73,8 +73,17 @@ export async function bootPluginFrontends(): Promise<void> {
   }
 }
 
-export function schedulePluginFrontendReconcile(): void {
-  if (!bootRequested) return;
+export function schedulePluginFrontendReconcile(options?: {
+  startIfUnrequested?: boolean;
+}): void {
+  if (!bootRequested) {
+    if (options?.startIfUnrequested === true) {
+      void bootPluginFrontends();
+    }
+
+    return;
+  }
+
   void (async () => {
     try {
       const pluginFrontend = await loadPluginFrontend();

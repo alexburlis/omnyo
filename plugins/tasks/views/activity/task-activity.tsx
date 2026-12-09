@@ -6,6 +6,8 @@ import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Notification02Icon from "@hugeicons/core-free-icons/Notification02Icon";
 import NotificationOff02Icon from "@hugeicons/core-free-icons/NotificationOff02Icon";
 import { Button } from "@/components/ui/button";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import {
   Tooltip,
   TooltipContent,
@@ -14,7 +16,12 @@ import {
 import { cn } from "@/lib/utils";
 import { TasksEditor } from "../../editor/tasks-editor.js";
 import { Hint } from "../../components/hint.js";
-import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_copyToClipboard,
+  experimental_useAppNavigate,
+} from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
+import { commentByline } from "./time.js";
 import {
   useMentionItems,
   useTasksQuery,
@@ -160,7 +167,28 @@ function ImageAttachmentFigure({
   onOpenImage: (attachment: Attachment) => void;
 }) {
   return (
-    <figure className="relative m-0 flex min-w-0 max-w-full flex-col">
+    <ResourceContextMenu
+      label={attachment.fileName}
+      items={[
+        {
+          label: "View image",
+          icon: "Eye",
+          onSelect: () => onOpenImage(attachment),
+        },
+        {
+          label: "Copy file name",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({ text: attachment.fileName }).then(
+              (ok) => {
+                if (ok) toast.success("Copied file name");
+              },
+            );
+          },
+        },
+      ]}
+    >
+      <figure className="relative m-0 flex min-w-0 max-w-full flex-col">
       <button
         type="button"
         aria-label={`View ${attachment.fileName}`}
@@ -180,7 +208,8 @@ function ImageAttachmentFigure({
       >
         {attachment.fileName}
       </figcaption>
-    </figure>
+      </figure>
+    </ResourceContextMenu>
   );
 }
 
@@ -268,9 +297,40 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
 
   const navigate = experimental_useAppNavigate();
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
+  const byline = commentByline(comment);
 
   return (
-    <div className="relative mb-3.5 flex gap-2.5">
+    <ResourceContextMenu
+      label={displayName}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={[
+        ...(byline.kind === "thread-link"
+          ? [
+              {
+                label: "Open thread",
+                icon: "ArrowUpRight" as const,
+                disabled: !canOpenAuthorThread,
+                onSelect: () =>
+                  navigate.toThread(byline.threadId, {
+                    experimental_userInitiated: true,
+                  }),
+              },
+            ]
+          : []),
+        {
+          label: "Copy comment",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({ text: comment.body }).then(
+              (ok) => {
+                if (ok) toast.success("Copied comment");
+              },
+            );
+          },
+        },
+      ]}
+    >
+      <div className="relative mb-3.5 flex gap-2.5">
       {agent ? (
         <CommentProviderAvatar provider={comment.provider} />
       ) : (
@@ -322,7 +382,8 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
           </div>
         ) : null}
       </div>
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 }
 

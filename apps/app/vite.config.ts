@@ -11,18 +11,23 @@ import { cachedReactCompiler } from "./vite-react-compiler.js";
 import { cssDependencyChunkHash } from "./vite-css-dependency-hash.js";
 import { startupChunks } from "./vite-startup-chunks.js";
 import { webReleaseIdentity } from "./vite-web-release.js";
+import { cachedTailwind } from "./vite-tailwind-cache.js";
+import { cachedWorkerBundles } from "./vite-worker-cache.js";
+import { webSourcemaps } from "./vite-web-sourcemaps.js";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 
 export const sharedViteConfig = {
   plugins: [
     sharedUiEnvSeam(),
+    cachedWorkerBundles(),
     react(),
     cachedReactCompiler(),
-    tailwindcss(),
+    ...cachedTailwind(tailwindcss()),
     cssDependencyChunkHash(),
     startupChunks(),
     bundleStats(),
+    webSourcemaps(),
     routeModulePreload(
       "src/views/SplitWorkspaceRoute.tsx",
       [],

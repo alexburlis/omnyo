@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -107,10 +106,13 @@ export function parsePrivateUpdateConfig(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters
   value: unknown,
 ): DesktopAutoUpdateFeedConfig | null {
+  let gate = "schema";
+
   try {
     const config = configSchema.parse(value);
 
     if (!config.enabled) return null;
+    gate = "url";
     const url = new URL(config.url);
 
     if (
@@ -120,9 +122,13 @@ export function parsePrivateUpdateConfig(
       url.port !== "" ||
       url.search ||
       url.hash ||
-      !url.pathname.endsWith("/") ||
-      !PRIVATE_UPDATE_ALLOWED_HOSTS.has(url.hostname.toLowerCase())
+      !url.pathname.endsWith("/")
     )
+      throw new Error();
+
+    gate = "host";
+
+    if (!PRIVATE_UPDATE_ALLOWED_HOSTS.has(url.hostname.toLowerCase()))
       throw new Error();
 
     return {
@@ -131,7 +137,7 @@ export function parsePrivateUpdateConfig(
       url: migrateLegacyPrivateServerUrl(url.href) ?? url.href,
     };
   } catch {
-    throw new Error("Private update configuration is invalid");
+    throw new Error(`Private update configuration is invalid (${gate})`);
   }
 }
 
@@ -151,16 +157,21 @@ export async function readPrivateUpdateConfig(
         channel,
         url: `${PRIVATE_GATEWAY_ORIGIN}/private-updates/${channel}/${platform}/`,
       };
-    throw new Error("Private update configuration is invalid");
+    throw new Error("Private update configuration is invalid (read)");
   }
+
+  if (Buffer.byteLength(text) > 4096)
+    throw new Error("Private update configuration is invalid (size)");
+
+  let parsed: unknown;
 
   try {
-    if (Buffer.byteLength(text) > 4096) throw new Error();
-
-    return parsePrivateUpdateConfig(JSON.parse(text));
+    parsed = JSON.parse(text);
   } catch {
-    throw new Error("Private update configuration is invalid");
+    throw new Error("Private update configuration is invalid (json)");
   }
+
+  return parsePrivateUpdateConfig(parsed);
 }
 
 export function parsePrivateReleaseInfo(
@@ -171,49 +182,56 @@ export function parsePrivateReleaseInfo(
   expectedAppId = PRIVATE_UPDATE_APP_ID,
   platform: "macos" | "windows" | "linux" = "macos",
 ): PrivateReleaseInfo | null {
+  let gate = "schema";
+
   try {
-    const {
-      bbPrivate: legacyRelease,
-      omnyoPrivate,
-      ...common
-    } = z
-      .object({
-        bbPrivate: releaseSchema.shape.omnyoPrivate.optional(),
-        omnyoPrivate: releaseSchema.shape.omnyoPrivate.optional(),
-      })
-      .passthrough()
-      .parse(value);
+    const release = releaseSchema.parse(value);
+
+    if (release.omnyoPrivate.appId !== expectedAppId) {
+      gate = "appId";
+      throw new Error();
+    }
+
+    if (platform === "macos") {
+      if (release.omnyoPrivate.teamId !== PRIVATE_UPDATE_TEAM_ID) {
+        gate = "teamId";
+        throw new Error();
+      }
+
+      if (
+        release.omnyoPrivate.platform !== undefined &&
+        release.omnyoPrivate.platform !== "macos"
+      ) {
+        gate = "platform";
+        throw new Error();
+      }
+    } else if (platform === "windows") {
+      if (
+        release.omnyoPrivate.platform !== "windows" ||
+        release.omnyoPrivate.teamId !== "" ||
+        release.omnyoPrivate.runtimeSha256 === undefined ||
+        release.omnyoPrivate.desktopSha256 === undefined ||
+        release.omnyoPrivate.executableSha256 === undefined
+      ) {
+        gate = "windows-metadata";
+        throw new Error();
+      }
+    } else {
+      gate = "platform";
+      throw new Error();
+    }
+
+    gate = "version";
 
     if (
-      legacyRelease !== undefined &&
-      omnyoPrivate !== undefined &&
-      !isDeepStrictEqual(legacyRelease, omnyoPrivate)
-    )
-      throw new Error("Private update identities conflict");
-
-    const release = releaseSchema.parse({
-      ...common,
-      omnyoPrivate: omnyoPrivate ?? legacyRelease,
-    });
-
-    if (
-      release.omnyoPrivate.appId !== expectedAppId ||
-      (platform === "macos" &&
-        (release.omnyoPrivate.teamId !== PRIVATE_UPDATE_TEAM_ID ||
-          (release.omnyoPrivate.platform !== undefined &&
-            release.omnyoPrivate.platform !== "macos"))) ||
-      (platform === "windows" &&
-        (release.omnyoPrivate.platform !== "windows" ||
-          release.omnyoPrivate.teamId !== "" ||
-          release.omnyoPrivate.runtimeSha256 === undefined ||
-          release.omnyoPrivate.desktopSha256 === undefined ||
-          release.omnyoPrivate.executableSha256 === undefined)) ||
-      platform === "linux" ||
       nativeNumericVersion(release.omnyoPrivate.runtimeVersion) !==
-        release.version
+      release.version
     )
       throw new Error();
+
     const file = release.files[0];
+
+    gate = "file-name";
 
     if (
       !file ||
@@ -224,6 +242,8 @@ export function parsePrivateReleaseInfo(
       ).test(file.url)
     )
       throw new Error();
+
+    gate = "file-origin";
     const base = new URL(baseUrl);
     const resolved = new URL(file.url, base);
 
@@ -237,6 +257,6 @@ export function parsePrivateReleaseInfo(
       ? release
       : null;
   } catch {
-    throw new Error("Private update release is invalid");
+    throw new Error(`Private update release is invalid (${gate})`);
   }
 }

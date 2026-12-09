@@ -2,6 +2,7 @@
 
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import type { ContextType } from "react";
+import { TimelineImagePriorityContext } from "@/components/thread/timeline/timeline-image-priority";
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 
 import {
@@ -20,6 +21,7 @@ import {
   MarkdownTablesContainedContext,
 } from "./markdown-preview";
 import {
+  buildMarkdownMessageLinkRouting,
   MarkdownLocalFileContextMenuContext,
   MarkdownLocalFileOpenTargetsContext,
   type MarkdownLinkRouting,
@@ -69,6 +71,37 @@ function requireElement(container: ParentNode, selector: string): Element {
 }
 
 describe("MarkdownPreview", () => {
+  it("preloads the responsive source only for eager local previews", () => {
+    const preview = (
+      <MarkdownPreview
+        content="![Preview](/tmp/sample.png)"
+        linkRouting={buildMarkdownMessageLinkRouting({
+          threadId: "thr_sample",
+        })}
+      />
+    );
+
+    const { rerender } = render(
+      <TimelineImagePriorityContext.Provider value="lazy">
+        {preview}
+      </TimelineImagePriorityContext.Provider>,
+    );
+
+    const image = screen.getByRole("img", { name: "Preview" });
+    const preloadSelector = 'link[rel="preload"][as="image"]';
+    expect(document.head.querySelector(preloadSelector)).toBeNull();
+    expect(image.getAttribute("decoding")).toBe("async");
+    rerender(
+      <TimelineImagePriorityContext.Provider value="eager">
+        {preview}
+      </TimelineImagePriorityContext.Provider>,
+    );
+    const hint = requireElement(document.head, preloadSelector);
+    expect(hint.getAttribute("imagesrcset")).toBe(image.getAttribute("srcset"));
+    expect(hint.getAttribute("imagesizes")).toBe(image.getAttribute("sizes"));
+    expect(image.getAttribute("decoding")).toBe("sync");
+  });
+
   it("keeps loaded media mounted when message link handlers refresh", () => {
     const content =
       "![Chart](https://example.com/chart.png)\n\n```mermaid\ngraph TD; A-->B;\n```";
@@ -180,6 +213,8 @@ describe("MarkdownPreview", () => {
   });
 
   it("keeps tables inside the column where breakout is turned off", () => {
+    const { observed } = mockResizeObserverDeliveries();
+
     const { container } = render(
       <>
         <MarkdownPreview content={"| A |\n| - |\n| B |"} />
@@ -197,6 +232,7 @@ describe("MarkdownPreview", () => {
     expect(breakout?.style.width).toContain("max(100%");
     expect(contained?.style.width).toBe("");
     expect(contained?.style.marginInline).toBe("");
+    expect(observed.size).toBe(1);
   });
 
   it("right-aligns only numeric columns of chat tables", () => {
@@ -230,7 +266,7 @@ describe("MarkdownPreview", () => {
     ).toContain("tabular-nums");
     expect(columnAlignments(plain)).toEqual([false, false, false]);
     expect(chat?.parentElement?.className).toContain("border-border-hairline");
-    expect(plain?.parentElement?.className).toContain("rounded-lg");
+    expect(plain?.parentElement?.className).toContain("rounded-2xl");
   });
 
   it("sets a fully bold opening paragraph as the headline of an assistant chat message", () => {
@@ -1118,5 +1154,138 @@ describe("MarkdownPreview", () => {
     expect(
       container.querySelector('a[href="https://example.com"]')?.textContent,
     ).toBe("This should remain a link");
+  });
+
+  it("groups consecutive Markdown images without forcing 16:9 aspect-video", () => {
+    const cases: ReadonlyArray<{
+      content: string;
+      count: number;
+      preserveSoftBreaks?: boolean;
+    }> = [
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+          "![Four](https://example.com/4.png)",
+        ].join("\n"),
+        count: 4,
+      },
+      {
+        content:
+          "![One](https://example.com/1.png) ![Two](https://example.com/2.png)",
+        count: 2,
+      },
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+        ].join("\n"),
+        count: 3,
+        preserveSoftBreaks: true,
+      },
+      {
+        content: [
+          "![One](https://example.com/1.png)",
+          "![Two](https://example.com/2.png)",
+          "![Three](https://example.com/3.png)",
+        ].join("\n\n"),
+        count: 3,
+      },
+      {
+        content: [
+          "[![One](https://example.com/1.png)](https://example.com/a)",
+          "[![Two](https://example.com/2.png)](https://example.com/b)",
+        ].join("\n"),
+        count: 2,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const { container, unmount } = render(
+        <MarkdownPreview
+          content={testCase.content}
+          threadMentions={
+            testCase.preserveSoftBreaks
+              ? { mentions: [], preserveSoftBreaks: true }
+              : undefined
+          }
+        />,
+      );
+
+      const group = container.querySelector("[data-markdown-image-group]");
+      expect(group).not.toBeNull();
+      expect(group?.getAttribute("data-markdown-image-count")).toBe(
+        String(testCase.count),
+      );
+      expect(group?.querySelectorAll("p")).toHaveLength(0);
+
+      const images = Array.from(group?.querySelectorAll("img") ?? []);
+      expect(images).toHaveLength(testCase.count);
+
+      for (const image of images) {
+        expect(image.classList.contains("aspect-video")).toBe(false);
+        expect(image.classList.contains("w-full")).toBe(false);
+      }
+
+      unmount();
+    }
+  });
+
+  it("does not wrap a single standalone image or images mixed with prose", () => {
+    for (const content of [
+      "![Solo](https://example.com/solo.png)",
+      "Before ![One](https://example.com/1.png) and ![Two](https://example.com/2.png)",
+      "![One](https://example.com/1.png)\n\nBetween.\n\n![Two](https://example.com/2.png)",
+    ]) {
+      const { container, unmount } = render(
+        <MarkdownPreview content={content} />,
+      );
+
+      expect(container.querySelector("[data-markdown-image-group]")).toBeNull();
+
+      for (const image of container.querySelectorAll("img")) {
+        expect(image.classList.contains("aspect-video")).toBe(false);
+        expect(image.classList.contains("w-full")).toBe(false);
+      }
+
+      unmount();
+    }
+  });
+
+  it("renders inline fallbacks without a group when imagePolicy is alt-text", () => {
+    const { container } = render(
+      <MarkdownPreview
+        content={
+          "![One](https://example.com/1.png)\n![Two](https://example.com/2.png)"
+        }
+        imagePolicy="alt-text"
+      />,
+    );
+
+    expect(container.querySelector("[data-markdown-image-group]")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(
+      container.querySelectorAll("[data-markdown-image-fallback]"),
+    ).toHaveLength(2);
+  });
+
+  it("groups sanitized HTML images and strips untrusted group attributes", () => {
+    const { container } = render(
+      <MarkdownPreview
+        allowHtml
+        content={[
+          '<div data-markdown-image-group="" data-markdown-image-count="9">Untrusted</div>',
+          '<img src="https://example.com/1.png" alt="One">\n<img src="https://example.com/2.png" alt="Two">',
+        ].join("\n\n")}
+      />,
+    );
+
+    const groups = container.querySelectorAll("[data-markdown-image-group]");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.getAttribute("data-markdown-image-count")).toBe("2");
+    expect(groups[0]?.querySelectorAll("img")).toHaveLength(2);
+    expect(screen.getByText("Untrusted")).toBeTruthy();
   });
 });

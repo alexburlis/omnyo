@@ -39,6 +39,10 @@ const ProjectActionsContext = createContext<ProjectActionsContextValue | null>(
   null,
 );
 
+export function useOptionalProjectActions(): ProjectActionsContextValue | null {
+  return useContext(ProjectActionsContext);
+}
+
 export function useProjectActions(): ProjectActionsContextValue {
   const value = useContext(ProjectActionsContext);
 

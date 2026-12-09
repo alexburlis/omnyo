@@ -1,6 +1,8 @@
 import { memo, useEffect, useState } from "react";
-import { useRpc } from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import type { teamChatRpcContract } from "../contract";
 import type {
   ChannelSummary,
@@ -101,10 +103,35 @@ export const ThreadsView = memo(function ThreadsView({
               const replyCount = entry.replies.length;
 
               return (
-                <div
+                <ResourceContextMenu
                   key={entry.rootMessage.id}
-                  role="button"
-                  tabIndex={0}
+                  label="Thread actions"
+                  shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+                  items={[
+                    {
+                      label: "Open thread",
+                      icon: "ArrowUpRight",
+                      onSelect: () =>
+                        onOpenThread(entry.channelId, entry.rootMessage.id),
+                    },
+                    ...(entry.rootMessage.body
+                      ? [
+                          {
+                            label: "Copy message",
+                            icon: "Copy" as const,
+                            onSelect: () => {
+                              void experimental_copyToClipboard({
+                                text: entry.rootMessage.body,
+                              });
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
                   onMouseEnter={() =>
                     store.prefetchThread(rpc, entry.rootMessage.id)
                   }
@@ -186,7 +213,8 @@ export const ThreadsView = memo(function ThreadsView({
                       ) : null}
                     </div>
                   </div>
-                </div>
+                  </div>
+                </ResourceContextMenu>
               );
             })}
           </div>

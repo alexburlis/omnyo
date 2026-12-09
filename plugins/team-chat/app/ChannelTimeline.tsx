@@ -9,11 +9,17 @@ import {
   useState,
 } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useViewStateSlot,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import {
   QUICK_REACTION_EMOJIS,
   type AttachmentSummary,
@@ -295,10 +301,76 @@ export const MessageRow = memo(function MessageRow({
     [message.attachments],
   );
 
+  const messageContextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(message.parentMessageId === null && onReplyThread
+      ? [
+          {
+            label: "Reply in thread",
+            icon: "MessageSquare" as const,
+            onSelect: () => onReplyThread(message.id),
+          },
+        ]
+      : []),
+    ...(message.body.length > 0
+      ? [
+          {
+            label: "Copy message",
+            icon: "Copy" as const,
+            onSelect: () => {
+              void experimental_copyToClipboard({ text: message.body });
+            },
+          },
+        ]
+      : []),
+    {
+      label: "Copy link",
+      icon: "Link2",
+      onSelect: () => onCopyLink(message.id),
+    },
+    ...(onTogglePin
+      ? [
+          {
+            label: message.pinned ? "Unpin message" : "Pin message",
+            icon: (message.pinned ? "PinOff" : "Pin") as "PinOff" | "Pin",
+            onSelect: () => onTogglePin(message.id, !message.pinned),
+          },
+        ]
+      : []),
+    ...(canEdit || canDelete ? [{ kind: "separator" as const }] : []),
+    ...(canEdit
+      ? [
+          {
+            label: "Edit message",
+            icon: "Edit" as const,
+            onSelect: () => {
+              setEditDraft(message.body);
+              setEditing(true);
+            },
+          },
+        ]
+      : []),
+    ...(canDelete
+      ? [
+          {
+            label: "Delete message",
+            icon: "Trash2" as const,
+            tone: "destructive" as const,
+            onSelect: () => setConfirmingDelete(true),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div
-      ref={messageRowRef}
-      id={`team-chat-msg-${message.id}`}
+    <ResourceContextMenu
+      label={author?.displayName ?? "Message actions"}
+      disabled={isDeleted || editing}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={messageContextMenuItems}
+    >
+      <div
+        ref={messageRowRef}
+        id={`team-chat-msg-${message.id}`}
       data-testid={`message-row-${message.id}`}
       tabIndex={-1}
       onPointerDown={(event) => {
@@ -550,49 +622,69 @@ export const MessageRow = memo(function MessageRow({
                 Math.max(img.width, img.height) <= 32;
 
               return (
-                <button
+                <ResourceContextMenu
                   key={img.id}
-                  type="button"
-                  onClick={() => onOpenLightbox(img)}
-                  onPointerEnter={() => prefetchTeamChatImage(img.downloadUrl)}
-                  onPointerDown={() => prefetchTeamChatImage(img.downloadUrl)}
-                  className="flex min-w-28 max-w-xs flex-col items-start gap-1.5 overflow-hidden rounded-lg bg-surface-recessed p-1.5 text-left transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
+                  label={img.fileName}
+                  items={[
+                    {
+                      label: "Preview image",
+                      icon: "Eye",
+                      onSelect: () => onOpenLightbox(img),
+                    },
+                    {
+                      label: "Copy image URL",
+                      icon: "Copy",
+                      onSelect: () => {
+                        void experimental_copyToClipboard({
+                          text: img.downloadUrl,
+                        });
+                      },
+                    },
+                  ]}
                 >
-                  <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded-md bg-background">
-                    <img
-                      src={teamChatImageThumbUrl(
-                        img.downloadUrl,
-                        img.mime,
-                        640,
-                      )}
-                      srcSet={teamChatImageSrcSet(img.downloadUrl, img.mime)}
-                      alt={img.fileName}
-                      width={
-                        img.width && img.width >= 96 ? img.width : undefined
-                      }
-                      height={
-                        img.height && img.height >= 96 ? img.height : undefined
-                      }
-                      style={{
-                        ...(img.width && img.height
-                          ? { aspectRatio: `${img.width} / ${img.height}` }
-                          : {}),
-                        ...(isTinyBitmap
-                          ? { imageRendering: "pixelated" }
-                          : {}),
-                      }}
-                      loading="lazy"
-                      decoding="async"
-                      className="min-h-14 min-w-14 max-h-60 max-w-xs object-contain"
-                    />
-                  </div>
-                  <span className="max-w-full truncate text-caption text-muted-foreground">
-                    {img.fileName}
-                    {img.sizeBytes > 0
-                      ? ` · ${formatBytes(img.sizeBytes)}`
-                      : ""}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLightbox(img)}
+                    onPointerEnter={() => prefetchTeamChatImage(img.downloadUrl)}
+                    onPointerDown={() => prefetchTeamChatImage(img.downloadUrl)}
+                    className="flex min-w-28 max-w-xs flex-col items-start gap-1.5 overflow-hidden rounded-lg bg-surface-recessed p-1.5 text-left transition-colors duration-(--motion-duration-fast) hover:bg-state-hover"
+                  >
+                    <div className="flex min-h-16 w-full items-center justify-center overflow-hidden rounded-md bg-background">
+                      <img
+                        src={teamChatImageThumbUrl(
+                          img.downloadUrl,
+                          img.mime,
+                          640,
+                        )}
+                        srcSet={teamChatImageSrcSet(img.downloadUrl, img.mime)}
+                        alt={img.fileName}
+                        width={
+                          img.width && img.width >= 96 ? img.width : undefined
+                        }
+                        height={
+                          img.height && img.height >= 96 ? img.height : undefined
+                        }
+                        style={{
+                          ...(img.width && img.height
+                            ? { aspectRatio: `${img.width} / ${img.height}` }
+                            : {}),
+                          ...(isTinyBitmap
+                            ? { imageRendering: "pixelated" }
+                            : {}),
+                        }}
+                        loading="lazy"
+                        decoding="async"
+                        className="min-h-14 min-w-14 max-h-60 max-w-xs object-contain"
+                      />
+                    </div>
+                    <span className="max-w-full truncate text-caption text-muted-foreground">
+                      {img.fileName}
+                      {img.sizeBytes > 0
+                        ? ` · ${formatBytes(img.sizeBytes)}`
+                        : ""}
+                    </span>
+                  </button>
+                </ResourceContextMenu>
               );
             })}
           </div>
@@ -919,7 +1011,8 @@ export const MessageRow = memo(function MessageRow({
           </form>
         </div>
       ) : null}
-    </div>
+      </div>
+    </ResourceContextMenu>
   );
 });
 

@@ -631,4 +631,289 @@ describe("Glance server", () => {
       test.harness.callAgentTool("glance_show", {}, { threadId: "missing" }),
     ).rejects.toThrow("Chat not found");
   });
+
+  it("handles work.dismissFailure and work.retryFailure across inbox failures and state-machine notices", async () => {
+    const callRpcCalls: unknown[] = [];
+    const ackCalls: unknown[] = [];
+    const retryCalls: unknown[] = [];
+
+    const host = createFakePluginHost({
+      pluginId: "glance",
+      sdk: {
+        plugins: {
+          callRpc: async (args) => {
+            callRpcCalls.push({
+              pluginId: args.pluginId,
+              method: args.method,
+              input: args.input,
+            });
+
+            return args.outputSchema.parse({ ok: true, value: { dismissedAt: 1234 } });
+          },
+        },
+        experimental_inbox: {
+          failures: async ({ threadId }) => ({
+            failures: [
+              {
+                id: "fail_open",
+                threadId,
+                turnId: "turn_open",
+                requestId: null,
+                state: "actionable",
+                reason: "Provider error",
+                resolvedBy: null,
+              },
+              {
+                id: "fail_done",
+                threadId,
+                turnId: "turn_done",
+                requestId: null,
+                state: "resolved",
+                reason: "Already done",
+                resolvedBy: "user",
+              },
+            ],
+          }),
+          acknowledgeFailure: async (args) => {
+            ackCalls.push(args);
+
+            return { ok: true, threadId: args.threadId, failureId: args.failureId };
+          },
+        },
+        threads: {
+          retry: async (args) => {
+            retryCalls.push(args);
+
+            return {
+              thread: makeThreadResponse({ id: args.threadId }),
+              turnId: "turn_retry",
+              turnRequestId: null,
+              scheduled: false,
+            };
+          },
+        },
+      },
+    });
+
+    plugin(host.api);
+    hosts.push(host);
+
+    await expect(
+      host.harness.callRpc("work.dismissFailure", {
+        threadId: "thr_home",
+        noticeAction: {
+          pluginId: "state-machines",
+          kind: "dismiss-skipped",
+          refId: "ins_1:inv_1",
+        },
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(callRpcCalls).toEqual([
+      {
+        pluginId: "state-machines",
+        method: "sm_exception_dismiss",
+        input: { instanceId: "ins_1", invocationId: "inv_1" },
+      },
+    ]);
+
+    await expect(
+      host.harness.callRpc("work.dismissFailure", { threadId: "thr_child" }),
+    ).resolves.toEqual({ ok: true });
+    expect(ackCalls).toEqual([
+      {
+        threadId: "thr_child",
+        failureId: "fail_open",
+        turnId: "turn_open",
+        reason: "Dismissed in Glance",
+      },
+    ]);
+
+    await expect(
+      host.harness.callRpc("work.retryFailure", { threadId: "thr_child" }),
+    ).resolves.toEqual({ ok: true });
+    expect(retryCalls).toEqual([{ threadId: "thr_child", reason: "Retried from Glance" }]);
+  });
+
+  it("applies predicted cards out-of-band while preserving explicit fresh cards and rejecting stale turns", async () => {
+    const test = fixture();
+    test.events.push({
+      id: "turn-start-1",
+      seq: 10,
+      threadId: "thread-1",
+      scope: { kind: "turn", turnId: "turn-1" },
+      type: "turn/started",
+      data: { providerThreadId: "provider-1" },
+      createdAt: 1_000,
+    });
+
+    await expect(
+      test.harness.callRpc("card.applyPrediction", {
+        threadId: "thread-1",
+        sourceSeq: 12,
+        card: {
+          status: "working",
+          phase: "build",
+          goal: "Clean up noisy timeline",
+          headline: "Grouping implementation is underway",
+          sidebarSummary: null,
+          blocker: null,
+          next: "Agent runs focused tests",
+        },
+      }),
+    ).resolves.toEqual({ applied: true });
+
+    expect(await test.get()).toMatchObject({
+      view: {
+        revision: 1,
+        source: "prediction",
+        card: {
+          status: "working",
+          phase: "build",
+          goal: "Clean up noisy timeline",
+          headline: "Grouping implementation is underway",
+          next: "Agent runs focused tests",
+        },
+      },
+    });
+
+    // Rejects stale prediction when a newer turn already started.
+    test.events.push({
+      id: "turn-start-2",
+      seq: 20,
+      threadId: "thread-1",
+      scope: { kind: "turn", turnId: "turn-2" },
+      type: "turn/started",
+      data: { providerThreadId: "provider-1" },
+      createdAt: Date.now() - 100,
+    });
+
+    await expect(
+      test.harness.callRpc("card.applyPrediction", {
+        threadId: "thread-1",
+        sourceSeq: 15,
+        card: {
+          status: "done",
+          phase: "done",
+          goal: null,
+          headline: "Stale update",
+          sidebarSummary: "Stale update",
+          blocker: null,
+          next: null,
+        },
+      }),
+    ).resolves.toEqual({ applied: false });
+
+    // Preserves explicit tool card written during or after the predicted turn.
+    await test.save({ ...card("Manual card written in turn"), status: "working" });
+    await expect(
+      test.harness.callRpc("card.applyPrediction", {
+        threadId: "thread-1",
+        sourceSeq: 25,
+        card: {
+          status: "done",
+          phase: "done",
+          goal: null,
+          headline: "Should not overwrite fresh manual card",
+          sidebarSummary: "Should not overwrite",
+          blocker: null,
+          next: null,
+        },
+      }),
+    ).resolves.toEqual({ applied: false });
+
+    expect((await test.get()).view).toMatchObject({
+      source: "tool",
+      card: { headline: "Manual card written in turn" },
+    });
+  });
+
+  it("toggles agent tools and instructions via card.setAutoMode and probes composer-predictions at startup", async () => {
+    let releaseMode!: (value: { automatic: boolean }) => void;
+
+    const modePromise = new Promise<{ automatic: boolean }>((resolve) => {
+      releaseMode = resolve;
+    });
+
+    const host = createFakePluginHost({
+      pluginId: "glance",
+      agentSkillIds: ["glance"],
+      sdk: {
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "omnyo--composer-predictions", enabled: true }],
+          }),
+          callRpc: async ({ method }) => {
+            if (method === "mode") return modePromise;
+            throw new Error(`Unexpected RPC ${method}`);
+          },
+        },
+      },
+    });
+
+    plugin(host.api);
+    hosts.push(host);
+
+    const threadContext = {
+      pluginMetadata: {},
+      thread: {
+        id: "thread-1",
+        title: null,
+        parentThreadId: null,
+        sourceThreadId: null,
+        experimental_visibility: "visible" as const,
+      },
+      project: {
+        id: "project-1",
+        kind: "standard" as const,
+        name: "Omnyo",
+        gitRemoteUrl: null,
+      },
+      environment: {
+        id: "env_1",
+        name: null,
+        path: "/workspace",
+        branchName: "main",
+        workspaceProvisionType: null,
+      },
+      host: {
+        id: "host_1",
+        name: "Local",
+      },
+      provider: {
+        id: "claude-code",
+        model: "claude-opus-5-5",
+        capabilities: { supportsNativeUserQuestion: false },
+      },
+      origin: {
+        kind: null,
+        pluginId: null,
+      },
+    };
+
+    const initialConfig = await host.harness.resolveAgentConfiguration(threadContext);
+    expect(initialConfig.tools.map((tool) => tool.name)).toEqual(["glance_set", "glance_show"]);
+    expect(initialConfig.skills).toEqual(["glance"]);
+    expect(initialConfig.instructions).toContain(
+      "Call glance_set before writing your final reply text",
+    );
+    expect(initialConfig.instructions).toContain("omnyo guide previews");
+
+    // Startup probe enables automatic mode when composer-predictions reports automatic: true.
+    releaseMode({ automatic: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const autoConfig = await host.harness.resolveAgentConfiguration(threadContext);
+    expect(autoConfig.tools).toEqual([]);
+    expect(autoConfig.skills).toEqual([]);
+    expect(autoConfig.instructions).not.toContain("glance_set");
+    expect(autoConfig.instructions).toContain("omnyo guide previews");
+
+    // Explicit push overrides mode cleanly.
+    await expect(host.harness.callRpc("card.setAutoMode", { enabled: false })).resolves.toEqual({
+      automatic: false,
+    });
+    const manualConfig = await host.harness.resolveAgentConfiguration(threadContext);
+    expect(manualConfig.tools.map((tool) => tool.name)).toEqual(["glance_set", "glance_show"]);
+    expect(manualConfig.skills).toEqual(["glance"]);
+  });
 });

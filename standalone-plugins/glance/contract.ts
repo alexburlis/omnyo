@@ -186,12 +186,30 @@ export const proofLinkSchema = z.object({
 
 export type ProofLink = z.infer<typeof proofLinkSchema>;
 
+export const cardSources = ["tool", "cli", "prediction"] as const;
+
+export type CardSourceKind = (typeof cardSources)[number];
+
+export const predictedCardInputSchema = z
+  .object({
+    status: z.enum(cardStatuses),
+    phase: z.enum(cardPhases),
+    goal: line(120).nullable().optional(),
+    headline: line(160),
+    sidebarSummary: line(64).nullable().optional(),
+    blocker: line(300).nullable().optional(),
+    next: line(200).nullable().optional(),
+  })
+  .strict();
+
+export type PredictedCardInput = z.infer<typeof predictedCardInputSchema>;
+
 export const cardViewSchema = z.object({
   threadId: z.string(),
   card: cardSchema,
   revision: z.number().int().positive(),
   updatedAt: z.number(),
-  source: z.enum(["tool", "cli"]),
+  source: z.enum(cardSources),
   staleSince: z.number().nullable(),
   proofs: z.array(proofLinkSchema),
 });
@@ -324,6 +342,16 @@ export const devServerShelfIndexSchema = z.object({
 
 export type DevServerShelfIndex = z.infer<typeof devServerShelfIndexSchema>;
 
+export const noticeActionSchema = z
+  .object({
+    pluginId: line(120),
+    kind: line(120),
+    refId: line(256),
+  })
+  .strict();
+
+export type NoticeAction = z.infer<typeof noticeActionSchema>;
+
 export const rpcContract = defineRpcContract({
   "servers.read": {
     experimental_threadBootstrap: true,
@@ -342,6 +370,7 @@ export const rpcContract = defineRpcContract({
     input: threadInput.extend({
       previewId: z.string().min(1).max(200),
       requestId: z.string().min(8).max(128),
+      force: z.boolean().optional(),
     }),
     output: devServerShelfSchema,
   },
@@ -372,9 +401,38 @@ export const rpcContract = defineRpcContract({
     input: z.object({ diagnostic: refreshDiagnosticSchema }).strict().nullable(),
     output: z.object({ cards: z.array(cardIndexEntrySchema) }),
   },
+  "work.dismissFailure": {
+    input: threadInput.extend({
+      failureId: line(200).nullable().optional(),
+      turnId: line(200).nullable().optional(),
+      noticeAction: noticeActionSchema.nullable().optional(),
+      reason: line(300).optional(),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  "work.retryFailure": {
+    input: threadInput.extend({
+      reason: line(300).optional(),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
 });
 
 export type GlanceRpcContract = typeof rpcContract;
+
+export const automationRpcContract = defineRpcContract({
+  "card.applyPrediction": {
+    input: threadInput.extend({
+      sourceSeq: z.number().int().positive(),
+      card: predictedCardInputSchema,
+    }),
+    output: z.object({ applied: z.boolean() }),
+  },
+  "card.setAutoMode": {
+    input: z.object({ enabled: z.boolean() }).strict(),
+    output: z.object({ automatic: z.boolean() }),
+  },
+});
 
 export const realtimeChannel = "glance-changed";
 

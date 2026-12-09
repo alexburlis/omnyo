@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_useScope,
@@ -16,6 +17,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DISCLOSURE_CHEVRON_TRANSITION } from "@/components/ui/motion";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import type { teamChatRpcContract } from "../contract";
 import { ProfileAvatar } from "./ChannelTimeline";
 import { ChannelProjectField } from "./ChannelProjectField";
@@ -23,7 +28,7 @@ import { ChannelPaneButton } from "./ChannelPaneButton";
 import { WELL_INSET_CLASS } from "./depth";
 import { channelsForProject } from "./channel-project";
 import { GENERAL_CHANNEL_ID, type ChannelSummary } from "../contract-shared";
-import { useStarredChannelIds } from "./starred";
+import { toggleStarredChannel, useStarredChannelIds } from "./starred";
 import {
   beginBootstrapOptimistic,
   getChatStore,
@@ -239,6 +244,162 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
     },
     [navigate, onNavigate],
   );
+
+  const handleToggleMute = (channel: ChannelSummary) => {
+    const nextMuted = !channel.muted;
+    setSidebarError(null);
+
+    const tx = beginBootstrapOptimistic(rpc, (current) =>
+      recomputeBootstrapUnreadTotals({
+        ...current,
+        channels: current.channels.map((ch) =>
+          ch.id === channel.id ? { ...ch, muted: nextMuted } : ch,
+        ),
+      }),
+    );
+
+    void rpc
+      .call("channels.update", {
+        channelId: channel.id,
+        muted: nextMuted,
+      })
+      .then(
+        (res) => {
+          const updated = res?.channel as ChannelSummary | undefined;
+
+          if (updated) {
+            tx.rollback();
+            store.patchBootstrap((current) =>
+              recomputeBootstrapUnreadTotals({
+                ...current,
+                channels: current.channels.map((ch) =>
+                  ch.id === channel.id
+                    ? { ...ch, ...updated, muted: nextMuted }
+                    : ch,
+                ),
+              }),
+            );
+          } else {
+            tx.commit();
+          }
+        },
+        (err: unknown) => {
+          tx.rollback();
+          setSidebarError(
+            err instanceof Error ? err.message : "Failed to update channel",
+          );
+        },
+      );
+  };
+
+  const handleLeaveChannel = (channel: ChannelSummary) => {
+    setSidebarError(null);
+
+    const tx = beginBootstrapOptimistic(rpc, (current) =>
+      recomputeBootstrapUnreadTotals({
+        ...current,
+        channels:
+          channel.kind === "private"
+            ? current.channels.filter((ch) => ch.id !== channel.id)
+            : current.channels.map((ch) =>
+                ch.id === channel.id
+                  ? {
+                      ...ch,
+                      isMember: false,
+                      memberUserIds: ch.memberUserIds.filter(
+                        (uid) => uid !== current.currentUserId,
+                      ),
+                    }
+                  : ch,
+              ),
+      }),
+    );
+
+    if (activeChannelId === channel.id) {
+      openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
+    }
+
+    void rpc
+      .call("channels.leave", {
+        channelId: channel.id,
+      })
+      .then(
+        () => tx.commit(),
+        (err: unknown) => {
+          tx.rollback();
+          setSidebarError(
+            err instanceof Error ? err.message : "Failed to leave channel",
+          );
+        },
+      );
+  };
+
+  const buildChannelContextMenuItems = (
+    channel: ChannelSummary,
+  ): ResourceOverflowMenuItem[] => {
+    const subPath = buildChannelSubPath(channel.id);
+    const starred = starredChannelIds.includes(channel.id);
+
+    return [
+      {
+        label:
+          channel.archivedAt === null && !channel.isMember
+            ? "Join & open"
+            : "Open",
+        icon: "ArrowUpRight",
+        onSelect: () => {
+          if (channel.archivedAt === null) {
+            handleSelectChannel(channel.id, channel.isMember);
+          } else {
+            openRoute(subPath);
+          }
+        },
+      },
+      {
+        label: "Copy link",
+        icon: "Link2",
+        onSelect: () => {
+          const origin =
+            typeof window !== "undefined" ? window.location.origin : "";
+
+          void experimental_copyToClipboard({
+            text: `${origin}/plugins/team-chat/chat/${subPath}`,
+          });
+        },
+      },
+      ...(channel.archivedAt === null && channel.isMember
+        ? [
+            { kind: "separator" as const },
+            {
+              label: starred ? "Unstar" : "Star",
+              icon: "Star" as const,
+              onSelect: () => toggleStarredChannel(channel.id),
+            },
+            {
+              label: channel.muted ? "Unmute" : "Mute",
+              icon: (channel.muted ? "Bell" : "Unavailable") as
+                | "Bell"
+                | "Unavailable",
+              onSelect: () => handleToggleMute(channel),
+            },
+          ]
+        : []),
+      ...(channel.archivedAt === null &&
+      channel.isMember &&
+      channel.kind !== "dm" &&
+      channel.id !== GENERAL_CHANNEL_ID
+        ? [
+            { kind: "separator" as const },
+            {
+              label: "Leave channel",
+              icon: "LogOut" as const,
+              tone: "destructive" as const,
+              onSelect: () => handleLeaveChannel(channel),
+            },
+          ]
+        : []),
+    ];
+  };
 
   const handleSelectChannel = (channelId: string, isMember: boolean) => {
     setSidebarError(null);
@@ -661,14 +822,14 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         <Icon
           name="Search"
           aria-hidden="true"
-          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
+          className="pointer-events-none absolute left-2 pointer-coarse:left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-subtle-foreground"
         />
         <Input
           value={filterQuery}
           onChange={(e) => setFilterQuery(e.target.value)}
           placeholder="Find a conversation…"
           aria-label="Find a conversation"
-          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
+          className={`h-7 rounded-lg border-transparent bg-surface-recessed pl-7 pr-7 pointer-coarse:pl-8 pointer-coarse:pr-8 text-xs placeholder:text-subtle-foreground focus-visible:border-ring/60 ${WELL_INSET_CLASS}`}
         />
         {filterQuery.length > 0 ? (
           <button
@@ -682,7 +843,16 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
         ) : null}
       </div>
 
-      <button
+      <ChannelPaneButton
+        subPath="threads"
+        paneTitle="Threads"
+        contextMenuItems={[
+          {
+            label: "Open",
+            icon: "ArrowUpRight",
+            onSelect: () => openRoute("threads"),
+          },
+        ]}
         type="button"
         onPointerDown={() => store.prefetchMyThreads(rpc)}
         onMouseEnter={() => store.prefetchMyThreads(rpc)}
@@ -703,7 +873,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
             {bootstrap!.totalThreadUnreadCount}
           </span>
         ) : null}
-      </button>
+      </ChannelPaneButton>
 
       {bootstrap?.currentUserRole === "owner" &&
       bootstrap.slackImportStatus === "running" ? (
@@ -731,21 +901,32 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
 
       {starredChannels.length > 0 ? (
         <section aria-label="Starred">
-          <div className="mb-1 flex items-center justify-between px-1.5">
-            <button
-              type="button"
-              aria-expanded={starredExpanded}
-              onClick={() => setStarredCollapsed((collapsed) => !collapsed)}
-              className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
-            >
-              <Icon
-                name="ChevronRight"
-                aria-hidden="true"
-                className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${starredExpanded ? "rotate-90" : ""}`}
-              />
-              <span>Starred</span>
-            </button>
-          </div>
+          <ResourceContextMenu
+            label="Starred"
+            items={[
+              {
+                label: starredExpanded ? "Collapse" : "Expand",
+                icon: starredExpanded ? "ChevronRight" : "ChevronDown",
+                onSelect: () => setStarredCollapsed((collapsed) => !collapsed),
+              },
+            ]}
+          >
+            <div className="mb-1 flex items-center justify-between px-1.5">
+              <button
+                type="button"
+                aria-expanded={starredExpanded}
+                onClick={() => setStarredCollapsed((collapsed) => !collapsed)}
+                className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+              >
+                <Icon
+                  name="ChevronRight"
+                  aria-hidden="true"
+                  className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${starredExpanded ? "rotate-90" : ""}`}
+                />
+                <span>Starred</span>
+              </button>
+            </div>
+          </ResourceContextMenu>
           {starredExpanded ? (
             <div className="space-y-0.5">
               {starredChannels.map((channel) => {
@@ -763,6 +944,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                     key={channel.id}
                     channelId={channel.id}
                     paneTitle={label}
+                    contextMenuItems={buildChannelContextMenuItems(channel)}
                     type="button"
                     onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
                     onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
@@ -811,32 +993,51 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       ) : null}
 
       <section aria-label="Channels">
-        <div className="mb-1 flex items-center justify-between px-1.5">
-          <button
-            type="button"
-            aria-expanded={channelsExpanded}
-            onClick={() => setChannelsCollapsed((collapsed) => !collapsed)}
-            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
-          >
-            <Icon
-              name="ChevronRight"
-              aria-hidden="true"
-              className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${channelsExpanded ? "rotate-90" : ""}`}
-            />
-            <span>Channels</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Create channel"
-            onClick={() => {
-              setNewProjectId(projectId);
-              setCreateOpen(true);
-            }}
-            className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            <Icon name="Plus" className="size-3.5" />
-          </button>
-        </div>
+        <ResourceContextMenu
+          label="Channels"
+          items={[
+            {
+              label: channelsExpanded ? "Collapse" : "Expand",
+              icon: channelsExpanded ? "ChevronRight" : "ChevronDown",
+              onSelect: () => setChannelsCollapsed((collapsed) => !collapsed),
+            },
+            {
+              label: "Create channel",
+              icon: "Plus",
+              onSelect: () => {
+                setNewProjectId(projectId);
+                setCreateOpen(true);
+              },
+            },
+          ]}
+        >
+          <div className="mb-1 flex items-center justify-between px-1.5">
+            <button
+              type="button"
+              aria-expanded={channelsExpanded}
+              onClick={() => setChannelsCollapsed((collapsed) => !collapsed)}
+              className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+            >
+              <Icon
+                name="ChevronRight"
+                aria-hidden="true"
+                className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${channelsExpanded ? "rotate-90" : ""}`}
+              />
+              <span>Channels</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Create channel"
+              onClick={() => {
+                setNewProjectId(projectId);
+                setCreateOpen(true);
+              }}
+              className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              <Icon name="Plus" className="size-3.5" />
+            </button>
+          </div>
+        </ResourceContextMenu>
         {channelsExpanded ? (
           <div className="space-y-0.5">
             {channelRows.map((channel) => {
@@ -873,6 +1074,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       profilesById,
                       currentUserId,
                     )}
+                    contextMenuItems={buildChannelContextMenuItems(channel)}
                     type="button"
                     onPointerDown={() => store.prefetchChannel(rpc, channel.id)}
                     onMouseEnter={() => store.prefetchChannel(rpc, channel.id)}
@@ -920,62 +1122,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           : `Mute ${channel.name}`
                       }
                       title={channel.muted ? "Unmute channel" : "Mute channel"}
-                      onClick={() => {
-                        const nextMuted = !channel.muted;
-                        setSidebarError(null);
-
-                        const tx = beginBootstrapOptimistic(rpc, (current) =>
-                          recomputeBootstrapUnreadTotals({
-                            ...current,
-                            channels: current.channels.map((ch) =>
-                              ch.id === channel.id
-                                ? { ...ch, muted: nextMuted }
-                                : ch,
-                            ),
-                          }),
-                        );
-
-                        void rpc
-                          .call("channels.update", {
-                            channelId: channel.id,
-                            muted: nextMuted,
-                          })
-                          .then(
-                            (res) => {
-                              const updated = res?.channel as
-                                | ChannelSummary
-                                | undefined;
-
-                              if (updated) {
-                                tx.rollback();
-                                store.patchBootstrap((current) =>
-                                  recomputeBootstrapUnreadTotals({
-                                    ...current,
-                                    channels: current.channels.map((ch) =>
-                                      ch.id === channel.id
-                                        ? {
-                                            ...ch,
-                                            ...updated,
-                                            muted: nextMuted,
-                                          }
-                                        : ch,
-                                    ),
-                                  }),
-                                );
-                              } else {
-                                tx.commit();
-                              }
-                            },
-                            (err: unknown) => {
-                              tx.rollback();
-                              setSidebarError(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Failed to update channel",
-                              );
-                            },
-                          );
-                      }}
+                      onClick={() => handleToggleMute(channel)}
                       className={`rounded-md p-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground ${
                         channel.muted
                           ? "opacity-100"
@@ -993,53 +1140,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       type="button"
                       aria-label={`Leave ${channel.name}`}
                       title="Leave channel"
-                      onClick={() => {
-                        setSidebarError(null);
-
-                        const tx = beginBootstrapOptimistic(rpc, (current) =>
-                          recomputeBootstrapUnreadTotals({
-                            ...current,
-                            channels:
-                              channel.kind === "private"
-                                ? current.channels.filter(
-                                    (ch) => ch.id !== channel.id,
-                                  )
-                                : current.channels.map((ch) =>
-                                    ch.id === channel.id
-                                      ? {
-                                          ...ch,
-                                          isMember: false,
-                                          memberUserIds:
-                                            ch.memberUserIds.filter(
-                                              (uid) =>
-                                                uid !== current.currentUserId,
-                                            ),
-                                        }
-                                      : ch,
-                                  ),
-                          }),
-                        );
-
-                        if (activeChannelId === channel.id) {
-                          openRoute(buildChannelSubPath(GENERAL_CHANNEL_ID));
-                        }
-
-                        void rpc
-                          .call("channels.leave", {
-                            channelId: channel.id,
-                          })
-                          .then(
-                            () => tx.commit(),
-                            (err: unknown) => {
-                              tx.rollback();
-                              setSidebarError(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Failed to leave channel",
-                              );
-                            },
-                          );
-                      }}
+                      onClick={() => handleLeaveChannel(channel)}
                       className="rounded-md p-1 text-xs text-muted-foreground opacity-0 hover:bg-state-hover hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100"
                     >
                       <Icon name="X" className="size-3" />
@@ -1070,6 +1171,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                           profilesById,
                           currentUserId,
                         )}
+                        contextMenuItems={buildChannelContextMenuItems(channel)}
                         key={channel.id}
                         type="button"
                         onPointerDown={() =>
@@ -1106,29 +1208,45 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
       </section>
 
       <section aria-label="Direct messages">
-        <div className="mb-1 flex items-center justify-between px-1.5">
-          <button
-            type="button"
-            aria-expanded={dmsExpanded}
-            onClick={() => setDmsCollapsed((collapsed) => !collapsed)}
-            className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
-          >
-            <Icon
-              name="ChevronRight"
-              aria-hidden="true"
-              className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${dmsExpanded ? "rotate-90" : ""}`}
-            />
-            <span>Direct messages</span>
-          </button>
-          <button
-            type="button"
-            aria-label="New direct message"
-            onClick={() => setDmOpen(true)}
-            className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            <Icon name="Plus" className="size-3.5" />
-          </button>
-        </div>
+        <ResourceContextMenu
+          label="Direct messages"
+          items={[
+            {
+              label: dmsExpanded ? "Collapse" : "Expand",
+              icon: dmsExpanded ? "ChevronRight" : "ChevronDown",
+              onSelect: () => setDmsCollapsed((collapsed) => !collapsed),
+            },
+            {
+              label: "New direct message",
+              icon: "Plus",
+              onSelect: () => setDmOpen(true),
+            },
+          ]}
+        >
+          <div className="mb-1 flex items-center justify-between px-1.5">
+            <button
+              type="button"
+              aria-expanded={dmsExpanded}
+              onClick={() => setDmsCollapsed((collapsed) => !collapsed)}
+              className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+            >
+              <Icon
+                name="ChevronRight"
+                aria-hidden="true"
+                className={`size-3 shrink-0 ${DISCLOSURE_CHEVRON_TRANSITION} ${dmsExpanded ? "rotate-90" : ""}`}
+              />
+              <span>Direct messages</span>
+            </button>
+            <button
+              type="button"
+              aria-label="New direct message"
+              onClick={() => setDmOpen(true)}
+              className="rounded-md p-0.5 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              <Icon name="Plus" className="size-3.5" />
+            </button>
+          </div>
+        </ResourceContextMenu>
         {dmsExpanded ? (
           <div className="space-y-0.5">
             {visibleDmChannels.length === 0 ? (
@@ -1154,6 +1272,7 @@ const ChatSidebarInner = memo(function ChatSidebarInner({
                       profilesById,
                       currentUserId,
                     )}
+                    contextMenuItems={buildChannelContextMenuItems(channel)}
                     key={channel.id}
                     type="button"
                     onPointerDown={() => store.prefetchChannel(rpc, channel.id)}

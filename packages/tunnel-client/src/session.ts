@@ -36,9 +36,9 @@ export const WS_SEND_BUFFER_HIGH_WATER_BYTES = 2 * 1024 * 1024;
 
 export const MAX_HIGH_QUEUE_BYTES = 4 * 1024 * 1024;
 
-export const MAX_BODY_CHUNK_BYTES = 32 * 1024;
+export const MAX_BODY_CHUNK_BYTES = 64 * 1024;
 
-export const SMALL_RESPONSE_PRIORITY_BYTES = 32 * 1024;
+export const SMALL_RESPONSE_PRIORITY_BYTES = 128 * 1024;
 
 const SEND_BUFFER_POLL_MS = 10;
 
@@ -335,7 +335,7 @@ export class TunnelSession {
   private readonly controlQueue: QueuedSend[] = [];
   private readonly highQueue: QueuedSend[] = [];
   private highQueuedBytes = 0;
-  private readonly bulkQueue: QueuedSend[] = [];
+  private readonly bulkQueues = new Map<number, QueuedSend[]>();
   private bulkQueuedBytes = 0;
   private readonly bulkStreamIds = new Set<number>();
   private readonly responseBodyBytesSent = new Map<number, number>();
@@ -504,7 +504,7 @@ export class TunnelSession {
     this.controlQueue.length = 0;
     this.highQueue.length = 0;
     this.highQueuedBytes = 0;
-    this.bulkQueue.length = 0;
+    this.bulkQueues.clear();
     this.bulkQueuedBytes = 0;
     this.bulkStreamIds.clear();
     this.responseBodyBytesSent.clear();
@@ -655,29 +655,54 @@ export class TunnelSession {
     this.send(close);
   }
 
+  private enqueueBulk(streamId: number, payload: QueuedSend): void {
+    this.bulkQueuedBytes += payload.byteLength;
+    const queue = this.bulkQueues.get(streamId);
+
+    if (queue !== undefined) {
+      queue.push(payload);
+
+      return;
+    }
+
+    this.bulkQueues.set(streamId, [payload]);
+  }
+
+  private takeNextBulk(): QueuedSend | undefined {
+    const next = this.bulkQueues.entries().next();
+
+    if (next.done) return undefined;
+
+    const [streamId, queue] = next.value;
+    const entry = queue.shift();
+    this.bulkQueues.delete(streamId);
+
+    if (queue.length > 0) {
+      this.bulkQueues.set(streamId, queue);
+    }
+
+    if (entry !== undefined) {
+      this.bulkQueuedBytes = Math.max(0, this.bulkQueuedBytes - entry.byteLength);
+    }
+
+    return entry;
+  }
+
   private purgeBulkStream(streamId: number): void {
     this.bulkStreamIds.delete(streamId);
     this.responseBodyBytesSent.delete(streamId);
 
-    if (this.bulkQueue.length === 0) return;
+    const queue = this.bulkQueues.get(streamId);
 
-    let writeIndex = 0;
+    if (queue === undefined) return;
+
+    this.bulkQueues.delete(streamId);
     let removedBytes = 0;
 
-    for (let index = 0; index < this.bulkQueue.length; index += 1) {
-      const entry = this.bulkQueue[index];
-
-      if (entry === undefined) continue;
-
-      if (entry.streamId === streamId) {
-        removedBytes += entry.byteLength;
-      } else {
-        this.bulkQueue[writeIndex] = entry;
-        writeIndex += 1;
-      }
+    for (const entry of queue) {
+      removedBytes += entry.byteLength;
     }
 
-    this.bulkQueue.length = writeIndex;
     this.bulkQueuedBytes = Math.max(0, this.bulkQueuedBytes - removedBytes);
   }
 
@@ -780,7 +805,7 @@ export class TunnelSession {
     if (
       this.lifecycle.kind === "disposed" ||
       this.flushTimer !== undefined ||
-      (this.highQueue.length === 0 && this.bulkQueue.length === 0)
+      (this.highQueue.length === 0 && this.bulkQueues.size === 0)
     ) {
       return;
     }
@@ -831,24 +856,20 @@ export class TunnelSession {
     }
 
     while (
-      this.bulkQueue.length > 0 &&
+      this.bulkQueues.size > 0 &&
       this.highQueue.length === 0 &&
       !this.isDisposed() &&
       tunnel.readyState === NodeWebSocket.OPEN &&
       (tunnel.bufferedAmount ?? 0) < this.sendBufferHighWaterBytes
     ) {
-      const next = this.bulkQueue.shift();
+      const next = this.takeNextBulk();
 
       if (next !== undefined) {
-        this.bulkQueuedBytes = Math.max(
-          0,
-          this.bulkQueuedBytes - next.byteLength,
-        );
         this.sendRaw(next.data, next.byteLength, next.compress);
       }
     }
 
-    if (this.highQueue.length > 0 || this.bulkQueue.length > 0) {
+    if (this.highQueue.length > 0 || this.bulkQueues.size > 0) {
       this.scheduleBulkFlush();
     }
   }
@@ -899,13 +920,12 @@ export class TunnelSession {
 
       if (isBulk) {
         this.bulkStreamIds.add(streamId);
-        this.bulkQueue.push({
+        this.enqueueBulk(streamId, {
           streamId,
           data: encoded,
           byteLength: encoded.byteLength,
           compress,
         });
-        this.bulkQueuedBytes += encoded.byteLength;
         this.flushOutbound();
       } else {
         const nextBytes = priorBytes + chunkBytes;
@@ -928,13 +948,12 @@ export class TunnelSession {
       this.responseBodyBytesSent.delete(streamId);
 
       if (isBulk) {
-        this.bulkQueue.push({
+        this.enqueueBulk(streamId, {
           streamId,
           data: encoded,
           byteLength: encoded.byteLength,
           compress,
         });
-        this.bulkQueuedBytes += encoded.byteLength;
         this.flushOutbound();
       } else {
         this.enqueueHigh(streamId, encoded, encoded.byteLength, { compress });

@@ -1,3 +1,7 @@
+import {
+  createMobileUpdateLogin,
+  type MobileUpdateContext,
+} from "../services/system/mobile-update-login.js";
 import { effectiveCrashReportsEnabled } from "../services/system/diagnostics-policy.js";
 import {
   setMachineEnvironmentVariable,
@@ -10,7 +14,7 @@ import {
 import {
   assertNotMachineGate,
   assertNotMachineOrAnonymousGate,
-  getGateAuthKind,
+  isMachineCredentialRequest,
   isWorkspaceOwner,
   getRequestPrincipal,
   requireOwnerRole,
@@ -322,6 +326,7 @@ export function registerSystemRoutes(
       voiceTranscriptionEnabled: resolveVoiceTranscriptionEnabled(deps),
       dataDir: deps.config.dataDir,
       appVersion: deps.config.appVersion,
+      nativeTabPages: false,
       diagnostics: {
         release: deps.config.appVersion,
         ...(deps.config.errorReportingDsn === undefined
@@ -1114,6 +1119,9 @@ export function registerSystemRoutes(
             : undefined,
         signal: context.req.raw.signal,
         diagnostic: diagnostic?.success ? diagnostic.data : undefined,
+        willRetryProviderFailure:
+          diagnostic?.success === true &&
+          formData.get("willRetryProviderFailure") === "true",
       }),
     });
   });
@@ -1126,11 +1134,35 @@ export function registerSystemRoutes(
     ),
   );
 
+  const mobileUpdateLogin = createMobileUpdateLogin(deps.db);
+
+  const updateLoginAllowed = (context: MobileUpdateContext) =>
+    !isMachineCredentialRequest(context) || mobileUpdateLogin.signedIn(context);
+
+  function assertAppUpdateAllowed(context: MobileUpdateContext): void {
+    if (!mobileUpdateLogin.signedIn(context))
+      assertNotMachineGate(context, "update the Omnyo server", {
+        code: "forbidden",
+      });
+  }
+
+  get(routes.mobileUpdateLogin, (context) => {
+    requireOwnerRole(context, "sign in to mobile updates");
+    context.header("Cache-Control", "no-store");
+
+    return context.json({ signedIn: updateLoginAllowed(context) });
+  });
+  post(routes.startMobileUpdateLogin, (context) =>
+    context.json(mobileUpdateLogin.start(context)),
+  );
+  post(routes.confirmMobileUpdateLogin, (context, body) =>
+    context.json(mobileUpdateLogin.confirm(context, body.code)),
+  );
+
   get(routes.appUpdate, async (context, query) =>
     context.json(
       await deps.appUpdate.getStatus({
-        forceRefresh:
-          query.force === "true" && getGateAuthKind(context) !== "machine",
+        forceRefresh: query.force === "true" && updateLoginAllowed(context),
       }),
     ),
   );
@@ -1163,13 +1195,5 @@ export function registerSystemRoutes(
     assertAppUpdateAllowed(context);
 
     return context.json(await deps.appUpdate.cancel());
-  });
-}
-
-function assertAppUpdateAllowed(
-  context: Parameters<typeof assertNotMachineGate>[0],
-): void {
-  assertNotMachineGate(context, "update the Omnyo server", {
-    code: "forbidden",
   });
 }

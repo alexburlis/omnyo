@@ -15,6 +15,7 @@ import type {
 const operations = [
   "request",
   "thread-startup",
+  "thread-interrupted",
   "claude-model-confirmation",
   "timeline-read",
   "provider-request",
@@ -22,6 +23,7 @@ const operations = [
   "plugin",
   "startup",
   "uncaught-exception",
+  "web-runtime",
 ] as const;
 
 const stages = [
@@ -85,6 +87,7 @@ const transportCodes = [
   "UND_ERR_BODY_TIMEOUT",
   "UND_ERR_SOCKET",
   "ABORT_ERR",
+  "EADDRINUSE",
 ] as const;
 
 const exceptionTypes = [
@@ -201,6 +204,112 @@ const commandErrorCodes = [
 
 const uncaughtOrigins = ["uncaughtException", "unhandledRejection"] as const;
 
+const providerIds = [
+  "claude-code",
+  "codex",
+  "antigravity",
+  "opencode",
+  "cursor",
+  "gemini",
+  "acp",
+  "other",
+] as const;
+
+const providerCategories = [
+  "auth",
+  "billing",
+  "rate_limit",
+  "quota",
+  "overloaded",
+  "context_length",
+  "model_unavailable",
+  "network",
+  "timeout",
+  "server",
+  "invalid_request",
+  "cancelled",
+  "unknown",
+] as const;
+
+const httpMethods = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+] as const;
+
+const failureCodes = [
+  "turn_failed",
+  "turn_interrupted",
+  "turn_interrupted_unknown",
+  "host_daemon_restarted",
+  "host_connection_lost",
+  "host_shutdown",
+  "host_disconnected",
+  "thread_stopped",
+  "thread_command_failed",
+  "thread_provisioning_failed",
+  "provider_process_exited",
+  "provider_turn_start_failed",
+  "provider_turn_start_deadline",
+  "provider_error",
+  "provider_auth_error",
+  "provider_billing_error",
+  "provider_rate_limit",
+  "provider_quota_exceeded",
+  "provider_overloaded",
+  "provider_context_length",
+  "provider_model_unavailable",
+  "provider_network_error",
+  "provider_timeout",
+  "provider_server_error",
+  "provider_invalid_request",
+  "provider_cancelled",
+  "provider_session_not_found",
+  "provider_cli_missing",
+  "provider_cli_unsupported_version",
+  "server_internal_error",
+  "request_timeout",
+  "db_busy",
+  "db_locked",
+  "db_corrupt",
+  "db_io_error",
+  "db_constraint",
+  "fs_enospc",
+  "fs_emfile",
+  "fs_enoent",
+  "fs_eacces",
+  "fs_eperm",
+  "voice_timeout",
+  "voice_connection_error",
+  "voice_upstream_error",
+  "voice_empty_result",
+  "voice_transcription_failed",
+  "startup_failed",
+  "web_http_error",
+  "web_request_timeout",
+  "web_null_dereference",
+  "web_not_a_function",
+  "web_fetch_failed",
+  "web_json_parse_failed",
+  "web_chunk_load_failed",
+  "web_resize_observer_loop",
+  "web_react_invariant",
+  "dom_abort_error",
+  "dom_quota_exceeded",
+  "dom_not_allowed",
+  "dom_security_error",
+  "dom_network_error",
+  "dom_invalid_state",
+  "other",
+] as const;
+
+const httpRoutePattern =
+  /^\/api\/v1\/(?:[a-z0-9_-]+|:[a-zA-Z][a-zA-Z0-9_]*)(?:\/(?:[a-z0-9_-]+|:[a-zA-Z][a-zA-Z0-9_]*))*$/u;
+
 const deadlineSitePattern =
   /^(?:app:\/\/\/(?:apps\/(?:app|server|host-daemon)|packages\/[a-z][a-z0-9-]*)\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.[cm]?[jt]sx?|app:\/\/\/(?:assets\/[A-Za-z0-9_-]+\.(?:js|mjs)|(?:server|host-daemon)\/dist\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js|dist\/(?:start-server|omnyo-app|bb-app|host-daemon)\.js)|plugins\/(?:runtime\/server\/[a-f0-9]{64}\/[a-f0-9]{64}\/server\.cjs|cache\/(?:builtin\/(?:identity_v1_[a-f0-9]{64}|[a-f0-9-]{36})|identity-v1\/[a-z0-9-]{1,96}\/[a-f0-9]{64})\/dist\/server\.js)|sha256:[a-f0-9]{16}):[1-9][0-9]{0,7}:[0-9]{1,7}$/u;
 
@@ -211,6 +320,42 @@ export function readAllowedCommandErrorCode(
   value: unknown,
 ): (typeof commandErrorCodes)[number] | undefined {
   return allowed(value, commandErrorCodes);
+}
+
+export function readAllowedTransportCode(
+  value: unknown,
+): (typeof transportCodes)[number] | undefined {
+  return allowed(value, transportCodes);
+}
+
+export function readAllowedProviderId(
+  value: unknown,
+): (typeof providerIds)[number] | undefined {
+  return allowed(value, providerIds);
+}
+
+export function readAllowedProviderCategory(
+  value: unknown,
+): (typeof providerCategories)[number] | undefined {
+  return allowed(value, providerCategories);
+}
+
+export function readAllowedHttpMethod(
+  value: unknown,
+): (typeof httpMethods)[number] | undefined {
+  return allowed(value, httpMethods);
+}
+
+export function readAllowedFailureCode(
+  value: unknown,
+): (typeof failureCodes)[number] | undefined {
+  return allowed(value, failureCodes);
+}
+
+export function readSafeHttpRoute(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 120) return undefined;
+
+  return httpRoutePattern.test(value) ? value : undefined;
 }
 
 interface GeneralErrorDiagnosticContext {
@@ -224,6 +369,11 @@ interface GeneralErrorDiagnosticContext {
   status?: number;
   transportCode?: (typeof transportCodes)[number];
   commandErrorCode?: (typeof commandErrorCodes)[number];
+  failureCode?: (typeof failureCodes)[number];
+  providerId?: (typeof providerIds)[number];
+  providerCategory?: (typeof providerCategories)[number];
+  httpMethod?: (typeof httpMethods)[number];
+  httpRoute?: string;
   uncaughtOrigin?: (typeof uncaughtOrigins)[number];
   deadlineSite?: string;
   deadlineDelayMs?: number;
@@ -499,10 +649,19 @@ export function readErrorDiagnosticContext(
     attempt: readBoundedField(value, "attempt", 1_000),
     durationMs: readBoundedField(value, "durationMs", 86_400_000),
     status: readBoundedField(value, "status", 599, 100),
-    transportCode: allowed(Reflect.get(value, "transportCode"), transportCodes),
+    transportCode: readAllowedTransportCode(
+      Reflect.get(value, "transportCode"),
+    ),
     commandErrorCode: readAllowedCommandErrorCode(
       Reflect.get(value, "commandErrorCode"),
     ),
+    failureCode: readAllowedFailureCode(Reflect.get(value, "failureCode")),
+    providerId: readAllowedProviderId(Reflect.get(value, "providerId")),
+    providerCategory: readAllowedProviderCategory(
+      Reflect.get(value, "providerCategory"),
+    ),
+    httpMethod: readAllowedHttpMethod(Reflect.get(value, "httpMethod")),
+    httpRoute: readSafeHttpRoute(Reflect.get(value, "httpRoute")),
     uncaughtOrigin: allowed(
       Reflect.get(value, "uncaughtOrigin"),
       uncaughtOrigins,
@@ -691,12 +850,12 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
       : `Web feature download failed: ${context.kind === "http" ? `HTTP ${context.status}` : context.kind}`;
   }
 
-  if ("reason" in context && context.reason === "missing-turn-start")
-    return "Timeline projection is missing a turn start";
+  if ("reason" in context) return "Timeline projection is missing a turn start";
 
   const labels = {
     request: "Request failed",
     "thread-startup": "Thread startup failed",
+    "thread-interrupted": "Thread interrupted",
     "claude-model-confirmation": "Claude model confirmation failed",
     "timeline-read": "Timeline read failed",
     "provider-request": "Provider request failed",
@@ -704,9 +863,24 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
     plugin: "Plugin operation failed",
     startup: "Process startup failed",
     "uncaught-exception": "Uncaught process failure",
+    "web-runtime": "Web runtime error",
   };
 
-  return `${labels[context.operation]}: ${context.failureClass}`;
+  const base = `${labels[context.operation]}: ${context.failureClass}`;
+
+  const withCode = context.failureCode
+    ? `${base} [${context.failureCode}]`
+    : base;
+
+  if (
+    context.operation === "request" &&
+    context.httpMethod !== undefined &&
+    context.httpRoute !== undefined
+  ) {
+    return `${withCode} (${context.httpMethod} ${context.httpRoute})`;
+  }
+
+  return withCode;
 }
 
 function scrubException(
@@ -819,10 +993,42 @@ export function scrubDiagnosticErrorEvent(
 
   if (diagnostic !== undefined) {
     result.contexts = { ...result.contexts, diagnostic: { ...diagnostic } };
+
+    const extraFingerprint: string[] = [];
+
+    if (diagnostic.operation !== "split-load" && !("reason" in diagnostic)) {
+      if (diagnostic.failureCode !== undefined) {
+        extraFingerprint.push(diagnostic.failureCode);
+
+        if (result.tags !== undefined) {
+          result.tags.failure_code = diagnostic.failureCode;
+        }
+      }
+
+      if (diagnostic.providerId !== undefined && result.tags !== undefined) {
+        result.tags.provider = diagnostic.providerId;
+      }
+
+      if (
+        diagnostic.providerCategory !== undefined &&
+        result.tags !== undefined
+      ) {
+        result.tags.provider_category = diagnostic.providerCategory;
+      }
+
+      if (
+        diagnostic.operation === "request" &&
+        diagnostic.httpRoute !== undefined
+      ) {
+        extraFingerprint.push(diagnostic.httpRoute);
+      }
+    }
+
     result.fingerprint = [
       "{{ default }}",
       diagnostic.operation,
       diagnostic.failureClass,
+      ...extraFingerprint,
     ];
   }
 

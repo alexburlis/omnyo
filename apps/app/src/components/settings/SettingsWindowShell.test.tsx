@@ -26,6 +26,15 @@ vi.mock("@/lib/omnyo-desktop", async (importOriginal) => ({
   }),
 }));
 
+vi.mock("@/hooks/useVersionSummary", () => ({
+  useVersionSummary: () => ({
+    health: { kind: "current" },
+    headline: "Up to date",
+    detail: null,
+    rows: [],
+  }),
+}));
+
 vi.mock("./settings-nav", () => ({
   useSettingsNavState: () => ({
     sections: [{ id: "general", label: "General", icon: "Settings" }],

@@ -123,7 +123,6 @@ const journalSchema = z
 type Journal = z.infer<typeof journalSchema>;
 
 interface InstallerArgs {
-  verifyInstalledArtifact(): Promise<void>;
   journalPath: string;
   currentVersion(): string;
   protocolVersion: number;
@@ -370,8 +369,6 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
   }
 
   async function install(options?: { force?: boolean }) {
-    await args.verifyInstalledArtifact();
-
     const force = options?.force === true;
 
     if (journal?.phase === "prepared") await recover();
@@ -516,30 +513,44 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
 
   async function recover() {
     if (journal === null || journal.phase === "released") return;
-    await args.verifyInstalledArtifact();
     const runtime = args.runtime();
     const nativeCommitted = !["prepared", "held"].includes(journal.phase);
 
     if (nativeCommitted) {
-      const installed = privateUpdateArtifactSchema.parse(
-        await args.inspectInstalledArtifact(),
-      );
+      let mismatch = false;
 
-      if (
-        args.currentVersion() !== journal.artifact.runtimeVersion ||
-        args.protocolVersion !== journal.artifact.protocolVersion ||
-        installed.version !== journal.artifact.version ||
-        installed.runtimeVersion !== journal.artifact.runtimeVersion ||
-        installed.protocolVersion !== journal.artifact.protocolVersion ||
-        installed.runtimeSha256 !== journal.artifact.runtimeSha256 ||
-        installed.desktopSha256 !== journal.artifact.desktopSha256 ||
-        installed.executableSha256 !== journal.artifact.executableSha256 ||
-        installed.appId !== journal.artifact.appId ||
-        installed.teamId !== journal.artifact.teamId
-      )
+      try {
+        const installed = privateUpdateArtifactSchema.parse(
+          await args.inspectInstalledArtifact(),
+        );
+
+        mismatch =
+          args.currentVersion() !== journal.artifact.runtimeVersion ||
+          args.protocolVersion !== journal.artifact.protocolVersion ||
+          installed.version !== journal.artifact.version ||
+          installed.runtimeVersion !== journal.artifact.runtimeVersion ||
+          installed.protocolVersion !== journal.artifact.protocolVersion ||
+          installed.runtimeSha256 !== journal.artifact.runtimeSha256 ||
+          installed.desktopSha256 !== journal.artifact.desktopSha256 ||
+          installed.executableSha256 !== journal.artifact.executableSha256 ||
+          installed.appId !== journal.artifact.appId ||
+          installed.teamId !== journal.artifact.teamId;
+      } catch (error) {
+        if (journal.serverHostId !== null) throw error;
+        mismatch = true;
+      }
+
+      if (mismatch) {
+        if (journal.serverHostId === null) {
+          await save("released");
+
+          return;
+        }
+
         throw new Error(
           "Private update replacement identity does not match the handoff",
         );
+      }
     }
 
     if (journal.serverHostId !== null) {
@@ -650,6 +661,7 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
       return (
         !inOperation &&
         (journal === null ||
+          journal.serverHostId === null ||
           ["prepared", "held", "released"].includes(journal.phase))
       );
     },

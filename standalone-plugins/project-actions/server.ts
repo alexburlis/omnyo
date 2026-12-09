@@ -232,7 +232,7 @@ type CheckPhase =
 type CheckEntry = {
   signature: string;
   state: State | null;
-  startedAt: number;
+  startedAt: number | null;
   phase: CheckPhase;
 };
 
@@ -245,9 +245,21 @@ const CHECK_SLACK_MS = 500;
 
 const CHECK_TEXT = { on: "Running", off: "Not running", attention: "Needs attention" } as const;
 
-/** Maps a status check's exit to its tone; `null` means the machine did not answer. */
-export function checkState(id: string, output: CheckOutput | null): Omit<State, "checkedAt"> {
-  if (!output) return { id, tone: "unknown", text: "Could not reach the machine to check." };
+/** Maps a status check's exit to its tone, or formats a host-call failure when `output` is `null`. */
+export function checkState(
+  id: string,
+  output: CheckOutput | null,
+  cause?: unknown,
+): Omit<State, "checkedAt"> {
+  if (!output) {
+    const reason = cause instanceof Error ? cause.message.replace(/\s+/g, " ").trim() : "";
+
+    return {
+      id,
+      tone: "unknown",
+      text: clipText(reason ? `Status check failed: ${reason}` : "Status check failed."),
+    };
+  }
 
   if (output.startError)
     return { id, tone: "unknown", text: `Status check could not start (${output.startError})` };
@@ -372,7 +384,19 @@ export default function plugin(api: PluginApi) {
   const signatureOf = (action: CommandAction) =>
     JSON.stringify([action.hostId, action.cwd, action.check]);
 
-  function check(projectId: string, action: Action, force = false): Promise<void> | null {
+  function invalidateCheck(projectId: string, action: Action) {
+    if (action.kind !== "command" || !action.check) return;
+    const entry = checks.get(key(projectId, action.id));
+
+    if (!entry) return;
+    entry.startedAt = null;
+
+    if (entry.phase.kind === "checking" && !entry.phase.rerun) {
+      entry.phase = { ...entry.phase, rerun: true };
+    }
+  }
+
+  function check(projectId: string, action: Action): Promise<void> | null {
     if (lifetime.signal.aborted || action.kind !== "command" || !action.check) return null;
     const settings = action.check;
     const checkKey = key(projectId, action.id);
@@ -380,17 +404,18 @@ export default function plugin(api: PluginApi) {
     let entry = checks.get(checkKey);
 
     if (!entry || entry.signature !== signature) {
-      entry = { signature, state: null, startedAt: 0, phase: { kind: "idle" } };
+      entry = { signature, state: null, startedAt: null, phase: { kind: "idle" } };
       checks.set(checkKey, entry);
     }
 
     switch (entry.phase.kind) {
       case "checking":
-        if (force && !entry.phase.rerun) entry.phase = { ...entry.phase, rerun: true };
-
         return entry.phase.pending;
       case "idle": {
-        if (!force && Date.now() - entry.startedAt < settings.intervalMs - CHECK_SLACK_MS)
+        if (
+          entry.startedAt !== null &&
+          Date.now() - entry.startedAt < settings.intervalMs - CHECK_SLACK_MS
+        )
           return null;
         const current = entry;
         const startedAt = Date.now();
@@ -403,16 +428,19 @@ export default function plugin(api: PluginApi) {
             { cwd: action.cwd, argv: settings.argv, timeoutMs: CHECK_TIMEOUT_MS },
             { hostId: action.hostId, timeoutMs: CHECK_TIMEOUT_MS + 5000, signal: lifetime.signal },
           )
-          .catch(() => null)
-          .then((output) => {
+          .then(
+            (output) => checkState(action.id, output),
+            (cause: unknown) => checkState(action.id, null, cause),
+          )
+          .then((next) => {
             if (
               lifetime.signal.aborted ||
               checks.get(checkKey) !== current ||
               current.phase.kind !== "checking" ||
-              current.phase.token !== token
+              current.phase.token !== token ||
+              current.phase.rerun
             )
               return;
-            const next = checkState(action.id, output);
             const same = current.state?.tone === next.tone && current.state.text === next.text;
             current.state = { ...next, checkedAt: startedAt };
 
@@ -428,7 +456,11 @@ export default function plugin(api: PluginApi) {
             const shouldRerun = current.phase.rerun;
             current.phase = { kind: "idle" };
 
-            if (shouldRerun && !lifetime.signal.aborted) void check(projectId, action, true);
+            if (shouldRerun) {
+              current.startedAt = null;
+
+              if (!lifetime.signal.aborted) changed(projectId);
+            }
           });
 
         current.phase = { kind: "checking", token, pending, rerun: false };
@@ -569,7 +601,17 @@ export default function plugin(api: PluginApi) {
 
   /** For agents and the CLI, which list once: waits for any due check before listing. */
   async function listChecked(projectId: string) {
-    await Promise.all(read(projectId).actions.map((action) => check(projectId, action)));
+    await Promise.all(
+      read(projectId).actions.map(async (action) => {
+        const first = check(projectId, action);
+
+        if (!first) return;
+        await first;
+        const entry = checks.get(key(projectId, action.id));
+
+        if (entry?.startedAt === null) await check(projectId, action);
+      }),
+    );
 
     return list(projectId);
   }
@@ -660,8 +702,8 @@ export default function plugin(api: PluginApi) {
         };
       }
 
+      invalidateCheck(projectId, action);
       const next = dispatchRun(runKey, { type: "EXECUTE_SETTLED", runId, result: outcome });
-      void check(projectId, action, true);
 
       return toPublicRun(next ?? outcome);
     })();

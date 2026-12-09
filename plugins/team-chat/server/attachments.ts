@@ -227,10 +227,10 @@ async function generateTeamChatThumbnail(args: {
 }): Promise<Buffer | null> {
   const diskPath = pathInside(
     args.dataDir,
-    join("thumbnails", args.attachmentId, `${args.width}.webp`),
+    join("thumbnails", args.attachmentId, `${args.width}-v2.webp`),
   );
 
-  const memKey = `${args.dataDir}\0${args.attachmentId}:${args.width}`;
+  const memKey = `${args.dataDir}\0${args.attachmentId}:${args.width}:v2`;
 
   if (thumbnailMemoryCache.has(memKey)) {
     const cached = thumbnailMemoryCache.get(memKey) ?? null;
@@ -289,11 +289,23 @@ async function generateTeamChatThumbnail(args: {
         const rotated = meta.orientation !== undefined && meta.orientation >= 5;
         const imgW = rotated ? meta.height : meta.width;
         const imgH = rotated ? meta.width : meta.height;
+        const needsResize = imgW > args.width;
+        const targetW = needsResize ? args.width : imgW;
+
+        const targetH = needsResize
+          ? Math.ceil((imgH * args.width) / imgW)
+          : imgH;
 
         if (
-          imgW <= args.width ||
-          Math.ceil((imgH * args.width) / imgW) > THUMBNAIL_MAX_WEBP_DIMENSION
+          targetW > THUMBNAIL_MAX_WEBP_DIMENSION ||
+          targetH > THUMBNAIL_MAX_WEBP_DIMENSION
         ) {
+          rememberTeamChatThumb(memKey, null);
+
+          return null;
+        }
+
+        if (!needsResize && (meta.format === "webp" || input.length <= 4 * 1024)) {
           rememberTeamChatThumb(memKey, null);
 
           return null;
@@ -313,15 +325,27 @@ async function generateTeamChatThumbnail(args: {
           pipeline = pipeline.toColourspace("srgb");
         }
 
-        const encoded = await pipeline
-          .resize({
+        if (needsResize) {
+          pipeline = pipeline.resize({
             width: args.width,
             withoutEnlargement: true,
             fastShrinkOnLoad: true,
-          })
+          });
+        }
+
+        const encoded = await pipeline
           .timeout({ seconds: 15 })
-          .webp({ quality: 82, smartSubsample: true, effort: 1 })
+          .webp({ quality: 82, smartSubsample: false, effort: 0 })
           .toBuffer();
+
+        if (
+          !needsResize &&
+          encoded.byteLength >= Math.floor(input.byteLength * 0.92)
+        ) {
+          rememberTeamChatThumb(memKey, null);
+
+          return null;
+        }
 
         rememberTeamChatThumb(memKey, encoded);
 
@@ -1333,7 +1357,7 @@ export function registerTeamChatAttachments(
       const thumbEtag =
         requestedWidth === null
           ? null
-          : `"tc-${row.id}-${fileStat.size}-w${requestedWidth}"`;
+          : `"tc-${row.id}-${fileStat.size}-w${requestedWidth}-v2"`;
 
       const ifNoneMatch = context.req.header("if-none-match");
 

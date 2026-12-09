@@ -1,12 +1,14 @@
 import { useSmClient } from "./client.js";
 import type {
   AttentionItem,
+  CycleOverview,
   DraftView,
   EnvironmentOption,
   EventCatalogEntry,
   InstanceSummary,
   InstanceView,
   MachineSummary,
+  SidebarMachine,
   VersionSummary,
   VersionView,
 } from "./contract.js";
@@ -83,5 +85,21 @@ export function useEventCatalog(instanceId: string | null) {
 
   return useSmQuery<EventCatalogEntry[]>(instanceId === null ? null : `catalog:${instanceId}`, () =>
     client.call("sm_events_catalog", { instanceId: instanceId ?? "" }),
+  );
+}
+
+export function useSidebarMachines(projectId: string | null) {
+  const client = useSmClient();
+
+  return useSmQuery<SidebarMachine[]>(`sidebar:${projectId ?? "*"}`, () =>
+    client.call("sm_sidebar_list", { projectId }),
+  );
+}
+
+export function useCycleOverview(instanceId: string, cycleKey: string) {
+  const client = useSmClient();
+
+  return useSmQuery<CycleOverview>(`cycle:${instanceId}:${cycleKey}`, () =>
+    client.call("sm_cycle_inspect", { instanceId, cycleKey }),
   );
 }

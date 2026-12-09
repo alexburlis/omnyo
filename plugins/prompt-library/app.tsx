@@ -7,11 +7,18 @@ import {
   type ReactNode,
 } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
-import { Button } from "@/components/ui/button";
+import {
+  Button,
+} from "@/components/ui/button";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@/components/ui/hover-reveal";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import { cn } from "@/lib/utils";
 import {
   definePluginApp,
+  experimental_copyToClipboard,
   experimental_matchesShortcutKey as matchesShortcutKey,
   experimental_usePluginId,
   Markdown,
@@ -703,61 +710,125 @@ function PromptLibraryPopup() {
     const starred = isStarred(row);
     const meta = metaFor(row);
 
+    const promptText =
+      row.kind === "star-draft" ? composer.draft.text : row.row.prompt.text;
+
+    const menuItems: ResourceOverflowMenuItem[] =
+      row.kind === "star-draft"
+        ? [
+            {
+              label: "Star current draft",
+              icon: "Star",
+              onSelect: () => activate(row),
+            },
+            {
+              label: "Copy draft",
+              icon: "Copy",
+              onSelect: () =>
+                void experimental_copyToClipboard({ text: promptText }),
+            },
+          ]
+        : [
+            {
+              label: "Insert",
+              icon: "CornerDownLeft",
+              onSelect: () => activate(row),
+            },
+            ...(twoPane
+              ? []
+              : [
+                  {
+                    label: "Preview",
+                    icon: "Eye" as const,
+                    onSelect: () => choose(row),
+                  },
+                ]),
+            {
+              label: "Copy prompt",
+              icon: "Copy",
+              onSelect: () =>
+                void experimental_copyToClipboard({ text: promptText }),
+            },
+            { kind: "separator" as const },
+            {
+              label: starred ? "Unstar" : "Star",
+              icon: "Star",
+              onSelect: () => toggleStar(row),
+            },
+          ];
+
     return (
-      <div
-        ref={(element) => {
-          rowRefs.current[index] = element;
-        }}
-        role="option"
-        aria-selected={selected}
-        className={cn(
-          "group relative flex select-none items-center gap-1 rounded px-2 py-1.5 text-xs",
-          selected ? "bg-state-active" : "hover:bg-state-hover",
-        )}
+      <ResourceContextMenu
+        key={row.key}
+        label={
+          row.kind === "star-draft"
+            ? "Star current draft"
+            : row.row.snippet.text
+        }
+        items={menuItems}
+        shouldOpen={(event) =>
+          !(
+            event.target instanceof Element &&
+            event.target.closest("button[data-prompt-action]")
+          )
+        }
       >
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left after:absolute after:inset-0 after:rounded after:content-['']"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => choose(row)}
+        <div
+          ref={(element) => {
+            rowRefs.current[index] = element;
+          }}
+          role="option"
+          aria-selected={selected}
+          className={cn(
+            "group relative flex select-none items-center gap-1 rounded px-2 py-1.5 text-xs",
+            selected ? "bg-state-active" : "hover:bg-state-hover",
+          )}
         >
-          {row.kind === "star-draft" ? (
-            <span className="flex items-center gap-1.5 text-foreground">
-              <Icon name="Star" className="size-3.5 text-subtle-foreground" />
-              Star current draft
-            </span>
-          ) : (
-            <Snippet snippet={row.row.snippet} />
-          )}
-          {meta === null ? null : (
-            <span className="w-full truncate text-2xs text-subtle-foreground">
-              {meta}
-            </span>
-          )}
-        </button>
-        {row.kind === "star-draft" ? null : (
           <button
             type="button"
-            aria-label={starred ? "Unstar" : "Star prompt"}
-            aria-pressed={starred}
-            title={starred ? "Unstar" : "Star prompt"}
-            className={cn(
-              "relative flex size-6 shrink-0 items-center justify-center rounded text-subtle-foreground hover:text-foreground",
-              !(selected || starred) && [
-                "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
-              ],
-            )}
+            className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left after:absolute after:inset-0 after:rounded after:content-['']"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => toggleStar(row)}
+            onClick={() => choose(row)}
           >
-            <Icon
-              name="Star"
-              className={cn("size-3.5", starred && "fill-current")}
-            />
+            {row.kind === "star-draft" ? (
+              <span className="flex items-center gap-1.5 text-foreground">
+                <Icon name="Star" className="size-3.5 text-subtle-foreground" />
+                Star current draft
+              </span>
+            ) : (
+              <Snippet snippet={row.row.snippet} />
+            )}
+            {meta === null ? null : (
+              <span className="w-full truncate text-2xs text-subtle-foreground">
+                {meta}
+              </span>
+            )}
           </button>
-        )}
-      </div>
+          {row.kind === "star-draft" ? null : (
+            <button
+              data-prompt-action="star"
+              type="button"
+              aria-label={starred ? "Unstar" : "Star prompt"}
+              aria-pressed={starred}
+              title={starred ? "Unstar" : "Star prompt"}
+              className={cn(
+                "relative flex size-6 shrink-0 items-center justify-center rounded text-subtle-foreground hover:text-foreground",
+                !(selected || starred) && [
+                  "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                  HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
+                ],
+              )}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => toggleStar(row)}
+            >
+              <Icon
+                name="Star"
+                className={cn("size-3.5", starred && "fill-current")}
+              />
+            </button>
+          )}
+        </div>
+      </ResourceContextMenu>
     );
   };
 

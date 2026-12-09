@@ -1,5 +1,23 @@
 import { ProjectBoardRow } from "./project-board-row";
 import { ProjectContentsTree, ProjectOutline } from "./project-outline";
+import {
+  ActionMenuItem,
+  ActionMenuSeparator,
+  type ActionMenuSurface,
+} from "@omnyo/shared-ui/action-menu-items";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
 import { useProjectHistory } from "./project-history";
@@ -9,16 +27,10 @@ import { projectHomeViewId, projectOverviewId, sectionOwnView } from "./project-
 import { useProjectHeader } from "./project-header";
 import { projectPath, projectHref, readProjectRoute } from "./project-route";
 import { CanvasOverview } from "./overview";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_useAppNavigate,
   experimental_usePluginId,
@@ -180,15 +192,6 @@ type FormModalState =
   | { kind: "editing"; draft: FormDraft }
   | { kind: "saving"; draft: FormDraft; requestId: number };
 
-type SectionMenuState =
-  | { kind: "closed" }
-  | {
-      kind: "open";
-      sectionId: string;
-      point: { x: number; y: number; align: "start" | "end" } | null;
-      anchor: { kind: "node" | "island"; id: string } | null;
-    };
-
 function assertNever(value: never): never {
   throw new Error(`Unhandled project state/event: ${JSON.stringify(value)}`);
 }
@@ -327,11 +330,6 @@ function ago(timestamp: number): string {
   if (Math.abs(minutes) < 1440) return relativeTime.format(Math.round(minutes / 60), "hour");
 
   return relativeTime.format(Math.round(minutes / 1440), "day");
-}
-
-function closeDetails(event: React.MouseEvent<HTMLElement>) {
-  if (event.target instanceof Element && event.target.closest("button"))
-    event.currentTarget.closest("details")?.removeAttribute("open");
 }
 
 function ChatLabel({ chat }: { chat: ProjectChat }) {
@@ -599,54 +597,15 @@ function ProjectCanvasBody({
     }>
   >([]);
 
-  const [sectionMenuState, setSectionMenuState] = useState<SectionMenuState>({ kind: "closed" });
-  const menu = sectionMenuState.kind === "open" ? sectionMenuState.sectionId : null;
-  const menuPoint = sectionMenuState.kind === "open" ? sectionMenuState.point : null;
-  const viewAnchor = sectionMenuState.kind === "open" ? sectionMenuState.anchor : null;
+  const [viewAnchorState, setViewAnchorState] = useState<{
+    sectionId: string;
+    anchor: { kind: "node" | "island"; id: string } | null;
+  } | null>(null);
 
-  const menuElement = useRef<HTMLDivElement>(null);
+  const viewAnchorFor = (sectionId: string) =>
+    viewAnchorState?.sectionId === sectionId ? viewAnchorState.anchor : null;
+
   const [dismissed, setDismissed] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (sectionMenuState.kind !== "open") return;
-
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !menuElement.current?.contains(event.target) &&
-        !(event.target instanceof Element && event.target.closest("[data-section-menu-trigger]"))
-      )
-        setSectionMenuState({ kind: "closed" });
-    };
-
-    document.addEventListener("pointerdown", outside, true);
-
-    return () => document.removeEventListener("pointerdown", outside, true);
-  }, [sectionMenuState.kind]);
-
-  function openMenu(
-    sectionId: string,
-    anchorElement: Element,
-    anchor: { kind: "node" | "island"; id: string } | null,
-    point?: { x: number; y: number },
-  ) {
-    const board = anchorElement.closest(".cnv-board")?.getBoundingClientRect();
-    const rect = anchorElement.getBoundingClientRect();
-
-    setSectionMenuState({
-      kind: "open",
-      sectionId,
-      anchor,
-      point: board
-        ? point
-          ? { x: point.x - board.left, y: point.y - board.top, align: "start" }
-          : { x: rect.right - board.left, y: rect.bottom - board.top + 6, align: "end" }
-        : null,
-    });
-    window.requestAnimationFrame(() =>
-      menuElement.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(),
-    );
-  }
 
   const [crossfade, setCrossfade] = useState(false);
   const fadeTimer = useRef<number | undefined>(undefined);
@@ -1851,25 +1810,7 @@ function ProjectCanvasBody({
       action();
     };
 
-    const rowMenu = root.current?.querySelector<HTMLDetailsElement>(
-      "details.cnv-project-row-menu[open]",
-    );
-
-    if (menu)
-      close(() => {
-        const trigger = root.current?.querySelector<HTMLElement>(
-          `[data-section-menu-trigger="${CSS.escape(menu)}"]`,
-        );
-
-        setSectionMenuState({ kind: "closed" });
-        trigger?.focus();
-      });
-    else if (rowMenu)
-      close(() => {
-        rowMenu.open = false;
-        rowMenu.querySelector<HTMLElement>("summary")?.focus();
-      });
-    else if (form) close(() => setFormModal({ kind: "closed" }));
+    if (form) close(() => setFormModal({ kind: "closed" }));
     else if (returnSection) close(() => setReturnSection(null));
     else if (contents && !compact) close(() => setContents(false));
     else if (showJournal) close(() => dispatchPanel({ type: "SET_JOURNAL", open: false, compact }));
@@ -1894,21 +1835,6 @@ function ProjectCanvasBody({
     return () => window.removeEventListener("keydown", escape, true);
   }, []);
 
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      const open = document.querySelectorAll<HTMLDetailsElement>(
-        "details.cnv-project-row-menu[open]",
-      );
-
-      for (const details of Array.from(open ?? []))
-        if (!(event.target instanceof Node && details.contains(event.target))) details.open = false;
-    };
-
-    document.addEventListener("pointerdown", outside, true);
-
-    return () => document.removeEventListener("pointerdown", outside, true);
-  }, []);
-
   const layersMounted = useRef(false);
 
   useEffect(() => {
@@ -1925,7 +1851,7 @@ function ProjectCanvasBody({
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [contents, showJournal, mode, form, menu, returnSection]);
+  }, [contents, showJournal, mode, form, returnSection]);
 
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
 
@@ -2175,106 +2101,59 @@ function ProjectCanvasBody({
     target.addEventListener("lostpointercapture", cancel);
   }
 
-  function sectionMenu(section: ProjectSection) {
-    const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      const menuRoot = event.currentTarget;
-      const items = [...menuRoot.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
-
-      if (items.length === 0) return;
-
-      const currentIndex = items.findIndex((item) => item === document.activeElement);
-
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        items[(currentIndex + 1) % items.length]?.focus();
-
-        return;
-      }
-
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        items[(currentIndex - 1 + items.length) % items.length]?.focus();
-
-        return;
-      }
-
-      if (event.key === "Home") {
-        event.preventDefault();
-        items[0]?.focus();
-
-        return;
-      }
-
-      if (event.key === "End") {
-        event.preventDefault();
-        items.at(-1)?.focus();
-
-        return;
-      }
-
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-
-        const trigger = root.current?.querySelector<HTMLElement>(
-          `[data-section-menu-trigger="${CSS.escape(section.id)}"]`,
-        );
-
-        setSectionMenuState({ kind: "closed" });
-        trigger?.focus();
-      }
-    };
-
-    const menuButton = (
-      icon: React.ComponentProps<typeof Icon>["name"],
-      label: string,
-      onClick: () => void,
-      destructive = false,
-    ) => (
-      <button
-        type="button"
-        role="menuitem"
-        className="cnv-project-menu-item"
-        data-tone={destructive ? "destructive" : undefined}
-        onClick={() => {
-          onClick();
-          setSectionMenuState({ kind: "closed" });
-        }}
-      >
-        <Icon name={icon} className="cnv-project-icon" aria-hidden />
-        {label}
-      </button>
-    );
+  function renderSectionMenuItems(
+    section: ProjectSection,
+    anchor: { kind: "node" | "island"; id: string } | null,
+    surface: ActionMenuSurface,
+  ) {
+    if (!canEdit) {
+      return (
+        <>
+          <ActionMenuItem surface={surface} onSelect={() => jump("s", section.id)}>
+            <Icon name="Maximize2" aria-hidden />
+            Go to section
+          </ActionMenuItem>
+          <ActionMenuItem
+            surface={surface}
+            onSelect={() => {
+              const url = new URL(window.location.href);
+              url.pathname = projectHref("canvas", projectId, { kind: "s", id: section.id });
+              void navigator.clipboard
+                .writeText(url.href)
+                .catch(() => setError("The link could not be copied."));
+            }}
+          >
+            <Icon name="Link" aria-hidden />
+            Copy link
+          </ActionMenuItem>
+        </>
+      );
+    }
 
     return (
-      <div
-        className="cnv-project-menu"
-        role="menu"
-        aria-label={`${section.title || "Section"} actions`}
-        onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={handleMenuKeyDown}
-      >
-        {menuButton("Edit", "Rename", () =>
-          setFormModal({
-            kind: "editing",
-            draft: { kind: "rename", id: section.id, title: section.title },
-          }),
-        )}
-        {menuButton(
-          "Pin",
-          viewAnchor?.kind === "node"
-            ? "Save view of this module"
-            : viewAnchor?.kind === "island"
-              ? "Save view of this group"
-              : "Save view of this section",
-          () => {
+      <>
+        <ActionMenuItem
+          surface={surface}
+          onSelect={() =>
+            setFormModal({
+              kind: "editing",
+              draft: { kind: "rename", id: section.id, title: section.title },
+            })
+          }
+        >
+          <Icon name="Edit" aria-hidden />
+          Rename
+        </ActionMenuItem>
+        <ActionMenuItem
+          surface={surface}
+          onSelect={() => {
             const content = effectiveGeometry.get(section.id);
 
             const rect =
-              viewAnchor?.kind === "node"
-                ? content?.layer.layout.nodes.get(viewAnchor.id)
-                : viewAnchor?.kind === "island"
-                  ? content?.layer.layout.islands.find((frame) => frame.id === viewAnchor.id)?.rect
+              anchor?.kind === "node"
+                ? content?.layer.layout.nodes.get(anchor.id)
+                : anchor?.kind === "island"
+                  ? content?.layer.layout.islands.find((frame) => frame.id === anchor.id)?.rect
                   : sectionRect(section);
 
             if (!rect) return;
@@ -2282,51 +2161,165 @@ function ProjectCanvasBody({
               rpc.call("project.view.put", {
                 ...mutation,
                 title: section.title,
-                anchorKind: viewAnchor?.kind ?? "section",
+                anchorKind: anchor?.kind ?? "section",
                 regionId: section.id,
-                anchorId: viewAnchor?.id ?? section.id,
+                anchorId: anchor?.id ?? section.id,
                 rect: { ...rect, x: rect.x - section.x, y: rect.y - section.y },
               }),
             );
-          },
-        )}
-        {menuButton(
-          section.locked ? "SquareUnlock02" : "Lock",
-          section.locked ? "Unlock for agents" : "Lock for agents",
-          () =>
+          }}
+        >
+          <Icon name="Pin" aria-hidden />
+          {anchor?.kind === "node"
+            ? "Save view of this module"
+            : anchor?.kind === "island"
+              ? "Save view of this group"
+              : "Save view of this section"}
+        </ActionMenuItem>
+        <ActionMenuItem
+          surface={surface}
+          onSelect={() =>
             run(
               rpc.call("project.section.update", {
                 ...mutation,
                 sectionId: section.id,
                 locked: !section.locked,
               }),
-            ),
-        )}
-        {(["sources", "changes"] as const).map((value) =>
-          menuButton(
-            value === "sources" ? "Plug02" : "Clock",
-            value === "sources" ? "Sources" : "Section changes",
-            () => {
+            )
+          }
+        >
+          <Icon name={section.locked ? "SquareUnlock02" : "Lock"} aria-hidden />
+          {section.locked ? "Unlock for agents" : "Lock for agents"}
+        </ActionMenuItem>
+        {(["sources", "changes"] as const).map((value) => (
+          <ActionMenuItem
+            key={value}
+            surface={surface}
+            onSelect={() => {
               setSelection((current) =>
                 current.kind !== "none" && current.sectionId === section.id
                   ? current
                   : { kind: "section", sectionId: section.id },
               );
               dispatchPanel({ type: "OPEN_WORKBENCH", mode: value, compact });
-            },
-          ),
-        )}
-        {canOwn && section.originThreadId
-          ? menuButton("MoveTo", "Move back to chat", () => setReturnSection(section))
-          : null}
-        <hr role="separator" className="my-1 mx-0.5 border-0 border-t border-border" />
-        {menuButton(
-          "Archive",
-          "Archive",
-          () => run(rpc.call("project.section.archive", { ...mutation, sectionId: section.id })),
-          true,
-        )}
-      </div>
+            }}
+          >
+            <Icon name={value === "sources" ? "Plug02" : "Clock"} aria-hidden />
+            {value === "sources" ? "Sources" : "Section changes"}
+          </ActionMenuItem>
+        ))}
+        {canOwn && section.originThreadId ? (
+          <ActionMenuItem surface={surface} onSelect={() => setReturnSection(section)}>
+            <Icon name="MoveTo" aria-hidden />
+            Move back to chat
+          </ActionMenuItem>
+        ) : null}
+        <ActionMenuSeparator surface={surface} />
+        <ActionMenuItem
+          surface={surface}
+          variant="destructive"
+          onSelect={() =>
+            run(rpc.call("project.section.archive", { ...mutation, sectionId: section.id }))
+          }
+        >
+          <Icon name="Archive" aria-hidden />
+          Archive
+        </ActionMenuItem>
+      </>
+    );
+  }
+
+  function renderViewMenuItems(view: ProjectView, surface: ActionMenuSurface) {
+    return (
+      <>
+        {canEdit ? (
+          <>
+            <ActionMenuItem
+              surface={surface}
+              onSelect={() =>
+                setFormModal({
+                  kind: "editing",
+                  draft: { kind: "rename-view", id: view.id, title: view.title },
+                })
+              }
+            >
+              <Icon name="Edit" aria-hidden />
+              Rename
+            </ActionMenuItem>
+            <ActionMenuItem
+              surface={surface}
+              onSelect={() =>
+                setFormModal({
+                  kind: "editing",
+                  draft: { kind: "view", id: view.id, title: view.title },
+                })
+              }
+            >
+              <Icon name="Target" aria-hidden />
+              Update to current position
+            </ActionMenuItem>
+            <ActionMenuItem
+              surface={surface}
+              onSelect={() => {
+                if (!project) return;
+                const views = [...project.views];
+                const index = views.findIndex((entry) => entry.id === view.id);
+
+                if (index > 0) {
+                  const before = views[index - 1];
+
+                  if (before) {
+                    views[index - 1] = view;
+                    views[index] = before;
+                    run(
+                      rpc.call("project.view.reorder", {
+                        ...mutation,
+                        ids: views.map((entry) => entry.id),
+                      }),
+                    );
+                  }
+                }
+              }}
+            >
+              <Icon name="ArrowUp" aria-hidden />
+              Move up
+            </ActionMenuItem>
+            <ActionMenuItem
+              surface={surface}
+              onSelect={() => run(rpc.call("project.view.home", { ...mutation, id: view.id }))}
+            >
+              <Icon name="Star" aria-hidden />
+              Set as home
+            </ActionMenuItem>
+          </>
+        ) : null}
+        <ActionMenuItem
+          surface={surface}
+          onSelect={() => {
+            const url = new URL(window.location.href);
+            url.pathname = projectHref("canvas", projectId, { kind: "v", id: view.id });
+            void navigator.clipboard
+              .writeText(url.href)
+              .catch(() => setError("The link could not be copied."));
+          }}
+        >
+          <Icon name="Link" aria-hidden />
+          Copy link
+        </ActionMenuItem>
+        {canEdit && !view.id.startsWith("view_overview_") ? (
+          <>
+            <ActionMenuSeparator surface={surface} />
+            <ActionMenuItem
+              surface={surface}
+              variant="destructive"
+              onSelect={() => run(rpc.call("project.view.remove", { ...mutation, id: view.id }))}
+            >
+              <Icon name="Trash2" aria-hidden />
+              Remove
+            </ActionMenuItem>
+          </>
+        ) : null}
+      </>
     );
   }
 
@@ -2624,48 +2617,74 @@ function ProjectCanvasBody({
           </div>
         )
       ) : null}
-      <div
-        className={level === "view" ? "cnv-project-world flex-1" : "cnv-project-world"}
-        hidden={outlineVisible}
+      <ResourceContextMenu
+        label="Project canvas"
+        items={[
+          ...(canEdit
+            ? [
+                {
+                  label: "New section",
+                  icon: "Plus" as const,
+                  onSelect: () =>
+                    setFormModal({
+                      kind: "editing",
+                      draft: { kind: "section", title: "New section", placeHere: false },
+                    }),
+                },
+              ]
+            : []),
+          {
+            label: "Fit all sections",
+            icon: "Maximize2",
+            onSelect: () => commands.current?.fit(),
+          },
+        ]}
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "[data-project-section-id]")
+        }
       >
-        <WorldSurface
-          nodes={aggregate.nodes}
-          layout={aggregate.layout}
-          {...projectSurfaceOptions}
-          fitBounds={fitProjectSurface}
-          initialViewport={camera}
-          onViewportLive={handleViewportLive}
-          onViewportChange={updateCamera}
-          onInteractingChange={pauseController.setPaused}
-          onSelect={() => {
-            setSelection((current) =>
-              current.kind === "node" ? { kind: "section", sectionId: current.sectionId } : current,
-            );
-          }}
-          onCommands={(value) => {
-            commands.current = value;
-          }}
-          render={(viewport) => (
-            <>
-              {(viewport.zoom <= 0.12 ? atlasSections : sections).map((section) => {
-                const rect = sectionRect(section);
-                const board = boards.get(section.id);
+        <div
+          className={level === "view" ? "cnv-project-world flex-1" : "cnv-project-world"}
+          hidden={outlineVisible}
+        >
+          <WorldSurface
+            nodes={aggregate.nodes}
+            layout={aggregate.layout}
+            {...projectSurfaceOptions}
+            fitBounds={fitProjectSurface}
+            initialViewport={camera}
+            onViewportLive={handleViewportLive}
+            onViewportChange={updateCamera}
+            onInteractingChange={pauseController.setPaused}
+            onSelect={() => {
+              setSelection((current) =>
+                current.kind === "node"
+                  ? { kind: "section", sectionId: current.sectionId }
+                  : current,
+              );
+            }}
+            onCommands={(value) => {
+              commands.current = value;
+            }}
+            render={(viewport) => (
+              <>
+                {(viewport.zoom <= 0.12 ? atlasSections : sections).map((section) => {
+                  const rect = sectionRect(section);
+                  const board = boards.get(section.id);
 
-                const renderLayer =
-                  board !== undefined &&
-                  viewport.zoom > 0.12 &&
-                  (cullWindow === null ||
-                    selectedSection === section.id ||
-                    intersects(rect, cullWindow));
+                  const renderLayer =
+                    board !== undefined &&
+                    viewport.zoom > 0.12 &&
+                    (cullWindow === null ||
+                      selectedSection === section.id ||
+                      intersects(rect, cullWindow));
 
-                return (
-                  <div
-                    key={section.id}
-                    data-project-section-id={section.id}
-                    onContextMenu={
-                      canEdit
-                        ? (event) => {
-                            event.preventDefault();
+                  return (
+                    <ContextMenu key={section.id} modal={false}>
+                      <ContextMenuTrigger asChild>
+                        <div
+                          data-project-section-id={section.id}
+                          onContextMenuCapture={(event) => {
                             const element = event.target instanceof Element ? event.target : null;
 
                             const nodeId = element
@@ -2687,241 +2706,240 @@ function ProjectCanvasBody({
                                 ? current
                                 : { kind: "section", sectionId: section.id },
                             );
-                            openMenu(section.id, event.currentTarget, anchor, {
-                              x: event.clientX,
-                              y: event.clientY,
-                            });
-                          }
-                        : undefined
-                    }
-                  >
-                    <section
-                      className="cnv-project-section"
-                      data-atlas={viewport.zoom <= 0.12}
-                      data-selected={selectedSection === section.id}
-                      style={{
-                        left: rect.x - 24,
-                        top: rect.y - 72,
-                        width: rect.width + 48,
-                        height: rect.height + 96,
-                      }}
-                      aria-label={section.title}
-                      onDoubleClick={() => jump("s", section.id)}
-                    >
-                      <header
-                        onPointerDown={canEdit ? (event) => moveSection(event, section) : undefined}
-                      >
-                        <button
-                          type="button"
-                          className="cnv-project-section-title"
-                          tabIndex={-1}
-                          title="Go to this section"
-                          onClick={() => jump("s", section.id)}
+                            setViewAnchorState({ sectionId: section.id, anchor });
+                          }}
                         >
-                          {section.title}
-                        </button>
-                        {section.locked ? (
-                          <span
-                            className="cnv-project-badge"
-                            title="Agents can read this section but cannot change it"
-                          >
-                            <Icon name="Lock" className="cnv-project-icon" aria-hidden />
-                            Locked
-                          </span>
-                        ) : null}
-                        <span className="flex-1 min-w-0 truncate text-muted-foreground">
-                          {section.question}
-                        </span>
-                        {(sectionSources.get(section.id)?.length ?? 0) > 0 ? (
-                          <span
-                            className="cnv-project-badge"
-                            data-tone={
-                              sourceFreshness(sectionSources.get(section.id) ?? []) ===
-                              "Source needs attention"
-                                ? "attention"
-                                : undefined
-                            }
-                          >
-                            {sourceFreshness(sectionSources.get(section.id) ?? [])}
-                          </span>
-                        ) : null}
-                        {canOwn &&
-                          (() => {
-                            const count = project.chats.filter(
-                              (chat) =>
-                                chat.regionId === section.id &&
-                                chat.state === "open" &&
-                                chat.role === "spawned",
-                            ).length;
-
-                            return count > 0 ? (
-                              <span
-                                className="cnv-project-badge"
-                                title={`${count} open ${count === 1 ? "chat" : "chats"} here`}
-                              >
-                                <Icon
-                                  name="MessageSquare"
-                                  className="cnv-project-icon"
-                                  aria-hidden
-                                />
-                                {count} {count === 1 ? "chat" : "chats"}
-                              </span>
-                            ) : null;
-                          })()}
-                        {canEdit ? (
-                          <button
-                            type="button"
-                            className="cnv-project-icon-button"
-                            data-section-menu-trigger={section.id}
-                            aria-label={`Menu for ${section.title}`}
-                            aria-expanded={menu === section.id}
-                            title="Section options"
-                            onClick={(event) => {
-                              setSelection((current) =>
-                                current.kind !== "none" && current.sectionId === section.id
-                                  ? current
-                                  : { kind: "section", sectionId: section.id },
-                              );
-
-                              if (menu === section.id) setSectionMenuState({ kind: "closed" });
-                              else openMenu(section.id, event.currentTarget, null);
+                          <section
+                            className="cnv-project-section"
+                            data-atlas={viewport.zoom <= 0.12}
+                            data-selected={selectedSection === section.id}
+                            style={{
+                              left: rect.x - 24,
+                              top: rect.y - 72,
+                              width: rect.width + 48,
+                              height: rect.height + 96,
                             }}
+                            aria-label={section.title}
+                            onDoubleClick={() => jump("s", section.id)}
                           >
-                            <Icon name="MoreHorizontal" className="cnv-project-icon" aria-hidden />
-                          </button>
-                        ) : null}
-                      </header>
-                      {viewport.zoom <= 0.12 ? (
-                        <div className="cnv-project-atlas">
-                          <h2>{section.title}</h2>
-                          <p>
-                            {board?.nodes.find(
-                              (node) =>
-                                effectiveGeometry.get(section.id)?.layer.emphases.get(node.id) ===
-                                "lead",
-                            )?.body ?? section.question}
-                          </p>
+                            <header
+                              onPointerDown={
+                                canEdit ? (event) => moveSection(event, section) : undefined
+                              }
+                            >
+                              <button
+                                type="button"
+                                className="cnv-project-section-title"
+                                tabIndex={-1}
+                                title="Go to this section"
+                                onClick={() => jump("s", section.id)}
+                              >
+                                {section.title}
+                              </button>
+                              {section.locked ? (
+                                <span
+                                  className="cnv-project-badge"
+                                  title="Agents can read this section but cannot change it"
+                                >
+                                  <Icon name="Lock" className="cnv-project-icon" aria-hidden />
+                                  Locked
+                                </span>
+                              ) : null}
+                              <span className="flex-1 min-w-0 truncate text-muted-foreground">
+                                {section.question}
+                              </span>
+                              {(sectionSources.get(section.id)?.length ?? 0) > 0 ? (
+                                <span
+                                  className="cnv-project-badge"
+                                  data-tone={
+                                    sourceFreshness(sectionSources.get(section.id) ?? []) ===
+                                    "Source needs attention"
+                                      ? "attention"
+                                      : undefined
+                                  }
+                                >
+                                  {sourceFreshness(sectionSources.get(section.id) ?? [])}
+                                </span>
+                              ) : null}
+                              {canOwn &&
+                                (() => {
+                                  const count = project.chats.filter(
+                                    (chat) =>
+                                      chat.regionId === section.id &&
+                                      chat.state === "open" &&
+                                      chat.role === "spawned",
+                                  ).length;
+
+                                  return count > 0 ? (
+                                    <span
+                                      className="cnv-project-badge"
+                                      title={`${count} open ${count === 1 ? "chat" : "chats"} here`}
+                                    >
+                                      <Icon
+                                        name="MessageSquare"
+                                        className="cnv-project-icon"
+                                        aria-hidden
+                                      />
+                                      {count} {count === 1 ? "chat" : "chats"}
+                                    </span>
+                                  ) : null;
+                                })()}
+                              {canEdit ? (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="cnv-project-icon-button"
+                                      data-section-menu-trigger={section.id}
+                                      aria-label={`Menu for ${section.title}`}
+                                      title="Section options"
+                                      onClick={() => {
+                                        setSelection((current) =>
+                                          current.kind !== "none" &&
+                                          current.sectionId === section.id
+                                            ? current
+                                            : { kind: "section", sectionId: section.id },
+                                        );
+                                      }}
+                                    >
+                                      <Icon
+                                        name="MoreHorizontal"
+                                        className="cnv-project-icon"
+                                        aria-hidden
+                                      />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    size="wide"
+                                    align="end"
+                                    aria-label={truncateMenuLabel(
+                                      `${section.title || "Section"} actions`,
+                                    )}
+                                  >
+                                    {renderSectionMenuItems(section, null, "dropdown")}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              ) : null}
+                            </header>
+                            {viewport.zoom <= 0.12 ? (
+                              <div className="cnv-project-atlas">
+                                <h2>{section.title}</h2>
+                                <p>
+                                  {board?.nodes.find(
+                                    (node) =>
+                                      effectiveGeometry
+                                        .get(section.id)
+                                        ?.layer.emphases.get(node.id) === "lead",
+                                  )?.body ?? section.question}
+                                </p>
+                              </div>
+                            ) : null}
+                          </section>
+                          {renderLayer ? (
+                            <ProjectSectionLayer
+                              section={section}
+                              board={board}
+                              inView={intersects(rect, viewportRect)}
+                              zoom={viewport.zoom}
+                              detail={cameraDetail}
+                              viewportWindow={viewportWindow}
+                              cullWindow={cullWindow}
+                              interacting={false}
+                              selected={selectedSection === section.id ? selectedNode : null}
+                              workspace={emptyWorkspace}
+                              sources={
+                                selectedSection === section.id ? editor.sources : emptySources
+                              }
+                              onSelectIsland={selectLayerIsland}
+                              onGeometry={onGeometry}
+                              onSources={onSources}
+                              onSelect={selectLayerNode}
+                              onMoveNode={canEdit ? moveLayerNode : undefined}
+                              onMoveIsland={canEdit ? moveLayerIsland : undefined}
+                            />
+                          ) : null}
                         </div>
-                      ) : null}
-                    </section>
-                    {renderLayer ? (
-                      <ProjectSectionLayer
-                        section={section}
-                        board={board}
-                        inView={intersects(rect, viewportRect)}
-                        zoom={viewport.zoom}
-                        detail={cameraDetail}
-                        viewportWindow={viewportWindow}
-                        cullWindow={cullWindow}
-                        interacting={false}
-                        selected={selectedSection === section.id ? selectedNode : null}
-                        workspace={emptyWorkspace}
-                        sources={selectedSection === section.id ? editor.sources : emptySources}
-                        onSelectIsland={selectLayerIsland}
-                        onGeometry={onGeometry}
-                        onSources={onSources}
-                        onSelect={selectLayerNode}
-                        onMoveNode={canEdit ? moveLayerNode : undefined}
-                        onMoveIsland={canEdit ? moveLayerIsland : undefined}
-                      />
-                    ) : null}
+                      </ContextMenuTrigger>
+                      <ContextMenuContent
+                        size="wide"
+                        aria-label={truncateMenuLabel(`${section.title || "Section"} actions`)}
+                      >
+                        {renderSectionMenuItems(section, viewAnchorFor(section.id), "context")}
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  );
+                })}
+              </>
+            )}
+            overlay={(viewport, detail) => (
+              <>
+                {viewport.zoom > 0.12 && (detail === "overview" || detail === "map") ? (
+                  <div className="cnv-island-labels" data-visible="true">
+                    {sections.flatMap((section) =>
+                      (effectiveGeometry.get(section.id)?.layer.layout.islands ?? []).map(
+                        (frame) => {
+                          const labelKey = `${section.id}:${frame.id}`;
+                          const lx = viewport.x + (frame.rect.x + 24) * viewport.zoom;
+                          const ly = viewport.y + (frame.rect.y + 24) * viewport.zoom;
+
+                          return (
+                            <button
+                              key={labelKey}
+                              ref={(el) => {
+                                if (el)
+                                  islandLabelRefs.current.set(labelKey, {
+                                    el,
+                                    x: frame.rect.x,
+                                    y: frame.rect.y,
+                                    width: frame.rect.width,
+                                  });
+                                else islandLabelRefs.current.delete(labelKey);
+                              }}
+                              type="button"
+                              className="cnv-island-label"
+                              data-accent={frame.accent}
+                              style={{
+                                transform: `translate3d(${lx}px, ${ly}px, 0)`,
+                                maxWidth: Math.max(180, (frame.rect.width - 48) * viewport.zoom),
+                              }}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={() => {
+                                setSelection((current) =>
+                                  current.kind !== "none" && current.sectionId === section.id
+                                    ? current
+                                    : { kind: "section", sectionId: section.id },
+                                );
+                                show(frame.rect);
+                              }}
+                            >
+                              <span className="cnv-island-label-title">
+                                <span className="cnv-island-pip" aria-hidden="true" />
+                                {frame.island.title}
+                              </span>
+                            </button>
+                          );
+                        },
+                      ),
+                    )}
                   </div>
-                );
-              })}
-            </>
-          )}
-          overlay={(viewport, detail) => (
-            <>
-              {viewport.zoom > 0.12 && (detail === "overview" || detail === "map") ? (
-                <div className="cnv-island-labels" data-visible="true">
-                  {sections.flatMap((section) =>
-                    (effectiveGeometry.get(section.id)?.layer.layout.islands ?? []).map((frame) => {
-                      const labelKey = `${section.id}:${frame.id}`;
-                      const lx = viewport.x + (frame.rect.x + 24) * viewport.zoom;
-                      const ly = viewport.y + (frame.rect.y + 24) * viewport.zoom;
-
-                      return (
-                        <button
-                          key={labelKey}
-                          ref={(el) => {
-                            if (el)
-                              islandLabelRefs.current.set(labelKey, {
-                                el,
-                                x: frame.rect.x,
-                                y: frame.rect.y,
-                                width: frame.rect.width,
-                              });
-                            else islandLabelRefs.current.delete(labelKey);
-                          }}
-                          type="button"
-                          className="cnv-island-label"
-                          data-accent={frame.accent}
-                          style={{
-                            transform: `translate3d(${lx}px, ${ly}px, 0)`,
-                            maxWidth: Math.max(180, (frame.rect.width - 48) * viewport.zoom),
-                          }}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={() => {
-                            setSelection((current) =>
-                              current.kind !== "none" && current.sectionId === section.id
-                                ? current
-                                : { kind: "section", sectionId: section.id },
-                            );
-                            show(frame.rect);
-                          }}
-                        >
-                          <span className="cnv-island-label-title">
-                            <span className="cnv-island-pip" aria-hidden="true" />
-                            {frame.island.title}
-                          </span>
-                        </button>
-                      );
-                    }),
-                  )}
-                </div>
-              ) : null}
-              {fullScreen ? (
-                <button
-                  type="button"
-                  className="cnv-project-exit"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => setFullScreen(false)}
-                >
-                  <Icon name="Minimize2" className="cnv-project-icon" aria-hidden />
-                  Exit full screen
-                </button>
-              ) : null}
-              {sections.length === 0 ? emptyState : null}
-              {canEdit && menu ? (
-                <div
-                  ref={menuElement}
-                  className="cnv-project-section-tools"
-                  style={
-                    menuPoint
-                      ? {
-                          left: Math.max(
-                            8,
-                            Math.min(
-                              size.width - 248,
-                              menuPoint.align === "end" ? menuPoint.x - 232 : menuPoint.x,
-                            ),
-                          ),
-                          top: Math.max(8, Math.min(size.height - 320, menuPoint.y)),
-                        }
-                      : undefined
-                  }
-                >
-                  {(() => {
-                    const section = sections.find((entry) => entry.id === menu);
-
-                    return section ? sectionMenu(section) : null;
-                  })()}
-                </div>
-              ) : null}
-            </>
-          )}
-        />
-      </div>
+                ) : null}
+                {fullScreen ? (
+                  <button
+                    type="button"
+                    className="cnv-project-exit"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => setFullScreen(false)}
+                  >
+                    <Icon name="Minimize2" className="cnv-project-icon" aria-hidden />
+                    Exit full screen
+                  </button>
+                ) : null}
+                {sections.length === 0 ? emptyState : null}
+              </>
+            )}
+          />
+        </div>
+      </ResourceContextMenu>
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {routeKind === "v"
           ? `${project.views.find((entry) => entry.id === routeId)?.title ?? "View"}, ${currentBoard ? `${currentBoard.nodes.length} modules` : "Loading modules"}, ${sourceFreshness(editor.sources)}`
@@ -3013,147 +3031,69 @@ function ProjectCanvasBody({
             )
             .map((view) => ({ view, index: project.views.indexOf(view) }))
             .map(({ view, index }) => (
-              <div
-                key={view.id}
-                role="treeitem"
-                tabIndex={-1}
-                aria-label={view.title}
-                aria-selected={routeKind === "v" && routeId === view.id}
-                className="cnv-project-view-row"
-              >
-                <ProjectBoardRow
-                  paneTitle={view.title}
-                  subPath={projectPath(projectId, { kind: "v", id: view.id })}
-                  type="button"
-                  tabIndex={-1}
-                  className="cnv-project-row"
-                  title={index < 9 && search === "" ? `Jump here (${index + 1})` : "Jump here"}
-                  onOpen={() => jump("v", view.id)}
-                >
-                  <Icon
-                    name={project.homeViewId === view.id ? "Star" : "Pin"}
-                    className="cnv-project-icon"
-                    aria-hidden
-                  />
-                  <span className="flex-1 min-w-0 truncate">{view.title}</span>
-                  {project.homeViewId === view.id ? (
-                    <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
-                      Home
-                    </span>
-                  ) : null}
-                  {view.createdBy !== "human" && view.createdBy !== "system" ? (
-                    <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
-                      Agent
-                    </span>
-                  ) : null}
-                </ProjectBoardRow>
-                <details className="cnv-project-row-menu">
-                  <summary aria-label={`Options for ${view.title}`} title="View options">
-                    <Icon name="MoreHorizontal" className="cnv-project-icon" aria-hidden />
-                  </summary>
-                  <div className="cnv-project-menu" onClick={closeDetails}>
-                    {canEdit ? (
-                      <>
-                        <button
-                          type="button"
-                          className="cnv-project-menu-item"
-                          onClick={() =>
-                            setFormModal({
-                              kind: "editing",
-                              draft: { kind: "rename-view", id: view.id, title: view.title },
-                            })
-                          }
-                        >
-                          <Icon name="Edit" className="cnv-project-icon" aria-hidden />
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          className="cnv-project-menu-item"
-                          onClick={() =>
-                            setFormModal({
-                              kind: "editing",
-                              draft: { kind: "view", id: view.id, title: view.title },
-                            })
-                          }
-                        >
-                          <Icon name="Target" className="cnv-project-icon" aria-hidden />
-                          Update to current position
-                        </button>
-                        <button
-                          type="button"
-                          className="cnv-project-menu-item"
-                          onClick={() => {
-                            const views = [...project.views];
-                            const index = views.findIndex((entry) => entry.id === view.id);
-
-                            if (index > 0) {
-                              const before = views[index - 1];
-
-                              if (before) {
-                                views[index - 1] = view;
-                                views[index] = before;
-                                run(
-                                  rpc.call("project.view.reorder", {
-                                    ...mutation,
-                                    ids: views.map((entry) => entry.id),
-                                  }),
-                                );
-                              }
-                            }
-                          }}
-                        >
-                          <Icon name="ArrowUp" className="cnv-project-icon" aria-hidden />
-                          Move up
-                        </button>
-                        <button
-                          type="button"
-                          className="cnv-project-menu-item"
-                          onClick={() =>
-                            run(rpc.call("project.view.home", { ...mutation, id: view.id }))
-                          }
-                        >
-                          <Icon name="Star" className="cnv-project-icon" aria-hidden />
-                          Set as home
-                        </button>
-                      </>
-                    ) : null}
-                    <button
+              <ContextMenu key={view.id} modal={false}>
+                <ContextMenuTrigger asChild>
+                  <div
+                    role="treeitem"
+                    tabIndex={-1}
+                    aria-label={view.title}
+                    aria-selected={routeKind === "v" && routeId === view.id}
+                    className="cnv-project-view-row"
+                  >
+                    <ProjectBoardRow
+                      paneTitle={view.title}
+                      subPath={projectPath(projectId, { kind: "v", id: view.id })}
                       type="button"
-                      className="cnv-project-menu-item"
-                      onClick={() => {
-                        const url = new URL(window.location.href);
-                        url.pathname = projectHref("canvas", projectId, { kind: "v", id: view.id });
-                        void navigator.clipboard
-                          .writeText(url.href)
-                          .catch(() => setError("The link could not be copied."));
-                      }}
+                      tabIndex={-1}
+                      className="cnv-project-row"
+                      title={index < 9 && search === "" ? `Jump here (${index + 1})` : "Jump here"}
+                      onOpen={() => jump("v", view.id)}
                     >
-                      <Icon name="Link" className="cnv-project-icon" aria-hidden />
-                      Copy link
-                    </button>
-                    {canEdit && !view.id.startsWith("view_overview_") ? (
-                      <>
-                        <hr
-                          role="separator"
-                          className="my-1 mx-0.5 border-0 border-t border-border"
-                        />
+                      <Icon
+                        name={project.homeViewId === view.id ? "Star" : "Pin"}
+                        className="cnv-project-icon"
+                        aria-hidden
+                      />
+                      <span className="flex-1 min-w-0 truncate">{view.title}</span>
+                      {project.homeViewId === view.id ? (
+                        <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+                          Home
+                        </span>
+                      ) : null}
+                      {view.createdBy !== "human" && view.createdBy !== "system" ? (
+                        <span className="flex-none px-1.5 rounded-full bg-muted text-muted-foreground text-2xs leading-[18px]">
+                          Agent
+                        </span>
+                      ) : null}
+                    </ProjectBoardRow>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
                         <button
                           type="button"
-                          className="cnv-project-menu-item"
-                          data-tone="destructive"
-                          onClick={() =>
-                            run(rpc.call("project.view.remove", { ...mutation, id: view.id }))
-                          }
+                          className="cnv-project-row-menu"
+                          aria-label={`Options for ${view.title}`}
+                          title="View options"
                         >
-                          <Icon name="Trash2" className="cnv-project-icon" aria-hidden />
-                          Remove
+                          <Icon name="MoreHorizontal" className="cnv-project-icon" aria-hidden />
                         </button>
-                      </>
-                    ) : null}
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        size="wide"
+                        align="end"
+                        aria-label={truncateMenuLabel(`${view.title} actions`)}
+                      >
+                        {renderViewMenuItems(view, "dropdown")}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
-                </details>
-              </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent
+                  size="wide"
+                  aria-label={truncateMenuLabel(`${view.title} actions`)}
+                >
+                  {renderViewMenuItems(view, "context")}
+                </ContextMenuContent>
+              </ContextMenu>
             ))}
           {sections
             .filter((section) => section.title.toLowerCase().includes(search.toLowerCase()))
@@ -3191,48 +3131,102 @@ function ProjectCanvasBody({
                 </summary>
                 <div role="group">
                   {effectiveGeometry.get(section.id)?.layer.layout.islands.map((frame) => (
-                    <button
+                    <ResourceContextMenu
                       key={frame.id}
-                      role="treeitem"
-                      tabIndex={-1}
-                      type="button"
-                      className="cnv-project-row"
-                      onClick={() => {
-                        setSelection({ kind: "island", sectionId: section.id, islandId: frame.id });
+                      label={frame.island.title}
+                      items={[
+                        {
+                          label: "Show group",
+                          icon: "Maximize2",
+                          onSelect: () => {
+                            setSelection({
+                              kind: "island",
+                              sectionId: section.id,
+                              islandId: frame.id,
+                            });
 
-                        if (compact) {
-                          setCompactMode("outline");
-                          setContents(false);
-                        }
+                            if (compact) {
+                              setCompactMode("outline");
+                              setContents(false);
+                            }
 
-                        show(frame.rect);
-                      }}
+                            show(frame.rect);
+                          },
+                        },
+                        {
+                          label: "Copy title",
+                          icon: "Copy",
+                          onSelect: () =>
+                            void experimental_copyToClipboard({ text: frame.island.title }),
+                        },
+                      ]}
                     >
-                      <span
-                        className="cnv-island-pip"
-                        data-accent={frame.accent}
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1 min-w-0 truncate">{frame.island.title}</span>
-                    </button>
+                      <button
+                        role="treeitem"
+                        tabIndex={-1}
+                        type="button"
+                        className="cnv-project-row"
+                        onClick={() => {
+                          setSelection({
+                            kind: "island",
+                            sectionId: section.id,
+                            islandId: frame.id,
+                          });
+
+                          if (compact) {
+                            setCompactMode("outline");
+                            setContents(false);
+                          }
+
+                          show(frame.rect);
+                        }}
+                      >
+                        <span
+                          className="cnv-island-pip"
+                          data-accent={frame.accent}
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1 min-w-0 truncate">{frame.island.title}</span>
+                      </button>
+                    </ResourceContextMenu>
                   ))}
                   {canOwn &&
                     project.chats
                       .filter((chat) => chat.regionId === section.id && chat.state === "open")
                       .map((chat) => (
-                        <button
+                        <ResourceContextMenu
                           key={chat.threadId}
-                          role="treeitem"
-                          tabIndex={-1}
-                          type="button"
-                          className="cnv-project-row"
-                          onClick={() => {
-                            if (chat.role === "spawned") openChatRoute(chat.threadId);
-                            else navigate.toThread(chat.threadId);
-                          }}
+                          label="Chat actions"
+                          items={[
+                            {
+                              label: "Open chat",
+                              icon: "ArrowUpRight",
+                              onSelect: () => {
+                                if (chat.role === "spawned") openChatRoute(chat.threadId);
+                                else navigate.toThread(chat.threadId);
+                              },
+                            },
+                            {
+                              label: "Copy thread ID",
+                              icon: "Copy",
+                              onSelect: () =>
+                                void experimental_copyToClipboard({ text: chat.threadId }),
+                            },
+                          ]}
                         >
-                          <ChatLabel chat={chat} />
-                        </button>
+                          <button
+                            role="treeitem"
+                            tabIndex={-1}
+                            type="button"
+                            className="cnv-project-row"
+                            onClick={() => {
+                              if (chat.role === "spawned") openChatRoute(chat.threadId);
+                              else navigate.toThread(chat.threadId);
+                            }}
+                          >
+                            <ChatLabel chat={chat} />
+                          </button>
+                        </ResourceContextMenu>
                       ))}
                 </div>
               </details>
@@ -3307,26 +3301,54 @@ function ProjectCanvasBody({
             {project.sections
               .filter((section) => section.archivedAt !== null)
               .map((section) => (
-                <div key={section.id} className="cnv-project-row" data-static>
-                  <Icon name="Archive" className="cnv-project-icon" aria-hidden />
-                  <span className="flex-1 min-w-0 truncate">{section.title}</span>
-                  {canEdit ? (
-                    <button
-                      type="button"
-                      className="cnv-project-toast-action"
-                      onClick={() =>
-                        run(
-                          rpc.call("project.section.restore", {
-                            ...mutation,
-                            sectionId: section.id,
-                          }),
-                        )
-                      }
-                    >
-                      Restore
-                    </button>
-                  ) : null}
-                </div>
+                <ResourceContextMenu
+                  key={section.id}
+                  label={section.title}
+                  items={[
+                    ...(canEdit
+                      ? [
+                          {
+                            label: "Restore section",
+                            icon: "RotateCcw" as const,
+                            onSelect: () =>
+                              run(
+                                rpc.call("project.section.restore", {
+                                  ...mutation,
+                                  sectionId: section.id,
+                                }),
+                              ),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Copy title",
+                      icon: "Copy",
+                      onSelect: () => void experimental_copyToClipboard({ text: section.title }),
+                    },
+                  ]}
+                  shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+                >
+                  <div className="cnv-project-row" data-static>
+                    <Icon name="Archive" className="cnv-project-icon" aria-hidden />
+                    <span className="flex-1 min-w-0 truncate">{section.title}</span>
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        className="cnv-project-toast-action"
+                        onClick={() =>
+                          run(
+                            rpc.call("project.section.restore", {
+                              ...mutation,
+                              sectionId: section.id,
+                            }),
+                          )
+                        }
+                      >
+                        Restore
+                      </button>
+                    ) : null}
+                  </div>
+                </ResourceContextMenu>
               ))}
           </details>
         ) : null}

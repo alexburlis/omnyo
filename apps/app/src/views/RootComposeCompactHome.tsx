@@ -4,7 +4,8 @@ import { COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY } from "@/components/promptbo
 
 const COMPACT_HOME_CHROME_OFFSET_PX = 56;
 
-const COMPACT_HOME_COLUMN_CLASS = "mx-auto w-full max-w-[760px] px-4";
+const COMPACT_HOME_COLUMN_CLASS =
+  "mx-auto w-full max-w-[760px] px-4 max-md:px-3";
 
 interface RootComposeCompactHomeProps {
   children: ReactNode;

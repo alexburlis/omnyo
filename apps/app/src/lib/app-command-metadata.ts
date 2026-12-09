@@ -64,7 +64,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     commands: [
       command(
         "thread.new",
-        "New thread",
+        "New chat",
         "Start a thread in the active project.",
       ),
       command(
@@ -103,16 +103,6 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Next thread",
         "Open the next visible sidebar thread.",
       ),
-      command(
-        "thread.unreadAbove",
-        "Scroll to unread chats above",
-        "Reveal the first unread chat above the sidebar viewport.",
-      ),
-      command(
-        "thread.unreadBelow",
-        "Scroll to unread chats below",
-        "Reveal the last unread chat below the sidebar viewport.",
-      ),
       ...THREAD_JUMP_APP_COMMAND_IDS.map((id, index) =>
         paletteHiddenCommand(
           id,
@@ -139,7 +129,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "windowTab.new",
         "New tab",
-        "Open the current place in a new title bar tab.",
+        "Open New chat in a new title bar tab.",
       ),
       command(
         "windowTab.close",

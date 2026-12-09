@@ -117,6 +117,10 @@ export function splitPrefetch(): Plugin {
     },
     transform: {
       order: "pre",
+      filter: {
+        id: /\.(?:[cm]?js|jsx|ts|tsx)(?:$|\?)/,
+        code: "defineSplit",
+      },
       async handler(code, moduleId) {
         const lang = SOURCE_LANGUAGES[extname(moduleId.split("?")[0] ?? "")];
 

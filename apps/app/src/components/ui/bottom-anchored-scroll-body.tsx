@@ -73,12 +73,16 @@ interface HoldContentPositionArgs {
   update: () => void;
 }
 
-interface ContentAnchor {
-  element: HTMLElement;
+interface ReadingAnchor {
+  rowElement: HTMLElement | null;
   rowId: string | null;
-  descendantIndex: number | null;
+  rowContentOffset: number | null;
+  leafElement: HTMLElement | null;
+  leafIndex: number | null;
+  leafContentOffset: number | null;
   edge: "top" | "bottom";
-  contentOffset: number;
+  /** Baseline offset when `holdContentPosition` tracks a standalone node. */
+  fallbackContentOffset: number;
 }
 
 interface PendingRestore {
@@ -86,11 +90,19 @@ interface PendingRestore {
   deadline: number;
 }
 
+type ScrollMode =
+  | { kind: "following-bottom" }
+  | { kind: "reading"; anchor: ReadingAnchor | null }
+  | { kind: "holding-layout"; anchor: ReadingAnchor | null }
+  | { kind: "restoring"; pending: PendingRestore };
+
 const BOTTOM_THRESHOLD_PX = 4;
 
 const RESTORE_WAIT_MS = 2_000;
 
 const USER_SCROLL_INTENT_MS = 350;
+
+const USER_SCROLL_MOMENTUM_MS = 500;
 
 const SCROLL_KEYS = new Set([
   "ArrowDown",
@@ -220,9 +232,11 @@ function selectLeafReadingAnchors(row: HTMLElement): HTMLElement[] {
   return leaves;
 }
 
-const ANCHOR_CAPTURE_THROTTLE_MS = 120;
-
 const ANCHOR_CAPTURE_IDLE_MS = 150;
+
+function readAnchorBaselineOffset(anchor: ReadingAnchor): number | null {
+  return anchor.leafContentOffset ?? anchor.rowContentOffset;
+}
 
 export function BottomAnchoredScrollBody({
   scrollAreaClassName,
@@ -239,19 +253,19 @@ export function BottomAnchoredScrollBody({
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-  const anchorRef = useRef<ContentAnchor | null>(null);
+  const modeRef = useRef<ScrollMode>({ kind: "following-bottom" });
   const expectedScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const lastClientHeightRef = useRef(0);
   const lastFooterHeightRef = useRef(0);
   const footerHeightRef = useRef(0);
-  const lastAnchorCaptureAtRef = useRef(0);
   const userScrollIntentUntilRef = useRef(0);
+  const userMomentumUntilRef = useRef(0);
   const pointerScrollIntentRef = useRef(false);
   const hasOpenedAtBottomRef = useRef(false);
   const followFrameRef = useRef<number | null>(null);
   const activeHoldsRef = useRef(0);
-  const pendingRestoreRef = useRef<PendingRestore | null>(null);
   const isAtBottomRef = useRef(true);
   const [isAtBottom, setIsAtBottomState] = useState(true);
 
@@ -263,25 +277,37 @@ export function BottomAnchoredScrollBody({
 
   const getScrollElement = useCallback(() => scrollAreaRef.current, []);
 
-  const writeScrollTop = useCallback((top: number) => {
-    const scrollArea = scrollAreaRef.current;
-
-    if (!scrollArea) return;
-    const previous = scrollArea.scrollTop;
-    scrollArea.scrollTop = top;
-    const applied = scrollArea.scrollTop;
-    lastScrollTopRef.current = applied;
-    lastFooterHeightRef.current = footerHeightRef.current;
-    expectedScrollTopRef.current =
-      Math.abs(applied - previous) >= 0.5 ? applied : null;
+  const syncScrollMetrics = useCallback((scrollArea: HTMLElement) => {
+    lastScrollHeightRef.current = scrollArea.scrollHeight;
+    lastClientHeightRef.current = scrollArea.clientHeight;
   }, []);
 
-  const hasUserScrollIntent = useCallback(
-    () =>
-      pointerScrollIntentRef.current ||
-      window.performance.now() <= userScrollIntentUntilRef.current,
-    [],
+  const writeScrollTop = useCallback(
+    (top: number) => {
+      const scrollArea = scrollAreaRef.current;
+
+      if (!scrollArea) return;
+      const previous = scrollArea.scrollTop;
+      scrollArea.scrollTop = top;
+      const applied = scrollArea.scrollTop;
+      lastScrollTopRef.current = applied;
+      lastFooterHeightRef.current = footerHeightRef.current;
+      syncScrollMetrics(scrollArea);
+      expectedScrollTopRef.current =
+        Math.abs(applied - previous) >= 0.5 ? applied : null;
+    },
+    [syncScrollMetrics],
   );
+
+  const hasUserScrollIntent = useCallback(() => {
+    const now = window.performance.now();
+
+    return (
+      pointerScrollIntentRef.current ||
+      now <= userScrollIntentUntilRef.current ||
+      now <= userMomentumUntilRef.current
+    );
+  }, []);
 
   const cancelFollow = useCallback(() => {
     if (followFrameRef.current === null) return;
@@ -289,55 +315,82 @@ export function BottomAnchoredScrollBody({
     followFrameRef.current = null;
   }, []);
 
+  const captureReadingAnchor = useCallback(
+    (scrollArea: HTMLElement): ReadingAnchor | null => {
+      const viewportTop = scrollArea.getBoundingClientRect().top;
+
+      const rowElement = findFirstVisibleRow(
+        anchorRows(scrollArea),
+        viewportTop,
+      );
+
+      if (!rowElement) return null;
+      const descendants = selectLeafReadingAnchors(rowElement);
+
+      const leafElement =
+        descendants.length > 0
+          ? findFirstVisibleRow(descendants, viewportTop)
+          : null;
+
+      const rowContentOffset = contentOffsetOf(scrollArea, rowElement, "top");
+
+      const leafContentOffset = leafElement
+        ? contentOffsetOf(scrollArea, leafElement, "top")
+        : null;
+
+      return {
+        rowElement,
+        rowId: rowElement.dataset.timelineRowId ?? null,
+        rowContentOffset,
+        leafElement,
+        leafIndex: leafElement
+          ? Array.from(
+              rowElement.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
+            ).indexOf(leafElement)
+          : null,
+        leafContentOffset,
+        edge: "top",
+        fallbackContentOffset: leafContentOffset ?? rowContentOffset,
+      };
+    },
+    [],
+  );
+
   const captureAnchor = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
+    const mode = modeRef.current;
 
     if (!scrollArea) return;
-    lastAnchorCaptureAtRef.current = window.performance.now();
-    const viewportTop = scrollArea.getBoundingClientRect().top;
-    const row = findFirstVisibleRow(anchorRows(scrollArea), viewportTop);
 
-    const descendants = row ? selectLeafReadingAnchors(row) : undefined;
-
-    const descendant = descendants
-      ? findFirstVisibleRow(descendants, viewportTop)
-      : null;
-
-    const element = descendant ?? row;
-
-    anchorRef.current =
-      row && element
-        ? {
-            element,
-            rowId: row.dataset.timelineRowId ?? null,
-            descendantIndex:
-              descendant && row
-                ? Array.from(
-                    row.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR),
-                  ).indexOf(descendant)
-                : null,
-            edge: "top",
-            contentOffset: contentOffsetOf(scrollArea, element, "top"),
-          }
-        : null;
-  }, []);
+    if (mode.kind === "reading" || mode.kind === "holding-layout") {
+      mode.anchor = captureReadingAnchor(scrollArea);
+    }
+  }, [captureReadingAnchor]);
 
   const attach = useCallback(() => {
-    stickToBottomRef.current = true;
-    anchorRef.current = null;
+    modeRef.current = { kind: "following-bottom" };
     setIsAtBottom(true);
   }, [setIsAtBottom]);
 
-  const detach = useCallback(() => {
-    stickToBottomRef.current = false;
-    cancelFollow();
-    setIsAtBottom(false);
-  }, [cancelFollow, setIsAtBottom]);
+  const enterReadingMode = useCallback(
+    (anchor: ReadingAnchor | null) => {
+      modeRef.current = { kind: "reading", anchor };
+      cancelFollow();
+      setIsAtBottom(false);
+    },
+    [cancelFollow, setIsAtBottom],
+  );
 
   const followToBottom = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
+    const mode = modeRef.current;
 
-    if (!scrollArea) return;
+    if (
+      !scrollArea ||
+      (mode.kind !== "following-bottom" && mode.kind !== "restoring")
+    ) {
+      return;
+    }
 
     const animate =
       animateFollowLatest &&
@@ -358,8 +411,15 @@ export function BottomAnchoredScrollBody({
 
     const step = (time: number) => {
       followFrameRef.current = null;
+      const currentMode = modeRef.current;
 
-      if (!stickToBottomRef.current) return;
+      if (
+        currentMode.kind !== "following-bottom" &&
+        currentMode.kind !== "restoring"
+      ) {
+        return;
+      }
+
       const target = maxScrollOffset(scrollArea);
       const distance = target - scrollArea.scrollTop;
 
@@ -383,54 +443,188 @@ export function BottomAnchoredScrollBody({
     followFrameRef.current = window.requestAnimationFrame(step);
   }, [animateFollowLatest, cancelFollow, writeScrollTop]);
 
-  const keepAnchorInPlace = useCallback(() => {
-    const scrollArea = scrollAreaRef.current;
-    const anchor = anchorRef.current;
+  const keepAnchorInPlace = useCallback(
+    (source: "layout" | "scroll" = "layout") => {
+      const scrollArea = scrollAreaRef.current;
+      const mode = modeRef.current;
 
-    if (!scrollArea || !anchor) return;
+      if (
+        !scrollArea ||
+        (mode.kind !== "reading" && mode.kind !== "holding-layout")
+      ) {
+        return;
+      }
 
-    if (!anchor.element.isConnected) {
-      const replacement =
-        anchor.rowId === null
-          ? null
-          : resolveAnchorElement(
-              scrollArea,
-              anchor.rowId,
-              anchor.descendantIndex,
-            );
+      const scrollHeightDelta =
+        scrollArea.scrollHeight - lastScrollHeightRef.current;
 
-      if (!replacement) {
-        captureAnchor();
+      const clientHeightDelta =
+        scrollArea.clientHeight - lastClientHeightRef.current;
+
+      const heightChanged =
+        Math.abs(scrollHeightDelta) >= 0.5 ||
+        Math.abs(clientHeightDelta) >= 0.5;
+
+      const anchor = mode.anchor;
+
+      if (!anchor) {
+        syncScrollMetrics(scrollArea);
+
+        if (mode.kind === "reading") {
+          mode.anchor = captureReadingAnchor(scrollArea);
+        }
 
         return;
       }
 
-      anchor.element = replacement;
-    }
+      /** INVARIANT: a scroll event with identical dimensions cannot produce layout drift. */
+      if (source === "scroll" && !heightChanged) {
+        return;
+      }
 
-    const drift =
-      contentOffsetOf(scrollArea, anchor.element, anchor.edge) -
-      anchor.contentOffset;
+      let targetElement: HTMLElement | null = null;
+      let targetBaseline: number | null = null;
+      let targetEdge: "top" | "bottom" = anchor.edge;
+      let targetReplaced = false;
 
-    if (Math.abs(drift) >= 0.5) {
-      writeScrollTop(scrollArea.scrollTop + drift);
-    }
+      if (anchor.leafElement && anchor.leafContentOffset !== null) {
+        if (anchor.leafElement.isConnected) {
+          targetElement = anchor.leafElement;
+          targetBaseline = anchor.leafContentOffset;
+        } else if (anchor.rowId !== null && anchor.leafIndex !== null) {
+          const replacementLeaf = resolveAnchorElement(
+            scrollArea,
+            anchor.rowId,
+            anchor.leafIndex,
+          );
 
-    anchor.contentOffset = contentOffsetOf(
-      scrollArea,
-      anchor.element,
-      anchor.edge,
-    );
-  }, [captureAnchor, writeScrollTop]);
+          if (replacementLeaf) {
+            anchor.leafElement = replacementLeaf;
+            targetElement = replacementLeaf;
+            targetBaseline = anchor.leafContentOffset;
+            targetReplaced = true;
+          }
+        }
+      }
+
+      /** INVARIANT: fallback rows compare strictly against rowContentOffset, never leafContentOffset. */
+      if (
+        targetElement === null &&
+        anchor.rowElement &&
+        anchor.rowContentOffset !== null
+      ) {
+        if (anchor.rowElement.isConnected) {
+          targetElement = anchor.rowElement;
+          targetBaseline = anchor.rowContentOffset;
+          targetEdge = "top";
+        } else if (anchor.rowId !== null) {
+          const replacementRow = resolveAnchorElement(
+            scrollArea,
+            anchor.rowId,
+            null,
+          );
+
+          if (replacementRow) {
+            anchor.rowElement = replacementRow;
+            targetElement = replacementRow;
+            targetBaseline = anchor.rowContentOffset;
+            targetEdge = "top";
+            targetReplaced = true;
+          }
+        }
+      }
+
+      if (
+        targetElement === null &&
+        anchor.rowId === null &&
+        anchor.leafElement?.isConnected
+      ) {
+        targetElement = anchor.leafElement;
+        targetBaseline = anchor.fallbackContentOffset;
+      }
+
+      if (targetElement === null || targetBaseline === null) {
+        syncScrollMetrics(scrollArea);
+
+        if (mode.kind === "reading") {
+          mode.anchor = captureReadingAnchor(scrollArea);
+        }
+
+        return;
+      }
+
+      const drift =
+        contentOffsetOf(scrollArea, targetElement, targetEdge) - targetBaseline;
+
+      const maxPlausibleDrift =
+        Math.abs(scrollHeightDelta) + Math.abs(clientHeightDelta) + 4;
+
+      if (
+        targetReplaced &&
+        (!heightChanged || Math.abs(drift) > maxPlausibleDrift)
+      ) {
+        syncScrollMetrics(scrollArea);
+
+        if (mode.kind === "reading") {
+          mode.anchor = captureReadingAnchor(scrollArea);
+        }
+
+        return;
+      }
+
+      if (Math.abs(drift) >= 0.5 && (heightChanged || !targetReplaced)) {
+        writeScrollTop(scrollArea.scrollTop + drift);
+      } else {
+        syncScrollMetrics(scrollArea);
+      }
+
+      if (anchor.rowElement && !anchor.rowElement.isConnected && anchor.rowId) {
+        anchor.rowElement = resolveAnchorElement(
+          scrollArea,
+          anchor.rowId,
+          null,
+        );
+      }
+
+      if (anchor.rowElement?.isConnected) {
+        anchor.rowContentOffset = contentOffsetOf(
+          scrollArea,
+          anchor.rowElement,
+          "top",
+        );
+      } else {
+        anchor.rowElement = null;
+        anchor.rowContentOffset = null;
+      }
+
+      if (anchor.leafElement?.isConnected) {
+        const nextLeafOffset = contentOffsetOf(
+          scrollArea,
+          anchor.leafElement,
+          anchor.edge,
+        );
+
+        anchor.leafContentOffset = nextLeafOffset;
+        anchor.fallbackContentOffset = nextLeafOffset;
+      } else {
+        anchor.leafElement = null;
+        anchor.leafIndex = null;
+        anchor.leafContentOffset = null;
+        anchor.fallbackContentOffset = anchor.rowContentOffset ?? 0;
+      }
+    },
+    [captureReadingAnchor, syncScrollMetrics, writeScrollTop],
+  );
 
   const applyPendingRestore = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
-    const pending = pendingRestoreRef.current;
+    const mode = modeRef.current;
 
-    if (!scrollArea || !pending) return;
+    if (!scrollArea || mode.kind !== "restoring") return;
+    const { pending } = mode;
 
     if (window.performance.now() > pending.deadline) {
-      pendingRestoreRef.current = null;
+      attach();
 
       return;
     }
@@ -440,8 +634,6 @@ export function BottomAnchoredScrollBody({
     const element = resolveAnchorElement(scrollArea, rowId, descendantIndex);
 
     if (!element) return;
-    pendingRestoreRef.current = null;
-    detach();
     writeScrollTop(
       scrollTopForSnapshotOffset({
         scrollTop: scrollArea.scrollTop,
@@ -458,64 +650,89 @@ export function BottomAnchoredScrollBody({
       return;
     }
 
-    anchorRef.current = {
-      element,
+    const rowElement = resolveAnchorElement(scrollArea, rowId, null);
+    const leafElement = descendantIndex === null ? null : element;
+
+    const rowContentOffset = rowElement
+      ? contentOffsetOf(scrollArea, rowElement, "top")
+      : null;
+
+    const leafContentOffset = leafElement
+      ? contentOffsetOf(scrollArea, leafElement, "top")
+      : null;
+
+    enterReadingMode({
+      rowElement,
       rowId,
-      descendantIndex,
+      rowContentOffset,
+      leafElement,
+      leafIndex: descendantIndex,
+      leafContentOffset,
       edge: "top",
-      contentOffset: contentOffsetOf(scrollArea, element, "top"),
-    };
-  }, [attach, detach, writeScrollTop]);
+      fallbackContentOffset: leafContentOffset ?? rowContentOffset ?? 0,
+    });
+  }, [attach, enterReadingMode, writeScrollTop]);
 
   const handleLayoutChange = useCallback(() => {
     applyPendingRestore();
+    const mode = modeRef.current;
 
-    if (stickToBottomRef.current) {
+    if (mode.kind === "following-bottom" || mode.kind === "restoring") {
       followToBottom();
 
       return;
     }
 
-    keepAnchorInPlace();
+    keepAnchorInPlace("layout");
   }, [applyPendingRestore, followToBottom, keepAnchorInPlace]);
 
   const readScrollSnapshot = useCallback((): TimelineScrollSnapshot | null => {
     const scrollArea = scrollAreaRef.current;
-    const pending = pendingRestoreRef.current;
+    const mode = modeRef.current;
 
-    if (pending && window.performance.now() <= pending.deadline) {
-      return pending.snapshot;
+    if (mode.kind === "restoring") {
+      if (window.performance.now() <= mode.pending.deadline) {
+        return mode.pending.snapshot;
+      }
+
+      modeRef.current = { kind: "following-bottom" };
+
+      return BOTTOM_SCROLL_SNAPSHOT;
     }
 
-    pendingRestoreRef.current = null;
-
-    if (stickToBottomRef.current) return BOTTOM_SCROLL_SNAPSHOT;
+    if (mode.kind === "following-bottom") return BOTTOM_SCROLL_SNAPSHOT;
 
     if (!scrollArea || scrollArea.clientHeight === 0) {
-      const anchor = anchorRef.current;
+      const anchor = mode.anchor;
+      const baseline = anchor ? readAnchorBaselineOffset(anchor) : null;
 
-      return anchor?.rowId != null && anchor.edge === "top"
+      return anchor?.rowId != null && anchor.edge === "top" && baseline !== null
         ? {
             kind: "anchor",
             rowId: anchor.rowId,
-            descendantIndex: anchor.descendantIndex,
-            offset: Math.round(anchor.contentOffset - lastScrollTopRef.current),
+            descendantIndex: anchor.leafIndex,
+            offset: Math.round(baseline - lastScrollTopRef.current),
           }
         : null;
     }
 
-    captureAnchor();
-    const anchor = anchorRef.current;
+    const anchor = captureReadingAnchor(scrollArea);
 
-    return anchor?.rowId != null
+    if (mode.kind === "reading") {
+      mode.anchor = anchor;
+    }
+
+    const targetElement = anchor?.leafElement ?? anchor?.rowElement ?? null;
+
+    return anchor?.rowId != null && targetElement
       ? anchorScrollSnapshot({
           rowId: anchor.rowId,
-          descendantIndex: anchor.descendantIndex,
-          elementTop: anchor.element.getBoundingClientRect().top,
+          descendantIndex: anchor.leafIndex,
+          elementTop: targetElement.getBoundingClientRect().top,
           viewportTop: scrollArea.getBoundingClientRect().top,
         })
       : null;
-  }, [captureAnchor]);
+  }, [captureReadingAnchor]);
 
   const handleScroll = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
@@ -530,47 +747,75 @@ export function BottomAnchoredScrollBody({
 
     if (expected !== null && Math.abs(scrollTop - expected) < 1) {
       lastScrollTopRef.current = scrollTop;
+      syncScrollMetrics(scrollArea);
 
       return;
     }
 
+    const heightChanged =
+      Math.abs(scrollArea.scrollHeight - lastScrollHeightRef.current) >= 0.5 ||
+      Math.abs(scrollArea.clientHeight - lastClientHeightRef.current) >= 0.5;
+
     const movedUp = scrollTop < lastScrollTopRef.current - 0.5;
     lastScrollTopRef.current = scrollTop;
+    const activeIntent = hasUserScrollIntent();
 
-    if (hasUserScrollIntent()) pendingRestoreRef.current = null;
-
-    const captureThrottled = () => {
-      if (
-        window.performance.now() - lastAnchorCaptureAtRef.current >=
-        ANCHOR_CAPTURE_THROTTLE_MS
-      ) {
-        captureAnchor();
-      }
-    };
+    if (modeRef.current.kind === "restoring" && activeIntent) {
+      modeRef.current = { kind: "following-bottom" };
+    }
 
     if (isNearBottom(scrollArea)) {
       attach();
-    } else if (!stickToBottomRef.current) {
-      keepAnchorInPlace();
-      captureThrottled();
-    } else if (movedUp && hasUserScrollIntent()) {
-      detach();
-      captureThrottled();
-    } else if (movedUp || footerResized) {
+      syncScrollMetrics(scrollArea);
+
+      return;
+    }
+
+    const mode = modeRef.current;
+
+    if (mode.kind === "reading" || mode.kind === "holding-layout") {
+      if (activeIntent) {
+        userMomentumUntilRef.current =
+          window.performance.now() + USER_SCROLL_MOMENTUM_MS;
+      }
+
+      if (heightChanged) {
+        keepAnchorInPlace("scroll");
+      } else {
+        syncScrollMetrics(scrollArea);
+      }
+
+      if (modeRef.current.kind === "reading") {
+        modeRef.current.anchor = captureReadingAnchor(scrollArea);
+      }
+
+      return;
+    }
+
+    if (movedUp && (activeIntent || (!heightChanged && !footerResized))) {
+      userMomentumUntilRef.current =
+        window.performance.now() + USER_SCROLL_MOMENTUM_MS;
+      enterReadingMode(captureReadingAnchor(scrollArea));
+      syncScrollMetrics(scrollArea);
+
+      return;
+    }
+
+    if (movedUp || footerResized || heightChanged) {
       followToBottom();
     }
   }, [
     attach,
-    captureAnchor,
-    detach,
+    captureReadingAnchor,
+    enterReadingMode,
     followToBottom,
     hasUserScrollIntent,
     keepAnchorInPlace,
+    syncScrollMetrics,
   ]);
 
   const scrollToBottom = useCallback(() => {
     const scrollArea = scrollAreaRef.current;
-    pendingRestoreRef.current = null;
     attach();
     cancelFollow();
 
@@ -579,20 +824,27 @@ export function BottomAnchoredScrollBody({
 
   const scrollElementIntoView = useCallback(
     ({ element, options }: ScrollElementIntoViewArgs) => {
-      pendingRestoreRef.current = null;
-      detach();
+      const scrollArea = scrollAreaRef.current;
+      enterReadingMode(null);
       element.scrollIntoView(options);
-      captureAnchor();
+
+      if (scrollArea) {
+        modeRef.current = {
+          kind: "reading",
+          anchor: captureReadingAnchor(scrollArea),
+        };
+        syncScrollMetrics(scrollArea);
+      }
     },
-    [captureAnchor, detach],
+    [captureReadingAnchor, enterReadingMode, syncScrollMetrics],
   );
 
   const scrollElementIntoViewClampedToMaxScroll = useCallback(
     ({ element }: ScrollElementIntoViewClampedToMaxScrollArgs) => {
       const scrollArea = scrollAreaRef.current;
-      pendingRestoreRef.current = null;
 
       if (!scrollArea) {
+        enterReadingMode(null);
         element.scrollIntoView({ block: "start", inline: "nearest" });
 
         return;
@@ -611,10 +863,9 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
-      detach();
-      captureAnchor();
+      enterReadingMode(captureReadingAnchor(scrollArea));
     },
-    [attach, captureAnchor, detach, writeScrollTop],
+    [attach, captureReadingAnchor, enterReadingMode, writeScrollTop],
   );
 
   const holdContentPosition = useCallback(
@@ -628,8 +879,9 @@ export function BottomAnchoredScrollBody({
       }
 
       const edgeBefore = element.getBoundingClientRect()[edge];
-      pendingRestoreRef.current = null;
-      detach();
+      modeRef.current = { kind: "holding-layout", anchor: null };
+      cancelFollow();
+      setIsAtBottom(false);
       activeHoldsRef.current += 1;
       store.set(layoutAnimationInFlightCountAtom, (count) => count + 1);
 
@@ -639,7 +891,12 @@ export function BottomAnchoredScrollBody({
         );
         activeHoldsRef.current -= 1;
 
-        if (activeHoldsRef.current > 0 || stickToBottomRef.current) return;
+        if (
+          activeHoldsRef.current > 0 ||
+          modeRef.current.kind === "following-bottom"
+        ) {
+          return;
+        }
 
         if (isNearBottom(scrollArea)) {
           attach();
@@ -648,13 +905,17 @@ export function BottomAnchoredScrollBody({
           return;
         }
 
-        captureAnchor();
+        enterReadingMode(captureReadingAnchor(scrollArea));
       }, CONTENT_POSITION_HOLD_MS);
 
       flushSync(update);
 
       if (!element.isConnected) {
-        captureAnchor();
+        modeRef.current = {
+          kind: "holding-layout",
+          anchor: captureReadingAnchor(scrollArea),
+        };
+        syncScrollMetrics(scrollArea);
 
         return;
       }
@@ -663,23 +924,43 @@ export function BottomAnchoredScrollBody({
 
       if (Math.abs(drift) >= 0.5) {
         writeScrollTop(scrollArea.scrollTop + drift);
+      } else {
+        syncScrollMetrics(scrollArea);
       }
 
-      anchorRef.current = {
-        element,
-        rowId: null,
-        descendantIndex: null,
-        edge,
-        contentOffset: contentOffsetOf(scrollArea, element, edge),
+      const offset = contentOffsetOf(scrollArea, element, edge);
+
+      modeRef.current = {
+        kind: "holding-layout",
+        anchor: {
+          rowElement: null,
+          rowId: null,
+          rowContentOffset: null,
+          leafElement: element,
+          leafIndex: null,
+          leafContentOffset: null,
+          edge,
+          fallbackContentOffset: offset,
+        },
       };
     },
-    [attach, captureAnchor, detach, followToBottom, store, writeScrollTop],
+    [
+      attach,
+      cancelFollow,
+      captureReadingAnchor,
+      enterReadingMode,
+      followToBottom,
+      setIsAtBottom,
+      store,
+      syncScrollMetrics,
+      writeScrollTop,
+    ],
   );
 
   const latestRef = useRef({
     applyPendingRestore,
     captureAnchor,
-    detach,
+    detach: () => enterReadingMode(null),
     handleLayoutChange,
     handleScroll,
     readScrollSnapshot,
@@ -690,7 +971,7 @@ export function BottomAnchoredScrollBody({
     latestRef.current = {
       applyPendingRestore,
       captureAnchor,
-      detach,
+      detach: () => enterReadingMode(null),
       handleLayoutChange,
       handleScroll,
       readScrollSnapshot,
@@ -705,16 +986,22 @@ export function BottomAnchoredScrollBody({
     if (snapshot?.kind === "bottom") {
       latestRef.current.scrollToBottom();
     } else if (snapshot?.kind === "anchor") {
-      pendingRestoreRef.current = {
-        snapshot,
-        deadline: window.performance.now() + RESTORE_WAIT_MS,
+      modeRef.current = {
+        kind: "restoring",
+        pending: {
+          snapshot,
+          deadline: window.performance.now() + RESTORE_WAIT_MS,
+        },
       };
       latestRef.current.applyPendingRestore();
     }
 
     return () => {
       const leaving = latestRef.current.readScrollSnapshot();
-      pendingRestoreRef.current = null;
+
+      if (modeRef.current.kind === "restoring") {
+        modeRef.current = { kind: "following-bottom" };
+      }
 
       if (leaving) viewState.write(leaving);
     };
@@ -735,7 +1022,9 @@ export function BottomAnchoredScrollBody({
       anchorIdleTimeout = window.setTimeout(() => {
         anchorIdleTimeout = null;
 
-        if (!stickToBottomRef.current) latestRef.current.captureAnchor();
+        if (modeRef.current.kind === "reading") {
+          latestRef.current.captureAnchor();
+        }
       }, ANCHOR_CAPTURE_IDLE_MS);
 
       latestRef.current.handleScroll();
@@ -825,6 +1114,7 @@ export function BottomAnchoredScrollBody({
 
     if (footerElement) resizeObserver?.observe(footerElement);
     lastScrollTopRef.current = scrollArea.scrollTop;
+    syncScrollMetrics(scrollArea);
     scrollArea.addEventListener("scroll", onScroll, { passive: true });
     scrollArea.addEventListener("wheel", onWheel, { passive: true });
     scrollArea.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -859,7 +1149,7 @@ export function BottomAnchoredScrollBody({
         followFrameRef.current = null;
       }
     };
-  }, []);
+  }, [syncScrollMetrics]);
 
   const bottomAnchorContextValue = useMemo<BottomAnchorContextValue>(
     () => ({
@@ -900,7 +1190,7 @@ export function BottomAnchoredScrollBody({
             <div
               data-page-content-column=""
               className={cn(
-                "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 pb-4 pt-2",
+                "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 max-md:px-3 pb-4 pt-2",
                 maxWidthClassName,
                 contentClassName,
               )}

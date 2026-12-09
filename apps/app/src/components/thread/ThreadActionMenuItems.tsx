@@ -13,6 +13,9 @@ import {
   ContextMenuSubTrigger,
 } from "@omnyo/shared-ui/context-menu";
 import {
+  MENU_HINT_LABEL_CLASS,
+} from "@omnyo/shared-ui/menu-styles";
+import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -39,9 +42,6 @@ export interface ThreadActionMenuEntry {
   group: string;
   action: PluginBoundThreadAction;
 }
-
-const CHOICES_CONTENT_CLASS =
-  "max-h-[min(24rem,calc(100vh-2rem))] min-w-44 overflow-y-auto";
 
 export function groupThreadActionMenuEntries(
   entries: readonly ThreadActionMenuEntry[],
@@ -132,7 +132,7 @@ function ThreadActionChoicesHint({
     <>
       <ActionMenuSeparator surface={surface} />
       {surface === "context" ? (
-        <ContextMenuLabel className="max-w-56 px-2 py-1 text-xs font-normal text-muted-foreground">
+        <ContextMenuLabel className={MENU_HINT_LABEL_CLASS}>
           {hint}
         </ContextMenuLabel>
       ) : (
@@ -240,7 +240,7 @@ function ThreadActionMenuRow({
         <Icon name={action.icon} aria-hidden="true" />
         <ThreadActionLabel action={action} />
       </SubTrigger>
-      <SubContent className={CHOICES_CONTENT_CLASS}>
+      <SubContent size="default" scrollable>
         <ThreadActionChoiceRows entry={entry} surface={surface} />
         <ThreadActionChoicesHint entry={entry} surface={surface} />
       </SubContent>

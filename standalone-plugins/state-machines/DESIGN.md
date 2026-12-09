@@ -114,12 +114,16 @@ contract or runtime change.
   view use only the area not covered by the docked inspector, and take in
   every visible line and label, since outer return lanes run beyond the
   states.
-- **Page shell.** One header row, ≥ 48px: back chevron, `h1` and its pill,
-  a quiet meta line under the title; section tabs centred; view switch
-  (shared `SegmentedControl`) and actions on the right. No breadcrumb, status
-  or sub-bar rows. The instance `h1` is the machine name, followed by the
-  lifecycle pill and "Waiting in **State**"; the run id moves to the meta
-  line. Non-canvas pages scroll a centred column; canvas pages are flush.
+- **Page shell.** Omnyo's header above the page names it with the same path
+  as the project sidebar (project › machine › run, through
+  `experimental_usePageBreadcrumbs`), so the page has no back chevron. One
+  header row, ≥ 48px: the pill and a quiet meta line (the `h1` is announced,
+  not shown, except the draft's rename title); section tabs centred; view
+  switch (shared `SegmentedControl`) and actions on the right. No status or
+  sub-bar rows. The instance pill reads "Waiting in **State**"; the run id
+  moves to the meta line. Machine and run pages open beside the sidebar at
+  their own address; only the catalog sits under Workflows › State machines.
+  Non-canvas pages scroll a centred column; canvas pages are flush.
 - **Overview.** Under the header, one strip: the description on one line and
   a "Runs" cluster of chips (live first, at most 4 ended runs, "+N earlier").
   Each chip reads `● State · Status · vN · time`, with middot separators. The
@@ -783,7 +787,7 @@ read-only/live routes, so the same component serves all modes.
 | Permission mode  | **`experimental_PermissionModePicker`** with `providerId` from the model value and same `routing`. Defaults to Full access and can be changed for each agent step                                                | `action.permissionMode` (required)                                                                                                                                  |
 | Runs in          | Environment select (§9.3)                                                                                                                                                                                        | `action.environmentId` (required)                                                                                                                                   |
 | Result           | **Result schema** editor: named outcomes (e.g. `pr-opened`, `no-fix`), each with typed fields (`prNumber: number`, `headSha: commit`). The worker must submit one through the plugin's result tool               | `action.result.outcomes[]` → each outcome becomes an event type `result.<outcome>` for transitions                                                                  |
-| Thread placement | fixed text "New thread per run"                                                                                                                                                                                  | not stored (MVP has one behavior)                                                                                                                                   |
+| Thread placement | fixed text "New chat per run"                                                                                                                                                                                    | not stored (MVP has one behavior)                                                                                                                                   |
 
 Helper under Result (text-xs): "The step succeeds only when the agent submits
 a result. A finished turn without a result routes as `no-result`."
@@ -1576,7 +1580,7 @@ acceptance row marked DOM.
 | Versions               | publish, list, view, compare, copy to draft                                             | instance migration to new version                                                                                                                                      |
 | Runs                   | start, pause, pause after step, resume, stop, cancel step, mark unknown (stopping only) | restart-in-place, scheduled pause windows                                                                                                                              |
 | Attention              | inbox, inline gate cards, uncertain/authority/exhausted/failed kinds                    | reminders, assignment, thread-based `requestInput` rows when a machine is bound to an owner thread                                                                     |
-| Agent thread placement | new thread per run                                                                      | reuse instance thread                                                                                                                                                  |
+| Agent thread placement | new chat per run                                                                        | reuse instance thread                                                                                                                                                  |
 | Log                    | paged, filters, output tail                                                             | full-text server search, export                                                                                                                                        |
 | Settings               | context vars, read-only authority status, summary template, read-only concurrency       | editable concurrency, archive machine                                                                                                                                  |
 

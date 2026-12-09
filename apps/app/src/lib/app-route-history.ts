@@ -13,11 +13,21 @@ interface AppRouteHistoryState {
   index: number;
 }
 
+export interface AppRouteHistoryJumpEntry {
+  index: number;
+  url: string;
+}
+
+const MAX_HISTORY_JUMP_ENTRIES = 12;
+
 interface AppRouteHistoryNavigation {
   canGoBack: boolean;
   canGoForward: boolean;
+  backEntries: readonly AppRouteHistoryJumpEntry[];
+  forwardEntries: readonly AppRouteHistoryJumpEntry[];
   goBack: () => void;
   goForward: () => void;
+  jumpToHistoryIndex: (index: number) => void;
 }
 
 type AppRouteNavigationType = "POP" | "PUSH" | "REPLACE";
@@ -78,6 +88,81 @@ function findForwardTargetIndex(state: AppRouteHistoryState): number | null {
   }
 
   return null;
+}
+
+export function getBackEntries(
+  state: AppRouteHistoryState = historyState,
+): AppRouteHistoryJumpEntry[] {
+  const current = state.entries[state.index];
+
+  if (current === undefined) {
+    return [];
+  }
+
+  const results: AppRouteHistoryJumpEntry[] = [];
+  let previousUrl = current.url;
+
+  for (let candidate = state.index - 1; candidate >= 0; candidate -= 1) {
+    const entry = state.entries[candidate];
+
+    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
+      results.push({ index: candidate, url: entry.url });
+      previousUrl = entry.url;
+
+      if (results.length >= MAX_HISTORY_JUMP_ENTRIES) break;
+    }
+  }
+
+  return results;
+}
+
+export function getForwardEntries(
+  state: AppRouteHistoryState = historyState,
+): AppRouteHistoryJumpEntry[] {
+  const current = state.entries[state.index];
+
+  if (current === undefined) {
+    return [];
+  }
+
+  const results: AppRouteHistoryJumpEntry[] = [];
+  let previousUrl = current.url;
+
+  for (
+    let candidate = state.index + 1;
+    candidate < state.entries.length;
+    candidate += 1
+  ) {
+    const entry = state.entries[candidate];
+
+    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
+      results.push({ index: candidate, url: entry.url });
+      previousUrl = entry.url;
+
+      if (results.length >= MAX_HISTORY_JUMP_ENTRIES) break;
+    }
+  }
+
+  return results;
+}
+
+export function formatRouteHistoryLabel(url: string): string {
+  const [pathname = url] = url.split(/[?#]/, 1);
+
+  if (pathname === "/" || pathname === "") return "Home";
+
+  const parts = pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    });
+
+  return parts.join(" / ") || url;
 }
 
 function findPoppedEntry(
@@ -210,6 +295,19 @@ export function registerAppRouteTabResolver(
   };
 }
 
+export function setCurrentAppRouteHistoryTabId(tabId: string): void {
+  const current = historyState.entries[historyState.index];
+
+  if (current === undefined || current.tabId === tabId) {
+    return;
+  }
+
+  const entries = historyState.entries.slice();
+  entries[historyState.index] = historyEntry(current.key, current.url, tabId);
+  historyState = { entries, index: historyState.index };
+  notifyHistoryListeners();
+}
+
 function subscribeToHistory(listener: () => void): () => void {
   historyListeners.add(listener);
 
@@ -261,10 +359,27 @@ export function useRouteStateHistoryNavigation(): AppRouteHistoryNavigation {
     void navigate(target - current.index);
   }, [navigate]);
 
+  const jumpToHistoryIndex = useCallback(
+    (index: number) => {
+      const current = historyState;
+      const target = current.entries[index];
+
+      if (target === undefined || index === current.index) {
+        return;
+      }
+
+      void navigate(index - current.index);
+    },
+    [navigate],
+  );
+
   return {
     canGoBack: findBackTargetIndex(state) !== null,
     canGoForward: findForwardTargetIndex(state) !== null,
+    backEntries: getBackEntries(state),
+    forwardEntries: getForwardEntries(state),
     goBack,
     goForward,
+    jumpToHistoryIndex,
   };
 }

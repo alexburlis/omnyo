@@ -1,0 +1,1 @@
+ALTER TABLE `thread_failures` ADD `error_code` text;

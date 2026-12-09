@@ -39,6 +39,7 @@ import {
   getPluginBoundSdk,
   runThreadShelfMutation,
 } from "@/lib/plugin-bound-sdk";
+import { BUNDLED_THREAD_LIST_PLUGIN_ID } from "@/lib/plugin-replacement-preference";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useRouteState } from "@/hooks/useRouteState";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -554,7 +555,7 @@ export function ThreadActionsProvider({
     mutationFn: (environmentId: string) =>
       getPluginBoundSdk(
         sdk,
-        "thread-list",
+        BUNDLED_THREAD_LIST_PLUGIN_ID,
         queryClient,
       ).environments.archiveThreads({ environmentId }),
   });

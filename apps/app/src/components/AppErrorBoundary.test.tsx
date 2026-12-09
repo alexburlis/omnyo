@@ -79,4 +79,27 @@ describe("AppErrorBoundary", () => {
     expect(container.textContent).toContain("Omnyo hit an error and stopped");
     dispose();
   });
+
+  it("includes error message when WebKit stack omits it", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { container, render, dispose } = mountRoot();
+
+    function WebKitBoom(): never {
+      const error = new TypeError("crypto.randomUUID is not a function");
+      error.stack = "a0@http://10.0.0.1:3000/app.js:1:10\nZEe@http://10.0.0.1:3000/app.js:1:20";
+      throw error;
+    }
+
+    render(
+      <AppErrorBoundary>
+        <WebKitBoom />
+      </AppErrorBoundary>,
+    );
+
+    expect(container.textContent).toContain(
+      "TypeError: crypto.randomUUID is not a function",
+    );
+    expect(container.textContent).toContain("a0@http://10.0.0.1:3000/app.js:1:10");
+    dispose();
+  });
 });

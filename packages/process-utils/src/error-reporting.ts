@@ -33,6 +33,7 @@ import {
 } from "./diagnostics.js";
 import {
   createErrorReportingBoundary,
+  readAllowedTransportCode,
   readErrorDiagnosticContext,
   scrubDiagnosticErrorEvent,
   type ErrorDiagnosticContext,
@@ -458,6 +459,21 @@ export function flushProcessErrorReports(): Promise<boolean> {
   return flush(PROCESS_ERROR_REPORT_FLUSH_TIMEOUT_MS).catch(() => false);
 }
 
+export async function closeProcessErrorReporting(): Promise<boolean> {
+  const client = getClient();
+
+  const closed =
+    client === undefined
+      ? true
+      : await Promise.resolve(
+          client.close(PROCESS_ERROR_REPORT_FLUSH_TIMEOUT_MS),
+        ).catch(() => false);
+
+  getCurrentScope().setClient(undefined);
+
+  return closed;
+}
+
 export function exitAfterFlushingProcessErrorReports(exitCode: number): void {
   const exit = () => process.exit(exitCode);
 
@@ -475,6 +491,136 @@ const uncaughtExceptionOrigins = new Set<string>([
   "uncaughtException",
   "unhandledRejection",
 ]);
+
+function readErrorCode(error: unknown): string | undefined {
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+    const code: unknown = Reflect.get(current, "code");
+
+    if (typeof code === "string" && code.trim().length > 0) {
+      return code.trim();
+    }
+
+    current = Reflect.get(current, "cause");
+  }
+
+  return undefined;
+}
+
+export function buildStartupDiagnostic(error: unknown): ErrorDiagnosticContext {
+  const rawCode = readErrorCode(error);
+  const transportCode = readAllowedTransportCode(rawCode);
+
+  if (rawCode === "EADDRINUSE") {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "connection",
+      outcome: "terminal",
+      transportCode: "EADDRINUSE",
+      failureCode: "startup_failed",
+    };
+  }
+
+  if (
+    rawCode === "ENOENT" ||
+    rawCode === "EACCES" ||
+    rawCode === "EPERM" ||
+    rawCode === "ENOSPC" ||
+    rawCode === "EMFILE"
+  ) {
+    const fsFailureCodes = {
+      ENOENT: "fs_enoent",
+      EACCES: "fs_eacces",
+      EPERM: "fs_eperm",
+      ENOSPC: "fs_enospc",
+      EMFILE: "fs_emfile",
+    } as const;
+
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      commandErrorCode: rawCode,
+      failureCode: fsFailureCodes[rawCode],
+    };
+  }
+
+  if (rawCode === "SQLITE_BUSY") {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      failureCode: "db_busy",
+    };
+  }
+
+  if (rawCode === "SQLITE_LOCKED") {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      failureCode: "db_locked",
+    };
+  }
+
+  if (rawCode === "SQLITE_CORRUPT") {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      failureCode: "db_corrupt",
+    };
+  }
+
+  if (rawCode?.startsWith("SQLITE_IOERR")) {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      failureCode: "db_io_error",
+    };
+  }
+
+  if (rawCode?.startsWith("SQLITE_CONSTRAINT")) {
+    return {
+      operation: "startup",
+      stage: "startup",
+      failureClass: "internal",
+      outcome: "terminal",
+      dependency: "storage",
+      failureCode: "db_constraint",
+    };
+  }
+
+  return {
+    operation: "startup",
+    stage: "startup",
+    failureClass:
+      transportCode !== undefined
+        ? transportCode === "ENOTFOUND" || transportCode === "EAI_AGAIN"
+          ? "dns"
+          : transportCode.includes("TIMEOUT")
+            ? "timeout"
+            : "connection"
+        : "internal",
+    outcome: "terminal",
+    ...(transportCode === undefined ? {} : { transportCode }),
+    failureCode: "startup_failed",
+  };
+}
 
 export function buildUncaughtExceptionDiagnostic(
   error: unknown,

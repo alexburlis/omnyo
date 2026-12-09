@@ -170,6 +170,8 @@ describe("terminal provider diagnostics", () => {
           diagnostic: expect.objectContaining({
             operation: "provider-request",
             failureClass: "upstream-rejected",
+            failureCode: "provider_invalid_request",
+            providerCategory: "invalid_request",
             status: 422,
             outcome: "terminal",
           }),
@@ -225,7 +227,7 @@ describe("terminal provider diagnostics", () => {
       .mockImplementation(() => {});
 
     await withTestHarness(async (harness) => {
-      seedFailure(harness, unexpected, "actionable", Date.now() - 60_000);
+      seedFailure(harness, unexpected, "actionable", Date.now() - 86_400_000);
       const unbound = seedFailure(harness, unexpected);
       updateFailure(
         harness.db,
@@ -404,6 +406,166 @@ it("maps unknown startup command error codes to other without leaking raw string
     );
     expect(JSON.stringify(capture.mock.calls)).not.toContain(
       "private_unlisted_reason",
+    );
+  });
+});
+
+it("classifies host daemon interruptions as thread-interrupted instead of provider-request", async () => {
+  const capture = vi
+    .spyOn(reporting, "captureProcessError")
+    .mockImplementation(() => {});
+
+  await withTestHarness(async (harness) => {
+    const { thread, failure } = seedFailure(
+      harness,
+      null,
+      "actionable",
+      Date.now(),
+      {
+        providerId: "claude-code",
+        detail: "private-host-detail",
+      },
+    );
+
+    harness.db
+      .update(threadFailures)
+      .set({ errorCode: "host_daemon_restarted" })
+      .where(eq(threadFailures.id, failure.id))
+      .run();
+
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      sequence:
+        getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+      type: "system/error",
+      scope: { kind: "thread" },
+      data: {
+        code: "thread_command_failed",
+        commandErrorCode: "host_daemon_restarted",
+        message: "Turn interrupted because the host daemon restarted.",
+      },
+    });
+
+    captureActionableProviderFailures(harness.db, [thread.id]);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          operation: "thread-interrupted",
+          stage: "execute",
+          failureClass: "connection",
+          dependency: "host-daemon",
+          providerId: "claude-code",
+          failureCode: "host_daemon_restarted",
+        }),
+      }),
+    );
+    expect(JSON.stringify(capture.mock.calls)).not.toMatch(
+      /private-|providerCode|threadId|requestId/u,
+    );
+  });
+});
+
+it("classifies legacy unlinked host daemon interruptions from system/thread/interrupted", async () => {
+  const capture = vi
+    .spyOn(reporting, "captureProcessError")
+    .mockImplementation(() => {});
+
+  await withTestHarness(async (harness) => {
+    const { host } = seedHostSession(harness.deps);
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: host.id,
+      name: "legacy-interruption-proj",
+      path: "/tmp/legacy-int-proj",
+    });
+
+    const environment = seedEnvironment(harness.deps, {
+      projectId: project.id,
+      hostId: host.id,
+      path: "/tmp/legacy-int-proj",
+    });
+
+    const thread = seedThread(harness.deps, {
+      projectId: project.id,
+      environmentId: environment.id,
+      providerId: "claude-code",
+      status: "error",
+    });
+
+    seedThreadRuntimeState(harness.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "prov-legacy-int",
+      inputText: "private-prompt-legacy-int",
+      initialSpawn: true,
+    });
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "prov-legacy-int",
+      sequence:
+        getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+      type: "turn/started",
+      scope: { kind: "turn", turnId: "turn-legacy-int" },
+      data: { requestId: "req-legacy-int" },
+    });
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "prov-legacy-int",
+      sequence:
+        getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+      type: "turn/completed",
+      scope: { kind: "turn", turnId: "turn-legacy-int" },
+      data: {
+        providerThreadId: "prov-legacy-int",
+        status: "interrupted",
+      },
+    });
+    seedEvent(harness.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      sequence:
+        getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+      type: "system/thread/interrupted",
+      scope: { kind: "thread" },
+      data: {
+        reason: "host-daemon-restarted",
+      },
+    });
+
+    const failed = loadFailedTurn(harness.db, thread.id);
+
+    if (failed === null) throw new Error("Missing legacy interrupted turn");
+
+    insertFailure(harness.db, {
+      threadId: thread.id,
+      turnId: "turn-legacy-int",
+      requestId: failed.request.requestId,
+      waitId: null,
+      state: "actionable",
+      reason: "The turn failed.",
+      errorCode: null,
+      decisionDeadline: null,
+      now: Date.now(),
+    });
+
+    captureActionableProviderFailures(harness.db, [thread.id]);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          operation: "thread-interrupted",
+          stage: "execute",
+          failureClass: "connection",
+          dependency: "host-daemon",
+          providerId: "claude-code",
+          failureCode: "host_daemon_restarted",
+        }),
+      }),
     );
   });
 });

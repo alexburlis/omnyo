@@ -191,7 +191,7 @@ function PluginThreadChatBody({
 
   if (isThreadMissing) {
     return (
-      <EmptyStatePanel className="m-2 rounded-lg">
+      <EmptyStatePanel className="m-2">
         This thread is no longer available.
       </EmptyStatePanel>
     );

@@ -1,4 +1,6 @@
 import { useMemo, useRef } from "react";
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
+import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { Board } from "../contract";
 import type { SourceState } from "../source-contract";
 import { fitViewport, nodeChange, type Rect, type Viewport } from "../lib/layout";
@@ -57,6 +59,7 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const layer = useBoardLayer({ board });
   const detailRef = useRef<SemanticDetail>("evidence");
+  const boardCommandsRef = useRef<BoardCommands | null>(null);
 
   const worldNodes = useMemo(
     () =>
@@ -69,60 +72,94 @@ export function BoardCanvas({
   );
 
   return (
-    <WorldSurface
-      layout={layer.layout}
-      nodes={worldNodes}
-      initialFit={initialBoardViewport}
-      empty={
-        board.nodes.length === 0 ? (
-          <div className="absolute inset-0 grid place-items-center text-muted-foreground pointer-events-none">
-            The agent will build the board here.
-          </div>
-        ) : null
+    <ResourceContextMenu
+      label="Board actions"
+      items={[
+        {
+          label: "Fit board",
+          icon: "Maximize2",
+          onSelect: () => boardCommandsRef.current?.fit(),
+        },
+        {
+          label: "Latest changes",
+          icon: "Clock",
+          onSelect: () => boardCommandsRef.current?.latest(),
+        },
+        ...(onCreatePrompt
+          ? [
+              { kind: "separator" as const },
+              {
+                label: "Add prompt node",
+                icon: "Plus" as const,
+                onSelect: () => boardCommandsRef.current?.createPrompt(),
+              },
+            ]
+          : []),
+      ]}
+      shouldOpen={(event) =>
+        isContainerContextMenuTarget(event.target, "[data-node-id], .cnv-island")
       }
-      showMinimap={board.nodes.length > 0}
-      selectedIsland={selectedIsland}
-      onInteractingChange={onInteractingChange}
-      onSelect={onSelect}
-      onSelectIsland={onSelectIsland}
-      onMove={onMove}
-      onIslandMove={onIslandMove}
-      onCommands={onCommands}
-      onCreatePrompt={onCreatePrompt}
-      topInset={topInset}
-      render={(viewport, gestures, size) => {
-        const nextDetail = nextSemanticDetail(detailRef.current, viewport.zoom);
-        detailRef.current = nextDetail;
-        const viewportWindow = bufferedWorldWindow(viewport, size, 1.5, 2400);
+    >
+      <div className="contents">
+        <WorldSurface
+          layout={layer.layout}
+          nodes={worldNodes}
+          initialFit={initialBoardViewport}
+          empty={
+            board.nodes.length === 0 ? (
+              <div className="absolute inset-0 grid place-items-center text-muted-foreground pointer-events-none">
+                The agent will build the board here.
+              </div>
+            ) : null
+          }
+          showMinimap={board.nodes.length > 0}
+          selectedIsland={selectedIsland}
+          onInteractingChange={onInteractingChange}
+          onSelect={onSelect}
+          onSelectIsland={onSelectIsland}
+          onMove={onMove}
+          onIslandMove={onIslandMove}
+          onCommands={(next) => {
+            boardCommandsRef.current = next;
+            onCommands(next);
+          }}
+          onCreatePrompt={onCreatePrompt}
+          topInset={topInset}
+          render={(viewport, gestures, size) => {
+            const nextDetail = nextSemanticDetail(detailRef.current, viewport.zoom);
+            detailRef.current = nextDetail;
+            const viewportWindow = bufferedWorldWindow(viewport, size, 1.5, 2400);
 
-        const cullWindow =
-          board.nodes.length <= NO_CULL_NODE_THRESHOLD
-            ? null
-            : bufferedWorldWindow(viewport, size, 3.0, 3600);
+            const cullWindow =
+              board.nodes.length <= NO_CULL_NODE_THRESHOLD
+                ? null
+                : bufferedWorldWindow(viewport, size, 3.0, 3600);
 
-        return (
-          <BoardLayer
-            board={board}
-            baseline={baseline}
-            workspace={workspace}
-            actions={actions}
-            selected={selected}
-            selectedIsland={selectedIsland}
-            sources={sources}
-            sourcesLoaded={sourcesLoaded}
-            onWidthChange={onWidthChange}
-            onSelect={onSelect}
-            onSelectIsland={onSelectIsland}
-            layer={layer}
-            zoom={viewport.zoom}
-            detail={nextDetail}
-            viewportWindow={viewportWindow}
-            cullWindow={cullWindow}
-            onNodePointerDown={gestures.onNodePointerDown}
-            onIslandPointerDown={gestures.onIslandPointerDown}
-          />
-        );
-      }}
-    />
+            return (
+              <BoardLayer
+                board={board}
+                baseline={baseline}
+                workspace={workspace}
+                actions={actions}
+                selected={selected}
+                selectedIsland={selectedIsland}
+                sources={sources}
+                sourcesLoaded={sourcesLoaded}
+                onWidthChange={onWidthChange}
+                onSelect={onSelect}
+                onSelectIsland={onSelectIsland}
+                layer={layer}
+                zoom={viewport.zoom}
+                detail={nextDetail}
+                viewportWindow={viewportWindow}
+                cullWindow={cullWindow}
+                onNodePointerDown={gestures.onNodePointerDown}
+                onIslandPointerDown={gestures.onIslandPointerDown}
+              />
+            );
+          }}
+        />
+      </div>
+    </ResourceContextMenu>
   );
 }

@@ -1,5 +1,5 @@
-import { DEFAULT_WORK_ROUTE } from "./routes";
 import { useMemo, useState, type ReactNode } from "react";
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import type {
   Folder,
@@ -12,7 +12,7 @@ import { errorMessage } from "../shared/errors.js";
 import { TaskWorkingDot } from "../components/working-dot.js";
 import { useCollapsedSections } from "../shared/collapsed-sections.js";
 import { useTasksRpc, useWorkSession } from "./data.js";
-import type { TasksRoute } from "./routes.js";
+import { DEFAULT_WORK_ROUTE, type TasksRoute } from "./routes.js";
 import {
   PresetDialog,
   savePresetDraft,
@@ -20,6 +20,10 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
 import { FOCUS_RING_CLASS } from "@/components/ui/focus-ring";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import {
   CONTROL_HOVER_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
@@ -41,10 +45,19 @@ interface SidebarRowProps {
   onClick: () => void;
   children: ReactNode;
   title?: string;
+  contextMenuLabel?: string;
+  contextMenuItems?: readonly ResourceOverflowMenuItem[];
 }
 
-function SidebarRow({ active, onClick, children, title }: SidebarRowProps) {
-  return (
+function SidebarRow({
+  active,
+  onClick,
+  children,
+  title,
+  contextMenuLabel,
+  contextMenuItems,
+}: SidebarRowProps) {
+  const button = (
     <button
       type="button"
       onClick={onClick}
@@ -63,6 +76,19 @@ function SidebarRow({ active, onClick, children, title }: SidebarRowProps) {
       {children}
     </button>
   );
+
+  if (contextMenuItems && contextMenuItems.length > 0) {
+    return (
+      <ResourceContextMenu
+        label={contextMenuLabel ?? title ?? "Actions"}
+        items={contextMenuItems}
+      >
+        {button}
+      </ResourceContextMenu>
+    );
+  }
+
+  return button;
 }
 
 function SidebarSection({
@@ -82,9 +108,19 @@ function SidebarSection({
 }) {
   return (
     <section aria-label={label} className="mt-3">
-      <button
-        type="button"
-        onClick={() => onOpenChange(!open)}
+      <ResourceContextMenu
+        label={label}
+        items={[
+          {
+            label: open ? "Collapse" : "Expand",
+            icon: open ? "ChevronDown" : "ChevronRight",
+            onSelect: () => onOpenChange(!open),
+          },
+        ]}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenChange(!open)}
         aria-expanded={open}
         title={open ? `Collapse ${label}` : `Show ${label}`}
         className={cn(
@@ -103,15 +139,16 @@ function SidebarSection({
           )}
         />
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count === undefined ? null : (
-          <span className={SECTION_COUNT_CLASS}>
-            <span aria-hidden="true">{count}</span>
-            {countLabel === undefined ? null : (
-              <span className="sr-only">{countLabel}</span>
-            )}
-          </span>
-        )}
-      </button>
+          {count === undefined ? null : (
+            <span className={SECTION_COUNT_CLASS}>
+              <span aria-hidden="true">{count}</span>
+              {countLabel === undefined ? null : (
+                <span className="sr-only">{countLabel}</span>
+              )}
+            </span>
+          )}
+        </button>
+      </ResourceContextMenu>
       <div
         aria-hidden={open ? undefined : true}
         inert={!open}
@@ -163,7 +200,30 @@ function ProjectRow({
   onClick: () => void;
 }) {
   return (
-    <SidebarRow active={active} onClick={onClick} title={project.name}>
+    <SidebarRow
+      active={active}
+      onClick={onClick}
+      title={project.name}
+      contextMenuLabel={project.name}
+      contextMenuItems={[
+        {
+          label: `Open ${project.name}`,
+          icon: "ArrowUpRight",
+          onSelect: onClick,
+        },
+        {
+          label: "Copy prefix",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({ text: project.prefix }).then(
+              (ok) => {
+                if (ok) toast.success(`Copied ${project.prefix}`);
+              },
+            );
+          },
+        },
+      ]}
+    >
       <ProjectDot color={project.color} />
       <span className="min-w-0 flex-1 truncate">{project.name}</span>
       {summary !== undefined && summary.activeAgentCount > 0 ? (
@@ -400,6 +460,26 @@ export function TasksSidebar({
                   <SidebarRow
                     key={preset.id}
                     title={`Edit preset ${preset.name}`}
+                    contextMenuLabel={preset.name}
+                    contextMenuItems={[
+                      {
+                        label: "Edit preset",
+                        icon: "Edit",
+                        onSelect: () =>
+                          setPresetDialog({ key: Date.now(), editing: preset }),
+                      },
+                      {
+                        label: "Copy preset name",
+                        icon: "Copy",
+                        onSelect: () => {
+                          void experimental_copyToClipboard({
+                            text: preset.name,
+                          }).then((ok) => {
+                            if (ok) toast.success("Copied preset name");
+                          });
+                        },
+                      },
+                    ]}
                     onClick={() =>
                       setPresetDialog({ key: Date.now(), editing: preset })
                     }

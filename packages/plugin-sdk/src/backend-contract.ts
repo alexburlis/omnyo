@@ -34,6 +34,8 @@ import type {
 } from "@omnyo/sdk";
 import type {
   ExecutionInputFieldSource,
+  PreviewBinding,
+  PreviewStatus,
   ThreadResponse,
   TerminalSession,
 } from "@omnyo/server-contract";
@@ -395,6 +397,13 @@ export interface PluginThreadEventPayloads {
    * this is the moment to drop anything the plugin keeps per host.
    */
   "experimental_host.deleted": { host: Host };
+  /** Fired when a managed preview is registered, changes status, or is removed. Experimental: see docs/api_to_audit.md. */
+  "experimental_preview.changed": {
+    preview: PreviewBinding;
+    action: "registered" | "status-changed" | "removed";
+    status: PreviewStatus | null;
+    actingThreadId: string | null;
+  };
   /** Fired after a thread row is created. */
   "thread.created": { thread: PluginEventThread };
   /** Fired when a thread transitions into `active`. */

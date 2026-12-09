@@ -86,7 +86,16 @@ import type {
   ThreadQueuedMessage,
 } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   CONTROL_HOVER_TRANSITION,
   CONTROL_PRESS_FEEDBACK,
@@ -963,24 +972,33 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
   };
 
   return (
-    <li
-      ref={setNodeRef}
-      style={rowStyle}
-      data-queued-message-row=""
-      data-queued-message-id={queuedMessage.id}
-      data-queued-message-group-boundary-row={isGroupBoundary ? "" : undefined}
-      aria-hidden={tuckedAway ? true : undefined}
-      inert={tuckedAway ? true : undefined}
-      className={cn(
-        "group/dispatch-row relative border-b border-border/35 py-0.5 pl-2.5",
-        toggleGutter ? "pr-16" : "pr-2.5",
-        !isGroupBoundary && "last:border-b-0",
-        soleVisible && "border-b-transparent",
-        entering && "omnyo-queue-row-enter",
-        isDragging &&
-          "z-20 rounded-lg border border-border bg-background opacity-90 shadow-lift",
-      )}
-    >
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) =>
+          isContainerContextMenuTarget(event.target, "button, a")
+        }
+      >
+        <li
+          ref={setNodeRef}
+          style={rowStyle}
+          data-queued-message-row=""
+          data-queued-message-id={queuedMessage.id}
+          data-queued-message-group-boundary-row={
+            isGroupBoundary ? "" : undefined
+          }
+          aria-hidden={tuckedAway ? true : undefined}
+          inert={tuckedAway ? true : undefined}
+          className={cn(
+            "group/dispatch-row relative border-b border-border/35 py-0.5 pl-2.5",
+            toggleGutter ? "pr-16" : "pr-2.5",
+            !isGroupBoundary && "last:border-b-0",
+            soleVisible && "border-b-transparent",
+            entering && "omnyo-queue-row-enter",
+            isDragging &&
+              "z-20 rounded-xl border border-border bg-background opacity-90 shadow-lift",
+          )}
+        >
       <div className="flex items-center gap-1.5">
         <Button
           ref={setActivatorNodeRef}
@@ -1224,7 +1242,62 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
           </>
         )}
       </div>
-    </li>
+        </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Queued message actions">
+        {sendAllowed ? (
+          <ContextMenuItem
+            disabled={actionDisabled || sendDisabled}
+            onSelect={() => onSend(queuedMessage.id)}
+          >
+            <Icon name="Sent" aria-hidden="true" />
+            {sendLabel}
+          </ContextMenuItem>
+        ) : null}
+        {queuedMessage.editable ? (
+          <ContextMenuItem
+            disabled={actionDisabled}
+            onSelect={() =>
+              onEdit({
+                queuedMessageId: queuedMessage.id,
+                queuedMessageIndex: index,
+              })
+            }
+          >
+            <Icon name="Edit" aria-hidden="true" />
+            Edit
+          </ContextMenuItem>
+        ) : null}
+        {(() => {
+          const messageText = queuedMessage.content
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n")
+            .trim();
+
+          return messageText.length > 0 ? (
+            <ContextMenuItem
+              onSelect={() => {
+                void copyToClipboardWithToast(messageText, {
+                  successMessage: "Copied message",
+                });
+              }}
+            >
+              <Icon name="Copy" aria-hidden="true" />
+              Copy message
+            </ContextMenuItem>
+          ) : null;
+        })()}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          variant="destructive"
+          disabled={actionDisabled}
+          onSelect={() => onDelete(queuedMessage.id)}
+        >
+          <Icon name="Trash2" aria-hidden="true" />
+          Delete
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });
 
@@ -2046,8 +2119,8 @@ function QueuedMessagesSurface({
       className={cn(
         "relative z-10 flex min-h-0 flex-col overflow-hidden bg-surface-raised-solid shadow-lift",
         inlineEditor || !attachedToComposer
-          ? "mb-0 rounded-xl pb-4"
-          : "rounded-xl rounded-b-none border-b-0 pb-3",
+          ? "mb-0 rounded-2xl pb-4"
+          : "rounded-2xl rounded-b-none border-b-0 pb-3",
         "transition-[height,margin,border-radius,padding,opacity] ease-smooth motion-reduce:transition-none",
         showSummary && "pb-0",
         presence === "entered" && "omnyo-queue-card-enter",

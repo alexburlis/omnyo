@@ -186,35 +186,6 @@
 .bt-status[data-tone="accent"] {
   color: var(--foreground);
 }
-.bt-menu {
-  z-index: 100;
-  min-width: 170px;
-  max-width: calc(100vw - 16px);
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: 0 4px 12px #0002;
-}
-.bt-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 4px;
-  font-size: 12px;
-  outline: none;
-  cursor: pointer;
-}
-.bt-menu-item[data-highlighted] {
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
-.bt-menu-item[data-disabled] {
-  opacity: 0.5;
-  cursor: default;
-}
 .bt-branch-button:focus-visible,
 .bt-icon-button:focus-visible,
 .bt-disclosure:focus-visible,

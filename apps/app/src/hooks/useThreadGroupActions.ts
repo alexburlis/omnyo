@@ -18,6 +18,7 @@ import {
   rollbackThreadMetadataBatchTransaction,
 } from "@/hooks/cache-owners/thread-state-cache-owner";
 import { setChatSelection } from "@/lib/chat-selection";
+import { createRandomUuid } from "@/lib/random-uuid";
 import { sdk } from "@/lib/sdk";
 
 function errorDescription(error: unknown): string {
@@ -87,7 +88,7 @@ export function createThreadGroupActions(
       findSidebarNavigationThreadPlaceholder(queryClient, threadIds[0] ?? "")
         ?.projectId ?? "";
 
-    const optimisticId = `optimistic-group-${crypto.randomUUID()}`;
+    const optimisticId = `optimistic-group-${createRandomUuid()}`;
     const now = Date.now();
 
     const optimisticGroup: ThreadGroupResponse = {

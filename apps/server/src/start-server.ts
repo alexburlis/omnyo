@@ -75,6 +75,7 @@ import {
   runPeriodicSweeps,
   runStartupRecoverySweep,
 } from "./services/system/periodic-sweeps.js";
+import { recoverServerStartupThreads } from "./services/threads/auto-recovery.js";
 import { installProviderModelCatalogPrewarm } from "./services/providers/provider-model-catalog-prewarm.js";
 import { installVoiceInputPrewarm } from "./services/ai/voice-prepare.js";
 import { installProjectRemoteSync } from "./services/projects/project-remote-sync.js";
@@ -853,9 +854,14 @@ async function runServerWithDataDirLock(
         logger,
         pluginService,
         providerRegistry,
-      }).finally(() => {
-        void serverMove.handlePluginsStarted();
-      });
+      })
+        .then(() => recoverServerStartupThreads(sweepDeps))
+        .catch((error: unknown) => {
+          logger.error({ err: error }, "Post-plugin startup recovery failed");
+        })
+        .finally(() => {
+          void serverMove.handlePluginsStarted();
+        });
     }
 
     backgroundWork.startPeriodicWorkers({ includePluginUpdateChecks: false });

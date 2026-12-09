@@ -69,7 +69,7 @@ experimental_openTerminal({ terminalId }) }`.
   composer draft and `focusPrompt: true` to focus it. The panel
   opener opens one of the current plugin's registered `threadPanelAction` tabs
   in a thread, or its `experimental_newThreadPanelAction` tabs on the New
-  thread screen, and returns whether the host accepted it; it returns false on
+  chat screen, and returns whether the host accepted it; it returns false on
   plugin pages, which have no panel actions.
   `openUrl` owns HTTP(S) only and returns false for schemes Omnyo
   leaves to normal anchor behavior. The two file methods accept an
@@ -78,7 +78,7 @@ experimental_openTerminal({ terminalId }) }`.
   `useSdk().terminals.create` in the current surface's terminal panel; the
   create scope (thread, environment, or host path) picks its directory. It
   resolves false for unknown or exited terminals, for a thread surface when
-  the terminal belongs to another thread, and for the New thread screen when
+  the terminal belongs to another thread, and for the New chat screen when
   it is outside that screen's terminal scope. Plugin pages accept any
   terminal. Closing the tab closes the terminal.
 - `useComposer()` → one stable handle for the composer the calling surface
@@ -105,7 +105,7 @@ experimental_openTerminal({ terminalId }) }`.
   - Selection: `selection` is the current picker snapshot and updates reactively
     when the user or `setSelection` changes it. It contains the provider, model,
     reasoning level, service tier, and permission mode where available, plus
-    project and environment in a new-thread composer. Queued-message and
+    project and environment in a new chat composer. Queued-message and
     sent-message editors report their read-only pickers: the thread's provider
     with the queued message's or the thread composer's settings. Missing keys
     mean the corresponding picker has no selected value; `null` means this
@@ -151,7 +151,7 @@ reasoningLevel?, serviceTier?, permissionMode? })` sets the pickers as if
     queued-message editor. `onSubmitted(listener)` observes successful local
     submissions.
   - Lifetime: a handle writes to its own composer's draft. Thread and
-    new-thread drafts persist, so writes after the composer leaves the screen
+    new chat drafts persist, so writes after the composer leaves the screen
     still land there. Once a queued-message or sent-message editor closes,
     `insert`, `replace`, `submit` and `setSelection` throw and the older
     text methods warn and do nothing.
@@ -160,7 +160,7 @@ reasoningLevel?, serviceTier?, permissionMode? })` sets the pickers as if
     `experimental_onSubmitted` and `experimental_removeMention` names, and
     `richText.onDraftChange` (read `draft` instead).
 - `useComposers()` → a handle for every composer on screen that composer
-  customizations mount in (thread page, `ThreadChat`, new-thread, open
+  customizations mount in (thread page, `ThreadChat`, new chat, open
   queued-message editors), oldest first. Use it from a panel or page that
   writes into a composer the user picks: label each by `scope`, then call
   `insert`, `focus` or `submit` on the chosen one. Handles are the same
@@ -201,7 +201,7 @@ Composer customizations:
 
 - Register with `app.composer.customize({ id, scopes?, actions?, experimental_popups?, plusMenu?,
 sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
-  queued-message, and new-thread composers.
+  queued-message, and new chat composers.
 - `actions` and `banners` are plugin React components. `useComposer()` inside
   them is bound to the composer that mounted the component. Actions render
   before native voice/submit and are unavailable in compact layout; banners
@@ -234,7 +234,7 @@ sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
 UI components use vendored shadcn source that you own. The former general host
 component kit is removed. The app module still exports focused Omnyo capability
 components such as `ThreadChat`, `Markdown`, file links, pickers, source and
-diff viewers, and the new-thread composer.
+diff viewers, and the new chat composer.
 
 - Most builtin plugins in this repo import shared UI from `@omnyo/shared-ui`
   (the single source of truth the app also consumes and the registry

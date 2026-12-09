@@ -3,7 +3,15 @@ import { ProjectAttachmentError } from "@omnyo/domain";
 import type { ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
-import { captureProcessError } from "@omnyo/process-utils/error-reporting";
+import {
+  captureProcessError,
+  type ErrorDiagnosticContext,
+} from "@omnyo/process-utils/error-reporting";
+import {
+  readAllowedHttpMethod,
+  readAllowedTransportCode,
+  readSafeHttpRoute,
+} from "@omnyo/process-utils/error-reporting-privacy";
 import type { ThreadEventScopeKind, ThreadEventType } from "@omnyo/domain";
 import type { ServerLogger } from "./types.js";
 import { timelineProjectionDiagnostic } from "./services/threads/timeline-projection-diagnostics.js";
@@ -129,6 +137,175 @@ export function createServerErrorHandler(logger: ServerLogger): ErrorHandler {
   };
 }
 
+function readErrorCode(error: unknown): string | undefined {
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+    const code: unknown = Reflect.get(current, "code");
+
+    if (typeof code === "string" && code.trim().length > 0) {
+      return code.trim();
+    }
+
+    current = Reflect.get(current, "cause");
+  }
+
+  return undefined;
+}
+
+export function classifyServerErrorDiagnostic(
+  error: unknown,
+  status: number,
+  request: ReportedRequest,
+): ErrorDiagnosticContext {
+  const rawCode = readErrorCode(error);
+  const transportCode = readAllowedTransportCode(rawCode);
+  const httpMethod = readAllowedHttpMethod(request.method);
+  const httpRoute = readSafeHttpRoute(request.route);
+
+  const base = {
+    operation: "request" as const,
+    stage: "execute" as const,
+    outcome: "terminal" as const,
+    status: status >= 100 && status <= 599 ? status : 500,
+    ...(httpMethod === undefined ? {} : { httpMethod }),
+    ...(httpRoute === undefined ? {} : { httpRoute }),
+  };
+
+  if (rawCode === "SQLITE_BUSY") {
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_busy",
+    };
+  }
+
+  if (rawCode === "SQLITE_LOCKED") {
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_locked",
+    };
+  }
+
+  if (rawCode === "SQLITE_CORRUPT") {
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_corrupt",
+    };
+  }
+
+  if (rawCode?.startsWith("SQLITE_IOERR")) {
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_io_error",
+    };
+  }
+
+  if (rawCode?.startsWith("SQLITE_CONSTRAINT")) {
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      failureCode: "db_constraint",
+    };
+  }
+
+  if (
+    rawCode === "ENOSPC" ||
+    rawCode === "EMFILE" ||
+    rawCode === "ENOENT" ||
+    rawCode === "EACCES" ||
+    rawCode === "EPERM"
+  ) {
+    const fsFailureCodes = {
+      ENOSPC: "fs_enospc",
+      EMFILE: "fs_emfile",
+      ENOENT: "fs_enoent",
+      EACCES: "fs_eacces",
+      EPERM: "fs_eperm",
+    } as const;
+
+    return {
+      ...base,
+      failureClass: "internal",
+      dependency: "storage",
+      commandErrorCode: rawCode,
+      failureCode: fsFailureCodes[rawCode],
+    };
+  }
+
+  if (transportCode !== undefined) {
+    const failureClass =
+      transportCode === "ENOTFOUND" || transportCode === "EAI_AGAIN"
+        ? "dns"
+        : transportCode.includes("TIMEOUT")
+          ? "timeout"
+          : "connection";
+
+    return {
+      ...base,
+      failureClass,
+      transportCode,
+      failureCode: "server_internal_error",
+    };
+  }
+
+  const errorName = error instanceof Error ? error.name : undefined;
+
+  if (
+    status === 504 ||
+    errorName === "TimeoutError" ||
+    errorName === "OmnyoRequestTimeoutError"
+  ) {
+    return {
+      ...base,
+      failureClass: "timeout",
+      failureCode: "request_timeout",
+    };
+  }
+
+  return {
+    ...base,
+    failureClass: "internal",
+    failureCode: "server_internal_error",
+  };
+}
+
+function unexpectedServerErrorBody(error: unknown): ApiErrorBody {
+  const code = readErrorCode(error);
+
+  switch (code) {
+    case "SQLITE_BUSY":
+      return {
+        code: "db_busy",
+        message: "The database is temporarily busy. Please retry.",
+      };
+    case "ENOSPC":
+      return {
+        code: "fs_enospc",
+        message: "Disk space is full on the server host.",
+      };
+    case "EMFILE":
+      return {
+        code: "fs_emfile",
+        message: "Server hit the open-file limit.",
+      };
+    default:
+      return {
+        code: "internal_error",
+        message: "Internal server error",
+      };
+  }
+}
+
 function reportServerError(
   error: unknown,
   status: number,
@@ -137,7 +314,9 @@ function reportServerError(
   captureProcessError(error, {
     level: "error",
     stage: "request",
-    diagnostic: timelineProjectionDiagnostic(error),
+    diagnostic:
+      timelineProjectionDiagnostic(error) ??
+      classifyServerErrorDiagnostic(error, status, request),
     tags: {
       method: request.method,
       route: request.route,
@@ -208,16 +387,10 @@ function errorToResponse(
   logger.error({ err: error, ...request }, "Unhandled server error");
   reportServerError(error, 500, reportedRequest);
 
-  return new Response(
-    JSON.stringify({
-      code: "internal_error",
-      message: "Internal server error",
-    }),
-    {
-      status: 500,
-      headers: {
-        "content-type": "application/json",
-      },
+  return new Response(JSON.stringify(unexpectedServerErrorBody(error)), {
+    status: 500,
+    headers: {
+      "content-type": "application/json",
     },
-  );
+  });
 }

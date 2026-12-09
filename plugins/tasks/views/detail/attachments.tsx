@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { experimental_copyToClipboard } from "@omnyo/plugin-sdk/app";
+import { toast } from "sonner";
 import { attachmentDownloadUrl } from "../../shared/attachments.js";
 import type { Attachment } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
@@ -8,6 +10,11 @@ import {
   ConfirmDeleteDialogContent,
 } from "@/components/ui/confirm-delete-dialog";
 import { Icon } from "@/components/ui/icon";
+import { isContainerContextMenuTarget } from "@/components/ui/context-menu";
+import {
+  ResourceContextMenu,
+  type ResourceOverflowMenuItem,
+} from "@/components/ui/resource-list";
 import {
   CONTROL_HOVER_TRANSITION,
   MOTION_DURATION_MS,
@@ -226,58 +233,120 @@ export function AttachmentsGrid({
   };
 
   const fileCard = (attachment: Attachment) => (
-    <div
+    <ResourceContextMenu
       key={attachment.id}
-      className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm shadow-2xs"
+      label={attachment.fileName}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+      items={[
+        {
+          label: "Copy file name",
+          icon: "Copy",
+          onSelect: () => {
+            void experimental_copyToClipboard({
+              text: attachment.fileName,
+            }).then((ok) => {
+              if (ok) toast.success("Copied file name");
+            });
+          },
+        },
+        ...(canRemove
+          ? [
+              { kind: "separator" as const },
+              {
+                label: "Remove attachment",
+                icon: "Trash2" as const,
+                tone: "destructive" as const,
+                onSelect: () => requestRemove(attachment),
+              },
+            ]
+          : []),
+      ]}
     >
-      <a
-        href={attachmentDownloadUrl(attachment.id)}
-        download={attachment.fileName}
-        className="flex min-w-0 items-center gap-2 rounded-sm hover:bg-state-hover"
-      >
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground">
-          <Icon name="File" className="size-3.5" />
-        </span>
-        <span className="min-w-0">
-          <span className="block max-w-48 truncate">{attachment.fileName}</span>
-          <span className="block text-2xs text-muted-foreground">
-            {formatFileSize(attachment.sizeBytes)}
+      <div className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm shadow-2xs">
+        <a
+          href={attachmentDownloadUrl(attachment.id)}
+          download={attachment.fileName}
+          className="flex min-w-0 items-center gap-2 rounded-sm hover:bg-state-hover"
+        >
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground">
+            <Icon name="File" className="size-3.5" />
           </span>
-        </span>
-      </a>
-      {removeButton(attachment, "file")}
-    </div>
+          <span className="min-w-0">
+            <span className="block max-w-48 truncate">{attachment.fileName}</span>
+            <span className="block text-2xs text-muted-foreground">
+              {formatFileSize(attachment.sizeBytes)}
+            </span>
+          </span>
+        </a>
+        {removeButton(attachment, "file")}
+      </div>
+    </ResourceContextMenu>
   );
 
-  const imageTile = (attachment: Attachment) => (
-    <div
-      key={attachment.id}
-      className="group relative overflow-hidden rounded-md border border-border shadow-2xs"
-    >
-      <button
-        type="button"
-        className="block"
-        title={`${attachment.fileName} · ${formatFileSize(attachment.sizeBytes)}`}
-        onClick={() => setLightbox(attachment)}
+  const imageTile = (attachment: Attachment) => {
+    const items: ResourceOverflowMenuItem[] = [
+      {
+        label: "Preview image",
+        icon: "Eye",
+        onSelect: () => setLightbox(attachment),
+      },
+      {
+        label: "Copy file name",
+        icon: "Copy",
+        onSelect: () => {
+          void experimental_copyToClipboard({ text: attachment.fileName }).then(
+            (ok) => {
+              if (ok) toast.success("Copied file name");
+            },
+          );
+        },
+      },
+      ...(canRemove
+        ? [
+            { kind: "separator" as const },
+            {
+              label: "Remove attachment",
+              icon: "Trash2" as const,
+              tone: "destructive" as const,
+              onSelect: () => requestRemove(attachment),
+            },
+          ]
+        : []),
+    ];
+
+    return (
+      <ResourceContextMenu
+        key={attachment.id}
+        label={attachment.fileName}
+        items={items}
       >
-        <img
-          src={attachmentDownloadUrl(attachment.id)}
-          alt={attachment.fileName}
-          className="block h-24 w-36 object-cover transition-opacity group-hover:opacity-90"
-        />
-        <span
-          className="absolute inset-x-0 bottom-0 truncate px-1.5 py-0.5 text-left text-2xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-          style={{
-            background: "color-mix(in oklab, var(--ink) 55%, transparent)",
-            color: "var(--canvas)",
-          }}
-        >
-          {attachment.fileName}
-        </span>
-      </button>
-      {removeButton(attachment, "image")}
-    </div>
-  );
+        <div className="group relative overflow-hidden rounded-md border border-border shadow-2xs">
+          <button
+            type="button"
+            className="block"
+            title={`${attachment.fileName} · ${formatFileSize(attachment.sizeBytes)}`}
+            onClick={() => setLightbox(attachment)}
+          >
+            <img
+              src={attachmentDownloadUrl(attachment.id)}
+              alt={attachment.fileName}
+              className="block h-24 w-36 object-cover transition-opacity group-hover:opacity-90"
+            />
+            <span
+              className="absolute inset-x-0 bottom-0 truncate px-1.5 py-0.5 text-left text-2xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              style={{
+                background: "color-mix(in oklab, var(--ink) 55%, transparent)",
+                color: "var(--canvas)",
+              }}
+            >
+              {attachment.fileName}
+            </span>
+          </button>
+          {removeButton(attachment, "image")}
+        </div>
+      </ResourceContextMenu>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-2">

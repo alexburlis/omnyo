@@ -1,12 +1,20 @@
 import {
   canHydrateRetainedEventOutputRowsWithinDataByteLimit,
+  events,
   findStoredEventRow as findStoredEventRowRecord,
   getLastStoredTurnRequestEvent,
   getLatestThreadOutputEventRow,
+  getThread,
+  getSingleThreadSpawnRequest,
   hydrateRetainedEventOutputRows,
   listStoredEventRows as listStoredEventRowRecords,
 } from "@omnyo/db";
-import type { DbConnection, StoredEventRow } from "@omnyo/db";
+import { and, count, eq, inArray } from "drizzle-orm";
+import type {
+  DbConnection,
+  DbQueryConnection,
+  StoredEventRow,
+} from "@omnyo/db";
 import { toRecord } from "@omnyo/domain/core-ui";
 import { buildThreadEventRow, parseStoredThreadEvent } from "@omnyo/domain";
 import { threadScope, turnScope } from "@omnyo/domain";
@@ -174,8 +182,10 @@ export function getLastThreadOutput(
   db: DbConnection,
   threadId: string,
 ): string | null {
-  const row = getLatestThreadOutputEventRow(db, { threadId });
+  return outputText(getLatestThreadOutputEventRow(db, { threadId }));
+}
 
+function outputText(row: StoredEventRow | null): string | null {
   if (!row) return null;
 
   const eventRow = parseStoredEventRow(row);
@@ -193,6 +203,89 @@ export function getLastThreadOutput(
   }
 
   return null;
+}
+
+/** Release authority comes from a single-use chat's original accepted and completed turn. */
+export function readBoundThreadOutput(
+  db: DbQueryConnection,
+  threadId: string,
+  environmentId = getThread(db, threadId)?.environmentId ?? null,
+) {
+  const row = getLatestThreadOutputEventRow(db, { threadId });
+  const output = outputText(row);
+  const unbound = { output, turnRequestSequence: null };
+
+  if (
+    row?.type !== "item/completed" ||
+    !row.turnId ||
+    row.parentToolCallId !== null ||
+    !environmentId ||
+    !output
+  )
+    return unbound;
+  const request = getSingleThreadSpawnRequest(db, threadId);
+
+  if (
+    !request ||
+    request.environmentId !== environmentId ||
+    row.sequence <= request.sequence
+  )
+    return unbound;
+  const { requestId } = request;
+
+  const boundaries = listStoredEventRowRecords(db, {
+    threadId,
+    afterSequence: request.sequence,
+    order: "asc",
+    limit: 4,
+    types: ["turn/started", "turn/input/accepted", "turn/completed"],
+  });
+
+  const accepted = boundaries.find(
+    (entry) => entry.type === "turn/input/accepted",
+  );
+
+  const ended = boundaries.at(-1);
+
+  if (
+    boundaries.length !== 3 ||
+    boundaries[0]?.type !== "turn/started" ||
+    boundaries.some(
+      (entry) =>
+        entry.turnId !== row.turnId ||
+        entry.providerThreadId !== row.providerThreadId,
+    ) ||
+    accepted === undefined ||
+    accepted.sequence >= row.sequence ||
+    typeof requestId !== "string" ||
+    !requestId ||
+    JSON.parse(accepted.data).clientRequestId !== requestId ||
+    ended?.type !== "turn/completed" ||
+    ended.sequence <= row.sequence ||
+    JSON.parse(ended.data).status !== "completed"
+  )
+    return unbound;
+
+  const sequences = [
+    ...boundaries.map((entry) => entry.sequence),
+    row.sequence,
+  ];
+
+  const matching = db
+    .select({ count: count() })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.environmentId, environmentId),
+        inArray(events.sequence, sequences),
+      ),
+    )
+    .get();
+
+  if (matching?.count !== sequences.length) return unbound;
+
+  return { output, turnRequestSequence: request.sequence };
 }
 
 export function getLastThreadErrorMessage(

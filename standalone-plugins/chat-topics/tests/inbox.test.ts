@@ -12,8 +12,11 @@ import {
   happenedWaitId,
   keyCommand,
   moveLabel,
+  needsYouSubtitle,
   openTarget,
   pickedDate,
+  predictRetry,
+  predictRetryAll,
   primaryIntent,
   primaryLabel,
   questionThreadId,
@@ -35,6 +38,7 @@ import {
   waitingLane,
   waitingNextAt,
   type InboxEntry,
+  type InboxFailure,
   type InboxPrimary,
   type KeyInput,
 } from "../lib/inbox.ts";
@@ -196,6 +200,23 @@ describe("Inbox card lines", () => {
       },
     );
 
+    const codedFailure: InboxFailure = {
+      threadId: "root",
+      reason: "Provider timed out",
+      errorCode: "provider_timeout",
+      queuedCount: 0,
+      scheduledCount: 0,
+    };
+
+    const coded = card(
+      { kind: "resume", targetThreadId: "root", targetTitle: null },
+      {
+        kind: "problem",
+        failure: codedFailure,
+      },
+    );
+
+    assert.deepEqual(cardLines(coded, NOW), ["Failed: Provider timed out [provider_timeout]"]);
     assert.deepEqual(cardLines(failure, NOW), [
       "Failed: Provider timed out",
       "1 queued message waiting",
@@ -978,4 +999,204 @@ it("preserves retry actions and receipts on failed rows", () => {
     ],
   });
   assert.deepEqual(displayedReceiptIds(failure, false), ["r1"]);
+});
+
+describe("needsYouSubtitle", () => {
+  it("shows the ask instead of Turn finished for ask cards", () => {
+    const item = entry("root", {
+      title: "Hide Bluetooth Mic Indicator",
+      state: "needs-you",
+      reason: {
+        kind: "ask",
+        text: "Connect your AirPods Max for the live recording and playback check.",
+        threadId: "root",
+      },
+      card: card(
+        { kind: "reply", waiterTitles: [] },
+        { causes: [cause("r1", { summary: "Turn finished" })] },
+      ),
+    });
+
+    assert.equal(
+      needsYouSubtitle(item),
+      "Connect your AirPods Max for the live recording and playback check.",
+    );
+  });
+
+  it("strips markdown links and ignores Turn finished causes on question cards", () => {
+    const item = entry("root", {
+      title: "Company closure evidence",
+      state: "needs-you",
+      reason: {
+        kind: "question",
+        text: "Needs you: Its [skill](/Users/alex/.omnyo/runtime/SKILL.md) requires `ManagedScratch`. **Approve**?",
+        threadId: "root",
+      },
+      card: question("q1", {
+        causes: [
+          cause("r1", { summary: "Turn finished" }),
+          cause("r2", { summary: "Turn finished" }),
+        ],
+      }),
+    });
+
+    assert.equal(needsYouSubtitle(item), "Its skill requires ManagedScratch. Approve?");
+  });
+
+  it("strips redundant Blocked prefix on blocked cards", () => {
+    const item = entry("root", {
+      state: "blocked",
+      reason: {
+        kind: "ask",
+        text: "Blocked: Waiting on Apple notarization",
+        threadId: "root",
+      },
+      card: card({ kind: "reply", waiterTitles: [] }),
+    });
+
+    assert.equal(needsYouSubtitle(item), "Waiting on Apple notarization");
+  });
+
+  it("returns the cleaned optional question label when working chat asks", () => {
+    const item = entry("working", {
+      state: "working",
+      optionalQuestion: {
+        id: "q-opt",
+        label: "Question: Pick `v2` or keep [legacy](/tmp/legacy.md)?",
+        threadId: "working",
+      },
+      card: question("q-opt", { questionMode: "optional" }),
+      reason: { kind: "question", text: "Working", threadId: "working" },
+    });
+
+    assert.equal(needsYouSubtitle(item), "Pick v2 or keep legacy?");
+  });
+
+  it("returns null for boilerplate text, title duplicates, and non-need states", () => {
+    for (const boilerplate of [
+      "Turn finished",
+      "Turn finished ×12",
+      "Result",
+      "Answer the pending question.",
+      "Needs you",
+      "Root title",
+      "Root title.",
+      "Root title!",
+    ]) {
+      assert.equal(
+        needsYouSubtitle(
+          entry("root", {
+            title: "Root title",
+            state: "needs-you",
+            reason: { kind: "ask", text: boilerplate, threadId: "root" },
+            card: card({ kind: "reply", waiterTitles: [] }),
+          }),
+        ),
+        null,
+      );
+    }
+
+    assert.equal(
+      needsYouSubtitle(
+        entry("root", {
+          title: "Root title",
+          state: "needs-you",
+          reason: { kind: "ask", text: "Root title?", threadId: "root" },
+          card: card({ kind: "reply", waiterTitles: [] }),
+        }),
+      ),
+      "Root title?",
+    );
+
+    assert.equal(needsYouSubtitle(entry("done", { state: "finished", archiveReady: false })), null);
+    assert.equal(
+      needsYouSubtitle(entry("wait", { state: "waiting", view: "waiting", card: null })),
+      null,
+    );
+    assert.equal(
+      needsYouSubtitle(entry("run", { state: "working", view: "running", card: null })),
+      null,
+    );
+  });
+});
+
+describe("predictRetry and predictRetryAll", () => {
+  it("moves a failed inbox entry (including matching child failureId) to running", () => {
+    const failedCard = card(
+      { kind: "problem-chooser", targetThreadId: "kid_1", retryAllowed: true },
+      {
+        kind: "problem",
+        failure: {
+          threadId: "kid_1",
+          reason: "Connection lost",
+          queuedCount: 0,
+          scheduledCount: 0,
+        },
+      },
+    );
+
+    const failedEntry = entry("root_1", { state: "failed", card: failedCard });
+    const before = snapshot({ inbox: [failedEntry] });
+
+    const next = predictRetry(before, "kid_1");
+
+    assert.equal(next.inbox.length, 0);
+    assert.equal(next.running.length, 1);
+    assert.equal(next.running[0]?.threadId, "root_1");
+    assert.equal(next.running[0]?.state, "working");
+    assert.equal(next.running[0]?.view, "running");
+  });
+
+  it("retries all failed and waiting-retry entries or only a targeted subset", () => {
+    const problemOne = entry("thr_1", {
+      state: "failed",
+      card: card({ kind: "archive" }, { kind: "problem" }),
+    });
+
+    const problemTwo = entry("thr_2", {
+      state: "failed",
+      card: card({ kind: "archive" }, { kind: "problem" }),
+    });
+
+    const questionEntry = entry("thr_q", {
+      state: "needs-you",
+      card: question("q_1"),
+    });
+
+    const retryingWait = waiting("thr_retry_wait", {
+      kind: "retry",
+      retry: {
+        at: Date.now() + 30_000,
+        attempt: 2,
+        maxAttempts: 3,
+      },
+    });
+
+    const base = snapshot({
+      inbox: [problemOne, problemTwo, questionEntry],
+      waiting: [retryingWait],
+    });
+
+    const partial = predictRetryAll(base, ["thr_1"]);
+    assert.deepEqual(
+      partial.running.map((item) => item.threadId),
+      ["thr_1"],
+    );
+    assert.deepEqual(
+      partial.inbox.map((item) => item.threadId),
+      ["thr_2", "thr_q"],
+    );
+    assert.equal(partial.waiting.length, 1);
+
+    const all = predictRetryAll(base);
+    assert.deepEqual(
+      all.running.map((item) => item.threadId),
+      ["thr_retry_wait", "thr_2", "thr_1"],
+    );
+    assert.deepEqual(
+      all.inbox.map((item) => item.threadId),
+      ["thr_q"],
+    );
+    assert.equal(all.waiting.length, 0);
+  });
 });

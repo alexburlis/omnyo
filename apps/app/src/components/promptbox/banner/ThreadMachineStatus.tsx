@@ -91,25 +91,37 @@ export function ThreadMachineStatusBanner({
           PROMPT_STACK_INLAY_INSET_CLASS,
         )}
       >
-        <div
-          className={cn(
-            "flex min-w-0 items-center gap-1.5 text-xs",
-            PROMPT_STACK_INLAY_SEGMENT_CLASS,
-            failed && "font-medium text-destructive-text",
-          )}
-          role="status"
-        >
-          {failed ? (
+        {failed ? (
+          <div
+            className={cn(
+              "flex min-w-0 items-start gap-1.5 text-xs",
+              PROMPT_STACK_INLAY_SEGMENT_CLASS,
+            )}
+          >
             <Icon
               name="AlertCircle"
-              className="size-3.5 shrink-0"
+              className="mt-px size-3.5 shrink-0 text-destructive-text"
               aria-hidden="true"
             />
-          ) : (
+            <p className="min-w-0">
+              <span role="status" className="font-medium text-destructive-text">
+                {status}
+              </span>{" "}
+              <span role="alert">{detail}</span>
+            </p>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "flex min-w-0 items-center gap-1.5 text-xs",
+              PROMPT_STACK_INLAY_SEGMENT_CLASS,
+            )}
+            role="status"
+          >
             <MachineIcon host={host} machineProvider={provider} />
-          )}
-          <span className="min-w-0 truncate">{status}</span>
-        </div>
+            <span className="min-w-0 truncate">{status}</span>
+          </div>
+        )}
         {phase === "suspended" ? (
           <BannerActionSlot hideInTiny={false}>
             <PromptBannerActionButton onClick={onResume}>
@@ -118,14 +130,6 @@ export function ThreadMachineStatusBanner({
           </BannerActionSlot>
         ) : null}
       </div>
-      {failed ? (
-        <p
-          role="alert"
-          className="border-t border-border-hairline px-3 pb-2 pt-1.5 text-xs leading-relaxed text-muted-foreground"
-        >
-          {detail}
-        </p>
-      ) : null}
     </PromptStackCard>
   );
 }

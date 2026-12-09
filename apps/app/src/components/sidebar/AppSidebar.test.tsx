@@ -24,6 +24,15 @@ const commands = vi.hoisted(() => ({
   rowIds: [] as string[],
 }));
 
+const badge = vi.hoisted(() => ({
+  calls: [] as Array<{ compact?: boolean }>,
+}));
+
+const team = vi.hoisted(() => ({
+  role: undefined as "owner" | "member" | undefined,
+  userId: undefined as string | undefined,
+}));
+
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandHandler: (command: string, handler: () => boolean) => {
     commands.handlers.set(command, handler);
@@ -45,11 +54,13 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
 
 vi.mock("@/lib/team", () => ({
   useIsChatOnlyMember: () => false,
-  useTeamMe: () => ({ data: undefined, isLoading: false }),
-}));
-
-vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigationThreadSelection: () => ({ data: new Set<string>() }),
+  useTeamMe: () => ({
+    data:
+      team.role === undefined
+        ? undefined
+        : { role: team.role, userId: team.userId ?? "user_1" },
+    isLoading: false,
+  }),
 }));
 
 vi.mock("./threadListProvider", () => ({
@@ -57,7 +68,10 @@ vi.mock("./threadListProvider", () => ({
 }));
 
 vi.mock("./sidebarScope", () => ({
+  INBOX_SIDEBAR_SCOPE: { kind: "inbox" },
+  useSetSidebarScope: () => () => {},
   useSidebarScopeFollowsLocation: () => {},
+  useSidebarScopedProject: () => null,
 }));
 
 vi.mock("./SidebarNavigationModel", () => ({
@@ -137,10 +151,8 @@ vi.mock("@/components/plugin/PluginSidebarFooterItems", () => ({
 
 vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
   PluginSidebarFooterCards: () => null,
-}));
-
-vi.mock("./SidebarUnreadNavigation", () => ({
-  SidebarUnreadNavigation: () => null,
+  PluginFooterCenterCards: () => null,
+  PluginFooterSidebarCards: () => null,
 }));
 
 vi.mock("./SidebarPluginAttentionGlyph", () => ({
@@ -148,7 +160,11 @@ vi.mock("./SidebarPluginAttentionGlyph", () => ({
 }));
 
 vi.mock("./SidebarUpdatesBadge", () => ({
-  SidebarUpdatesBadge: () => null,
+  SidebarUpdatesBadge: (props: { compact?: boolean }) => {
+    badge.calls.push(props);
+
+    return <span data-testid="updates-badge" />;
+  },
 }));
 
 function Harness() {
@@ -166,15 +182,19 @@ function Harness() {
 
 function SidebarProviders({
   framed = false,
+  isCompactViewport = false,
   children,
 }: {
   framed?: boolean;
+  isCompactViewport?: boolean;
   children: ReactNode;
 }) {
   return (
-    <CompactViewportOverrideProvider isCompactViewport={false}>
+    <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
       <TooltipProvider>
-        <SidebarProvider framed={framed}>{children}</SidebarProvider>
+        <SidebarProvider framed={framed} defaultOpenMobile={isCompactViewport}>
+          {children}
+        </SidebarProvider>
       </TooltipProvider>
     </CompactViewportOverrideProvider>
   );
@@ -238,6 +258,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  badge.calls = [];
+  team.role = undefined;
+  team.userId = undefined;
   commands.handlers.clear();
   commands.jump = null;
   commands.rowIds = [];
@@ -273,5 +296,29 @@ describe("AppSidebar", () => {
 
     expect(window.location.pathname).toBe("/projects/proj_1/threads/thr_c");
     expect(rowClicks).not.toHaveBeenCalled();
+  });
+
+  it("renders the updates badge in compact mode on compact viewports", () => {
+    team.role = "owner";
+    team.userId = "user_1";
+
+    const queryClient = new QueryClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Provider store={createStore()}>
+          <BrowserRouter>
+            <RouteNavigationProvider>
+              <SidebarProviders isCompactViewport>
+                <Harness />
+              </SidebarProviders>
+            </RouteNavigationProvider>
+          </BrowserRouter>
+        </Provider>
+      </QueryClientProvider>,
+    );
+
+    expect(badge.calls.length).toBeGreaterThan(0);
+    expect(badge.calls.every((call) => call.compact === true)).toBe(true);
   });
 });

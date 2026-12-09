@@ -139,7 +139,8 @@ const ASSISTANT_THREAD_MENTIONS: MarkdownThreadMentions = {
   preserveSoftBreaks: false,
 };
 
-const STREAMING_SETTLED_MARKDOWN_CLASS_NAME = "[&>p:last-child]:mb-2";
+const STREAMING_SETTLED_MARKDOWN_CLASS_NAME =
+  "[&>p:last-child]:mb-2 [&>[data-markdown-image-group]:last-child]:mb-2";
 
 const STREAMING_TAIL_MARKDOWN_CLASS_NAME =
   "[&>h1:first-child]:mt-4 [&>h2:first-child]:mt-4 [&>h3:first-child]:mt-3 [&>h4:first-child]:mt-3 [&>h5:first-child]:mt-2 [&>h6:first-child]:mt-2";
@@ -764,6 +765,13 @@ function AssistantConversationMessage({
       actions={actions}
       timestamp={timestamp}
       canSelectText={text.length > 0}
+      onAddSelectionToChat={
+        onAddToChat
+          ? (selected) => {
+              onAddToChat(selected);
+            }
+          : undefined
+      }
     >
       <div
         ref={columnRef}

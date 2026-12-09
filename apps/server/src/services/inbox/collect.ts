@@ -10,6 +10,8 @@ import {
 } from "@omnyo/db";
 import {
   buildInboxSnapshot,
+  formatErrorWithCode,
+  isGenericFailureReason,
   isChatStallReceipt,
   projectInboxFamily,
   type InboxChatFacts,
@@ -24,7 +26,9 @@ import {
 import type { AppDeps } from "../../types.js";
 import { readWorkContinuations } from "../threads/thread-completion.js";
 import { toThreadListEntryResponses } from "../threads/thread-runtime-display.js";
+import { readActiveRootWorkSignals } from "../threads/thread-work.js";
 import { ThreadWorkFacts } from "../threads/thread-work-facts.js";
+import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { isAdmittingToInbox } from "./admission.js";
 import { listFamilyThreads, type InboxThreadRow } from "./family.js";
 import { readTurnProgress } from "./turn-progress.js";
@@ -96,6 +100,7 @@ interface FailureRetryMetadata {
 }
 
 function failureFacts(
+  db: DbConnection,
   retryByMessageId: ReadonlyMap<string, FailureRetryMetadata>,
   failure: FailureRow,
   queuedCount: number,
@@ -106,6 +111,19 @@ function failureFacts(
       ? undefined
       : retryByMessageId.get(failure.retryQueuedMessageId);
 
+  const needsFallback =
+    isGenericFailureReason(failure.reason) || failure.errorCode === null;
+
+  const resolved = needsFallback
+    ? resolveFailedTurnDetails(db, failure.threadId, { turnId: failure.turnId })
+    : null;
+
+  const reason = !isGenericFailureReason(failure.reason)
+    ? failure.reason
+    : (resolved?.message ?? failure.reason);
+
+  const errorCode = failure.errorCode ?? resolved?.code ?? null;
+
   return {
     id: failure.id,
     state:
@@ -115,7 +133,8 @@ function failureFacts(
         failure.decisionDeadline === null)
         ? "actionable"
         : failure.state,
-    reason: failure.reason,
+    reason,
+    errorCode,
     retryAt: retry?.sendAt ?? (retry === undefined ? null : failure.updatedAt),
     decisionDeadline: failure.decisionDeadline,
     attempt: retry?.attempt ?? null,
@@ -129,7 +148,7 @@ function failureFacts(
         ? null
         : {
             key: failure.incidentKey,
-            label: failure.incidentLabel ?? failure.reason,
+            label: failure.incidentLabel ?? reason,
             resetAt: failure.resetAt,
           },
   };
@@ -425,10 +444,19 @@ export function collectInboxEntries(
     }
   }
 
+  const rootSignalsByRoot = readActiveRootWorkSignals(
+    db,
+    roots.map((root) => root.id),
+    options.now,
+  );
+
   const result: InboxEntry[] = [];
 
   for (const root of roots) {
     const continuation = continuations.get(root.id);
+    const rootSignals = rootSignalsByRoot.get(root.id);
+    const handledChildren = rootSignals?.handledChildThreadIds;
+    const pluginWaits = rootSignals?.pluginWaits ?? [];
 
     const members = [
       root,
@@ -441,7 +469,11 @@ export function collectInboxEntries(
       const entry = entries.get(member.id);
       const work = entry?.work ?? null;
 
-      const failure = failuresByThread.get(member.id)?.at(-1);
+      const failure =
+        member.id !== root.id && handledChildren?.has(member.id)
+          ? undefined
+          : failuresByThread.get(member.id)?.at(-1);
+
       const memberQueued = queuedByThread.get(member.id) ?? [];
 
       const ownerQueued = memberQueued.filter((row) => row.ownerQueued);
@@ -528,6 +560,7 @@ export function collectInboxEntries(
           failure === undefined
             ? null
             : failureFacts(
+                db,
                 retryByMessageId,
                 failure,
                 ownerQueued.length - scheduled,
@@ -603,6 +636,32 @@ export function collectInboxEntries(
     const work = rootEntry?.work ?? null;
     const assessment = work?.assessment;
 
+    const existingWaitIds = new Set(familyWaits.map((wait) => wait.id));
+
+    for (const wait of pluginWaits) {
+      if (existingWaitIds.has(wait.id)) continue;
+      existingWaitIds.add(wait.id);
+      familyWaits.push({
+        id: wait.id,
+        threadId: root.id,
+        kind: "event",
+        status: "live",
+        forText: wait.reason,
+        createdBy: "agent",
+        ownerAccepted: true,
+        deadline: null,
+        nextCheckAt: null,
+        checkCount: 0,
+        reminderAt: null,
+        readiness: "all",
+        conditions: [],
+        proposalKind: null,
+        proposalReceiptId: null,
+        questionId: null,
+        behindTitle: null,
+      });
+    }
+
     const waiters = (pendingChatConditionsBySource.get(root.id) ?? [])
       .filter(({ condition }) => condition.state !== "met")
       .map(({ wait }) => ({
@@ -611,12 +670,31 @@ export function collectInboxEntries(
         createdBy: wait.createdBy,
       }));
 
+    const failureById = new Map(
+      chats
+        .map((chat) => chat.failure)
+        .filter((failure): failure is InboxFailureFacts => failure !== null)
+        .map((failure) => [failure.id, failure]),
+    );
+
     const facts: InboxFamilyFacts = {
       ...(continuation ? { continuation } : {}),
       rootId: root.id,
       projectId: root.projectId,
       title: root.title ?? root.titleFallback ?? "Untitled chat",
       createdAt: root.createdAt,
+      lastActivityAt: Math.max(
+        root.createdAt,
+        root.lastMessageAt ?? 0,
+        root.latestAttentionAt,
+        ...members.map((member) =>
+          Math.max(
+            member.createdAt,
+            member.lastMessageAt ?? 0,
+            member.latestAttentionAt,
+          ),
+        ),
+      ),
       archivedAt: root.archivedAt,
       shelvedAt: root.shelvedAt,
       automationId: automationIds.get(root.id) ?? null,
@@ -624,23 +702,49 @@ export function collectInboxEntries(
       receipts: (receiptsByRoot.get(root.id) ?? [])
         .filter(
           (receipt) =>
-            !isChatStallReceipt(receipt) ||
-            ownerStallReceiptIds.has(receipt.id),
+            !(
+              receipt.threadId !== root.id &&
+              handledChildren?.has(receipt.threadId)
+            ) &&
+            (!isChatStallReceipt(receipt) ||
+              ownerStallReceiptIds.has(receipt.id)),
         )
-        .map((receipt) => ({
-          id: receipt.id,
-          seq: receipt.seq,
-          threadId: receipt.threadId,
-          fromTitle:
-            receipt.threadId === root.id ? null : titleOf(receipt.threadId),
-          cause: receipt.cause,
-          summary: receipt.summary,
-          waitId: receipt.waitId,
-          agentEventDeadline:
-            receipt.waitId !== null &&
-            agentEventDeadlines.get(receipt.waitId) === receipt.threadId,
-          createdAt: receipt.createdAt,
-        })),
+        .map((receipt) => {
+          let summary = receipt.summary;
+
+          if (receipt.cause === "problem") {
+            const stripped = summary.replace(/^Failed:\s*/iu, "");
+
+            const linked =
+              receipt.outcomeRef === null
+                ? undefined
+                : failureById.get(receipt.outcomeRef);
+
+            if (linked !== undefined && isGenericFailureReason(stripped)) {
+              summary = formatErrorWithCode(
+                `Failed: ${linked.reason}`,
+                linked.errorCode,
+              );
+            } else if (linked !== undefined && linked.errorCode) {
+              summary = formatErrorWithCode(summary, linked.errorCode);
+            }
+          }
+
+          return {
+            id: receipt.id,
+            seq: receipt.seq,
+            threadId: receipt.threadId,
+            fromTitle:
+              receipt.threadId === root.id ? null : titleOf(receipt.threadId),
+            cause: receipt.cause,
+            summary,
+            waitId: receipt.waitId,
+            agentEventDeadline:
+              receipt.waitId !== null &&
+              agentEventDeadlines.get(receipt.waitId) === receipt.threadId,
+            createdAt: receipt.createdAt,
+          };
+        }),
       waits: familyWaits,
       waiters,
       assessment: {

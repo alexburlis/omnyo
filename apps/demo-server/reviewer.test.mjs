@@ -138,14 +138,14 @@ export async function runReviewerTests() {
       await copyFile(join(source, name), join(dir, name));
     await mkdir(join(dir, "public"));
     await writeFile(join(dir, "public/index.html"), '<div id="root"></div>');
-    await mkdir(join(dir, "public/demo-plugins/thread-list"), {
+    await mkdir(join(dir, "public/demo-plugins/chat-topics"), {
       recursive: true,
     });
 
     for (const name of ["app.js", "app.css", "app.meta.json"])
       await copyFile(
-        join(source, "public/demo-plugins/thread-list", name),
-        join(dir, "public/demo-plugins/thread-list", name),
+        join(source, "public/demo-plugins/chat-topics", name),
+        join(dir, "public/demo-plugins/chat-topics", name),
       );
     const tokens = ["a".repeat(43), "b".repeat(43), "c".repeat(43)];
     const config = join(dir, "capabilities.json");

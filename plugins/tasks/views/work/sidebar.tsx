@@ -10,6 +10,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { SECTION_TITLE_CLASS } from "@/components/ui/section-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ResourceContextMenu } from "@/components/ui/resource-list";
 import { StatusBadge } from "@/components/ui/status-row";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "../../shared/errors";
@@ -160,42 +161,69 @@ function MilestoneRow({
       className="group/row relative flex items-center"
       data-work-milestone-row=""
     >
-      <button
-        type="button"
-        className={cn(
-          rowClass,
-          "min-w-0 flex-1 pl-7",
-          canManage && rowWithActionClass,
-        )}
-        aria-label={label}
-        aria-current={current ? "page" : undefined}
-        onClick={onOpen}
+      <ResourceContextMenu
+        label={milestone.name}
+        items={[
+          {
+            label: `Open ${milestone.name}`,
+            icon: "ArrowUpRight",
+            onSelect: onOpen,
+          },
+          ...(canManage
+            ? [
+                { kind: "separator" as const },
+                {
+                  label: MILESTONE_COPY.edit,
+                  icon: "Edit" as const,
+                  onSelect: onEdit,
+                },
+                {
+                  label: MILESTONE_COPY.delete,
+                  icon: "Trash2" as const,
+                  tone: "destructive" as const,
+                  onSelect: onDelete,
+                },
+              ]
+            : []),
+        ]}
       >
-        <WorkGlyph
-          name="milestone"
-          className="size-3 shrink-0 text-muted-foreground"
-        />
-        <span className="min-w-0 flex-1 truncate">{milestone.name}</span>
-        <span
+        <button
+          type="button"
           className={cn(
-            "flex shrink-0 items-center gap-2 tabular-nums",
-            canManage && rowCountBehindActionClass,
+            rowClass,
+            "min-w-0 flex-1 pl-7",
+            canManage && rowWithActionClass,
           )}
+          aria-label={label}
+          aria-current={current ? "page" : undefined}
+          onClick={onOpen}
         >
-          <span className="text-muted-foreground">
-            {milestone.done}/{milestone.total}
-          </span>
-          {date ? (
-            <span
-              className={
-                overdue ? "text-attention-text" : "text-muted-foreground"
-              }
-            >
-              {date}
+          <WorkGlyph
+            name="milestone"
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0 flex-1 truncate">{milestone.name}</span>
+          <span
+            className={cn(
+              "flex shrink-0 items-center gap-2 tabular-nums",
+              canManage && rowCountBehindActionClass,
+            )}
+          >
+            <span className="text-muted-foreground">
+              {milestone.done}/{milestone.total}
             </span>
-          ) : null}
-        </span>
-      </button>
+            {date ? (
+              <span
+                className={
+                  overdue ? "text-attention-text" : "text-muted-foreground"
+                }
+              >
+                {date}
+              </span>
+            ) : null}
+          </span>
+        </button>
+      </ResourceContextMenu>
       {canManage ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -347,33 +375,45 @@ export function WorkSidebar({
           const label = WORK_VIEW_LABELS[view];
 
           return (
-            <button
-              type="button"
+            <ResourceContextMenu
               key={view}
-              className={rowClass}
-              aria-label={value === undefined ? label : `${label} ${value}`}
-              aria-current={
-                route.view === view && route.projectId === null
-                  ? "page"
-                  : undefined
-              }
-              onClick={() => onNavigate({ ...scope, view, projectId: null })}
+              label={label}
+              items={[
+                {
+                  label: `Open ${label}`,
+                  icon: "ArrowUpRight",
+                  onSelect: () =>
+                    onNavigate({ ...scope, view, projectId: null }),
+                },
+              ]}
             >
-              <WorkGlyph
-                name={icon}
-                className="size-3.5 shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 flex-1 truncate">{label}</span>
-              {value === undefined ? null : attention ? (
-                <StatusBadge tone="warning" className="tabular-nums">
-                  {value}
-                </StatusBadge>
-              ) : (
-                <span className="tabular-nums text-muted-foreground">
-                  {value}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                className={rowClass}
+                aria-label={value === undefined ? label : `${label} ${value}`}
+                aria-current={
+                  route.view === view && route.projectId === null
+                    ? "page"
+                    : undefined
+                }
+                onClick={() => onNavigate({ ...scope, view, projectId: null })}
+              >
+                <WorkGlyph
+                  name={icon}
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                {value === undefined ? null : attention ? (
+                  <StatusBadge tone="warning" className="tabular-nums">
+                    {value}
+                  </StatusBadge>
+                ) : (
+                  <span className="tabular-nums text-muted-foreground">
+                    {value}
+                  </span>
+                )}
+              </button>
+            </ResourceContextMenu>
           );
         })}
         {route.view === "needs_review" &&
@@ -423,43 +463,87 @@ export function WorkSidebar({
                   ) : (
                     <span aria-hidden="true" className="size-6 shrink-0" />
                   )}
-                  <button
-                    type="button"
-                    className={cn(
-                      rowClass,
-                      "min-w-0 flex-1 pl-1",
-                      canManage && rowWithActionClass,
-                    )}
-                    aria-label={`${name} ${project.count}`}
-                    aria-current={
-                      route.projectId === project.projectId &&
-                      route.milestoneId === null
-                        ? "page"
-                        : undefined
-                    }
-                    onClick={() =>
-                      onNavigate({
-                        ...scope,
-                        view: "all",
-                        projectId: project.projectId,
-                      })
-                    }
+                  <ResourceContextMenu
+                    label={name}
+                    items={[
+                      {
+                        label: `Open ${project.name}`,
+                        icon: "ArrowUpRight",
+                        onSelect: () =>
+                          onNavigate({
+                            ...scope,
+                            view: "all",
+                            projectId: project.projectId,
+                          }),
+                      },
+                      ...(hasMilestones
+                        ? [
+                            {
+                              label: open
+                                ? collapseProjectLabel(project.name)
+                                : expandProjectLabel(project.name),
+                              icon: (open ? "ChevronDown" : "ChevronRight") as
+                                | "ChevronDown"
+                                | "ChevronRight",
+                              onSelect: () => toggle(project.projectId),
+                            },
+                          ]
+                        : []),
+                      ...(canManage
+                        ? [
+                            { kind: "separator" as const },
+                            {
+                              label: newMilestoneLabel(project.name),
+                              icon: "Plus" as const,
+                              onSelect: () =>
+                                setDialog({
+                                  kind: "create",
+                                  projectId: project.projectId,
+                                  projectName: project.name,
+                                }),
+                            },
+                          ]
+                        : []),
+                    ]}
                   >
-                    <span
-                      className="size-2.5 shrink-0 rounded-sm"
-                      style={{ backgroundColor: project.color }}
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <span
+                    <button
+                      type="button"
                       className={cn(
-                        "tabular-nums text-muted-foreground",
-                        canManage && rowCountBehindActionClass,
+                        rowClass,
+                        "min-w-0 flex-1 pl-1",
+                        canManage && rowWithActionClass,
                       )}
+                      aria-label={`${name} ${project.count}`}
+                      aria-current={
+                        route.projectId === project.projectId &&
+                        route.milestoneId === null
+                          ? "page"
+                          : undefined
+                      }
+                      onClick={() =>
+                        onNavigate({
+                          ...scope,
+                          view: "all",
+                          projectId: project.projectId,
+                        })
+                      }
                     >
-                      {project.count}
-                    </span>
-                  </button>
+                      <span
+                        className="size-2.5 shrink-0 rounded-sm"
+                        style={{ backgroundColor: project.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{name}</span>
+                      <span
+                        className={cn(
+                          "tabular-nums text-muted-foreground",
+                          canManage && rowCountBehindActionClass,
+                        )}
+                      >
+                        {project.count}
+                      </span>
+                    </button>
+                  </ResourceContextMenu>
                   {canManage ? (
                     <Button
                       type="button"

@@ -6,10 +6,6 @@ env:
 - evalScript: ${output.sidebarMessage = "Sidebar swipe after send " + Date.now()}
 - runFlow: ../subflows/launch-app.yaml
 - runFlow: ../subflows/pair-direct-server.yaml
-- runFlow:
-    file: ../subflows/open-omnyo-link.yaml
-    env:
-      LINK: "omnyo://"
 - extendedWaitUntil:
     visible: ".*Idle thread.*"
     timeout: 60000
@@ -34,7 +30,8 @@ env:
     end: 10%, 45%
     duration: 500
 - waitForAnimationToEnd:
-    timeout: 5000
+    timeout: 1000
+- assertNotVisible: ".*Settings.*"
 - tapOn: ".*follow-up.*"
 - waitForAnimationToEnd:
     timeout: 5000

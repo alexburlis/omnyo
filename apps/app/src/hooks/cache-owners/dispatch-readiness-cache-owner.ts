@@ -123,7 +123,10 @@ export function optimisticSendWait(
 
 export function predictCachedThreadSendWait(
   queryClient: QueryClient,
-  request: Pick<SendThreadMessageMutationRequest, "id" | "mode" | "sendAt">,
+  request: Pick<
+    SendThreadMessageMutationRequest,
+    "id" | "mode" | "sendAt" | "sendNow"
+  >,
 ): NonNullable<ThreadQueuedMessage["waitingOn"]> | undefined {
   return optimisticSendWait(
     queryClient,

@@ -11,7 +11,6 @@ import { memo } from "react";
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MOTION_SPRING } from "@omnyo/shared-ui/motion";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   installNativeShellForTest,
@@ -20,6 +19,7 @@ import {
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers";
 import {
   SIDEBAR_MOBILE_PANEL_SLIDE_PX,
+  SIDEBAR_MOBILE_SPRING,
   Sidebar,
   SidebarCollapsibleBody,
   SidebarContent,
@@ -40,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const MOBILE_TOGGLE_SETTLE_MS = MOTION_SPRING.drawer.durationMs;
+const MOBILE_TOGGLE_SETTLE_MS = SIDEBAR_MOBILE_SPRING.durationMs;
 
 function settleMobileToggle() {
   act(() => {
@@ -800,8 +800,11 @@ describe("mobile sidebar glass overlay stacking", () => {
     );
     expect(backdrop.className).toContain("bg-(--material-drawer-scrim)");
     expect(panel.className).toContain("-translate-x-full");
+    expect(panel.className).toContain("opacity-0");
     expect(panel.className).toContain("data-[state=open]:translate-x-0");
-    expect(panel.className).toContain("rounded-r-2xl");
+    expect(panel.className).toContain("data-[state=open]:opacity-100");
+    expect(panel.className).not.toContain("rounded-r-2xl");
+    expect(panel.className).not.toContain("[transition:translate_");
     expect(panel.className).toContain("bg-sidebar");
     expect(sidebar.className).not.toContain("bg-sidebar");
     expect(inset.className).not.toContain(
@@ -820,42 +823,55 @@ describe("mobile sidebar glass overlay stacking", () => {
 
   it("zooms the page out under a blurring backdrop while the panel fades in on a spring", () => {
     vi.useFakeTimers();
+    const shell = installNativeShellForTest();
     renderCompactSidebarHarness();
     settleMobileRealization();
 
     const panel = getMobilePanel();
-    const content = panel?.querySelector('[data-sidebar="sidebar"]');
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
     const inset = document.querySelector('[data-sidebar="inset"]');
 
-    if (
-      panel === null ||
-      !(content instanceof HTMLElement) ||
-      !(inset instanceof HTMLElement)
-    ) {
-      throw new Error("Expected a compact panel, its content, and an inset");
+    if (panel === null || !(inset instanceof HTMLElement)) {
+      throw new Error("Expected a compact panel and an inset");
     }
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     expect(panel.style.translate).toBe("0px");
+    expect(panel.style.scale).toBe("1");
     expect(panel.style.opacity).toBe("1");
     expect(panel.style.transition).toContain(
-      `translate ${MOTION_SPRING.drawer.durationMs}ms linear(`,
+      `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
     );
-    expect(content.style.filter).toBe("");
-    expect(content.style.transition).toContain("filter");
+    const content = panel.querySelector('[data-sidebar="sidebar"]');
+    const veil = document.querySelector("[data-sidebar-mobile-veil]");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "blur(0px)",
+    );
     expect(backdrop.style.opacity).toBe("1");
-    expect(
-      backdrop.style.getPropertyValue("--omnyo-drawer-backdrop-blur"),
-    ).toBe("16px");
-    expect(backdrop.style.transition).toContain("backdrop-filter");
+    expect(backdrop.style.transition).toContain(
+      `opacity ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
+    );
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
+      "0vw",
+    );
+    expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("1");
+    expect(veil instanceof HTMLElement ? veil.style.transition : "").toContain(
+      `translate ${SIDEBAR_MOBILE_SPRING.durationMs}ms linear(`,
+    );
     expect(inset.style.scale).toBe("0.96");
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+    ]);
 
     settleMobileToggle();
 
     expect(inset.dataset.sidebarShelf).toBe("open");
     expect(inset.style.scale).toBe("");
+    expect(panel.style.scale).toBe("");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "",
+    );
     expect(inset.className).toContain(
       "max-md:motion-safe:data-[sidebar-shelf=open]:scale-96",
     );
@@ -863,9 +879,30 @@ describe("mobile sidebar glass overlay stacking", () => {
     fireEvent.click(backdrop);
 
     expect(panel.style.translate).toBe(`-${SIDEBAR_MOBILE_PANEL_SLIDE_PX}px`);
+    expect(panel.style.scale).toBe("0.975");
     expect(panel.style.opacity).toBe("0");
-    expect(content.style.filter).toBe("blur(12px)");
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe(
+      "-152vw",
+    );
+    expect(veil instanceof HTMLElement ? veil.style.opacity : null).toBe("0");
     expect(inset.style.scale).toBe("1");
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "impact-light" },
+    ]);
+
+    settleMobileToggle();
+
+    expect(panel.dataset.state).toBe("closed");
+    expect(panel.style.translate).toBe("");
+    expect(panel.style.scale).toBe("");
+    expect(panel.style.opacity).toBe("");
+    expect(panel.style.transition).toBe("");
+    expect(veil instanceof HTMLElement ? veil.style.translate : null).toBe("");
+    expect(content instanceof HTMLElement ? content.style.filter : null).toBe(
+      "",
+    );
+    expect(panel.className).toContain("opacity-0");
   });
 
   it("keeps the center pane square for both panels", () => {
@@ -941,20 +978,94 @@ describe("mobile sidebar persistence", () => {
 
     fireTouch(backdrop, "touchstart", createTouch(360, 160));
     fireTouch(window, "touchmove", createTouch(180, 164));
+    vi.advanceTimersByTime(180);
     fireTouchEnd(window, createTouch(180, 164));
     expect(panel.getAttribute("data-vaul-animate")).toBe("false");
     expect(inset.style.translate).toBe("");
     expect(shell.messages()).toEqual([
       { type: "haptic", kind: "impact-light" },
+      { type: "haptic", kind: "selection" },
+      { type: "haptic", kind: "impact-light" },
     ]);
     settleMobileToggle();
 
     expect(panel.dataset.state).toBe("closed");
-    expect(shell.messages()).toHaveLength(1);
+    expect(shell.messages()).toHaveLength(3);
     expect(panelStatesAtDragStyleClear).toEqual(["closed"]);
     act(() => {
       vi.advanceTimersByTime(400);
     });
+  });
+
+  it("ignores tiny backward lift-off jitter and avoids double-buzzing right after crossing the open detent", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+
+    fireTouch(prose, "touchstart", createTouch(30, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(90, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(210, 160));
+    vi.advanceTimersByTime(4);
+    fireTouchEnd(window, createTouch(206, 160));
+
+    expect(shell.messages()).toEqual([{ type: "haptic", kind: "selection" }]);
+
+    settleMobileToggle();
+    expect(getMobilePanel()?.dataset.state).toBe("open");
+  });
+
+  it("fires a crisp un-latch selection tick when backing out across the open threshold", () => {
+    vi.useFakeTimers();
+    const shell = installNativeShellForTest();
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+
+    fireTouch(prose, "touchstart", createTouch(30, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    vi.advanceTimersByTime(40);
+    fireTouch(window, "touchmove", createTouch(80, 160));
+    vi.advanceTimersByTime(120);
+    fireTouchEnd(window, createTouch(80, 160));
+
+    expect(shell.messages()).toEqual([
+      { type: "haptic", kind: "selection" },
+      { type: "haptic", kind: "selection" },
+    ]);
+
+    settleMobileToggle();
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+  });
+
+  it("allows an immediate swipe-open while a close settle is still in flight", () => {
+    vi.useFakeTimers();
+    renderCompactSidebarHarness();
+    const inset = document.querySelector('[data-sidebar="inset"]');
+
+    if (!(inset instanceof HTMLElement)) {
+      throw new Error("Expected a page inset");
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    settleMobileToggle();
+    expect(getMobilePanel()?.dataset.state).toBe("open");
+
+    fireEvent.click(screen.getByTestId("sidebar-mobile-backdrop"));
+    act(() => {
+      vi.advanceTimersByTime(Math.floor(SIDEBAR_MOBILE_SPRING.durationMs / 2));
+    });
+
+    fireTouch(inset, "touchstart", createTouch(30, 160));
+    fireTouch(window, "touchmove", createTouch(200, 160));
+    fireTouchEnd(window, createTouch(200, 160));
+    settleMobileToggle();
+
+    expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 
   it("stays open when a drawer row gesture claims the swipe's touchmoves", () => {
@@ -989,7 +1100,7 @@ describe("mobile sidebar persistence", () => {
     expect(panel?.dataset.state).toBe("open");
   });
 
-  it("ignores a closing swipe from the right browser edge", () => {
+  it("closes from the rightmost screen pixel", () => {
     vi.useFakeTimers();
     renderCompactSidebarHarness();
 
@@ -998,14 +1109,14 @@ describe("mobile sidebar persistence", () => {
 
     const panel = getMobilePanel();
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
-    const startX = window.innerWidth - 12;
+    const startX = window.innerWidth - 1;
 
     fireTouch(backdrop, "touchstart", createTouch(startX, 160));
     fireTouch(window, "touchmove", createTouch(startX - 180, 164));
     fireTouchEnd(window, createTouch(startX - 180, 164));
     settleMobileToggle();
 
-    expect(panel?.dataset.state).toBe("open");
+    expect(panel?.dataset.state).toBe("closed");
   });
 
   it("keeps closed drawer content mounted, inert, and offscreen", () => {
@@ -1031,14 +1142,21 @@ describe("mobile sidebar persistence", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     const openingPanel = getMobilePanel();
-    expect(openingPanel?.dataset.state).toBe("closed");
     expect(getDrawerPanelTranslate()).toBe(DRAWER_OPEN_TRANSLATE);
     expect(inset.style.translate).toBe("");
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(openingPanel?.dataset.state).toBe("open");
+    expect(openingPanel?.hasAttribute("inert")).toBe(false);
+
     settleMobileToggle();
 
     const openPanel = getMobilePanel();
     expect(openPanel?.dataset.state).toBe("open");
     expect(openPanel?.hasAttribute("inert")).toBe(false);
+    expect(openPanel?.style.translate).toBe("");
 
     const panelParent = openPanel?.parentElement;
     const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
@@ -1260,46 +1378,76 @@ describe("mobile sidebar swipe-open touch listener scoping", () => {
     return spy.mock.calls.filter(([type]) => type === "touchmove");
   }
 
-  it("registers a passive touchmove for touches that start deep in the content", () => {
+  it.each([40, 120])(
+    "claims non-passive horizontal swipes anywhere across the viewport (startX=%s)",
+    (startX) => {
+      vi.useFakeTimers();
+      renderSelectableSwipeHarness();
+      const prose = screen.getByText("Selectable message prose");
+      const addSpy = vi.spyOn(window, "addEventListener");
+
+      fireTouch(prose, "touchstart", createTouch(startX, 160));
+
+      const registrations = touchMoveRegistrations(addSpy);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0]?.[2]).toEqual({ passive: false });
+
+      const move = new Event("touchmove", { bubbles: true, cancelable: true });
+      Object.defineProperties(move, {
+        touches: { value: createTouchList(createTouch(startX + 140, 164)) },
+        changedTouches: {
+          value: createTouchList(createTouch(startX + 140, 164)),
+        },
+      });
+      fireEvent(window, move);
+      expect(move.defaultPrevented).toBe(true);
+      expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+      expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+
+      fireTouchEnd(window, createTouch(startX + 140, 164));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("open");
+    },
+  );
+
+  it("never calls preventDefault and detaches cleanly on vertical scrolling", () => {
     renderSelectableSwipeHarness();
     const prose = screen.getByText("Selectable message prose");
-    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
 
     fireTouch(prose, "touchstart", createTouch(120, 160));
 
-    const registrations = touchMoveRegistrations(addSpy);
-    expect(registrations).toHaveLength(1);
-    expect(registrations[0]?.[2]).toEqual({ passive: true });
-
-    const move = new Event("touchmove", { bubbles: true, cancelable: true });
-    Object.defineProperties(move, {
-      touches: { value: createTouchList(createTouch(260, 164)) },
-      changedTouches: { value: createTouchList(createTouch(260, 164)) },
+    const verticalMove = new Event("touchmove", {
+      bubbles: true,
+      cancelable: true,
     });
-    fireEvent(window, move);
-    expect(getMobilePanel()?.dataset.state).toBe("open");
-    expect(move.defaultPrevented).toBe(false);
-  });
 
-  it("keeps the non-passive touchmove for edge-zone touches so the swipe can claim the gesture", () => {
-    renderSelectableSwipeHarness();
-    const prose = screen.getByText("Selectable message prose");
-    const addSpy = vi.spyOn(window, "addEventListener");
-
-    fireTouch(prose, "touchstart", createTouch(40, 160));
-
-    const registrations = touchMoveRegistrations(addSpy);
-    expect(registrations).toHaveLength(1);
-    expect(registrations[0]?.[2]).toEqual({ passive: false });
-
-    const move = new Event("touchmove", { bubbles: true, cancelable: true });
-    Object.defineProperties(move, {
-      touches: { value: createTouchList(createTouch(180, 164)) },
-      changedTouches: { value: createTouchList(createTouch(180, 164)) },
+    Object.defineProperties(verticalMove, {
+      touches: { value: createTouchList(createTouch(122, 220)) },
+      changedTouches: { value: createTouchList(createTouch(122, 220)) },
     });
-    fireEvent(window, move);
-    expect(getMobilePanel()?.dataset.state).toBe("open");
-    expect(move.defaultPrevented).toBe(true);
+    fireEvent(window, verticalMove);
+
+    expect(verticalMove.defaultPrevented).toBe(false);
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(
+      removeSpy.mock.calls.some(([type]) => type === "touchmove"),
+    ).toBe(true);
+
+    const lateHorizontalMove = new Event("touchmove", {
+      bubbles: true,
+      cancelable: true,
+    });
+
+    Object.defineProperties(lateHorizontalMove, {
+      touches: { value: createTouchList(createTouch(280, 220)) },
+      changedTouches: { value: createTouchList(createTouch(280, 220)) },
+    });
+    fireEvent(window, lateHorizontalMove);
+    expect(lateHorizontalMove.defaultPrevented).toBe(false);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
   });
 });
 
@@ -1525,8 +1673,11 @@ describe("mobile sidebar interrupted swipe sessions", () => {
       firePointer(prose, "pointerdown", 120, 160, identifier);
       fireTouch(prose, "touchstart", createTouch(120, 160, identifier));
       fireTouch(window, "touchmove", createTouch(260, 164, identifier));
-      expect(getMobilePanel()?.dataset.state).toBe("open");
+      expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+      expect(getDrawerPanelTranslate()).not.toBe("");
+      expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
       fireTouchEnd(window, createTouch(260, 164, identifier));
+      expect(getMobilePanel()?.dataset.state).toBe("open");
     },
   );
 
@@ -1567,6 +1718,10 @@ describe("mobile sidebar interrupted swipe sessions", () => {
     expect(getMobilePanel()?.dataset.state).toBe("closed");
     fireTouch(prose, "touchstart", createTouch(120, 160, 3));
     fireTouch(window, "touchmove", createTouch(260, 164, 3));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    fireTouchEnd(window, createTouch(260, 164, 3));
     expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 
@@ -1576,6 +1731,10 @@ describe("mobile sidebar interrupted swipe sessions", () => {
     firePointer(prose, "pointerdown", 120, 160);
     firePointer(prose, "pointerdown", 320, 600, 2, false);
     firePointer(window, "pointermove", 260, 164);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    firePointer(window, "pointerup", 260, 164);
     expect(getMobilePanel()?.dataset.state).toBe("open");
   });
 });
@@ -1587,6 +1746,10 @@ describe("mobile sidebar text-selection arbitration", () => {
 
     fireTouch(prose, "touchstart", createTouch(120, 160));
     fireTouch(window, "touchmove", createTouch(260, 164));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    fireTouchEnd(window, createTouch(260, 164));
 
     expect(getMobilePanel()?.dataset.state).toBe("open");
     expect(getMobilePanel()?.textContent).toContain("Sidebar content");
@@ -1680,10 +1843,15 @@ describe("mobile sidebar text-selection arbitration", () => {
 
     fireTouch(prose, "touchstart", createTouch(40, 160));
     fireTouch(window, "touchmove", createTouch(60, 160));
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
     hasSelection = true;
     fireEvent(document, new Event("selectionchange"));
 
     expect(getMobilePanel()?.dataset.state).toBe("closed");
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBeNull();
+    expect(getDrawerPanelTranslate()).toBe("");
     expect(inset.style.translate).toBe("");
 
     hasSelection = false;
@@ -1695,19 +1863,69 @@ describe("mobile sidebar text-selection arbitration", () => {
   });
 });
 
-describe("native shell edge-start drawer", () => {
-  it.each([
-    { native: true, x: 4, open: true },
-    { native: false, x: 4, open: false },
-    { native: false, x: 30, open: true },
-  ])("handles native=$native start=$x", ({ native, x, open }) => {
-    if (native) installNativeShellForTest();
+describe("iPhone tab sidebar swipe", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.nativeTabBar;
+    vi.unstubAllGlobals();
+  });
+
+  it("leaves the left edge for Back and immediately follows swipes inside the page in both directions", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("innerWidth", 390);
+    document.documentElement.dataset.nativeTabBar = "chats";
     renderSelectableSwipeHarness();
     const prose = screen.getByText("Selectable message prose");
-    fireTouch(prose, "touchstart", createTouch(x, 160));
-    fireTouch(window, "touchmove", createTouch(220, 164));
-    expect(getMobilePanel()?.dataset.state).toBe(open ? "open" : "closed");
+
+    fireTouch(prose, "touchstart", createTouch(10, 160));
+    fireTouch(window, "touchmove", createTouch(170, 160));
+    fireTouchEnd(window, createTouch(170, 160));
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+
+    fireTouch(prose, "touchstart", createTouch(60, 160, 2));
+    fireTouch(window, "touchmove", createTouch(220, 160, 2));
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_CLOSED_TRANSLATE);
+    const content = getMobilePanel()?.querySelector('[data-sidebar="sidebar"]');
+
+    if (!(content instanceof HTMLElement))
+      throw new Error("Expected drawer content");
+    expect(content.style.filter).toBe("");
+    fireTouchEnd(window, createTouch(220, 160, 2));
+    settleMobileToggle();
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected the drawer to open");
+    expect(panel.dataset.state).toBe("open");
+
+    fireTouch(panel, "touchstart", createTouch(250, 160, 3));
+    fireTouch(window, "touchmove", createTouch(90, 160, 3));
+    expect(getDrawerPanelTranslate()).not.toBe("");
+    expect(getDrawerPanelTranslate()).not.toBe(DRAWER_OPEN_TRANSLATE);
+    fireTouchEnd(window, createTouch(90, 160, 3));
+    settleMobileToggle();
+    expect(panel.dataset.state).toBe("closed");
   });
+});
+
+describe("full-width sidebar swipe", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([0, 0.5, 0.9, 0.96])(
+    "opens from viewport fraction %s with an on-screen drag",
+    (fraction) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 390);
+      renderSelectableSwipeHarness();
+      const prose = screen.getByText("Selectable message prose");
+      const x = Math.floor(window.innerWidth * fraction);
+      const end = Math.min(x + 180, window.innerWidth - 1);
+      fireTouch(prose, "touchstart", createTouch(x, 160));
+      fireTouch(window, "touchmove", createTouch(end, 164));
+      vi.advanceTimersByTime(200);
+      fireTouchEnd(window, createTouch(end, 164));
+      settleMobileToggle();
+      expect(getMobilePanel()?.dataset.state).toBe("open");
+    },
+  );
 });
 
 describe("drawer and row swipe ownership", () => {
@@ -1777,5 +1995,370 @@ describe("drawer and row swipe ownership", () => {
     firePointer(window, "pointerup", 40, 164);
     settleMobileToggle();
     expect(getMobilePanel()?.dataset.state).toBe("open");
+  });
+});
+
+describe("mobile sidebar swipe performance and responsiveness", () => {
+  it("triggers zero React re-renders during swipe drag and zero total on a cancelled peek swipe", () => {
+    vi.useFakeTimers();
+    const mobileOpenRenders: boolean[] = [];
+
+    const MobileOpenReader = memo(function MobileOpenReader() {
+      const { openMobile } = useSidebar();
+      mobileOpenRenders.push(openMobile);
+
+      return <output data-testid="mobile-open-probe">{String(openMobile)}</output>;
+    });
+
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <Sidebar>Sidebar content</Sidebar>
+          <SidebarInset>
+            <MobileOpenReader />
+            <div data-sidebar-swipe-selectable>Selectable message prose</div>
+          </SidebarInset>
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const afterBoot = mobileOpenRenders.length;
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(80, 160));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(90, 160));
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+    expect(getMobilePanel()?.getAttribute("data-vaul-animate")).toBe("false");
+
+    vi.advanceTimersByTime(150);
+    fireTouchEnd(window, createTouch(90, 160));
+    settleMobileToggle();
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+    expect(getMobilePanel()?.dataset.state).toBe("closed");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160, 2));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(120, 160, 2));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(200, 160, 2));
+    expect(mobileOpenRenders).toHaveLength(afterBoot);
+
+    fireTouchEnd(window, createTouch(200, 160, 2));
+    expect(mobileOpenRenders).toHaveLength(afterBoot + 1);
+    expect(getMobilePanel()?.dataset.state).toBe("open");
+    settleMobileToggle();
+    expect(mobileOpenRenders).toHaveLength(afterBoot + 1);
+  });
+
+  it("responds immediately past the 6px intent threshold with zero dead-zone lag", () => {
+    renderSelectableSwipeHarness();
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(120, 160));
+    fireTouch(window, "touchmove", createTouch(128, 160));
+
+    expect(panel.getAttribute("data-vaul-animate")).toBe("false");
+    expect(Number.parseFloat(panel.style.translate)).toBeGreaterThan(
+      -SIDEBAR_MOBILE_PANEL_SLIDE_PX,
+    );
+    expect(Number.parseFloat(panel.style.opacity)).toBeGreaterThan(0);
+    expect(Number.parseFloat(panel.style.scale)).toBeGreaterThan(0.975);
+  });
+
+  it("quantizes focus-pull blur, clears to none by 45% drag, and skips redundant filter writes", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const panel = getMobilePanel();
+    const content = panel?.querySelector('[data-sidebar="sidebar"]');
+    const prose = screen.getByText("Selectable message prose");
+
+    if (!(content instanceof HTMLElement)) {
+      throw new Error("Expected sidebar content");
+    }
+
+    const filterWrites: string[] = [];
+    const rawStyle = content.style;
+
+    const styleProxy = new Proxy(rawStyle, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set(target, prop, value) {
+        if (prop === "filter") {
+          filterWrites.push(String(value));
+        }
+
+        return Reflect.set(target, prop, value, target);
+      },
+    });
+
+    Object.defineProperty(content, "style", {
+      configurable: true,
+      get: () => styleProxy,
+    });
+
+    try {
+      fireTouch(prose, "touchstart", createTouch(40, 160));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(60, 160));
+
+      expect(content.style.filter).toMatch(/^blur\((?:[0-4](?:\.5)?|5)px\)$/);
+      expect(filterWrites).toHaveLength(1);
+
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(220, 160));
+      expect(content.style.filter).toBe("none");
+      expect(filterWrites).toHaveLength(2);
+
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(260, 160));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(300, 160));
+      expect(content.style.filter).toBe("none");
+      expect(filterWrites).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(content, "style");
+    }
+  });
+
+  it("coalesces burst drag moves with leading-edge rAF scheduling", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    fireTouch(window, "touchmove", createTouch(80, 160));
+
+    const afterLeadingTranslate = panel.style.translate;
+    expect(afterLeadingTranslate).not.toBe("");
+    expect(afterLeadingTranslate).not.toBe(DRAWER_CLOSED_TRANSLATE);
+
+    fireTouch(window, "touchmove", createTouch(120, 160));
+    fireTouch(window, "touchmove", createTouch(160, 160));
+    expect(panel.style.translate).toBe(afterLeadingTranslate);
+
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+
+    expect(Number.parseFloat(panel.style.translate)).toBeGreaterThan(
+      Number.parseFloat(afterLeadingTranslate),
+    );
+  });
+
+  it("performs zero cleanup DOM writes or getAnimations calls on aborted taps and vertical scrolls", () => {
+    vi.useFakeTimers();
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+
+    if (panel === null) throw new Error("Expected mobile sidebar panel");
+
+    const getAnimationsSpy = vi.fn(() => []);
+    panel.getAnimations = getAnimationsSpy;
+    const removeAttrSpy = vi.spyOn(panel, "removeAttribute");
+
+    fireTouch(prose, "touchstart", createTouch(40, 160));
+    fireTouchEnd(window, createTouch(40, 160));
+
+    fireTouch(prose, "touchstart", createTouch(120, 160, 2));
+    fireTouch(window, "touchmove", createTouch(122, 220, 2));
+    fireTouchEnd(window, createTouch(122, 220, 2));
+
+    expect(getAnimationsSpy).not.toHaveBeenCalled();
+    expect(
+      removeAttrSpy.mock.calls.some(([attr]) => attr === "data-vaul-animate"),
+    ).toBe(false);
+  });
+
+  it("uses the 220ms spring settle while leaving tap-open immediately interactive", () => {
+    vi.useFakeTimers();
+    renderCompactSidebarHarness();
+    settleMobileRealization();
+
+    expect(SIDEBAR_MOBILE_SPRING.durationMs).toBe(220);
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+
+    const panel = getMobilePanel();
+    const content = panel?.querySelector('[data-sidebar="sidebar"]');
+
+    if (panel === null || !(content instanceof HTMLElement)) {
+      throw new Error("Expected mobile sidebar panel and content");
+    }
+
+    expect(panel.style.scale).toBe("1");
+    expect(panel.style.transition).toContain("220ms linear(");
+    expect(content.style.filter).toBe("blur(0px)");
+    expect(screen.getByTestId("sidebar-mobile-backdrop").style.pointerEvents).toBe("auto");
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(panel.dataset.state).toBe("open");
+    expect(panel.hasAttribute("inert")).toBe(false);
+
+    settleMobileToggle();
+    expect(panel.style.scale).toBe("");
+    expect(content.style.filter).toBe("");
+  });
+
+  it("drives tap-open via WAAPI animations without synchronous getComputedStyle reflows and cancels cleanly on interruption", () => {
+    vi.useFakeTimers();
+
+    const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+
+    const animateCalls: Array<{
+      target: HTMLElement;
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null;
+      options: number | KeyframeAnimationOptions | undefined;
+      cancel: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value(
+        this: HTMLElement,
+        keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+        options?: number | KeyframeAnimationOptions,
+      ) {
+        const cancel = vi.fn();
+        animateCalls.push({ target: this, keyframes, options, cancel });
+
+        return {
+          cancel,
+          playState: "running",
+        } as unknown as Animation;
+      },
+    });
+
+    try {
+      renderCompactSidebarHarness();
+      settleMobileRealization();
+
+      const panel = getMobilePanel();
+      const content = panel?.querySelector('[data-sidebar="sidebar"]');
+      const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
+      const veil = document.querySelector("[data-sidebar-mobile-veil]");
+      const inset = document.querySelector('[data-sidebar="inset"]');
+
+      if (
+        panel === null ||
+        !(content instanceof HTMLElement) ||
+        !(veil instanceof HTMLElement) ||
+        !(inset instanceof HTMLElement)
+      ) {
+        throw new Error("Expected mobile sidebar elements");
+      }
+
+      const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+
+      const overlayTargets = new Set<Element>([
+        panel,
+        content,
+        backdrop,
+        veil,
+      ]);
+
+      expect(
+        getComputedStyleSpy.mock.calls.filter(([el]) =>
+          overlayTargets.has(el),
+        ),
+      ).toHaveLength(0);
+      expect(panel.style.translate).toBe("0px");
+      expect(panel.style.scale).toBe("1");
+      expect(panel.style.opacity).toBe("1");
+      expect(content.style.filter).toBe("blur(0px)");
+      expect(backdrop.style.opacity).toBe("1");
+      expect(backdrop.style.pointerEvents).toBe("auto");
+      expect(veil.style.translate).toBe("0vw");
+      expect(veil.style.opacity).toBe("1");
+      expect(inset.style.scale).toBe("0.96");
+
+      const animatedTargets = animateCalls.map((call) => call.target);
+      expect(animatedTargets).toEqual([
+        panel,
+        content,
+        backdrop,
+        veil,
+        veil,
+        inset,
+      ]);
+
+      const panelCall = animateCalls[0];
+      expect(panelCall?.options).toMatchObject({
+        duration: SIDEBAR_MOBILE_SPRING.durationMs,
+      });
+      expect(
+        typeof panelCall?.options === "object" && panelCall.options.easing,
+      ).toContain("linear(");
+
+      const initialBatch = animateCalls.slice();
+      expect(initialBatch.every((call) => call.cancel.mock.calls.length === 0)).toBe(
+        true,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(panel.dataset.state).toBe("open");
+      expect(panel.hasAttribute("inert")).toBe(false);
+
+      fireTouch(backdrop, "touchstart", createTouch(360, 160));
+      fireTouch(window, "touchmove", createTouch(180, 164));
+      expect(
+        initialBatch.every((call) => call.cancel.mock.calls.length === 1),
+      ).toBe(true);
+
+      fireTouchEnd(window, createTouch(180, 164));
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+
+      animateCalls.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+      expect(panel.dataset.state).toBe("closed");
+      fireTouch(inset, "touchstart", createTouch(40, 160));
+      fireTouch(window, "touchmove", createTouch(180, 160));
+      fireTouchEnd(window, createTouch(48, 160));
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(panel.dataset.state).toBe("closed");
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+    } finally {
+      if (originalAnimateDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "animate",
+          originalAnimateDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      }
+    }
   });
 });

@@ -15,9 +15,13 @@ export function sessionSendStreamKey(
     case "terminal.exited":
       return `terminal\u0000${message.terminalId}`;
     case "host-rpc.response":
-      return message.commandType === "host.read_file_chunk"
-        ? `file-chunk\u0000${message.requestId}`
-        : null;
+      if (message.commandType === "host.read_file_chunk")
+        return `file-chunk\u0000${message.requestId}`;
+
+      if (message.commandType === "host.read_image_thumbnail")
+        return `image-thumb\u0000${message.requestId}`;
+
+      return null;
     default:
       return null;
   }

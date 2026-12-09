@@ -1,11 +1,23 @@
 import { useState } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { SIDEBAR_WORKING_STATUS_COLOR_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import {
+  copyRouteLinkToClipboard,
+  copyToClipboardWithToast,
+} from "@/lib/clipboard";
+import {
   usePendingChats,
   type PendingChatSnapshot,
 } from "@/lib/pending-chat-creations";
+import { getThreadRoutePath } from "@/lib/route-paths";
 import { usePaneContext } from "./thread-detail/PaneContext";
 
 export function isStartingPendingChat(chat: PendingChatSnapshot): boolean {
@@ -51,30 +63,64 @@ export function RootComposeStartingChats({ projectId }: { projectId: string }) {
         const preview = readPromptPreview(chat);
 
         return (
-          <button
-            type="button"
-            key={chat.id}
-            onClick={() => navigateInPane({ projectId, threadId: chat.id })}
-            className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-left text-sm hover:bg-state-hover",
-              !mountedChatIds.has(chat.id) && "omnyo-queue-row-enter",
-            )}
-          >
-            <Icon
-              name="Loading"
-              aria-hidden="true"
-              className={cn(
-                "size-3.5 shrink-0 animate-spin",
-                SIDEBAR_WORKING_STATUS_COLOR_CLASS,
-              )}
-            />
-            <span className="shrink-0 text-muted-foreground">
-              Starting chat…
-            </span>
-            {preview.length > 0 ? (
-              <span className="min-w-0 truncate">{preview}</span>
-            ) : null}
-          </button>
+          <ContextMenu key={chat.id}>
+            <ContextMenuTrigger asChild>
+              <button
+                type="button"
+                onClick={() => navigateInPane({ projectId, threadId: chat.id })}
+                className={cn(
+                  "flex w-full min-w-0 items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-left text-sm hover:bg-state-hover",
+                  !mountedChatIds.has(chat.id) && "omnyo-queue-row-enter",
+                )}
+              >
+                <Icon
+                  name="Loading"
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 shrink-0 animate-spin",
+                    SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+                  )}
+                />
+                <span className="shrink-0 text-muted-foreground">
+                  Starting chat…
+                </span>
+                {preview.length > 0 ? (
+                  <span className="min-w-0 truncate">{preview}</span>
+                ) : null}
+              </button>
+            </ContextMenuTrigger>
+            <ContextMenuContent aria-label="Starting chat actions">
+              <ContextMenuItem
+                onSelect={() => navigateInPane({ projectId, threadId: chat.id })}
+              >
+                <Icon name="ArrowUpRight" aria-hidden />
+                Open chat
+              </ContextMenuItem>
+              {preview.length > 0 ? (
+                <ContextMenuItem
+                  onSelect={() =>
+                    void copyToClipboardWithToast(preview, {
+                      successMessage: "Copied prompt",
+                    })
+                  }
+                >
+                  <Icon name="Copy" aria-hidden />
+                  Copy prompt
+                </ContextMenuItem>
+              ) : null}
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onSelect={() =>
+                  copyRouteLinkToClipboard(
+                    getThreadRoutePath({ projectId, threadId: chat.id }),
+                  )
+                }
+              >
+                <Icon name="Link2" aria-hidden />
+                Copy link
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         );
       })}
     </div>

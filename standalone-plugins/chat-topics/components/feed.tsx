@@ -19,11 +19,17 @@ import {
   useComposer,
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
-import type { PluginSidebarThread, PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk/app";
+import type {
+  ExperimentalProjectSidebarGroup,
+  PluginSidebarThread,
+  PluginThreadActionsInlineItem,
+} from "@omnyo/plugin-sdk/app";
+import { ProjectItems } from "./project-items.tsx";
 import { useChatSelected } from "./chat-selection.tsx";
 import { useHint } from "./hint.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
+import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
   markInboxMounted,
   setRunningExpanded,
@@ -38,6 +44,8 @@ import {
   familyStopping,
   groupThreadOf,
   hasFamilyActivity,
+  rootAttention,
+  threadActivityAt,
   type ChatNode,
   type ChatTree,
 } from "../lib/grouping.ts";
@@ -56,6 +64,7 @@ import {
   keyCommand,
   leavesInbox,
   moveLabel,
+  needsYouSubtitle,
   offersUndo,
   predictAct,
   restoreThreadRows,
@@ -177,7 +186,14 @@ const EVENT_MAX = 60;
 
 const ARRIVE_MS = 600;
 
-const FAILED_TEXT = "Couldn't do that. Try again.";
+function formatFailedOutcomeNotice(
+  outcome: Extract<InboxOutcome, { kind: "failed" }> | undefined,
+): string {
+  const code = outcome?.code?.trim() || "inbox_action_failed";
+  const base = outcome?.message?.trim() || "Couldn't complete that action. Try again.";
+
+  return base.includes(`[${code}]`) ? base : `${base} [${code}]`;
+}
 
 const CHANGED_TEXT = "This card just changed. Check it and try again.";
 
@@ -278,8 +294,10 @@ interface FeedContext {
   submitDate: (item: Item, card: InboxCard, value: string) => void;
   submitEvent: (item: Item, card: InboxCard, value: string) => void;
   stop: (item: Item) => void;
+  retry: (item: Item, targetThreadId: string) => void;
   member: (item: Item, run: InboxRun) => void;
   openThread: (threadId: string, split?: boolean) => void;
+  prefetchThread: (threadId: string) => void;
   shelfDrag: ShelfDrag;
   shelfRoots: ReadonlySet<string>;
 }
@@ -290,6 +308,29 @@ function keyOf(section: Section, threadId: string): string {
 
 function itemThreadId(item: Item): string {
   return item.family?.thread.id ?? item.entry.threadId;
+}
+
+function itemActivityAt(
+  item: Item,
+  byId: ReadonlyMap<string, PluginSidebarThread>,
+  tree: ChatTree,
+): number {
+  const id = itemThreadId(item);
+  const node = tree.nodes.get(id);
+  const thread = byId.get(id);
+
+  const latestCause =
+    item.entry.card?.causes.reduce((max, cause) => Math.max(max, cause.at), 0) ?? 0;
+
+  let best = Math.max(item.entry.sortAt, latestCause);
+
+  if (thread !== undefined) best = Math.max(best, threadActivityAt(thread));
+
+  if (node !== undefined) {
+    for (const member of node.family) best = Math.max(best, threadActivityAt(member));
+  }
+
+  return best;
 }
 
 function itemGroup(item: Item): InboxSectionKey | "on-you" {
@@ -443,6 +484,33 @@ function ThreadMenu({
   );
 }
 
+function retryRowButton(
+  item: Item,
+  targetThreadId: string,
+  title: string,
+  context: FeedContext,
+): ReactNode {
+  const disabled = context.pending.has(item.entry.threadId) || context.pending.has(targetThreadId);
+
+  return (
+    <button
+      type="button"
+      className="ct-retry-button"
+      aria-label={`Continue ${title}`}
+      title="Continue now"
+      disabled={disabled}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        context.retry(item, targetThreadId);
+      }}
+    >
+      <Icon name="RotateCcw" className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
 function RowMenu({
   thread,
   tag,
@@ -451,8 +519,10 @@ function RowMenu({
   onRename,
   extra = [],
   meta = null,
+  action = null,
 }: Omit<ThreadMenuProps, "children"> & {
   meta?: ReactNode;
+  action?: ReactNode;
 }) {
   if (thread === undefined) return null;
   const node = context.tree.nodes.get(thread.id);
@@ -465,6 +535,7 @@ function RowMenu({
   return (
     <RowRail
       meta={meta}
+      action={action}
       kids={
         node === undefined || node.children.length === 0 ? null : (
           <SubChatToggle
@@ -554,11 +625,17 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const titleEdit = useInlineTitleEdit(thread);
   const rename = context.touch ? undefined : titleEdit.start;
 
+  const prefetchHandlers = useThreadPrefetchHandlers({
+    threadId: thread.id,
+    disabled: titleEdit.isEditing,
+    prefetch: context.prefetchThread,
+  });
+
   return (
     <>
       <ChatRowMenu thread={thread} inline={tagItems} onOpenChange={setMenuOpen} onRename={rename}>
         <div
-          className="ctf-kid-row"
+          className="ct-kid-row ctf-kid-row"
           data-state={node.state}
           data-active={active}
           data-menu-open={menuOpen}
@@ -574,6 +651,10 @@ function KidRow({ node, thread, context }: KidRowProps) {
             aria-label={selected ? `${thread.displayTitle}, selected` : undefined}
             data-active={active}
             aria-current={active ? "page" : undefined}
+            onPointerEnter={prefetchHandlers.onPointerEnter}
+            onPointerLeave={prefetchHandlers.onPointerLeave}
+            onPointerDown={prefetchHandlers.onPointerDown}
+            onFocus={prefetchHandlers.onFocus}
             onClick={(event) =>
               openFromClick(event, (split) => context.openThread(thread.id, split))
             }
@@ -588,10 +669,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
             </span>
             <RenameAlert edit={titleEdit} />
             {titleEdit.isEditing ? null : (
-              <RowAgeSlot
-                at={Math.max(thread.createdAt, thread.lastMessageAt ?? 0)}
-                verb="Last message"
-              />
+              <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />
             )}
             <ContinuationMark node={node} />
           </a>
@@ -635,22 +713,39 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
 
 function ItemLink({ item, label, summary, editing, context, children, ...trigger }: ItemLinkProps) {
   const threadId = itemThreadId(item);
+  const targetThreadId = item.family === null ? openTarget(item.entry, context.threads) : threadId;
   const shortcut = useSidebarThreadShortcut(threadId);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const active = context.activeThreadId === threadId;
   const selected = useChatSelected(threadId);
 
+  const prefetchHandlers = useThreadPrefetchHandlers({
+    threadId: targetThreadId,
+    disabled: editing,
+    prefetch: context.prefetchThread,
+  });
+
   return (
     <a
       {...trigger}
+      onPointerEnter={(event) => {
+        trigger.onPointerEnter?.(event);
+        prefetchHandlers.onPointerEnter(event);
+      }}
+      onPointerLeave={(event) => {
+        trigger.onPointerLeave?.(event);
+        prefetchHandlers.onPointerLeave();
+      }}
       onPointerDown={(event) => {
         trigger.onPointerDown?.(event);
         splitProps.onPointerDown?.(event);
+        prefetchHandlers.onPointerDown(event);
       }}
-      href={
-        context.byId.get(item.family === null ? openTarget(item.entry, context.threads) : threadId)
-          ?.href
-      }
+      onFocus={(event) => {
+        trigger.onFocus?.(event);
+        prefetchHandlers.onFocus();
+      }}
+      href={context.byId.get(targetThreadId)?.href}
       tabIndex={0}
       className="ctf-row-link"
       data-feed-item=""
@@ -822,7 +917,7 @@ function CardOverlay({
 }
 
 function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedContext }) {
-  if (entry.state !== "blocked" && !finishedNotReady(entry)) return null;
+  if (!finishedNotReady(entry)) return null;
 
   return (
     <p className="ctf-row-detail" data-inbox-reason={entry.state}>
@@ -879,7 +974,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const changedAt = context.changes.get(threadId);
   const project = context.projectNames.get(entry.projectId);
   const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
-  const summary = cardSummary(card, context.now);
+  const inNeedSection = inboxSection(entry) === "need";
+  const needSubtitle = inNeedSection ? needsYouSubtitle(entry) : null;
+  const summary = inNeedSection ? needSubtitle : cardSummary(card, context.now);
   const menuItems = inboxMenuItems(item, card, context);
   const wait = item.section === "waiting" ? waitingLook(entry, context.now) : null;
 
@@ -930,8 +1027,8 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
-                  at={card.since ?? thread.createdAt}
-                  verb={card.since === undefined ? "Started" : "Since"}
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
                 />
               )}
               {node === undefined ? null : <ContinuationMark node={node} />}
@@ -943,11 +1040,18 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               onOpenChange={setMenuOpen}
               onRename={rename}
               extra={menuItems}
+              action={
+                entry.state === "failed" ||
+                card.kind === "problem" ||
+                entry.reason.kind === "failure"
+                  ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
+                  : null
+              }
             />
           </div>
-          {inboxSection(entry) === "need" ? (
+          {needSubtitle !== null ? (
             <p className="ctf-row-detail ctf-card-summary" data-inbox-summary="">
-              {summary}
+              {needSubtitle}
             </p>
           ) : null}
           <InboxReason entry={entry} context={context} />
@@ -1154,8 +1258,8 @@ function FeedRow({
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
-                  at={Math.max(thread.createdAt, thread.lastMessageAt ?? 0)}
-                  verb="Last message"
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
                 />
               )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
@@ -1170,6 +1274,13 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={item.family === null ? newReplies(entry) : null}
+              action={
+                entry.state === "failed" ||
+                entry.reason.kind === "failure" ||
+                (node !== undefined && rootAttention(node).state === "failed")
+                  ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
+                  : null
+              }
             />
           </div>
           {detail === null && action === null ? null : (
@@ -1310,8 +1421,12 @@ function waitingLook(entry: InboxEntry, now: number): WaitingLook {
   };
 }
 
-/** Waiting rows in their titled lanes, soonest first within each lane. */
-function waitingOrder(rows: readonly Item[], now: number): Item[] {
+/** Waiting rows in their titled lanes, soonest first within each lane, newest activity on ties. */
+function waitingOrder(
+  rows: readonly Item[],
+  now: number,
+  activityAt: (item: Item) => number,
+): Item[] {
   const rank = (item: Item) => WAITING_LANES.indexOf(waitingLane(item.entry.waiting));
 
   const at = (item: Item) =>
@@ -1319,7 +1434,13 @@ function waitingOrder(rows: readonly Item[], now: number): Item[] {
       ? Number.MAX_SAFE_INTEGER
       : (waitingNextAt(item.entry.waiting, now) ?? Number.MAX_SAFE_INTEGER);
 
-  return [...rows].sort((a, b) => rank(a) - rank(b) || at(a) - at(b));
+  return [...rows].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      at(a) - at(b) ||
+      activityAt(b) - activityAt(a) ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
 }
 
 interface SectionHeadingProps {
@@ -1382,6 +1503,8 @@ export interface InboxFeedProps {
   threads: readonly PluginSidebarThread[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   projectNames: ReadonlyMap<string, string>;
+  coworkerGroups?: readonly ExperimentalProjectSidebarGroup[];
+  coworkerClaims?: ReadonlySet<string>;
   activeThreadId: string | null;
   touch: boolean;
   usage: TaskUsage;
@@ -1399,6 +1522,8 @@ export function InboxFeed({
   threads,
   byId,
   projectNames,
+  coworkerGroups = [],
+  coworkerClaims,
   activeThreadId,
   touch,
   usage,
@@ -1558,9 +1683,9 @@ export function InboxFeed({
       snapshot === null
         ? NO_ENTRIES
         : [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting].filter(
-            (entry) => !shelvedOnly(entry),
+            (entry) => !shelvedOnly(entry) && !coworkerClaims?.has(entry.threadId),
           ),
-    [snapshot],
+    [snapshot, coworkerClaims],
   );
 
   useEffect(() => {
@@ -1622,15 +1747,17 @@ export function InboxFeed({
       shown: shown.entry.card === null ? null : shown,
     }));
 
+    const notClaimedByCoworker = (entry: InboxEntry) => !coworkerClaims?.has(entry.threadId);
+
     const all =
       snapshot === null
         ? []
         : [
-            ...cardItems.filter((item) => !item.ready),
-            ...snapshot.running.map(rowOf("running")),
-            ...snapshot.waiting.map(rowOf("waiting")),
-            ...cardItems.filter((item) => item.ready),
-            ...shelfRows(snapshot).map(rowOf("shelf")),
+            ...cardItems.filter((item) => !item.ready && !coworkerClaims?.has(item.entry.threadId)),
+            ...snapshot.running.filter(notClaimedByCoworker).map(rowOf("running")),
+            ...snapshot.waiting.filter(notClaimedByCoworker).map(rowOf("waiting")),
+            ...cardItems.filter((item) => item.ready && !coworkerClaims?.has(item.entry.threadId)),
+            ...shelfRows(snapshot).filter(notClaimedByCoworker).map(rowOf("shelf")),
           ];
 
     const byThread = new Map<string, Item>();
@@ -1709,11 +1836,12 @@ export function InboxFeed({
         id: item.key,
         group: itemGroup(item),
         at:
-          (item.section === "shelf"
-            ? byId.get(itemThreadId(item))?.experimental_shelvedAt
-            : null) ?? item.entry.sortAt,
+          item.section === "shelf"
+            ? (byId.get(itemThreadId(item))?.experimental_shelvedAt ??
+              itemActivityAt(item, byId, tree))
+            : itemActivityAt(item, byId, tree),
       })),
-    [rootItems, byId],
+    [rootItems, byId, tree],
   );
 
   const nextStatusOrder =
@@ -1733,8 +1861,9 @@ export function InboxFeed({
       runningRows(
         rootItems.filter((item) => !item.nested && item.section === "running"),
         runningLimit,
+        (item) => itemActivityAt(item, byId, tree),
       ),
-    [rootItems, runningLimit],
+    [rootItems, runningLimit, byId, tree],
   );
 
   const items = useMemo(() => {
@@ -1768,7 +1897,7 @@ export function InboxFeed({
       for (const item of section === "shelf"
         ? inShelfOrder(rows, tree.shelf, itemThreadId)
         : section === "waiting"
-          ? waitingOrder(rows, now)
+          ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
           : section === "run"
             ? running.rows
             : rows) {
@@ -1789,6 +1918,7 @@ export function InboxFeed({
     running,
     sectionOrder,
     tree,
+    byId,
     expanded,
     now,
   ]);
@@ -1938,7 +2068,11 @@ export function InboxFeed({
       if (outcome.kind === "updated") {
         setNotice(CHANGED_TEXT);
         setChanges((previous) => new Map(previous).set(threadId, Date.now()));
-      } else setNotice(outcome.kind === "refused" ? outcome.message : FAILED_TEXT);
+      } else {
+        setNotice(
+          outcome.kind === "refused" ? outcome.message : formatFailedOutcomeNotice(outcome),
+        );
+      }
 
       return;
     }
@@ -2097,7 +2231,16 @@ export function InboxFeed({
     const outcome = await flight;
 
     if (outcome?.kind === "refused") setNotice(outcome.message);
-    else if (outcome?.kind === "failed") setNotice(FAILED_TEXT);
+    else if (outcome?.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
+  };
+
+  const retryAll = async () => {
+    setNotice(null);
+    setOverlay(null);
+    const outcome = await inbox.retryAll();
+
+    if (outcome.kind === "refused") setNotice(outcome.message);
+    else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
   const openThread = (threadId: string, split = false, userInitiated = true) => {
@@ -2337,7 +2480,18 @@ export function InboxFeed({
 
     if (archived === 0) {
       dispatchToast({ type: "CLEAR_IF", id });
-      setNotice(FAILED_TEXT);
+
+      const firstRefused = outcomes.find(
+        (outcome): outcome is Extract<InboxOutcome, { kind: "refused" }> =>
+          outcome.kind === "refused",
+      );
+
+      const firstFailed = outcomes.find(
+        (outcome): outcome is Extract<InboxOutcome, { kind: "failed" }> =>
+          outcome.kind === "failed",
+      );
+
+      setNotice(firstRefused ? firstRefused.message : formatFailedOutcomeNotice(firstFailed));
 
       return;
     }
@@ -2529,6 +2683,10 @@ export function InboxFeed({
     },
     member,
     openThread,
+    prefetchThread: (threadId) => {
+      void navigate.experimental_prefetchThreadOpen?.(threadId);
+    },
+    retry: (item, targetThreadId) => void retry(item, targetThreadId),
     stop: (item) => void send(item, archiveRequest(item.entry, true, true)),
     shelfDrag,
     shelfRoots,
@@ -2672,7 +2830,18 @@ export function InboxFeed({
 
   const sectionBlocks: Record<InboxSectionKey, ReactNode> = {
     need: block("need", "Needs you", needCount, members(needItems)),
-    failed: block("failed", "Failed", failedCount, members(failedItems)),
+    failed: block("failed", "Failed", failedCount, members(failedItems), {
+      actions:
+        failedCount === 0 ? null : (
+          <button
+            type="button"
+            className="ctf-row-act ctf-heading-action"
+            onClick={() => void retryAll()}
+          >
+            Retry all
+          </button>
+        ),
+    }),
     finished: block("finished", "Finished", finishedCount, members(finishedItems)),
     ready: block("ready", "Ready to archive", readyCount, members(readyItems), {
       actions:
@@ -2772,10 +2941,27 @@ export function InboxFeed({
               <Icon name="ArrowUp" aria-hidden className="size-3" />
             </button>
           )}
+          {coworkerGroups.some((group) => group.items.length > 0) ? (
+            <section
+              className="ctf-section ctf-coworkers"
+              data-feed-section="coworkers"
+              aria-label="Coworkers"
+            >
+              <ProjectItems
+                groups={coworkerGroups}
+                heading="Coworkers"
+                projectNames={projectNames}
+                pinned={false}
+                activeThreadId={activeThreadId}
+                onNavigate={onNavigate}
+              />
+            </section>
+          ) : null}
           {sectionOrder.map((key) => (
             <Fragment key={key}>{sectionBlocks[key]}</Fragment>
           ))}
-          {sectionOrder.some((key) => sectionBlocks[key] !== null) ? null : (
+          {coworkerGroups.some((group) => group.items.length > 0) ||
+          sectionOrder.some((key) => sectionBlocks[key] !== null) ? null : (
             <div className="ctf-empty" data-inbox-empty="">
               <Icon name="CircleCheck" aria-hidden className="ctf-empty-glyph" />
               <p className="ctf-empty-title">Nothing needs you</p>

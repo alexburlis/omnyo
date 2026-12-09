@@ -1,5 +1,15 @@
 import { useMemo, type ReactNode } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  isContainerContextMenuTarget,
+} from "@omnyo/shared-ui/context-menu";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { CopyButton } from "@/components/ui/copy-button";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { highlightMarkdownCode } from "@/components/ui/markdown-code-highlight";
 import "@/components/ui/markdown-code-highlight.css";
 
@@ -85,15 +95,37 @@ export function TimelineDetailHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-7 items-center gap-2 px-3 text-2xs font-medium text-muted-foreground">
-      <span>{label}</span>
-      {children}
-      <CopyButton
-        text={copyText}
-        label={`Copy ${label.toLowerCase()}`}
-        className="ml-auto rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      />
-    </div>
+    <ContextMenu>
+      <ContextMenuTrigger
+        asChild
+        shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+      >
+        <div className="flex min-h-7 items-center gap-2 px-4 text-2xs font-medium text-muted-foreground">
+          <span>{label}</span>
+          {children}
+          <CopyButton
+            text={copyText}
+            label={`Copy ${label.toLowerCase()}`}
+            className="ml-auto rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        size="compact"
+        aria-label={truncateMenuLabel(`${label} options`)}
+      >
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(copyText, {
+              successMessage: `Copied ${label.toLowerCase()}`,
+            });
+          }}
+        >
+          <Icon name="Copy" aria-hidden="true" />
+          {`Copy ${label.toLowerCase()}`}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

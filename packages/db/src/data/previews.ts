@@ -26,6 +26,17 @@ export function listManagedPreviews(
     .all();
 }
 
+export function listManagedPreviewsForHost(
+  db: DbConnection,
+  hostId: string,
+): ManagedPreviewRow[] {
+  return db
+    .select()
+    .from(managedPreviews)
+    .where(eq(managedPreviews.hostId, hostId))
+    .all();
+}
+
 export function findManagedPreview(
   db: DbConnection,
   environmentId: string,

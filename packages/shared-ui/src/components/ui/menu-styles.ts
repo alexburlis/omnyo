@@ -4,10 +4,38 @@ import { LIST_HOVER_TRANSITION } from "./motion.js";
 export const MENU_CONTENT_BASE_CLASS =
   "min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]";
 
+export const MENU_CONTENT_SIZE_CLASSES = {
+  auto: "",
+  compact: "min-w-40",
+  default: "min-w-44",
+  wide: "min-w-52",
+} as const;
+
+export type MenuContentSize = keyof typeof MENU_CONTENT_SIZE_CLASSES;
+
+export const MENU_CONTENT_SCROLLABLE_CLASS =
+  "max-h-[min(24rem,calc(100vh-2rem))] overflow-y-auto";
+
 export const MENU_ITEM_BASE_CLASS = [
   "group/menu-item relative flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 text-sm leading-4 font-normal outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0 focus:[&_[data-icon-root]]:text-current data-[last-hovered]:[&_[data-icon-root]]:text-current data-[highlighted]:[&_[data-icon-root]]:text-current data-[state=open]:[&_[data-icon-root]]:text-current",
   LIST_HOVER_TRANSITION,
 ].join(" ");
+
+export const MENU_COMPACT_ITEM_BASE_CLASS = [
+  "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 max-md:pointer-coarse:py-2 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+  LIST_HOVER_TRANSITION,
+].join(" ");
+
+export const MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS = [
+  "relative flex w-full cursor-default select-none items-center rounded-lg py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+  LIST_HOVER_TRANSITION,
+].join(" ");
+
+export const MENU_COMPACT_LABEL_BASE_CLASS =
+  "px-2 pt-1 pb-0.5 max-md:pointer-coarse:py-1.5 text-caption leading-[14px] font-semibold text-muted-foreground";
+
+export const MENU_COMPACT_SEPARATOR_BASE_CLASS =
+  "mx-2 my-1 h-px border-0 bg-border-hairline";
 
 export const MENU_ITEM_NEUTRAL_STATE_CLASS =
   "focus:bg-(--system-accent) focus:text-(--system-accent-foreground) data-[last-hovered]:bg-(--system-accent) data-[last-hovered]:text-(--system-accent-foreground) data-[highlighted]:bg-(--system-accent) data-[highlighted]:text-(--system-accent-foreground)";
@@ -38,11 +66,35 @@ export const MENU_INDICATOR_SLOT_CLASS =
 export const MENU_LABEL_BASE_CLASS =
   "px-2 pt-1 pb-0.5 text-caption leading-[14px] font-semibold text-muted-foreground";
 
+export const MENU_LABEL_TRUNCATE_CLASS = "max-w-56 truncate";
+
+export const MENU_HINT_LABEL_CLASS =
+  "max-w-56 px-2 py-1 text-xs font-normal text-muted-foreground";
+
 export const MENU_SEPARATOR_BASE_CLASS =
   "mx-2 my-[5px] h-(--hairline) bg-border-hairline";
 
 export const MENU_SHORTCUT_BASE_CLASS =
   "ml-auto pl-4 text-sm tracking-normal tabular-nums text-subtle-foreground group-focus/menu-item:text-current group-data-[last-hovered]/menu-item:text-current group-data-[highlighted]/menu-item:text-current group-data-[state=open]/menu-item:text-current group-data-[selected=true]/menu-item:text-current";
+
+const NATIVE_MENU_LABEL_MAX_LENGTH = 110;
+
+/**
+ * Normalizes and truncates dynamic menu item/label text so native macOS menu
+ * validation (1..120 chars) never rejects long titles or URLs.
+ */
+export function truncateMenuLabel(
+  text: string,
+  maxLength = NATIVE_MENU_LABEL_MAX_LENGTH,
+): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+
+  return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
 
 export function preventSecondaryPointerUp<T extends HTMLElement>(
   caller?: React.PointerEventHandler<T>,

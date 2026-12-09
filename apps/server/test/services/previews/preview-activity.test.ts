@@ -4,8 +4,12 @@ import { INBOX_CALLER_THREAD_HEADER, turnScope } from "@omnyo/domain";
 import { describe, expect, it, vi } from "vitest";
 import {
   registerPreview,
+  removePreview,
   restartPreview,
 } from "../../../src/services/previews/managed-previews.js";
+import { setPluginThreadEventEmitter } from "../../../src/services/plugins/plugin-thread-events.js";
+import type { PluginThreadEventEmitter } from "../../../src/services/plugins/plugin-service.js";
+import { feedRawDaemonWebSocketMessage } from "../../helpers/daemon-ws.js";
 import { registerHostRpcResponder } from "../../helpers/host-rpc.js";
 import {
   seedEvent,
@@ -135,11 +139,16 @@ describe("preview started activity", () => {
       ]);
 
       const sequence = activities[0]!.sequence;
-      expect(notify).toHaveBeenCalledWith(threadId, ["events-appended"], {
-        eventTypes: ["system/operation"],
-        timelineSequence: sequence,
-        eventSequenceRange: { from: sequence, to: sequence },
-      });
+      expect(notify).toHaveBeenCalledWith(
+        threadId,
+        ["events-appended"],
+        { kind: "resource", resourceKind: "thread", resourceId: threadId },
+        {
+          eventTypes: ["system/operation"],
+          timelineSequence: sequence,
+          eventSequenceRange: { from: sequence, to: sequence },
+        },
+      );
     });
   });
 
@@ -247,6 +256,265 @@ describe("preview started activity", () => {
 
       await expect(restart()).resolves.toMatchObject({ state: "error" });
       expect(listActivityEvents(harness, fixture.thread.id)).toEqual([]);
+    });
+  });
+
+  it("forwards force and payload threadId on HTTP restart while rejecting cross-project or cross-owner threadId", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedThreadFixture(harness, {
+        session: { name: "Studio" },
+      });
+
+      const ensureCommands: Array<Record<string, unknown>> = [];
+
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle: (request) => {
+          ensureCommands.push(
+            request.command as unknown as Record<string, unknown>,
+          );
+
+          return {
+            ok: true,
+            result: {
+              state: "online",
+              checkedAt: Date.now(),
+              detail: null,
+              runId: "run-force-1",
+            },
+          };
+        },
+      });
+
+      const previewEvents: Array<{
+        action: string;
+        actingThreadId: string | null;
+        status: { state: string } | null;
+      }> = [];
+
+      const emitter = {
+        emitPreviewChanged(payload: {
+          action: string;
+          actingThreadId: string | null;
+          status: { state: string } | null;
+        }) {
+          previewEvents.push(payload);
+        },
+      } as unknown as PluginThreadEventEmitter;
+
+      setPluginThreadEventEmitter(emitter);
+
+      try {
+        const preview = registerPreview(harness.deps, {
+          threadId: fixture.thread.id,
+          url: "http://localhost:4318/app",
+          argv: ["pnpm", "dev"],
+        });
+
+        const sameOwnerPeer = seedThread(harness.deps, {
+          projectId: fixture.project.id,
+          environmentId: fixture.environment.id,
+        });
+
+        const outsider = seedThreadFixture(harness);
+
+        const crossOwnerSameProject = seedThread(harness.deps, {
+          projectId: fixture.project.id,
+          environmentId: fixture.environment.id,
+        });
+
+        harness.db
+          .update(threads)
+          .set({ ownerUserId: "other-user" })
+          .where(eq(threads.id, crossOwnerSameProject.id))
+          .run();
+
+        const validResponse = await harness.app.request(
+          `/api/v1/previews/${preview.id}/restart`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              requestId: "payload-thread-force-1",
+              force: true,
+              threadId: sameOwnerPeer.id,
+            }),
+          },
+        );
+
+        expect(validResponse.status).toBe(200);
+        expect(ensureCommands[0]).toMatchObject({
+          type: "host.preview.ensure",
+          force: true,
+        });
+        expect(listActivityEvents(harness, sameOwnerPeer.id)).toHaveLength(1);
+        expect(listActivityEvents(harness, fixture.thread.id)).toEqual([]);
+        expect(previewEvents.at(-1)).toMatchObject({
+          action: "status-changed",
+          actingThreadId: sameOwnerPeer.id,
+          status: { state: "online" },
+        });
+
+        const crossProjectResponse = await harness.app.request(
+          `/api/v1/previews/${preview.id}/restart`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              requestId: "cross-project-restart",
+              threadId: outsider.thread.id,
+            }),
+          },
+        );
+
+        expect(crossProjectResponse.status).toBe(200);
+        expect(listActivityEvents(harness, outsider.thread.id)).toEqual([]);
+        expect(listActivityEvents(harness, fixture.thread.id)).toHaveLength(1);
+        expect(previewEvents.at(-1)).toMatchObject({
+          action: "status-changed",
+          actingThreadId: null,
+        });
+
+        const crossOwnerResponse = await harness.app.request(
+          `/api/v1/previews/${preview.id}/restart`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              requestId: "cross-owner-restart",
+              threadId: crossOwnerSameProject.id,
+            }),
+          },
+        );
+
+        expect(crossOwnerResponse.status).toBe(200);
+        expect(listActivityEvents(harness, crossOwnerSameProject.id)).toEqual(
+          [],
+        );
+        expect(previewEvents.at(-1)).toMatchObject({
+          action: "status-changed",
+          actingThreadId: null,
+        });
+      } finally {
+        setPluginThreadEventEmitter(undefined);
+      }
+    });
+  });
+
+  it("emits experimental_preview.changed on register, validated daemon status-changed, and remove", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedThreadFixture(harness, {
+        session: { name: "Studio" },
+      });
+
+      const otherHost = seedThreadFixture(harness, {
+        session: { name: "Other" },
+      });
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle: () => ({
+          ok: true,
+          result: {
+            state: "stopped",
+            checkedAt: Date.now(),
+            detail: "Stopped",
+            runId: null,
+          },
+        }),
+      });
+
+      const previewEvents: Array<{
+        preview: { id: string };
+        action: string;
+        actingThreadId: string | null;
+        status: { state: string } | null;
+      }> = [];
+
+      setPluginThreadEventEmitter({
+        emitPreviewChanged(payload: {
+          preview: { id: string };
+          action: string;
+          actingThreadId: string | null;
+          status: { state: string } | null;
+        }) {
+          previewEvents.push(payload);
+        },
+      } as unknown as PluginThreadEventEmitter);
+
+      try {
+        const preview = registerPreview(harness.deps, {
+          threadId: fixture.thread.id,
+          url: "http://localhost:4319/app",
+          argv: ["pnpm", "dev"],
+        });
+
+        expect(previewEvents).toHaveLength(1);
+        expect(previewEvents[0]).toMatchObject({
+          preview: { id: preview.id },
+          action: "registered",
+          status: null,
+          actingThreadId: fixture.thread.id,
+        });
+
+        const socket = { close() {}, send() {} };
+
+        feedRawDaemonWebSocketMessage({
+          harness,
+          hostId: otherHost.host.id,
+          sessionId: otherHost.session.id,
+          socket,
+          rawMessage: {
+            type: "preview.status-changed",
+            previewId: preview.id,
+            status: {
+              state: "error",
+              checkedAt: Date.now(),
+              detail: "Spoofed",
+              runId: null,
+            },
+          },
+        });
+        expect(previewEvents).toHaveLength(1);
+
+        feedRawDaemonWebSocketMessage({
+          harness,
+          hostId: fixture.host.id,
+          sessionId: fixture.session.id,
+          socket,
+          rawMessage: {
+            type: "preview.status-changed",
+            previewId: preview.id,
+            status: {
+              state: "stopped",
+              checkedAt: Date.now(),
+              detail: "Exited",
+              runId: null,
+            },
+          },
+        });
+        expect(previewEvents).toHaveLength(2);
+        expect(previewEvents[1]).toMatchObject({
+          preview: { id: preview.id },
+          action: "status-changed",
+          status: { state: "stopped", detail: "Exited" },
+          actingThreadId: null,
+        });
+
+        await removePreview(harness.deps, preview.id);
+        expect(previewEvents).toHaveLength(3);
+        expect(previewEvents[2]).toMatchObject({
+          preview: { id: preview.id },
+          action: "removed",
+          status: null,
+          actingThreadId: null,
+        });
+        expect(responder.requests.length).toBeGreaterThanOrEqual(1);
+      } finally {
+        setPluginThreadEventEmitter(undefined);
+      }
     });
   });
 });

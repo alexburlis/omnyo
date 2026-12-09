@@ -12,6 +12,7 @@ export interface AppShellFrameProps {
   mode: AppLayoutSidebarMode;
   pluginSidebar?: ActivePluginPageSidebar | null;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  onResetSidebarWidth?: () => void;
   isResizing: boolean;
   settingsToggleRoutePath: string;
   children: ReactNode;
@@ -21,6 +22,7 @@ export function AppShellFrame({
   mode,
   pluginSidebar = null,
   onResizeMouseDown,
+  onResetSidebarWidth,
   isResizing,
   settingsToggleRoutePath,
   children,
@@ -37,6 +39,7 @@ export function AppShellFrame({
         mode={mode}
         pluginSidebar={pluginSidebar}
         onResizeMouseDown={onResizeMouseDown}
+        onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
         settingsToggleRoutePath={settingsToggleRoutePath}
       />

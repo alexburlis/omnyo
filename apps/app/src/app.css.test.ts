@@ -22,6 +22,22 @@ describe("app.css compact prompt controls", () => {
       ),
     ).toHaveLength(2);
   });
+
+  it("reveals compact chips and pills in both compact containers", () => {
+    expect(css).toMatch(
+      /\[data-promptbox-compact-chip\] \{\s*display: none;\s*\}/,
+    );
+    expect(
+      css.match(
+        /\[data-promptbox(?:-shell)?\] \[data-promptbox-compact-chip\] \{\s*display: inline-flex;\s*\}/g,
+      ),
+    ).toHaveLength(2);
+    expect(
+      css.match(
+        /\[data-promptbox(?:-shell)?\] \[data-model-picker-reasoning-same\] \{[^}]*display: inline-flex;[^}]*background-color: var\(--state-hover\);[^}]*\}/g,
+      ),
+    ).toHaveLength(2);
+  });
 });
 
 describe("app.css selected sidebar row", () => {
@@ -82,7 +98,58 @@ describe("app.css mobile drawer backdrop", () => {
       /@media \(prefers-reduced-transparency: reduce\) \{(.*?)\} \}/,
     )?.[1];
 
-    expect(reduced).toContain(`, ${BLURRED_BACKDROP} {`);
+    expect(reduced).toContain(`${BLURRED_BACKDROP} {`);
     expect(reduced).toContain("backdrop-filter: none;");
+    expect(reduced).toContain("background-color: var(--sidebar);");
+  });
+
+  it("uses a borderless transparent panel over a full-bleed sweeping feathered veil", () => {
+    const panelRule = flatCss
+      .split('[data-sidebar="panel"][data-vaul-drawer-direction] {')[1]
+      ?.split("}")[0];
+
+    const veilRule = flatCss
+      .split("[data-sidebar-mobile-veil] {")[1]
+      ?.split("}")[0];
+
+    expect(panelRule).toContain("border-right: none;");
+    expect(panelRule).toContain("background-color: transparent;");
+    expect(veilRule).toContain("background-image: linear-gradient( to right,");
+    expect(veilRule).toContain("transparent 100%");
+  });
+});
+
+describe("app.css mobile bottom rail actions", () => {
+  it("keeps compact 32x36 touch sizing and resting 0.8 task icon opacity in mobile coarse rails", () => {
+    const mobileCoarseBlock = css
+      .split("@media (max-width: 767px) and (pointer: coarse) {")[1]
+      ?.split("/* Full-viewport progressive frosted blur layer")[0];
+
+    expect(mobileCoarseBlock).toBeDefined();
+    expect(mobileCoarseBlock).toMatch(
+      /\[data-testid="sidebar-bottom-rail"\] \.ct-task-toggle \{\s*width: 32px;\s*height: 36px;/,
+    );
+    expect(mobileCoarseBlock).toMatch(
+      /\[data-testid="sidebar-bottom-rail"\]\s+\.ct-task-toggle:not\(\[aria-checked="true"\]\)\s+\[data-icon-root\] \{\s*opacity: 0\.8;/,
+    );
+    expect(mobileCoarseBlock).toMatch(
+      /\[data-testid="sidebar-bottom-rail"\]\s+\[data-mobile-rail-actions\]\s+\[data-sidebar="menu-button"\] \{\s*width: 32px;\s*height: 36px;/,
+    );
+  });
+});
+
+describe("app.css desktop scrollbars, iOS safe bottom, and mobile tray cleanup", () => {
+  it("defines custom thin desktop scrollbars without disabling webkit styling globally", () => {
+    expect(css).toContain("--scrollbar-size: 10px;");
+    expect(css).toContain("@supports selector(::-webkit-scrollbar)");
+    expect(css).toContain("@supports not selector(::-webkit-scrollbar)");
+    expect(css).toContain("scrollbar-gutter: stable;");
+    expect(css).toContain("--animate-glance-sweep:");
+  });
+
+  it("tightens the iOS effective safe-bottom floor and hides the legacy mobile git tray", () => {
+    expect(css).toContain("--omnyo-ios-bottom-trim: 16px;");
+    expect(css).toMatch(/max\(\s*16px,/);
+    expect(css).toContain("[data-git-changes-tray]");
   });
 });

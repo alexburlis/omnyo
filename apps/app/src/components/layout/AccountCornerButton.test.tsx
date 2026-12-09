@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AccountContextMenu } from "./AccountContextMenu";
 import { AccountCornerButton } from "./AccountCornerButton";
 
 const connection = vi.hoisted(
@@ -120,4 +121,41 @@ describe("account Settings corner", () => {
       ).toBeTruthy();
     },
   );
+
+  it("opens the account context menu on right-click and navigates to Settings or Team", async () => {
+    mount();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Settings" }), {
+      button: 2,
+    });
+
+    const menu = await screen.findByRole("menu", {
+      name: "Ada Lovelace account menu",
+    });
+
+    expect(menu.textContent).toContain("Settings sections");
+    expect(menu.textContent).toContain("Theme");
+    expect(menu.textContent).toContain("Copy display name");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open Settings" }));
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/settings/general",
+    );
+
+    cleanup();
+    render(
+      <MemoryRouter>
+        <AccountContextMenu mode="settings-header">
+          <button type="button">Account header</button>
+        </AccountContextMenu>
+        <Location />
+      </MemoryRouter>,
+    );
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Account header" }), {
+      button: 2,
+    });
+    await screen.findByRole("menu", { name: "Ada Lovelace account menu" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Team settings" }));
+    expect(screen.getByTestId("location").textContent).toBe("/settings/team");
+  });
 });

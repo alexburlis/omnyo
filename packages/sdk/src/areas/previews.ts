@@ -83,7 +83,11 @@ export function createPreviewsArea({
       return transport.readJson(
         transport.api.v1.previews[":previewId"].restart.$post({
           param: { previewId: encodeURIComponent(input.previewId) },
-          json: { requestId: input.requestId },
+          json: {
+            requestId: input.requestId,
+            ...(input.force ? { force: true } : {}),
+            ...(input.threadId ? { threadId: input.threadId } : {}),
+          },
         }),
       );
     },

@@ -448,3 +448,31 @@ it.each([
     );
   },
 );
+
+it("loads fast 2048px src at 1x zoom and upgrades to fullResolutionSrc at >= 2x zoom with zero flash", () => {
+  const fastSrc = "/api/v1/threads/thr_1/host-files/tmp/shot.png?thumbnailWidth=2048&thumbnailMode=fast";
+  const rawSrc = "/api/v1/threads/thr_1/host-files/tmp/shot.png";
+
+  render(
+    <ImageLightbox
+      imageSrc={fastSrc}
+      fullResolutionSrc={rawSrc}
+      placeholderSrc="/api/v1/threads/thr_1/host-files/tmp/shot.png?thumbnailWidth=640&thumbnailMode=fast"
+      imageAlt="Screenshot"
+      title="Screenshot"
+      onClose={() => {}}
+    />,
+  );
+
+  const img = screen.getByRole("img", { name: "Screenshot" });
+  expect(img.getAttribute("src")).toBe(fastSrc);
+
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(img.getAttribute("src")).toBe(fastSrc);
+
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(img.getAttribute("src")).toBe(rawSrc);
+  const dialog = screen.getByRole("dialog");
+  const placeholder = dialog.querySelector('img[aria-hidden="true"]');
+  expect(placeholder?.getAttribute("src")).toBe(fastSrc);
+});

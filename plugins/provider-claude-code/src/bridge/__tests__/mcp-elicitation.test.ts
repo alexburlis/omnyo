@@ -34,6 +34,10 @@ const wireResponseSchema = z.union([
   z.object({ subtype: z.literal("error"), error: z.string() }),
 ]);
 
+const wireSequenceResponseSchema = z.object({
+  results: z.array(wireResponseSchema),
+});
+
 const interactionRequestSchema = z.object({
   id: z.union([z.string(), z.number()]),
   params: z.object({
@@ -104,7 +108,9 @@ function hasWarning(
   );
 }
 
-async function startThreadWithElicitation(request: Record<string, unknown>) {
+async function startThreadWithElicitation(
+  request: Record<string, unknown> | readonly unknown[],
+) {
   const directory = mkdtempSync(join(tmpdir(), "omnyo-claude-elicitation-"));
   const resultPath = join(directory, "wire-response.json");
   const cancelTriggerPath = join(directory, "cancel");
@@ -187,9 +193,26 @@ async function startThreadWithElicitation(request: Record<string, unknown>) {
     );
   };
 
+  const wireSequenceResponses = async () => {
+    await vi.waitFor(() => expect(existsSync(resultPath)).toBe(true), {
+      timeout: 10_000,
+    });
+
+    return wireSequenceResponseSchema.parse(
+      JSON.parse(readFileSync(resultPath, "utf8")),
+    ).results;
+  };
+
   const cancelFromClaudeCode = () => writeFileSync(cancelTriggerPath, "");
 
-  return { harness, threadId, wireResponse, resultPath, cancelFromClaudeCode };
+  return {
+    harness,
+    threadId,
+    wireResponse,
+    wireSequenceResponses,
+    resultPath,
+    cancelFromClaudeCode,
+  };
 }
 
 const FORM_REQUEST = {
@@ -338,5 +361,63 @@ describe("Claude Code MCP elicitation", () => {
       action: "accept",
       content: { destination: "staging", dryRun: true },
     });
+  }, 20_000);
+
+  it("coalesces parallel identical URL elicitations into one prompt and answers all waiters", async () => {
+    const urlRequests = Array.from({ length: 5 }, (_, index) => ({
+      subtype: "elicitation",
+      mcp_server_name: "gameslike",
+      message: `Authenticate with GamesLike (${index + 1})`,
+      mode: "url",
+      url: `https://auth.example.com/oauth/authorize#fragment-${index}`,
+      elicitation_id: `oauth-${index}`,
+    }));
+
+    const { harness, wireSequenceResponses } = await startThreadWithElicitation(
+      [{ parallel: urlRequests }],
+    );
+
+    const request = await nthInteractionRequest(harness, 0);
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+    expect(harness.messages.filter(isInteractionRequest)).toHaveLength(1);
+
+    answer(request.id, { action: "accept" });
+
+    const results = await wireSequenceResponses();
+    expect(results).toHaveLength(5);
+
+    for (const result of results) {
+      expect(result).toEqual({
+        subtype: "success",
+        response: { action: "accept" },
+      });
+    }
+
+    expect(harness.messages.filter(isInteractionRequest)).toHaveLength(1);
+  }, 20_000);
+
+  it("auto-declines a retried identical URL elicitation within the same turn after decline", async () => {
+    const makeUrlRequest = (id: string) => ({
+      subtype: "elicitation",
+      mcp_server_name: "gameslike",
+      message: "Authenticate with GamesLike",
+      mode: "url",
+      url: "https://auth.example.com/oauth/authorize",
+      elicitation_id: id,
+    });
+
+    const { harness, wireSequenceResponses } = await startThreadWithElicitation(
+      [makeUrlRequest("wave-1"), makeUrlRequest("wave-2")],
+    );
+
+    const wave1Request = await nthInteractionRequest(harness, 0);
+    answer(wave1Request.id, { action: "decline" });
+
+    const results = await wireSequenceResponses();
+    expect(results).toEqual([
+      { subtype: "success", response: { action: "decline" } },
+      { subtype: "success", response: { action: "decline" } },
+    ]);
+    expect(harness.messages.filter(isInteractionRequest)).toHaveLength(1);
   }, 20_000);
 });

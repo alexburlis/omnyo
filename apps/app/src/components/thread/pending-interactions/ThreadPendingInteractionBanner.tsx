@@ -27,7 +27,10 @@ import { getDetailScrollMaxHeightClass } from "@/components/ui/detail-scroll-siz
 import { UserQuestionAnswerForm } from "@/components/thread/user-questions/UserQuestionInteractionContent.js";
 import { useProviderQuestionAnswering } from "@/components/thread/user-questions/provider-question-answering";
 import { DecisionDrawerBody } from "@/components/thread/decision-view/DecisionView";
-import { ThreadWaitingStatus } from "@/components/thread/decision-view/ThreadWaitingStatus";
+import {
+  PendingInteractionStopButton,
+  ThreadWaitingStatus,
+} from "@/components/thread/decision-view/ThreadWaitingStatus";
 import { providerDecisionRequest } from "@/components/thread/decision-view/useThreadDecisionRequest";
 import { isBlockingBannerInteraction } from "@/components/thread/timeline/single-ask";
 import { useResolveThreadPendingInteraction } from "@/hooks/mutations/thread-interaction-mutations";
@@ -55,6 +58,9 @@ interface ThreadPendingInteractionBannersProps {
   threadId: string;
   /** Shows "<provider> is waiting · 4m" once, in the first blocking banner. */
   providerName?: string;
+  /** Stops the active thread turn even while a pending interaction hides the composer. */
+  onStop?: () => void;
+  stopPending?: boolean;
 }
 
 interface PendingInteractionBannerProps {
@@ -64,6 +70,8 @@ interface PendingInteractionBannerProps {
   collapsedByDefault: boolean;
   providerName?: string;
   status?: ReactNode;
+  headerBadge?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 type ApprovalBannerSubject = Extract<
@@ -79,6 +87,8 @@ interface ApprovalPendingInteractionBannerProps {
   threadId: string;
   collapsedByDefault: boolean;
   status?: ReactNode;
+  headerBadge?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 interface UserQuestionPendingInteractionBannerProps {
@@ -89,6 +99,8 @@ interface UserQuestionPendingInteractionBannerProps {
   collapsedByDefault: boolean;
   providerName?: string;
   status?: ReactNode;
+  headerBadge?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 interface ApprovalSubject {
@@ -127,6 +139,8 @@ export function ThreadPendingInteractionBanners({
   sourceThread,
   threadId,
   providerName,
+  onStop,
+  stopPending = false,
 }: ThreadPendingInteractionBannersProps) {
   const isCompactViewport = useIsCompactViewport();
 
@@ -137,6 +151,13 @@ export function ThreadPendingInteractionBanners({
           (interaction) =>
             isBlockingBannerInteraction(interaction) &&
             interaction.payload.kind !== "plugin",
+        );
+
+  const stopInteraction =
+    onStop === undefined
+      ? undefined
+      : interactions.find((interaction) =>
+          isBlockingBannerInteraction(interaction),
         );
 
   return interactions.map((interaction, index) => (
@@ -154,6 +175,21 @@ export function ThreadPendingInteractionBanners({
           />
         ) : undefined
       }
+      headerBadge={
+        interactions.length > 1 ? (
+          <span className="shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-subtle-foreground">
+            {`${index + 1} of ${interactions.length}`}
+          </span>
+        ) : undefined
+      }
+      headerActions={
+        onStop !== undefined && interaction === stopInteraction ? (
+          <PendingInteractionStopButton
+            onStop={onStop}
+            stopPending={stopPending}
+          />
+        ) : undefined
+      }
       collapsedByDefault={
         index > 0 || (isCompactViewport && !blocksTurn(interaction))
       }
@@ -168,6 +204,8 @@ function PendingInteractionBanner({
   collapsedByDefault,
   providerName,
   status,
+  headerBadge,
+  headerActions,
 }: PendingInteractionBannerProps) {
   const request = classifyInteractionRequest(interaction);
 
@@ -181,6 +219,8 @@ function PendingInteractionBanner({
         threadId={threadId}
         collapsedByDefault={collapsedByDefault}
         status={status}
+        headerBadge={headerBadge}
+        headerActions={headerActions}
       />
     );
   }
@@ -196,6 +236,8 @@ function PendingInteractionBanner({
           collapsedByDefault={collapsedByDefault}
           providerName={providerName}
           status={status}
+          headerBadge={headerBadge}
+          headerActions={headerActions}
         />
       );
     case "plan_review":
@@ -207,6 +249,8 @@ function PendingInteractionBanner({
           threadId={threadId}
           collapsedByDefault={collapsedByDefault}
           status={status}
+          headerBadge={headerBadge}
+          headerActions={headerActions}
         />
       );
     default:
@@ -219,6 +263,9 @@ function PendingInteractionBanner({
             sourceThread={sourceThread}
             collapsedByDefault={collapsedByDefault}
             interaction={interaction}
+            status={status}
+            headerBadge={headerBadge}
+            headerActions={headerActions}
             request={{
               pluginId: request.pluginId,
               rendererId: request.name,
@@ -241,6 +288,8 @@ interface PlanReviewRequestBannerProps {
   threadId: string;
   collapsedByDefault: boolean;
   status?: ReactNode;
+  headerBadge?: ReactNode;
+  headerActions?: ReactNode;
 }
 
 function useApprovalDecisionSubmission({
@@ -294,6 +343,8 @@ function PlanReviewRequestBanner({
   threadId,
   collapsedByDefault,
   status,
+  headerBadge,
+  headerActions,
 }: PlanReviewRequestBannerProps) {
   const { errorMessage, loadingDecision, submitDecision, submitDisabled } =
     useApprovalDecisionSubmission({
@@ -313,6 +364,8 @@ function PlanReviewRequestBanner({
       errorMessage={errorMessage}
       sourceThread={sourceThread}
       status={status}
+      headerBadge={headerBadge}
+      headerActions={headerActions}
       testId="plan-review-banner"
       footer={
         <ApprovalDecisionButtons
@@ -367,6 +420,8 @@ function ApprovalPendingInteractionBanner({
   threadId,
   collapsedByDefault,
   status,
+  headerBadge,
+  headerActions,
 }: ApprovalPendingInteractionBannerProps) {
   const { errorMessage, loadingDecision, submitDecision, submitDisabled } =
     useApprovalDecisionSubmission({
@@ -388,6 +443,8 @@ function ApprovalPendingInteractionBanner({
       errorMessage={errorMessage}
       sourceThread={sourceThread}
       status={status}
+      headerBadge={headerBadge}
+      headerActions={headerActions}
       testId="approval-banner"
       footer={
         <ApprovalDecisionButtons
@@ -412,6 +469,8 @@ function ThreadUserQuestionPendingInteractionBanner({
   collapsedByDefault,
   providerName,
   status,
+  headerBadge,
+  headerActions,
 }: UserQuestionPendingInteractionBannerProps) {
   const isResolving = interaction.status === "resolving";
   const isCompactViewport = useIsCompactViewport();
@@ -426,6 +485,8 @@ function ThreadUserQuestionPendingInteractionBanner({
       expandedByDefault={!collapsedByDefault}
       sourceThread={sourceThread}
       status={status}
+      headerBadge={headerBadge}
+      headerActions={headerActions}
       testId="user-question-banner"
     >
       {() =>

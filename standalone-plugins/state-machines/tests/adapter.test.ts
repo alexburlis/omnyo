@@ -496,6 +496,86 @@ describe("Omnyo action adapter boundaries", () => {
     });
   });
 
+  it("extracts detailed provider/error text when turn/completed precedes or follows it within limit 5 and prefixes subject titles", async () => {
+    const request = {
+      ...agentInvocation(),
+      threadId: null,
+      attempt: 1,
+      homeThreadId: "thr_home",
+      context: { shortId: "OMNYO-N", runId: "asrun_n1" },
+    };
+
+    const { host, adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        get: ({ threadId }: { threadId: string }) => {
+          const response = makeThreadResponse({
+            id: threadId,
+            projectId: request.projectId,
+          });
+
+          if (threadId === "thr_step_n") response.originPluginId = "state-machines";
+
+          return response;
+        },
+        getPluginMetadata: () => ({
+          stateMachineWorker: 1,
+          instanceId: request.instanceId,
+          entryId: request.entryId,
+          invocationId: request.invocationId,
+          attemptId: request.attemptId,
+          generation: request.generation,
+          specHash: request.specHash,
+        }),
+        spawn: () => makeThreadResponse({ id: "thr_step_n", projectId: request.projectId }),
+        events: {
+          list: () => [
+            {
+              type: "turn/completed",
+              data: { status: "failed", error: { message: "Provider error" } },
+            },
+            {
+              type: "provider/error",
+              data: {
+                message: "Provider error",
+                detail:
+                  "You’re approved for Daybreak Blue, but this response cannot be shown without hardware key auth.",
+                errorInfo: { category: "policy", providerCode: "cyberPolicy" },
+              },
+            },
+          ],
+        },
+        timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
+        interactions: { list: () => [] },
+      },
+    });
+
+    await adapter.start(request);
+    expect(host.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
+      title: "OMNYO-N · Agent",
+      parentThreadId: "thr_home",
+      visibility: "visible",
+    });
+
+    const observed = await adapter.inspect({ ...request, threadId: "thr_step_n" });
+    expect(observed).toMatchObject({
+      status: "quiescent",
+      confirmedLive: false,
+      threadId: "thr_step_n",
+      reason:
+        "You’re approved for Daybreak Blue, but this response cannot be shown without hardware key auth.",
+      result: {
+        type: "failed",
+        payload: {
+          reason:
+            "You’re approved for Daybreak Blue, but this response cannot be shown without hardware key auth.",
+          category: "policy",
+          providerCode: "cyberPolicy",
+        },
+      },
+    });
+  });
+
   it("preserves an unknown outcome even after the process group has ended", async () => {
     const request = invocation();
 

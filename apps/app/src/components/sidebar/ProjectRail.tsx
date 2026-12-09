@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { DndContext } from "@dnd-kit/core";
 import {
@@ -22,9 +22,9 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
-  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,6 +50,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useSidebarReorderDnd } from "@omnyo/shared-ui/use-sidebar-reorder-dnd";
+import { getSettingsSectionRoutePath } from "@/components/settings/settings-sections";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { appToast } from "@/components/ui/app-toast";
 import { useAppCommandShortcuts } from "@/components/commands/AppCommandProvider";
@@ -58,11 +59,9 @@ import type { AppShortcutPresentation } from "@/lib/app-keybindings";
 import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
 import { useReorderProject } from "@/hooks/mutations/project-mutations";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
+import { ProjectActionsMenuItems } from "@/components/project/ProjectActionsMenu";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
-import {
-  getRootComposeRoutePath,
-  getSettingsProjectRoutePath,
-} from "@/lib/route-paths";
+import { getRootComposeRoutePath } from "@/lib/route-paths";
 import {
   neighbourInDirection,
   partitionRailEntries,
@@ -77,11 +76,10 @@ import {
   sumRailAttention,
   type RailAttentionCounts,
 } from "./railAttention";
-import { INBOX_SIDEBAR_SCOPE, type SidebarScope } from "./sidebarScope";
+import type { SidebarScope } from "./sidebarScope";
 import { SidebarTouchSensor } from "./sidebarTouchSensor";
 import { monogramStyle, ProjectFace, useConnectedHostIds } from "./ProjectFace";
-import { sidebarProjectColor } from "./SidebarScopeHeader";
-import { projectMonogram } from "./useProjectIcon";
+import { projectMonogram, sidebarProjectColor } from "./useProjectIcon";
 import { RailBadge } from "./RailBadge";
 import { railAttentionBadge } from "./rail-badge-data";
 import type { ProjectRailEntry } from "./project-rail-catalog";
@@ -130,7 +128,8 @@ interface RailTileProps extends Omit<
   label?: string;
   counts: RailAttentionCounts;
   isSelected: boolean;
-  isToggle?: boolean;
+  /** A selected tile is the current page only while the main pane shows it. */
+  isPage?: boolean;
   isQuiet: boolean;
   face: ReactNode;
   faceStyle?: "raised" | "flat";
@@ -146,7 +145,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
       label,
       counts,
       isSelected,
-      isToggle = true,
+      isPage = true,
       isQuiet,
       face,
       faceStyle = "raised",
@@ -166,7 +165,7 @@ const RailTile = forwardRef<HTMLButtonElement, RailTileProps>(
             ref={ref}
             type="button"
             aria-label={label ?? railAttentionLabel(name, counts)}
-            aria-pressed={isToggle ? isSelected : undefined}
+            aria-current={isSelected ? (isPage ? "page" : "true") : undefined}
             aria-keyshortcuts={
               [shortcut?.ariaKeyshortcuts, keyShortcuts]
                 .filter(Boolean)
@@ -235,21 +234,21 @@ interface RailTileArrangement {
 function ProjectRailTile({
   entry,
   isSelected,
-  canToggleOff,
+  isPage,
   connectedHostIds,
   arrangement,
   shortcut,
   command,
-  onSelectScope,
+  onOpenProject,
 }: {
   entry: ProjectRailEntry;
   isSelected: boolean;
-  canToggleOff: boolean;
+  isPage: boolean;
   connectedHostIds: ReadonlySet<string>;
   arrangement: RailTileArrangement;
   shortcut: AppShortcutPresentation | null;
   command: KeyboardCommandId | undefined;
-  onSelectScope: (scope: SidebarScope) => void;
+  onOpenProject: (projectId: string) => void;
 }) {
   const { project, counts } = entry;
   const navigate = useNavigate();
@@ -303,6 +302,7 @@ function ProjectRailTile({
             }
             counts={counts}
             isSelected={isSelected}
+            isPage={isPage}
             style={
               isSelected
                 ? ({
@@ -324,69 +324,59 @@ function ProjectRailTile({
             className={onMove === null ? undefined : "touch-manipulation"}
             {...pointerListeners}
             onKeyDown={handleKeyDown}
-            onClick={() =>
-              onSelectScope(
-                isSelected && canToggleOff
-                  ? INBOX_SIDEBAR_SCOPE
-                  : { kind: "project", projectId: project.id },
-              )
-            }
+            onClick={() => onOpenProject(project.id)}
           />
         </span>
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label={`${project.name} options`}>
-        <ContextMenuItem
-          onSelect={() => {
+      <ContextMenuContent
+        size="default"
+        aria-label={truncateMenuLabel(`${project.name} options`)}
+      >
+        <ProjectActionsMenuItems
+          project={project}
+          surface="context"
+          showManagementActions={false}
+          onNewChat={() => {
             closeOnMobile();
             setRootComposeProjectId(project.id);
             void navigate(getRootComposeRoutePath(), {
               state: { focusPrompt: true },
             });
           }}
-        >
-          <Icon name="MessageSquarePlus" aria-hidden="true" />
-          {`New chat in ${project.name}`}
-        </ContextMenuItem>
-        {project.kind === "personal" ? null : (
-          <ContextMenuItem
-            onSelect={() => {
-              void navigate(getSettingsProjectRoutePath(project.id));
-            }}
-          >
-            <Icon name="Settings" aria-hidden="true" />
-            Project settings
-          </ContextMenuItem>
-        )}
-        <ContextMenuSeparator />
-        {onMove === null ? null : (
-          <>
-            <ContextMenuItem
-              disabled={!arrangement.canMoveUp}
-              onSelect={() => onMove("up")}
-            >
-              <Icon name="ArrowUp" aria-hidden="true" />
-              Move up
-            </ContextMenuItem>
-            <ContextMenuItem
-              disabled={!arrangement.canMoveDown}
-              onSelect={() => onMove("down")}
-            >
-              <Icon name="ArrowDown" aria-hidden="true" />
-              Move down
-            </ContextMenuItem>
-          </>
-        )}
-        {arrangement.isHidden ? (
-          <ContextMenuItem onSelect={arrangement.onShow}>
-            <Icon name="Eye" aria-hidden="true" />
-            Show in rail
-          </ContextMenuItem>
-        ) : (
-          <ContextMenuItem onSelect={arrangement.onHide}>
-            <Icon name="EyeOff" aria-hidden="true" />
-            Hide from rail
-          </ContextMenuItem>
-        )}
+          extraActions={() => (
+            <>
+              {onMove === null ? null : (
+                <>
+                  <ContextMenuItem
+                    disabled={!arrangement.canMoveUp}
+                    onSelect={() => onMove("up")}
+                  >
+                    <Icon name="ArrowUp" aria-hidden="true" />
+                    Move up
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={!arrangement.canMoveDown}
+                    onSelect={() => onMove("down")}
+                  >
+                    <Icon name="ArrowDown" aria-hidden="true" />
+                    Move down
+                  </ContextMenuItem>
+                </>
+              )}
+              {arrangement.isHidden ? (
+                <ContextMenuItem onSelect={arrangement.onShow}>
+                  <Icon name="Eye" aria-hidden="true" />
+                  Show in rail
+                </ContextMenuItem>
+              ) : (
+                <ContextMenuItem onSelect={arrangement.onHide}>
+                  <Icon name="EyeOff" aria-hidden="true" />
+                  Hide from rail
+                </ContextMenuItem>
+              )}
+            </>
+          )}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -394,11 +384,11 @@ function ProjectRailTile({
 
 function HiddenProjectsMenu({
   entries,
-  onSelectScope,
+  onOpenProject,
   onShow,
 }: {
   entries: readonly ProjectRailEntry[];
-  onSelectScope: (scope: SidebarScope) => void;
+  onOpenProject: (projectId: string) => void;
   onShow: (projectIds: readonly string[]) => void;
 }) {
   const isCompactViewport = useIsCompactViewport();
@@ -439,21 +429,42 @@ function HiddenProjectsMenu({
         if (open) setIsRestoreStep(false);
       }}
     >
-      <DropdownMenuTrigger asChild>
-        <RailTile
-          name="Hidden projects"
-          counts={counts}
-          isSelected={false}
-          isToggle={false}
-          isQuiet={false}
-          data-rail-hidden-projects=""
-          face={
-            <span className="grid size-full place-items-center text-xs font-semibold tabular-nums text-muted-foreground">
-              {`+${entries.length}`}
-            </span>
-          }
-        />
-      </DropdownMenuTrigger>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <span className="flex">
+            <DropdownMenuTrigger asChild>
+              <RailTile
+                name="Hidden projects"
+                counts={counts}
+                isSelected={false}
+                isQuiet={false}
+                data-rail-hidden-projects=""
+                face={
+                  <span className="grid size-full place-items-center text-xs font-semibold tabular-nums text-muted-foreground">
+                    {`+${entries.length}`}
+                  </span>
+                }
+              />
+            </DropdownMenuTrigger>
+          </span>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="default" aria-label="Hidden projects options">
+          <ContextMenuItem
+            onSelect={() => onShow(entries.map((entry) => entry.project.id))}
+          >
+            <Icon name="Eye" aria-hidden="true" />
+            Show all in rail
+          </ContextMenuItem>
+          {entries.slice(0, 12).map(({ project }) => (
+            <ContextMenuItem
+              key={project.id}
+              onSelect={() => onOpenProject(project.id)}
+            >
+              {truncateMenuLabel(`Open ${project.name}`)}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuContent>
+      </ContextMenu>
       <DropdownMenuContent
         side="right"
         align="end"
@@ -483,9 +494,7 @@ function HiddenProjectsMenu({
                 <DropdownMenuItem
                   key={project.id}
                   aria-label={railAttentionLabel(project.name, projectCounts)}
-                  onSelect={() =>
-                    onSelectScope({ kind: "project", projectId: project.id })
-                  }
+                  onSelect={() => onOpenProject(project.id)}
                 >
                   <span
                     aria-hidden="true"
@@ -555,26 +564,55 @@ function HiddenProjectsMenu({
   );
 }
 
-function AddProjectRailTile() {
-  const quickCreateProject = useQuickCreateProjectController();
+function ManageProjectsMenuItem() {
+  const navigate = useNavigate();
 
   return (
-    <RailTile
-      name="Add project"
-      counts={EMPTY_RAIL_ATTENTION}
-      isSelected={false}
-      isToggle={false}
-      isQuiet={false}
-      disabled={!quickCreateProject.isAvailable}
-      data-rail-add-project=""
-      className="disabled:opacity-50"
-      onClick={quickCreateProject.openCreateDialog}
-      face={
-        <span className="grid size-full place-items-center text-subtle-foreground">
-          <Icon name="Plus" aria-hidden="true" className="size-4" />
+    <ContextMenuItem
+      onSelect={() => void navigate(getSettingsSectionRoutePath("projects"))}
+    >
+      <Icon name="Settings" aria-hidden="true" />
+      Manage projects
+    </ContextMenuItem>
+  );
+}
+
+function AddProjectRailTile() {
+  const quickCreateProject = useQuickCreateProjectController();
+  const inRouter = useInRouterContext();
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <span className="flex">
+          <RailTile
+            name="Add project"
+            counts={EMPTY_RAIL_ATTENTION}
+            isSelected={false}
+            isQuiet={false}
+            disabled={!quickCreateProject.isAvailable}
+            data-rail-add-project=""
+            className="disabled:opacity-50"
+            onClick={quickCreateProject.openCreateDialog}
+            face={
+              <span className="grid size-full place-items-center text-subtle-foreground">
+                <Icon name="Plus" aria-hidden="true" className="size-4" />
+              </span>
+            }
+          />
         </span>
-      }
-    />
+      </ContextMenuTrigger>
+      <ContextMenuContent size="compact" aria-label="Add project options">
+        <ContextMenuItem
+          disabled={!quickCreateProject.isAvailable}
+          onSelect={quickCreateProject.openCreateDialog}
+        >
+          <Icon name="Plus" aria-hidden="true" />
+          Add project
+        </ContextMenuItem>
+        {inRouter ? <ManageProjectsMenuItem /> : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -620,11 +658,11 @@ export const ProjectRailTiles = forwardRef<
   {
     entries: readonly ProjectRailEntry[];
     scope: SidebarScope;
-    currentProjectId: string | null;
-    canToggleOff?: boolean;
-    onSelectScope: (scope: SidebarScope) => void;
+    /** Whether the main pane shows the open project's chats. */
+    showsProjectPage: boolean;
+    onOpenProject: (projectId: string) => void;
   }
->(({ entries, scope, canToggleOff = true, onSelectScope }, ref) => {
+>(({ entries, scope, showsProjectPage, onOpenProject }, ref) => {
   const connectedHostIds = useConnectedHostIds();
   const shortcuts = useAppCommandShortcuts(RAIL_JUMP_APP_COMMAND_IDS);
   const { hiddenIds, hide, show } = useHiddenRailProjects();
@@ -726,10 +764,10 @@ export const ProjectRailTiles = forwardRef<
         isSelected={
           scope.kind === "project" && scope.projectId === entry.project.id
         }
-        canToggleOff={canToggleOff}
+        isPage={showsProjectPage}
         connectedHostIds={connectedHostIds}
         arrangement={arrangementOf(entry)}
-        onSelectScope={onSelectScope}
+        onOpenProject={onOpenProject}
       />
     );
   };
@@ -753,7 +791,7 @@ export const ProjectRailTiles = forwardRef<
       {hidden.length > 0 ? (
         <HiddenProjectsMenu
           entries={hidden}
-          onSelectScope={onSelectScope}
+          onOpenProject={onOpenProject}
           onShow={(projectIds) => projectIds.forEach(show)}
         />
       ) : null}

@@ -551,6 +551,7 @@ export const systemConfigResponseSchema = z.object({
     z.array(providerCommandSchema),
   ),
   appVersion: z.string().optional(),
+  nativeTabPages: z.boolean().optional(),
   diagnostics: systemDiagnosticsConfigSchema.optional(),
   serverAccess: serverAccessStatusSchema,
   generalSettings: appSettingsSchema.extend({
@@ -722,6 +723,10 @@ export const systemAppUpdateStatusSchema = z.object({
 });
 
 export type SystemAppUpdateStatus = z.infer<typeof systemAppUpdateStatusSchema>;
+
+export const mobileUpdateLoginCodeSchema = z.object({
+  code: z.string().regex(/^[0-9A-F]{12}$/u),
+});
 
 export const systemAppUpdateQuerySchema = z.object({
   force: z.enum(["true", "false"]).optional(),

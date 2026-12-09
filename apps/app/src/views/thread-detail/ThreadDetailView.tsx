@@ -4,6 +4,10 @@ import { blocksTurn } from "@/components/thread/pending-interactions/interaction
 import { useSidebarThreadEntry } from "@/lib/plugin-sidebar-hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  environmentPullRequestQueryKey,
+  threadListQueryKey,
+} from "@/hooks/queries/query-keys";
+import {
   hasPersistedThreadTimelineDisplay,
   hasThreadOpenDisplay,
 } from "@/hooks/cache-owners/thread-open-cache-owner";
@@ -18,6 +22,7 @@ import {
   useKeptThreadViews,
   useStableThreadViewOrder,
 } from "@/lib/kept-thread-views";
+import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
   ThreadInitialLoad,
   useThreadInitialLoadPending,
@@ -68,9 +73,9 @@ import type {
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoHttpError } from "@/lib/sdk";
 import {
-  copyFileNameToClipboard,
-  copyFilePathToClipboard,
-} from "@/lib/file-link-clipboard";
+  buildLocalFileContextMenuItems,
+  matchingFileOpeners,
+} from "@/components/ui/file-context-menu-items";
 import type { ThreadSecondaryPanel as ThreadSecondaryPanelTab } from "@/lib/thread-secondary-panel";
 import {
   PluginDetailPanelContext,
@@ -255,9 +260,7 @@ import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { usePluginSlots } from "@/lib/plugin-slots";
-import { getFileExtension } from "@/lib/plugin-slot-resolvers";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
 import {
   getOmnyoDesktopInfo,
   isDesktopBrowserAvailable,
@@ -269,7 +272,6 @@ import {
   type AppFixedTabOpenIntent,
 } from "@/lib/app-navigation-host";
 import { openAppFixedTabFromDestinations } from "@/lib/app-fixed-tab-navigation";
-import { getFileBasename } from "@/lib/live-file-navigation";
 import { getFilePreviewLineRangeStart } from "@omnyo/client-core";
 import {
   useThreadStorageBrowser,
@@ -298,7 +300,6 @@ import {
   MarkdownLocalFileContextMenuContext,
   MarkdownLocalFileOpenTargetsContext,
   type MarkdownLinkRouting,
-  type MarkdownLocalFileContextMenuItem,
   type MarkdownLocalFileLinkRouting,
 } from "@/components/ui/markdown-link-routing";
 import {
@@ -491,21 +492,47 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let pendingThreadId: string | null = null;
     let preparedThreadId: string | null = null;
+    let touchOrigin: { threadId: string; x: number; y: number } | null = null;
+
+    const prepareThreadView = (threadId: string) => {
+      timer = null;
+
+      const view = resolveThreadViewIntent(queryClient, threadId);
+
+      if (view !== null) {
+        preparedThreadId = threadId;
+        keepThreadView(view);
+      }
+    };
 
     const handleIntent = (event: PointerEvent | FocusEvent) => {
-      if (
-        ("pointerType" in event &&
-          (event.pointerType === "touch" ||
-            (event.type === "pointerdown" &&
-              (!event.isPrimary || event.button !== 0)))) ||
-        !(event.target instanceof Element)
-      )
-        return;
+      if (!(event.target instanceof Element)) return;
 
       const threadId =
         event.target
           .closest<HTMLElement>("[data-sidebar-thread-id]")
           ?.getAttribute("data-sidebar-thread-id") ?? null;
+
+      if ("pointerType" in event && event.pointerType === "touch") {
+        if (
+          event.type === "pointerdown" &&
+          event.isPrimary &&
+          threadId !== null &&
+          threadId !== currentThreadId
+        ) {
+          touchOrigin = { threadId, x: event.clientX, y: event.clientY };
+        }
+
+        return;
+      }
+
+      if (
+        "pointerType" in event &&
+        event.type === "pointerdown" &&
+        (!event.isPrimary || event.button !== 0)
+      ) {
+        return;
+      }
 
       const immediate = event.type !== "pointerover";
 
@@ -521,19 +548,58 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
 
       if (threadId === null || threadId === currentThreadId) return;
 
-      const prepare = () => {
-        timer = null;
+      if (immediate) prepareThreadView(threadId);
+      else
+        timer = setTimeout(
+          () => prepareThreadView(threadId),
+          THREAD_VIEW_INTENT_DELAY_MS,
+        );
+    };
 
-        const view = resolveThreadViewIntent(queryClient, threadId);
+    const handlePointerMove = (event: PointerEvent) => {
+      if (
+        touchOrigin !== null &&
+        Math.hypot(
+          event.clientX - touchOrigin.x,
+          event.clientY - touchOrigin.y,
+        ) > 8
+      ) {
+        touchOrigin = null;
+      }
+    };
 
-        if (view !== null) {
-          preparedThreadId = threadId;
-          keepThreadView(view);
-        }
-      };
+    const handlePointerCancel = () => {
+      touchOrigin = null;
+    };
 
-      if (immediate) prepare();
-      else timer = setTimeout(prepare, THREAD_VIEW_INTENT_DELAY_MS);
+    const handlePointerUp = (event: PointerEvent) => {
+      const origin = touchOrigin;
+      touchOrigin = null;
+
+      if (
+        event.pointerType !== "touch" ||
+        origin === null ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) {
+        return;
+      }
+
+      const threadId =
+        event.target
+          .closest<HTMLElement>("[data-sidebar-thread-id]")
+          ?.getAttribute("data-sidebar-thread-id") ?? origin.threadId;
+
+      if (
+        threadId &&
+        threadId !== currentThreadId &&
+        preparedThreadId !== threadId
+      ) {
+        prepareThreadView(threadId);
+      }
     };
 
     document.addEventListener("pointerover", handleIntent, {
@@ -544,11 +610,23 @@ function useThreadViewIntent(currentThreadId: string, isFocused: boolean) {
     document.addEventListener("pointerdown", handleIntent, {
       passive: true,
     });
+    document.addEventListener("pointermove", handlePointerMove, {
+      passive: true,
+    });
+    document.addEventListener("pointerup", handlePointerUp, {
+      passive: true,
+    });
+    document.addEventListener("pointercancel", handlePointerCancel, {
+      passive: true,
+    });
 
     return () => {
       document.removeEventListener("pointerover", handleIntent);
       document.removeEventListener("focusin", handleIntent);
       document.removeEventListener("pointerdown", handleIntent);
+      document.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("pointerup", handlePointerUp);
+      document.removeEventListener("pointercancel", handlePointerCancel);
 
       if (timer !== null) clearTimeout(timer);
     };
@@ -586,17 +664,44 @@ function KeptThreadDetailViews({
   useEffect(() => () => releaseThreadViewScope(paneId), [paneId]);
 
   return views.map((view) => (
-    <Activity
-      key={view.threadId}
-      mode={view.threadId === threadId ? "visible" : "hidden"}
-    >
-      <KeptThreadDetailView
-        projectId={view.projectId}
-        threadId={view.threadId}
-        timelineEnabled={timelineEnabled}
-      />
-    </Activity>
+    <KeptThreadLifecycleScope key={view.threadId}>
+      <Activity mode={view.threadId === threadId ? "visible" : "hidden"}>
+        <KeptThreadDetailView
+          projectId={view.projectId}
+          threadId={view.threadId}
+          timelineEnabled={timelineEnabled}
+        />
+      </Activity>
+    </KeptThreadLifecycleScope>
   ));
+}
+
+function useDeferredThreadSupportReady(
+  resetKey: string,
+  immediatelyReady: boolean,
+  delayMs: number,
+): boolean {
+  const [readyKey, setReadyKey] = useState<string | null>(() =>
+    immediatelyReady ? resetKey : null,
+  );
+
+  useEffect(() => {
+    if (immediatelyReady) {
+      setReadyKey(resetKey);
+
+      return;
+    }
+
+    if (readyKey === resetKey) return;
+
+    const timer = setTimeout(() => {
+      setReadyKey(resetKey);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [delayMs, immediatelyReady, readyKey, resetKey]);
+
+  return immediatelyReady || readyKey === resetKey;
 }
 
 function RoutedThreadDetailView() {
@@ -616,6 +721,35 @@ function RoutedThreadDetailView() {
       timelineEnabled
     />
   );
+}
+
+function isTrailingTerminalErrorRow(row: TimelineRow): boolean {
+  if (row.kind !== "system") return false;
+
+  return (
+    row.systemKind === "error" ||
+    row.systemKind === "reconnect" ||
+    (row.systemKind === "operation" &&
+      row.operationKind === "thread-interrupted")
+  );
+}
+
+/**
+ * Strips trailing terminal error rows while the unified recovery card owns displaying the failure.
+ */
+export function suppressTrailingTerminalErrorRows(
+  rows: TimelineRow[],
+  active: boolean,
+): TimelineRow[] {
+  if (!active || rows.length === 0) return rows;
+
+  let end = rows.length;
+
+  while (end > 0 && isTrailingTerminalErrorRow(rows[end - 1]!)) {
+    end -= 1;
+  }
+
+  return end === rows.length ? rows : rows.slice(0, end);
 }
 
 export function ThreadDetailView(props: ThreadDetailViewProps) {
@@ -679,6 +813,7 @@ function ThreadDetailViewInternal(
     isBoundedPane,
   } = usePaneContext();
 
+  const queryClient = useQueryClient();
   const navigate = useImmediateRouteNavigate();
   useFixedPanelTabsStorageMaintenance();
   const systemConfigQuery = useSystemConfig();
@@ -701,7 +836,7 @@ function ThreadDetailViewInternal(
       threadDetailBootstrapQuery,
     )
       ? false
-      : "always",
+      : true,
   });
 
   const confirmedThreadNotFound =
@@ -711,7 +846,6 @@ function ThreadDetailViewInternal(
 
   const environmentQuery = useEnvironment(thread?.environmentId, {
     enabled: Boolean(thread?.environmentId),
-    staleTime: 5_000,
   });
 
   const environment = environmentQuery.data;
@@ -888,10 +1022,17 @@ function ThreadDetailViewInternal(
       threadId,
     });
 
+  const threadStorageReady = useDeferredThreadSupportReady(
+    threadId,
+    isSecondaryPanelOpen,
+    500,
+  );
+
   const threadStorageLocationQuery = useThreadStorageLocation(threadId, {
     enabled:
       Boolean(thread?.environmentId) &&
-      (!renderSecondaryPanelAsDrawer || isSecondaryPanelOpen),
+      (isSecondaryPanelOpen ||
+        (!renderSecondaryPanelAsDrawer && threadStorageReady)),
   });
 
   const threadStorageRootPath =
@@ -994,15 +1135,31 @@ function ThreadDetailViewInternal(
     parentThreadId: thread?.id,
   });
 
+  const handoffFilter = thread
+    ? {
+        archived: false as const,
+        originKind: "handoff" as const,
+        projectId: thread.projectId,
+        sourceThreadId: thread.id,
+      }
+    : null;
+
+  const hasCachedHandoffThreads =
+    handoffFilter !== null &&
+    queryClient.getQueryData(threadListQueryKey(handoffFilter)) !== undefined;
+
+  const handoffThreadsReady = useDeferredThreadSupportReady(
+    threadId,
+    hasCachedHandoffThreads,
+    250,
+  );
+
   const handoffThreadsQuery = useThreads(
-    {
+    handoffFilter ?? {
       archived: false,
       originKind: "handoff",
-      ...(thread
-        ? { projectId: thread.projectId, sourceThreadId: thread.id }
-        : {}),
     },
-    { enabled: threadQueryState.status === "ready" },
+    { enabled: threadQueryState.status === "ready" && handoffThreadsReady },
   );
 
   const parentThreads = useMemo(
@@ -1930,8 +2087,22 @@ function ThreadDetailViewInternal(
       ? workStatusResponse.failure
       : undefined;
 
+  const pullRequestEnvironmentId = thread?.environmentId;
+
+  const hasCachedPullRequest =
+    Boolean(pullRequestEnvironmentId) &&
+    queryClient.getQueryData(
+      environmentPullRequestQueryKey(pullRequestEnvironmentId),
+    ) !== undefined;
+
+  const pullRequestReady = useDeferredThreadSupportReady(
+    `${threadId}:${pullRequestEnvironmentId ?? ""}`,
+    hasCachedPullRequest,
+    300,
+  );
+
   const pullRequestQuery = useEnvironmentPullRequest(thread?.environmentId, {
-    enabled: canUseGitUi && environment !== undefined,
+    enabled: canUseGitUi && environment !== undefined && pullRequestReady,
   });
 
   const pullRequest = getEnvironmentPullRequestFromResponse(
@@ -2588,24 +2759,17 @@ function ThreadDetailViewInternal(
 
   const getLocalFileContextMenuItems = useCallback(
     (link: ThreadTimelineLocalFileLink) => {
-      const extension = getFileExtension(link.path);
-
-      const matching =
-        extension === null
-          ? []
-          : pluginFileOpeners.filter((opener) =>
-              opener.extensions.includes(extension),
-            );
+      const matching = matchingFileOpeners(pluginFileOpeners, link.path);
 
       const lineNumber = getFilePreviewLineRangeStart({
         lineRange: link.lineRange,
       });
 
-      const openTargetItems = fileOpenTargets.map((target) => ({
-        icon: <WorkspaceOpenTargetIcon target={target} className="size-4" />,
-        id: `open-target:${target.id}`,
-        label: target.label,
-        onSelect: () => {
+      return buildLocalFileContextMenuItems({
+        path: link.path,
+        fileOpenTargets,
+        matchingOpeners: matching,
+        onOpenInTarget: (target) => {
           void openPathInFileTarget({
             lineNumber,
             path: link.path,
@@ -2613,71 +2777,15 @@ function ThreadDetailViewInternal(
             targetId: target.id,
           });
         },
-      }));
-
-      const items: MarkdownLocalFileContextMenuItem[] = [];
-
-      if (openTargetItems.length > 0) {
-        items.push({
-          icon: <Icon name="AppWindow" className="size-4" />,
-          id: "open-in",
-          items: openTargetItems,
-          label: "Open in",
-          type: "submenu",
-        });
-      }
-
-      if (matching.length > 0) {
-        if (items.length > 0) {
-          items.push({ id: "open-with-separator", type: "separator" });
-        }
-
-        items.push(
-          {
-            icon: <Icon name="Eye" className="size-4" />,
-            id: "builtin",
-            label: "Open in Omnyo preview",
-            onSelect: () => {
-              handleOpenTimelineLocalFileLink(link, { viewer: "builtin" });
-            },
-          },
-          ...matching.map((opener) => ({
-            icon: <Icon name="FileText" className="size-4" />,
-            id: `${opener.pluginId}:${opener.id}`,
-            label: `Open with ${opener.title}`,
-            onSelect: () => {
-              handleOpenTimelineLocalFileLink(link, {
-                viewer: { pluginId: opener.pluginId, openerId: opener.id },
-              });
-            },
-          })),
-        );
-      }
-
-      if (items.length > 0) {
-        items.push({ id: "copy-separator", type: "separator" });
-      }
-
-      items.push(
-        {
-          icon: <Icon name="Copy" className="size-4" />,
-          id: "copy-path",
-          label: "Copy file path",
-          onSelect: () => {
-            void copyFilePathToClipboard(link.path);
-          },
+        onOpenBuiltinPreview: () => {
+          handleOpenTimelineLocalFileLink(link, { viewer: "builtin" });
         },
-        {
-          icon: <Icon name="FileText" className="size-4" />,
-          id: "copy-name",
-          label: "Copy file name",
-          onSelect: () => {
-            void copyFileNameToClipboard(getFileBasename(link.path));
-          },
+        onOpenWithOpener: (opener) => {
+          handleOpenTimelineLocalFileLink(link, {
+            viewer: { pluginId: opener.pluginId, openerId: opener.id },
+          });
         },
-      );
-
-      return items;
+      });
     },
     [
       fileOpenTargets,
@@ -2738,12 +2846,22 @@ function ThreadDetailViewInternal(
     true,
   );
 
-  useThreadInitialLoadPending(
-    pendingInteractionsQuery.isLoading || environmentQuery.isLoading,
-  );
+  useThreadInitialLoadPending(pendingInteractionsQuery.isLoading);
 
   const timelineNotFound =
     timelineError instanceof OmnyoHttpError && timelineError.status === 404;
+
+  const hasUnifiedRecoveryCard =
+    thread?.status === "error" &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    !isReadOnlyDisplay;
+
+  const displayedTimelineRows = useMemo(
+    () =>
+      suppressTrailingTerminalErrorRows(timelineRows, hasUnifiedRecoveryCard),
+    [timelineRows, hasUnifiedRecoveryCard],
+  );
 
   if (threadNotFound || confirmedThreadNotFound || timelineNotFound) {
     return (
@@ -2946,6 +3064,7 @@ function ThreadDetailViewInternal(
           includeResponsiveActions,
           isCompactViewport,
           requestRename,
+          requestShare,
           onCloseAutoFocus,
         }) => (
           <ThreadActionsMenu
@@ -2958,7 +3077,7 @@ function ThreadDetailViewInternal(
                 size="icon"
                 className={cn(
                   triggerProps.className,
-                  "rounded-md p-0",
+                  "relative rounded-md p-0",
                   "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                   HEADER_ICON_BUTTON_CLASS,
                 )}
@@ -2972,6 +3091,16 @@ function ThreadDetailViewInternal(
                   name="MoreHorizontal"
                   className={COARSE_POINTER_ICON_SIZE_CLASS}
                 />
+                {isCompactViewport &&
+                threadGit?.status === "ready" &&
+                (threadGit.workingTree.fileCount > 0 ||
+                  (threadGit.comparison?.changes.fileCount ?? 0) > 0) ? (
+                  <span
+                    aria-hidden="true"
+                    data-thread-actions-changes-dot=""
+                    className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--timeline-accent)"
+                  />
+                ) : null}
               </Button>
             )}
             inline={buildThreadHeaderMenuItems({
@@ -2984,9 +3113,11 @@ function ThreadDetailViewInternal(
                       resolvedThreadEnvironmentHost.status === "connected",
                   }
                 : null,
+              git: threadGit?.status === "ready" ? threadGit : null,
               lineageSource: parentThreadSection,
               lineageDestinations: continuationDestinations,
               navigate,
+              requestShare,
               responsiveItems: includeResponsiveActions
                 ? responsiveWorkspaceActions
                 : [],
@@ -3430,7 +3561,7 @@ function ThreadDetailViewInternal(
                 resolveMentionLink,
                 readOnly: isReadOnlyDisplay,
                 showOngoingIndicator,
-                timelineRows,
+                timelineRows: displayedTimelineRows,
                 isStopping: thread.status === "stopping",
                 stoppingAnchorAt: thread.updatedAt,
                 threadId: thread.id,

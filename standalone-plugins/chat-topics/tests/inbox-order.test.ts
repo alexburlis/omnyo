@@ -24,12 +24,18 @@ describe("inbox section order", () => {
     assert.deepEqual(normalizeOrder([]), [
       "need",
       "failed",
-      "run",
       "finished",
       "ready",
+      "run",
       "waiting",
       "shelf",
     ]);
+  });
+
+  it("preserves a saved order matching the previous default", () => {
+    const saved = ["need", "failed", "run", "finished", "ready", "waiting", "shelf"];
+
+    assert.deepEqual(normalizeOrder(saved), saved);
   });
 
   it("keeps a saved order, drops unknown and duplicate keys, and appends new sections", () => {
@@ -48,9 +54,9 @@ describe("inbox section order", () => {
     assert.deepEqual(moveSection(INBOX_SECTION_KEYS, "ready", "run", "after"), [
       "need",
       "failed",
+      "finished",
       "run",
       "ready",
-      "finished",
       "waiting",
       "shelf",
     ]);
@@ -61,9 +67,9 @@ describe("inbox section order", () => {
       "shelf",
       "need",
       "failed",
-      "run",
       "finished",
       "ready",
+      "run",
       "waiting",
     ]);
   });
@@ -77,9 +83,9 @@ describe("inbox section order", () => {
   it("steps a section one place and stops at either end", () => {
     assert.deepEqual(stepSection(INBOX_SECTION_KEYS, "run", -1), [
       "need",
-      "run",
       "failed",
       "finished",
+      "run",
       "ready",
       "waiting",
       "shelf",
@@ -137,6 +143,7 @@ describe("inbox section storage", () => {
 
       resetInboxSections();
       assert.deepEqual([...stored.keys()], []);
+      assert.deepEqual(readCurrentInboxSections().order, normalizeOrder([]));
     } finally {
       Reflect.deleteProperty(globalThis, "window");
     }
@@ -199,9 +206,9 @@ describe("inbox section folds", () => {
       [
         ["need", false],
         ["failed", false],
-        ["run", false],
         ["finished", true],
         ["ready", true],
+        ["run", false],
         ["waiting", true],
         ["shelf", true],
       ],

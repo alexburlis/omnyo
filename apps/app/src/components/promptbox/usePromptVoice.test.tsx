@@ -546,6 +546,7 @@ describe("usePromptVoice", () => {
         file,
         recordingId: crypto.randomUUID(),
         attempt: 1,
+        willRetryProviderFailure: true,
       }),
     ).resolves.toBe("Transcript");
     expect(

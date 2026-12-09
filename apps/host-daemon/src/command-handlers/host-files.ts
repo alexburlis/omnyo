@@ -22,6 +22,7 @@ import {
   readRootRelativeFileForTransport,
   type ReadFileContentForTransportResult,
 } from "./file-read.js";
+import { readHostImageThumbnailForTransport } from "./host-image-thumbnail.js";
 import { resolveNonSymlinkDirectoryPath } from "./root-path.js";
 
 type HostFileReadOptions = Partial<
@@ -273,6 +274,23 @@ export async function readHostFileChunk(
     offset: command.offset,
     length: command.length,
     revision: command.revision,
+  });
+}
+
+export async function readHostImageThumbnail(
+  command: CommandOf<"host.read_image_thumbnail">,
+): Promise<HostDaemonOnlineRpcResult<"host.read_image_thumbnail">> {
+  assertAbsoluteHostDiskPathCommand(command);
+
+  return readHostImageThumbnailForTransport({
+    resolvedPath: command.path,
+    resultPath: command.path,
+    rootPath: command.rootPath,
+    width: command.width,
+    mode: command.mode,
+    ...(command.ifNoneMatchRevision !== undefined
+      ? { ifNoneMatchRevision: command.ifNoneMatchRevision }
+      : {}),
   });
 }
 

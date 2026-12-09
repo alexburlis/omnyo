@@ -27,6 +27,7 @@ export type CardSource = ReturnType<typeof useCard>;
 export interface LoadedCard {
   kind: "card";
   view: CardView;
+  work: WorkSummary | null;
   thread: PluginSidebarThread | undefined;
   readiness: Readiness;
   presentation: CardPresentation;
@@ -110,6 +111,7 @@ function chatCard(
   return {
     kind: "card",
     view,
+    work,
     thread,
     readiness,
     presentation,

@@ -29,6 +29,7 @@ vi.mock("@react-native-cookies/cookies", () => ({ default: {} }));
 vi.mock("expo-router", () => ({
   Redirect: () => null,
   useFocusEffect: () => {},
+  useIsFocused: () => true,
   useLocalSearchParams: () => ({ profileId: "p1", path: "/projects" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
@@ -101,6 +102,9 @@ vi.mock("@/lib/shell", () => ({
   buildShellUrl: () => "https://omnyo.example.test/projects",
   clearWebsiteData: vi.fn(async () => {}),
   decideShellNavigation: () => "load",
+  isRedundantLoadingOpen: () => false,
+  joinInjectedScripts: (scripts: readonly (string | null)[]) =>
+    scripts.join("\n"),
   resolveShellLoadPath: () => "/projects",
   resolveShellOpen: () => ({ kind: "profile" }),
   resolveShellScreenState: () => ({ kind: "ready", serverErrorStatus: null }),
@@ -175,7 +179,7 @@ function collectElements(
 
 describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
   it("sets decelerationRate='normal', transparent WebView style, and opaque containerStyle", () => {
-    const tree = ProfileWebViewScreen();
+    const tree = ProfileWebViewScreen({ tab: null });
     const elements = collectElements(tree);
     const webView = elements.find((el) => el.type === "MockWebView");
     expect(webView).toBeDefined();

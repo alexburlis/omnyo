@@ -741,7 +741,7 @@ threadPanelAction
 it is never offered on root compose, and its run() can
 open closable panel tabs with recursive `JsonValue` params; restored
 components read a required `threadId` plus `JsonValue | null`),
-experimental_newThreadPanelAction (the root New thread counterpart, with
+experimental_newThreadPanelAction (the root New chat counterpart, with
 `projectId: string | null` instead of `threadId`), pendingInteraction (temporarily replace a thread composer with a
 plugin form), fileOpener (register as a per-extension file viewer/editor;
 users pick defaults under Settings → File openers and can right-click a

@@ -1,5 +1,12 @@
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuShortcut,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -50,23 +57,36 @@ export function WindowRightPanelToggle({
         shortcut={shortcut}
         className="absolute right-full mr-1"
       />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        data-testid="window-right-panel-toggle"
-        {...appCommandTarget("panel.toggle")}
-        className={COARSE_POINTER_HEADER_ICON_BUTTON_CLASS}
-        aria-label={shortcut ? `${label} (${shortcut.label})` : label}
-        aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-        aria-expanded={isOpen}
-        onPointerEnter={preloadRightPanel}
-        onFocus={preloadRightPanel}
-        onPointerDown={preloadRightPanel}
-        onClick={onToggle}
-      >
-        <Icon name={RIGHT_PANEL_TOGGLE_ICON_NAME} />
-      </Button>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            data-testid="window-right-panel-toggle"
+            {...appCommandTarget("panel.toggle")}
+            className={COARSE_POINTER_HEADER_ICON_BUTTON_CLASS}
+            aria-label={shortcut ? `${label} (${shortcut.label})` : label}
+            aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+            aria-expanded={isOpen}
+            onPointerEnter={preloadRightPanel}
+            onFocus={preloadRightPanel}
+            onPointerDown={preloadRightPanel}
+            onClick={onToggle}
+          >
+            <Icon name={RIGHT_PANEL_TOGGLE_ICON_NAME} />
+          </Button>
+        </ContextMenuTrigger>
+        <ContextMenuContent size="compact" aria-label="Right panel options">
+          <ContextMenuItem onSelect={onToggle}>
+            <Icon name={RIGHT_PANEL_TOGGLE_ICON_NAME} aria-hidden="true" />
+            {label}
+            {shortcut ? (
+              <ContextMenuShortcut>{shortcut.label}</ContextMenuShortcut>
+            ) : null}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
   );
 }

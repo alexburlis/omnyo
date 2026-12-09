@@ -9,8 +9,8 @@ With Skills 0.6.0 or later running, this plugin imports its starred prompts into
 
 - A **Prompts…** entry in the composer plus menu, also bound to **Ctrl+R** (rebind it as "Search prompts" in keyboard settings).
 - A search box that finds previous prompts by words, word starts, abbreviations, or words with a typo as you type.
-- **Starred** prompts pinned above **Recent** ones, most recently used first. Searching shows one ranked list: prompts that start with your query first, then the closest word matches, favoring prompts that started threads in the new-thread composer, follow-ups in a thread, and recent prompts.
-- Scope toggles: **Thread**, **Project**, and **All** in a thread; **Project** and **All** in the new-thread composer. The last choice is remembered on this device.
+- **Starred** prompts pinned above **Recent** ones, most recently used first. Searching shows one ranked list: prompts that start with your query first, then the closest word matches, favoring prompts that started threads in the new chat composer, follow-ups in a thread, and recent prompts.
+- Scope toggles: **Thread**, **Project**, and **All** in a thread; **Project** and **All** in the new chat composer. The last choice is remembered on this device.
 - `omnyo prompts search|list|star|unstar` for the same data from the terminal.
 
 ## How it works

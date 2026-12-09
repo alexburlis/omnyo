@@ -56,6 +56,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
+import { type ResourceOverflowMenuItem } from "@/components/ui/resource-list";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { CollapsibleSection } from "@/components/ui/section-header";
@@ -606,6 +607,87 @@ function AccountRow({
     transition: getSortableTransition(reducedMotion),
   });
 
+  const actionItems: ResourceOverflowMenuItem[] | undefined = !owned
+    ? undefined
+    : [
+        {
+          label: account.enabled ? "Disable" : "Enable",
+          icon: account.enabled ? "Circle" : "CircleCheck",
+          disabled: pending || isLegacyClaudeAccount(account),
+          onSelect: () => onAction("toggle"),
+        },
+        ...(team === null
+          ? []
+          : [
+              {
+                label: "Who can use this…",
+                icon: "Users" as const,
+                disabled: pending,
+                onSelect: onOpen,
+              },
+            ]),
+        {
+          label: "Set priority…",
+          icon: "ListView",
+          disabled: pending,
+          onSelect: () => onAction("priority"),
+        },
+        {
+          label: "Refresh usage",
+          icon: "RotateCcw",
+          disabled: pending || isLegacyClaudeAccount(account),
+          onSelect: () => onAction("refresh"),
+        },
+        ...(account.provider === "codex" && account.kind === "oauth"
+          ? [
+              {
+                label: "Sign in again…",
+                icon: "UserRound" as const,
+                disabled: pending,
+                onSelect: () => onAction("relogin"),
+              },
+            ]
+          : []),
+        { kind: "separator" },
+        {
+          label: "Remove",
+          icon: "Trash2",
+          tone: "destructive",
+          disabled: pending,
+          onSelect: () => onAction("remove"),
+        },
+      ];
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    ...(owned
+      ? [
+          {
+            label: "Open details",
+            icon: "ArrowUpRight" as const,
+            onSelect: onOpen,
+          },
+        ]
+      : []),
+    ...(email
+      ? [
+          {
+            label: "Copy email",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: email }),
+          },
+        ]
+      : [
+          {
+            label: "Copy account name",
+            icon: "Copy" as const,
+            onSelect: () => void experimental_copyToClipboard({ text: name }),
+          },
+        ]),
+    ...(actionItems
+      ? [{ kind: "separator" as const }, ...actionItems]
+      : []),
+  ];
+
   return (
     <AccountListRow
       name={name}
@@ -651,6 +733,7 @@ function AccountRow({
         canReorder ? (
           <Button
             ref={setActivatorNodeRef}
+            data-row-action=""
             type="button"
             variant="ghost"
             size="icon"
@@ -664,57 +747,8 @@ function AccountRow({
           </Button>
         ) : null
       }
-      actions={
-        !owned ? undefined : (
-          <>
-            <DropdownMenuItem
-              disabled={pending || isLegacyClaudeAccount(account)}
-              onSelect={() => onAction("toggle")}
-            >
-              <Icon name={account.enabled ? "Circle" : "CircleCheck"} />
-              {account.enabled ? "Disable" : "Enable"}
-            </DropdownMenuItem>
-            {team === null ? null : (
-              <DropdownMenuItem disabled={pending} onSelect={onOpen}>
-                <Icon name="Users" />
-                Who can use this…
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              disabled={pending}
-              onSelect={() => onAction("priority")}
-            >
-              <Icon name="ListView" />
-              Set priority…
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={pending || isLegacyClaudeAccount(account)}
-              onSelect={() => onAction("refresh")}
-            >
-              <Icon name="RotateCcw" />
-              Refresh usage
-            </DropdownMenuItem>
-            {account.provider === "codex" && account.kind === "oauth" ? (
-              <DropdownMenuItem
-                disabled={pending}
-                onSelect={() => onAction("relogin")}
-              >
-                <Icon name="UserRound" />
-                Sign in again…
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={pending}
-              onSelect={() => onAction("remove")}
-            >
-              <Icon name="Trash2" />
-              Remove
-            </DropdownMenuItem>
-          </>
-        )
-      }
+      actionItems={actionItems}
+      contextMenuItems={contextMenuItems}
     />
   );
 }

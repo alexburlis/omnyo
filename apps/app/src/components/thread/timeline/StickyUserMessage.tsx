@@ -184,8 +184,14 @@ export function StickyUserMessage({
 
       if (stripHeight) stripHeightRef.current = stripHeight;
 
+      const scrollPaddingTop =
+        Number.parseFloat(getComputedStyle(scrollElement).scrollPaddingTop) ||
+        0;
+
       const viewportTop =
-        scrollElement.getBoundingClientRect().top + stripHeightRef.current;
+        scrollElement.getBoundingClientRect().top +
+        scrollPaddingTop +
+        stripHeightRef.current;
 
       const topRowId =
         bottomAnchor?.isAtBottom !== true
@@ -290,7 +296,7 @@ export function StickyUserMessage({
       ref={anchorRef}
       data-sticky-user-message=""
       data-state={current ? "open" : "closed"}
-      className="pointer-events-none sticky top-0 z-20 h-0 [overflow-anchor:none]"
+      className="pointer-events-none sticky top-0 z-20 h-0 max-md:hidden [overflow-anchor:none]"
     >
       {shown ? (
         <div
@@ -298,7 +304,7 @@ export function StickyUserMessage({
           aria-hidden={current ? undefined : true}
           inert={current ? undefined : true}
           className={cn(
-            "relative -mx-4 bg-background px-4 pb-1 pt-2",
+            'relative -mx-4 max-md:-mx-3 bg-background px-4 max-md:px-3 pb-1.5 pt-1 [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]',
             !stripMoves && "transition-none",
             stripMoves &&
               current &&
@@ -314,7 +320,7 @@ export function StickyUserMessage({
             aria-label={`Jump to your message: ${accessibleLabel}`}
             onClick={() => reveal(shown.id)}
             className={cn(
-              "group/sticky flex w-full cursor-pointer items-start gap-3 rounded-xl border border-border-seam bg-surface-recessed-solid px-3.5 py-2.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "group/sticky flex w-full cursor-pointer items-start gap-2.5 rounded-2xl border border-border-seam bg-surface-recessed-solid px-4 py-1.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
               current && "pointer-events-auto",
             )}
           >

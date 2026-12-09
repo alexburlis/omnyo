@@ -867,6 +867,7 @@ export function insertFailure(
     waitId: string | null;
     state: InboxFailureState;
     reason: string;
+    errorCode?: string | null;
     decisionDeadline: number | null;
     now: number;
   },
@@ -881,6 +882,7 @@ export function insertFailure(
       waitId: args.waitId,
       state: args.state,
       reason: args.reason,
+      errorCode: args.errorCode ?? null,
       decisionDeadline: args.decisionDeadline,
       retryQueuedMessageId: null,
       receiptId: null,

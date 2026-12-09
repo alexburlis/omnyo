@@ -30,6 +30,15 @@ describe("voice terminal error reporting", () => {
         transcribeVoiceInput(harness.deps, {
           file: new File(["synthetic audio"], "private-name.webm"),
           signal: new AbortController().signal,
+          diagnostic: { recordingId, attempt: 1 },
+          willRetryProviderFailure: true,
+        }),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(capture).not.toHaveBeenCalled();
+      await expect(
+        transcribeVoiceInput(harness.deps, {
+          file: new File(["synthetic audio"], "private-name.webm"),
+          signal: new AbortController().signal,
           diagnostic: { recordingId, attempt: 2 },
         }),
       ).rejects.toMatchObject({ status: 502 });
@@ -41,6 +50,7 @@ describe("voice terminal error reporting", () => {
           operation: "voice-transcription",
           stage: "complete",
           failureClass: "empty-result",
+          failureCode: "voice_empty_result",
           outcome: "terminal",
           dependency: "provider",
           retryable: false,

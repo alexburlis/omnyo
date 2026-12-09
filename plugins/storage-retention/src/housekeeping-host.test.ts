@@ -1,3 +1,4 @@
+import { housekeepingStageBudget } from "./housekeeping-budget.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { scratchDirectory } from "./managed-test-fixture.js";
@@ -1042,3 +1043,127 @@ it
       expect(await fs.readFile(receiptPath, "utf8")).toBe(text);
   },
 );
+
+it.runIf(process.platform === "darwin")(
+  "gives a backlogged registered adapter an item, byte and time allowance after full temp recovery",
+  async () => {
+    const root = await directory();
+    const source = await sourceFixture(root);
+    await fs.writeFile(
+      path.join(source.sourceDirectory, "housekeeping.py"),
+      [
+        "import json, sys",
+        "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
+        "stage = {'name': 'cold-cache', 'state': 'complete', 'reason': args['--budget-seconds'], 'items': int(args['--max-items']), 'bytes': int(args['--max-bytes'])}",
+        "print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'completed', 'bindingsDigest': args['--expected-bindings'], 'stages': [stage], 'reserved': {'items': 0, 'bytes': 0}}))",
+      ].join("\n"),
+    );
+    let now = 1000;
+    const closed = completion();
+
+    const native = createHousekeepingHost({
+      dataDir: path.join(root, "data"),
+      now: () => now,
+      retainWorker: () => ({ dispose: closed.resolve }),
+      recoverTemps: async (limits) => {
+        expect(limits).toMatchObject({
+          limit: 4,
+          maxBytes: 4,
+          budgetSeconds: 4,
+        });
+        now += 4000;
+
+        return Array.from({ length: 4 }, (_, i) => ({
+          allocationId: String(i),
+          pluginId: "fixture",
+          origin: "host-worker" as const,
+          tempDir: "/fixture",
+          status: "removed" as const,
+          reason: "fixture",
+          sizeBytes: 1,
+        }));
+      },
+    });
+
+    const preview = await native.adapterPreview(source);
+
+    const registration = await native.adapterAdopt({
+      revision: preview.revision,
+      previewDigest: preview.previewDigest,
+    });
+
+    const request = run({
+      startedAt: now,
+      registrationRevision: registration.revision,
+      bindingsDigest: registration.bindingsDigest,
+      budget: { maxItems: 10, maxBytes: 10, budgetSeconds: 10 },
+    });
+
+    await native.start({ run: request });
+    await closed.promise;
+    const result = await native.run({ id: request.id });
+    expect(result.stages).toEqual([
+      expect.objectContaining({
+        name: "process-private-temp",
+        items: 4,
+        bytes: 4,
+      }),
+      expect.objectContaining({
+        name: "cold-cache",
+        reason: "3",
+        items: 3,
+        bytes: 3,
+      }),
+    ]);
+    expect(
+      housekeepingStageBudget(result, "unused-plugin-artifacts", now + 3000),
+    ).toEqual({ maxItems: 3, maxBytes: 3, budgetSeconds: 3 });
+  },
+);
+
+it("rotates a one-item budget across host restarts without advancing apply on preview or duplicate start", async () => {
+  const dataDir = await directory();
+  let applies = 0;
+  let inspections = 0;
+
+  const open = () =>
+    createHousekeepingHost({
+      dataDir,
+      now: () => 1000,
+      retainWorker: () => ({ dispose() {} }),
+      recoverTemps: async () => {
+        applies++;
+
+        return [];
+      },
+      inspectTemps: async () => {
+        inspections++;
+
+        return [];
+      },
+    });
+
+  const budget = { maxItems: 1, maxBytes: 1, budgetSeconds: 1 };
+
+  async function finish(mode: "apply" | "preview") {
+    const host = open();
+    const closed = completion();
+    const req = run({ mode, startedAt: 1000, budget });
+    await host.start({ run: req }, () => ({ dispose: closed.resolve }));
+    await closed.promise;
+    const receipt = await host.run({ id: req.id });
+    expect(await open().start({ run: req })).toEqual(receipt);
+
+    return receipt;
+  }
+
+  expect((await finish("apply")).stages[0]?.state).toBe("complete");
+  expect((await finish("preview")).stages[0]?.state).toBe("complete");
+  const second = await finish("apply");
+  expect(second.stages[0]?.state).toBe("deferred");
+  expect(
+    housekeepingStageBudget(second, "unused-plugin-artifacts", 1000),
+  ).toEqual(budget);
+  expect((await finish("apply")).stages[0]?.state).toBe("complete");
+  expect([applies, inspections]).toEqual([2, 1]);
+});

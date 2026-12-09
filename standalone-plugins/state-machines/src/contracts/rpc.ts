@@ -84,16 +84,45 @@ const machineSummarySchema = z.strictObject({
   updatedAt: timestamp,
 });
 
+const sidebarStepSchema = z.strictObject({
+  invocationId: id,
+  threadId: id,
+  stateId: id,
+  stateTitle: z.string(),
+  status: attemptStatusSchema,
+  attempt: z.int().positive(),
+  dispatchedAt: timestamp.nullable(),
+  completedAt: timestamp.nullable().default(null),
+  failureReason: z.string().nullable(),
+  dismissedAt: timestamp.nullable(),
+  skipped: z.boolean().default(false),
+});
+
+const sidebarCycleSchema = z.strictObject({
+  key: z.string(),
+  label: z.string(),
+  title: z.string().nullable(),
+  updatedAt: timestamp,
+  completedAt: timestamp.nullable().default(null),
+  attentionKind: z.enum(["checkoff", "needs-input"]).nullable().default(null),
+  steps: z.array(sidebarStepSchema),
+});
+
 const sidebarInstanceSchema = z.strictObject({
   instanceId: id,
   lifecycle: lifecycleSchema,
   phase: phaseSchema.nullable(),
   stateId: id,
   stateTitle: z.string(),
+  checkEveryMs: z.int().positive().optional(),
   homeThreadId: id.nullable(),
   openAttentionCount: revision,
+  openCheckoffCount: revision.default(0),
+  openBlockedCount: revision.default(0),
+  skippedExceptionCount: revision.default(0),
   activeStepThreadIds: z.array(id),
   stepThreadIds: z.array(id),
+  cycles: z.array(sidebarCycleSchema).default([]),
   updatedAt: timestamp,
 });
 
@@ -102,6 +131,8 @@ const sidebarMachineSchema = z.strictObject({
   projectId: id,
   name: z.string(),
   openAttentionCount: revision,
+  openCheckoffCount: revision.default(0),
+  openBlockedCount: revision.default(0),
   instances: z.array(sidebarInstanceSchema),
   updatedAt: timestamp,
 });
@@ -325,6 +356,84 @@ export const controlOperationSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const cycleStepOverviewSchema = z.strictObject({
+  invocationId: id,
+  threadId: id.nullable(),
+  stateId: id,
+  stateTitle: z.string(),
+  status: attemptStatusSchema,
+  attempt: z.int().positive(),
+  dispatchedAt: timestamp.nullable(),
+  completedAt: timestamp.nullable(),
+  failureReason: z.string().nullable(),
+  dismissedAt: timestamp.nullable(),
+  skipped: z.boolean(),
+});
+
+const cycleHistoryEventSchema = z.strictObject({
+  cycleKey: z.string(),
+  label: z.string(),
+  title: z.string().nullable(),
+  updatedAt: timestamp,
+  outcome: z.string().nullable(),
+  prNumber: z.int().nullable(),
+  prUrl: z.string().nullable(),
+  threadId: id.nullable(),
+});
+
+export const cycleOverviewSchema = z.strictObject({
+  machineId: id,
+  machineName: z.string(),
+  instanceId: id,
+  instanceLifecycle: lifecycleSchema,
+  instancePhase: phaseSchema.nullable(),
+  cycleKey: z.string(),
+  label: z.string(),
+  title: z.string().nullable(),
+  verdict: z.string().nullable(),
+  rowState: z.enum(["checkoff", "needs-input", "running", "done"]),
+  statusLabel: z.string(),
+  regressionCount: revision,
+  updatedAt: timestamp,
+  completedAt: timestamp.nullable(),
+  primaryThreadId: id.nullable(),
+  homeThreadId: id.nullable(),
+  pendingAttention: z.array(attentionViewSchema),
+  skippedSteps: z.array(cycleStepOverviewSchema),
+  steps: z.array(cycleStepOverviewSchema),
+  rootCause: z.strictObject({
+    summary: z.string().nullable(),
+    location: z.string().nullable(),
+    issueSummary: z.string().nullable(),
+    issueKey: z.string().nullable(),
+    shortId: z.string().nullable(),
+    issueUrl: z.string().nullable(),
+    culpritExcerpt: z.string().nullable(),
+  }),
+  reproduction: z.strictObject({
+    status: z.enum(["verified", "skipped", "not-reproducible", "failed", "pending"]),
+    environment: z.string().nullable(),
+    command: z.string().nullable(),
+    threadId: id.nullable(),
+  }),
+  fix: z.strictObject({
+    summary: z.string().nullable(),
+    plan: z.string().nullable(),
+    branch: z.string().nullable(),
+    baseBranch: z.string().nullable(),
+    commitSha: z.string().nullable(),
+    prNumber: z.int().nullable(),
+    prUrl: z.string().nullable(),
+    reviewSummary: z.string().nullable(),
+    verificationReport: z.string().nullable(),
+    mergeCommit: z.string().nullable(),
+    lastOutcome: z.string().nullable(),
+  }),
+  telemetry: z.array(z.strictObject({ label: z.string(), value: z.string() })),
+  contextPairs: z.array(z.strictObject({ label: z.string(), value: z.string() })),
+  history: z.array(cycleHistoryEventSchema),
+});
+
 export const stateMachinesRpc = defineRpcContract({
   sm_machine_list: {
     input: z.strictObject({ projectId: id.nullable(), limit: z.int().min(1).max(100).optional() }),
@@ -500,6 +609,17 @@ export const stateMachinesRpc = defineRpcContract({
     input: z.strictObject({ projectId: id }),
     output: envelope(z.array(environmentOptionSchema)),
   },
+  sm_exception_dismiss: {
+    input: z.strictObject({ instanceId: id, invocationId: id }),
+    output: envelope(z.strictObject({ dismissedAt: timestamp })),
+  },
+  sm_cycle_inspect: {
+    input: z.strictObject({
+      instanceId: id,
+      cycleKey: z.string().min(1).max(400),
+    }),
+    output: envelope(cycleOverviewSchema),
+  },
 });
 
 export type RpcInstanceView = z.infer<typeof instanceViewSchema>;
@@ -511,3 +631,18 @@ export type RpcAttentionView = z.infer<typeof attentionViewSchema>;
 export type RpcHistoryEntry = z.infer<typeof historyEntrySchema>;
 
 export type RpcEnvironment = z.infer<typeof environmentOptionSchema>;
+
+export type RpcCycleOverview = z.infer<typeof cycleOverviewSchema>;
+
+const FAILURE_CAUSE_OUTCOMES = new Set(["failed", "timed-out", "cancelled", "uncertain"]);
+
+export function isCheckoffAttention(item: {
+  kind: string;
+  cause?: { outcome: string } | null;
+}): boolean {
+  if (item.kind !== "gate") return false;
+
+  if (item.cause && FAILURE_CAUSE_OUTCOMES.has(item.cause.outcome)) return false;
+
+  return true;
+}

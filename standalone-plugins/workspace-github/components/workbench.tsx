@@ -51,6 +51,11 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import {
+  ResourceContextMenu,
+  ResourceOverflowMenuItems,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -159,14 +164,27 @@ export function RailViews({
   return (
     <nav aria-label="Views" className="flex flex-col gap-px px-1.5">
       {workViews.map((entry) => (
-        <RailButton
+        <ResourceContextMenu
           key={entry.id}
-          icon={entry.icon}
           label={entry.label}
-          count={counts.get(entry.id) ?? 0}
-          selected={activeSaved === null && entry.id === view}
-          onSelect={() => onSelect(entry.id)}
-        />
+          items={[
+            {
+              label: `Open ${entry.label}`,
+              icon: "ArrowUpRight",
+              onSelect: () => onSelect(entry.id),
+            },
+          ]}
+        >
+          <div>
+            <RailButton
+              icon={entry.icon}
+              label={entry.label}
+              count={counts.get(entry.id) ?? 0}
+              selected={activeSaved === null && entry.id === view}
+              onSelect={() => onSelect(entry.id)}
+            />
+          </div>
+        </ResourceContextMenu>
       ))}
       {savedViews.length > 0 ? (
         <h3 className="flex h-7 items-center px-2.5 pt-2 text-2xs font-semibold uppercase tracking-wider text-subtle-foreground">
@@ -174,23 +192,47 @@ export function RailViews({
         </h3>
       ) : null}
       {savedViews.map((saved) => (
-        <RailButton
+        <ResourceContextMenu
           key={saved.id}
-          icon="Star"
           label={saved.name}
-          count={savedCounts.get(saved.id) ?? 0}
-          selected={activeSaved === saved.id}
-          onSelect={() => onApplySaved(saved)}
+          items={[
+            {
+              label: "Open view",
+              icon: "ArrowUpRight",
+              onSelect: () => onApplySaved(saved),
+            },
+            { kind: "separator" },
+            {
+              label: "Delete saved view",
+              icon: "Trash2",
+              tone: "destructive",
+              onSelect: () => onDeleteSaved(saved.id),
+            },
+          ]}
+          shouldOpen={(event) =>
+            !(event.target instanceof Element && event.target.closest("[data-view-delete]"))
+          }
         >
-          <button
-            type="button"
-            aria-label={`Delete saved view ${saved.name}`}
-            onClick={() => onDeleteSaved(saved.id)}
-            className="absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded bg-sidebar text-subtle-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/rail:opacity-100"
-          >
-            <Icon name="X" aria-hidden="true" className="size-3" />
-          </button>
-        </RailButton>
+          <div>
+            <RailButton
+              icon="Star"
+              label={saved.name}
+              count={savedCounts.get(saved.id) ?? 0}
+              selected={activeSaved === saved.id}
+              onSelect={() => onApplySaved(saved)}
+            >
+              <button
+                data-view-delete=""
+                type="button"
+                aria-label={`Delete saved view ${saved.name}`}
+                onClick={() => onDeleteSaved(saved.id)}
+                className="absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded bg-sidebar text-subtle-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/rail:opacity-100"
+              >
+                <Icon name="X" aria-hidden="true" className="size-3" />
+              </button>
+            </RailButton>
+          </div>
+        </ResourceContextMenu>
       ))}
       {namingState.kind === "naming" ? (
         <form
@@ -274,25 +316,44 @@ export function RailRepositories({
           const active = selected.includes(repo.toLowerCase());
 
           return (
-            <li key={repo}>
-              <button
-                type="button"
-                aria-pressed={active}
-                title={repo}
-                onClick={() => onToggle(repo)}
-                className={cn(
-                  "grid h-6 w-full grid-cols-[0.875rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2.5 text-left text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  laneClass(repo),
-                  active
-                    ? "bg-state-active text-foreground"
-                    : "text-foreground hover:bg-state-hover",
-                )}
-              >
-                <span className="wgh-lane-dot justify-self-center" aria-hidden="true" />
-                <span className="min-w-0 truncate">{repoName(repo)}</span>
-                <span className="tabular-nums text-subtle-foreground">{count}</span>
-              </button>
-            </li>
+            <ResourceContextMenu
+              key={repo}
+              label={repo}
+              items={[
+                {
+                  label: active ? "Show all repositories" : "Filter by repository",
+                  onSelect: () => onToggle(repo),
+                },
+                {
+                  label: "Copy repository name",
+                  icon: "Copy",
+                  onSelect: () =>
+                    void experimental_copyToClipboard({ text: repo }).then((copied) => {
+                      if (!copied) toast.error("Could not copy repository name");
+                    }),
+                },
+              ]}
+            >
+              <li>
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  title={repo}
+                  onClick={() => onToggle(repo)}
+                  className={cn(
+                    "grid h-6 w-full grid-cols-[0.875rem_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2.5 text-left text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    laneClass(repo),
+                    active
+                      ? "bg-state-active text-foreground"
+                      : "text-foreground hover:bg-state-hover",
+                  )}
+                >
+                  <span className="wgh-lane-dot justify-self-center" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{repoName(repo)}</span>
+                  <span className="tabular-nums text-subtle-foreground">{count}</span>
+                </button>
+              </li>
+            </ResourceContextMenu>
           );
         })}
       </ul>
@@ -812,6 +873,8 @@ function WorkRow({
 }) {
   const { item, triage } = entry;
   const navigate = experimental_useAppNavigate();
+  const { setAssignees } = useIssueMutations();
+  const [changingState, setChangingState] = useState(false);
   const { spawn, spawningKey } = useSpawn();
   const open = item.state === "OPEN";
   const pill = importantLabel(item.labels);
@@ -819,139 +882,222 @@ function WorkRow({
   const busy = spawningKey === key;
   const showReason = triage.group === "blocked" || triage.group === "follow-up";
   const agentLabel = item.kind === "pr" ? "Review" : "Work on";
+  const assigned = viewer !== null && item.assignees.includes(viewer);
+
+  const sharedItems: ResourceOverflowMenuItem[] = [
+    ...(item.kind === "issue"
+      ? [
+          {
+            label: item.state === "OPEN" ? "Close issue…" : "Reopen issue…",
+            onSelect: () => setChangingState(true),
+          },
+        ]
+      : []),
+    ...(item.kind === "issue" && item.state === "OPEN" && viewer !== null
+      ? [
+          {
+            label: assigned ? "Unassign me" : "Assign to me",
+            onSelect: () => {
+              const next = assigned
+                ? item.assignees.filter((login) => login !== viewer)
+                : [...item.assignees, viewer];
+
+              void setAssignees(item.repo, item.number, next).catch((error) => {
+                toast.error(errorText(error));
+              });
+            },
+          },
+        ]
+      : []),
+    ...(links?.map((link, index) => ({
+      label: `Open agent chat${links.length > 1 ? ` ${index + 1}` : ""}`,
+      onSelect: () => navigate.toThread(link.threadId),
+    })) ?? []),
+    ...(item.kind === "issue" || (links?.length ?? 0) > 0 ? [{ kind: "separator" as const }] : []),
+    {
+      label: "Open on GitHub ↗",
+      onSelect: () => navigate.openUrl(item.url),
+    },
+    {
+      label: "Copy link",
+      icon: "Copy",
+      onSelect: () => {
+        void experimental_copyToClipboard({ text: item.url }).then((copied) => {
+          if (!copied) toast.error("Could not copy the link");
+        });
+      },
+    },
+  ];
+
+  const contextMenuItems: ResourceOverflowMenuItem[] = [
+    {
+      label: "Inspect",
+      icon: "ArrowUpRight",
+      onSelect: onOpen,
+    },
+    { kind: "separator" },
+    ...sharedItems,
+    {
+      label: `Copy #${item.number}`,
+      icon: "Copy",
+      onSelect: () => {
+        void experimental_copyToClipboard({ text: `#${item.number}` }).then((copied) => {
+          if (!copied) toast.error("Could not copy the number");
+        });
+      },
+    },
+  ];
 
   return (
-    <li
-      className="wgh-row grid h-8 grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 pl-4 pr-3"
-      data-selected={active}
+    <ResourceContextMenu
+      label={`Actions for #${item.number}`}
+      items={contextMenuItems}
+      shouldOpen={(event) =>
+        !(event.target instanceof Element && event.target.closest(".wgh-row-actions"))
+      }
     >
-      <StateGlyph kind={item.kind} state={item.state} draft={itemIsDraft(item)} />
-      <button
-        type="button"
-        data-row-key={key}
-        tabIndex={tabbable ? 0 : -1}
-        aria-current={active ? "true" : undefined}
-        onClick={onSelect}
-        onDoubleClick={onOpen}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            onOpen();
-          } else if (event.key === "o" && !event.metaKey && !event.ctrlKey) {
-            event.preventDefault();
-            navigate.openUrl(item.url);
-          }
-        }}
-        className="flex h-8 min-w-0 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      <li
+        className="wgh-row grid h-8 grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 pl-4 pr-3"
+        data-selected={active}
       >
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            active ? "font-medium text-foreground" : "text-foreground",
-            item.state !== "OPEN" && "text-muted-foreground",
-          )}
+        <StateGlyph kind={item.kind} state={item.state} draft={itemIsDraft(item)} />
+        <button
+          type="button"
+          data-row-key={key}
+          tabIndex={tabbable ? 0 : -1}
+          aria-current={active ? "true" : undefined}
+          onClick={onSelect}
+          onDoubleClick={onOpen}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onOpen();
+            } else if (event.key === "o" && !event.metaKey && !event.ctrlKey) {
+              event.preventDefault();
+              navigate.openUrl(item.url);
+            }
+          }}
+          className="flex h-8 min-w-0 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          {item.title}
-        </span>
-        <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">#{item.number}</span>
-        {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
-        {pill === null ? null : <LabelPill label={pill} />}
-        {showReason ? (
-          <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">
-            {triage.reason}
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              active ? "font-medium text-foreground" : "text-foreground",
+              item.state !== "OPEN" && "text-muted-foreground",
+            )}
+          >
+            {item.title}
           </span>
-        ) : null}
-      </button>
-      <span className="flex items-center gap-3">
-        <RepoTag
-          repo={item.repo}
-          className="hidden w-24 @[24rem]/wgh-list:flex @[40rem]/wgh-list:w-32"
-        />
-        {item.kind === "pr" && open ? (
-          <span className="hidden w-4 justify-center @[36rem]/wgh-list:flex">
-            <ChecksGlyph checks={item.checks} />
+          <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">
+            #{item.number}
           </span>
-        ) : (
-          <span className="hidden w-4 @[36rem]/wgh-list:block" />
-        )}
-        <span className="hidden w-12 @[44rem]/wgh-list:flex">
-          {item.additions !== undefined && item.deletions !== undefined ? (
-            <DiffBar additions={item.additions} deletions={item.deletions} />
+          {item.kind === "pr" && itemIsDraft(item) ? <DraftPill /> : null}
+          {pill === null ? null : <LabelPill label={pill} />}
+          {showReason ? (
+            <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[40rem]/wgh-list:inline">
+              {triage.reason}
+            </span>
           ) : null}
+        </button>
+        <span className="flex items-center gap-3">
+          <RepoTag
+            repo={item.repo}
+            className="hidden w-24 @[24rem]/wgh-list:flex @[40rem]/wgh-list:w-32"
+          />
+          {item.kind === "pr" && open ? (
+            <span className="hidden w-4 justify-center @[36rem]/wgh-list:flex">
+              <ChecksGlyph checks={item.checks} />
+            </span>
+          ) : (
+            <span className="hidden w-4 @[36rem]/wgh-list:block" />
+          )}
+          <span className="hidden w-12 @[44rem]/wgh-list:flex">
+            {item.additions !== undefined && item.deletions !== undefined ? (
+              <DiffBar additions={item.additions} deletions={item.deletions} />
+            ) : null}
+          </span>
+          <Avatar login={item.author} className="hidden @[44rem]/wgh-list:block" />
+          <Age iso={item.updatedAt} className="w-7 text-right" />
         </span>
-        <Avatar login={item.author} className="hidden @[44rem]/wgh-list:block" />
-        <Age iso={item.updatedAt} className="w-7 text-right" />
-      </span>
-      <div className="wgh-row-actions" onClick={(event) => event.stopPropagation()}>
-        {links === undefined || links.length === 0 ? null : (
+        <div className="wgh-row-actions" onClick={(event) => event.stopPropagation()}>
+          {links === undefined || links.length === 0 ? null : (
+            <Button
+              size="icon"
+              variant="ghost"
+              tabIndex={active ? 0 : -1}
+              className="size-6 text-muted-foreground"
+              aria-label={`Open agent chat for #${item.number}`}
+              onClick={() => navigate.toThread(links[links.length - 1]!.threadId)}
+            >
+              <Icon name="Bot" aria-hidden="true" className="size-3.5" />
+            </Button>
+          )}
+          {open ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              tabIndex={active ? 0 : -1}
+              disabled={spawningKey !== null}
+              aria-busy={busy}
+              className="size-6 text-muted-foreground"
+              aria-label={`${agentLabel} ${item.repo}#${item.number} with agent`}
+              onClick={() => spawn(item.kind, item.repo, item.number)}
+            >
+              <Icon name={busy ? "Spinner" : "Sparkles"} aria-hidden="true" className="size-3.5" />
+            </Button>
+          ) : null}
+          {triage.group === "ready" ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              tabIndex={active ? 0 : -1}
+              className="size-6 text-success-foreground"
+              aria-label={`Merge #${item.number}…`}
+              onClick={onOpen}
+            >
+              <Icon
+                name="GitMerge"
+                aria-hidden="true"
+                className="size-3.5 text-success-foreground"
+              />
+            </Button>
+          ) : null}
           <Button
             size="icon"
             variant="ghost"
             tabIndex={active ? 0 : -1}
             className="size-6 text-muted-foreground"
-            aria-label={`Open agent chat for #${item.number}`}
-            onClick={() => navigate.toThread(links[links.length - 1]!.threadId)}
+            aria-label={`Open #${item.number} on GitHub`}
+            onClick={() => navigate.openUrl(item.url)}
           >
-            <Icon name="Bot" aria-hidden="true" className="size-3.5" />
+            <Icon name="ExternalLink" aria-hidden="true" className="size-3.5" />
           </Button>
-        )}
-        {open ? (
-          <Button
-            size="icon"
-            variant="ghost"
-            tabIndex={active ? 0 : -1}
-            disabled={spawningKey !== null}
-            aria-busy={busy}
-            className="size-6 text-muted-foreground"
-            aria-label={`${agentLabel} ${item.repo}#${item.number} with agent`}
-            onClick={() => spawn(item.kind, item.repo, item.number)}
-          >
-            <Icon name={busy ? "Spinner" : "Sparkles"} aria-hidden="true" className="size-3.5" />
-          </Button>
-        ) : null}
-        {triage.group === "ready" ? (
-          <Button
-            size="icon"
-            variant="ghost"
-            tabIndex={active ? 0 : -1}
-            className="size-6 text-success-foreground"
-            aria-label={`Merge #${item.number}…`}
-            onClick={onOpen}
-          >
-            <Icon name="GitMerge" aria-hidden="true" className="size-3.5 text-success-foreground" />
-          </Button>
-        ) : null}
-        <Button
-          size="icon"
-          variant="ghost"
-          tabIndex={active ? 0 : -1}
-          className="size-6 text-muted-foreground"
-          aria-label={`Open #${item.number} on GitHub`}
-          onClick={() => navigate.openUrl(item.url)}
-        >
-          <Icon name="ExternalLink" aria-hidden="true" className="size-3.5" />
-        </Button>
-        <RowMenu item={item} links={links} tabbable={active} viewer={viewer} />
-      </div>
-    </li>
+          <RowMenu
+            item={item}
+            tabbable={active}
+            items={sharedItems}
+            changingState={changingState}
+            onChangingStateChange={setChangingState}
+          />
+        </div>
+      </li>
+    </ResourceContextMenu>
   );
 }
 
 function RowMenu({
   item,
-  links,
   tabbable,
-  viewer,
+  items,
+  changingState,
+  onChangingStateChange,
 }: {
   item: Item;
-  links: ThreadLink[] | undefined;
   tabbable: boolean;
-  viewer: string | null;
+  items: readonly ResourceOverflowMenuItem[];
+  changingState: boolean;
+  onChangingStateChange: (open: boolean) => void;
 }) {
-  const navigate = experimental_useAppNavigate();
-  const { setAssignees } = useIssueMutations();
-  const [changingState, setChangingState] = useState(false);
-
   return (
     <>
       <DropdownMenu>
@@ -967,32 +1113,7 @@ function RowMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {item.kind === "issue" ? (
-            <DropdownMenuItem onSelect={() => setChangingState(true)}>
-              {item.state === "OPEN" ? "Close issue…" : "Reopen issue…"}
-            </DropdownMenuItem>
-          ) : null}
-          {item.kind === "issue" && item.state === "OPEN" && viewer !== null ? (
-            <ViewerAssignItem item={item} viewer={viewer} setAssignees={setAssignees} />
-          ) : null}
-          {links?.map((link, index) => (
-            <DropdownMenuItem key={link.threadId} onSelect={() => navigate.toThread(link.threadId)}>
-              Open agent chat{links.length > 1 ? ` ${index + 1}` : ""}
-            </DropdownMenuItem>
-          ))}
-          {item.kind === "issue" || (links?.length ?? 0) > 0 ? <DropdownMenuSeparator /> : null}
-          <DropdownMenuItem onSelect={() => navigate.openUrl(item.url)}>
-            Open on GitHub ↗
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              void experimental_copyToClipboard({ text: item.url }).then((copied) => {
-                if (!copied) toast.error("Could not copy the link");
-              });
-            }}
-          >
-            Copy link
-          </DropdownMenuItem>
+          <ResourceOverflowMenuItems items={items} surface="dropdown" />
         </DropdownMenuContent>
       </DropdownMenu>
       {item.kind === "issue" ? (
@@ -1002,38 +1123,10 @@ function RowMenu({
           number={item.number}
           state={item.state}
           open={changingState}
-          onOpenChange={setChangingState}
+          onOpenChange={onChangingStateChange}
         />
       ) : null}
     </>
-  );
-}
-
-function ViewerAssignItem({
-  item,
-  viewer,
-  setAssignees,
-}: {
-  item: Item;
-  viewer: string;
-  setAssignees: ReturnType<typeof useIssueMutations>["setAssignees"];
-}) {
-  const assigned = item.assignees.includes(viewer);
-
-  return (
-    <DropdownMenuItem
-      onSelect={() => {
-        const next = assigned
-          ? item.assignees.filter((login) => login !== viewer)
-          : [...item.assignees, viewer];
-
-        void setAssignees(item.repo, item.number, next).catch((error) => {
-          toast.error(errorText(error));
-        });
-      }}
-    >
-      {assigned ? "Unassign me" : "Assign to me"}
-    </DropdownMenuItem>
   );
 }
 

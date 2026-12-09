@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Toaster, toast } from "sonner";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { makeHostResponse } from "@omnyo/plugin-sdk/testing";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { z } from "zod";
 import { policySchema, storageRpc } from "./src/contract.js";
 import { rpcContract as worktreesRpc } from "./src/worktrees/contract.js";
@@ -153,10 +154,10 @@ function fixture(
   const slot = renderSlot<{ subPath: string }>(
     {
       component: (props) => (
-        <>
+        <TooltipProvider>
           <Component {...props} />
           <Toaster />
-        </>
+        </TooltipProvider>
       ),
     },
     { subPath },

@@ -16,7 +16,7 @@ export const MOCK_VIEWS = [
   },
   {
     id: "new",
-    label: "New thread",
+    label: "New chat",
     exercises:
       "sidebar row hover, empty canvas, composer ring on a focused empty prompt, muted placeholder copy",
   },

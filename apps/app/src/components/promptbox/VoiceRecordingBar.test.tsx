@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderUi,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { VoiceRecordingBar } from "./VoiceRecordingBar";
 
 vi.mock("./WaveformVisualizer.js", () => ({
@@ -11,6 +17,9 @@ vi.mock("./WaveformVisualizer.js", () => ({
 vi.mock("@omnyo/shared-ui/icon", () => ({
   Icon: ({ name }: { name: string }) => <span data-icon-name={name} />,
 }));
+
+const render = (ui: Parameters<typeof renderUi>[0]) =>
+  renderUi(ui, { wrapper: TooltipProvider });
 
 afterEach(cleanup);
 

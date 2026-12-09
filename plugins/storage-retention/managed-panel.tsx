@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
   MANAGED_HOLDING_MS,
@@ -311,22 +312,24 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
       {open && (
         <div className="space-y-4">
           {error !== null && (
-            <div
+            <Notice
               role="alert"
-              className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive-text"
+              tone="error"
+              actions={
+                state === null ? (
+                  <Button
+                    variant="soft"
+                    size="xs"
+                    disabled={loading}
+                    onClick={() => void refresh()}
+                  >
+                    Try again
+                  </Button>
+                ) : null
+              }
             >
-              <p>{error}</p>
-              {state === null && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={loading}
-                  onClick={() => void refresh()}
-                >
-                  Try again
-                </Button>
-              )}
-            </div>
+              {error}
+            </Notice>
           )}
           {loading && (
             <p role="status" className="text-xs text-muted-foreground">
