@@ -2780,13 +2780,14 @@ describe("finished subtitles", () => {
       },
     );
 
-    const banner = await screen.findByRole("alert", { name: "Child run failed" });
-    expect(banner.textContent).toContain("Child run failed");
+    const banner = await screen.findByRole("alert", { name: "Child chat failed" });
+    expect(banner.textContent).toContain("Child chat failed");
     expect(banner.textContent).toContain("Replicate bug: Daybreak Blue hardware key required");
     expect(banner.textContent).toContain("Approve or dismiss this run on the failed child chat.");
     expect(banner.textContent).not.toContain("Next owner unconfirmed");
+    expect(banner.textContent).not.toContain("Next:");
 
-    fireEvent.click(within(banner).getByRole("button", { name: "Open failed chat" }));
+    fireEvent.click(within(banner).getByRole("button", { name: "Open chat" }));
 
     expect(slot.inspection.navigateCalls).toEqual([
       {
@@ -2809,6 +2810,62 @@ describe("finished subtitles", () => {
       turnId: "turn_1",
       noticeAction: null,
     });
+  });
+
+  it("names a failed background job without chat actions that cannot reach it", async () => {
+    const { rpc } = fixtures();
+    const retrySpy = vi.fn<GlanceRpc["work.retryFailure"]>(() => ({ ok: true as const }));
+    const dismissSpy = vi.fn<GlanceRpc["work.dismissFailure"]>(() => ({ ok: true as const }));
+
+    const failedWork: ServerWork = {
+      ...serverWork("failed", "Private release 1.0.323 stopped", ["You"]),
+      failures: [
+        {
+          code: "private-release-failed",
+          text: "Private release 1.0.323 (iOS build 132) stopped: the release commit left main.",
+          sourceId: "1.0.323-ios-132",
+        },
+        {
+          code: "private-release-failed",
+          text: "Private release 1.0.321 (iOS build 131) stopped: Unexpected end of JSON input.",
+          sourceId: "1.0.321-ios-131",
+        },
+        {
+          code: "private-release-failed",
+          text: "Private release 1.0.320 (iOS build 130) stopped: origin/main kept advancing.",
+          sourceId: "1.0.320-ios-130",
+        },
+      ],
+    };
+
+    const slot = renderSlot(
+      composerReadiness(),
+      {},
+      {
+        pluginId: "glance",
+        rpc: { ...rpc, "work.retryFailure": retrySpy, "work.dismissFailure": dismissSpy },
+        composer: { scope: { kind: "thread", threadId: "thr_release" } },
+        sidebarThreads: { threads: [thread("thr_release")] },
+        experimental_threadWork: { thr_release: failedWork },
+      },
+    );
+
+    const banner = await screen.findByRole("alert", { name: "Background job failed" });
+    expect(banner.textContent).toContain("stopped: the release commit left main.");
+    expect(banner.textContent).not.toContain("Child");
+    expect(banner.textContent).not.toContain("Next:");
+    expect(banner.textContent).not.toContain("1.0.321");
+
+    for (const name of ["Open chat", "Retry", "Dismiss"])
+      expect(within(banner).queryByRole("button", { name })).toBeNull();
+
+    fireEvent.click(within(banner).getByRole("button", { name: "+2 more" }));
+    expect(banner.textContent).toContain("Unexpected end of JSON input.");
+    expect(banner.textContent).toContain("origin/main kept advancing.");
+    expect(within(banner).getByRole("button", { name: "Show less" })).toBeTruthy();
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    expect(retrySpy).not.toHaveBeenCalled();
+    expect(dismissSpy).not.toHaveBeenCalled();
   });
 
   it("renders amber non-blocking warning banners for skipped notices and dismisses via noticeAction", async () => {
@@ -2912,7 +2969,9 @@ describe("finished subtitles", () => {
     );
 
     const strip = await slot.findByRole("alert", { name: "Run failed" });
-    expect(strip.textContent).toContain("You · Retry or dismiss");
-    expect(strip.textContent).not.toContain("Next owner unconfirmed");
+    expect(strip.textContent).toContain("The run stopped on a sandbox limit.");
+    expect(strip.textContent).not.toContain("Next");
+    expect(within(strip).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 });

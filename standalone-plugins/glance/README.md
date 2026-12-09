@@ -67,8 +67,14 @@ without opening the chat card and disappears when the chat has new work. The inl
 phone card leaves Archive to this row and wraps its summary text.
 
 Blocked, failed and notice banners above the composer use the shared one-row
-`Notice`: a tone icon, the title, the reason, the next actor and Retry, Dismiss or
-Open failed chat on a single 32 px line that wraps only when the text needs it.
+`Notice`: a tone icon, the title, the reason and the actions on a single 32 px line
+that wraps only when the text needs it. A failure names its source: **Run failed**
+for this chat's own turn, **Child chat failed** for a delegated chat, and
+**Background job failed** for a job another plugin or script reported, such as a
+private release. Only actions that reach that source appear: Open chat and Retry
+for a child chat, Retry for this chat's run, and an icon Dismiss for either. A
+background job owns its failure, so its banner has no chat actions; the job clears
+it. Further failures sit behind a "+N more" toggle instead of taking extra lines.
 
 The side card counts as seen while it shows. The title bar pill counts only while
 its card is open. Older hosts keep the card above the composer.
