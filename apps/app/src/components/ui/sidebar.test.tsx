@@ -1142,10 +1142,15 @@ describe("mobile sidebar persistence", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
 
     const openingPanel = getMobilePanel();
-    expect(openingPanel?.dataset.state).toBe("open");
-    expect(openingPanel?.hasAttribute("inert")).toBe(false);
     expect(getDrawerPanelTranslate()).toBe(DRAWER_OPEN_TRANSLATE);
     expect(inset.style.translate).toBe("");
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(openingPanel?.dataset.state).toBe("open");
+    expect(openingPanel?.hasAttribute("inert")).toBe(false);
+
     settleMobileToggle();
 
     const openPanel = getMobilePanel();
@@ -2199,14 +2204,161 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
       throw new Error("Expected mobile sidebar panel and content");
     }
 
-    expect(panel.dataset.state).toBe("open");
-    expect(panel.hasAttribute("inert")).toBe(false);
     expect(panel.style.scale).toBe("1");
     expect(panel.style.transition).toContain("220ms linear(");
     expect(content.style.filter).toBe("blur(0px)");
+    expect(screen.getByTestId("sidebar-mobile-backdrop").style.pointerEvents).toBe("auto");
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(panel.dataset.state).toBe("open");
+    expect(panel.hasAttribute("inert")).toBe(false);
 
     settleMobileToggle();
     expect(panel.style.scale).toBe("");
     expect(content.style.filter).toBe("");
+  });
+
+  it("drives tap-open via WAAPI animations without synchronous getComputedStyle reflows and cancels cleanly on interruption", () => {
+    vi.useFakeTimers();
+
+    const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+
+    const animateCalls: Array<{
+      target: HTMLElement;
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null;
+      options: number | KeyframeAnimationOptions | undefined;
+      cancel: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value(
+        this: HTMLElement,
+        keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+        options?: number | KeyframeAnimationOptions,
+      ) {
+        const cancel = vi.fn();
+        animateCalls.push({ target: this, keyframes, options, cancel });
+
+        return {
+          cancel,
+          playState: "running",
+        } as unknown as Animation;
+      },
+    });
+
+    try {
+      renderCompactSidebarHarness();
+      settleMobileRealization();
+
+      const panel = getMobilePanel();
+      const content = panel?.querySelector('[data-sidebar="sidebar"]');
+      const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
+      const veil = document.querySelector("[data-sidebar-mobile-veil]");
+      const inset = document.querySelector('[data-sidebar="inset"]');
+
+      if (
+        panel === null ||
+        !(content instanceof HTMLElement) ||
+        !(veil instanceof HTMLElement) ||
+        !(inset instanceof HTMLElement)
+      ) {
+        throw new Error("Expected mobile sidebar elements");
+      }
+
+      const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+
+      const overlayTargets = new Set<Element>([
+        panel,
+        content,
+        backdrop,
+        veil,
+      ]);
+
+      expect(
+        getComputedStyleSpy.mock.calls.filter(([el]) =>
+          overlayTargets.has(el),
+        ),
+      ).toHaveLength(0);
+      expect(panel.style.translate).toBe("0px");
+      expect(panel.style.scale).toBe("1");
+      expect(panel.style.opacity).toBe("1");
+      expect(content.style.filter).toBe("blur(0px)");
+      expect(backdrop.style.opacity).toBe("1");
+      expect(backdrop.style.pointerEvents).toBe("auto");
+      expect(veil.style.translate).toBe("0vw");
+      expect(veil.style.opacity).toBe("1");
+      expect(inset.style.scale).toBe("0.96");
+
+      const animatedTargets = animateCalls.map((call) => call.target);
+      expect(animatedTargets).toEqual([
+        panel,
+        content,
+        backdrop,
+        veil,
+        veil,
+        inset,
+      ]);
+
+      const panelCall = animateCalls[0];
+      expect(panelCall?.options).toMatchObject({
+        duration: SIDEBAR_MOBILE_SPRING.durationMs,
+      });
+      expect(
+        typeof panelCall?.options === "object" && panelCall.options.easing,
+      ).toContain("linear(");
+
+      const initialBatch = animateCalls.slice();
+      expect(initialBatch.every((call) => call.cancel.mock.calls.length === 0)).toBe(
+        true,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(panel.dataset.state).toBe("open");
+      expect(panel.hasAttribute("inert")).toBe(false);
+
+      fireTouch(backdrop, "touchstart", createTouch(360, 160));
+      fireTouch(window, "touchmove", createTouch(180, 164));
+      expect(
+        initialBatch.every((call) => call.cancel.mock.calls.length === 1),
+      ).toBe(true);
+
+      fireTouchEnd(window, createTouch(180, 164));
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+
+      animateCalls.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+      expect(panel.dataset.state).toBe("closed");
+      fireTouch(inset, "touchstart", createTouch(40, 160));
+      fireTouch(window, "touchmove", createTouch(180, 160));
+      fireTouchEnd(window, createTouch(48, 160));
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(panel.dataset.state).toBe("closed");
+      settleMobileToggle();
+      expect(panel.dataset.state).toBe("closed");
+    } finally {
+      if (originalAnimateDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "animate",
+          originalAnimateDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      }
+    }
   });
 });
