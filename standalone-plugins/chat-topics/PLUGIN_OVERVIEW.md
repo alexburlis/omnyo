@@ -27,21 +27,18 @@ Use the row menu to open a split.
 
 ## Chat groups
 
-Select chats, then right-click and choose **Group** or press Command+G to put
-them in a named folder. A folder appears once, in the section of its most
-urgent chat, and nests its chats beneath it; pinned and shelved chats stay in
-Pinned and on the Shelf. Click a folder to collapse it, or right-click it to
-rename or ungroup it.
+Select chats and choose **Group** from the row menu or press Command+G.
+The folder appears in its most urgent chat's section. Pinned and shelved
+chats stay in their sections. Click the folder to collapse it. Right-click
+to rename or ungroup it.
 
 ## Inbox
 
-Pick the Inbox in Omnyo's rail to see one card per chat: Question, Result,
-Returned, Problem, Runs and Chain, plus Waiting lists for what is on you and
-what comes back by itself. The pinned header counts what needs you, runs, is
-finished and waits; click a count to filter the list. Answer a question from its
-card, read a running chat's current step and todo progress in its row, and hover
-a row (or tap its ring on a phone) for details and actions. Click a card to open
-its chat, or use the keyboard:
+Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
+Chain. Waiting lists show what needs you and what returns on its own. Click
+a header count to filter by needs you, running, finished or waiting. Answer
+on the card. Running rows show the current step and todo progress. Hover a row
+or tap its ring for details and actions. Click a card to open its chat.
 
 | Key          | Action                                                 |
 | ------------ | ------------------------------------------------------ |
