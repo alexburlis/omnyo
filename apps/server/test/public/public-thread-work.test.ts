@@ -10,6 +10,8 @@ import {
   publishThreadWork,
   queuedThreadMessages,
   setPendingInteractionResolving,
+  setPluginKvValue,
+  setPluginSettingsValues,
   threadFailures,
   threads,
 } from "@omnyo/db";
@@ -33,6 +35,7 @@ import {
   seedThreadFixture,
 } from "../helpers/seed.js";
 import { textInput } from "../helpers/prompt-input.js";
+import { setThreadWorkContributorStates } from "../../src/services/threads/thread-work.js";
 import { writeReceipt } from "../../src/services/inbox/engine.js";
 import {
   insertConditions,
@@ -81,7 +84,12 @@ function seedConversationEvent(
 async function seedAssessedTurn(
   harness: TestAppHarness,
   threadId: string,
-  { requestSeq = 1, completedSeq = 3, report = true } = {},
+  {
+    requestSeq = 1,
+    completedSeq = 3,
+    report = true,
+    pluginId = "composer-predictions",
+  } = {},
 ) {
   seedConversationEvent(harness, threadId, requestSeq, "client/turn/requested");
   seedConversationEvent(harness, threadId, requestSeq + 1, "turn/started");
@@ -98,7 +106,7 @@ async function seedAssessedTurn(
 
   const { basis } = await read(harness, threadId);
 
-  const published = await publish(harness, threadId, "composer-predictions", {
+  const published = await publish(harness, threadId, pluginId, {
     kind: "assessment",
     assessment: {
       basis,
@@ -403,6 +411,116 @@ describe("shared thread work API", () => {
           archiveReady: false,
         });
         expect(snapshot.counts.needsYou).toBe(1);
+      });
+    },
+  );
+
+  it.each([undefined, "codex"])(
+    "accepts a current Fixed Codex prediction (%s) only in its originating mode",
+    async (provider) => {
+      await withTestHarness(async (harness) => {
+        const { thread } = seedThreadFixture(harness);
+        const pluginId = "omnyo--composer-predictions";
+        setPluginSettingsValues(harness.db, pluginId, {
+          provider: JSON.stringify("codex"),
+        });
+
+        const basis = await seedAssessedTurn(harness, thread.id, {
+          report: false,
+          pluginId,
+        });
+
+        const prediction = {
+          provider,
+          sourceSeq: 3,
+          state: {
+            threadId: thread.id,
+            basis,
+            status: "ready",
+            archiveReadiness: { ready: true },
+          },
+        };
+
+        const save = (record: typeof prediction) =>
+          setPluginKvValue(
+            harness.db,
+            pluginId,
+            `prediction:v1:${thread.id}`,
+            JSON.stringify(record),
+          );
+
+        save(prediction);
+        const contributor = new Map([[pluginId, false]]);
+        setThreadWorkContributorStates(harness.db, () => contributor);
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+        contributor.set(pluginId, true);
+        const initial = await read(harness, thread.id);
+        expect(initial.archive.recommended, initial.archive.reason).toBe(true);
+        seedChatCompletionReport(harness.db, thread.id, "turn-1", 1);
+        setPluginSettingsValues(harness.db, pluginId, {
+          provider: JSON.stringify("same-chat"),
+        });
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+        setPluginSettingsValues(harness.db, pluginId, {
+          provider: JSON.stringify("codex"),
+        });
+
+        for (const stale of [
+          { ...prediction, sourceSeq: 2 },
+          {
+            ...prediction,
+            state: { ...prediction.state, basis: "stale-basis" },
+          },
+          { ...prediction, provider: "same-chat" },
+        ]) {
+          save(stale);
+          expect((await read(harness, thread.id)).archive.recommended).toBe(
+            false,
+          );
+        }
+
+        save(prediction);
+        setPluginSettingsValues(harness.db, pluginId, { enabled: "false" });
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+        setPluginSettingsValues(harness.db, pluginId, { enabled: "true" });
+        setPluginKvValue(
+          harness.db,
+          pluginId,
+          `completion-report:v1:${thread.id}`,
+          JSON.stringify({
+            turnId: "turn-1",
+            requestSeq: 1,
+            report: {
+              status: "open",
+              blocker: "Verification is incomplete.",
+              next: "Run the acceptance check.",
+            },
+          }),
+        );
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+        seedChatCompletionReport(harness.db, thread.id, "turn-1", 1);
+        expect((await read(harness, thread.id)).archive.recommended).toBe(true);
+        await publish(harness, thread.id, "callback-owner", activeSignals);
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
+        await publish(harness, thread.id, "callback-owner", {
+          kind: "signals",
+          signals: { ...activeSignals.signals, activity: [] },
+        });
+        expect((await read(harness, thread.id)).archive.recommended).toBe(true);
+        seedConversationEvent(harness, thread.id, 4, "client/turn/requested");
+        expect((await read(harness, thread.id)).archive.recommended).toBe(
+          false,
+        );
       });
     },
   );

@@ -12,6 +12,7 @@ import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-comp
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
   BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
+  MACOS_CHROME_CONTROL_AXIS_CLASS,
   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
 } from "@/lib/omnyo-desktop";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
@@ -116,6 +117,51 @@ it("puts desktop headers on the card without a seam and adds the transcript fade
   expect(
     header?.querySelector("[data-page-header-fade]")?.classList.contains("h-4"),
   ).toBe(true);
+});
+
+describe("row height and control axis", () => {
+  function renderRow({ dense, framed }: { dense: boolean; framed: boolean }): {
+    header: string;
+    row: string;
+  } {
+    window.omnyoDesktop = createOmnyoDesktopApi(macosDesktopInfo);
+    render(
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        <SidebarProvider open framed={framed}>
+          <AppPageHeader dense={dense} />
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    return {
+      header: document.querySelector("header")?.className ?? "",
+      row: screen.getByTestId("app-page-header-content-row").className,
+    };
+  }
+
+  it("uses the 40px row only for a dense header inside the framed card", () => {
+    expect(renderRow({ dense: true, framed: true }).header).toContain(
+      "[--omnyo-app-chrome-row-height:2.5rem]",
+    );
+    cleanup();
+    expect(renderRow({ dense: false, framed: true }).header).not.toContain(
+      "--omnyo-app-chrome-row-height:",
+    );
+    cleanup();
+    expect(renderRow({ dense: true, framed: false }).header).not.toContain(
+      "--omnyo-app-chrome-row-height:",
+    );
+  });
+
+  it("follows the traffic-light axis only while the header is the window's title row", () => {
+    expect(renderRow({ dense: false, framed: false }).row).toContain(
+      MACOS_CHROME_CONTROL_AXIS_CLASS,
+    );
+    cleanup();
+    expect(renderRow({ dense: false, framed: true }).row).not.toContain(
+      MACOS_CHROME_CONTROL_AXIS_CLASS,
+    );
+  });
 });
 
 it("keeps compact header surfaces and omits the desktop fade", () => {

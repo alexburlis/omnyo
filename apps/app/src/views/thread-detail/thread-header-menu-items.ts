@@ -170,19 +170,19 @@ export function buildThreadHeaderMenuItems({
     },
   });
 
-  if (isCompactViewport) {
-    if (requestShare !== undefined) {
-      items.push({
-        key: "thread/share",
-        group: THREAD_HEADER_ACTIONS_GROUP,
-        action: {
-          icon: "Share",
-          label: "Share chat…",
-          run: requestShare,
-        },
-      });
-    }
+  if (requestShare !== undefined) {
+    items.push({
+      key: "thread/share",
+      group: THREAD_HEADER_ACTIONS_GROUP,
+      action: {
+        icon: "Share",
+        label: "Share chat…",
+        run: requestShare,
+      },
+    });
+  }
 
+  if (isCompactViewport) {
     items.push(
       ...buildLineageMenuItems(lineageSource, lineageDestinations, navigate),
     );

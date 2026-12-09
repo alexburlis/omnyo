@@ -56,13 +56,11 @@ import { useTeamMe, useTeamMembers } from "@/lib/team";
 
 export interface SharePopoverProps {
   threadId: string;
-  threadTitle?: string;
-  compact?: boolean;
   align?: "start" | "center" | "end";
   className?: string;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  hideTrigger?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger: "when-shared" | "hidden";
 }
 
 const PERMISSION_LABELS: Record<ThreadSharePermission, string> = {
@@ -70,25 +68,6 @@ const PERMISSION_LABELS: Record<ThreadSharePermission, string> = {
   comment: "Can comment",
   edit: "Can edit",
 };
-
-function ShareGlyph({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M12 3v12" />
-      <path d="m7.5 7.5 4.5-4.5 4.5 4.5" />
-      <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
-    </svg>
-  );
-}
 
 function toThreadPermission(value: string): ThreadSharePermission {
   if (value === "edit" || value === "comment") {
@@ -167,21 +146,16 @@ function describeAuditEvent(
 
 export function SharePopover({
   threadId,
-  threadTitle: _threadTitle,
-  compact = false,
   align = "end",
   className,
-  open: openProp,
-  onOpenChange,
-  hideTrigger = false,
+  open,
+  onOpenChange: setOpen,
+  trigger,
 }: SharePopoverProps) {
   const teamMeQuery = useTeamMe();
   const teamMe = teamMeQuery.data;
   const hasTeam = Boolean(teamMe?.hasTeam);
 
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = openProp ?? internalOpen;
-  const setOpen = onOpenChange ?? setInternalOpen;
   const [activityOpen, setActivityOpen] = useState(false);
   const [draftRestrictedMode, setDraftRestrictedMode] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
@@ -453,9 +427,8 @@ export function SharePopover({
         ? `Shared chat visibility and access (${shareCount} ${shareCount === 1 ? "person" : "people"})`
         : "Shared chat visibility and access";
 
-  const tooltipText = !isShared
-    ? "Share chat · Private"
-    : serverVisibility === "workspace"
+  const tooltipText =
+    serverVisibility === "workspace"
       ? `Shared with ${workspaceLabel}`
       : shareCount > 0
         ? `Shared with ${shareCount} ${shareCount === 1 ? "person" : "people"}`
@@ -465,51 +438,40 @@ export function SharePopover({
     <button
       type="button"
       data-thread-visibility-chip=""
-      data-thread-visibility-state={isShared ? "shared" : "private"}
-      aria-label={
-        isShared ? sharedAriaLabel : "Private chat visibility and sharing"
-      }
+      aria-label={sharedAriaLabel}
       className={cn(
         "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md p-0",
         HEADER_ICON_BUTTON_CLASS,
-        isShared
-          ? "bg-(--timeline-accent)/12 text-(--timeline-accent) ring-1 ring-inset ring-(--timeline-accent)/25 hover:bg-(--timeline-accent)/18 hover:text-(--timeline-accent)"
-          : "text-muted-foreground hover:bg-state-hover hover:text-foreground",
+        "bg-(--timeline-accent)/12 text-(--timeline-accent) ring-1 ring-inset ring-(--timeline-accent)/25 hover:bg-(--timeline-accent)/18 hover:text-(--timeline-accent)",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         className,
       )}
     >
-      {isShared ? (
-        <Icon
-          name={serverVisibility === "workspace" ? "Globe" : "Users"}
-          className={COARSE_POINTER_ICON_SIZE_CLASS}
-          aria-hidden="true"
-        />
-      ) : (
-        <ShareGlyph className={COARSE_POINTER_ICON_SIZE_CLASS} />
-      )}
+      <Icon
+        name={serverVisibility === "workspace" ? "Globe" : "Users"}
+        className={COARSE_POINTER_ICON_SIZE_CLASS}
+        aria-hidden="true"
+      />
     </button>
   );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {hideTrigger ? (
-        <PopoverAnchor asChild>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none size-0 overflow-hidden"
-          />
-        </PopoverAnchor>
-      ) : compact ? (
-        <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
-      ) : (
+      {trigger === "when-shared" && isShared ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
           </TooltipTrigger>
           <TooltipContent>{tooltipText}</TooltipContent>
         </Tooltip>
+      ) : (
+        <PopoverAnchor asChild>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none size-0 overflow-hidden"
+          />
+        </PopoverAnchor>
       )}
       <PopoverContent
         align={align}

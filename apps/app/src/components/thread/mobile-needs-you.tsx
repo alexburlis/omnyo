@@ -121,7 +121,7 @@ export function MobileNeedsYouRow({
   return (
     <div
       data-mobile-needs-you-row=""
-      className="flex min-w-0 items-center gap-2 px-3 py-2"
+      className="flex min-w-0 items-center gap-2 px-3 py-1"
     >
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-attention" />
       <span className="min-w-0 flex-1 truncate text-sm" title={text}>
