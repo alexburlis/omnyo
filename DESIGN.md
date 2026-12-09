@@ -271,6 +271,7 @@ local variant.
 | Icon-only actions                   | `size="icon-xs"` or `"icon-sm"` with an `aria-label`.                                                                                            |
 | Raised, sunken and clickable groups | `Card` with `variant` `default`, `recessed`, `interactive` or `flat`.                                                                            |
 | “Thing + state + meta + actions”    | `StatusList` and `StatusRow` with a `StatusTone`; `StatusDot` and `StatusBadge` on their own. The error line sits under the title, never inline. |
+| A status banner or notice           | `Notice` with a `StatusTone`: one 32 px row with a tone icon, bold `heading`, message, muted `meta` and `xs` actions. It wraps only when text needs it; never stack a badge, a repeated title and the message. `variant="bare"` drops the frame inside a card that already has chrome. |
 | A titled group that can fold        | `CollapsibleSection` (or `CollapsibleSectionHeader` around your own body). The caller owns and remembers `open`.                                 |
 | A small glyph or count with meaning | `MetaChip` with a `description`; the description is its tooltip and accessible name, so no icon is left unexplained.                             |
 | Choosing between two to five views  | `SegmentedControl`.                                                                                                                              |

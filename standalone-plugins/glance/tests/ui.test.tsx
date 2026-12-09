@@ -2252,7 +2252,7 @@ describe("Glance user journeys", () => {
 
       if (saved.status === "blocked") {
         const result = within(popover).getByText("Apple review rejected the build");
-        expect(result.parentElement?.className).toContain("text-destructive");
+        expect(result.className).toContain("text-destructive");
       }
 
       slot.unmount();
@@ -2780,7 +2780,7 @@ describe("finished subtitles", () => {
     );
 
     const banner = await screen.findByRole("alert", { name: "Child run failed" });
-    expect(banner.textContent).toContain("Failed");
+    expect(banner.textContent).toContain("Child run failed");
     expect(banner.textContent).toContain("Replicate bug: Daybreak Blue hardware key required");
     expect(banner.textContent).toContain("Approve or dismiss this run on the failed child chat.");
     expect(banner.textContent).not.toContain("Next owner unconfirmed");
@@ -2855,7 +2855,7 @@ describe("finished subtitles", () => {
       name: "OMNYO-N · Replicate bug · try 1 skipped",
     });
 
-    expect(banner.textContent).toContain("Warning");
+    expect(banner.getAttribute("data-notice-tone")).toBe("warning");
     expect(banner.textContent).toContain("Hardware security key required to unlock Daybreak Blue.");
 
     fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));

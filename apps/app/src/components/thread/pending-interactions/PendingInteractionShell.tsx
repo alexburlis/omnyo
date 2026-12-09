@@ -153,7 +153,7 @@ export function PendingInteractionShell({
   ) : null;
 
   const headerIconButtonClass = cn(
-    "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+    "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground pointer-coarse:size-8 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
     CONTROL_PRESS_TRANSITION,
     CONTROL_PRESS_FEEDBACK,
   );
@@ -185,7 +185,7 @@ export function PendingInteractionShell({
       aria-live="polite"
       className={
         isExpanded
-          ? "mx-3 mb-3 rounded-md border border-surface-destructive-border bg-surface-destructive px-2 py-1 text-xs text-destructive-text"
+          ? "mx-3 mb-2.5 rounded-md border border-surface-destructive-border bg-surface-destructive px-2 py-1 text-xs text-destructive-text"
           : "sr-only"
       }
     >
@@ -228,7 +228,7 @@ export function PendingInteractionShell({
             "min-h-0 touch-pan-y overflow-y-auto overscroll-contain",
             isCompactViewport
               ? "flex-1 px-3 pb-0 pt-2 [&_[data-question-form-actions]]:sticky [&_[data-question-form-actions]]:bottom-0 [&_[data-question-form-actions]]:z-10 [&_[data-question-form-actions]]:border-t [&_[data-question-form-actions]]:border-border-hairline [&_[data-question-form-actions]]:bg-background [&_[data-question-form-actions]]:py-2"
-              : "max-h-[min(32rem,50dvh)] px-4 pb-3 pt-0.5",
+              : "max-h-[min(32rem,50dvh)] px-3 pb-2.5 pt-0.5",
           )}
         >
           {title && isCompactViewport && !questionForm ? (
@@ -247,7 +247,7 @@ export function PendingInteractionShell({
             </div>
           ) : null}
           {footer && !isCompactViewport ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               {footer}
             </div>
           ) : null}
@@ -266,7 +266,7 @@ export function PendingInteractionShell({
           data-expanded={isExpanded ? "" : undefined}
           className="@container min-w-0 max-w-full rounded-2xl border border-border bg-surface-recessed text-xs text-muted-foreground"
         >
-          <div className="flex min-h-10 min-w-0 items-center gap-1 pr-1.5">
+          <div className="flex min-h-8 min-w-0 items-center gap-1 pr-1 pointer-coarse:min-h-9">
             <button
               ref={toggleRef}
               type="button"
@@ -275,7 +275,7 @@ export function PendingInteractionShell({
               aria-label={label}
               aria-describedby={errorMessage ? errorId : undefined}
               onClick={handleToggle}
-              className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-2xl pl-3.5 pr-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-2xl pl-3 pr-2 text-left pointer-coarse:min-h-9 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <AttentionDot hasError={Boolean(errorMessage)} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
@@ -353,7 +353,7 @@ export function PendingInteractionShell({
       }
       className="@container relative mb-2 flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border-hairline bg-surface-raised-solid text-xs text-muted-foreground shadow-card"
     >
-      <div className="flex min-h-10 shrink-0 items-center gap-2 py-1.5 pl-4 pr-1.5">
+      <div className="flex min-h-8 shrink-0 items-center gap-2 py-0.5 pl-3 pr-1">
         <AttentionDot hasError={Boolean(errorMessage)} />
         <button
           type="button"
@@ -363,12 +363,12 @@ export function PendingInteractionShell({
           aria-describedby={errorMessage ? errorId : undefined}
           onClick={handleToggle}
           className={cn(
-            "flex min-h-7 min-w-0 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "flex min-h-6 min-w-0 items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             !headerBadge && "flex-1",
             questionForm && isExpanded && "hidden",
           )}
         >
-          <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
+          <span className="min-w-0 flex-1 text-sm font-medium leading-5 text-foreground">
             {title ? (
               <span data-pending-interaction-summary="">
                 <span className="line-clamp-2" title={title}>

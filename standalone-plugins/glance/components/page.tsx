@@ -15,6 +15,7 @@ import { useInboxStates } from "./inbox-views";
 import { cardPresentation, type PresentationStatus } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
 import { Button } from "@omnyo/shared-ui/button";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
@@ -138,20 +139,19 @@ export function GlancePage() {
           </div>
         </div>
         {error !== null || sidebar.status === "error" ? (
-          <div
+          <Notice
+            tone="error"
             role="alert"
-            className="flex items-center gap-2 rounded-lg border border-border bg-surface-recessed py-2 pr-2 pl-3 text-sm text-destructive-text"
+            actions={
+              error === null ? null : (
+                <Button variant="soft" size="xs" onClick={refresh}>
+                  Retry
+                </Button>
+              )
+            }
           >
-            <Icon name="AlertCircle" className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              {error ?? "Chat details are unavailable. Reload the page to retry."}
-            </span>
-            {error === null ? null : (
-              <Button variant="soft" size="sm" onClick={refresh}>
-                Retry
-              </Button>
-            )}
-          </div>
+            {error ?? "Chat details are unavailable. Reload the page to retry."}
+          </Notice>
         ) : cards === null || sidebar.status === "loading" ? (
           <p className="text-sm text-muted-foreground" role="status">
             Loading chat cards…

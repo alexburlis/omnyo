@@ -44,12 +44,7 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
   return (
     <>
       {(showBanner || showNoticeOnlyBanner) && composerWork !== null ? (
-        <StatusBanner
-          threadId={threadId}
-          work={composerWork}
-          compact={compact}
-          className="mb-2 w-full"
-        />
+        <StatusBanner threadId={threadId} work={composerWork} className="mb-2 w-full" />
       ) : null}
       {showArchive ? (
         <ArchiveRow

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
-  experimental_Icon as Icon,
   useComposer,
   useRealtime,
   useRealtimeConnectionState,
@@ -141,18 +141,15 @@ export function SentryCallbackFooter() {
   const blocked = data.status === "error" || wait.state === "blocked";
 
   return (
-    <div
-      className="flex items-start gap-2 text-xs text-muted-foreground"
+    <Notice
+      tone={blocked ? "warning" : "pending"}
+      icon={blocked ? undefined : "Clock"}
+      heading={heading(wait, data.status)}
+      meta={wait.reason || undefined}
       role="status"
       data-sentry-callback-footer={wait.threadId}
     >
-      <Icon name={blocked ? "CircleAlert" : "Clock"} className="mt-0.5 size-3.5 shrink-0" />
-      <div className="min-w-0">
-        <div>
-          {heading(wait, data.status)} · {details(wait)}
-        </div>
-        {wait.reason ? <div className="mt-1 break-words">{wait.reason}</div> : null}
-      </div>
-    </div>
+      {details(wait)}
+    </Notice>
   );
 }

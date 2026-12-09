@@ -108,9 +108,9 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
             <div
               key={entry.submissionId}
               data-waiting-to-send={entry.state.kind}
-              className="flex min-h-10 min-w-0 items-center gap-2.5 px-4 py-2"
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
             >
-              <span className="flex size-4 shrink-0 items-center justify-center self-start">
+              <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-2">
                 <Icon
                   name={paused ? "AlertCircle" : "Spinner"}
                   className={cn(
@@ -121,49 +121,49 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
                   )}
                   aria-hidden
                 />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs text-foreground">
+                <span className="min-w-8 truncate text-foreground">
                   {entryPreview(entry)}
-                </div>
-                {entry.state.kind === "paused" ? (
-                  <p className="mt-0.5 line-clamp-2 text-2xs leading-4">
-                    <span className="font-medium text-destructive-text">
-                      Not sent
-                    </span>
-                    <span aria-hidden="true" className="text-subtle-foreground">
-                      {" · "}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {entry.state.message}
-                    </span>
-                    {files === null ? null : (
-                      <span className="text-subtle-foreground">{` · ${files}`}</span>
-                    )}
-                  </p>
-                ) : (
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs">
-                    <span className="shrink-0 font-medium text-muted-foreground">
-                      Waiting to send
-                    </span>
-                    <span className="min-w-0 truncate text-subtle-foreground">
-                      Retrying automatically
-                    </span>
-                    {files === null ? null : (
-                      <span className="inline-flex shrink-0 items-center gap-1 text-subtle-foreground">
-                        <Icon
-                          name="Paperclip"
-                          className="size-3"
-                          aria-hidden="true"
-                        />
-                        {files}
+                </span>
+                <span className="flex min-w-0 max-w-[70%] shrink-0 items-center gap-1.5">
+                  <span aria-hidden="true" className="text-subtle-foreground">
+                    ·
+                  </span>
+                  {entry.state.kind === "paused" ? (
+                    <>
+                      <span className="shrink-0 font-medium text-destructive-text">
+                        Not sent
                       </span>
-                    )}
-                  </div>
-                )}
+                      <span
+                        className="min-w-0 truncate text-muted-foreground"
+                        title={entry.state.message}
+                      >
+                        {entry.state.message}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="shrink-0 font-medium text-muted-foreground">
+                        Waiting to send
+                      </span>
+                      <span className="min-w-0 truncate text-subtle-foreground">
+                        Retrying automatically
+                      </span>
+                    </>
+                  )}
+                  {files === null ? null : (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-subtle-foreground">
+                      <Icon
+                        name="Paperclip"
+                        className="size-3"
+                        aria-hidden="true"
+                      />
+                      {files}
+                    </span>
+                  )}
+                </span>
               </div>
               {paused ? (
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                   <Button
                     type="button"
                     size="xs"

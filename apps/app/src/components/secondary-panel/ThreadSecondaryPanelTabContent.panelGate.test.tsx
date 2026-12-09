@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render as renderBase,
+  waitFor,
+  type RenderOptions,
+} from "@testing-library/react";
 import type { WorkspaceDiffTarget } from "@omnyo/domain";
 import type { EnvironmentDiffFilesResponse } from "@omnyo/server-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +21,20 @@ import {
   FilePreviewTabContent,
   GitDiffTabContent,
 } from "./ThreadSecondaryPanelTabContent";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+
+function render(ui: Parameters<typeof renderBase>[0], options?: RenderOptions) {
+  const Inner = options?.wrapper;
+
+  return renderBase(ui, {
+    ...options,
+    wrapper: ({ children }) => (
+      <TooltipProvider>
+        {Inner ? <Inner>{children}</Inner> : children}
+      </TooltipProvider>
+    ),
+  });
+}
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {

@@ -3,8 +3,8 @@ import { Button } from "@omnyo/shared-ui/button";
 
 export function ViewOnlyBanner({ ownerName }: { ownerName: string | null }) {
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-4 py-2 text-sm text-muted-foreground">
-      <Icon name="Eye" className="size-4" aria-hidden />
+    <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1.5 text-xs leading-5 text-muted-foreground">
+      <Icon name="Eye" className="size-3.5 shrink-0" aria-hidden />
       <span>View only. Ask {ownerName ?? "the canvas owner"} if you need to edit it.</span>
     </div>
   );

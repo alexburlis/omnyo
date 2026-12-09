@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import {
   ResourceContextMenu,
   ResourceOverflowMenuItems,
@@ -912,15 +913,17 @@ function StoragePage({
           </nav>
         </header>
         {loadError && (
-          <div
+          <Notice
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive-text"
+            tone="error"
+            actions={
+              <Button variant="soft" size="xs" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            }
           >
-            <p>{loadError}</p>
-            <Button variant="outline" size="sm" onClick={() => void refresh()}>
-              Try again
-            </Button>
-          </div>
+            {loadError}
+          </Notice>
         )}
         {!state && !loadError && (
           <DelayedLoading>
@@ -1079,21 +1082,15 @@ function StoragePage({
                   </div>
                 </header>
                 {offline && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-snug text-subtle-foreground"
-                  >
-                    <Icon name="CloudOff" className="mt-px size-3.5 shrink-0" />
-                    <p>
-                      This machine is offline. Scanning and cleanup are
-                      available once it reconnects.
-                    </p>
-                  </div>
+                  <Notice role="status" icon="CloudOff">
+                    This machine is offline. Scanning and cleanup are available
+                    once it reconnects.
+                  </Notice>
                 )}
                 {detail?.scan.state === "failed" && (
-                  <p role="alert" className="text-sm text-destructive-text">
+                  <Notice role="alert" tone="error">
                     Scan failed: {detail.scan.message}
-                  </p>
+                  </Notice>
                 )}
                 {!report ? (
                   <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
@@ -1671,19 +1668,13 @@ function StoragePage({
                 description="Archive or delete inactive threads across all projects. Changes save automatically."
                 badge={automaticCleanupOn ? "On" : "Off"}
               />
-              <div
+              <Notice
                 role="note"
-                className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-snug text-subtle-foreground"
+                icon="Pin"
+                meta="Automation targets aren’t protected on their own, so pin the ones you want to keep."
               >
-                <Icon name="Pin" className="mt-px size-3.5 shrink-0" />
-                <p>
-                  <span className="text-foreground">
-                    Pinned and shelved threads are never archived or deleted.
-                  </span>{" "}
-                  Automation targets aren’t protected on their own, so pin the
-                  ones you want to keep.
-                </p>
-              </div>
+                Pinned and shelved threads are never archived or deleted.
+              </Notice>
               {policy && (
                 <div className="divide-y divide-border rounded-lg border border-border bg-card">
                   <RetentionField

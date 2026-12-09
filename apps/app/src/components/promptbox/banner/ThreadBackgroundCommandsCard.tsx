@@ -245,86 +245,84 @@ function BackgroundCommandsCard({
       className="overflow-hidden"
       style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
     >
-      <div className="flex items-center">
-        {canExpand ? (
-          <button
-            type="button"
-            id={TOGGLE_ID}
-            aria-expanded={isExpanded}
-            aria-controls={BODY_ID}
-            aria-label={
-              useCompactSummary
-                ? compactLabel
-                : backgroundActivityAriaLabel(primary, groupLabel)
-            }
-            ref={focus.triggerRef}
-            onClick={focus.onTriggerClick}
-            className={activityRowClass(
-              "active",
-              cn(
-                PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
-                PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
-              ),
-            )}
-          >
-            <Icon
-              name={primaryDisplay.icon}
-              className={activityIconClass("active", "size-3.5 shrink-0")}
-              aria-hidden="true"
-            />
-            {useCompactSummary ? (
-              <>
-                <span className="min-w-0 flex-1 truncate text-left font-medium">
-                  {compactLabel}
-                </span>
-                <PromptStackTrailing isExpanded={isExpanded} />
-              </>
-            ) : (
-              <>
-                <BackgroundActivitySummary row={primary} showDuration={false} />
-                <PromptStackTrailing
-                  isExpanded={isExpanded}
-                  moreCount={others.length}
-                />
-              </>
-            )}
-          </button>
-        ) : (
-          <ContextMenu>
-            <ContextMenuTrigger asChild>
-              <div
-                className={activityRowClass(
-                  "active",
-                  "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3.5 py-1.5 text-xs text-foreground",
-                )}
-                aria-label={backgroundActivityAriaLabel(primary)}
-              >
-                <Icon
-                  name={primaryDisplay.icon}
-                  className={activityIconClass("active", "size-3.5 shrink-0")}
-                  aria-hidden="true"
-                />
-                <BackgroundActivitySummary row={primary} showDuration />
-              </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent
-              size="compact"
-              aria-label={truncateMenuLabel(primaryDisplay.label)}
+      {canExpand ? (
+        <button
+          type="button"
+          id={TOGGLE_ID}
+          aria-expanded={isExpanded}
+          aria-controls={BODY_ID}
+          aria-label={
+            useCompactSummary
+              ? compactLabel
+              : backgroundActivityAriaLabel(primary, groupLabel)
+          }
+          ref={focus.triggerRef}
+          onClick={focus.onTriggerClick}
+          className={activityRowClass(
+            "active",
+            cn(
+              PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
+              PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
+            ),
+          )}
+        >
+          <Icon
+            name={primaryDisplay.icon}
+            className={activityIconClass("active", "size-3.5 shrink-0")}
+            aria-hidden="true"
+          />
+          {useCompactSummary ? (
+            <>
+              <span className="min-w-0 flex-1 truncate text-left font-medium">
+                {compactLabel}
+              </span>
+              <PromptStackTrailing isExpanded={isExpanded} />
+            </>
+          ) : (
+            <>
+              <BackgroundActivitySummary row={primary} showDuration={false} />
+              <PromptStackTrailing
+                isExpanded={isExpanded}
+                moreCount={others.length}
+              />
+            </>
+          )}
+        </button>
+      ) : (
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div
+              className={activityRowClass(
+                "active",
+                "flex min-h-8 w-full min-w-0 cursor-default items-center gap-1.5 rounded-none px-3.5 py-1.5 text-xs text-foreground",
+              )}
+              aria-label={backgroundActivityAriaLabel(primary)}
             >
-              <ContextMenuItem
-                onSelect={() => {
-                  void copyToClipboardWithToast(primary.description, {
-                    successMessage: "Copied description",
-                  });
-                }}
-              >
-                <Icon name="Copy" aria-hidden="true" />
-                Copy description
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
-        )}
-      </div>
+              <Icon
+                name={primaryDisplay.icon}
+                className={activityIconClass("active", "size-3.5 shrink-0")}
+                aria-hidden="true"
+              />
+              <BackgroundActivitySummary row={primary} showDuration />
+            </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            size="compact"
+            aria-label={truncateMenuLabel(primaryDisplay.label)}
+          >
+            <ContextMenuItem
+              onSelect={() => {
+                void copyToClipboardWithToast(primary.description, {
+                  successMessage: "Copied description",
+                });
+              }}
+            >
+              <Icon name="Copy" aria-hidden="true" />
+              Copy description
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )}
       {canExpand ? (
         <AnimatedDisclosureBody
           id={BODY_ID}
@@ -335,7 +333,7 @@ function BackgroundCommandsCard({
           collapseRef={focus.collapseRef}
           onCollapse={focus.onCollapseClick}
         >
-          <div className="flex flex-col gap-0.5 py-1.5">
+          <div className="flex flex-col gap-0.5 pb-0.5 pt-1.5">
             {expandedRows.map((row, index) => {
               const display = backgroundActivityDisplay(row);
               const model = backgroundActivityModel(row);

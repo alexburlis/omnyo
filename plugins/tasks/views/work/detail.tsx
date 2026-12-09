@@ -242,7 +242,7 @@ export function WorkDetail({
           className="mt-5"
         />
         {review ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-attention/30 bg-attention/10 p-3 text-xs">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-attention/30 bg-attention/10 px-2.5 py-1.5 text-xs leading-5">
             <span className="text-attention-text">
               {reviewRequestedLabel(
                 review.requestedAt === null

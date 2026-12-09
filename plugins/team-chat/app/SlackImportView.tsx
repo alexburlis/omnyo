@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_Icon as Icon, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import type { teamChatRpcContract } from "../contract";
 import {
   DEFAULT_IMPORT_ATTACHMENT_BYTES,
@@ -926,31 +927,25 @@ export function SlackImportView({
         ) : null}
 
         {error ? (
-          <div
+          <Notice
             role="alert"
-            className="flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive-text"
+            tone="error"
+            actions={
+              <Button
+                type="button"
+                size="xs"
+                variant="soft"
+                onClick={() => setError(null)}
+              >
+                Dismiss
+              </Button>
+            }
           >
-            <div className="flex items-start gap-2">
-              <Icon name="AlertCircle" className="mt-0.5 size-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setError(null)}
-            >
-              Dismiss
-            </Button>
-          </div>
+            {error}
+          </Notice>
         ) : null}
 
-        {notice ? (
-          <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-foreground">
-            <Icon name="Check" className="size-4 shrink-0 text-success-foreground" />
-            <span>{notice}</span>
-          </div>
-        ) : null}
+        {notice ? <Notice tone="success">{notice}</Notice> : null}
 
         {activeTab === "export" ? (
           <div className="space-y-4 rounded-xl border border-border bg-card p-5">

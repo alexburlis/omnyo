@@ -123,7 +123,7 @@ function TodoBody({
   );
 
   return (
-    <ul className="max-h-40 space-y-0.5 overflow-y-auto px-3 pb-2 pt-1.5">
+    <ul className="max-h-40 space-y-0.5 overflow-y-auto px-3 pb-0.5 pt-1.5">
       {ordered.map((item, index) => {
         const stagger = getStaggerItemProps(
           index,
@@ -187,50 +187,48 @@ export function ThreadTodoCard({
       className="overflow-hidden"
       style={{ minHeight: PROMPT_STACK_CARD_ROW_HEIGHT }}
     >
-      <div className="flex items-center">
-        <button
-          type="button"
-          id={TOGGLE_ID}
-          aria-expanded={isExpanded}
-          aria-controls={BODY_ID}
-          aria-label={`To-do list: ${summary.aria}`}
-          ref={focus.triggerRef}
-          onClick={focus.onTriggerClick}
-          className={cn(
-            TODO_HEADER_BUTTON_CLASS,
-            PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
+      <button
+        type="button"
+        id={TOGGLE_ID}
+        aria-expanded={isExpanded}
+        aria-controls={BODY_ID}
+        aria-label={`To-do list: ${summary.aria}`}
+        ref={focus.triggerRef}
+        onClick={focus.onTriggerClick}
+        className={cn(
+          TODO_HEADER_BUTTON_CLASS,
+          PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
+        )}
+      >
+        <Icon
+          name="ListTodo"
+          className={activityIconClass("active", "size-3.5 shrink-0")}
+          aria-hidden="true"
+        />
+        <span
+          className={activityTextClass(
+            "active",
+            "shrink-0 text-left font-medium",
           )}
         >
-          <Icon
-            name="ListTodo"
-            className={activityIconClass("active", "size-3.5 shrink-0")}
+          To-dos
+        </span>
+        <span className="min-w-0 truncate text-left tabular-nums text-muted-foreground">
+          {summary.visible}
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-2.5 pl-2">
+          <Progress
             aria-hidden="true"
+            className="h-1 w-14"
+            value={
+              summary.total === 0
+                ? 0
+                : Math.round((summary.completed / summary.total) * 100)
+            }
           />
-          <span
-            className={activityTextClass(
-              "active",
-              "shrink-0 text-left font-medium",
-            )}
-          >
-            To-dos
-          </span>
-          <span className="min-w-0 truncate text-left tabular-nums text-muted-foreground">
-            {summary.visible}
-          </span>
-          <span className="ml-auto flex shrink-0 items-center gap-2.5 pl-2">
-            <Progress
-              aria-hidden="true"
-              className="h-1 w-14"
-              value={
-                summary.total === 0
-                  ? 0
-                  : Math.round((summary.completed / summary.total) * 100)
-              }
-            />
-            <PromptStackDisclosureChevron isExpanded={isExpanded} />
-          </span>
-        </button>
-      </div>
+          <PromptStackDisclosureChevron isExpanded={isExpanded} />
+        </span>
+      </button>
       <AnimatedDisclosureBody
         id={BODY_ID}
         labelledBy={TOGGLE_ID}

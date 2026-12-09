@@ -1597,7 +1597,7 @@ export function WorkflowCopies({
                   Runs use the brief and model you confirm.{" "}
                   <Button
                     variant="link"
-                    className="h-auto p-0 text-sm"
+                    className="h-auto p-0 text-xs"
                     onClick={() => setTab("Setup")}
                   >
                     Go to setup

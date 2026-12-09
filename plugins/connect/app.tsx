@@ -35,6 +35,7 @@ import {
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { DISCLOSURE_CHEVRON_TRANSITION } from "@omnyo/shared-ui/motion";
 import { CONNECT_REALTIME_CHANNEL, type ConnectStatus } from "@/src/types";
@@ -534,7 +535,7 @@ function PairForm({
         </Button>
       </form>
       {copy !== null ? (
-        <div className="max-w-md rounded-md border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs text-destructive-text">
+        <Notice tone="error" className="max-w-md">
           {copy.lead}{" "}
           <UrlLink
             href={dashboardUrl}
@@ -545,7 +546,7 @@ function PairForm({
             {copy.linkLabel}
           </UrlLink>
           {copy.tail}
-        </div>
+        </Notice>
       ) : null}
     </div>
   );
@@ -1486,14 +1487,12 @@ function ReconnectingContent({
 
   return (
     <div className="space-y-4">
-      <div className="-mx-4 -mt-3.5 flex items-center gap-2.5 rounded-t-lg border-b border-warning/40 bg-warning/10 px-4 py-3">
+      <div className="-mx-4 -mt-3.5 flex items-center gap-2 rounded-t-lg border-b border-warning/40 bg-warning/10 px-4 py-1.5 text-xs leading-5">
         <StatusDot tone="warn" />
-        <span className="shrink-0 text-sm font-semibold text-foreground">
+        <span className="shrink-0 font-medium text-foreground">
           Reconnecting…
         </span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {why}
-        </span>
+        <span className="min-w-0 truncate text-muted-foreground">{why}</span>
       </div>
 
       <div className="space-y-2 pointer-events-none opacity-60 saturate-[0.85]">

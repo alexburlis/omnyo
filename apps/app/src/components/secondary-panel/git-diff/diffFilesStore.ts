@@ -179,7 +179,7 @@ const DIFF_CARD_LINE_HEIGHT_PX = 18;
 
 const DIFF_CARD_BODY_PADDING_PX = 17;
 
-const DIFF_CARD_NOTICE_HEIGHT_PX = 41;
+const DIFF_CARD_NOTICE_HEIGHT_PX = 32;
 
 export function estimateCardBodyHeight(entry: DiffFileEntry): number {
   if (entry.loadMode !== "auto") {

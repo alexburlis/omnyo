@@ -22,6 +22,7 @@ import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
 } from "@omnyo/shared-ui/motion";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { SectionHeader } from "@omnyo/shared-ui/section-header";
 import {
   StatusList,
@@ -255,10 +256,10 @@ function DeliverReason({
   });
 
   if (waiters.length === 0 || waiters.length !== waiterIds.length)
-    return <p className="text-sm leading-6 text-muted-foreground">{text}</p>;
+    return <p className="inline text-muted-foreground">{text}</p>;
 
   return (
-    <p className="text-sm leading-6 text-muted-foreground">
+    <p className="inline text-muted-foreground">
       {waiters.map((resource, index) => (
         <Fragment key={resource.threadId}>
           {index > 0 ? " " : null}
@@ -269,21 +270,6 @@ function DeliverReason({
         </Fragment>
       ))}{" "}
       {waiters.length === 1 ? "is" : "are"} waiting on this chat
-    </p>
-  );
-}
-
-function ReasonHeadline({ label, text }: { label: string; text: string }) {
-  return (
-    <p className="flex min-w-0 items-start gap-2 text-sm leading-5 text-foreground max-md:text-xs max-md:leading-4">
-      <Icon
-        name="Clock"
-        aria-hidden="true"
-        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-      />
-      <span className="min-w-0 break-words">
-        <span className="font-medium">{label}:</span> {text}
-      </span>
     </p>
   );
 }
@@ -530,10 +516,10 @@ function NeedsYouLip({
       data-needs-you-layout={layout}
       role={role}
       className={cn(
-        "flex min-h-9 min-w-0 items-center gap-2 border border-attention/30 bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))] px-3 py-1.5",
+        "flex min-h-8 min-w-0 items-center gap-2 border border-attention/30 bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))] py-1.5 pl-3 pr-1.5",
         layout === "attached"
           ? "relative z-10 mx-4 -mb-px rounded-t-xl border-b-0"
-          : "rounded-2xl",
+          : "rounded-xl",
       )}
     >
       <span
@@ -546,7 +532,7 @@ function NeedsYouLip({
         aria-expanded={expanded}
         onClick={() => setExpandedKey(expanded ? null : expandKey)}
         className={cn(
-          "min-w-0 flex-1 cursor-pointer rounded-sm text-left text-xs leading-4 font-medium text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          "min-w-0 flex-1 cursor-pointer rounded-sm text-left text-xs leading-5 font-medium text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           expanded ? "whitespace-normal break-words" : "truncate",
         )}
       >
@@ -561,11 +547,11 @@ function NeedsYouLip({
             })}
             className={cn(
               buttonVariants({ variant: "soft", size: "xs" }),
-              "h-6 px-2 text-xs font-medium no-underline",
+              "font-medium no-underline",
             )}
           >
             {action.label}
-            <Icon name="ArrowUpRight" aria-hidden="true" className="size-3" />
+            <Icon name="ArrowUpRight" aria-hidden="true" />
           </RouteAnchor>
         ) : (action.kind === "approve" || action.kind === "manual") &&
           onPrimarySend ? (
@@ -576,7 +562,7 @@ function NeedsYouLip({
               title={`Send: "${action.exactReply}"`}
               onClick={() => onPrimarySend(action.exactReply)}
               className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-attention px-2 text-xs font-medium text-neutral-950 hover:brightness-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+                "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md bg-attention px-1.5 text-caption font-medium text-neutral-950 pointer-coarse:h-9 pointer-coarse:px-3 hover:brightness-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
                 CONTROL_PRESS_TRANSITION,
                 CONTROL_PRESS_FEEDBACK,
               )}
@@ -588,7 +574,6 @@ function NeedsYouLip({
                 type="button"
                 variant="soft"
                 size="xs"
-                className="h-6 px-2 text-xs"
                 disabled={sending}
                 onClick={() => onEditExactReply(action.exactReply)}
               >
@@ -601,7 +586,6 @@ function NeedsYouLip({
             type="button"
             variant="soft"
             size="xs"
-            className="h-6 px-2 text-xs"
             onClick={onFocusComposer}
           >
             {action.label}
@@ -613,10 +597,10 @@ function NeedsYouLip({
           size="icon-xs"
           aria-label="Dismiss"
           disabled={sending}
-          className="size-6 text-muted-foreground hover:text-foreground"
+          className="text-muted-foreground hover:text-foreground"
           onClick={onDismiss}
         >
-          <Icon name="X" aria-hidden="true" className="size-3" />
+          <Icon name="X" aria-hidden="true" />
         </Button>
       </div>
     </div>
@@ -786,11 +770,27 @@ export function ThreadInboxReason({
 
   if (!showLip && !hasWaitingContent) return null;
 
+  const waitingReason = showWaitingHeadline ? (entry?.reason ?? null) : null;
+
+  const primaryDetail =
+    primaryWaiting?.behind || primaryTiming.length > 0 ? (
+      <>
+        {primaryWaiting?.behind ? (
+          <span>Waiting for {primaryWaiting.behind}</span>
+        ) : null}
+        {primaryWaiting?.behind && primaryTiming.length > 0 ? (
+          <span aria-hidden="true"> · </span>
+        ) : null}
+        {primaryTiming.length > 0 ? (
+          <span className="text-subtle-foreground">
+            <TimingLine items={primaryTiming} />
+          </span>
+        ) : null}
+      </>
+    ) : null;
+
   return (
-    <div
-      className="space-y-2 px-3 py-2 max-md:space-y-1 max-md:py-1"
-      role="status"
-    >
+    <div className="space-y-1.5" role="status">
       {showLip && needsYou !== null ? (
         <NeedsYouLip
           needsYou={needsYou}
@@ -803,39 +803,35 @@ export function ThreadInboxReason({
           onDismiss={handleDismiss}
         />
       ) : null}
-      {showWaitingHeadline && entry !== undefined ? (
-        entry.reason.kind === "deliver" ? (
-          <DeliverReason
-            text={entry.reason.text}
-            waiterIds={
-              entry.reason.threadId === threadId
-                ? (waitList?.waitingChatIds ?? NO_WAITERS)
-                : NO_WAITERS
-            }
-          />
-        ) : (
-          <ReasonHeadline label="Waiting" text={entry.reason.text} />
-        )
-      ) : null}
-      {primaryWaiting?.behind || primaryTiming.length > 0 ? (
-        <div
-          className={cn(
-            "space-y-0.5 text-xs leading-5 text-muted-foreground",
-            showWaitingHeadline && entry?.reason.kind !== "deliver" && "pl-6",
-          )}
+      {waitingReason !== null || primaryDetail !== null ? (
+        <Notice
+          tone="neutral"
+          icon="Clock"
+          heading={
+            waitingReason !== null && waitingReason.kind !== "deliver"
+              ? "Waiting:"
+              : undefined
+          }
+          meta={waitingReason === null ? undefined : primaryDetail}
         >
-          {primaryWaiting?.behind ? (
-            <p>Waiting for {primaryWaiting.behind}</p>
-          ) : null}
-          {primaryTiming.length > 0 ? (
-            <p className="text-subtle-foreground">
-              <TimingLine items={primaryTiming} />
-            </p>
-          ) : null}
-        </div>
+          {waitingReason === null ? (
+            <span className="text-muted-foreground">{primaryDetail}</span>
+          ) : waitingReason.kind === "deliver" ? (
+            <DeliverReason
+              text={waitingReason.text}
+              waiterIds={
+                waitingReason.threadId === threadId
+                  ? (waitList?.waitingChatIds ?? NO_WAITERS)
+                  : NO_WAITERS
+              }
+            />
+          ) : (
+            waitingReason.text
+          )}
+        </Notice>
       ) : null}
       {actionableWaits.length > 0 ? (
-        <div className="space-y-1">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface-raised-solid">
           <SectionHeader
             title="Waiting on"
             count={actionableWaits.length}
@@ -844,9 +840,9 @@ export function ThreadInboxReason({
                 ? "1 open wait"
                 : `${actionableWaits.length} open waits`
             }
-            className="min-h-6 px-0.5"
+            className="border-b border-border-seam px-3"
           />
-          <StatusList label="What this chat is waiting on">
+          <StatusList label="What this chat is waiting on" variant="plain">
             {actionableWaits.map((wait) => {
               const linkedPrimary = wait.id === entry?.waiting?.waitId;
               const sources = chatWaits.get(wait.id) ?? [];

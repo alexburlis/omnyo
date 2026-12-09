@@ -91,8 +91,8 @@ export function CompactBeforeSendNotice({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          className="h-7 shrink-0 px-2 max-md:pointer-coarse:h-9"
+          size="xs"
+          className="shrink-0"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onCompactFirstChange(false)}
         >

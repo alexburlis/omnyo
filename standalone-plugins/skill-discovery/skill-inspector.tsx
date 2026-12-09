@@ -1,5 +1,7 @@
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { experimental_Icon as Icon, Markdown, useSdk } from "@omnyo/plugin-sdk/app";
+import { Button } from "@omnyo/shared-ui/button";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { canEditSource, type InstalledSource, type SkillWorkspace } from "./library-view";
 import { initialInspectorMode, inspectorTransition } from "./ui-fsm";
 
@@ -21,13 +23,19 @@ export function LoadIssue({
   retry(): void;
 }) {
   return (
-    <div className="sd-notice" role="alert">
-      <strong>{title}</strong>
-      <p>{problem}</p>
-      <button className="sd-button" onClick={retry} type="button">
-        Try again
-      </button>
-    </div>
+    <Notice
+      tone="error"
+      role="alert"
+      className="sd-banner"
+      heading={title}
+      actions={
+        <Button variant="soft" size="xs" onClick={retry} type="button">
+          Try again
+        </Button>
+      }
+    >
+      {problem}
+    </Notice>
   );
 }
 
@@ -333,11 +341,15 @@ export function SkillInspector({
             />
           </label>
           {mode.kind === "editing" && mode.error && (
-            <div role="alert" className="sd-notice">
-              <strong>Instructions were not saved</strong>
-              <p>{mode.error}</p>
-              <p>Copy your edit before reopening the latest instructions.</p>
-            </div>
+            <Notice
+              tone="error"
+              role="alert"
+              className="sd-banner"
+              heading="Instructions were not saved"
+              meta="Copy your edit before reopening the latest instructions."
+            >
+              {mode.error}
+            </Notice>
           )}
           <div className="sd-actions">
             <button
@@ -429,7 +441,6 @@ export function SkillInspector({
             (mode.kind === "confirm_delete" || mode.kind === "deleting" ? (
               <div className="sd-notice">
                 <p>Delete this skill and its package files from this workspace?</p>
-                {mode.kind === "confirm_delete" && mode.error && <p role="alert">{mode.error}</p>}
                 <div className="sd-actions">
                   <button
                     className="sd-button sd-danger"
@@ -448,6 +459,11 @@ export function SkillInspector({
                     Cancel
                   </button>
                 </div>
+                {mode.kind === "confirm_delete" && mode.error && (
+                  <p role="alert" className="sd-notice-footer">
+                    {mode.error}
+                  </p>
+                )}
               </div>
             ) : (
               <button

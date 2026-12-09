@@ -4,10 +4,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
   waitFor,
   within,
+  type RenderOptions,
 } from "@testing-library/react";
 import {
   MemoryRouter,
@@ -23,6 +24,20 @@ import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { resetAppRouteHistoryForTest } from "@/lib/app-route-history";
 import { PluginsOverview } from "./PluginsOverview";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+
+function render(ui: Parameters<typeof renderBase>[0], options?: RenderOptions) {
+  const Inner = options?.wrapper;
+
+  return renderBase(ui, {
+    ...options,
+    wrapper: ({ children }) => (
+      <TooltipProvider>
+        {Inner ? <Inner>{children}</Inner> : children}
+      </TooltipProvider>
+    ),
+  });
+}
 
 vi.mock("@/components/plugin/PluginNewThreadComposer", () => ({
   PluginNewThreadComposer: ({ initialPrompt }: { initialPrompt?: string }) => (

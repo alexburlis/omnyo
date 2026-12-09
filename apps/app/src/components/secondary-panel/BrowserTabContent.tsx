@@ -373,19 +373,21 @@ function BrowserControlBanner({
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface-recessed px-3 py-2"
+      className="flex shrink-0 items-center gap-2 border-b border-border bg-surface-recessed px-3 py-1.5 text-xs leading-5"
     >
-      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-state-hover text-foreground">
-        <Icon name="Bot" className="size-3.5" aria-hidden />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium text-foreground">
+      <Icon
+        name="Bot"
+        className="size-3.5 shrink-0 text-muted-foreground"
+        aria-hidden
+      />
+      <p className="min-w-0 flex-1 truncate">
+        <span className="font-medium text-foreground">
           {controllerLabel} is using this tab
-        </p>
-        <p className="truncate text-xs text-muted-foreground">
+        </span>{" "}
+        <span className="ml-1 text-muted-foreground">
           Clicks and typing here could interrupt it.
-        </p>
-      </div>
+        </span>
+      </p>
       <>
         <Tooltip>
           <TooltipTrigger asChild>

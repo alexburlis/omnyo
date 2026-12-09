@@ -12,6 +12,7 @@ import type {
   OmnyoDesktopBrowserApi,
   OmnyoDesktopBrowserState,
 } from "@omnyo/desktop-contract";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createOmnyoDesktopApi,
@@ -103,18 +104,20 @@ function renderBrowserChrome(
   window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, harness.api);
 
   return render(
-    <BrowserTabContent
-      tabId="browser:test"
-      initialUrl={initialUrl}
-      addressFocusRequest={null}
-      canHandleBrowserCommands={options.canHandleBrowserCommands}
-      canShowNativeBrowserView={options.canShowNativeBrowserView ?? false}
-      onNativeFocus={options.onNativeFocus}
-      visibilityCoordinator={null}
-      environmentId={null}
-      threadId="thread-1"
-      onUpdate={() => {}}
-    />,
+    <TooltipProvider>
+      <BrowserTabContent
+        tabId="browser:test"
+        initialUrl={initialUrl}
+        addressFocusRequest={null}
+        canHandleBrowserCommands={options.canHandleBrowserCommands}
+        canShowNativeBrowserView={options.canShowNativeBrowserView ?? false}
+        onNativeFocus={options.onNativeFocus}
+        visibilityCoordinator={null}
+        environmentId={null}
+        threadId="thread-1"
+        onUpdate={() => {}}
+      />
+    </TooltipProvider>,
   );
 }
 

@@ -63,6 +63,10 @@ the composer whenever Tidy recommends archiving the current chat. It stays visib
 without opening the chat card and disappears when the chat has new work. The inline
 phone card leaves Archive to this row and wraps its summary text.
 
+Blocked, failed and notice banners above the composer use the shared one-row
+`Notice`: a tone icon, the title, the reason, the next actor and Retry, Dismiss or
+Open failed chat on a single 32 px line that wraps only when the text needs it.
+
 The side card counts as seen while it shows. The title bar pill counts only while
 its card is open. Older hosts keep the card above the composer.
 

@@ -8,6 +8,7 @@ import {
   DISCLOSURE_CHEVRON_TRANSITION,
   getStaggerItemProps,
 } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import { StatusBadge, StatusDot } from "@/components/ui/status-row";
 import { StepIndicator } from "@/components/ui/step-indicator";
 import { Textarea } from "@/components/ui/textarea";
@@ -208,13 +209,9 @@ export function Panel({
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   return (
-    <p
-      role="alert"
-      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-surface-destructive px-3 py-2 text-sm text-destructive-text"
-    >
-      <Icon name="AlertCircle" className="mt-0.5 size-4 shrink-0" aria-hidden />
-      <span className="min-w-0 break-words">{children}</span>
-    </p>
+    <Notice role="alert" tone="error">
+      {children}
+    </Notice>
   );
 }
 

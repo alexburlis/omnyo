@@ -68,6 +68,7 @@ export function Button({
   icon,
   ariaLabel,
   pending = false,
+  size = "sm",
   className,
   ...rest
 }: {
@@ -80,6 +81,7 @@ export function Button({
   icon?: string;
   ariaLabel?: string;
   pending?: boolean;
+  size?: "sm" | "xs";
 } & Omit<
   React.ComponentPropsWithRef<typeof SharedButton>,
   "variant" | "size" | "type" | "disabled" | "onClick" | "aria-label"
@@ -89,7 +91,7 @@ export function Button({
       {...rest}
       type={type}
       variant={BUTTON_VARIANTS[variant]}
-      size="sm"
+      size={size}
       className={
         className
           ? `stm-button stm-button--${variant} ${className}`
@@ -146,10 +148,10 @@ export function Alert({
     <SharedAlert
       variant={variant}
       role={tone === "danger" ? "alert" : "status"}
-      className="flex flex-wrap items-center justify-between gap-3"
+      className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        {title === undefined ? null : <AlertTitle className="m-0">{title}</AlertTitle>}
+      <div className="min-w-0 flex-1">
+        {title === undefined ? null : <AlertTitle className="m-0 mr-1.5">{title}</AlertTitle>}
         {children}
       </div>
       {actions === undefined ? null : (
@@ -174,9 +176,15 @@ export function ErrorAlert({
     <Alert
       tone="danger"
       title={copy.title}
-      actions={onRetry === undefined ? undefined : <Button onClick={onRetry}>Try again</Button>}
+      actions={
+        onRetry === undefined ? undefined : (
+          <Button size="xs" onClick={onRetry}>
+            Try again
+          </Button>
+        )
+      }
     >
-      {copy.body === null ? null : <p className="m-0 text-sm">{copy.body}</p>}
+      {copy.body === null ? null : <span>{copy.body}</span>}
       {error.issues.length > 0 ? (
         <ul className="mt-1 mb-0 pl-4 text-xs">
           {error.issues.map((issue) => (

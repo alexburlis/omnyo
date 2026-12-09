@@ -179,6 +179,11 @@
       "types": "./src/components/ui/motion.ts",
       "default": "./src/components/ui/motion.ts"
     },
+    "./notice": {
+      "source": "./src/components/ui/notice.tsx",
+      "types": "./src/components/ui/notice.tsx",
+      "default": "./src/components/ui/notice.tsx"
+    },
     "./option-display": {
       "source": "./src/components/ui/option-display.tsx",
       "types": "./src/components/ui/option-display.tsx",

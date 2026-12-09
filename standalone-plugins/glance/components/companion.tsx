@@ -8,8 +8,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
-  experimental_Icon as Icon,
   experimental_usePluginId,
   type ExperimentalThreadCompanionPlacement,
   type ExperimentalThreadCompanionProps,
@@ -64,21 +64,25 @@ export function ArchiveRow({
   reason?: string;
 }) {
   const overview = archiveOverview({ summary, reason });
+  const hasOverview = Boolean(overview.summary || overview.reason);
 
   return (
-    <div
+    <Notice
+      tone="success"
       role="group"
       aria-label={readyLabel}
-      className={`${className} flex min-h-12 min-w-0 items-center gap-3 rounded-2xl bg-surface-recessed py-2 pr-2 pl-4`}
+      className={className}
+      heading={hasOverview ? null : readyLabel}
+      actions={
+        <>
+          <NotReadyButton thread={thread} quiet />
+          <ArchiveButton thread={thread} quiet />
+        </>
+      }
     >
-      <Icon
-        name="CircleCheck"
-        className="size-4 shrink-0 text-success-foreground"
-        aria-hidden="true"
-      />
-      {overview.summary || overview.reason ? (
-        <p
-          className="line-clamp-2 min-w-0 flex-1 whitespace-normal break-words text-sm leading-5 text-foreground"
+      {hasOverview ? (
+        <span
+          className="line-clamp-2"
           title={[overview.summary, overview.reason].filter(Boolean).join(" · ")}
         >
           {overview.summary}
@@ -90,15 +94,9 @@ export function ArchiveRow({
           {overview.reason ? (
             <span className="text-muted-foreground">{overview.reason}</span>
           ) : null}
-        </p>
-      ) : (
-        <p className="min-w-0 flex-1 text-sm leading-5 text-foreground">{readyLabel}</p>
-      )}
-      <div className="flex shrink-0 items-center gap-1.5">
-        <NotReadyButton thread={thread} quiet />
-        <ArchiveButton thread={thread} quiet />
-      </div>
-    </div>
+        </span>
+      ) : null}
+    </Notice>
   );
 }
 

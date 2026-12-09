@@ -3,6 +3,7 @@ import { PERMISSION_MODE_OPTIONS } from "@omnyo/client-core";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
   Popover,
   PopoverContent,
@@ -275,19 +276,22 @@ export function ThreadContinueControl({
 
   if (phase.kind === "load-error") {
     return (
-      <PromptStackCard ariaLabel="Thread recovery" className="px-3.5 py-3">
+      <PromptStackCard
+        ariaLabel="Thread recovery"
+        className="py-1.5 pl-3.5 pr-1.5"
+      >
         <div
-          className="flex items-center justify-between gap-3 text-xs"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
           data-testid="thread-continue-control"
           role="alert"
         >
-          <span className="text-muted-foreground">
+          <span className="min-w-0 flex-1 text-muted-foreground">
             Could not load recovery status.
           </span>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="ghost"
               onClick={() => void state.refetch()}
             >
@@ -295,7 +299,7 @@ export function ThreadContinueControl({
             </Button>
             <Button
               type="button"
-              size="lg"
+              size="xs"
               variant="default"
               disabled={continuation.isPending}
               onClick={() => {
@@ -314,6 +318,11 @@ export function ThreadContinueControl({
               Continue now
             </Button>
           </div>
+          {actionError !== null ? (
+            <p role="alert" className="basis-full text-destructive-text">
+              {actionError}
+            </p>
+          ) : null}
         </div>
       </PromptStackCard>
     );
@@ -374,39 +383,34 @@ export function ThreadContinueControl({
         )?.label
       : undefined;
 
+  const showDetailsToggle = Boolean(phase.cause) && !isUnavailable;
+
+  const hasFooter =
+    (Boolean(phase.cause) && (isUnavailable || detailsOpen)) ||
+    actionError !== null;
+
   return (
     <PromptStackCard
       ariaLabel="Thread recovery"
       className={cn(
-        "px-4 py-3.5",
+        "py-1.5 pl-3.5 pr-1.5",
         !isAutoRetrying &&
           !isUnavailable &&
           "border-destructive/25 bg-destructive/[0.04]",
       )}
     >
-      <div
-        className="space-y-3"
-        data-testid="thread-continue-control"
+      <Notice
+        variant="bare"
+        tone={isAutoRetrying ? "neutral" : "error"}
+        icon={isAutoRetrying ? "Clock" : "AlertCircle"}
         role={isAutoRetrying ? "status" : "alert"}
-      >
-        <div className="flex items-start gap-2.5">
-          <Icon
-            name={isAutoRetrying ? "Clock" : "AlertCircle"}
-            className={cn(
-              "mt-0.5 size-4 shrink-0",
-              isAutoRetrying
-                ? "text-muted-foreground"
-                : "text-destructive-text",
-            )}
-            aria-hidden="true"
-          />
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium text-foreground">
-                {phase.headline}
-              </p>
+        data-testid="thread-continue-control"
+        heading={phase.headline}
+        meta={
+          isAutoRetrying || showDetailsToggle ? (
+            <>
               {isAutoRetrying ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
+                <span className="tabular-nums">
                   {phase.retryAt !== null
                     ? retryCountdownLabel(phase.retryAt, now)
                     : "Automatic retry"}
@@ -415,191 +419,203 @@ export function ThreadContinueControl({
                     : ""}
                 </span>
               ) : null}
-            </div>
+              {isAutoRetrying && showDetailsToggle ? " " : null}
+              {showDetailsToggle ? (
+                <button
+                  type="button"
+                  aria-expanded={detailsOpen}
+                  onClick={() => setDetailsOpen((open) => !open)}
+                  className="inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap align-top text-subtle-foreground hover:text-foreground"
+                >
+                  <span>Technical details</span>
+                  <Icon
+                    name="ChevronDown"
+                    className={cn(
+                      "size-3 transition-transform",
+                      detailsOpen && "rotate-180",
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : null}
+            </>
+          ) : null
+        }
+        actions={
+          canAttempt ? (
+            <>
+              {hasCatalogModelSwitch || modelControl ? (
+                <Popover
+                  open={modelPickerOpen}
+                  onOpenChange={setModelPickerOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="soft"
+                      disabled={continuation.isPending}
+                    >
+                      <Icon
+                        name="Sparkles"
+                        className="text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>Continue with a different model</span>
+                      <Icon
+                        name="ChevronDown"
+                        className="text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    side="top"
+                    sideOffset={8}
+                    mobileTitle="Continue with a different model"
+                    autoFocusRef={
+                      combinedModelOptions.length > 6
+                        ? searchInputRef
+                        : undefined
+                    }
+                    className="w-80 p-2"
+                  >
+                    {hasCatalogModelSwitch ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between px-1.5 pt-0.5">
+                          <span className="text-xs font-medium text-foreground">
+                            Switch model &amp; continue
+                          </span>
+                          {approvalLabel ? (
+                            <span className="text-2xs text-muted-foreground">
+                              {approvalLabel}
+                            </span>
+                          ) : null}
+                        </div>
 
-            {phase.detail ? (
-              <p className="whitespace-pre-line break-words text-xs leading-5 text-muted-foreground">
-                {phase.detail}
-              </p>
-            ) : null}
+                        {combinedModelOptions.length > 6 ? (
+                          <Input
+                            ref={searchInputRef}
+                            value={modelSearch}
+                            onChange={(event) =>
+                              setModelSearch(event.target.value)
+                            }
+                            placeholder="Filter models..."
+                            aria-label="Filter models"
+                            className="h-8 text-xs"
+                          />
+                        ) : null}
 
-            {phase.cause ? (
-              isUnavailable ? (
-                <p className="whitespace-pre-line break-words text-xs leading-5 text-subtle-foreground">
+                        <div className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
+                          {filteredModelOptions.length === 0 ? (
+                            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                              No matching models
+                            </p>
+                          ) : (
+                            filteredModelOptions.map((option) => {
+                              const isCurrent =
+                                currentModel !== null &&
+                                option.value === currentModel;
+
+                              return (
+                                <button
+                                  key={option.value}
+                                  type="button"
+                                  disabled={continuation.isPending}
+                                  onClick={() => submitContinue(option.value)}
+                                  className={cn(
+                                    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                                    "hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:outline-none",
+                                    isCurrent && "bg-state-hover/50",
+                                  )}
+                                >
+                                  <span className="min-w-0 truncate font-medium text-foreground">
+                                    {option.label}
+                                  </span>
+                                  {isCurrent ? (
+                                    <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
+                                      Failed
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 p-1">
+                        <p className="text-xs font-medium text-foreground">
+                          Switch model &amp; continue
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {modelControl}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            disabled={
+                              !hasAlternateModel || continuation.isPending
+                            }
+                            onClick={() => submitContinue(model)}
+                          >
+                            Continue with selected model
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              ) : null}
+
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                disabled={continuation.isPending}
+                className="font-medium"
+                onClick={() => submitContinue()}
+              >
+                <Icon name="RotateCcw" aria-hidden="true" />
+                <span>Continue now</span>
+              </Button>
+            </>
+          ) : null
+        }
+        footer={
+          hasFooter ? (
+            <div className="space-y-1">
+              {phase.cause && isUnavailable ? (
+                <p className="basis-full whitespace-pre-line pl-5.5 text-subtle-foreground">
                   {phase.cause}
                 </p>
-              ) : (
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={detailsOpen}
-                    onClick={() => setDetailsOpen((open) => !open)}
-                    className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    <span>Technical details</span>
-                    <Icon
-                      name="ChevronDown"
-                      className={cn(
-                        "size-3 transition-transform",
-                        detailsOpen && "rotate-180",
-                      )}
-                      aria-hidden="true"
-                    />
-                  </button>
-                  {detailsOpen ? (
-                    <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-surface-sunken px-2.5 py-2 font-mono text-2xs text-muted-foreground">
-                      {phase.cause}
-                    </pre>
-                  ) : null}
-                </div>
-              )
-            ) : null}
+              ) : null}
 
-            {actionError !== null ? (
-              <p role="alert" className="text-xs text-destructive-text">
-                {actionError}
-              </p>
-            ) : null}
-          </div>
-        </div>
+              {phase.cause && !isUnavailable && detailsOpen ? (
+                <pre className="basis-full max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-surface-sunken px-2.5 py-2 font-mono text-2xs text-muted-foreground">
+                  {phase.cause}
+                </pre>
+              ) : null}
 
-        {canAttempt ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-2.5">
-            {hasCatalogModelSwitch || modelControl ? (
-              <Popover open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    size="lg"
-                    variant="outline"
-                    disabled={continuation.isPending}
-                    className="gap-1.5"
-                  >
-                    <Icon
-                      name="Sparkles"
-                      className="size-4 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <span>Continue with a different model</span>
-                    <Icon
-                      name="ChevronDown"
-                      className="size-3.5 opacity-60"
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  side="top"
-                  sideOffset={8}
-                  mobileTitle="Continue with a different model"
-                  autoFocusRef={
-                    combinedModelOptions.length > 6 ? searchInputRef : undefined
-                  }
-                  className="w-80 p-2"
+              {actionError !== null ? (
+                <p
+                  role="alert"
+                  className="basis-full pl-5.5 text-destructive-text"
                 >
-                  {hasCatalogModelSwitch ? (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between px-1.5 pt-0.5">
-                        <span className="text-xs font-medium text-foreground">
-                          Switch model &amp; continue
-                        </span>
-                        {approvalLabel ? (
-                          <span className="text-2xs text-muted-foreground">
-                            {approvalLabel}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {combinedModelOptions.length > 6 ? (
-                        <Input
-                          ref={searchInputRef}
-                          value={modelSearch}
-                          onChange={(event) =>
-                            setModelSearch(event.target.value)
-                          }
-                          placeholder="Filter models..."
-                          aria-label="Filter models"
-                          className="h-8 text-xs"
-                        />
-                      ) : null}
-
-                      <div className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
-                        {filteredModelOptions.length === 0 ? (
-                          <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                            No matching models
-                          </p>
-                        ) : (
-                          filteredModelOptions.map((option) => {
-                            const isCurrent =
-                              currentModel !== null &&
-                              option.value === currentModel;
-
-                            return (
-                              <button
-                                key={option.value}
-                                type="button"
-                                disabled={continuation.isPending}
-                                onClick={() => submitContinue(option.value)}
-                                className={cn(
-                                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                                  "hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:outline-none",
-                                  isCurrent && "bg-state-hover/50",
-                                )}
-                              >
-                                <span className="min-w-0 truncate font-medium text-foreground">
-                                  {option.label}
-                                </span>
-                                {isCurrent ? (
-                                  <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
-                                    Failed
-                                  </span>
-                                ) : null}
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 p-1">
-                      <p className="text-xs font-medium text-foreground">
-                        Switch model &amp; continue
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {modelControl}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="default"
-                          disabled={
-                            !hasAlternateModel || continuation.isPending
-                          }
-                          onClick={() => submitContinue(model)}
-                        >
-                          Continue with selected model
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </PopoverContent>
-              </Popover>
-            ) : null}
-
-            <Button
-              type="button"
-              size="lg"
-              variant="default"
-              disabled={continuation.isPending}
-              className="gap-1.5 font-medium"
-              onClick={() => submitContinue()}
-            >
-              <Icon name="RotateCcw" className="size-4" aria-hidden="true" />
-              <span>Continue now</span>
-            </Button>
-          </div>
+                  {actionError}
+                </p>
+              ) : null}
+            </div>
+          ) : null
+        }
+      >
+        {phase.detail ? (
+          <span className="whitespace-pre-line text-muted-foreground">
+            {phase.detail}
+          </span>
         ) : null}
-      </div>
+      </Notice>
     </PromptStackCard>
   );
 }

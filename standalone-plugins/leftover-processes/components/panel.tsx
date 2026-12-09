@@ -21,6 +21,7 @@ import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
 import { StatusBadge, StatusList, StatusRow, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useLeftRunning } from "./use-left-running";
@@ -392,14 +393,9 @@ function isEmpty(list: ListResult): boolean {
 
 function ErrorNotice({ children, action }: { children: string; action?: ReactNode }) {
   return (
-    <div
-      role="alert"
-      className="flex items-start gap-2.5 rounded-lg border border-surface-destructive-border bg-surface-destructive px-3 py-2.5 text-sm text-destructive-text"
-    >
-      <Icon name="AlertCircle" aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span className="min-w-0 flex-1 break-words">{children}</span>
-      {action}
-    </div>
+    <Notice tone="error" role="alert" actions={action}>
+      {children}
+    </Notice>
   );
 }
 
@@ -593,7 +589,6 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
               <Button
                 variant="soft"
                 size="xs"
-                className="shrink-0"
                 onClick={() => {
                   void load(true);
                 }}

@@ -26,9 +26,8 @@ import {
   type ChatNoticeAction,
 } from "./chat-notice-model.js";
 import { ChatNotices } from "./chat-notices.js";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { Notice } from "@/components/ui/notice";
 import {
   NotificationDeviceSettingsView,
   type NotificationSettingsMessage,
@@ -209,21 +208,22 @@ function NotificationDelivery() {
   return (
     <>
       {migrationError ? (
-        <Alert variant="destructive" className="space-y-2">
-          <Icon name="AlertCircle" />
-          <AlertDescription>
-            <p>{migrationError}</p>
+        <Notice
+          role="alert"
+          tone="error"
+          actions={
             <Button
               type="button"
-              size="sm"
-              variant="outline"
-              className="mt-2"
+              size="xs"
+              variant="soft"
               onClick={() => window.location.reload()}
             >
               Reload Omnyo
             </Button>
-          </AlertDescription>
-        </Alert>
+          }
+        >
+          {migrationError}
+        </Notice>
       ) : null}
       <ChatNotices stack={notices} send={send} openThreadId={threadId} />
     </>

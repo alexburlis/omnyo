@@ -393,10 +393,10 @@ export function GitDiffTabContent({
       {diffFilesResponse.truncated ? (
         <Alert className="mx-4 mb-2 w-auto" role="status">
           <Icon name="Info" aria-hidden />
-          <AlertTitle className="text-xs">
+          <AlertTitle>
             Showing the first {diffFilesResponse.files.length} changed files
           </AlertTitle>
-          <AlertDescription className="text-xs">
+          <AlertDescription>
             There are more changes than this panel can list.
           </AlertDescription>
         </Alert>

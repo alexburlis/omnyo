@@ -2394,29 +2394,6 @@
     animation-duration: 0.01s;
   }
 }
-.ct-on-you {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.ct-on-you-action {
-  font-weight: 600;
-  color: var(--foreground);
-  cursor: pointer;
-}
-.ct-on-you-dismiss {
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.ct-on-you-dismiss:hover {
-  color: var(--foreground);
-}
-
 .ct-dot[data-dot="failed"]::before,
 .ctf-row-mark[data-dot="failed"] {
   background: var(--destructive);
@@ -2462,8 +2439,7 @@
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
 .ctf-button:disabled,
-.ctf-row-act:disabled,
-.ct-on-you-action:disabled {
+.ctf-row-act:disabled {
   opacity: 0.5;
   cursor: default;
 }

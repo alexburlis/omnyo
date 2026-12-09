@@ -356,7 +356,10 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
             <Alert
               tone="info"
               actions={
-                <Button onClick={() => go({ screen: "machine", machineId: initial.machineId })}>
+                <Button
+                  size="xs"
+                  onClick={() => go({ screen: "machine", machineId: initial.machineId })}
+                >
                   Go to activity
                 </Button>
               }
@@ -372,6 +375,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
                 <>
                   <Button
                     variant="primary"
+                    size="xs"
                     onClick={() =>
                       void editor.reapplyMine().then((failed) => {
                         if (failed.length > 0) setReapplyFailed(failed);
@@ -380,7 +384,7 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
                   >
                     Reapply my changes
                   </Button>
-                  <Button onClick={() => setModal({ kind: "confirm-load-latest" })}>
+                  <Button size="xs" onClick={() => setModal({ kind: "confirm-load-latest" })}>
                     Load latest
                   </Button>
                 </>
@@ -401,9 +405,13 @@ function DraftEditorLoaded({ initial, selection }: { initial: DraftView; selecti
             <Alert
               tone="warning"
               title="Some changes couldn't be reapplied."
-              actions={<Button onClick={() => setReapplyFailed(null)}>Done</Button>}
+              actions={
+                <Button size="xs" onClick={() => setReapplyFailed(null)}>
+                  Done
+                </Button>
+              }
             >
-              <ul className="m-0 pl-4 flex flex-col gap-1">
+              <ul className="m-0 pl-4 flex flex-col">
                 {reapplyFailed.map((label, index) => (
                   <li key={`${label}:${index}`}>Couldn't reapply: {label}</li>
                 ))}

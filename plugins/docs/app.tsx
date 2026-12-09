@@ -96,6 +96,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -1233,12 +1234,12 @@ function InlineDocument({
       </header>
       {(state.error || askError) && (
         <div
-          className="flex items-center gap-2 px-4 py-2 text-xs text-destructive-text"
+          className="flex items-center gap-2 px-4 py-1.5 text-xs leading-5 text-destructive-text"
           role="alert"
         >
           <span>{state.error || askError}</span>
           <Button
-            size="sm"
+            size="xs"
             variant="ghost"
             onClick={() =>
               void (state.dirty ? session.flush() : session.refresh()).catch(
@@ -1334,9 +1335,9 @@ function DocsDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
 
   if (!document) {
     return (
-      <div className="my-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive-text">
+      <Notice tone="error" className="my-3">
         Invalid Docs link. Expected a vault and a Markdown or HTML path.
-      </div>
+      </Notice>
     );
   }
 

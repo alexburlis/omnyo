@@ -3,6 +3,7 @@ import { COARSE_POINTER_TEXT_SM_CLASS } from "@omnyo/shared-ui/coarse-pointer-si
 import { EmptyState } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   CONTROL_PRESS_FEEDBACK,
@@ -291,24 +292,15 @@ export function ThreadStorageSection({
       }
     >
       {filesError ? (
-        <div
+        <Notice
+          tone="error"
+          icon="AlertTriangle"
           role="alert"
-          className="mt-1 flex items-start gap-2 rounded-md border border-surface-destructive-border bg-surface-destructive px-2.5 py-2"
+          heading="Couldn’t list this chat’s files"
+          className="mt-1"
         >
-          <Icon
-            name="AlertTriangle"
-            className="mt-0.5 size-3.5 shrink-0 text-destructive-text"
-            aria-hidden
-          />
-          <div className="min-w-0">
-            <p className="text-xs font-medium leading-5 text-destructive-text">
-              Couldn’t list this chat’s files
-            </p>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {describeStorageError(filesError)}
-            </p>
-          </div>
-        </div>
+          {describeStorageError(filesError)}
+        </Notice>
       ) : filteredFiles.length === 0 ? (
         <EmptyState
           icon="Search"

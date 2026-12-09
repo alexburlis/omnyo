@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import {
   defaultHousekeepingBudget,
   type HousekeepingRun,
@@ -142,19 +143,17 @@ export function HousekeepingPanel({
       {open && (
         <div className="space-y-3">
           {error !== null && (
-            <div
+            <Notice
               role="alert"
-              className="space-y-2 text-sm text-destructive-text"
+              tone="error"
+              actions={
+                <Button variant="soft" size="xs" onClick={() => void refresh()}>
+                  Try again
+                </Button>
+              }
             >
-              <p>{error}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refresh()}
-              >
-                Try again
-              </Button>
-            </div>
+              {error}
+            </Notice>
           )}
           {loading && state === null && (
             <p role="status" className="text-xs text-subtle-foreground">

@@ -18,6 +18,7 @@ import {
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { ResourceContextMenu, type ResourceOverflowMenuItem } from "@omnyo/shared-ui/resource-list";
 import type { Card, CardDiff, ProofLink } from "../contract";
 import { readGlanceExpansion, writeGlanceExpansion } from "../lib/expansion-storage";
@@ -471,7 +472,7 @@ export function NotReadyButton({
         }}
         className={
           quiet
-            ? `${buttonVariants({ variant: "ghost" })} text-muted-foreground`
+            ? `${buttonVariants({ variant: "ghost", size: "xs" })} text-muted-foreground`
             : "inline-flex min-h-7 shrink-0 cursor-pointer items-center rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
         }
       >
@@ -548,7 +549,7 @@ export function ArchiveButton({
       }}
       className={
         quiet
-          ? buttonVariants({ variant: "default" })
+          ? buttonVariants({ variant: "default", size: "xs" })
           : "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
       }
     >
@@ -609,27 +610,14 @@ function GlanceNextSection({
   | "onCollapse"
 >) {
   if (work !== null && (work.primary.label === "failed" || (work.notices?.length ?? 0) > 0)) {
-    return <StatusBanner threadId={threadId} work={work} compact />;
+    return <StatusBanner threadId={threadId} work={work} />;
   }
 
   if (display.kind === "failed") {
     return (
-      <div
-        role="alert"
-        className="flex items-start gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 ring-1 ring-inset ring-destructive/25"
-      >
-        <Icon
-          name="CircleX"
-          className="mt-px size-3.5 shrink-0 text-destructive-text"
-          aria-hidden="true"
-        />
-        <div className="min-w-0 flex-1 space-y-0.5 text-xs">
-          <p className="font-medium text-destructive-text">Failed</p>
-          <p className="break-words text-foreground">
-            {presentation.next ?? presentation.headline}
-          </p>
-        </div>
-      </div>
+      <Notice tone="error" icon="CircleX" role="alert" heading="Failed">
+        {presentation.next ?? presentation.headline}
+      </Notice>
     );
   }
 
@@ -637,20 +625,16 @@ function GlanceNextSection({
     const blockerText = presentation.blocker ?? presentation.headline;
 
     return (
-      <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 ring-1 ring-inset ring-destructive/25">
-        <Icon
-          name="Unavailable"
-          className="mt-px size-3.5 shrink-0 text-destructive-text"
-          aria-hidden="true"
-        />
-        <div className="min-w-0 flex-1 space-y-0.5 text-xs text-destructive-text">
-          <p className="font-medium text-destructive-text">Blocked</p>
-          <p className="break-words font-medium text-destructive-text">{blockerText}</p>
-          {presentation.next !== null && presentation.next !== blockerText ? (
-            <p className="break-words text-muted-foreground">{presentation.next}</p>
-          ) : null}
-        </div>
-      </div>
+      <Notice
+        tone="error"
+        icon="Unavailable"
+        heading="Blocked"
+        meta={
+          presentation.next !== null && presentation.next !== blockerText ? presentation.next : null
+        }
+      >
+        <span className="text-destructive-text">{blockerText}</span>
+      </Notice>
     );
   }
 
@@ -658,48 +642,43 @@ function GlanceNextSection({
     const detail = presentation.next ?? presentation.blocker;
 
     return (
-      <div className="flex items-start gap-2 rounded-lg bg-warning/10 px-2.5 py-2 ring-1 ring-inset ring-warning/25">
-        <span
-          aria-hidden="true"
-          className="mt-1 size-2 shrink-0 rounded-full bg-warning ring-[3px] ring-warning/20"
-        />
-        <div className="min-w-0 flex-1 space-y-0.5 text-xs">
-          <p className="font-medium text-warning-text">Needs you</p>
-          {detail !== null ? (
-            <p className="break-words text-foreground">{detail}</p>
-          ) : (
-            <p className="text-foreground">Waiting for your reply.</p>
-          )}
-        </div>
-        <button
-          type="button"
-          className="h-7 shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-warning/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          onClick={() => {
-            focusPrimaryComposer();
+      <Notice
+        tone="warning"
+        icon="BellDot"
+        heading="Needs you"
+        actions={
+          <Button
+            variant="soft"
+            size="xs"
+            onClick={() => {
+              focusPrimaryComposer();
 
-            if (variant === "sheet" && onCollapse !== undefined) onCollapse();
-          }}
-        >
-          Reply
-        </button>
-      </div>
+              if (variant === "sheet" && onCollapse !== undefined) onCollapse();
+            }}
+          >
+            Reply
+          </Button>
+        }
+      >
+        {detail ?? "Waiting for your reply."}
+      </Notice>
     );
   }
 
   if (archive !== null && showArchiveAction) {
     return (
-      <div
+      <Notice
+        tone="success"
         role="group"
         aria-label={readyLabel}
-        className="flex flex-wrap items-center gap-2 rounded-lg bg-success/10 px-2.5 py-1.5"
-      >
-        <Icon name="CircleCheck" className="size-3.5 shrink-0 text-success" aria-hidden="true" />
-        <span className="text-xs font-medium text-foreground">{readyLabel}</span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <NotReadyButton thread={archive} quiet />
-          <ArchiveButton thread={archive} quiet />
-        </div>
-      </div>
+        heading={readyLabel}
+        actions={
+          <>
+            <NotReadyButton thread={archive} quiet />
+            <ArchiveButton thread={archive} quiet />
+          </>
+        }
+      />
     );
   }
 
@@ -1215,7 +1194,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
     card.kind === "work" &&
     (card.work.primary.label === "failed" || (card.work.notices?.length ?? 0) > 0)
   ) {
-    return <StatusBanner threadId={threadId} work={card.work} compact />;
+    return <StatusBanner threadId={threadId} work={card.work} />;
   }
 
   if (display === null || presentation === null) return null;

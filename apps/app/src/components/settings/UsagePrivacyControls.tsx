@@ -203,30 +203,36 @@ export function UsageCountNotice() {
   return (
     <aside
       aria-label="Weekly activity count notice"
-      className="border-b p-3 text-sm"
+      className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b px-3 py-1.5 text-xs leading-5"
     >
-      <p>
+      <p className="min-w-[min(100%,16rem)] flex-1">
         Burlis Management GmbH uses a weekly count to understand use of Omnyo.
         This coordinator can send one identifier-free report after a chat or
         message each week. Your configured US region allows this by default
         after this notice. Extended analytics stays off until you choose it in
         Settings. You can turn the count off at any time in Settings → General.
       </p>
-      <div className="mt-2 flex gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <Button
-          variant="outline"
+          variant="soft"
+          size="xs"
           onClick={() => void usage.choose("count", false)}
         >
           Turn off
         </Button>
         <Button
-          variant="outline"
+          variant="soft"
+          size="xs"
           onClick={() => void usage.choose("notice", true)}
         >
           Continue
         </Button>
       </div>
-      {usage.error ? <p role="alert">{usage.error}</p> : null}
+      {usage.error ? (
+        <p role="alert" className="basis-full text-destructive-text">
+          {usage.error}
+        </p>
+      ) : null}
     </aside>
   );
 }

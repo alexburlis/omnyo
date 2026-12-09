@@ -11,6 +11,7 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { formatErrorWithCode } from "@omnyo/domain";
 import { formatErrorForDisplay } from "@/lib/http-error";
@@ -275,20 +276,21 @@ export default function NeedsYouPage() {
                 )}
               </div>
               {unavailable ? (
-                <div
+                <Notice
+                  tone="warning"
                   role="status"
-                  className="flex items-center justify-between rounded-2xl border border-border-hairline px-4 py-2.5 text-sm"
-                >
-                  Inbox unavailable
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={refresh}
-                  >
-                    Retry
-                  </Button>
-                </div>
+                  heading="Inbox unavailable"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="xs"
+                      onClick={refresh}
+                    >
+                      Retry
+                    </Button>
+                  }
+                />
               ) : null}
               {visible.length === 0 && !unavailable ? (
                 loading ? (

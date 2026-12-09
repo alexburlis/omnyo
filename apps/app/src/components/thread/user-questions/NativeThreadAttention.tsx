@@ -131,7 +131,7 @@ function NativeQuestionFlow({
       title={formQuestions[0]?.prompt}
       questionForm
       headerBadge={
-        <span className="shrink-0 whitespace-nowrap rounded-full border border-border px-1.5 text-xs font-normal text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap text-xs font-normal tabular-nums text-subtle-foreground">
           {badge}
         </span>
       }

@@ -17,12 +17,7 @@ const noop = () => {};
 
 function configureAction(displayName: string) {
   return (
-    <Button
-      type="button"
-      size="sm"
-      className="h-8 shrink-0 px-3"
-      onClick={noop}
-    >
+    <Button type="button" size="xs" onClick={noop}>
       Configure {displayName}
     </Button>
   );
@@ -52,12 +47,7 @@ export function Requirements() {
             title={MACHINE_SERVER_ACCESS_TITLE}
             description={machineServerAccessBlockedReason(CONNECT_UNPAIRED)}
             action={
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 shrink-0 px-3"
-                onClick={noop}
-              >
+              <Button type="button" size="xs" onClick={noop}>
                 Set up machine access
               </Button>
             }

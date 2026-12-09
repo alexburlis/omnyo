@@ -108,7 +108,7 @@ export function ThreadWorkflowStack({
   );
 
   if (!stacked) {
-    return <div className="flex flex-col gap-1">{renderCard(front)}</div>;
+    return renderCard(front);
   }
 
   return (

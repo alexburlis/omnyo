@@ -332,6 +332,7 @@ function InstanceLoaded({
               tone="info"
               actions={
                 <Button
+                  size="xs"
                   onClick={() =>
                     go({
                       screen: "version",
@@ -354,15 +355,15 @@ function InstanceLoaded({
               tone="danger"
               title="This instance is held because its stored data didn't validate."
             >
-              <p className="m-0 text-sm">
+              <span>
                 Code {instance.quarantined.code} · reference{" "}
                 <code className="font-mono">{instance.quarantined.reference}</code>
-              </p>
+              </span>
             </Alert>
           )}
           {instance.unknownOutcomes.length > 0 && instance.lifecycle === "stopped" ? (
             <Alert tone="warning" title="Stopped with an unknown outcome.">
-              <p className="m-0 text-sm">Check the attention card before starting again.</p>
+              Check the attention card before starting again.
             </Alert>
           ) : null}
         </>

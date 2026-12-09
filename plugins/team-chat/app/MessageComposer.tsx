@@ -13,6 +13,7 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import type { teamChatRpcContract } from "../contract";
 import type {
   AttachmentSummary,
@@ -956,41 +957,44 @@ export const MessageComposer = memo(function MessageComposer({
       ) : null}
 
       {sendError ? (
-        <div
+        <Notice
           role="alert"
-          className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-2.5 py-1.5 text-xs text-destructive-text"
-        >
-          <span>{sendError}</span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              const failed = failedSendRef.current;
+          tone="error"
+          className="mx-3 mt-2.5"
+          actions={
+            <Button
+              type="button"
+              size="xs"
+              variant="soft"
+              onClick={() => {
+                const failed = failedSendRef.current;
 
-              if (failed && !canSend) {
-                setSendError(null);
-                failedSendRef.current = null;
+                if (failed && !canSend) {
+                  setSendError(null);
+                  failedSendRef.current = null;
 
-                for (const id of failed.attachmentIds) {
-                  stagedToCleanRef.current.delete(id);
+                  for (const id of failed.attachmentIds) {
+                    stagedToCleanRef.current.delete(id);
+                  }
+
+                  dispatchSend({
+                    ...failed,
+                    uploadsSnapshot: [],
+                    submittedAtKey: storageKey,
+                  });
+
+                  return;
                 }
 
-                dispatchSend({
-                  ...failed,
-                  uploadsSnapshot: [],
-                  submittedAtKey: storageKey,
-                });
-
-                return;
-              }
-
-              handleSubmit();
-            }}
-          >
-            Retry
-          </Button>
-        </div>
+                handleSubmit();
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {sendError}
+        </Notice>
       ) : null}
 
       {uploads.length > 0 ? (

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AnimatedDisclosureBody } from "@/components/promptbox/banner/AnimatedBody";
 import {
+  PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
   PROMPT_STACK_CARD_ROW_HEIGHT,
   PromptStackCard,
 } from "@/components/promptbox/banner/PromptStackCard";
@@ -23,8 +24,10 @@ const HEADER_GROUP_CLASS = activityRowClass(
   "flex w-full items-center rounded-none px-0 py-0",
 );
 
-const HEADER_BUTTON_CLASS =
-  "flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-none bg-transparent px-3.5 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80";
+const HEADER_BUTTON_CLASS = cn(
+  PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
+  "flex-1 bg-transparent",
+);
 
 interface CollapsibleActiveStackCardProps {
   cardAriaLabel: string;

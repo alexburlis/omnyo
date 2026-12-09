@@ -50,14 +50,14 @@ export function DecisionMinimizedBar({
     <section
       aria-label="Needs your answer"
       data-decision-minibar={threadId}
-      className="mb-2 flex h-13 min-w-0 items-center gap-2.5 rounded-2xl border border-border-hairline bg-surface-raised-solid pl-4 pr-2 shadow-card"
+      className="mb-2 flex min-h-8.5 min-w-0 items-center gap-2 rounded-xl border border-border-hairline bg-surface-raised-solid py-0.5 pl-3 pr-1.5 text-xs leading-5 shadow-card"
     >
       <DecisionAttentionDot />
-      <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
+      <span className="shrink-0 whitespace-nowrap font-medium text-foreground">
         Needs your answer
       </span>
       <span
-        className="min-w-0 flex-1 truncate text-sm text-muted-foreground"
+        className="min-w-0 flex-1 truncate text-muted-foreground"
         title={prompt}
       >
         {prompt}
@@ -75,6 +75,7 @@ export function DecisionMinimizedBar({
       ) : null}
       <Button
         type="button"
+        size="xs"
         data-decision-minibar-answer=""
         className="shrink-0"
         onClick={onAnswer}

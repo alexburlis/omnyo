@@ -78,7 +78,7 @@ export function States() {
       </StoryRow>
       <StoryRow
         label="resume failed"
-        hint="the failure is named in the header and the reason stays visible under it, with Try again"
+        hint="the failure and its reason share the one row, wrapping only when the reason is long, with Try again"
       >
         <ResponsiveStage>
           <ThreadMachineStatusBanner

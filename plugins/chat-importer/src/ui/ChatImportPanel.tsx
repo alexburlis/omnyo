@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -504,11 +504,11 @@ export function ChatImportPanel() {
       {state.status === "loading" ? <LoadingRows /> : null}
 
       {state.status === "error" ? (
-        <Alert variant="destructive">
-          <Icon name="AlertCircle" aria-hidden />
-          <AlertTitle>Couldn’t look for chats</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{state.message}</span>
+        <Notice
+          role="alert"
+          tone="error"
+          heading="Couldn’t look for chats"
+          actions={
             <Button
               size="xs"
               variant="soft"
@@ -517,8 +517,10 @@ export function ChatImportPanel() {
               <Icon name="RotateCcw" aria-hidden />
               Try again
             </Button>
-          </AlertDescription>
-        </Alert>
+          }
+        >
+          {state.message}
+        </Notice>
       ) : null}
 
       {data !== null && data.counts.found === 0 ? (

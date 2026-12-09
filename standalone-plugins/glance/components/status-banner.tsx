@@ -5,7 +5,8 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
-import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { Notice } from "@omnyo/shared-ui/notice";
+import type { StatusTone } from "@omnyo/shared-ui/status-row";
 import type { GlanceRpcContract, NoticeAction } from "../contract";
 import type { WorkSummary } from "./chat-card";
 import { concreteNextActors, formatNextActors } from "./presentation";
@@ -13,7 +14,6 @@ import { concreteNextActors, formatNextActors } from "./presentation";
 export interface StatusBannerProps {
   threadId: string;
   work: WorkSummary;
-  compact?: boolean;
   className?: string;
 }
 
@@ -21,7 +21,7 @@ type BannerEntry =
   | {
       key: string;
       kind: "failed";
-      badge: string;
+      icon: string;
       tone: StatusTone;
       title: string;
       text: string;
@@ -34,7 +34,7 @@ type BannerEntry =
   | {
       key: string;
       kind: "blocked";
-      badge: string;
+      icon: string;
       tone: StatusTone;
       title: string;
       text: string;
@@ -47,7 +47,7 @@ type BannerEntry =
   | {
       key: string;
       kind: "notice";
-      badge: string;
+      icon: string;
       tone: StatusTone;
       title: string;
       text: string;
@@ -89,7 +89,7 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
     entries.push({
       key: `failed:${primaryFailure?.failureId ?? targetThreadId}`,
       kind: "failed",
-      badge: "Failed",
+      icon: "CircleX",
       tone: "error",
       title: targetThreadId !== threadId ? "Child run failed" : "Run failed",
       text,
@@ -106,7 +106,7 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
     entries.push({
       key: `blocked:${threadId}`,
       kind: "blocked",
-      badge: "Blocked",
+      icon: "Unavailable",
       tone: "error",
       title: "Blocked",
       text: work.primary.reason.text,
@@ -120,12 +120,12 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
 
   for (const notice of work.notices ?? []) {
     const tone: StatusTone = notice.severity === "warning" ? "warning" : "neutral";
-    const badge = notice.severity === "warning" ? "Warning" : "Note";
+    const icon = notice.severity === "warning" ? "AlertTriangle" : "Info";
 
     entries.push({
       key: `notice:${notice.id}`,
       kind: "notice",
-      badge,
+      icon,
       tone,
       title: notice.title,
       text: notice.text,
@@ -140,19 +140,8 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
   return entries;
 }
 
-function bannerFrameClass(tone: StatusTone): string {
-  switch (tone) {
-    case "error":
-      return "border-destructive/30 bg-destructive/10 text-foreground";
-    case "warning":
-      return "border-warning/30 bg-warning/10 text-foreground";
-    default:
-      return "border-border bg-surface-raised-solid text-foreground";
-  }
-}
-
-/** Renders inline status banners with explicit failure reasons and recovery actions. */
-export function StatusBanner({ threadId, work, compact = false, className }: StatusBannerProps) {
+/** Renders one-row status banners with explicit failure reasons and recovery actions. */
+export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
   const rpc = useRpc<GlanceRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
@@ -201,7 +190,7 @@ export function StatusBanner({ threadId, work, compact = false, className }: Sta
   };
 
   return (
-    <div className={className ? `space-y-2 ${className}` : "space-y-2"}>
+    <div className={className ? `space-y-1.5 ${className}` : "space-y-1.5"}>
       {entries.map((entry) => {
         const isRetrying = actionState.kind === "retrying" && actionState.key === entry.key;
         const isDismissing = actionState.kind === "dismissing" && actionState.key === entry.key;
@@ -217,34 +206,21 @@ export function StatusBanner({ threadId, work, compact = false, className }: Sta
 
         const canDismiss = entry.kind === "failed" || entry.noticeAction !== null;
 
+        const hasActions = childThreadId !== null || canRetry || canDismiss;
+
         return (
-          <section
+          <Notice
             key={entry.key}
+            tone={entry.tone}
+            icon={entry.icon}
             role={entry.tone === "error" ? "alert" : "status"}
             aria-label={entry.title}
             data-glance-status-banner={entry.kind}
-            className={`rounded-2xl border px-3 py-2 text-xs ${bannerFrameClass(entry.tone)}`}
-          >
-            <div
-              className={
-                compact ? "space-y-1.5" : "flex flex-wrap items-start justify-between gap-2.5"
-              }
-            >
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusBadge tone={entry.tone}>{entry.badge}</StatusBadge>
-                  <span className="font-medium break-words">{entry.title}</span>
-                </div>
-                <p className="break-words text-foreground">{entry.text}</p>
-                {entry.next === null ? null : (
-                  <p className="break-words text-muted-foreground">
-                    <span className="font-medium">Next:</span> {entry.next}
-                  </p>
-                )}
-              </div>
-
-              {childThreadId !== null || canRetry || canDismiss ? (
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            heading={entry.title}
+            meta={entry.next === null ? null : `Next: ${entry.next}`}
+            actions={
+              hasActions ? (
+                <>
                   {childThreadId !== null ? (
                     <Button
                       variant="ghost"
@@ -256,7 +232,7 @@ export function StatusBanner({ threadId, work, compact = false, className }: Sta
                         })
                       }
                     >
-                      <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
+                      <Icon name="ArrowUpRight" aria-hidden="true" />
                       <span>Open failed chat</span>
                     </Button>
                   ) : null}
@@ -306,16 +282,19 @@ export function StatusBanner({ threadId, work, compact = false, className }: Sta
                       {isDismissing ? "Dismissing…" : "Dismiss"}
                     </Button>
                   ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {actionState.kind === "error" && actionState.key === entry.key ? (
-              <p role="alert" className="mt-1.5 text-xs text-destructive-text">
-                {actionState.message}
-              </p>
-            ) : null}
-          </section>
+                </>
+              ) : null
+            }
+            footer={
+              actionState.kind === "error" && actionState.key === entry.key ? (
+                <p role="alert" className="pl-5.5 text-destructive-text">
+                  {actionState.message}
+                </p>
+              ) : null
+            }
+          >
+            {entry.text}
+          </Notice>
         );
       })}
     </div>

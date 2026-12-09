@@ -1077,7 +1077,7 @@ export function PackExportForm({
   const preview = exportState.kind === "ready" ? exportState : null;
 
   return (
-    <div className="sd-notice">
+    <div className="sd-editor">
       <h3>Export {collection.title}</h3>
       <p>Exports linked skills and saved prompts. Project references stay in their workspace.</p>
       <form

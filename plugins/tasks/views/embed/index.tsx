@@ -10,6 +10,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Task } from "../../shared/contract.js";
 import { useTasksRpc } from "../../shell/data.js";
@@ -162,15 +163,9 @@ export function TaskDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
 
   if (!validKey) {
     return (
-      <div
-        role="note"
-        className="my-3 flex h-11 items-center gap-2 rounded-lg border border-surface-destructive-border bg-surface-destructive px-3 text-sm text-destructive-text"
-      >
-        <Icon name="AlertCircle" className="size-4 shrink-0" />
-        <span className="min-w-0 truncate">
-          This task link is broken. Task keys look like TSK-4.
-        </span>
-      </div>
+      <Notice role="note" tone="error" className="my-3">
+        This task link is broken. Task keys look like TSK-4.
+      </Notice>
     );
   }
 
