@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -12,7 +12,6 @@ const provedRoots = {
   "apps/app/src/components/layout/AppFooter.tsx": 3,
   "apps/app/src/components/layout/PaneScopeChip.tsx": 1,
   "apps/app/src/components/layout/WindowRightPanelToggle.tsx": 1,
-  "apps/app/src/components/layout/WindowTabStrip.tsx": 2,
   "apps/app/src/components/notifications/NotificationCenter.tsx": 1,
   "apps/app/src/components/pickers/ModelFavoritesBar.tsx": 5,
   "apps/app/src/components/pickers/ModelPickerMatrix.tsx": 1,
@@ -105,7 +104,11 @@ it("accounts for every in-tree shared context menu or its explicit HTML opt-out"
   const actual = new Map<string, number>();
 
   for (const file of files) {
-    if (!file.endsWith(".tsx") || /\.(?:test|stories)\.tsx$/.test(file))
+    if (
+      !file.endsWith(".tsx") ||
+      /\.(?:test|stories)\.tsx$/.test(file) ||
+      !existsSync(join(root, file))
+    )
       continue;
 
     const text = readFileSync(join(root, file), "utf8");
@@ -196,7 +199,8 @@ it("disallows direct @radix-ui/react-context-menu imports outside shared-ui and 
     if (
       !/\.(?:ts|tsx)$/.test(file) ||
       /\.(?:test|stories)\.(?:ts|tsx)$/.test(file) ||
-      file === "apps/app/src/lib/plugin-frontend.ts"
+      file === "apps/app/src/lib/plugin-frontend.ts" ||
+      !existsSync(join(root, file))
     ) {
       continue;
     }

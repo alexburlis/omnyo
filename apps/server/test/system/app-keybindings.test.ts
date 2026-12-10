@@ -3,6 +3,7 @@ import { getAppKeybindingOverrides } from "@omnyo/db";
 import {
   PANE_FOCUS_APP_COMMAND_IDS,
   RAIL_JUMP_APP_COMMAND_IDS,
+  SPACE_OPEN_APP_COMMAND_IDS,
   THREAD_JUMP_APP_COMMAND_IDS,
   applyAppKeybindingOverrides,
   appKeybindingOverridesSchema,
@@ -247,8 +248,6 @@ describe("app keybindings", () => {
         "thread.rename",
         "thread.archive",
         "panel.fullScreen.toggle",
-        "windowTab.new",
-        "windowTab.close",
         ...THREAD_JUMP_APP_COMMAND_IDS,
       ] as const) {
         expect(
@@ -385,7 +384,10 @@ describe("app keybindings", () => {
           mod: true,
           control: false,
           shift: false,
-          when: { all: ["mainSurface", "macPlatform"], none: ["modalOpen"] },
+          when: {
+            all: ["mainSurface", "macPlatform"],
+            none: ["modalOpen", "editableFocus"],
+          },
         },
       ]);
       expect(
@@ -425,7 +427,10 @@ describe("app keybindings", () => {
           mod: true,
           control: false,
           shift: false,
-          when: { all: ["mainSurface", "macPlatform"], none: ["modalOpen"] },
+          when: {
+            all: ["mainSurface", "macPlatform"],
+            none: ["modalOpen", "editableFocus"],
+          },
         },
       ]);
 
@@ -684,6 +689,10 @@ describe("app keybindings", () => {
             shift: binding.shortcut.shift,
           })),
       ).toEqual([
+        { command: "space.open.agents", shift: false },
+        { command: "space.open.team", shift: false },
+        { command: "space.open.work", shift: false },
+        { command: "space.open.canvas", shift: false },
         { command: "modelPicker.cycleModel", shift: false },
         { command: "modelPicker.cycleModelBackward", shift: true },
         { command: "modelPicker.cycleProvider", shift: false },
@@ -747,6 +756,78 @@ describe("app keybindings", () => {
           shift: true,
           when: { all: ["mainSurface", "splitActive"], none: ["modalOpen"] },
         },
+        {
+          command: "pane.tab.new",
+          desktopOnly: true,
+          key: "t",
+          mod: true,
+          control: false,
+          shift: false,
+          when: {
+            all: ["mainSurface"],
+            none: ["modalOpen", "rightPanelFocused"],
+          },
+        },
+        {
+          command: "pane.tab.close",
+          desktopOnly: true,
+          key: "w",
+          mod: true,
+          control: false,
+          shift: false,
+          when: {
+            all: ["mainSurface"],
+            none: ["modalOpen", "rightPanelFocused"],
+          },
+        },
+        {
+          command: "pane.tab.reopen",
+          desktopOnly: true,
+          key: "t",
+          mod: true,
+          control: false,
+          shift: true,
+          when: {
+            all: ["mainSurface"],
+            none: ["modalOpen", "rightPanelFocused"],
+          },
+        },
+        {
+          command: "pane.tab.next",
+          desktopOnly: true,
+          key: "Tab",
+          mod: false,
+          control: true,
+          shift: false,
+          when: { all: ["mainSurface"], none: ["modalOpen"] },
+        },
+        {
+          command: "pane.tab.next",
+          desktopOnly: true,
+          key: "]",
+          mod: true,
+          control: false,
+          shift: true,
+          when: { all: ["mainSurface", "macPlatform"], none: ["modalOpen"] },
+        },
+        {
+          command: "pane.tab.previous",
+          desktopOnly: true,
+          key: "Tab",
+          mod: false,
+          control: true,
+          shift: true,
+          when: { all: ["mainSurface"], none: ["modalOpen"] },
+        },
+        {
+          command: "pane.tab.previous",
+          desktopOnly: true,
+          key: "[",
+          mod: true,
+          control: false,
+          shift: true,
+          when: { all: ["mainSurface", "macPlatform"], none: ["modalOpen"] },
+        },
       ]);
       expect(
         assignedDefaultKeybindings
@@ -757,11 +838,18 @@ describe("app keybindings", () => {
         "thread.previous",
         "thread.next",
         ...RAIL_JUMP_APP_COMMAND_IDS,
-        "windowTab.next",
-        "windowTab.next",
-        "windowTab.previous",
-        "windowTab.previous",
+        ...SPACE_OPEN_APP_COMMAND_IDS,
+        "tools.open",
+        "pane.tab.new",
+        "pane.tab.close",
+        "pane.tab.reopen",
+        "pane.tab.next",
+        "pane.tab.next",
+        "pane.tab.previous",
+        "pane.tab.previous",
+        "panel.newTab",
         "panel.reopenClosedTab",
+        "panel.close",
         "browser.focusLocation",
         "browser.reload",
         "browser.find",

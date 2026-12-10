@@ -509,7 +509,7 @@ describe("ThreadDetailSecondaryContent", () => {
     });
   });
 
-  it("leaves the standalone inspector toggle in the chat header", async () => {
+  it("renders the right panel toggle inside the inline panel header", async () => {
     secondaryPanelMockState.renderActualPanel = true;
     const { wrapper: QueryWrapper } = createQueryClientTestHarness();
     render(
@@ -535,8 +535,8 @@ describe("ThreadDetailSecondaryContent", () => {
       { timeout: 5_000 },
     );
     expect(
-      screen.queryByRole("button", { name: "Hide right panel" }),
-    ).toBeNull();
+      screen.getByRole("button", { name: "Hide right panel" }),
+    ).toBeDefined();
   });
 
   it("keeps the thread header inside the timeline column beside the panel", async () => {

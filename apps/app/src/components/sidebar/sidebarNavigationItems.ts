@@ -1,3 +1,4 @@
+import type { OpenIntent } from "@/components/ui/app-route-anchor";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import type { PluginNavPanelChromeEntry } from "@/lib/plugin-nav-panel-chrome";
 import {
@@ -63,7 +64,10 @@ export interface SidebarNavigationItem {
 }
 
 export interface SidebarNavigationActions {
-  activate(itemId: string, options: { openInSplit: boolean }): void;
+  activate(
+    itemId: string,
+    options: { openInSplit?: boolean; open?: OpenIntent },
+  ): void;
   setVisible(itemId: string, isVisible: boolean): void;
   openDetails(itemId: string): void;
   disablePlugin(itemId: string): Promise<void>;

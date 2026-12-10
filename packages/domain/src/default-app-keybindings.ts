@@ -388,27 +388,6 @@ export const DEFAULT_APP_KEYBINDINGS: AppDefaultKeybindings = [
     { mod: true, shift: true },
     desktopMacMainWithoutModal,
   ),
-  unassignedBinding("windowTab.new", mainWithoutModal),
-  unassignedBinding("windowTab.close", mainWithoutModal),
-  binding("windowTab.next", "Tab", { control: true }, desktopMainWithoutModal),
-  binding(
-    "windowTab.next",
-    "]",
-    { mod: true, shift: true },
-    desktopMacMainWithoutModal,
-  ),
-  binding(
-    "windowTab.previous",
-    "Tab",
-    { control: true, shift: true },
-    desktopMainWithoutModal,
-  ),
-  binding(
-    "windowTab.previous",
-    "[",
-    { mod: true, shift: true },
-    desktopMacMainWithoutModal,
-  ),
   ...macArrowBindings(
     "panel.previousTab",
     "ArrowLeft",

@@ -112,7 +112,9 @@ function SidebarHistoryNavButton({
                 key={`${entry.index}:${entry.url}`}
                 onSelect={() => onJumpToEntry(entry.index)}
               >
-                {truncateMenuLabel(formatRouteHistoryLabel(entry.url))}
+                {truncateMenuLabel(
+                  entry.title ?? formatRouteHistoryLabel(entry.url),
+                )}
               </ContextMenuItem>
             ))}
           </>

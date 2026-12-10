@@ -328,6 +328,8 @@ function useLatestNavigate(
     toThread: (...args) => latest.current.toThread(...args),
     toProject: (...args) => latest.current.toProject(...args),
     toPluginPanel: (...args) => latest.current.toPluginPanel(...args),
+    experimental_navigateToPath: (...args) =>
+      latest.current.experimental_navigateToPath?.(...args),
     toCompose: (...args) => latest.current.toCompose(...args),
     openThreadPanel: (options) =>
       getActiveThreadPanelOpener()?.({ ...options, pluginId }) ?? false,

@@ -21,14 +21,10 @@ import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
-import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
-import { setCurrentAppRouteHistoryTabId } from "@/lib/app-route-history";
 import {
-  pendingWindowTabActivationAtom,
-  windowTabsAtom,
-} from "@/lib/window-tabs/atoms";
-import { findActiveTab } from "@/lib/window-tabs/ops";
-import { openWindowTabInStore } from "@/lib/window-tabs/sync";
+  openPaneContentInSplit,
+  openPaneContentInTab,
+} from "@/lib/split-layout/openPaneContentInSplit";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { usePublishPluginDetailOpener } from "@/components/plugin/plugin-detail-opener";
@@ -123,23 +119,23 @@ function currentOrigin(): string | null {
   return typeof window === "undefined" ? null : window.location.origin;
 }
 
-type RouteAnchorClickAction = "navigate" | "split" | "tab" | null;
+export type OpenIntent = "here" | "tab" | "beside";
 
-function modifierClickAction(
+export function classifyOpenIntent(
   modifiers: RouteClickModifiers,
-): RouteAnchorClickAction {
+): OpenIntent | null {
   if (modifiers.button !== 0 || modifiers.shiftKey) return null;
 
   const opensSplit = modifiers.metaKey || modifiers.ctrlKey;
 
   if (modifiers.altKey) return opensSplit ? null : "tab";
 
-  return opensSplit ? "split" : "navigate";
+  return opensSplit ? "beside" : "here";
 }
 
 function routeAnchorClickAction({
   event,
-}: RouteAnchorClickActionArgs): RouteAnchorClickAction {
+}: RouteAnchorClickActionArgs): OpenIntent | null {
   if (event.defaultPrevented) {
     return null;
   }
@@ -150,7 +146,7 @@ function routeAnchorClickAction({
     return null;
   }
 
-  return modifierClickAction(event);
+  return classifyOpenIntent(event);
 }
 
 export function RouteNavigationProvider({
@@ -307,38 +303,21 @@ export function RouteNavigationProvider({
   const openInTab = useCallback<RouteNavigation["openInTab"]>(
     (path) => {
       if (isCompact) return false;
+      const content = paneContentForPathname(stripRoutePathSuffix(path));
 
-      const previousState = store.get(windowTabsAtom);
+      if (content === null) return false;
 
-      const previousActiveUrl =
-        previousState === null
-          ? null
-          : (findActiveTab(previousState)?.url ?? null);
+      if (content.kind === "thread") playChatOpenHaptic(content.threadId);
 
-      const createdTabId = openWindowTabInStore(store, path, "");
-
-      if (createdTabId === null) return false;
-
-      if (
-        path === previousActiveUrl &&
-        store.get(pendingWindowTabActivationAtom) === null
-      ) {
-        store.set(pendingWindowTabActivationAtom, null);
-        setCurrentAppRouteHistoryTabId(createdTabId);
-
-        return true;
-      }
-
-      const target = paneContentForPathname(stripRoutePathSuffix(path));
-
-      if (target?.kind === "thread") playChatOpenHaptic(target.threadId);
-
-      store.set(pendingWindowTabActivationAtom, createdTabId);
-      navigateImmediately(path);
-
-      return true;
+      return openPaneContentInTab({
+        store,
+        navigate: navigateRoute,
+        content,
+        route: path,
+        enabled: true,
+      });
     },
-    [isCompact, navigateImmediately, playChatOpenHaptic, store],
+    [isCompact, navigateRoute, playChatOpenHaptic, store],
   );
 
   useEffect(() => {
@@ -432,9 +411,9 @@ export function useRouteAnchorDelegate(): (
 
       if (target !== null && target !== "" && target !== "_self") return;
 
-      const action = modifierClickAction(event);
+      const intent = classifyOpenIntent(event);
 
-      if (action === null) return;
+      if (intent === null) return;
       const origin = currentOrigin();
 
       if (origin === null) return;
@@ -446,7 +425,7 @@ export function useRouteAnchorDelegate(): (
 
       if (route === null) return;
 
-      if (action === "tab") {
+      if (intent === "tab") {
         if (navigation.openInTab(route.path)) event.preventDefault();
 
         return;
@@ -464,7 +443,7 @@ export function useRouteAnchorDelegate(): (
       }
 
       const opensBeside =
-        action === "split" || content?.kind === "plugin-detail";
+        intent === "beside" || content?.kind === "plugin-detail";
 
       if (opensBeside) {
         if (navigation.openInSplit(route.path)) event.preventDefault();
@@ -504,21 +483,21 @@ export function RouteAnchor({
         return;
       }
 
-      const action = routeAnchorClickAction({ event });
+      const intent = routeAnchorClickAction({ event });
 
-      if (action === "split") {
+      if (intent === "beside") {
         if (navigation.openInSplit(route.path)) event.preventDefault();
 
         return;
       }
 
-      if (action === "tab") {
+      if (intent === "tab") {
         if (navigation.openInTab(route.path)) event.preventDefault();
 
         return;
       }
 
-      if (action === "navigate") {
+      if (intent === "here") {
         event.preventDefault();
         navigation.activate(route.path);
       }

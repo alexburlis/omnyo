@@ -1,4 +1,8 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  classifyOpenIntent,
+  type OpenIntent,
+} from "@/components/ui/app-route-anchor";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -47,7 +51,11 @@ interface RailToolsLauncherProps {
   triggerBadge?: ExperimentalPluginNavPanelBadge;
   scopeLabel: string;
   onTogglePin: (id: string) => void;
-  onOpenTool: (id: string, openInSplit: boolean) => void;
+  onOpenTool: (
+    id: string,
+    openInSplit: boolean,
+    openIntent?: OpenIntent,
+  ) => void;
   onOpenPlugins: () => void;
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
@@ -124,11 +132,24 @@ export function RailToolsLauncher({
     );
   };
 
-  const openTool = (tool: SidebarNavigationItem, beside: boolean) => {
+  const openTool = (
+    tool: SidebarNavigationItem,
+    intent: OpenIntent | boolean,
+  ) => {
     if (tool.isDisabled || tool.isLoading) return;
 
     changeOpen(false);
-    onOpenTool(tool.id, beside && !isCompact);
+
+    const resolved: OpenIntent =
+      typeof intent === "boolean" ? (intent ? "beside" : "here") : intent;
+
+    const beside = resolved === "beside" && !isCompact;
+
+    onOpenTool(
+      tool.id,
+      beside,
+      isCompact && resolved !== "here" ? "here" : resolved,
+    );
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -214,7 +235,7 @@ export function RailToolsLauncher({
                         }
                       }}
                       onClick={(event) =>
-                        openTool(tool, event.metaKey || event.ctrlKey)
+                        openTool(tool, classifyOpenIntent(event) ?? "here")
                       }
                     >
                       <SidebarNavigationIcon
@@ -256,7 +277,9 @@ export function RailToolsLauncher({
                 aria-label={truncateMenuLabel(`${tool.label} options`)}
               >
                 <RailToolContextMenuItems
-                  showOpenBeside={!isCompact && tool.action.kind === "open-plugin-panel"}
+                  showOpenBeside={
+                    !isCompact && tool.action.kind === "open-plugin-panel"
+                  }
                   openBesideDisabled={disabled}
                   openBesideLabel={openBesideLabel}
                   onOpenBeside={() => openTool(tool, true)}

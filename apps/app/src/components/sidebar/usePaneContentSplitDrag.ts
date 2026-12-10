@@ -13,14 +13,24 @@ import {
   getThreadRoutePath,
   getPluginDetailRoutePath,
 } from "@/lib/route-paths";
-import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
+import { appToast } from "@/components/ui/app-toast";
+import {
+  splitLayoutAtom,
+  splitWorkspaceWidthAtom,
+} from "@/lib/split-layout/atoms";
+import {
+  openPaneContentInSplit,
+  openPaneContentInTab,
+  PANE_LIMIT_TOAST_MESSAGE,
+} from "@/lib/split-layout/openPaneContentInSplit";
+import { canSplitRootAtWidth } from "@/lib/split-layout/sizing";
 import {
   countPanes,
-  findPaneByContent,
+  findTabByContent,
   listPanes,
   MAX_PANES,
   moveFocusToItem,
+  openTab,
   replacePaneContent,
   splitPane,
   type PaneContent,
@@ -63,6 +73,11 @@ export function usePaneContentSplitDrag(options: PaneContentSplitOptions) {
     [actions, options],
   );
 
+  const openInTab = useCallback(
+    () => actions.openInTab(options),
+    [actions, options],
+  );
+
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) =>
       actions.beginDrag(event, options),
@@ -73,6 +88,7 @@ export function usePaneContentSplitDrag(options: PaneContentSplitOptions) {
     onPointerDown:
       options.enabled && !actions.isCompact ? onPointerDown : undefined,
     openInSplit,
+    openInTab,
   };
 }
 
@@ -111,6 +127,20 @@ export function usePaneContentSplitActions() {
     [isCompact, navigate, store],
   );
 
+  const openInTab = useCallback(
+    ({ content, enabled, onNavigate }: PaneContentSplitOptions) => {
+      onNavigate?.();
+      openPaneContentInTab({
+        store,
+        navigate,
+        content,
+        route: routeForContent(content),
+        enabled: enabled && !isCompact,
+      });
+    },
+    [isCompact, navigate, store],
+  );
+
   const onPointerDown = useCallback(
     (
       event: ReactPointerEvent<HTMLElement>,
@@ -137,8 +167,8 @@ export function usePaneContentSplitActions() {
   );
 
   return useMemo(
-    () => ({ beginDrag: onPointerDown, isCompact, openInSplit }),
-    [isCompact, onPointerDown, openInSplit],
+    () => ({ beginDrag: onPointerDown, isCompact, openInSplit, openInTab }),
+    [isCompact, onPointerDown, openInSplit, openInTab],
   );
 }
 
@@ -203,7 +233,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       return decideThreadDrop({
         zone,
-        threadAlreadyOpen: findPaneByContent(layout.root, content) !== null,
+        threadAlreadyOpen: findTabByContent(layout.root, content) !== null,
         atMaxPanes: countPanes(layout.root) >= MAX_PANES,
       });
     },
@@ -211,27 +241,58 @@ export function beginSidebarPaneContentSplitDrag({
       const layout = store.get(splitLayoutAtom);
 
       if (layout === null) return;
-      const existing = findPaneByContent(layout.root, content);
-      const atLimit = countPanes(layout.root) >= MAX_PANES;
+      const existing = findTabByContent(layout.root, content);
 
-      const paneId =
-        atLimit && content.kind !== "thread"
-          ? layout.focusedPaneId
-          : target.paneId;
+      if (existing !== null) {
+        const next = moveFocusToItem(layout, content);
 
-      const next =
-        existing !== null
-          ? moveFocusToItem(layout, content)
-          : atLimit || target.zone === "center"
-            ? replacePaneContent(layout, paneId, content)
-            : splitPane(layout, paneId, target.zone, content);
+        if (next !== layout) store.set(splitLayoutAtom, next);
+        onNavigate?.();
+        void navigate(routeForContent(content), { replace: true });
+
+        return;
+      }
+
+      if (target.zone === "center") {
+        const next = replacePaneContent(layout, target.paneId, content);
+
+        if (next !== layout) store.set(splitLayoutAtom, next);
+        onNavigate?.();
+        void navigate(routeForContent(content));
+
+        return;
+      }
+
+      const candidateSplit =
+        countPanes(layout.root) >= MAX_PANES
+          ? null
+          : splitPane(layout, target.paneId, target.zone, content);
+
+      let width: number | null = null;
+
+      try {
+        const raw: unknown = store.get(splitWorkspaceWidthAtom);
+        width = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+      } catch {
+        width = null;
+      }
+
+      const canSplit =
+        candidateSplit !== null &&
+        candidateSplit !== layout &&
+        canSplitRootAtWidth(candidateSplit.root, width);
+
+      const next = canSplit
+        ? candidateSplit
+        : openTab(layout, layout.focusedPaneId, content);
+
+      if (!canSplit) {
+        appToast.message(PANE_LIMIT_TOAST_MESSAGE);
+      }
 
       if (next !== layout) store.set(splitLayoutAtom, next);
       onNavigate?.();
-      void navigate(
-        routeForContent(content),
-        existing !== null ? { replace: true } : undefined,
-      );
+      void navigate(routeForContent(content));
     },
   });
 }

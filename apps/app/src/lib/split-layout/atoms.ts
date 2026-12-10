@@ -314,3 +314,12 @@ export const replaceSplitPaneContentAtom = atom(
     set(splitLayoutAtom, replacePaneContent(current, paneId, content));
   },
 );
+
+export const splitWorkspaceWidthAtom = atom<number | null>(null);
+
+export const windowRightPanelOpenAtom = atom<boolean>(false);
+
+export const pendingRightPanelRestoreAtom = atom<{
+  locationKey: string;
+  isOpen: boolean;
+} | null>(null);

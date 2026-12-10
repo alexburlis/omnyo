@@ -115,6 +115,12 @@ import { useVisibleAppContext } from "./visible-app-context";
 import { useChatOpenHaptic } from "./visible-chat-haptics";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
+import {
+  openPaneContentInSplit,
+  openPaneContentInTab,
+} from "@/lib/split-layout/openPaneContentInSplit";
+import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
+import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import { wsManager } from "@/lib/ws";
 import { pluginSdkSettingsQueryKey } from "@/hooks/queries/query-keys";
@@ -678,10 +684,13 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
 
       void prefetchThreadOpen(queryClient, threadId);
 
+      const openIntent = options?.open ?? (options?.split ? "beside" : "here");
+
       const open = (projectId: string) => {
         store.set(getThreadConversationCollapsedAtom(threadId), false);
+        const route = getThreadRoutePath({ projectId, threadId });
 
-        if (options?.split) {
+        if (openIntent === "beside") {
           openThreadInSplit({
             store,
             navigate,
@@ -693,7 +702,21 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
           return;
         }
 
-        navigateThreadRoute(getThreadRoutePath({ projectId, threadId }));
+        if (openIntent === "tab") {
+          if (
+            openPaneContentInTab({
+              store,
+              navigate,
+              content: { kind: "thread", projectId, threadId },
+              route,
+              enabled: !isCompact,
+            })
+          ) {
+            return;
+          }
+        }
+
+        navigateThreadRoute(route);
       };
 
       const cached = lookupCachedThread(queryClient, threadId);
@@ -730,8 +753,48 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
     [navigate],
   );
 
-  const toPluginPanel = useCallback(
-    (path: string, options?: { subPath?: string; replace?: boolean }) => {
+  const openPluginPanelOrPath = useCallback(
+    (
+      route: string,
+      options?: { replace?: boolean; open?: "here" | "tab" | "beside" },
+    ) => {
+      const intent = options?.open ?? "here";
+      const content = paneContentForPathname(stripRoutePathSuffix(route));
+
+      if (content !== null && !isCompact) {
+        if (intent === "beside") {
+          openPaneContentInSplit({
+            store,
+            navigate,
+            content,
+            route,
+            enabled: true,
+          });
+
+          return;
+        }
+
+        if (
+          intent === "tab" &&
+          openPaneContentInTab({
+            store,
+            navigate,
+            content,
+            route,
+            enabled: true,
+          })
+        ) {
+          return;
+        }
+      }
+
+      void navigate(route, options?.replace ? { replace: true } : undefined);
+    },
+    [isCompact, navigate, store],
+  );
+
+  const toPluginPanel = useCallback<experimental_AppNavigate["toPluginPanel"]>(
+    (path, options) => {
       const panel = { pluginId, path };
 
       const route =
@@ -740,9 +803,9 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
           ? getStateMachinesPanelPath(options?.subPath)
           : getPluginPanelRoutePath({ ...panel, subPath: options?.subPath });
 
-      void navigate(route, options?.replace ? { replace: true } : undefined);
+      openPluginPanelOrPath(route, options);
     },
-    [navigate, pluginId],
+    [openPluginPanelOrPath, pluginId],
   );
 
   const toCompose = useCallback<experimental_AppNavigate["toCompose"]>(
@@ -792,11 +855,11 @@ function useExperimentalAppNavigate(): experimental_AppNavigate {
   const experimental_navigateToPath = useCallback<
     NonNullable<experimental_AppNavigate["experimental_navigateToPath"]>
   >(
-    (path) => {
+    (path, options) => {
       if (!/^\/(?!\/)[^\\\r\n]*$/u.test(path)) return;
-      void navigate(path);
+      openPluginPanelOrPath(path, options);
     },
-    [navigate],
+    [openPluginPanelOrPath],
   );
 
   const experimental_openFilePreview = useCallback<

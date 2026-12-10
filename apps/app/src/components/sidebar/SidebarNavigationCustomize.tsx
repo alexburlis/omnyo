@@ -94,6 +94,7 @@ export function SidebarNavigationCustomize({
         visibleIds={pinnedKeys}
         onActivate={(item, event) =>
           state.actions.activate(item.id, {
+            open: event.metaKey || event.ctrlKey ? "beside" : "here",
             openInSplit: event.metaKey || event.ctrlKey,
           })
         }

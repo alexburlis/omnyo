@@ -1,4 +1,9 @@
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
+import { appToast } from "@/components/ui/app-toast";
+import { getRestoredHistorySnapshotLocationKey } from "@/lib/app-route-history";
+import { PANE_LIMIT_TOAST_MESSAGE } from "@/lib/split-layout/openPaneContentInSplit";
+import { canSplitRootAtWidth } from "@/lib/split-layout/sizing";
+import { useLocation } from "react-router-dom";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
 import { readClientUsageConsent } from "@/lib/usage-consent";
@@ -63,7 +68,10 @@ import {
   closedPaneHistoryAtom,
   dimInactiveSplitsAtom,
   maximizedPaneIdAtom,
+  pendingRightPanelRestoreAtom,
   splitLayoutAtom,
+  splitWorkspaceWidthAtom,
+  windowRightPanelOpenAtom,
 } from "@/lib/split-layout/atoms";
 import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
 import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
@@ -300,6 +308,7 @@ export function SplitThreadArea(props: SplitThreadAreaProps = {}) {
 
 function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const { projectId, threadId } = useRouteState();
+  const location = useLocation();
   const splitWorkspaceActive = useSplitWorkspaceActive();
   const navigate = useImmediateRouteNavigate();
   const store = useStore();
@@ -327,7 +336,12 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const [reconciledContent, setReconciledContent] =
     useState<PaneContent | null>(null);
 
+  const restoredFromSnapshot =
+    getRestoredHistorySnapshotLocationKey() === location.key &&
+    storedLayout !== null;
+
   const needsContentReconcile =
+    !restoredFromSnapshot &&
     currentContent !== null &&
     (reconciledContent === null ||
       !isSameExactPaneContent(reconciledContent, currentContent));
@@ -343,10 +357,17 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         : currentContent,
     );
 
+    if (
+      getRestoredHistorySnapshotLocationKey() === location.key &&
+      store.get(splitLayoutAtom) !== null
+    ) {
+      return;
+    }
+
     setLayout((previous) =>
       reconcileLayoutForContent(previous, currentContent),
     );
-  }, [currentContent, setLayout]);
+  }, [currentContent, location.key, setLayout, store]);
 
   const layout: SplitLayout | null =
     needsContentReconcile && currentContent !== null
@@ -541,6 +562,68 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const [singlePaneRightPanel, setSinglePaneRightPanel] =
     useState<PaneRightPanelState | null>(null);
 
+  const pendingRightPanelRestore = useAtomValue(pendingRightPanelRestoreAtom);
+
+  useLayoutEffect(() => {
+    if (panes.length !== 1) return;
+    store.set(windowRightPanelOpenAtom, singlePaneRightPanel?.isOpen ?? false);
+
+    if (
+      pendingRightPanelRestore === null ||
+      pendingRightPanelRestore.locationKey !== location.key ||
+      singlePaneRightPanel === null
+    ) {
+      return;
+    }
+
+    if (singlePaneRightPanel.isOpen !== pendingRightPanelRestore.isOpen) {
+      singlePaneRightPanel.onToggle();
+    }
+
+    store.set(pendingRightPanelRestoreAtom, null);
+  }, [
+    location.key,
+    panes.length,
+    pendingRightPanelRestore,
+    singlePaneRightPanel,
+    store,
+  ]);
+
+  useLayoutEffect(() => {
+    const element =
+      panes.length > 1
+        ? preservedScrollWorkspaceRef.current
+        : typeof document === "undefined"
+          ? null
+          : (document.querySelector<HTMLElement>(
+              "[data-app-content-shell] main",
+            ) ?? document.querySelector<HTMLElement>("main"));
+
+    if (element === null) return;
+
+    const updateWidth = (width: number) => {
+      if (width > 0) store.set(splitWorkspaceWidthAtom, width);
+    };
+
+    updateWidth(element.getBoundingClientRect().width);
+
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+
+      if (entry !== undefined) {
+        updateWidth(entry.contentRect.width);
+      }
+    });
+
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [panes.length, preservedScrollWorkspaceRef, store]);
+
   useEffect(() => {
     if (keyboardFocusRequest === null) return;
     const paneId = keyboardFocusRequest.paneId;
@@ -687,7 +770,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
           focusedPaneId: paneId,
         });
         setMaximizedPaneId(null);
-        navigate(paneContentRoute({ kind: "new-thread" }), { replace: true });
+        navigate(paneContentRoute({ kind: "new-thread" }));
 
         return;
       }
@@ -707,12 +790,10 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         setMaximizedPaneId(null);
       }
 
-      if (next.focusedPaneId !== current.focusedPaneId) {
-        const route = focusedPaneRoute(next);
+      const route = focusedPaneRoute(next);
 
-        if (route !== null) {
-          navigate(route, { replace: true });
-        }
+      if (route !== null) {
+        navigate(route);
       }
     },
     [navigate, setMaximizedPaneId, store],
@@ -757,11 +838,10 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         setMaximizedPaneId(null);
       }
 
-      const prevRoute = focusedPaneRoute(current);
       const nextRoute = focusedPaneRoute(next);
 
-      if (nextRoute !== null && nextRoute !== prevRoute) {
-        navigate(nextRoute, { replace: true });
+      if (nextRoute !== null) {
+        navigate(nextRoute);
       }
     },
     [navigate, setMaximizedPaneId, store],
@@ -776,8 +856,13 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
 
       if (next === current) return;
       store.set(splitLayoutAtom, next);
+      const nextRoute = focusedPaneRoute(next);
+
+      if (nextRoute !== null) {
+        navigate(nextRoute);
+      }
     },
-    [store],
+    [navigate, store],
   );
 
   const openNewTabInPane = useCallback(
@@ -792,7 +877,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       const route = focusedPaneRoute(next);
 
       if (route !== null) {
-        navigate(route, { replace: true });
+        navigate(route);
       }
     },
     [navigate, store],
@@ -802,15 +887,35 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     (paneId: string) => {
       const current = store.get(splitLayoutAtom);
 
-      if (current === null || countPanes(current.root) >= MAX_PANES) return;
-      const next = splitPane(current, paneId, "right", { kind: "new-thread" });
+      if (current === null) return;
+
+      const candidateSplit =
+        countPanes(current.root) >= MAX_PANES
+          ? null
+          : splitPane(current, paneId, "right", { kind: "new-thread" });
+
+      const canSplit =
+        candidateSplit !== null &&
+        candidateSplit !== current &&
+        canSplitRootAtWidth(
+          candidateSplit.root,
+          store.get(splitWorkspaceWidthAtom),
+        );
+
+      const next = canSplit
+        ? candidateSplit
+        : openTab(current, current.focusedPaneId, { kind: "new-thread" });
+
+      if (!canSplit) {
+        appToast.message(PANE_LIMIT_TOAST_MESSAGE);
+      }
 
       if (next === current) return;
       store.set(splitLayoutAtom, next);
       const route = focusedPaneRoute(next);
 
       if (route !== null) {
-        navigate(route, { replace: true });
+        navigate(route);
       }
     },
     [navigate, store],
@@ -834,7 +939,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       const route = focusedPaneRoute(nextLayout);
 
       if (route !== null) {
-        navigate(route, { replace: true });
+        navigate(route);
       }
     }
 

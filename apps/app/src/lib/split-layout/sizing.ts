@@ -2,7 +2,31 @@ import type { LayoutNode } from "./types";
 
 export const PANE_MIN_WIDTH_PX = 240;
 
+export const SPLIT_OPEN_MIN_PANE_WIDTH_PX = 300;
+
 export const SPLIT_DIVIDER_WIDTH_PX = 1;
+
+export function canSplitRootAtWidth(
+  nextRoot: LayoutNode,
+  workspaceWidth: number | null,
+  dividerWidth = SPLIT_DIVIDER_WIDTH_PX,
+): boolean {
+  if (
+    workspaceWidth === null ||
+    !Number.isFinite(workspaceWidth) ||
+    workspaceWidth <= 0
+  ) {
+    return true;
+  }
+
+  return (
+    splitTreeMinimumWidth(
+      nextRoot,
+      SPLIT_OPEN_MIN_PANE_WIDTH_PX,
+      dividerWidth,
+    ) <= workspaceWidth
+  );
+}
 
 export function splitWidthLimits(
   width: number,

@@ -5,12 +5,16 @@ import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { appToast } from "@/components/ui/app-toast";
 import {
   countPanes,
   createPaneNode,
+  findPane,
   findPaneByThread,
+  findTabByContent,
   listPanes,
 } from "@/lib/split-layout";
+import { PANE_LIMIT_TOAST_MESSAGE } from "@/lib/split-layout/openPaneContentInSplit";
 import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { useThreadRowSplitDrag } from "./useThreadRowSplitDrag";
@@ -126,14 +130,20 @@ describe("useThreadRowSplitDrag — openInSplit (cmd-click / context-menu entry)
     });
   });
 
-  it("coerces to a replace of the focused pane at the eight-pane cap", () => {
+  it("opens as a tab with a toast at the eight-pane cap", () => {
+    const toastSpy = vi
+      .spyOn(appToast, "message")
+      .mockImplementation(() => "toast-id");
+
     const { store, openInSplit } = renderOpenInSplit("t9", eightPanes());
     openInSplit();
     const layout = store.get(splitLayoutAtom);
     expect(countPanes(layout!.root)).toBe(8);
-    const opened = findPaneByThread(layout!.root, "p1", "t9");
-    expect(opened?.paneId).toBe("pane-1");
-    expect(findPaneByThread(layout!.root, "p1", "t1")).toBeNull();
+    expect(findTabByContent(layout!.root, content("t9"))).not.toBeNull();
+    expect(findTabByContent(layout!.root, content("t1"))).not.toBeNull();
+    expect(findPane(layout!.root, "pane-1")?.tabs).toHaveLength(2);
+    expect(toastSpy).toHaveBeenCalledWith(PANE_LIMIT_TOAST_MESSAGE);
+    toastSpy.mockRestore();
     expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
   });
 

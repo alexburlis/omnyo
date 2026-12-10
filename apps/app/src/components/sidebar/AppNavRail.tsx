@@ -16,6 +16,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useAtom, useStore } from "jotai";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   ContextMenu,
@@ -46,6 +47,8 @@ import {
   openSettingsDestination,
 } from "@/components/layout/AccountContextMenu";
 import {
+  classifyOpenIntent,
+  type OpenIntent,
   useOptionalRouteNavigation,
   useOptimisticPathname,
 } from "@/components/ui/app-route-anchor.js";
@@ -81,18 +84,28 @@ import { ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
 import {
-  INBOX_SIDEBAR_SCOPE,
-  SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
-  useLocationProject,
-  useSetSidebarScope,
   useSidebarScope,
+  useSetSidebarScope,
+  useLocationProject,
+  INBOX_SIDEBAR_SCOPE,
   type SidebarScope,
   useSidebarProjectRoutes,
   useSidebarSpaceRoutes,
+  sidebarSpaceForPaneContent,
   sidebarSpaceForPath,
   sidebarSpaceRoute,
   type SidebarSpace,
+  SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
 } from "./sidebarScope";
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import {
+  activateTab,
+  findPane,
+  getActiveContent,
+  listPanes,
+  paneContentRoute,
+  setFocus,
+} from "@/lib/split-layout";
 import { SidebarNavigationCustomize } from "./SidebarNavigationCustomize";
 import {
   SidebarNavigationIcon,
@@ -122,7 +135,6 @@ import {
   getPluginsRouteIntent,
 } from "@/lib/route-intent-preload";
 import { useIsChatOnlyMember } from "@/lib/team";
-import { useAtom } from "jotai";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
 import { RailToolContextMenuItems } from "./rail-context-menus";
@@ -262,11 +274,16 @@ function RailItem({
               split.splitProps.onPointerDown,
               intent.onPointerDown,
             )}
-            onClick={(event) =>
+            onClick={(event) => {
+              const open = classifyOpenIntent(event);
+
+              if (open === null) return;
+
               actions.activate(item.id, {
-                openInSplit: event.metaKey || event.ctrlKey,
-              })
-            }
+                open,
+                openInSplit: open === "beside",
+              });
+            }}
           >
             <span
               data-rail-badge-face
@@ -438,6 +455,7 @@ export function AppNavRail({
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const store = useStore();
   const routeNavigation = useOptionalRouteNavigation();
   const optimisticPathname = useOptimisticPathname();
   const currentPathname = optimisticPathname ?? location.pathname;
@@ -522,6 +540,19 @@ export function AppNavRail({
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
   const navigateTo = routeNavigation?.navigate ?? navigate;
 
+  const scrollVisibleSidebarToTop = () => {
+    if (typeof document === "undefined") return;
+
+    const containers = document.querySelectorAll<HTMLElement>(
+      '[data-sidebar="content"]',
+    );
+
+    for (const container of containers) {
+      if (container.closest('[style*="display: none"]')) continue;
+      container.scrollTop = 0;
+    }
+  };
+
   const openSpace = (space: SidebarSpace, scope = sidebarScope) => {
     if (!isThreadListShowing) setSidebarOpen(true);
     const route = sidebarSpaceRoute(space, spaceRoutes, scope);
@@ -531,6 +562,70 @@ export function AppNavRail({
   };
 
   const handleOpenSpace = (space: SidebarSpace) => {
+    const layout = store.get(splitLayoutAtom);
+
+    if (layout !== null) {
+      const focusedPane = findPane(layout.root, layout.focusedPaneId);
+
+      if (
+        focusedPane !== null &&
+        sidebarSpaceForPaneContent(getActiveContent(focusedPane)) === space
+      ) {
+        if (!isThreadListShowing) setSidebarOpen(true);
+        scrollVisibleSidebarToTop();
+
+        return;
+      }
+
+      const panes = listPanes(layout.root);
+
+      const activeElsewhere = panes.find(
+        (pane) =>
+          pane.paneId !== layout.focusedPaneId &&
+          sidebarSpaceForPaneContent(getActiveContent(pane)) === space,
+      );
+
+      if (activeElsewhere !== undefined) {
+        const next = setFocus(layout, activeElsewhere.paneId);
+
+        if (next !== layout) store.set(splitLayoutAtom, next);
+        void navigateTo(paneContentRoute(getActiveContent(activeElsewhere)), {
+          replace: true,
+          state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
+        });
+
+        return;
+      }
+
+      const orderedPanes =
+        focusedPane !== null
+          ? [
+              focusedPane,
+              ...panes.filter((pane) => pane.paneId !== focusedPane.paneId),
+            ]
+          : panes;
+
+      for (const pane of orderedPanes) {
+        const backgroundTab = pane.tabs.find(
+          (tab) =>
+            tab.tabId !== pane.activeTabId &&
+            sidebarSpaceForPaneContent(tab.content) === space,
+        );
+
+        if (backgroundTab !== undefined) {
+          const next = activateTab(layout, pane.paneId, backgroundTab.tabId);
+
+          if (next !== layout) store.set(splitLayoutAtom, next);
+          void navigateTo(paneContentRoute(backgroundTab.content), {
+            replace: true,
+            state: SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
+          });
+
+          return;
+        }
+      }
+    }
+
     if (space !== "agents") {
       openSpace(space);
 
@@ -816,8 +911,15 @@ export function AppNavRail({
                               )?.project.name ?? sidebarScope.projectId)
                         }
                         onTogglePin={togglePin}
-                        onOpenTool={(id, openInSplit) =>
-                          actions.activate(id, { openInSplit })
+                        onOpenTool={(
+                          id: string,
+                          openInSplit: boolean,
+                          open?: OpenIntent,
+                        ) =>
+                          actions.activate(id, {
+                            ...(open !== undefined ? { open } : {}),
+                            openInSplit,
+                          })
                         }
                         onOpenPlugins={() =>
                           actions.activate(PLUGINS_NAVIGATION_ITEM_ID, {
@@ -997,11 +1099,16 @@ export function NavRailNewThreadButton() {
             item.shortcut ? `${item.label} (${item.shortcut.label})` : undefined
           }
           {...split.splitProps}
-          onClick={(event) =>
+          onClick={(event) => {
+            const open = classifyOpenIntent(event);
+
+            if (open === null) return;
+
             actions.activate(item.id, {
-              openInSplit: event.metaKey || event.ctrlKey,
-            })
-          }
+              open,
+              openInSplit: open === "beside",
+            });
+          }}
         >
           <SidebarNavigationIcon icon={item.icon} />
           <span className="min-w-0 flex-1 truncate text-left">

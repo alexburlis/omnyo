@@ -1,24 +1,11 @@
 import { getThreadRoutePath } from "@/lib/route-paths";
-import { decideThreadDrop } from "@/lib/split-drag";
-import { splitLayoutAtom } from "./atoms";
 import {
-  countPanes,
-  findPaneByThread,
-  MAX_PANES,
-  moveFocusToItem,
-  replacePaneContent,
-  splitPane,
-  type PaneContent,
-  type SplitLayout,
-} from "./index";
-
-interface SplitLayoutStore {
-  get(atom: typeof splitLayoutAtom): SplitLayout | null;
-  set(atom: typeof splitLayoutAtom, value: SplitLayout): void;
-}
+  openPaneContentInSplit,
+  type OpenPaneContentInSplitArgs,
+} from "./openPaneContentInSplit";
 
 interface OpenThreadInSplitArgs {
-  store: SplitLayoutStore;
+  store: OpenPaneContentInSplitArgs["store"];
   navigate: (
     route: string,
     options?: { replace?: boolean; state?: Record<string, unknown> },
@@ -37,52 +24,12 @@ export function openThreadInSplit({
   isCompact,
   state,
 }: OpenThreadInSplitArgs): void {
-  const route = getThreadRoutePath({ projectId, threadId });
-  const layout = store.get(splitLayoutAtom);
-
-  if (isCompact || layout === null) {
-    navigate(route, state === undefined ? undefined : { state });
-
-    return;
-  }
-
-  const existing = findPaneByThread(layout.root, projectId, threadId);
-
-  if (existing !== null) {
-    const next = moveFocusToItem(layout, {
-      kind: "thread",
-      projectId,
-      threadId,
-    });
-
-    if (next !== layout) {
-      store.set(splitLayoutAtom, next);
-    }
-
-    navigate(route, {
-      replace: true,
-      ...(state === undefined ? {} : { state }),
-    });
-
-    return;
-  }
-
-  const decision = decideThreadDrop({
-    zone: "right",
-    threadAlreadyOpen: false,
-    atMaxPanes: countPanes(layout.root) >= MAX_PANES,
+  openPaneContentInSplit({
+    store,
+    navigate,
+    content: { kind: "thread", projectId, threadId },
+    route: getThreadRoutePath({ projectId, threadId }),
+    enabled: !isCompact,
+    ...(state === undefined ? {} : { state }),
   });
-
-  const content: PaneContent = { kind: "thread", projectId, threadId };
-
-  const next =
-    decision.zone === "center"
-      ? replacePaneContent(layout, layout.focusedPaneId, content)
-      : splitPane(layout, layout.focusedPaneId, "right", content);
-
-  if (next !== layout) {
-    store.set(splitLayoutAtom, next);
-  }
-
-  navigate(route, state === undefined ? undefined : { state });
 }

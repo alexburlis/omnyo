@@ -7,7 +7,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useLocation } from "react-router-dom";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
+import {
+  pendingRightPanelRestoreAtom,
+  windowRightPanelOpenAtom,
+} from "@/lib/split-layout/atoms";
 import {
   Panel,
   PanelGroup,
@@ -81,11 +86,34 @@ export function SplitWorkspaceSecondaryPanelHost({
     true,
   );
 
+  const store = useStore();
+  const routerLocation = useLocation();
+  const pendingRightPanelRestore = useAtomValue(pendingRightPanelRestoreAtom);
   const panelGroupRef = useRef<ImperativePanelGroupHandle | null>(null);
   const panelWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
 
   const [isPanelVisible, setIsPanelVisible] = useState<boolean | null>(null);
   const isOpen = isPanelVisible ?? model?.isOpen ?? false;
+
+  useLayoutEffect(() => {
+    store.set(windowRightPanelOpenAtom, isOpen);
+  }, [isOpen, store]);
+
+  useLayoutEffect(() => {
+    if (
+      pendingRightPanelRestore === null ||
+      pendingRightPanelRestore.locationKey !== routerLocation.key
+    ) {
+      return;
+    }
+
+    if (model !== null && model.isOpen !== pendingRightPanelRestore.isOpen) {
+      model.onToggle();
+    }
+
+    setIsPanelVisible(pendingRightPanelRestore.isOpen);
+    store.set(pendingRightPanelRestoreAtom, null);
+  }, [model, pendingRightPanelRestore, routerLocation.key, store]);
 
   const lastTargetRef = useRef<{
     paneId: string;

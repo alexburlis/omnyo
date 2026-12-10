@@ -10,6 +10,8 @@ import {
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PluginContext } from "@/components/plugin/plugin-context";
+import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as enrolledScope from "@/lib/enrolled-chat-read-scope";
 import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
@@ -31,7 +33,11 @@ import {
   installNativeShellForTest,
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
+import { createStore, Provider } from "jotai";
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { createPaneNode, findPane, type SplitLayout } from "@/lib/split-layout";
 import {
+  classifyOpenIntent,
   PluginDetailRouteNavigationProvider,
   RouteAnchor,
   RouteNavigationProvider,
@@ -43,9 +49,15 @@ import {
 
 const openPaneContentInSplit = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/split-layout/openPaneContentInSplit", () => ({
-  openPaneContentInSplit,
-}));
+vi.mock(
+  "@/lib/split-layout/openPaneContentInSplit",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/lib/split-layout/openPaneContentInSplit")
+    >()),
+    openPaneContentInSplit,
+  }),
+);
 
 afterEach(() => {
   cleanup();
@@ -434,5 +446,222 @@ describe("useRouteAnchorDelegate portaled overlays", () => {
     expect(screen.getByTestId("current-path").textContent).toBe(
       "/threads/thr-current",
     );
+  });
+});
+
+function DelegatedThreadAnchor() {
+  const onClick = useRouteAnchorDelegate();
+
+  return (
+    <div onClick={onClick}>
+      <a href="/projects/proj-1/threads/thr-next">delegated thr-next</a>
+    </div>
+  );
+}
+
+function storeWithThread(threadId = "thr-current") {
+  const store = createStore();
+
+  const initial: SplitLayout = {
+    version: 2,
+    root: createPaneNode("pane-1", {
+      kind: "thread",
+      projectId: "proj-1",
+      threadId,
+    }),
+    focusedPaneId: "pane-1",
+  };
+
+  store.set(splitLayoutAtom, initial);
+
+  return store;
+}
+
+function renderTabLinks(
+  store: ReturnType<typeof createStore>,
+  compact = false,
+) {
+  return render(
+    <Provider store={store}>
+      <CompactViewportOverrideProvider isCompactViewport={compact}>
+        <MemoryRouter initialEntries={["/projects/proj-1/threads/thr-current"]}>
+          <RouteNavigationProvider>
+            <NavigationSampler />
+            <RouteAnchor href="/projects/proj-1/threads/thr-current">
+              open thr-current
+            </RouteAnchor>
+            <RouteAnchor href="/projects/proj-1/threads/thr-next">
+              open thr-next
+            </RouteAnchor>
+            <DelegatedThreadAnchor />
+          </RouteNavigationProvider>
+        </MemoryRouter>
+      </CompactViewportOverrideProvider>
+    </Provider>,
+  );
+}
+
+describe("classifyOpenIntent and pane-tab route navigation", () => {
+  it("classifies click, Option-click, Cmd/Ctrl-click, and ignores modified chords", () => {
+    const base = {
+      button: 0,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    };
+
+    expect(classifyOpenIntent(base)).toBe("here");
+    expect(classifyOpenIntent({ ...base, altKey: true })).toBe("tab");
+    expect(classifyOpenIntent({ ...base, metaKey: true })).toBe("beside");
+    expect(classifyOpenIntent({ ...base, ctrlKey: true })).toBe("beside");
+    expect(classifyOpenIntent({ ...base, shiftKey: true })).toBeNull();
+    expect(classifyOpenIntent({ ...base, button: 1 })).toBeNull();
+    expect(
+      classifyOpenIntent({ ...base, altKey: true, metaKey: true }),
+    ).toBeNull();
+  });
+
+  it.each(["open thr-next", "delegated thr-next"])(
+    "adds a pane tab on Option-click of %s",
+    (name) => {
+      samples.length = 0;
+      const store = storeWithThread();
+      renderTabLinks(store);
+
+      const notPrevented = fireEvent.click(screen.getByRole("link", { name }), {
+        altKey: true,
+      });
+
+      expect(notPrevented).toBe(false);
+      const layout = store.get(splitLayoutAtom)!;
+      const pane = findPane(layout.root, "pane-1")!;
+      expect(pane.tabs.map((tab) => tab.content)).toEqual([
+        { kind: "thread", projectId: "proj-1", threadId: "thr-current" },
+        { kind: "thread", projectId: "proj-1", threadId: "thr-next" },
+      ]);
+      expect(samples.at(-1)?.pathname).toBe(
+        "/projects/proj-1/threads/thr-next",
+      );
+    },
+  );
+
+  it("focuses the already-open item without duplicating tabs on Option-click of current item", () => {
+    const store = storeWithThread();
+    renderTabLinks(store);
+
+    const notPrevented = fireEvent.click(
+      screen.getByRole("link", { name: "open thr-current" }),
+      { altKey: true },
+    );
+
+    expect(notPrevented).toBe(false);
+    expect(
+      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs,
+    ).toHaveLength(1);
+  });
+
+  it("routes Cmd-click to openPaneContentInSplit", () => {
+    const store = storeWithThread();
+    renderTabLinks(store);
+
+    const notPrevented = fireEvent.click(
+      screen.getByRole("link", { name: "open thr-next" }),
+      { metaKey: true },
+    );
+
+    expect(notPrevented).toBe(false);
+    expect(openPaneContentInSplit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: {
+          kind: "thread",
+          projectId: "proj-1",
+          threadId: "thr-next",
+        },
+        route: "/projects/proj-1/threads/thr-next",
+        enabled: true,
+      }),
+    );
+  });
+
+  it("leaves Option-click alone on compact viewports", () => {
+    const store = storeWithThread();
+    renderTabLinks(store, true);
+
+    const notPrevented = fireEvent.click(
+      screen.getByRole("link", { name: "open thr-next" }),
+      { altKey: true },
+    );
+
+    expect(notPrevented).toBe(true);
+    expect(
+      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs,
+    ).toHaveLength(1);
+  });
+
+  it("forwards SDK navigate open: 'here' | 'tab' | 'beside' for toThread, toPluginPanel, and experimental_navigateToPath", () => {
+    const store = storeWithThread();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    let sdkNavigate!: ReturnType<typeof experimental_useAppNavigate>;
+
+    function CaptureSdkNavigate() {
+      sdkNavigate = experimental_useAppNavigate();
+
+      return null;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <CompactViewportOverrideProvider isCompactViewport={false}>
+            <PluginContext.Provider value="tasks">
+              <MemoryRouter
+                initialEntries={["/projects/proj-1/threads/thr-current"]}
+              >
+                <RouteNavigationProvider>
+                  <NavigationSampler />
+                  <CaptureSdkNavigate />
+                </RouteNavigationProvider>
+              </MemoryRouter>
+            </PluginContext.Provider>
+          </CompactViewportOverrideProvider>
+        </Provider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      sdkNavigate.toPluginPanel("tasks", { open: "tab" });
+    });
+    expect(
+      findPane(store.get(splitLayoutAtom)!.root, "pane-1")?.tabs.some(
+        (tab) => tab.content.kind === "plugin-panel",
+      ),
+    ).toBe(true);
+
+    act(() => {
+      sdkNavigate.experimental_navigateToPath?.("/plugins/team-chat/chat", {
+        open: "beside",
+      });
+    });
+    expect(openPaneContentInSplit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: {
+          kind: "plugin-panel",
+          pluginId: "team-chat",
+          panelPath: "chat",
+          subPath: "",
+        },
+        route: "/plugins/team-chat/chat",
+      }),
+    );
+
+    act(() => {
+      sdkNavigate.experimental_navigateToPath?.("/settings");
+    });
+    expect(samples.at(-1)?.pathname).toBe("/settings");
   });
 });

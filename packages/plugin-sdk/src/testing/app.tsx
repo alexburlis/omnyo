@@ -190,7 +190,14 @@ export type NavigateCall =
   | {
       method: "toPluginPanel";
       path: string;
-      options?: { subPath?: string; replace?: boolean };
+      options?: Parameters<experimental_AppNavigate["toPluginPanel"]>[1];
+    }
+  | {
+      method: "experimental_navigateToPath";
+      path: string;
+      options?: Parameters<
+        NonNullable<experimental_AppNavigate["experimental_navigateToPath"]>
+      >[1];
     }
   | {
       method: "toCompose";
@@ -2900,6 +2907,13 @@ export function renderSlot<
         method: "toPluginPanel",
         path,
         ...(panelOptions !== undefined ? { options: panelOptions } : {}),
+      });
+    },
+    experimental_navigateToPath(path, navOptions) {
+      recordNav({
+        method: "experimental_navigateToPath",
+        path,
+        ...(navOptions !== undefined ? { options: navOptions } : {}),
       });
     },
     toCompose(composeOptions) {

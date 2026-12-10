@@ -274,6 +274,18 @@ export function SidebarNavigationModelProvider({
         onNavigate: current.host.onNavigate,
       });
 
+    const openInTab = (
+      current: typeof latest.current,
+      content: PaneContent,
+      label: string,
+    ) =>
+      current.splitActions.openInTab({
+        content,
+        enabled: current.host.splitEnabled,
+        label,
+        onNavigate: current.host.onNavigate,
+      });
+
     return {
       activate(itemId, options) {
         const found = lookup(itemId);
@@ -282,10 +294,19 @@ export function SidebarNavigationModelProvider({
         const { current, row, item } = found;
         const content = getSidebarNavigationRowContent(row);
 
+        const openIntent =
+          options.open ?? (options.openInSplit ? "beside" : "here");
+
         switch (row.action.kind) {
           case "new-thread":
-            if (options.openInSplit && content) {
+            if (openIntent === "beside" && content) {
               openInSplit(current, content, item.label);
+
+              return;
+            }
+
+            if (openIntent === "tab" && content) {
+              openInTab(current, content, item.label);
 
               return;
             }
@@ -312,8 +333,14 @@ export function SidebarNavigationModelProvider({
 
             if (!chrome) return;
 
-            if (options.openInSplit && content) {
+            if (openIntent === "beside" && content) {
               openInSplit(current, content, item.label);
+
+              return;
+            }
+
+            if (openIntent === "tab" && content) {
+              openInTab(current, content, item.label);
 
               return;
             }

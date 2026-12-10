@@ -16,7 +16,7 @@ import {
   maximizedPaneIdAtom,
   type ClosePanesForThreadsResult,
 } from "@/lib/split-layout/atoms";
-import { closeThreadsInWindowAtom } from "@/lib/window-tabs/atoms";
+import { closePanesForThreadsAtom } from "@/lib/split-layout/atoms";
 import type { Thread } from "@omnyo/domain";
 import {
   ArchiveThreadConfirmationRequired,
@@ -208,7 +208,7 @@ export function ThreadActionsProvider({
   const { threadId: viewedThreadId } = useRouteState();
   const viewedThreadIdRef = useLatestRef(viewedThreadId);
   const store = useStore();
-  const closePanesForThreads = useSetAtom(closeThreadsInWindowAtom);
+  const closePanesForThreads = useSetAtom(closePanesForThreadsAtom);
   const archiveThreadAndChildrenMutation = useArchiveThreadAndChildren();
   const unarchiveThreadMutation = useUnarchiveThread();
   const markThreadRead = useMarkThreadRead();

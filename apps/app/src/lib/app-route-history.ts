@@ -1,11 +1,32 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import type { Location } from "react-router-dom";
+import type { SidebarScope } from "@/components/sidebar/sidebarScope";
+import { serializeSplitLayout, type SplitLayout } from "@/lib/split-layout";
+
+export interface AppRouteHistorySnapshot {
+  layout: SplitLayout | null;
+  rightPanelOpen: boolean;
+  scope: SidebarScope;
+  title?: string;
+}
+
+export interface AppRouteHistorySnapshotController {
+  capture: (entry: {
+    key: string;
+    url: string;
+  }) => AppRouteHistorySnapshot | null;
+  restore: (
+    snapshot: AppRouteHistorySnapshot,
+    entry: { key: string; url: string },
+  ) => void;
+}
 
 interface AppRouteHistoryEntry {
   key: string;
   url: string;
-  tabId?: string;
+  title?: string;
+  layoutSignature?: string;
 }
 
 interface AppRouteHistoryState {
@@ -16,9 +37,12 @@ interface AppRouteHistoryState {
 export interface AppRouteHistoryJumpEntry {
   index: number;
   url: string;
+  title?: string;
 }
 
 const MAX_HISTORY_JUMP_ENTRIES = 12;
+
+export const MAX_HISTORY_SNAPSHOTS = 50;
 
 interface AppRouteHistoryNavigation {
   canGoBack: boolean;
@@ -32,26 +56,34 @@ interface AppRouteHistoryNavigation {
 
 type AppRouteNavigationType = "POP" | "PUSH" | "REPLACE";
 
-export interface AppRouteTabResolution {
-  initial: boolean;
-  navigationType: AppRouteNavigationType;
-  url: string;
-  poppedTabId: string | undefined;
-}
-
-export type AppRouteTabResolver = (
-  resolution: AppRouteTabResolution,
-) => string | undefined;
-
 function getNormalizedUrl(location: Location): string {
   return `${location.pathname}${location.search}${location.hash}`;
+}
+
+function serializeLayoutSignature(layout: SplitLayout | null): string {
+  return layout === null ? "null" : serializeSplitLayout(layout);
 }
 
 function isHistoryTarget(
   candidate: AppRouteHistoryEntry,
   current: AppRouteHistoryEntry,
 ): boolean {
-  return candidate.tabId === current.tabId && candidate.url !== current.url;
+  if (candidate.url !== current.url) return true;
+
+  return (
+    candidate.layoutSignature !== undefined &&
+    current.layoutSignature !== undefined &&
+    candidate.layoutSignature !== current.layoutSignature
+  );
+}
+
+function isSameHistoryStep(
+  left: AppRouteHistoryEntry,
+  right: AppRouteHistoryEntry,
+): boolean {
+  return (
+    left.url === right.url && left.layoutSignature === right.layoutSignature
+  );
 }
 
 function findBackTargetIndex(state: AppRouteHistoryState): number | null {
@@ -62,7 +94,7 @@ function findBackTargetIndex(state: AppRouteHistoryState): number | null {
   }
 
   for (let candidate = state.index - 1; candidate >= 0; candidate -= 1) {
-    if (isHistoryTarget(state.entries[candidate], current)) {
+    if (isHistoryTarget(state.entries[candidate]!, current)) {
       return candidate;
     }
   }
@@ -82,7 +114,7 @@ function findForwardTargetIndex(state: AppRouteHistoryState): number | null {
     candidate < state.entries.length;
     candidate += 1
   ) {
-    if (isHistoryTarget(state.entries[candidate], current)) {
+    if (isHistoryTarget(state.entries[candidate]!, current)) {
       return candidate;
     }
   }
@@ -100,14 +132,21 @@ export function getBackEntries(
   }
 
   const results: AppRouteHistoryJumpEntry[] = [];
-  let previousUrl = current.url;
+  let previous = current;
 
   for (let candidate = state.index - 1; candidate >= 0; candidate -= 1) {
-    const entry = state.entries[candidate];
+    const entry = state.entries[candidate]!;
 
-    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
-      results.push({ index: candidate, url: entry.url });
-      previousUrl = entry.url;
+    if (
+      isHistoryTarget(entry, current) &&
+      !isSameHistoryStep(entry, previous)
+    ) {
+      results.push({
+        index: candidate,
+        url: entry.url,
+        ...(entry.title !== undefined ? { title: entry.title } : {}),
+      });
+      previous = entry;
 
       if (results.length >= MAX_HISTORY_JUMP_ENTRIES) break;
     }
@@ -126,18 +165,25 @@ export function getForwardEntries(
   }
 
   const results: AppRouteHistoryJumpEntry[] = [];
-  let previousUrl = current.url;
+  let previous = current;
 
   for (
     let candidate = state.index + 1;
     candidate < state.entries.length;
     candidate += 1
   ) {
-    const entry = state.entries[candidate];
+    const entry = state.entries[candidate]!;
 
-    if (isHistoryTarget(entry, current) && entry.url !== previousUrl) {
-      results.push({ index: candidate, url: entry.url });
-      previousUrl = entry.url;
+    if (
+      isHistoryTarget(entry, current) &&
+      !isSameHistoryStep(entry, previous)
+    ) {
+      results.push({
+        index: candidate,
+        url: entry.url,
+        ...(entry.title !== undefined ? { title: entry.title } : {}),
+      });
+      previous = entry;
 
       if (results.length >= MAX_HISTORY_JUMP_ENTRIES) break;
     }
@@ -163,15 +209,6 @@ export function formatRouteHistoryLabel(url: string): string {
     });
 
   return parts.join(" / ") || url;
-}
-
-function findPoppedEntry(
-  state: AppRouteHistoryState,
-  entry: Pick<AppRouteHistoryEntry, "key" | "url">,
-): AppRouteHistoryEntry | undefined {
-  return state.entries.find(
-    (candidate) => candidate.key === entry.key && candidate.url === entry.url,
-  );
 }
 
 function reduceHistory(
@@ -220,7 +257,26 @@ let lastRecordedLocation: Location | null = null;
 
 const historyListeners = new Set<() => void>();
 
-let tabResolver: AppRouteTabResolver | null = null;
+const snapshotsByKey = new Map<string, AppRouteHistorySnapshot>();
+
+let snapshotController: AppRouteHistorySnapshotController | null = null;
+
+let lastRestoredSnapshotLocationKey: string | null = null;
+
+function storeSnapshot(key: string, snapshot: AppRouteHistorySnapshot): void {
+  if (snapshotsByKey.has(key)) {
+    snapshotsByKey.delete(key);
+  }
+
+  snapshotsByKey.set(key, snapshot);
+
+  while (snapshotsByKey.size > MAX_HISTORY_SNAPSHOTS) {
+    const oldestKey = snapshotsByKey.keys().next().value;
+
+    if (oldestKey === undefined) break;
+    snapshotsByKey.delete(oldestKey);
+  }
+}
 
 function notifyHistoryListeners(): void {
   for (const listener of historyListeners) {
@@ -231,9 +287,16 @@ function notifyHistoryListeners(): void {
 function historyEntry(
   key: string,
   url: string,
-  tabId: string | undefined,
+  snapshot: AppRouteHistorySnapshot | undefined,
 ): AppRouteHistoryEntry {
-  return tabId === undefined ? { key, url } : { key, url, tabId };
+  return {
+    key,
+    url,
+    ...(snapshot?.title !== undefined ? { title: snapshot.title } : {}),
+    ...(snapshot !== undefined
+      ? { layoutSignature: serializeLayoutSignature(snapshot.layout) }
+      : {}),
+  };
 }
 
 function recordLocation(
@@ -247,19 +310,28 @@ function recordLocation(
   lastRecordedLocation = location;
   const url = getNormalizedUrl(location);
 
-  const poppedTabId =
-    navigationType === "POP"
-      ? findPoppedEntry(historyState, { key: location.key, url })?.tabId
-      : undefined;
+  let snapshot: AppRouteHistorySnapshot | undefined;
 
-  const tabId = tabResolver?.({
-    initial: historyState.entries.length === 0,
-    navigationType,
-    url,
-    poppedTabId,
-  });
+  if (navigationType === "POP" && historyState.entries.length > 0) {
+    snapshot = snapshotsByKey.get(location.key);
 
-  const entry = historyEntry(location.key, url, tabId);
+    if (snapshot !== undefined) {
+      lastRestoredSnapshotLocationKey = location.key;
+      snapshotController?.restore(snapshot, { key: location.key, url });
+    } else {
+      lastRestoredSnapshotLocationKey = null;
+    }
+  } else {
+    lastRestoredSnapshotLocationKey = null;
+    const captured = snapshotController?.capture({ key: location.key, url });
+
+    if (captured !== null && captured !== undefined) {
+      storeSnapshot(location.key, captured);
+      snapshot = captured;
+    }
+  }
+
+  const entry = historyEntry(location.key, url, snapshot);
   historyState =
     historyState.entries.length === 0
       ? { entries: [entry], index: 0 }
@@ -268,44 +340,68 @@ function recordLocation(
   notifyHistoryListeners();
 }
 
-export function registerAppRouteTabResolver(
-  resolver: AppRouteTabResolver,
+export function registerAppRouteHistorySnapshotController(
+  controller: AppRouteHistorySnapshotController,
 ): () => void {
-  tabResolver = resolver;
+  snapshotController = controller;
   const current = historyState.entries[historyState.index];
 
-  if (current !== undefined && current.tabId === undefined) {
-    const tabId = resolver({
-      initial: true,
-      navigationType: "REPLACE",
-      url: current.url,
-      poppedTabId: undefined,
-    });
+  if (current !== undefined && !snapshotsByKey.has(current.key)) {
+    const captured = controller.capture({ key: current.key, url: current.url });
 
-    const entries = historyState.entries.slice();
-    entries[historyState.index] = historyEntry(current.key, current.url, tabId);
-    historyState = { entries, index: historyState.index };
-    notifyHistoryListeners();
+    if (captured !== null) {
+      storeSnapshot(current.key, captured);
+      const entries = historyState.entries.slice();
+      entries[historyState.index] = historyEntry(
+        current.key,
+        current.url,
+        captured,
+      );
+      historyState = { entries, index: historyState.index };
+      notifyHistoryListeners();
+    }
   }
 
   return () => {
-    if (tabResolver === resolver) {
-      tabResolver = null;
+    if (snapshotController === controller) {
+      snapshotController = null;
     }
   };
 }
 
-export function setCurrentAppRouteHistoryTabId(tabId: string): void {
+export function updateCurrentAppRouteHistorySnapshot(): void {
   const current = historyState.entries[historyState.index];
 
-  if (current === undefined || current.tabId === tabId) {
+  if (current === undefined || snapshotController === null) return;
+
+  const captured = snapshotController.capture({
+    key: current.key,
+    url: current.url,
+  });
+
+  if (captured === null) return;
+  storeSnapshot(current.key, captured);
+  const nextEntry = historyEntry(current.key, current.url, captured);
+
+  if (
+    current.title === nextEntry.title &&
+    current.layoutSignature === nextEntry.layoutSignature
+  ) {
     return;
   }
 
   const entries = historyState.entries.slice();
-  entries[historyState.index] = historyEntry(current.key, current.url, tabId);
+  entries[historyState.index] = nextEntry;
   historyState = { entries, index: historyState.index };
   notifyHistoryListeners();
+}
+
+export function getRestoredHistorySnapshotLocationKey(): string | null {
+  return lastRestoredSnapshotLocationKey;
+}
+
+export function getStoredHistorySnapshotCount(): number {
+  return snapshotsByKey.size;
 }
 
 function subscribeToHistory(listener: () => void): () => void {
@@ -319,7 +415,9 @@ function subscribeToHistory(listener: () => void): () => void {
 export function resetAppRouteHistoryForTest(): void {
   historyState = EMPTY_HISTORY_STATE;
   lastRecordedLocation = null;
-  tabResolver = null;
+  snapshotsByKey.clear();
+  snapshotController = null;
+  lastRestoredSnapshotLocationKey = null;
 }
 
 export function useRouteStateHistoryNavigation(): AppRouteHistoryNavigation {
@@ -327,7 +425,7 @@ export function useRouteStateHistoryNavigation(): AppRouteHistoryNavigation {
   const navigationType = useNavigationType();
   const navigate = useNavigate();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     recordLocation(location, navigationType);
   }, [location, navigationType]);
 

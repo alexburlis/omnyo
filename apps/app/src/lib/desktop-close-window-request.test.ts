@@ -56,19 +56,19 @@ describe("onDesktopCloseWindowRequest", () => {
       return handled;
     });
 
-    const closeWindowTab = vi.fn(() => true);
+    const closeFallbackTarget = vi.fn(() => true);
     const stopPrimary = onDesktopCloseWindowRequest(closePanelTab);
 
-    const stopFallback = onDesktopCloseWindowRequest(closeWindowTab, {
+    const stopFallback = onDesktopCloseWindowRequest(closeFallbackTarget, {
       fallback: true,
     });
 
     expect(handlers.size).toBe(1);
     expect(requestClose(handlers)).toBe(true);
-    expect(closeWindowTab).not.toHaveBeenCalled();
+    expect(closeFallbackTarget).not.toHaveBeenCalled();
 
     expect(requestClose(handlers)).toBe(true);
-    expect(closeWindowTab).toHaveBeenCalledTimes(1);
+    expect(closeFallbackTarget).toHaveBeenCalledTimes(1);
 
     stopFallback();
     expect(requestClose(handlers)).toBe(false);

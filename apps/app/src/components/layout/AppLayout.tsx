@@ -1,7 +1,8 @@
 import {
-  ToolbarScrollEdgeContext,
   useToolbarScrollEdge,
+  ToolbarScrollEdgeContext,
 } from "./useToolbarScrollEdge";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
 import { OwnerOnlyUsageCountNotice } from "@/components/settings/UsagePrivacyControls";
 import { type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -128,12 +129,6 @@ import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWi
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { ScopedProjectTitle } from "@/components/sidebar/ScopedProject";
 import { TITLE_BAR_SEGMENT_CLASS } from "./title-bar-segment";
-import {
-  useShowsWindowTabStrip,
-  WindowTabNewButton,
-  WindowTabStrip,
-} from "./WindowTabStrip";
-import { WindowTabCommandHandlers } from "./WindowTabCommandHandlers";
 import { PluginTitleBarCenter } from "@/components/plugin/PluginTitleBarCenter";
 import {
   hasOpenModal,
@@ -146,11 +141,21 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { useMobileVisualViewportHeight } from "./useMobileVisualViewportHeight";
 import { isIOSWebKit } from "@/lib/ios-webkit";
 import { wsManager } from "@/lib/ws";
-import { useRouteStateHistoryNavigation } from "@/lib/app-route-history";
+import {
+  registerAppRouteHistorySnapshotController,
+  updateCurrentAppRouteHistorySnapshot,
+  useRouteStateHistoryNavigation,
+} from "@/lib/app-route-history";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
-import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { getActiveContent, listPanes } from "@/lib/split-layout";
+import {
+  maximizedPaneIdAtom,
+  pendingRightPanelRestoreAtom,
+  splitLayoutAtom,
+  windowRightPanelOpenAtom,
+} from "@/lib/split-layout/atoms";
+import { findPane, getActiveContent, listPanes } from "@/lib/split-layout";
+import { sidebarScopeAtom } from "@/components/sidebar/sidebarScope";
 import { holdsPluginDetailRoute } from "@/lib/split-layout/openPaneContentInSplit";
 import {
   paneContentForPathname,
@@ -369,7 +374,6 @@ function SidebarTriggerOverlay({
 
   const shortcut = useAppCommandShortcut("sidebar.toggle");
   const isShortcutModifierHeld = useIsAppCommandModifierHeld();
-  const showsWindowTabStrip = useShowsWindowTabStrip();
 
   const triggerProps = {
     "aria-label": shortcut
@@ -433,12 +437,9 @@ function SidebarTriggerOverlay({
               className={TITLE_BAR_SEGMENT_CLASS}
             />
             <SidebarHistoryNavigationControls showShortcutHints={false} />
-            <WindowTabNewButton />
             <TitleBarShortcutHints sidebarShortcut={shortcut} />
           </div>
-          {showsWindowTabStrip ? (
-            <WindowTabStrip hidden={isShortcutModifierHeld} />
-          ) : hostsPageChrome ? null : (
+          {hostsPageChrome ? null : (
             <nav
               aria-label="Breadcrumb"
               data-testid="app-top-rail-breadcrumbs"
@@ -1136,6 +1137,52 @@ export function AppLayout({ children }: AppLayoutProps) {
     scopedProject?.name ?? null,
   );
 
+  const pageDocumentTitleRef = useLatestRef(pageDocumentTitle);
+  const windowRightPanelOpen = useAtomValue(windowRightPanelOpenAtom);
+  const currentSidebarScope = useAtomValue(sidebarScopeAtom);
+
+  useLayoutEffect(
+    () =>
+      registerAppRouteHistorySnapshotController({
+        capture: () => ({
+          layout: store.get(splitLayoutAtom),
+          rightPanelOpen: store.get(windowRightPanelOpenAtom),
+          scope: store.get(sidebarScopeAtom),
+          title: pageDocumentTitleRef.current,
+        }),
+        restore: (snapshot, entry) => {
+          if (snapshot.layout !== null) {
+            store.set(splitLayoutAtom, snapshot.layout);
+            const currentMax = store.get(maximizedPaneIdAtom);
+
+            if (
+              currentMax !== null &&
+              findPane(snapshot.layout.root, currentMax) === null
+            ) {
+              store.set(maximizedPaneIdAtom, null);
+            }
+          }
+
+          store.set(sidebarScopeAtom, snapshot.scope);
+          store.set(pendingRightPanelRestoreAtom, {
+            locationKey: entry.key,
+            isOpen: snapshot.rightPanelOpen,
+          });
+        },
+      }),
+    [pageDocumentTitleRef, store],
+  );
+
+  useLayoutEffect(() => {
+    updateCurrentAppRouteHistorySnapshot();
+  }, [
+    location.key,
+    pageDocumentTitle,
+    splitLayout,
+    currentSidebarScope,
+    windowRightPanelOpen,
+  ]);
+
   const currentThreadPendingInteractionsQuery = useThreadPendingInteractions(
     threadId ?? "",
     { enabled: isThreadView && Boolean(threadId) },
@@ -1263,7 +1310,6 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <HistoryCommandHandlers />
                   <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
-                  <WindowTabCommandHandlers activeTitle={pageDocumentTitle} />
                   <AppShellFrame
                     mode={
                       isGlobalSettingsView

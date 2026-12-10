@@ -17,6 +17,10 @@ import {
 import { railSpacePaneContent } from "./railSpacePaneContent";
 import { useTeamMe } from "@/lib/team";
 import { useLocation } from "react-router-dom";
+import {
+  classifyOpenIntent,
+  type OpenIntent,
+} from "@/components/ui/app-route-anchor";
 import { SPACE_OPEN_APP_COMMAND_IDS } from "@omnyo/domain";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
@@ -134,13 +138,14 @@ export function RailSpaceTile({
     .filter(Boolean)
     .join(" · ");
 
-  const open = (openInSplit: boolean) => {
-    if (item?.isDisabled || item?.isLoading) return;
+  const open = (intent: OpenIntent | null) => {
+    if (intent === null || item?.isDisabled || item?.isLoading) return;
 
-    if (!openInSplit && !isCompactViewport && !isSidebarOpen)
+    if (intent === "here" && !isCompactViewport && !isSidebarOpen)
       setSidebarOpen(true);
 
-    if (openInSplit) split.openInSplit();
+    if (intent === "beside") split.openInSplit();
+    else if (intent === "tab") split.openInTab();
     else onOpenSpace(id);
   };
 
@@ -166,7 +171,7 @@ export function RailSpaceTile({
                   split.onPointerDown,
                   intent.onPointerDown,
                 )}
-                onClick={(event) => open(event.metaKey || event.ctrlKey)}
+                onClick={(event) => open(classifyOpenIntent(event))}
                 className={cn(
                   "group/space relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-transparent hover:text-foreground pointer-fine:active:not-data-[state=open]:bg-none focus-visible:ring-2 aria-[current=page]:text-foreground",
                 )}
@@ -218,7 +223,7 @@ export function RailSpaceTile({
             isCompactViewport || item?.isDisabled || item?.isLoading
           }
           besideLabel={besideLabel}
-          onOpenBeside={() => open(true)}
+          onOpenBeside={() => open("beside")}
           onViewDetails={
             item && isOwner ? () => actions.openDetails(item.id) : undefined
           }

@@ -4573,18 +4573,24 @@ export interface ExperimentalVisibleAppContext {
   } | null;
 }
 
+export type ExperimentalAppOpenIntent = "here" | "tab" | "beside";
+
 export interface experimental_AppNavigate {
   /**
-   * Open a thread. `split: true` applies Omnyo's split placement rules (a right
-   * split by default, focus when already open, replace at the pane cap) and
-   * falls back to plain navigation where splits are off. Opening also expands
+   * Open a thread. Pass `{ split: true }` or `{ open: "beside" }` to open it beside the active
+   * pane, `{ open: "tab" }` to add a tab in the focused pane, or `{ open: "here" }` to replace
+   * the active tab of the focused pane. Opening also expands
    * the thread's conversation if the side panel had collapsed it. Set
    * `experimental_userInitiated` for a direct chat open so iOS can give
    * feedback when the chat is off screen.
    */
   toThread(
     threadId: string,
-    options?: { split?: boolean; experimental_userInitiated?: boolean },
+    options?: {
+      split?: boolean;
+      open?: ExperimentalAppOpenIntent;
+      experimental_userInitiated?: boolean;
+    },
   ): void;
   experimental_prefetchThreadOpen(threadId: string): void;
   toProject(projectId: string): void;
@@ -4600,17 +4606,25 @@ export interface experimental_AppNavigate {
    * Navigate to one of this plugin's own nav panels by its `path`.
    * `subPath` targets a location inside the panel (the component's
    * `subPath` prop); `replace` swaps the current history entry instead of
-   * pushing — use it for redirects so back does not bounce.
+   * pushing — use it for redirects so back does not bounce; `open` picks
+   * `"here"` (default), `"tab"`, or `"beside"`.
    */
   toPluginPanel(
     path: string,
-    options?: { subPath?: string; replace?: boolean },
+    options?: {
+      subPath?: string;
+      replace?: boolean;
+      open?: ExperimentalAppOpenIntent;
+    },
   ): void;
   /**
    * Navigate to a validated same-origin relative app route path
    * (`/plugins/...`, `/settings/...`, etc.).
    */
-  experimental_navigateToPath?(path: string): void;
+  experimental_navigateToPath?(
+    path: string,
+    options?: { open?: ExperimentalAppOpenIntent },
+  ): void;
   /**
    * Navigate to the root compose surface (the new chat screen). Pass
    * `initialPrompt` to seed the composer draft (serialized thread, project,

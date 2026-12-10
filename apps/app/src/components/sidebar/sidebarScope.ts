@@ -15,11 +15,13 @@ import {
   createJsonLocalStorage,
   createTabScopedStorage,
 } from "@/lib/browser-storage";
+import { getRestoredHistorySnapshotLocationKey } from "@/lib/app-route-history";
 import {
   PLUGIN_PANEL_ROUTE_PATH,
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   THREAD_DETAIL_ROUTE_PATH,
 } from "@/lib/route-paths";
+import { paneContentRoute, type PaneContent } from "@/lib/split-layout";
 
 const SIDEBAR_SCOPE_STORAGE_KEY = "omnyo.sidebar.scope";
 
@@ -217,12 +219,14 @@ const sidebarScopeKeepingNavigationStateSchema = z.object({
 
 export function useSidebarScopeFollowsLocation(): void {
   const location = useLocationProject();
-  const { state: navigationState } = useLocation();
+  const { state: navigationState, key: routerLocationKey } = useLocation();
   const navigationType = useNavigationType();
 
   const keepsScope =
-    navigationType !== NavigationType.Pop &&
-    sidebarScopeKeepingNavigationStateSchema.safeParse(navigationState).success;
+    navigationType === NavigationType.Pop
+      ? getRestoredHistorySnapshotLocationKey() === routerLocationKey
+      : sidebarScopeKeepingNavigationStateSchema.safeParse(navigationState)
+          .success;
 
   const store = useStore();
   const stored = useAtomValue(sidebarScopeAtom);
@@ -281,6 +285,20 @@ export function sidebarSpaceForPath(path: string): SidebarSpace | null {
   return pathname === "/" || /^\/(?:projects|threads)(?:\/|$)/u.test(pathname)
     ? "agents"
     : null;
+}
+
+export function sidebarSpaceForPaneContent(
+  content: PaneContent,
+): SidebarSpace | null {
+  if (content.kind === "thread" || content.kind === "new-thread") {
+    return "agents";
+  }
+
+  if (content.kind === "plugin-panel") {
+    return sidebarSpaceForPath(paneContentRoute(content));
+  }
+
+  return null;
 }
 
 function isSpaceRoutes(value: unknown): value is SidebarSpaceRoutes {

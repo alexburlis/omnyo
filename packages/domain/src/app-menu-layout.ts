@@ -258,10 +258,6 @@ export const MENU_EXCLUDED_COMMANDS: Readonly<
   "panel.reopenClosedTab":
     "Right panel Reopen Closed Tab shares the File menu item",
   "panel.close": "Right panel Close Tab shares the File menu item",
-  "windowTab.new": "Window tabs run in the title bar, not the menu",
-  "windowTab.close": "Window tabs run in the title bar, not the menu",
-  "windowTab.next": "Window tabs run in the title bar, not the menu",
-  "windowTab.previous": "Window tabs run in the title bar, not the menu",
   ...Object.fromEntries(
     [
       ...THREAD_JUMP_APP_COMMAND_IDS,
