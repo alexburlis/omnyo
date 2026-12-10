@@ -268,6 +268,7 @@ export interface ThreadDetailPromptAreaProps {
   projectId: string;
   resolveMentionLink: PromptMentionLinkResolver;
   pendingTodos: ThreadTimelinePendingTodos | null;
+  hideTodoCard?: boolean;
   activePromptMode: ThreadTimelineActivePromptMode | null;
   providerCommands: readonly ProviderCommand[] | null;
   sessionOptions: readonly ThreadTimelineSessionOption[] | null;
@@ -340,6 +341,7 @@ export function ThreadDetailPromptArea({
   projectId,
   resolveMentionLink,
   pendingTodos,
+  hideTodoCard = false,
   activePromptMode,
   providerCommands,
   sessionOptions,
@@ -2267,7 +2269,9 @@ export function ThreadDetailPromptArea({
         {shouldHideComposer ? null : activePromptModeCard}
         <ThreadTodoCard
           pendingTodos={
-            thread.archivedAt === null && environmentGoneStatus === null
+            !hideTodoCard &&
+            thread.archivedAt === null &&
+            environmentGoneStatus === null
               ? pendingTodos
               : null
           }
@@ -2341,6 +2345,7 @@ export function ThreadDetailPromptArea({
       parentThreadSection,
       childThreadsSection,
       pendingTodos,
+      hideTodoCard,
       shouldHideComposer,
       thread.archivedAt,
       thread.id,

@@ -9,7 +9,15 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { systemRow, fileReadRow } from "@/test/fixtures/thread-timeline-rows";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import {
+  commandRow,
+  fileChangeRow,
+  fileReadRow,
+  searchRow,
+  systemRow,
+  webSearchRow,
+} from "@/test/fixtures/thread-timeline-rows";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 import { TimelineReasoningExpansionProvider } from "./TimelineReasoningExpansion";
 import { TimelineWorkingIndicator } from "./TimelineWorkingIndicator";
@@ -44,37 +52,39 @@ function Fixture({
   nested?: boolean;
 }) {
   return (
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <TimelineReasoningExpansionProvider>
-          {phase === "live" ? (
-            <TimelineWorkingIndicator
-              key={id}
-              reasoningId={id}
-              isThinking
-              details={text}
-            />
-          ) : (
-            <ThreadTimelineRows
-              timelineRows={[
-                nested
-                  ? {
-                      ...thought,
-                      id: "delegation:child:" + reasoningId,
-                      systemKind: "operation",
-                      operationKind: "reasoning",
-                      reasoningId,
-                      completedAt: 13_000,
-                    }
-                  : thought,
-              ]}
-              threadRuntimeDisplayStatus="idle"
-              workspaceRootPath={undefined}
-            />
-          )}
-        </TimelineReasoningExpansionProvider>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <TooltipProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TimelineReasoningExpansionProvider>
+            {phase === "live" ? (
+              <TimelineWorkingIndicator
+                key={id}
+                reasoningId={id}
+                isThinking
+                details={text}
+              />
+            ) : (
+              <ThreadTimelineRows
+                timelineRows={[
+                  nested
+                    ? {
+                        ...thought,
+                        id: "delegation:child:" + reasoningId,
+                        systemKind: "operation",
+                        operationKind: "reasoning",
+                        reasoningId,
+                        completedAt: 13_000,
+                      }
+                    : thought,
+                ]}
+                threadRuntimeDisplayStatus="idle"
+                workspaceRootPath={undefined}
+              />
+            )}
+          </TimelineReasoningExpansionProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>
   );
 }
 
@@ -170,7 +180,9 @@ describe("reasoning disclosure lifecycle", () => {
           .getByRole("button", { name: /Thought.*12s/ })
           .getAttribute("aria-expanded"),
       ).toBe("true");
-      expect(container.querySelector('[data-icon="AiBrain01"]')).not.toBeNull();
+      expect(
+        container.querySelector('[data-agy-dot="thought"]'),
+      ).not.toBeNull();
       expect(
         screen.getByText("Compare both render paths.").closest("pre"),
       ).toBeNull();
@@ -220,4 +232,107 @@ it("reveals interleaved reasoning inside an exploration group", () => {
   fireEvent.click(screen.getByRole("button", { name: /Explored 2 files/ }));
   fireEvent.click(screen.getByRole("button", { name: /Thought.*12s/ }));
   expect(screen.getByText("Compare both render paths.")).toBeTruthy();
+});
+
+it("renders AGY working progress row with indented step checklist when pendingTodos exist", () => {
+  vi.useFakeTimers({
+    now: 120_000,
+    toFake: ["Date", "setInterval", "clearInterval"],
+  });
+
+  render(
+    <TimelineReasoningExpansionProvider>
+      <TimelineWorkingIndicator
+        isThinking
+        details={"Inspecting Spotlight exclusions and indexers\nMore detail"}
+        reasoningId="r-agy"
+        startedAt={57_000}
+        statusInComposer
+        pendingTodos={{
+          sourceSeq: 10,
+          updatedAt: 57_000,
+          items: [
+            { id: "s1", text: "Create Omnyo worktree", status: "completed" },
+            {
+              id: "s2",
+              text: "Implement Spotlight host daemon",
+              status: "in_progress",
+            },
+            { id: "s3", text: "Wire server routes", status: "pending" },
+          ],
+        }}
+      />
+    </TimelineReasoningExpansionProvider>,
+  );
+
+  expect(
+    screen.getByText(
+      "1/3 steps · Inspecting Spotlight exclusions and indexers",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("1m 3s")).toBeTruthy();
+
+  const list = screen.getByTestId("timeline-working-steps");
+  const rows = [...list.querySelectorAll("li")];
+
+  expect(
+    rows.map((row) => row.getAttribute("data-working-step-status")),
+  ).toEqual(["completed", "in_progress", "pending"]);
+  expect(rows[0]?.textContent).toContain("⎿");
+  expect(rows[0]?.textContent).toContain("✓");
+  expect(rows[0]?.textContent).toContain("Create Omnyo worktree");
+  expect(rows[1]?.textContent).toContain("Implement Spotlight host daemon");
+  expect(rows[2]?.textContent).toContain("Wire server routes");
+  expect(
+    screen
+      .getByRole("button", { name: /1\/3 steps/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+});
+
+it("collapses > 6 consecutive settled ledger rows behind a clickable middle-fold toggle", () => {
+  const mkCommand = (index: number) =>
+    commandRow({
+      id: `cmd-${index}`,
+      seq: index,
+      command: `echo step-${index}`,
+      startedAt: index * 1000,
+    });
+
+  const rows = [
+    mkCommand(1),
+    fileReadRow({ id: "r-2", path: "a.ts", seq: 2 }),
+    fileChangeRow({ id: "c-3", path: "b.ts", seq: 3 }),
+    searchRow({ id: "s-4", mode: "content", query: "needle", seq: 4 }),
+    webSearchRow({ id: "w-5", queries: ["omnyo"], seq: 5 }),
+    mkCommand(6),
+    fileReadRow({ id: "r-7", path: "c.ts", seq: 7 }),
+    fileChangeRow({ id: "c-8", path: "d.ts", seq: 8 }),
+  ];
+
+  render(
+    <TooltipProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TimelineReasoningExpansionProvider>
+            <ThreadTimelineRows
+              timelineRows={rows}
+              threadRuntimeDisplayStatus="active"
+              workspaceRootPath={undefined}
+            />
+          </TimelineReasoningExpansionProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>,
+  );
+
+  const foldButton = screen.getByTestId("timeline-middle-fold");
+
+  expect(foldButton.textContent).toContain("3 more actions");
+  expect(foldButton.textContent).toContain("2 searches, 1 command");
+  expect(screen.queryByText(/echo step-6/)).toBeNull();
+
+  fireEvent.click(foldButton);
+  expect(screen.queryByTestId("timeline-middle-fold")).toBeNull();
+  expect(screen.getByText(/echo step-6/)).toBeTruthy();
 });

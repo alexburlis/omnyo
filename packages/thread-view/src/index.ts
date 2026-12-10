@@ -30,6 +30,13 @@ export {
   findTimelineFrontierRow,
 } from "./timeline-row-title.js";
 
+export {
+  buildReasoningPreviewSnippet,
+  buildWorkSummaryPreview,
+  summarizeMiddleFoldedRows,
+  type MiddleFoldSummary,
+} from "./timeline-working-preview.js";
+
 export { hasTimelineExplorationIntent } from "./timeline-activity-intents.js";
 
 export {

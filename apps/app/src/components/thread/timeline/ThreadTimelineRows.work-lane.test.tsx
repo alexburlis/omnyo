@@ -10,6 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { ThreadRuntimeDisplayStatus } from "@omnyo/domain";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
@@ -30,15 +31,17 @@ function rowsView(
   status: ThreadRuntimeDisplayStatus = "idle",
 ) {
   return (
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ThreadTimelineRows
-          timelineRows={rows}
-          threadRuntimeDisplayStatus={status}
-          workspaceRootPath={undefined}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>
+    <TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ThreadTimelineRows
+            timelineRows={rows}
+            threadRuntimeDisplayStatus={status}
+            workspaceRootPath={undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>
   );
 }
 

@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
   commandRow,
@@ -27,21 +28,23 @@ function renderTopLevelSequence(
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null,
 ): string[] {
   const { container } = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ThreadProviderContext.Provider
-          value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
-        >
-          <ThreadTimelineRows
-            threadId="thr_main"
-            threadRuntimeDisplayStatus="idle"
-            workspaceRootPath={undefined}
-            timelineRows={timelineRows}
-            unreadDividerPlacement={unreadDividerPlacement}
-          />
-        </ThreadProviderContext.Provider>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ThreadProviderContext.Provider
+            value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
+          >
+            <ThreadTimelineRows
+              threadId="thr_main"
+              threadRuntimeDisplayStatus="idle"
+              workspaceRootPath={undefined}
+              timelineRows={timelineRows}
+              unreadDividerPlacement={unreadDividerPlacement}
+            />
+          </ThreadProviderContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
 
   const list = container.querySelector('[data-timeline-row-list="top-level"]');
@@ -121,7 +124,7 @@ describe("unread divider placement", () => {
 
     expect(sequence).toEqual([
       "PROMPT",
-      "Ran 3 commands 6.9s",
+      "Ran 3 commands (echo 200 · echo 300 · echo 400) 6.9s",
       DIVIDER,
       "ANSWER",
     ]);
@@ -143,7 +146,7 @@ describe("unread divider placement", () => {
       "PROMPT",
       "ANSWER",
       DIVIDER,
-      "Ran 2 commands 4.6s",
+      "Ran 2 commands (echo 400 · echo 500) 4.6s",
       "ANSWER",
     ]);
   });
@@ -166,7 +169,7 @@ describe("unread divider placement", () => {
       { kind: "after-cutoff", cutoffAt: 350 },
     );
 
-    expect(collapsed).toEqual(["PROMPT", "Worked for 4s ", DIVIDER, "ANSWER"]);
+    expect(collapsed).toEqual(["PROMPT", "Worked for 4s", DIVIDER, "ANSWER"]);
   });
 
   it("never anchors the divider on the reader's own message", () => {
@@ -216,24 +219,29 @@ describe("unread divider retraction", () => {
 
   function dividerTimeline(anchor: BottomAnchorContextValue) {
     return (
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <ThreadProviderContext.Provider
-            value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
-          >
-            <BottomAnchorContext.Provider value={anchor}>
-              <ThreadTimelineRows
-                threadId="thr_main"
-                threadRuntimeDisplayStatus="idle"
-                workspaceRootPath={undefined}
-                timelineRows={[userMessage(100), assistantMessage(500)]}
-                unreadDividerAutoScroll={false}
-                unreadDividerPlacement={{ kind: "after-cutoff", cutoffAt: 200 }}
-              />
-            </BottomAnchorContext.Provider>
-          </ThreadProviderContext.Provider>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <TooltipProvider>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <ThreadProviderContext.Provider
+              value={{ providerId: "echo-agent", pluginId: "echo-provider" }}
+            >
+              <BottomAnchorContext.Provider value={anchor}>
+                <ThreadTimelineRows
+                  threadId="thr_main"
+                  threadRuntimeDisplayStatus="idle"
+                  workspaceRootPath={undefined}
+                  timelineRows={[userMessage(100), assistantMessage(500)]}
+                  unreadDividerAutoScroll={false}
+                  unreadDividerPlacement={{
+                    kind: "after-cutoff",
+                    cutoffAt: 200,
+                  }}
+                />
+              </BottomAnchorContext.Provider>
+            </ThreadProviderContext.Provider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </TooltipProvider>
     );
   }
 

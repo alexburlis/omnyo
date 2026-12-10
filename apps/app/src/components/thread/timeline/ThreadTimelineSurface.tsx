@@ -6,9 +6,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ActiveThinking, ThreadRuntimeDisplayStatus } from "@omnyo/domain";
+import type {
+  ActiveThinking,
+  ThreadRuntimeDisplayStatus,
+  ThreadTimelinePendingTodos,
+} from "@omnyo/domain";
 import type { TimelineRow } from "@omnyo/server-contract";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
+import { activeTurnStartedAt } from "@/components/promptbox/ComposerWorkingTab";
 import { Button } from "@omnyo/shared-ui/button";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
 import { HeightTransition } from "@/components/ui/height-transition.js";
@@ -89,6 +94,7 @@ export interface ThreadTimelineSurfaceProps {
   showOngoingIndicator: boolean;
   ongoingIndicatorLabel?: string;
   ongoingIndicatorPlacement?: "timeline" | "composer";
+  pendingTodos?: ThreadTimelinePendingTodos | null;
   isStopping?: boolean;
   stoppingAnchorAt?: number;
   timelineErrorClassName?: string;
@@ -180,6 +186,7 @@ export function ThreadTimelineSurface({
   showOngoingIndicator,
   ongoingIndicatorLabel,
   ongoingIndicatorPlacement = "timeline",
+  pendingTodos = null,
   isStopping = false,
   stoppingAnchorAt = 0,
   timelineErrorClassName = "mt-6 text-destructive-text",
@@ -253,10 +260,13 @@ export function ThreadTimelineSurface({
   );
 
   const statusInComposer = ongoingIndicatorPlacement === "composer";
+  const hasPendingTodoSteps = (pendingTodos?.items.length ?? 0) > 0;
 
   const isOngoingIndicatorVisible =
     showWorkingIndicator &&
-    (!statusInComposer || activeThinkingDetails !== undefined) &&
+    (!statusInComposer ||
+      activeThinkingDetails !== undefined ||
+      hasPendingTodoSteps) &&
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
 
   const showLoadOlderRows =
@@ -353,7 +363,16 @@ export function ThreadTimelineSurface({
               reasoningId={activeThinking?.id}
               isThinking={showActiveThinking}
               label={liveActivity.label}
-              startedAt={statusInComposer ? undefined : liveActivity.startedAt}
+              pendingTodos={pendingTodos}
+              startedAt={
+                hasPendingTodoSteps
+                  ? (liveActivity.startedAt ??
+                    activeTurnStartedAt(visibleTimelineRows) ??
+                    undefined)
+                  : statusInComposer
+                    ? undefined
+                    : liveActivity.startedAt
+              }
               statusInComposer={statusInComposer}
             />
           </HeightTransition>

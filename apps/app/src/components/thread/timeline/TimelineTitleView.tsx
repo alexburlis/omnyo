@@ -66,6 +66,10 @@ function ledgerSegmentToneClass({
 
   if (isVerb) return LEDGER_VERB_CLASS_NAME;
 
+  if (!segment.em && !running && isParentheticalQualifier(segment.text)) {
+    return LEDGER_META_CLASS_NAME;
+  }
+
   return running ? LEDGER_RUNNING_OBJECT_CLASS_NAME : LEDGER_OBJECT_CLASS_NAME;
 }
 

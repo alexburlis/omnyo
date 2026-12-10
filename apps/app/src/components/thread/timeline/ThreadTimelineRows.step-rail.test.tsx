@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
   commandRow,
@@ -13,15 +14,17 @@ import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 function renderRows(rows: TimelineRow[]) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ThreadTimelineRows
-          timelineRows={rows}
-          threadRuntimeDisplayStatus="active"
-          workspaceRootPath={undefined}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ThreadTimelineRows
+            timelineRows={rows}
+            threadRuntimeDisplayStatus="active"
+            workspaceRootPath={undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
 }
 

@@ -73,11 +73,12 @@ import type {
 } from "@omnyo/server-contract";
 import type { ThreadChatMessageReference } from "@omnyo/plugin-sdk";
 import {
-  activityIntentTitleGlyph,
   assertNever,
+  buildReasoningPreviewSnippet,
   buildTimelineActivityIntentTitles,
   buildTimelineRowTitle,
   buildTimelineViewRows,
+  buildWorkSummaryPreview,
   createTimelineViewRowsCache,
   hasTimelineExplorationIntent,
   findActiveLatestBundleId,
@@ -86,6 +87,7 @@ import {
   isPreviewActivityRow,
   isTimelineActivityRow,
   parseSentThreadMessage,
+  summarizeMiddleFoldedRows,
   workRowGlyph,
   workRowPluginGlyph,
   workRowPresentation,
@@ -154,6 +156,7 @@ import {
   TimelineActionRowHeader,
   TimelineLeadingIcon,
   TimelineLedgerStaticRow,
+  TimelineRowDotGlyph,
   TimelineRowGlyph,
   TimelineStaticRowHeader,
   timelineRowHorizontalPaddingClassName,
@@ -415,6 +418,13 @@ type TimelineRowsListItem =
       id: string;
       resumedAt: number | null;
       rhythm: TimelineRowRhythm | null;
+    }
+  | {
+      kind: "middle-fold";
+      id: string;
+      label: string;
+      count: number;
+      rhythm: TimelineRowRhythm | null;
     };
 
 interface ConversationRowProps {
@@ -497,6 +507,45 @@ function timelineRowTitleRenderStateKey(
   ]);
 }
 
+function withInlineProcessPreview(
+  row: ThreadTimelineViewRow,
+  title: TimelineTitle,
+): TimelineTitle {
+  let preview: string | null = null;
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "reasoning" &&
+    row.status !== "pending"
+  ) {
+    preview = buildReasoningPreviewSnippet(row.detail);
+  } else if (row.kind === "bundle-summary" || row.kind === "step-summary") {
+    preview = buildWorkSummaryPreview(row.children);
+  }
+
+  if (preview === null) {
+    return title;
+  }
+
+  const wrapped = `(${preview})`;
+
+  return {
+    ...title,
+    segments: [
+      ...title.segments,
+      {
+        text: wrapped,
+        em: false,
+        shimmer: false,
+        truncate: true,
+        accent: "subtle",
+      },
+    ],
+    plain: `${title.plain} ${wrapped}`,
+  };
+}
+
 function buildTimelineRowTitleRenderState(
   row: ThreadTimelineViewRow,
   compactActivityIntents: boolean,
@@ -518,10 +567,12 @@ function buildTimelineRowTitleRenderState(
     }
   }
 
-  const title = buildTimelineRowTitle(
+  const rawTitle = buildTimelineRowTitle(
     row,
     timelineRowTitleOptions(row, scopeActive, activeLatestBundleId),
   );
+
+  const title = withInlineProcessPreview(row, rawTitle);
 
   return {
     kind: "row-title",
@@ -2074,6 +2125,83 @@ function timelineRowGlyphState(
   }
 }
 
+function shouldUseAgyDotGlyph(
+  row: ThreadTimelineViewRow,
+  iconUrl: string | undefined,
+  style: CSSProperties | undefined,
+): boolean {
+  if (iconUrl !== undefined || style !== undefined) {
+    return false;
+  }
+
+  if (row.kind === "work") {
+    if (row.workKind === "extension") {
+      return false;
+    }
+
+    if (
+      row.workKind === "tool" &&
+      row.presentation?.icon?.glyph !== undefined &&
+      row.presentation.icon.glyph !== "Toolbox"
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  return (
+    row.kind === "bundle-summary" ||
+    row.kind === "step-summary" ||
+    (row.kind === "system" &&
+      row.systemKind === "operation" &&
+      row.operationKind === "reasoning")
+  );
+}
+
+function renderLedgerRowGlyph(
+  row: ThreadTimelineViewRow,
+  {
+    icon,
+    fallback,
+    iconUrl,
+    style,
+    state,
+  }: {
+    icon: IconName | undefined;
+    fallback?: IconName;
+    iconUrl: string | undefined;
+    style: CSSProperties | undefined;
+    state: TimelineRowGlyphState;
+  },
+): ReactNode {
+  if (shouldUseAgyDotGlyph(row, iconUrl, style)) {
+    const isReasoning =
+      row.kind === "system" &&
+      row.systemKind === "operation" &&
+      row.operationKind === "reasoning";
+
+    return (
+      <TimelineRowDotGlyph
+        state={state}
+        variant={isReasoning ? "hollow" : "solid"}
+        dotKind={isReasoning ? "thought" : "work"}
+        toneClassName="bg-success"
+      />
+    );
+  }
+
+  return (
+    <TimelineRowGlyph
+      icon={icon}
+      fallback={fallback}
+      iconUrl={iconUrl}
+      style={style}
+      state={state}
+    />
+  );
+}
+
 function holdsFailedExpansion(row: ThreadTimelineViewRow): boolean {
   if (row.kind === "system" && row.systemKind === "error") {
     return true;
@@ -2297,10 +2425,9 @@ function TimelineRowView({
             key={entry.id}
             horizontalPadding={horizontalPadding}
             glyph={
-              <TimelineRowGlyph
-                icon={activityIntentTitleGlyph(entry)}
-                iconUrl={undefined}
-                style={undefined}
+              <TimelineRowDotGlyph
+                toneClassName="bg-success"
+                dotKind="work"
                 state={
                   glyphState === "running" && index !== lastIndex
                     ? "idle"
@@ -2356,15 +2483,13 @@ function TimelineRowView({
     return (
       <TimelineLedgerStaticRow
         horizontalPadding={horizontalPadding}
-        glyph={
-          <TimelineRowGlyph
-            icon={ledgerLeadingIconForRow(row)}
-            fallback="ListTodo"
-            iconUrl={staticLeadingIconUrl}
-            style={leadingIconStyleForRow(row)}
-            state={timelineRowGlyphState(row)}
-          />
-        }
+        glyph={renderLedgerRowGlyph(row, {
+          icon: ledgerLeadingIconForRow(row),
+          fallback: "ListTodo",
+          iconUrl: staticLeadingIconUrl,
+          style: leadingIconStyleForRow(row),
+          state: timelineRowGlyphState(row),
+        })}
         figure={<TimelineRowFigure timing={timelineRowFigureTiming(row)} />}
       >
         <TimelineTitleView
@@ -2571,19 +2696,16 @@ function TimelineExpandableRowView({
       ledger={
         ledgerRow
           ? {
-              glyph: (
-                <TimelineRowGlyph
-                  icon={ledgerLeadingIconForRow(row)}
-                  fallback={
-                    row.kind === "work"
-                      ? workRowGlyph(row, noNeverGlyph)
-                      : "ListTodo"
-                  }
-                  iconUrl={leadingIconUrl}
-                  style={leadingIconStyle}
-                  state={timelineRowGlyphState(row)}
-                />
-              ),
+              glyph: renderLedgerRowGlyph(row, {
+                icon: ledgerLeadingIconForRow(row),
+                fallback:
+                  row.kind === "work"
+                    ? workRowGlyph(row, noNeverGlyph)
+                    : "ListTodo",
+                iconUrl: leadingIconUrl,
+                style: leadingIconStyle,
+                state: timelineRowGlyphState(row),
+              }),
               figure: (
                 <TimelineRowFigure timing={timelineRowFigureTiming(row)} />
               ),
@@ -2697,6 +2819,114 @@ function unreadDividerPlacementKey(
     default:
       return assertNever(placement);
   }
+}
+
+const MIDDLE_FOLD_MIN_RUN = 7;
+
+const MIDDLE_FOLD_HEAD_COUNT = 3;
+
+const MIDDLE_FOLD_TAIL_COUNT = 2;
+
+function isMiddleFoldableLedgerRow(
+  row: ThreadTimelineViewRow,
+  searchExpandedRowIds: ReadonlySet<string>,
+): boolean {
+  if (!isTimelineLedgerRow(row)) return false;
+
+  if (
+    row.kind === "work" &&
+    row.workKind === "command" &&
+    parseSentThreadMessage(row) !== null
+  ) {
+    return false;
+  }
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "compaction"
+  ) {
+    return false;
+  }
+
+  if (
+    row.kind === "work" &&
+    (row.workKind === "question" || row.workKind === "form")
+  ) {
+    return false;
+  }
+
+  if (timelineRowGlyphState(row) !== "idle") return false;
+
+  if (isAwaitingApproval(row)) return false;
+
+  return !searchExpandedRowIds.has(row.id);
+}
+
+type TimelineRowListItem = Extract<TimelineRowsListItem, { kind: "row" }>;
+
+function applyMiddleFoldToItems(
+  items: readonly TimelineRowsListItem[],
+  expandedFoldKeys: ReadonlySet<string>,
+  searchExpandedRowIds: ReadonlySet<string>,
+): TimelineRowsListItem[] {
+  const result: TimelineRowsListItem[] = [];
+  let run: TimelineRowListItem[] = [];
+
+  const flushRun = () => {
+    if (run.length < MIDDLE_FOLD_MIN_RUN) {
+      result.push(...run);
+      run = [];
+
+      return;
+    }
+
+    const head = run.slice(0, MIDDLE_FOLD_HEAD_COUNT);
+    const hidden = run.slice(MIDDLE_FOLD_HEAD_COUNT, -MIDDLE_FOLD_TAIL_COUNT);
+    const tail = run.slice(-MIDDLE_FOLD_TAIL_COUNT);
+    const first = run[0]!;
+    const firstHidden = hidden[0]!;
+    const foldKey = `middle-fold:${first.row.id}:${firstHidden.row.id}`;
+
+    if (expandedFoldKeys.has(foldKey)) {
+      result.push(...run);
+      run = [];
+
+      return;
+    }
+
+    const summary = summarizeMiddleFoldedRows(hidden.map((entry) => entry.row));
+
+    result.push(
+      ...head,
+      {
+        kind: "middle-fold",
+        id: foldKey,
+        label: summary.label,
+        count: summary.count,
+        rhythm: firstHidden.rhythm,
+      },
+      ...tail,
+    );
+    run = [];
+  };
+
+  for (const item of items) {
+    if (
+      item.kind === "row" &&
+      isMiddleFoldableLedgerRow(item.row, searchExpandedRowIds)
+    ) {
+      run.push(item);
+      continue;
+    }
+
+    flushRun();
+    result.push(item);
+  }
+
+  flushRun();
+
+  return result;
 }
 
 function buildTimelineRowsListItems(
@@ -2987,25 +3217,50 @@ function TimelineRowsList({
     scopeActive,
   );
 
-  const items = useMemo(
-    () =>
-      buildTimelineRowsListItems(
-        isTopLevelList
-          ? showAssistantMessageActions
-            ? stableReceiptedAnswerIds
-            : EMPTY_ROW_ID_SET
-          : null,
-        displayRows,
-        unreadDividerPlacement,
-      ),
-    [
-      displayRows,
-      isTopLevelList,
-      showAssistantMessageActions,
-      stableReceiptedAnswerIds,
-      unreadDividerPlacement,
-    ],
+  const [expandedFoldKeys, setExpandedFoldKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
   );
+
+  const toggleMiddleFold = useCallback((foldKey: string) => {
+    setExpandedFoldKeys((current) => {
+      const next = new Set(current);
+
+      if (!next.delete(foldKey)) {
+        next.add(foldKey);
+      }
+
+      return next;
+    });
+  }, []);
+
+  const items = useMemo(() => {
+    const base = buildTimelineRowsListItems(
+      isTopLevelList
+        ? showAssistantMessageActions
+          ? stableReceiptedAnswerIds
+          : EMPTY_ROW_ID_SET
+        : null,
+      displayRows,
+      unreadDividerPlacement,
+    );
+
+    return spacing === "bundle"
+      ? base
+      : applyMiddleFoldToItems(
+          base,
+          expandedFoldKeys,
+          stableSearchExpandedRowIds,
+        );
+  }, [
+    displayRows,
+    expandedFoldKeys,
+    isTopLevelList,
+    showAssistantMessageActions,
+    spacing,
+    stableReceiptedAnswerIds,
+    stableSearchExpandedRowIds,
+    unreadDividerPlacement,
+  ]);
 
   const rails = useMemo((): TimelineRowRail[] => {
     const continuesTurn = (rhythm: TimelineRowRhythm | null): boolean =>
@@ -3140,6 +3395,23 @@ function TimelineRowsList({
     ) : item.kind === "update-pause" ? (
       <div key={item.id} style={timelineRowRhythmStyle(item.rhythm)}>
         <TimelineUpdatePauseDivider resumedAt={item.resumedAt} />
+      </div>
+    ) : item.kind === "middle-fold" ? (
+      <div key={item.id} style={timelineRowRhythmStyle(item.rhythm)}>
+        <button
+          type="button"
+          data-testid="timeline-middle-fold"
+          onClick={() => toggleMiddleFold(item.id)}
+          className="flex min-h-6 w-full items-center gap-3 px-0 text-left text-xs text-timeline-meta hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span
+            aria-hidden="true"
+            className="flex h-4 w-5 shrink-0 items-center justify-center"
+          >
+            <span className="text-[11px] leading-none">…</span>
+          </span>
+          <span className="min-w-0 truncate">{item.label}</span>
+        </button>
       </div>
     ) : (
       <TimelineRowItemWrapper

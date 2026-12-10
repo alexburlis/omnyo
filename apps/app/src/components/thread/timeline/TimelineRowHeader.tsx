@@ -86,12 +86,42 @@ const TIMELINE_ROW_GLYPH_CLASS_NAME =
 
 export function TimelineRowDotGlyph({
   toneClassName,
+  variant = "solid",
+  dotKind,
+  state,
 }: {
-  toneClassName: string;
+  toneClassName?: string;
+  variant?: "solid" | "hollow";
+  dotKind?: "thought" | "work";
+  state?: TimelineRowGlyphState;
 }) {
   return (
-    <span aria-hidden="true" className={TIMELINE_ROW_GLYPH_CLASS_NAME}>
-      <span className={cn("size-1.5 rounded-full", toneClassName)} />
+    <span
+      aria-hidden="true"
+      data-timeline-row-glyph={state}
+      data-agy-dot={dotKind}
+      className={TIMELINE_ROW_GLYPH_CLASS_NAME}
+    >
+      {state === "running" ? (
+        <Icon
+          name="Spinner"
+          className="size-3.5 shrink-0 animate-spin text-subtle-foreground"
+        />
+      ) : variant === "hollow" && state !== "failed" ? (
+        <span
+          className={cn(
+            "size-1.5 rounded-full border border-muted-foreground/75 bg-transparent",
+            toneClassName,
+          )}
+        />
+      ) : (
+        <span
+          className={cn(
+            "size-1.5 rounded-full",
+            state === "failed" ? "bg-destructive-text" : toneClassName,
+          )}
+        />
+      )}
     </span>
   );
 }
