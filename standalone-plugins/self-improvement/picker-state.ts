@@ -1,13 +1,15 @@
+import type { SnapshotPayload } from "./contract";
 import type { Selection } from "./selection";
 
 export type Idle = { kind: "idle"; instantClose: boolean };
 
 export type Picking = { kind: "picking"; hint: HTMLElement; trigger: Element | null };
 
-/** `element` is the picked node, kept so the dialog can keep it outlined. */
+/** `element` is the picked node, kept so the dialog can keep it outlined; `snapshot` freezes click-time DOM/style/layout state. */
 export type Draft = {
   kind: "draft";
   selection: Selection;
+  snapshot: SnapshotPayload;
   element: Element;
   pick: number;
   session: string;

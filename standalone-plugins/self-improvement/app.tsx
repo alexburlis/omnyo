@@ -12,7 +12,13 @@ import {
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
-import { configSchema, type Config, type Target, type rpcContract } from "./contract";
+import {
+  configSchema,
+  type Config,
+  type SavedSnapshotRef,
+  type Target,
+  type rpcContract,
+} from "./contract";
 import {
   assertNever,
   initialDefaultsState,
@@ -46,6 +52,11 @@ import {
   withSelectionContext,
   type Selection,
 } from "./selection";
+import {
+  captureClickSnapshot,
+  createRuntimeDiagnosticsCollector,
+  type RuntimeDiagnosticsCollector,
+} from "./snapshot";
 import { Button } from "@omnyo/shared-ui/button";
 import { Card } from "@omnyo/shared-ui/card";
 import {
@@ -75,6 +86,8 @@ let picks = 0;
 let session = crypto.randomUUID();
 
 let footer: ExperimentalSidebarFooterDisclosureController | null = null;
+
+let diagnosticsCollector: RuntimeDiagnosticsCollector | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -135,8 +148,9 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
   try {
     const target = pickTarget(element);
     const selection = captureSelection(target, location.pathname, threadId);
+    const snapshot = captureClickSnapshot(target, selection, diagnosticsCollector?.snapshot());
     picks += 1;
-    publish({ kind: "draft", selection, element: target, pick: picks, session });
+    publish({ kind: "draft", selection, snapshot, element: target, pick: picks, session });
     footer?.close();
     void sdk.system
       .experimental_recordTelemetryEvent({
@@ -379,6 +393,7 @@ function DraftComposer({
   reload: () => void;
   selectionLayout: SelectionLayout;
 }) {
+  const rpc = useRpc<typeof rpcContract>();
   const sdk = useSdk();
   const navigateToPath = experimental_useAppNavigate().experimental_navigateToPath;
 
@@ -440,10 +455,19 @@ function DraftComposer({
             onOpen: closeDraftForSend,
             spawn: async (request) => {
               const prompt = extractPromptText(request.input);
+              let snapshotRef: SavedSnapshotRef | null = null;
+
+              try {
+                snapshotRef = await rpc.call("saveSnapshot", draft.snapshot);
+              } catch {
+                toast.warning(
+                  "Could not save click-time UI snapshot; starting chat with basic context.",
+                );
+              }
 
               const result = await sdk.threads.spawn({
                 ...request,
-                input: withSelectionContext(request.input, draft.selection),
+                input: withSelectionContext(request.input, draft.selection, snapshotRef),
               });
 
               if (prompt.length > 0) {
@@ -608,6 +632,16 @@ function ImproveDialog({
 function Overlay() {
   const picker = usePicker();
   const { defaults, reload } = useDefaults(picker.kind !== "idle");
+
+  useEffect(() => {
+    const collector = createRuntimeDiagnosticsCollector(window);
+    diagnosticsCollector = collector;
+
+    return () => {
+      if (diagnosticsCollector === collector) diagnosticsCollector = null;
+      collector.dispose();
+    };
+  }, []);
 
   return (
     <>

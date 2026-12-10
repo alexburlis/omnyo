@@ -295,3 +295,26 @@ test("sanitizeElementTag normalizes valid tags and falls back to unknown", () =>
   assert.equal(sanitizeElementTag("<bad tag>"), "unknown");
   assert.equal(sanitizeElementTag(""), "unknown");
 });
+
+test("withSelectionContext appends a compact snapshot pointer without dumping full snapshot data into prompt context", () => {
+  const host = mount('<main aria-label="Thread"><button data-send-button="">Send</button></main>');
+  const selected = captureSelection(find(host, "button"), "/threads/t", "t");
+
+  const [, context] = withSelectionContext(
+    [{ type: "text", text: "Why is this broken?", mentions: [] }],
+    selected,
+    { id: "snap_abc123def456", capturedAt: "2026-12-10T10:30:00.000Z" },
+  );
+
+  assert(context?.type === "text");
+  assert.match(
+    context.text,
+    /Click-time UI snapshot: snap_abc123def456 \(captured 2026-12-10T10:30:00\.000Z\)\./,
+  );
+  assert.match(context.text, /omnyo self-improvement snapshot snap_abc123def456 --json/);
+  assert.match(
+    context.text,
+    /--section meta\|selection\|element\|ancestors\|subtree\|react\|diagnostics/,
+  );
+  host.remove();
+});
