@@ -1153,7 +1153,7 @@ export function ThreadDetailPromptArea({
       isQueueMutationPending: hasPromptDraftInput
         ? false
         : isQueueMutationPending,
-      queuedMessageCount: queuedMessages.length,
+      queuedMessageCount: isHandoffSelection ? 0 : queuedMessages.length,
       runtimeDisplayStatus,
       submitModeKind: submitMode.kind,
     });
@@ -1678,6 +1678,17 @@ export function ThreadDetailPromptArea({
         return;
       }
 
+      if (isHandoffSelection) {
+        await createHandoffThread(
+          promptDraft.getCurrent(),
+          undefined,
+          undefined,
+          captureBottomUploads(),
+        ).catch(ignoreToastedCreateThreadError);
+
+        return;
+      }
+
       const shortcutRef: {
         current: ReturnType<typeof buildFollowUpShortcutRequest>;
       } = { current: null };
@@ -1747,7 +1758,9 @@ export function ThreadDetailPromptArea({
       projectId,
       captureBottomUploads,
       canSubmitModifierShortcut,
+      createHandoffThread,
       followUpExecutionSelection,
+      isHandoffSelection,
       promptDraft,
       queuedMessagesRef,
       sendMessage,

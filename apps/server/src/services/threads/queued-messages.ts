@@ -70,6 +70,7 @@ import {
   toThreadQueuedMessage,
 } from "./thread-queued-messages.js";
 import { buildExecutionOptions } from "./thread-commands.js";
+import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
   getActiveTurnId,
   isActiveTurnMainRunIdle,
@@ -305,17 +306,37 @@ export async function prepareQueuedMessageAcceptance(
   });
   ensureThreadQueueIsWritable(thread);
 
+  const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
   const input = await resolvePromptAttachmentReferences({
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: payload.input,
     projectId: thread.projectId,
     hostId: threadTargetHostId(deps, thread),
-    ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
+    ownerUserId: threadOwnerUserId,
   });
 
   const execution = await buildExecutionOptions(deps, payload, {
     threadId: thread.id,
+  });
+
+  const queuedEnv =
+    thread.environmentId === null
+      ? null
+      : getEnvironment(deps.db, thread.environmentId);
+
+  assertModelAllowedForProvider(deps, {
+    hostId: queuedEnv?.hostId ?? threadTargetHostId(deps, thread),
+    providerId: thread.providerId,
+    model: execution.model,
+    ...(queuedEnv?.path != null ? { cwd: queuedEnv.path } : {}),
+    ...(thread.claudeProfileBinding == null
+      ? {}
+      : { claudeProfileId: thread.claudeProfileBinding.profileId }),
+    ...(threadOwnerUserId !== undefined
+      ? { ownerUserId: threadOwnerUserId }
+      : {}),
   });
 
   const senderThreadId = resolveMessageSenderThreadId(deps, {
