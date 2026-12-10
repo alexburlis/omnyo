@@ -5,6 +5,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { threadsQueryKey } from "@/hooks/queries/query-keys";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
@@ -67,6 +68,7 @@ function renderProfiledTimeline(queryClient: QueryClient) {
         </Profiler>
       </QueryClientProvider>
     </MemoryRouter>,
+    { wrapper: TooltipProvider },
   );
 
   return { commits, view };
