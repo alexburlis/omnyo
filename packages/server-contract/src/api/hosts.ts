@@ -302,6 +302,9 @@ export type HostMacosSpotlightRestoreRequest = z.infer<
 export type HostMacosSpotlightRestoreResponse =
   HostDaemonOnlineRpcResult<"host.macos_spotlight.restore">;
 
+export type HostMacosOpenSpotlightSettingsResponse =
+  HostDaemonOnlineRpcResult<"host.macos_spotlight.open_settings">;
+
 export type HostProviderCliDetectionResponse =
   HostDaemonOnlineRpcResult<"host.detect_provider_clis"> & {
     acpPluginId: "omnyo--provider-acp-next" | "provider-acp" | null;

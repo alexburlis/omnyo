@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type {
+  MacosOpenSpotlightSettingsResult,
   MacosSpotlightApplyResult,
   MacosSpotlightBackupInfo,
   MacosSpotlightCandidateFolder,
@@ -26,6 +27,9 @@ const execFileAsync = promisify(execFile);
 
 export const SPOTLIGHT_VOLUME_CONFIGURATION_PLIST =
   "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist";
+
+export const MACOS_SPOTLIGHT_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension";
 
 const SPOTLIGHT_BACKUPS_SUBDIR = join("backups", "spotlight");
 
@@ -1168,52 +1172,48 @@ const APPLY_SPOTLIGHT_BASH_SCRIPT = [
   'cleanup() { rm -rf "$TMP_DIR"; }',
   "trap cleanup EXIT",
   "",
-  'if [ ! -f "$PLIST_PATH" ]; then',
-  '  if [ "$ENABLE_INDEXING" = "1" ]; then',
-  "    /usr/bin/mdutil -i on / >/dev/null 2>&1 || true",
-  "    for _i in 1 2 3 4 5 6 7 8 9 10; do",
-  '      if [ -f "$PLIST_PATH" ]; then break; fi',
-  "      sleep 0.5",
-  "    done",
-  "  fi",
+  'MODE="applied"',
+  'RESTARTED_MDS="0"',
+  'BACKUP_CREATED="0"',
+  "",
+  'if cp -p "$PLIST_PATH" "$BACKUP_PATH" 2>/dev/null; then',
+  '  BACKUP_CREATED="1"',
+  'elif /usr/bin/mdutil -P / > "$BACKUP_PATH" 2>/dev/null && [ -s "$BACKUP_PATH" ]; then',
+  '  BACKUP_CREATED="1"',
   "fi",
   "",
-  'if [ ! -f "$PLIST_PATH" ]; then',
-  '  echo "Spotlight VolumeConfiguration.plist not found at $PLIST_PATH" >&2',
-  "  exit 1",
+  'if [ "$BACKUP_CREATED" = "1" ]; then',
+  '  chown "$OWNER_UID:$OWNER_GID" "$BACKUP_PATH"',
+  '  chmod 600 "$BACKUP_PATH"',
   "fi",
-  "",
-  'cp -p "$PLIST_PATH" "$BACKUP_PATH"',
-  'chown "$OWNER_UID:$OWNER_GID" "$BACKUP_PATH"',
-  'chmod 600 "$BACKUP_PATH"',
   "",
   'EXISTING_JSON="$TMP_DIR/existing.json"',
   'MERGED_JSON="$TMP_DIR/merged.json"',
-  'if ! /usr/bin/plutil -extract Exclusions json -o "$EXISTING_JSON" "$PLIST_PATH" >/dev/null 2>&1; then',
+  'SOURCE_PLIST="$PLIST_PATH"',
+  'if [ ! -r "$SOURCE_PLIST" ] && [ "$BACKUP_CREATED" = "1" ]; then',
+  '  SOURCE_PLIST="$BACKUP_PATH"',
+  "fi",
+  'if ! /usr/bin/plutil -extract Exclusions json -o "$EXISTING_JSON" "$SOURCE_PLIST" >/dev/null 2>&1; then',
   '  printf "[]" > "$EXISTING_JSON"',
   "fi",
   "",
   '/usr/bin/osascript -l JavaScript "$MERGE_JS" "$EXISTING_JSON" "$TARGETS_FILE" "$MERGED_JSON" "$REPORT_OUT"',
   "",
-  'MERGED_CONTENT=$(cat "$MERGED_JSON")',
-  'if ! /usr/bin/plutil -replace Exclusions -json "$MERGED_CONTENT" "$PLIST_PATH"; then',
-  '  cp -p "$BACKUP_PATH" "$PLIST_PATH"',
-  '  echo "Failed to update Spotlight exclusions; restored backup." >&2',
-  "  exit 1",
-  "fi",
-  "",
-  'if ! /usr/bin/plutil -lint "$PLIST_PATH" >/dev/null 2>&1; then',
-  '  cp -p "$BACKUP_PATH" "$PLIST_PATH"',
-  '  echo "Spotlight VolumeConfiguration.plist failed validation; restored backup." >&2',
-  "  exit 1",
-  "fi",
-  "",
-  'RESTARTED_MDS="0"',
-  "if /bin/launchctl kickstart -k system/com.apple.metadata.mds >/dev/null 2>&1; then",
-  '  RESTARTED_MDS="1"',
+  'if [ -f "$PLIST_PATH" ] && cp -p "$PLIST_PATH" "$TMP_DIR/probe.plist" 2>/dev/null; then',
+  '  MERGED_CONTENT=$(cat "$MERGED_JSON")',
+  '  if /usr/bin/plutil -replace Exclusions -json "$MERGED_CONTENT" "$PLIST_PATH" 2>/dev/null && /usr/bin/plutil -lint "$PLIST_PATH" >/dev/null 2>&1; then',
+  "    if /bin/launchctl kickstart -k system/com.apple.metadata.mds >/dev/null 2>&1; then",
+  '      RESTARTED_MDS="1"',
+  "    else",
+  "      /usr/bin/killall mds mds_stores >/dev/null 2>&1 || true",
+  '      RESTARTED_MDS="1"',
+  "    fi",
+  "  else",
+  '    cp -p "$TMP_DIR/probe.plist" "$PLIST_PATH" 2>/dev/null || true',
+  '    MODE="requires_system_settings"',
+  "  fi",
   "else",
-  "  /usr/bin/killall mds mds_stores >/dev/null 2>&1 || true",
-  '  RESTARTED_MDS="1"',
+  '  MODE="requires_system_settings"',
   "fi",
   "",
   'INDEXING_ENABLED="0"',
@@ -1231,7 +1231,7 @@ const APPLY_SPOTLIGHT_BASH_SCRIPT = [
   'chown "$OWNER_UID:$OWNER_GID" "$REPORT_OUT"',
   'chmod 600 "$REPORT_OUT"',
   'META_OUT="${REPORT_OUT}.meta"',
-  'printf "%s\\n%s\\n" "$INDEXING_ENABLED" "$RESTARTED_MDS" > "$META_OUT"',
+  'printf "%s\\n%s\\n%s\\n%s\\n" "$INDEXING_ENABLED" "$RESTARTED_MDS" "$MODE" "$BACKUP_CREATED" > "$META_OUT"',
   'chown "$OWNER_UID:$OWNER_GID" "$META_OUT"',
   'chmod 600 "$META_OUT"',
   "",
@@ -1428,26 +1428,38 @@ export async function applyMacosSpotlightExclusions(
     const metaLines = metaRaw.trim().split(/\r?\n/u);
     const indexingEnabled = metaLines[0] === "1";
     const restartedMds = metaLines[1] === "1";
+    const mode = metaLines[2] ?? "applied";
+    const backupCreated = metaLines[3] !== "0";
+    const resolvedBackupPath = backupCreated ? backupPath : null;
+
+    const effectiveExclusions =
+      mode === "requires_system_settings"
+        ? report.alreadyExcludedPaths
+        : report.exclusions;
 
     const statePath = join(backupsDir, SPOTLIGHT_STATE_FILENAME);
     await writeAtomicJson(statePath, {
       updatedAt: now.toISOString(),
-      backupPath,
-      exclusions: report.exclusions,
+      backupPath: resolvedBackupPath,
+      exclusions: effectiveExclusions,
     } satisfies SpotlightStateSnapshot);
 
-    const status =
-      report.addedPaths.length === 0 && !rebuildIndex
-        ? "already_configured"
-        : "applied";
+    const status: MacosSpotlightApplyResult["status"] =
+      mode === "requires_system_settings"
+        ? report.addedPaths.length === 0
+          ? "already_configured"
+          : "requires_system_settings"
+        : report.addedPaths.length === 0 && !rebuildIndex
+          ? "already_configured"
+          : "applied";
 
     return {
       status,
       indexingEnabled,
       addedPaths: report.addedPaths,
       alreadyExcludedPaths: report.alreadyExcludedPaths,
-      totalExclusions: report.exclusions.length,
-      backupPath,
+      totalExclusions: effectiveExclusions.length,
+      backupPath: resolvedBackupPath,
       restartedMds,
     };
   } finally {
@@ -1562,4 +1574,29 @@ export async function restoreMacosSpotlightBackup(
   } finally {
     await Promise.allSettled([unlink(scriptPath), unlink(metaPath)]);
   }
+}
+
+export async function openMacosSpotlightSettings(
+  options: {
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    openUrl?: (url: string) => Promise<void>;
+  } = {},
+): Promise<MacosOpenSpotlightSettingsResult> {
+  const platform = options.platform ?? process.platform;
+  const hostPlatform = resolveHostPlatform(platform, options.env);
+
+  if (hostPlatform !== "darwin") {
+    return { opened: false };
+  }
+
+  const openUrl =
+    options.openUrl ??
+    (async (url: string) => {
+      await execFileAsync("/usr/bin/open", [url], { encoding: "utf8" });
+    });
+
+  await openUrl(MACOS_SPOTLIGHT_SETTINGS_URL);
+
+  return { opened: true };
 }

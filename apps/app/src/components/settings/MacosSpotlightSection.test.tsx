@@ -181,4 +181,49 @@ describe("MacosSpotlightControl", () => {
       expect(screen.getByText("Cancelled before making changes.")).toBeTruthy();
     });
   });
+
+  it("shows Open Spotlight Privacy and expands folders when macOS Data Vault blocks direct plist writes", async () => {
+    const applyMacosSpotlight = vi.fn().mockResolvedValue({
+      status: "requires_system_settings",
+      indexingEnabled: true,
+      addedPaths: ["/Users/alex/projects", "/Users/alex/.omnyo"],
+      alreadyExcludedPaths: [],
+      totalExclusions: 0,
+      backupPath:
+        "/Users/alex/.omnyo/backups/spotlight/VolumeConfiguration.plist",
+      restartedMds: false,
+    });
+
+    const openMacosSpotlightSettings = vi
+      .fn()
+      .mockResolvedValue({ opened: true });
+
+    render(
+      <MacosSpotlightControl
+        hostId="host_mac"
+        spotlight={makeSpotlight()}
+        hostsApi={{ applyMacosSpotlight, openMacosSpotlightSettings }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Exclude folders" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Open Spotlight Privacy" }),
+      ).toBeTruthy();
+    });
+
+    expect(screen.getByText("~/projects")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Spotlight Privacy" }),
+    );
+
+    await waitFor(() => {
+      expect(openMacosSpotlightSettings).toHaveBeenCalledWith({
+        hostId: "host_mac",
+      });
+    });
+  });
 });

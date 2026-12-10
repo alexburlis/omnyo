@@ -319,6 +319,7 @@ type ExpectedHostsKey =
   | "macosSpotlight"
   | "applyMacosSpotlight"
   | "restoreMacosSpotlight"
+  | "openMacosSpotlightSettings"
   | "experimental_setAvailability"
   | "experimental_suspend"
   | "experimental_reconcile"

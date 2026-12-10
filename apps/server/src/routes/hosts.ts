@@ -887,6 +887,22 @@ export function registerHostRoutes(
     return context.json(result);
   });
 
+  post(routes.openMacosSpotlightSettings, async (context) => {
+    requireOwnerRole(context, "open macOS Spotlight Settings");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: { type: "host.macos_spotlight.open_settings" },
+    });
+
+    return context.json(result);
+  });
+
   post(routes.pickFolder, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");

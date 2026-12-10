@@ -89,6 +89,7 @@ import {
 import {
   applyMacosSpotlightExclusions,
   inspectMacosSpotlight,
+  openMacosSpotlightSettings,
   restoreMacosSpotlightBackup,
 } from "./macos-spotlight.js";
 
@@ -816,6 +817,10 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
       ...(command.backupPath === null
         ? {}
         : { backupPath: command.backupPath }),
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_spotlight.open_settings": async (_command, options) =>
+    openMacosSpotlightSettings({
       env: options.runtimeManager.getShellEnv(),
     }),
   "host.detect_provider_clis": async (command, options) => {

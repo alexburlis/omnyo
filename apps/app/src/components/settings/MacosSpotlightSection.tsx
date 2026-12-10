@@ -5,6 +5,7 @@ import type {
 } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
   StatusList,
   StatusRow,
@@ -120,12 +121,22 @@ export function MacosSpotlightControl({
 }: MacosSpotlightControlProps) {
   const [showFolders, setShowFolders] = useState(false);
 
-  const { actionState, applyExclusions, canApply, canRestore, restoreBackup } =
-    useMacosSpotlightActions({
-      hostId,
-      onRefresh,
-      hostsApi,
-    });
+  const {
+    actionState,
+    applyExclusions,
+    canApply,
+    canOpenSpotlightSettings,
+    canRestore,
+    openSpotlightSettings,
+    restoreBackup,
+  } = useMacosSpotlightActions({
+    hostId,
+    onRefresh,
+    hostsApi,
+  });
+
+  const foldersExpanded =
+    showFolders || actionState.status === "requires_system_settings";
 
   const presentation = spotlightRowPresentation({
     spotlight,
@@ -213,15 +224,15 @@ export function MacosSpotlightControl({
                   type="button"
                   size="xs"
                   variant="ghost"
-                  aria-expanded={showFolders}
+                  aria-expanded={foldersExpanded}
                   onClick={() => setShowFolders((current) => !current)}
                 >
                   <Icon
-                    name={showFolders ? "ChevronDown" : "ChevronRight"}
+                    name={foldersExpanded ? "ChevronDown" : "ChevronRight"}
                     aria-hidden
                     className="size-3"
                   />
-                  {showFolders
+                  {foldersExpanded
                     ? "Hide folders"
                     : `${recommendedFolders.length} folders`}
                 </Button>
@@ -231,7 +242,30 @@ export function MacosSpotlightControl({
         />
       </StatusList>
 
-      {showFolders && recommendedFolders.length > 0 ? (
+      {actionState.status === "requires_system_settings" ? (
+        <Notice
+          tone="warning"
+          heading="Add folders in Spotlight Privacy."
+          actions={
+            canOpenSpotlightSettings ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="soft"
+                onClick={() => void openSpotlightSettings()}
+              >
+                Open Spotlight Privacy
+              </Button>
+            ) : undefined
+          }
+        >
+          {actionState.result.indexingEnabled
+            ? "Spotlight indexing is enabled and a config snapshot was backed up. macOS restricts direct plist writes, so add the folders below in System Settings → Spotlight → Search Privacy (press ⌘⇧. to select hidden folders)."
+            : "macOS restricts direct Spotlight plist writes. Open System Settings → Spotlight → Search Privacy and add the folders below (press ⌘⇧. to select hidden folders)."}
+        </Notice>
+      ) : null}
+
+      {foldersExpanded && recommendedFolders.length > 0 ? (
         <div
           className="max-h-48 overflow-y-auto rounded-lg border border-border/70 bg-muted/25 px-3 py-2"
           aria-label="Spotlight excluded folder list"

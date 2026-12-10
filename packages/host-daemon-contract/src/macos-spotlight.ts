@@ -68,7 +68,12 @@ export type MacosSpotlightStatus = z.infer<typeof macosSpotlightStatusSchema>;
 
 export const macosSpotlightApplyResultSchema = z
   .object({
-    status: z.enum(["applied", "already_configured", "cancelled"]),
+    status: z.enum([
+      "applied",
+      "already_configured",
+      "requires_system_settings",
+      "cancelled",
+    ]),
     indexingEnabled: z.boolean(),
     addedPaths: z.array(z.string().min(1)),
     alreadyExcludedPaths: z.array(z.string().min(1)),
@@ -92,4 +97,14 @@ export const macosSpotlightRestoreResultSchema = z
 
 export type MacosSpotlightRestoreResult = z.infer<
   typeof macosSpotlightRestoreResultSchema
+>;
+
+export const macosOpenSpotlightSettingsResultSchema = z
+  .object({
+    opened: z.boolean(),
+  })
+  .strict();
+
+export type MacosOpenSpotlightSettingsResult = z.infer<
+  typeof macosOpenSpotlightSettingsResultSchema
 >;

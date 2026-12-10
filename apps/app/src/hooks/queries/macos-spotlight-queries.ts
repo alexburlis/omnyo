@@ -6,10 +6,12 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import type {
+  HostGetArgs,
   HostMacosSpotlightApplyArgs,
   HostMacosSpotlightRestoreArgs,
 } from "@omnyo/sdk";
 import type {
+  HostMacosOpenSpotlightSettingsResponse,
   HostMacosSpotlightApplyResponse,
   HostMacosSpotlightResponse,
   HostMacosSpotlightRestoreResponse,
@@ -27,6 +29,9 @@ export interface MacosSpotlightActionClient {
   restoreMacosSpotlight?: (
     args: HostMacosSpotlightRestoreArgs,
   ) => Promise<HostMacosSpotlightRestoreResponse>;
+  openMacosSpotlightSettings?: (
+    args: HostGetArgs,
+  ) => Promise<HostMacosOpenSpotlightSettingsResponse>;
 }
 
 export type MacosSpotlightActionState =
@@ -34,6 +39,10 @@ export type MacosSpotlightActionState =
   | { status: "applying" }
   | { status: "restoring" }
   | { status: "applied"; result: HostMacosSpotlightApplyResponse }
+  | {
+      status: "requires_system_settings";
+      result: HostMacosSpotlightApplyResponse;
+    }
   | { status: "restored"; result: HostMacosSpotlightRestoreResponse }
   | { status: "cancelled" }
   | { status: "failed"; message: string };
@@ -98,6 +107,9 @@ export function useMacosSpotlightActions({
   const canRestore =
     hostId !== null && typeof api?.restoreMacosSpotlight === "function";
 
+  const canOpenSpotlightSettings =
+    hostId !== null && typeof api?.openMacosSpotlightSettings === "function";
+
   const applyExclusions = useCallback(
     async (options?: {
       paths?: string[];
@@ -120,6 +132,13 @@ export function useMacosSpotlightActions({
 
         if (result.status === "cancelled") {
           setActionState({ status: "cancelled" });
+
+          return;
+        }
+
+        if (result.status === "requires_system_settings") {
+          setActionState({ status: "requires_system_settings", result });
+          refreshSpotlight();
 
           return;
         }
@@ -174,11 +193,34 @@ export function useMacosSpotlightActions({
     [api, hostId, refreshSpotlight],
   );
 
+  const openSpotlightSettings = useCallback(async (): Promise<void> => {
+    if (
+      hostId === null ||
+      typeof api?.openMacosSpotlightSettings !== "function"
+    ) {
+      return;
+    }
+
+    try {
+      await api.openMacosSpotlightSettings({ hostId });
+    } catch (error) {
+      setActionState({
+        status: "failed",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not open Spotlight settings.",
+      });
+    }
+  }, [api, hostId]);
+
   return {
     actionState,
     applyExclusions,
     canApply,
+    canOpenSpotlightSettings,
     canRestore,
+    openSpotlightSettings,
     restoreBackup,
   };
 }

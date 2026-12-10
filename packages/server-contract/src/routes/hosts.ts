@@ -81,6 +81,7 @@ import {
   type HostMacosDismissPermissionResponse,
   type HostMacosLaunchAgentRepairResponse,
   type HostMacosOpenPrivacySettingsResponse,
+  type HostMacosOpenSpotlightSettingsResponse,
   type HostMacosSpotlightApplyResponse,
   type HostMacosSpotlightResponse,
   type HostMacosSpotlightRestoreResponse,
@@ -311,6 +312,10 @@ export const hostsRoutes = {
     "/hosts/:id/macos-spotlight/restore",
     jsonRequest(hostMacosSpotlightRestoreRequestSchema),
     jsonResponse<HostMacosSpotlightRestoreResponse>(),
+  ),
+  openMacosSpotlightSettings: postRoute(
+    "/hosts/:id/macos-spotlight/open-settings",
+    jsonResponse<HostMacosOpenSpotlightSettingsResponse>(),
   ),
   pickFolder: postRoute(
     "/hosts/:id/pick-folder",

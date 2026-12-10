@@ -16,6 +16,7 @@ import {
   macosPermissionsStatusSchema,
 } from "./macos-permissions.js";
 import {
+  macosOpenSpotlightSettingsResultSchema,
   macosSpotlightApplyResultSchema,
   macosSpotlightRestoreResultSchema,
   macosSpotlightStatusSchema,
@@ -2121,6 +2122,14 @@ export const hostDaemonCommandRegistry = {
       })
       .strict(),
     macosSpotlightRestoreResultSchema,
+    false,
+  ),
+  "host.macos_spotlight.open_settings": onlineRpc(
+    "host.macos_spotlight.open_settings",
+    z
+      .object({ type: z.literal("host.macos_spotlight.open_settings") })
+      .strict(),
+    macosOpenSpotlightSettingsResultSchema,
     false,
   ),
   "host.detect_provider_clis": onlineRpc(

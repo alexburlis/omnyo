@@ -485,6 +485,9 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
       "/Users/me/.omnyo/backups/spotlight/VolumeConfiguration.2026-12-09T15-00-00-000Z.plist",
     restartedMds: true,
   },
+  "host.macos_spotlight.open_settings": {
+    opened: true,
+  },
   "host.detect_provider_clis": { providers: [] },
   "project.inspect": {
     path: "/home/me/project",
