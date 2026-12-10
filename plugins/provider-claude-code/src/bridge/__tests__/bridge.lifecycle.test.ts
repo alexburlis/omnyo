@@ -669,6 +669,10 @@ describe("bridge session lifecycle and updates", () => {
     ],
     [{ code: "ETIMEDOUT" }, "claude_model_confirmation_timeout"],
     [{ code: "EPIPE" }, "claude_model_confirmation_transport"],
+    [
+      { message: "Query closed before response received" },
+      "claude_model_confirmation_transport",
+    ],
     [{ code: "private-code-marker" }, "claude_model_confirmation_unknown"],
   ])(
     "preserves bounded Claude model confirmation diagnostics for %j",
