@@ -5,10 +5,11 @@ import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { withBuildQueue } from "./build-queue.mjs";
 
 let root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const started = performance.now();
+let started = performance.now();
 
 const [mode, ...args] = process.argv.slice(2);
 
@@ -25,6 +26,8 @@ Development checks stable Turbo prerequisites, then always executes the selected
 Optional --force forces full-mode execution; development accepts it for compatibility.`;
 
 let activeChild;
+
+const queueAbortController = new AbortController();
 
 function signalTree(child, signal) {
   if (!child?.pid) return;
@@ -215,376 +218,399 @@ async function main() {
     );
   }
 
-  const graph =
-    mode === "dev"
-      ? JSON.parse(
-          await run(
-            [
+  await withBuildQueue(
+    {
+      label: `test:${mode}`,
+      supersedeScope: `${root}:test:${mode}`,
+      cwd: root,
+      signal: queueAbortController.signal,
+    },
+    async () => {
+      started = performance.now();
+
+      const graph =
+        mode === "dev"
+          ? JSON.parse(
+              await run(
+                [
+                  "exec",
+                  "turbo",
+                  "run",
+                  "test",
+                  `--filter=${values.package}`,
+                  "--dry=json",
+                ],
+                true,
+                true,
+                60_000,
+              ),
+            )
+          : null;
+
+      const selectedTask = graph?.tasks?.find(
+        (task) => task.taskId === values.package + "#test",
+      );
+
+      if (mode === "dev" && typeof selectedTask?.directory !== "string")
+        throw new Error(
+          `No workspace test task for package ${values.package}.`,
+        );
+
+      const selectedRoot =
+        mode === "dev"
+          ? await realpath(resolve(root, selectedTask.directory))
+          : null;
+
+      if (
+        selectedRoot &&
+        (selectedRoot === root ||
+          relative(root, selectedRoot).startsWith("..") ||
+          isAbsolute(relative(root, selectedRoot)))
+      )
+        throw new Error("The selected package must belong to this workspace.");
+
+      const packages =
+        mode === "dev"
+          ? [{ name: values.package, path: selectedRoot }]
+          : JSON.parse(await run(["-r", "list", "--depth=-1", "--json"], true));
+
+      const rootManifest =
+        mode === "full"
+          ? JSON.parse(await readFile(resolve(root, "package.json"), "utf8"))
+          : null;
+
+      const hasRootScriptTests = Boolean(
+        rootManifest?.scripts?.["test:scripts"],
+      );
+
+      const testPackages = [];
+
+      for (const pkg of packages) {
+        if (pkg.path === root) continue;
+
+        const manifest = JSON.parse(
+          await readFile(resolve(pkg.path, "package.json"), "utf8"),
+        );
+
+        if (
+          manifest.scripts?.test &&
+          (mode === "full" || manifest.name === pkg.name)
+        )
+          testPackages.push(pkg);
+      }
+
+      const command = ["exec", "turbo", "run", "test"];
+      let selection;
+      let selectedPackage;
+
+      if (mode === "dev") {
+        const pkg = testPackages.find((entry) => entry.name === values.package);
+
+        if (!pkg)
+          throw new Error(
+            `No workspace test task for package ${values.package}.`,
+          );
+        const pkgRoot = await realpath(pkg.path);
+        selectedPackage = pkg;
+
+        const files = [
+          ...new Set(
+            await Promise.all(
+              positionals.map((file) => selectedFile(file, pkgRoot)),
+            ),
+          ),
+        ];
+
+        selection = {
+          package: pkg.name,
+          files,
+          testNamePattern: values.testNamePattern ?? null,
+        };
+        command.push(
+          `--filter=${pkg.name}`,
+          "--concurrency=1",
+          "--log-prefix=none",
+          "--",
+          ...files,
+          "--maxWorkers=2",
+          "--passWithNoTests=false",
+          "--reporter=default",
+          "--reporter=json",
+        );
+
+        if (values.testNamePattern)
+          command.push("--testNamePattern", values.testNamePattern);
+      } else {
+        const concurrency = Math.min(2, availableParallelism());
+
+        const workers = Math.max(
+          1,
+          Math.min(7, Math.floor(availableParallelism() / concurrency)),
+        );
+
+        selection = {
+          packages: testPackages.map((pkg) => pkg.name).sort(),
+          concurrency,
+          workersPerPackage: workers,
+        };
+        command.push(
+          `--concurrency=${concurrency}`,
+          "--",
+          `--maxWorkers=${workers}`,
+        );
+      }
+
+      let reportHandle;
+
+      const reportPath = values["report-file"]
+        ? resolve(values["report-file"])
+        : null;
+
+      if (reportPath) reportHandle = await open(reportPath, "wx", 0o600);
+
+      if (mode === "dev") command.splice(4, 0, "--only", "--force");
+      else if (values.force) command.splice(4, 0, "--force");
+
+      const vitestOutputPath = reportPath
+        ? reportPath + ".vitest.json"
+        : ".turbo/test-modes/vitest.json";
+
+      const vitestPath =
+        mode === "dev" ? resolve(selectedPackage.path, vitestOutputPath) : null;
+
+      let reportLock;
+      const lockPath = vitestPath ? vitestPath + ".lock" : null;
+
+      if (vitestPath) command.push("--outputFile.json=" + vitestOutputPath);
+
+      if (reportPath && mode === "full") {
+        command.splice(4, 0, "--summarize", "--log-prefix=none");
+        command.push(
+          "--reporter=json",
+          "--outputFile.json=.vitest-report/vitest.json",
+        );
+      }
+
+      console.log(
+        JSON.stringify({
+          mode,
+          selection,
+          deadlineMs: budget,
+          command: invocation(command),
+        }),
+      );
+
+      const result = {
+        schema: 1,
+        mode,
+        selection,
+        deadlineMs: budget,
+        command: invocation(command),
+        status: "failed",
+        executedTests: 0,
+        reports: [],
+      };
+
+      let executionStartedAt = null;
+
+      try {
+        let output;
+        let failure;
+        let executionStarted = false;
+
+        try {
+          if (mode === "dev") {
+            const task = graph.tasks?.find(
+              (task) => task.taskId === selectedPackage.name + "#test",
+            );
+
+            const dependencies = task?.dependencies;
+
+            if (
+              !Array.isArray(dependencies) ||
+              dependencies.some(
+                (id) =>
+                  !/^(?:(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+|\/\/)#[a-zA-Z0-9_:.-]+$/.test(
+                    id,
+                  ) || !graph.tasks.some((task) => task.taskId === id),
+              )
+            )
+              throw new Error("Invalid Turbo prerequisite graph.");
+
+            const prerequisiteCommand = [
               "exec",
               "turbo",
               "run",
-              "test",
-              `--filter=${values.package}`,
-              "--dry=json",
-            ],
-            true,
-            true,
-            60_000,
-          ),
-        )
-      : null;
+              ...dependencies,
+              "--concurrency=1",
+              "--log-prefix=none",
+            ];
 
-  const selectedTask = graph?.tasks?.find(
-    (task) => task.taskId === values.package + "#test",
-  );
+            result.prerequisites = {
+              taskIds: dependencies,
+              command: invocation(prerequisiteCommand),
+              completed: false,
+            };
 
-  if (mode === "dev" && typeof selectedTask?.directory !== "string")
-    throw new Error(`No workspace test task for package ${values.package}.`);
+            await mkdir(dirname(vitestPath), { recursive: true });
 
-  const selectedRoot =
-    mode === "dev"
-      ? await realpath(resolve(root, selectedTask.directory))
-      : null;
+            try {
+              reportLock = await open(lockPath, "wx", 0o600);
+            } catch (error) {
+              if (error.code !== "EEXIST") throw error;
 
-  if (
-    selectedRoot &&
-    (selectedRoot === root ||
-      relative(root, selectedRoot).startsWith("..") ||
-      isAbsolute(relative(root, selectedRoot)))
-  )
-    throw new Error("The selected package must belong to this workspace.");
+              throw new Error(
+                "The test report is already locked. Use --report-file PATH for a separate run.",
+                { cause: error },
+              );
+            }
 
-  const packages =
-    mode === "dev"
-      ? [{ name: values.package, path: selectedRoot }]
-      : JSON.parse(await run(["-r", "list", "--depth=-1", "--json"], true));
+            if (dependencies.length)
+              await run(prerequisiteCommand, true, true, 60_000);
 
-  const rootManifest =
-    mode === "full"
-      ? JSON.parse(await readFile(resolve(root, "package.json"), "utf8"))
-      : null;
+            result.prerequisites.completed = true;
+            await rm(vitestPath, { force: true });
+          }
 
-  const hasRootScriptTests = Boolean(rootManifest?.scripts?.["test:scripts"]);
+          executionStarted = true;
 
-  const testPackages = [];
+          if (mode === "dev") executionStartedAt = performance.now();
+          output = await run(
+            command,
+            mode === "dev",
+            mode === "dev",
+            mode === "dev" ? budget : undefined,
+          );
 
-  for (const pkg of packages) {
-    if (pkg.path === root) continue;
+          if (mode === "full" && hasRootScriptTests) {
+            await run(["run", "test:scripts"], false, false);
+          }
+        } catch (error) {
+          output = error.stdout ?? "";
+          failure = error;
+        }
 
-    const manifest = JSON.parse(
-      await readFile(resolve(pkg.path, "package.json"), "utf8"),
-    );
+        if (!executionStarted) throw failure;
 
-    if (
-      manifest.scripts?.test &&
-      (mode === "full" || manifest.name === pkg.name)
-    )
-      testPackages.push(pkg);
-  }
+        let fileReport;
 
-  const command = ["exec", "turbo", "run", "test"];
-  let selection;
-  let selectedPackage;
+        if (vitestPath) {
+          try {
+            fileReport = JSON.parse(await readFile(vitestPath, "utf8"));
+          } catch (error) {
+            if (failure) throw failure;
+            throw error;
+          }
+        }
 
-  if (mode === "dev") {
-    const pkg = testPackages.find((entry) => entry.name === values.package);
+        const fullReports = [];
 
-    if (!pkg)
-      throw new Error(`No workspace test task for package ${values.package}.`);
-    const pkgRoot = await realpath(pkg.path);
-    selectedPackage = pkg;
+        if (reportPath && mode === "full")
+          for (const pkg of testPackages) {
+            const value = await readFile(
+              resolve(pkg.path, ".vitest-report/vitest.json"),
+              "utf8",
+            ).catch((error) => {
+              if (error.code === "ENOENT") return null;
+              throw error;
+            });
 
-    const files = [
-      ...new Set(
-        await Promise.all(
-          positionals.map((file) => selectedFile(file, pkgRoot)),
-        ),
-      ),
-    ];
+            if (value) fullReports.push({ pkg, value: JSON.parse(value) });
+          }
 
-    selection = {
-      package: pkg.name,
-      files,
-      testNamePattern: values.testNamePattern ?? null,
-    };
-    command.push(
-      `--filter=${pkg.name}`,
-      "--concurrency=1",
-      "--log-prefix=none",
-      "--",
-      ...files,
-      "--maxWorkers=2",
-      "--passWithNoTests=false",
-      "--reporter=default",
-      "--reporter=json",
-    );
+        const values = fileReport
+          ? [fileReport]
+          : mode === "full" && reportPath
+            ? fullReports.map((report) => report.value)
+            : output.split("\n").flatMap((line) => {
+                try {
+                  const value = JSON.parse(line);
 
-    if (values.testNamePattern)
-      command.push("--testNamePattern", values.testNamePattern);
-  } else {
-    const concurrency = Math.min(2, availableParallelism());
+                  return typeof value.numPassedTests === "number" &&
+                    typeof value.numFailedTests === "number"
+                    ? [value]
+                    : [];
+                } catch {
+                  return [];
+                }
+              });
 
-    const workers = Math.max(
-      1,
-      Math.min(7, Math.floor(availableParallelism() / concurrency)),
-    );
+        result.reports = values.map((value, index) => {
+          const pkg = selectedPackage ?? fullReports[index]?.pkg;
 
-    selection = {
-      packages: testPackages.map((pkg) => pkg.name).sort(),
-      concurrency,
-      workersPerPackage: workers,
-    };
-    command.push(
-      `--concurrency=${concurrency}`,
-      "--",
-      `--maxWorkers=${workers}`,
-    );
-  }
-
-  let reportHandle;
-
-  const reportPath = values["report-file"]
-    ? resolve(values["report-file"])
-    : null;
-
-  if (reportPath) reportHandle = await open(reportPath, "wx", 0o600);
-
-  if (mode === "dev") command.splice(4, 0, "--only", "--force");
-  else if (values.force) command.splice(4, 0, "--force");
-
-  const vitestOutputPath = reportPath
-    ? reportPath + ".vitest.json"
-    : ".turbo/test-modes/vitest.json";
-
-  const vitestPath =
-    mode === "dev" ? resolve(selectedPackage.path, vitestOutputPath) : null;
-
-  let reportLock;
-  const lockPath = vitestPath ? vitestPath + ".lock" : null;
-
-  if (vitestPath) command.push("--outputFile.json=" + vitestOutputPath);
-
-  if (reportPath && mode === "full") {
-    command.splice(4, 0, "--summarize", "--log-prefix=none");
-    command.push(
-      "--reporter=json",
-      "--outputFile.json=.vitest-report/vitest.json",
-    );
-  }
-
-  console.log(
-    JSON.stringify({
-      mode,
-      selection,
-      deadlineMs: budget,
-      command: invocation(command),
-    }),
-  );
-
-  const result = {
-    schema: 1,
-    mode,
-    selection,
-    deadlineMs: budget,
-    command: invocation(command),
-    status: "failed",
-    executedTests: 0,
-    reports: [],
-  };
-
-  let executionStartedAt = null;
-
-  try {
-    let output;
-    let failure;
-    let executionStarted = false;
-
-    try {
-      if (mode === "dev") {
-        const task = graph.tasks?.find(
-          (task) => task.taskId === selectedPackage.name + "#test",
+          return {
+            name: pkg?.name ?? null,
+            root: pkg ? relative(root, pkg.path).split(sep).join("/") : null,
+            value,
+          };
+        });
+        result.executedTests = values.reduce(
+          (count, report) =>
+            count + report.numPassedTests + report.numFailedTests,
+          0,
         );
 
-        const dependencies = task?.dependencies;
+        if (failure) throw failure;
 
-        if (
-          !Array.isArray(dependencies) ||
-          dependencies.some(
-            (id) =>
-              !/^(?:(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+|\/\/)#[a-zA-Z0-9_:.-]+$/.test(
-                id,
-              ) || !graph.tasks.some((task) => task.taskId === id),
-          )
-        )
-          throw new Error("Invalid Turbo prerequisite graph.");
-
-        const prerequisiteCommand = [
-          "exec",
-          "turbo",
-          "run",
-          ...dependencies,
-          "--concurrency=1",
-          "--log-prefix=none",
-        ];
-
-        result.prerequisites = {
-          taskIds: dependencies,
-          command: invocation(prerequisiteCommand),
-          completed: false,
-        };
-
-        await mkdir(dirname(vitestPath), { recursive: true });
-
-        try {
-          reportLock = await open(lockPath, "wx", 0o600);
-        } catch (error) {
-          if (error.code !== "EEXIST") throw error;
-
+        if (mode === "dev" && result.executedTests === 0) {
           throw new Error(
-            "The test report is already locked. Use --report-file PATH for a separate run.",
-            { cause: error },
+            "No tests executed; skipped or empty selections do not pass.",
           );
         }
 
-        if (dependencies.length)
-          await run(prerequisiteCommand, true, true, 60_000);
-
-        result.prerequisites.completed = true;
-        await rm(vitestPath, { force: true });
-      }
-
-      executionStarted = true;
-
-      if (mode === "dev") executionStartedAt = performance.now();
-      output = await run(
-        command,
-        mode === "dev",
-        mode === "dev",
-        mode === "dev" ? budget : undefined,
-      );
-
-      if (mode === "full" && hasRootScriptTests) {
-        await run(["run", "test:scripts"], false, false);
-      }
-    } catch (error) {
-      output = error.stdout ?? "";
-      failure = error;
-    }
-
-    if (!executionStarted) throw failure;
-
-    let fileReport;
-
-    if (vitestPath) {
-      try {
-        fileReport = JSON.parse(await readFile(vitestPath, "utf8"));
+        result.status = "passed";
       } catch (error) {
-        if (failure) throw failure;
+        result.reason = error.timedOut ? "timeout" : "execution-incomplete";
         throw error;
-      }
-    }
-
-    const fullReports = [];
-
-    if (reportPath && mode === "full")
-      for (const pkg of testPackages) {
-        const value = await readFile(
-          resolve(pkg.path, ".vitest-report/vitest.json"),
-          "utf8",
-        ).catch((error) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-
-        if (value) fullReports.push({ pkg, value: JSON.parse(value) });
-      }
-
-    const values = fileReport
-      ? [fileReport]
-      : mode === "full" && reportPath
-        ? fullReports.map((report) => report.value)
-        : output.split("\n").flatMap((line) => {
-            try {
-              const value = JSON.parse(line);
-
-              return typeof value.numPassedTests === "number" &&
-                typeof value.numFailedTests === "number"
-                ? [value]
-                : [];
-            } catch {
-              return [];
-            }
-          });
-
-    result.reports = values.map((value, index) => {
-      const pkg = selectedPackage ?? fullReports[index]?.pkg;
-
-      return {
-        name: pkg?.name ?? null,
-        root: pkg ? relative(root, pkg.path).split(sep).join("/") : null,
-        value,
-      };
-    });
-    result.executedTests = values.reduce(
-      (count, report) => count + report.numPassedTests + report.numFailedTests,
-      0,
-    );
-
-    if (failure) throw failure;
-
-    if (mode === "dev" && result.executedTests === 0) {
-      throw new Error(
-        "No tests executed; skipped or empty selections do not pass.",
-      );
-    }
-
-    result.status = "passed";
-  } catch (error) {
-    result.reason = error.timedOut ? "timeout" : "execution-incomplete";
-    throw error;
-  } finally {
-    result.elapsedMs = Math.round(
-      performance.now() - (executionStartedAt ?? started),
-    );
-
-    if (executionStartedAt !== null)
-      result.preparationMs = Math.round(executionStartedAt - started);
-
-    if (reportLock) {
-      await reportLock.close();
-
-      if (executionStartedAt !== null) await rm(vitestPath, { force: true });
-
-      await rm(lockPath);
-    }
-
-    if (reportHandle) {
-      try {
-        await reportHandle.writeFile(JSON.stringify(result) + "\n");
       } finally {
-        await reportHandle.close();
-      }
-    }
-  }
+        result.elapsedMs = Math.round(
+          performance.now() - (executionStartedAt ?? started),
+        );
 
-  console.log(
-    JSON.stringify({
-      mode,
-      status: "passed",
-      executedTests: result.executedTests,
-      elapsedMs: result.elapsedMs,
-      ...(result.preparationMs !== undefined
-        ? { preparationMs: result.preparationMs }
-        : {}),
-    }),
+        if (executionStartedAt !== null)
+          result.preparationMs = Math.round(executionStartedAt - started);
+
+        if (reportLock) {
+          await reportLock.close();
+
+          if (executionStartedAt !== null)
+            await rm(vitestPath, { force: true });
+
+          await rm(lockPath);
+        }
+
+        if (reportHandle) {
+          try {
+            await reportHandle.writeFile(JSON.stringify(result) + "\n");
+          } finally {
+            await reportHandle.close();
+          }
+        }
+      }
+
+      console.log(
+        JSON.stringify({
+          mode,
+          status: "passed",
+          executedTests: result.executedTests,
+          elapsedMs: result.elapsedMs,
+          ...(result.preparationMs !== undefined
+            ? { preparationMs: result.preparationMs }
+            : {}),
+        }),
+      );
+    },
   );
 }
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    void stopTree(activeChild).finally(() =>
-      process.exit(signal === "SIGINT" ? 130 : 143),
-    );
+    const exitCode = signal === "SIGINT" ? 130 : 143;
+    process.exitCode = exitCode;
+    queueAbortController.abort();
+    const fallbackTimer = setTimeout(() => process.exit(exitCode), 1500);
+    fallbackTimer.unref();
+    void stopTree(activeChild);
   });
 }
 

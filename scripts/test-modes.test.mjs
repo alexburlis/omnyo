@@ -19,12 +19,20 @@ const source = dirname(fileURLToPath(import.meta.url));
 async function fixture(t, outcome = "passed") {
   const root = await mkdtemp(join(tmpdir(), "omnyo-test-mode-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, "scripts"));
+  await mkdir(join(root, "scripts/lib"), { recursive: true });
   await mkdir(join(root, "bin"));
   await mkdir(join(root, "packages/example/test"), { recursive: true });
   await copyFile(
     join(source, "test-modes.mjs"),
     join(root, "scripts/test-modes.mjs"),
+  );
+  await copyFile(
+    join(source, "build-queue.mjs"),
+    join(root, "scripts/build-queue.mjs"),
+  );
+  await copyFile(
+    join(source, "lib/build-cache.mjs"),
+    join(root, "scripts/lib/build-cache.mjs"),
   );
   await writeFile(
     join(root, "package.json"),
@@ -101,10 +109,17 @@ process.exit(status === "failed" ? 1 : 0);
         ],
         {
           cwd: root,
-          env: {
-            ...process.env,
-            PATH: join(root, "bin") + ":" + process.env.PATH,
-          },
+          env: (() => {
+            const nextEnv = {
+              ...process.env,
+              PATH: join(root, "bin") + ":" + process.env.PATH,
+            };
+
+            delete nextEnv.OMNYO_BUILD_QUEUE_DIR;
+            delete nextEnv.OMNYO_BUILD_QUEUE_HELD;
+
+            return nextEnv;
+          })(),
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
